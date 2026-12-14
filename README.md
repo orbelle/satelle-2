@@ -5,36 +5,65 @@ it originates, stop only what is affected, and correct the process that let it
 happen. Operators supply missing judgement, authority or capability, not routine
 supervision.
 
-**Status: development baseline, not a releasable factory.** This repository is
-independent of Satelle 1.x. It contains the design brief, initial release
-contract and a tested checker for missing goal evidence. The product scenarios
-are deliberately outstanding. There is no production connection or rollout.
+Satelle 2 is a standalone Go implementation. It does not connect to Satelle
+1.x, satelle.dev, live repositories or production infrastructure. The initial
+substrate is for disposable factories, with a local directory forge and
+release destination. It has no hosted-service or GitHub dependency.
 
 ## Start here
 
-1. Read [the development brief](docs/BRIEF.md) for authority and boundaries.
-2. Read [the release contract](docs/GOALS.md) before choosing a design. It is
-   the original acceptance target, not a list of implementation tasks.
-3. Build one working path through a disposable factory first: reject a bad
-   input, correct it, resume, and prove a second item continued independently.
-   Exercise that path with a different workflow without changing the kernel.
-4. Extend the same factory through approval, candidate failure, recovery and
-   release. Re-run the contract after each integrated change. Track progress by
-   demonstrated outcomes, not closed stories.
+Build on Linux with Go 1.25+ and Make. `make build` produces `bin/satelle`
+and `bin/satelle-server-2` without installing either. Use the explicit paths;
+do not replace a machine's existing `satelle` executable.
+
+```sh
+make build
+go build -o bin/labels ./examples/labels
+root=$(mktemp -d)
+mkdir "$root/forge"
+bin/satelle -dir "$root/state" -forge "$root/forge" init
+bin/satelle -dir "$root/state" -actor worker do <<'JSON'
+{"Op":"submit","ID":"en","Fields":{"intent":"English greeting","label":"Hello"}}
+JSON
+bin/satelle -dir "$root/state" -actor worker -adapter "$PWD/bin/labels" work
+bin/satelle -dir "$root/state" report
+```
+
+The story should now be at `code`. See [running a factory](docs/RUN.md)
+for the complete two-story example, pooled work and trusted adapter boundary.
+`integration/cli_test.go` exercises the complete path in fresh processes.
+
+## One authority, two workflows
+
+* The [kernel](kernel/) checks declared routes, obligations and underlying
+  authority. The [factory](factory/) provides configurable standard work.
+  A factory owns its declarations, not new grants.
+* [Stories](docs/STORIES.md) run in parallel. A proposal is the local forge's
+  PR equivalent. An independent, authorised reviewer approves evidence that
+  the workflow ran on that exact revision. This is not a code review or a release.
+* [Shared delivery](docs/DELIVERY.md) builds a distinct candidate, runs
+  integration and independently evaluates the original objective. A failed
+  candidate is contained. Proven causes return to coding; an interaction or
+  infrastructure problem is not assigned to an arbitrary story.
+* [Operator requests](docs/DECISIONS.md) distinguish a decision, an approval
+  and an action. [Staged adoption](docs/ADOPTION.md) operates on a disposable
+  predecessor, not a live 1.x installation.
+* [The optional service](docs/SERVER.md) hosts the same authority for multiple
+  machines. Stories, goals, claims, evidence, approvals and reports are not
+  asynchronously replicated. A disconnected worker cannot commit progress.
 
 ## Local checks
 
-Go 1.25+ and Make. No Satelle installation, cloud account or PR required.
-
 ```sh
-make test           # unit and integration tests, including the checker
-make release-check  # mandatory before release; initially exits nonzero
+make test           # unit, integration and acceptance tests
+make release-check  # mandatory; reruns fresh tests and checks the baseline
+go test -race -count=1 ./...
 ```
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
 Put unit tests beside the code and integration tests under `integration/`.
-Implement each contract heading `G01`, `G02`, ... as a top-level `TestG01`,
-`TestG02`, ... in `acceptance/`. Use real product interfaces with local fixtures
+Each [original release outcome](docs/GOALS.md) has a top-level test in
+`acceptance/`. Use real product interfaces with local fixtures
 at external boundaries. No manual pass file, skipped scenarios or stubs.
 
 The release check runs fresh Go tests and checks the results against the
