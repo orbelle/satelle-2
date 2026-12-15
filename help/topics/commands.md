@@ -41,8 +41,16 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    that moved is a fault with cause diverged, its tip kept as orphan/
     satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
                                                    (the gates run afterwards, not in the session)
+    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits.
+                                                   A decision, approval or person action is forwarded unscreened;
+                                                   a delegated policy is settled without the operator
+    satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
+                                                   record a classified fault. The same signature, repeated, opens
+                                                   one correction story. Unclassified findings do not count
 Operator
     satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
+    satelle answer REQ ANSWER [--receipt R]       a person with the policy's role answers a forwarded request;
+                                                   refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle status --json                          the monitor frame; satelle status prints the full ledger
@@ -51,10 +59,11 @@ Read
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
                                                    --json streams changes; remote: --hub URL --actor NAME --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
-                                                   m toggles mine/all, q quits. Answering is a later stage.
+                                                   m toggles mine/all, q quits. Approvals lists forwarded
+                                                   requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, serve, work, pull, answer, resume, cancel, escape,
-and the agent commands context, run, attach, fault and ask.
+Later stages: install for grok, pi and cursor, pack, serve, work, pull, resume, cancel, escape,
+and the agent commands context, run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

@@ -10,13 +10,16 @@ changes nothing live: hooks and gates read the applied revision with git show.
   and places waiting stories. Until landing is automated, REV must be the tip of the control branch (local or
   origin): merge the branch first, then apply main. The owner names the control branch at the first apply
   (--branch, default main); the ledger keeps it, and a candidate cannot move it with members.self.main.
-- A changed workflow takes a higher version. Until migration is built, a workflow with items in flight cannot
-  change, and a member with items in flight cannot be removed: finish those items first.
+- A changed workflow takes a higher version. A member with items in flight cannot be removed, and a command an
+  in-flight item's workflow needs cannot be dropped: finish those items first.
 - From then on, until the applied policy has a substrate workflow (one with an apply station), policy apply stays
-  the policy writer. Once it has one, policy apply is refused: process changes are items on that workflow
-  (change -> review -> apply), judged by the policy in force, never by themselves.
-- Migration: a changed workflow increments version and maps stations ([migrate.from.1] stations = {test =
-  "code"}). Removing a station items stand on, or changing the prefix of a kind with items, needs a migration.
+  the policy writer. Once it has one, a person running policy apply is refused: process changes are items on that
+  workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is satelle policy
+  apply of the merged control-branch tip, so the workflow applies the change. It is judged by the policy in force.
+- Migration: a changed workflow increments version and may map stations ([migrate.from.1] stations = {plan =
+  "design"}). Removing or renaming a station items stand on, with no map, stays refused and nothing is written.
+  With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the
+  prefix of a kind with items stays refused.
 
 FORMAT: a substrate workflow (from the kaikaku pack)
 
@@ -28,7 +31,13 @@ name = "my-repo"
 origin = "git@github.com:me/my-repo.git"
 
 [members.self.commands]
-land = ".satelle/scripts/land.sh"
+validate = "satelle validate --rev"
+land = "sh .satelle/scripts/land.sh"
+
+[jidoka]
+repeat = 2
+window = "14d"
+correction = "correction"
 ~~~
 
 ~~~toml
@@ -52,9 +61,7 @@ constitution = ["grok"]
 # .satelle/gates.toml
 [gates]
 scope = { kind = "check", builtin = "scope" }
-policy-validate = { kind = "check", builtin = "policy-validate" }
-migration-preview = { kind = "check", builtin = "migration-preview" }
-weakening = { kind = "check", builtin = "weakening" }
+validate = { kind = "check", command = "validate" }
 constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
 process-approve = { kind = "approval", role = "reviewer" }
 ~~~
@@ -62,32 +69,61 @@ process-approve = { kind = "approval", role = "reviewer" }
 ~~~toml
 # .satelle/workflows/substrate.toml
 name = "substrate"
-kind = "process"
-prefix = "prc"
+kind = "story"
+prefix = "sto"
 version = 1
-start = "change"
+start = "propose"
 
-[stations.change]
+[stations.propose]
 role = "developer"
 agent = "claude"
 skill = "substrate"
 worktree = true
 scope.write = [".satelle/**"]
-scope.deny = [".satelle/runtime/**"]
-gates = ["scope", "policy-validate", "migration-preview", "weakening"]
-return = "change"
+scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
+next = "validate"
+
+[stations.validate]
+gates = ["scope", "validate"]
+return = "propose"
 rounds = 3
 next = "review"
 
 [stations.review]
 gates = ["constitution", "process-approve"]
-return = "change"
+return = "propose"
 rounds = 2
+next = "land"
+
+[stations.land]
+command = "land"
 next = "apply"
 
 [stations.apply]
 action = "apply"
-command = "land"
+next = "done"
+
+[stations.done]
+terminal = true
+~~~
+
+~~~toml
+# .satelle/workflows/correction.toml
+name = "correction"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "propose"
+
+[stations.propose]
+role = "developer"
+skill = "recover"
+worktree = true
+scope.write = [".satelle/**"]
+scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
+gates = ["scope"]
+return = "propose"
+rounds = 2
 next = "done"
 
 [stations.done]
@@ -104,9 +140,11 @@ EXAMPLE
 DIAGNOSTICS
 
 policy apply refuses: a revision with validation errors (exit 2), a revision that is not the main tip, an actor
-who is not a person with role owner, a kind prefix that changes under existing items or that items of another kind
-carry, a changed workflow at the same version, a change under items in flight, a removed member or station under
-an item, and any apply once a substrate workflow is applied. validate itself refuses a prefix that is not three
+who is not a person with role owner (unless SATELLE_ITEM is an active item at an apply station), a kind prefix
+that changes under existing items or that items of another kind carry, a changed workflow at the same version, a
+removed member or a dropped command under an item, a removed station under an item with no migration map, and a
+person's apply once a substrate workflow is applied. validate itself refuses a prefix that is not three
 lowercase letters, two prefixes for one kind, a request prefix other than req, and two kinds sharing a prefix
 (stories keep sto unless a workflow redeclares kind story). Advisory no-process-route until a workflow writes
-.satelle/ and passes policy-validate before an apply station, and jidoka.correction names a workflow.
+.satelle/ and passes policy-validate (a check whose command is satelle validate, or the policy-validate builtin)
+before an apply station, and jidoka.correction names a workflow.

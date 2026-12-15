@@ -45,4 +45,8 @@ DIAGNOSTICS
 Advisory no-andon: no request policy, so agents cannot ask and will guess. Errors: a policy with an unknown mode,
 no role or no version; a screening roster that is unknown or empty; screening without positive rounds.
 
-STATUS IN THIS BUILD: declarations are validated; satelle ask and screening arrive in a later stage.
+STATUS IN THIS BUILD: satelle ask --file F raises a request and satelle answer REQ ANSWER resolves a forwarded
+one (a person with the policy's role, and only when SATELLE_ITEM is unset). Decision, approval and person
+requests are forwarded unscreened — the screener roster is declared and is not launched — so they show in the
+frame's approvals and in satelle tui. A delegated policy is settled without the operator. An exact duplicate and
+a request past open_cap are refused. A launched screener is a later stage.

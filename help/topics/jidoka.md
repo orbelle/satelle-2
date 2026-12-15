@@ -32,4 +32,8 @@ Error: a gated return without rounds. Advisories: no-return-path (a rejection ca
 where a malformed story is superseded), no-stop-at-source, no-process-route (jidoka.correction names no workflow,
 or nothing may change .satelle/ through policy-validate and apply).
 
-STATUS IN THIS BUILD: declarations are validated; faults, holds and corrections run from a later stage.
+STATUS IN THIS BUILD: satelle fault ITEM --gate G --finding ID records a classified fault. The same signature
+(workflow, station, gate, sorted finding ids) jidoka.repeat times within jidoka.window opens one correction
+story on jidoka.correction, citing the faulted items. Ordinary rejections and unclassified findings do not
+count. A signature that already has an open correction does not open another. Holds in enforce mode and
+recovery sessions are a later stage.
