@@ -5,7 +5,7 @@ leaves the factory working; token-file mode keeps working throughout.
 
 1. [01-sign-in-and-sync.md](01-sign-in-and-sync.md): satelle-dev with sign-in, a landing page and one factory's hub; the owner runs `satelle login` then `satelle sync` with no token file.
 2. [02-refresh-revoke-whoami.md](02-refresh-revoke-whoami.md): refresh rotation, server-side logout, `whoami`, `hub grants`.
-3. [03-invitations.md](03-invitations.md): an owner invites a person; the person joins with `satelle login --invite`.
+3. [03-invitations.md](03-invitations.md): an owner invites a person with a one-time code; the person joins with `satelle login --invite`.
 4. [04-claim-and-seed-without-seed-token.md](04-claim-and-seed-without-seed-token.md): an empty volume is claimed by sign-in and seeded with it; no seed token.
 5. [05-device-login.md](05-device-login.md): headless machines sign in with a device code a person approves.
 6. [06-lease-credentials.md](06-lease-credentials.md): the driver gives each agent session a credential scoped to its lease.

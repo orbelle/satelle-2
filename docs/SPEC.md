@@ -665,7 +665,8 @@ Level 0/1 separation the prototype lacks, decision 11); and the forge grants pro
 ### 17.3 Sign-in, accounts and machine credentials
 
 A person signs in to a hosted hub with `satelle login` and never handles a token file. Authentication is a hub and
-CLI concern: the kernel, the ledger schema and the /v1 commands do not change; a principal and its roles stay on the
+CLI concern: the kernel, the ledger schema and the existing /v1 commands do not change (sign-in adds hub
+administration endpoints beside them: grants, invitations, members, init); a principal and its roles stay on the
 ledger (kernel.Principal), and the hub only decides which principal a bearer is.
 
 **What 1.x does (read from orbelle/satelle and orbelle/satelle-server, December 2026).** satelle.dev is an OAuth
@@ -677,7 +678,7 @@ metadata, runs PKCE S256 with a loopback callback on 127.0.0.1 (default port 536
 scope "openid email profile offline_access", and stores the provider's access and refresh tokens in
 $XDG_CONFIG_HOME/satelle/credentials.toml (internal/hosted/discovery.go:37-85, oauth.go:109-232,
 credstore.go:79-88, cmd_login.go:16-66). satelle.dev verifies those JWTs against the provider's JWKS (RS256 or
-ES256) and requires aud to be exactly <base>/api (internal/auth/verifier.go:141-197, cmd/satelle-server/main.go:153);
+ES256) and requires the aud claim to include <base>/api, matched exactly (internal/auth/verifier.go:141-201, cmd/satelle-server/main.go:153);
 it maps (namespace, subject) to a user that only a browser sign-in creates (internal/tenancy/tenancy.go:77-162,
 internal/auth/auth.go:101-113). The tokens satelle.dev mints itself (PATs, session and agent tokens) are opaque and
 checked by hash in its own Postgres (internal/auth/tokens.go:21-30, 146-159, 284-297); no introspection endpoint
@@ -704,7 +705,13 @@ satelle-server-infra (17.2). Its first version does only sign-in, a landing page
 
 **Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE,
 max_age=0, ID token checked for issuer, audience = client id, signature, expiry and auth_time), as satelle.dev's
-browser sign-in is (internal/auth/browser.go:76-183). Accounts are keyed on (namespace, subject). With its own client
+browser sign-in is (internal/auth/browser.go:76-183). Every upstream sign-in carries a fresh random state that is
+single-use on the server (10-minute expiry) and bound to the browser by a flow cookie (HttpOnly, Secure,
+SameSite=Lax, Path=/auth/callback) holding the state and PKCE verifier; the callback refuses a missing, mismatched,
+expired or replayed state before it exchanges the code, as 1.x does (browser.go:126-151, internal/web/signin.go:53-82).
+The browser session that sign-in starts is a cookie (HttpOnly, Secure, SameSite=Lax). Browser pages that change
+state (invitation redemption, device approval and denial) act only on POST with a CSRF token tied to that session and
+an Origin header equal to <base>; a GET never binds, approves, denies or spends. Accounts are keyed on (namespace, subject). With its own client
 in the same WorkOS environment as satelle.dev and the same namespace, a person is the same identity in both; their 1.x
 workspaces and projects do not carry over (an import, below). The code is provider-neutral: a self-hosted
 satelle-dev names any OIDC issuer. Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER,
@@ -712,43 +719,70 @@ SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE and SATELLE_DEV_OWNER_EMA
 are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the only secret. Registering the client (redirect URI
 <base>/auth/callback) and placing the secret are Level 0.
 
-**Endpoints.** GET / (landing page) and /healthz; GET /.well-known/oauth-protected-resource/v1 ({resource:
-<base>/v1, authorization_servers: [<base>], satelle_client_id: "satelle-cli"}, the document shape the 1.x client
-reads); GET /.well-known/oauth-authorization-server (issuer <base>, authorization, token, revocation and device
-authorization endpoints, S256 only); GET /oauth/authorize (public client satelle-cli, loopback redirect
-http://127.0.0.1:<any port>/callback only, PKCE S256 and resource=<base>/v1 required), which starts the upstream
+**Endpoints.** <base> is an origin (scheme, host, optional port; no path). A factory's resource is <base>/v1 (and,
+with many factories, <base>/f/<factory>/v1); its protected-resource metadata is at the RFC 9728 well-known URI, formed
+by inserting /.well-known/oauth-protected-resource between the origin and the resource's path
+(<base>/.well-known/oauth-protected-resource/v1, later <base>/.well-known/oauth-protected-resource/f/<factory>/v1),
+and the CLI computes it from the hub URL by that rule. GET / (landing page) and /healthz; the protected-resource
+metadata ({resource, authorization_servers: [<base>], satelle_client_id: "satelle-cli"}, the document shape the 1.x
+client reads); GET /.well-known/oauth-authorization-server (issuer <base>, authorization, token, revocation and device
+authorization endpoints, S256 only); GET /oauth/authorize (response_type=code; public client satelle-cli; a non-empty
+state, returned unchanged to the loopback callback, where the CLI requires exact equality; a redirect_uri accepted
+only when it parses with scheme http, host the literal IP 127.0.0.1, a numeric port, path exactly /callback and no
+userinfo, query or fragment; PKCE S256 and resource = the factory's resource required), which starts the upstream
 sign-in and returns at GET /auth/callback; POST /oauth/token (authorization_code, refresh_token, device_code and
-token exchange grants); POST /oauth/revoke; /device and /invite/<code> pages; and /v1 unchanged. Every token
+token exchange grants; a code redeems only with the client_id, redirect_uri and resource of its authorization
+request); POST /oauth/revoke; the /device and /invite code-entry pages (no secret ever travels in a URL); and /v1. Every token
 satelle-dev issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
 factory, kind person, device or lease, host label, created, last used, expiry), so revocation is immediate and no
 signing key exists. Access tokens last 1h; refresh tokens rotate and lapse after 30 days unused; presenting a rotated
 refresh token revokes its whole grant.
 
 **From account to principal.** satelle-dev holds bindings (account to principal, per factory) outside the ledger, so
-identities and emails never replicate. A binding is made in one of three ways. *Owner:* on a factory with no bound
-owner, the first sign-in whose verified email equals SATELLE_DEV_OWNER_EMAIL binds to SATELLE_DEV_OWNER_PRINCIPAL;
-on an empty volume that person then seeds (satelle hub seed URL, with the sign-in credential) or starts blank. This
-replaces SATELLE_SEED_TOKEN. *Invitation:* a person with role owner runs satelle hub invite PRINCIPAL (adding the
-principal and roles on the ledger as principal add does) and receives a one-time link, <base>/invite/<code>, valid 7
-days and stored hashed; satelle login URL --invite CODE, or opening the link, binds the signed-in account. *Removal:*
+identities and emails never replicate. A binding is made in one of three ways. *Owner:* while no owner is bound,
+satelle-dev refuses to start if SATELLE_DEV_OWNER_EMAIL or SATELLE_DEV_OWNER_PRINCIPAL is empty. The first sign-in
+whose verified email equals SATELLE_DEV_OWNER_EMAIL (compared case-insensitively) binds to SATELLE_DEV_OWNER_PRINCIPAL,
+but on a ledger only if that principal is a person with role owner there (otherwise nothing binds and the refusal is
+logged); once an owner is bound the settings never bind anyone again. On an empty volume (the emptiness check ignores
+/data/auth/) the bound owner is pending: /v1 answers 503 awaiting owner on every route but seed and init, which
+accept only the pending owner (401 without a valid bearer, 403 for any other account). The owner seeds (satelle hub
+seed URL, with the sign-in credential; the archive carries no tokens/ directory, and the hub instead requires
+SATELLE_DEV_OWNER_PRINCIPAL to be a person with role owner on the seeded ledger) or starts blank (satelle hub init
+URL); either command then joins the checkout in sign-in mode. This replaces SATELLE_SEED_TOKEN. *Invitation:* a
+person with role owner runs satelle hub invite PRINCIPAL (adding the principal and roles on the ledger as principal add
+does) and receives a one-time code (32 random bytes, valid 7 days, stored hashed) with the page <base>/invite. The code
+never travels in a URL: satelle login URL --invite CODE completes an ordinary sign-in (the code is not sent to
+/oauth/authorize) and then redeems the code in the body of a POST authenticated with the new access token; in a
+browser the person signs in, opens <base>/invite and enters the code in a form posted as above. Redemption binds the
+signed-in account and spends the code; it is refused with 409 when the principal is already bound to an account or
+the account to another principal of the factory. *Removal:*
 satelle hub members ls and rm. A signed-in account bound to no principal of a factory gets 403 "not a member of this
 factory" and reads nothing. A person holds at most one principal per factory; agent principals are never bound to a
 browser sign-in.
 
 **CLI.** satelle login [URL] [--invite CODE] [--device [--as PRINCIPAL]] [--no-browser] runs discovery, PKCE and the loopback callback
-as 1.x does; URL defaults to this checkout's hub. The credential goes to $XDG_CONFIG_HOME/satelle/hubs.toml (mode
-0600, keyed by hub URL; not 1.x's credentials.toml, which a 1.x binary on the same machine also writes). In a control
-checkout not yet joined, login also joins: hub.local.toml records the URL with auth = "login" and no token file.
-satelle logout [URL] revokes the grant at the hub and deletes the entry; satelle whoami prints the principal and
-roles. For a remote hub the CLI uses, in order: SATELLE_TOKEN_FILE (a lease credential from the driver), the sign-in
-credential, then hub.local.toml's token file. On 401 it refreshes once, persists the rotation and retries, long polls
-included.
+as 1.x does; URL defaults to this checkout's hub. Like hub join, it refuses a non-HTTPS URL other than loopback and
+takes --ca for a private CA. The credential goes to $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600; not 1.x's
+credentials.toml, which a 1.x binary on the same machine also writes), one entry per (resource, principal) holding the
+grant kind (person or device), the tokens and their expiry. A sign-in writes the entry for the principal the hub
+bound; login --device --as P writes P's entry; neither touches another entry, so one host holds a person's sign-in
+and a device grant per agent principal side by side. A command acting as principal P (the driver for each agent it
+runs, or -actor P) uses P's entry; a command with no acting principal uses the one person-principal entry for that
+resource and refuses, naming the entries, when there is none or more than one. In a control checkout not yet joined,
+login also joins when the hub serves a ledger: hub.local.toml records the URL with auth = "login" and no token file;
+against a hub awaiting its owner, login only stores the credential. satelle logout [URL] [--as PRINCIPAL] revokes that
+entry's grant at the hub and deletes the entry; satelle whoami prints the principal and roles. For a remote hub the
+CLI uses, in order: SATELLE_TOKEN_FILE (a lease credential from the driver), the sign-in credential, then
+hub.local.toml's token file. On 401 it refreshes once under an exclusive lock on hubs.toml, first re-reading the
+entry and using a pair another process already rotated, persists the rotation and retries, long polls included.
 
 **Machines and agents.** A headless machine signs in with satelle login URL --device (RFC 8628): it prints a code and
 <base>/device; a person signs in in any browser, sees the host label and the principal asked for, and approves. A
-person may approve a device for themselves; only a person with role owner may approve one for an agent principal. The
-device keeps a refresh grant in hubs.toml; satelle hub grants ls and rm (the owner, or the approving person) list and
-revoke grants, effective at the next request. The driver (serve or work) holds one device grant per agent principal it
+person may approve a device for their own principal; only a person with role owner may approve one for an agent
+principal; nobody, an owner included, approves one for another person. The device keeps a refresh grant in its
+hubs.toml entry; satelle hub grants ls and rm are for persons only (an agent or lease credential gets 403): an owner
+lists and revokes any grant of the factory, any other person only their own; revocation takes effect at the next
+request. The driver (serve or work) holds one device grant per agent principal it
 runs and, at dispatch, exchanges it for a lease credential scoped to that principal, item and epoch, expiring with the
 lease and renewed with it, written to runtime/credentials/ (mode 0600) and passed as SATELLE_TOKEN_FILE. A person's
 sign-in is never passed to an agent session. This narrows what a leaked token can do; it does not remove the
@@ -763,9 +797,12 @@ default is off once every machine uses sign-in.
 **Self-hosting.** Either satelle hub serve with token files, or satelle-dev with any OIDC provider; nothing in either
 depends on satelle.dev.
 
-**Many factories.** One satelle-dev service serves many factories: one sign-in and one callback URL for all, a factory
-addressed as <base>/f/<factory>/v1 with its own protected-resource metadata, and accounts, bindings, grants,
-invitations and workspaces in one Postgres database. A workspace is a set of factories and members for listing and
+**Many factories.** One satelle-dev service serves many factories: one authorization server and one callback URL for
+all, a factory addressed as <base>/f/<factory>/v1 with its own resource and protected-resource metadata (the RFC 9728
+rule above), and accounts, bindings, grants, invitations and workspaces in one Postgres database. Every grant names
+one factory's resource and is refused at any other: a person runs satelle login once per factory per machine (the
+provider's browser session usually makes each later one a single approval), hubs.toml holds one entry per factory,
+and revoking or leaking one factory's grant leaves the others untouched. A workspace is a set of factories and members for listing and
 creating factories; it never grants a factory role, which stays on that factory's ledger. Each factory's ledger stays
 a single-writer store with its own lock; moving the ledger into Postgres is a separate design. The first version
 serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the

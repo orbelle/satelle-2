@@ -13,8 +13,9 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
 ## Two authentication modes
 
-- **Sign-in mode (target, SPEC 17.3; delivered by `docs/stories-login/`).** The
-  hosted image runs `satelle-dev serve` (`cmd/satelle-dev`): a landing page,
+- **Sign-in mode (target, SPEC 17.3; delivered by `docs/stories-login/`).** A
+  separate image, `ghcr.io/orbelle/satelle-dev`, runs `satelle-dev serve`
+  (`cmd/satelle-dev`): a landing page,
   sign-in through the upstream OpenID Connect provider (for satelle.dev's
   deployment, the WorkOS environment satelle.dev already uses, with a separate
   client registered for satelle-dev) and the hub. People run
@@ -53,12 +54,22 @@ Until the first sign-in story lands, only token-file mode exists.
   `--config`), verifies `[env]` is preserved, and runs an unauthenticated
   `GET https://<HUB_FLY_APP>.fly.dev/healthz` smoke check requiring HTTP `200`.
   Without `HUB_FLY_APP` the deploy job is skipped.
+- **Sign-in mode image:** `ghcr.io/orbelle/satelle-dev`, built from its own
+  `satelle-dev.Dockerfile` (the root `Dockerfile` and `satelle-hub` are
+  unchanged) and tagged `:<commit-sha>`, `:<version>` (from
+  `satelle-dev.version` in `.version`) and `:main`. Also `scratch`, plus
+  the builder's CA roots at `/etc/ssl/certs/ca-certificates.crt`, because
+  satelle-dev makes outbound HTTPS calls to the OpenID Connect provider
+  (discovery, keys, code exchange). The workflow builds and pushes it but never
+  swaps it into `HUB_FLY_APP`; its first deploy and any automated swap are
+  infrastructure's.
 
 ### Process, user, and flags
 
 - **User:** non-root UID/GID `10001:10001`.
-- **Entrypoint:** `["/satelle", "hub", "serve"]` (token-file mode); in sign-in
-  mode `["/satelle-dev", "serve"]`, with the same flags.
+- **Entrypoint:** `["/satelle", "hub", "serve"]` (`satelle-hub`, token-file
+  mode); `["/satelle-dev", "serve"]` (`satelle-dev`, sign-in mode), with the
+  same flags.
 - **Default command (proxy mode):**
   `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`
 - **Proxy mode behaviour:**
@@ -124,7 +135,9 @@ Until the first sign-in story lands, only token-file mode exists.
 - **Compatibility:** pre-existing flat `/data/state.json` volumes are also
   opened directly without migration.
 - **Pre-seed requirement:** a brand-new volume must be empty (only `lost+found`
-  and transient `.incoming-seed-*` directories are ignored).
+  and transient `.incoming-seed-*` directories are ignored; in sign-in mode
+  `auth/` is ignored too, since the pending owner's sign-in writes it before
+  the seed).
 
 ### Environment variables and secrets
 
@@ -228,12 +241,19 @@ join fresh clones with their existing tokens — do not edit pinned URLs.
 ### 2. Seed the local ledger once *(Operator, then Infrastructure)*
 
 **Sign-in mode:** the owner signs in and seeds with that credential; nothing
-is issued, carried or unset afterwards:
+is issued, carried or unset afterwards. `satelle-dev` refuses to start on an
+empty volume unless `SATELLE_DEV_OWNER_EMAIL` and
+`SATELLE_DEV_OWNER_PRINCIPAL` are set, and until the seed only the pending
+owner reaches the seed and init endpoints (every other `/v1` route answers
+503 `awaiting owner`):
 
-    satelle login "$URL"
-    satelle hub seed "$URL"
+    satelle login "$URL"       # stores the credential; the hub awaits its owner, so it does not join
+    satelle hub seed "$URL"    # no token files in the archive; retires the local writer and joins with the sign-in
     satelle sync
     satelle status --json
+
+For a new factory with no local ledger, `satelle hub init "$URL"` replaces
+`hub seed` and joins the same way.
 
 On an existing token-file volume, start satelle-dev with `--token-files`; the
 owner runs `satelle login "$URL"` (binding by the configured email), and
@@ -271,7 +291,7 @@ discard the seed token (it is a one-time bootstrap secret, not a login).
 
 **Sign-in mode:** a person is invited, a machine is approved:
 
-    satelle hub invite ada --person --roles operator,intake   # owner; prints a one-time link
+    satelle hub invite ada --person --roles operator,intake   # owner; prints a one-time code and $URL/invite
     satelle login "$URL" --invite CODE                         # ada, in a fresh control clone
     satelle login "$URL" --device                              # on a build box; a person approves in a browser
     satelle hub grants ls                                      # owner: every sign-in, device and lease grant
