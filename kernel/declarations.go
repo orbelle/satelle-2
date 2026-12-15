@@ -71,6 +71,7 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
 	for _, name := range names(p.Members) {
+		out = append(out, p.diagnoseRoutes(name)...)
 		m := p.Members[name]
 		if m.DefaultWorkflow == "" {
 			continue
@@ -127,6 +128,41 @@ func (p Process) declarations() Diagnostics {
 		}
 		if s.Rounds <= 0 {
 			out = append(out, diagnostic(requestFile, "screening.rounds", "screening needs positive rounds", "requests may return indefinitely", "set screening.rounds to a positive limit"))
+		}
+	}
+	return out
+}
+
+// diagnoseRoutes checks a member's category routing
+// ([members.<m>.workflows]): each category must be one the story kind's shape
+// allows (when it lists any) and route to a declared workflow of kind story
+// whose commands the member declares.
+func (p Process) diagnoseRoutes(member string) Diagnostics {
+	var out Diagnostics
+	routes := p.Members[member].Workflows
+	allowed := p.Shapes["story"].Categories
+	for _, category := range names(routes) {
+		loc := "members." + member + ".workflows." + category
+		workflow := routes[category]
+		if !ValidLabel(category) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("category %q must be a plain name", category), "no story can carry this category", "use a plain name such as feature or docs"))
+			continue
+		}
+		if len(allowed) > 0 && !slices.Contains(allowed, category) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("category %q is not declared in kinds/story.toml (categories: %s)", category, strings.Join(allowed, ", ")),
+				"no well-shaped story is routed by this entry", "route a declared category or add it to kinds/story.toml categories"))
+		}
+		f, ok := p.Workflows[workflow]
+		switch {
+		case !ok:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("undeclared workflow %q", workflow), "stories of this category have no workflow", "route the category to a declared workflow"))
+			continue
+		case f.Kind != "story":
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("workflow %q carries kind %q, not story", workflow, f.Kind), "stories cannot be placed on it", "route the category to a workflow of kind story"))
+			continue
+		}
+		for _, cmd := range p.MissingCommands(member, f) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("workflow %q requires undeclared command %q", workflow, cmd), "this member cannot run the workflow its category routes to", "declare the command on this member"))
 		}
 	}
 	return out
