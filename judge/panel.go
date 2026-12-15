@@ -223,6 +223,11 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 					return err
 				}
 				r.Reviews = append(r.Reviews, vote)
+				if vote.Result == "wait" {
+					// Note a quota or cooldown reset before release, so a
+					// sibling gate waiting in acquire sees it when it wakes.
+					x.noteReset(vote)
+				}
 				if vote.Cause != "verdict" || vote.Tampered {
 					break
 				}

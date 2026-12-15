@@ -205,6 +205,62 @@ func TestConcurrentGatesShareQuotaResetsSafely(t *testing.T) {
 	}
 }
 
+// AC5 and AC6: when the sibling gate waits in acquire for an agent held
+// at max_parallel = 1 and that agent's session reports quota, the reset
+// is noted before the place is released, so the woken sibling skips the
+// exhausted agent for the next in its roster rather than launching a
+// redundant session on it.
+func TestWaitingSiblingSkipsAgentThatMetQuota(t *testing.T) {
+	reset := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	for range 10 {
+		l := &overlapLauncher{hold: 20 * time.Millisecond, reply: func(agent string) ([]byte, int) {
+			if agent == "limited" {
+				return []byte("SATELLE-WAIT quota " + reset.Format(time.RFC3339)), 75
+			}
+			return []byte("APPROVED"), 0
+		}}
+		agents := map[string]kernel.Agent{"limited": {Family: "G", MaxParallel: 1}, "steady": {Family: "X"}}
+		var x *suite
+		var unnoted []string // places limited gave back before its reset was noted
+		sessions := &Sessions{released: func(agent string) {
+			if agent == "limited" && !x.resetOf(agent).Equal(reset) {
+				unnoted = append(unnoted, agent)
+			}
+		}}
+		x, reviews := twoGates(t, l, sessions, agents, 4, []string{"limited", "steady"}, []string{"limited", "steady"})
+		if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(unnoted) > 0 {
+			t.Fatal("AC6: limited's place was released before its quota reset was noted, so a waiting sibling could launch it again")
+		}
+		if l.peakAgent["limited"] != 1 {
+			t.Fatalf("AC5: limited ran %d sessions at once under max_parallel 1", l.peakAgent["limited"])
+		}
+		launched := 0
+		for _, a := range l.order {
+			if a == "limited" {
+				launched++
+			}
+		}
+		if launched != 1 {
+			t.Fatalf("AC6: limited launched %d sessions after meeting its quota (sessions %v)", launched, l.order)
+		}
+		if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {
+			t.Fatalf("AC6: %s", got)
+		}
+		approve := reviews[1].result
+		if _, ok := approve.Excluded["limited"]; !ok {
+			t.Fatalf("AC6: the waiting gate did not skip limited for its reset: %+v", approve.Reviews)
+		}
+		for _, a := range approve.Reviews {
+			if a.Agent == "limited" {
+				t.Fatalf("AC6: the waiting gate ran limited: %+v", approve.Reviews)
+			}
+		}
+	}
+}
+
 // AC2 and AC5: one Sessions shared by every run (as the driver shares
 // one) bounds the reviewer sessions in all and per agent, whatever the
 // runs; a waiting session gives up when its context ends.

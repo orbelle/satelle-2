@@ -15,6 +15,9 @@ type Sessions struct {
 	total   int
 	agents  map[string]int
 	changed chan struct{} // closed and replaced when a session ends
+	// released, when set (by tests), is called as a session's place is
+	// given back, before any waiting session can take it.
+	released func(agent string)
 }
 
 // Acquire waits until a session of agent may start under limit sessions in
@@ -53,6 +56,9 @@ func (s *Sessions) release(agent string) {
 	s.total--
 	if s.agents[agent]--; s.agents[agent] <= 0 {
 		delete(s.agents, agent)
+	}
+	if s.released != nil {
+		s.released(agent)
 	}
 	close(s.changed)
 	s.changed = make(chan struct{})
