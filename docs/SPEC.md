@@ -732,7 +732,8 @@ only when it parses with scheme http, host the literal IP 127.0.0.1, a numeric p
 userinfo, query or fragment; PKCE S256 and resource = the factory's resource required), which starts the upstream
 sign-in and returns at GET /auth/callback; POST /oauth/token (authorization_code, refresh_token, device_code and
 token exchange grants; a code redeems only with the client_id, redirect_uri and resource of its authorization
-request); POST /oauth/revoke; the /device and /invite code-entry pages (no secret ever travels in a URL); and /v1. Every token
+request; every successful response also carries principal, the principal the grant acts as, or for a pending owner on a
+hub awaiting its owner the configured owner principal, so the CLI can key the entry before /v1 serves); POST /oauth/revoke; the /device and /invite code-entry pages (no secret ever travels in a URL); and /v1. Every token
 satelle-dev issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
 factory, kind person, device or lease, host label, created, last used, expiry), so revocation is immediate and no
 signing key exists. Access tokens last 1h; refresh tokens rotate and lapse after 30 days unused; presenting a rotated
@@ -764,17 +765,19 @@ browser sign-in.
 as 1.x does; URL defaults to this checkout's hub. Like hub join, it refuses a non-HTTPS URL other than loopback and
 takes --ca for a private CA. The credential goes to $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600; not 1.x's
 credentials.toml, which a 1.x binary on the same machine also writes), one entry per (resource, principal) holding the
-grant kind (person or device), the tokens and their expiry. A sign-in writes the entry for the principal the hub
+grant kind (person or device), the tokens and their expiry; the principal is the one the token response names. A sign-in writes the entry for the principal the hub
 bound; login --device --as P writes P's entry; neither touches another entry, so one host holds a person's sign-in
 and a device grant per agent principal side by side. A command acting as principal P (the driver for each agent it
-runs, or -actor P) uses P's entry; a command with no acting principal uses the one person-principal entry for that
-resource and refuses, naming the entries, when there is none or more than one. In a control checkout not yet joined,
+runs, or --actor P) uses the (resource, P) entry and refuses when there is none. A command with no acting principal
+chooses only from what hubs.toml stores: the one entry of grant kind person for that resource when there is exactly
+one; otherwise the resource's only entry when it has exactly one (a headless box holding one device grant, for an
+agent such as worker or for a person); otherwise it refuses, naming the entries. In a control checkout not yet joined,
 login also joins when the hub serves a ledger: hub.local.toml records the URL with auth = "login" and no token file;
 against a hub awaiting its owner, login only stores the credential. satelle logout [URL] [--as PRINCIPAL] revokes that
 entry's grant at the hub and deletes the entry; satelle whoami prints the principal and roles. For a remote hub the
 CLI uses, in order: SATELLE_TOKEN_FILE (a lease credential from the driver), the sign-in credential, then
-hub.local.toml's token file. On 401 it refreshes once under an exclusive lock on hubs.toml, first re-reading the
-entry and using a pair another process already rotated, persists the rotation and retries, long polls included.
+hub.local.toml's token file. On 401 it refreshes once under an exclusive lock on the sibling file hubs.toml.lock (never on hubs.toml, which
+a rotation replaces by rename), first re-reading the entry and using a pair another process already rotated, persists the rotation and retries, long polls included.
 
 **Machines and agents.** A headless machine signs in with satelle login URL --device (RFC 8628): it prints a code and
 <base>/device; a person signs in in any browser, sees the host label and the principal asked for, and approves. A

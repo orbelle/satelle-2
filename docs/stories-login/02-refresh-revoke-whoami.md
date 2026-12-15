@@ -7,7 +7,7 @@
 ## Acceptance criteria
 
 1. Given a completed sign-in, then `/oauth/token` returns an access token valid 1h and a refresh token; both are stored only as SHA-256 digests with their grant.
-2. Given an expired access token, when the CLI gets 401 on any /v1 call (long poll included), then it takes an exclusive lock on hubs.toml, re-reads its entry (using the pair if another process already rotated it), otherwise redeems the refresh token once, writes the rotated pair atomically, releases the lock and retries the call once; two processes that get 401 together end with one rotation and a live grant.
+2. Given an expired access token, when the CLI gets 401 on any /v1 call (long poll included), then it takes an exclusive lock on the sibling file hubs.toml.lock (not hubs.toml, which the atomic rename replaces), re-reads its entry (using the pair if another process already rotated it), otherwise redeems the refresh token once, writes the rotated pair atomically, releases the lock and retries the call once; two processes that get 401 together end with one rotation and a live grant.
 3. Given a refresh token that has been rotated, when it is presented again, then `/oauth/token` answers `invalid_grant` and every token of that grant is revoked.
 4. Given a refresh token unused for 30 days, then it is refused and the CLI says to run `satelle login URL`.
 5. Given `satelle logout URL`, then the CLI posts the refresh token to `/oauth/revoke` (RFC 7009), the grant's tokens are refused at the next request, and the local entry is deleted even if the hub is unreachable (the CLI says the revocation was not confirmed).

@@ -2,7 +2,7 @@
 
 **As** the operator of satelle.dev,
 **I want** one satelle-dev service to host many factories for many workspaces, with accounts, bindings and grants in Postgres,
-**so that** a person signs in once for every factory they belong to and a new factory needs no new app, volume or provider client.
+**so that** one account reaches every factory it is bound to (one `satelle login` per factory per machine) and a new factory needs no new app, volume or provider client.
 
 ## Acceptance criteria
 
