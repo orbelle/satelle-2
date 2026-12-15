@@ -16,3 +16,5 @@ func tryLock(f *os.File) (bool, error) {
 }
 
 func commandGroup(cmd *exec.Cmd) {}
+
+func finishGroup(cmd *exec.Cmd) {}

@@ -23,7 +23,7 @@ func TestCheckEvidenceOnGit(t *testing.T) {
 	project := filepath.Join(root, ".satelle")
 	writeFile(t, filepath.Join(project, "satelle.toml"), `name="checks"
 [members.self.commands]
-verify='git rev-parse HEAD; git symbolic-ref -q HEAD && exit 3; test -f green || { echo SATELLE-FINDING expected missing green >&2; exit 9; }; touch scratch'
+verify='git rev-parse HEAD; git symbolic-ref -q HEAD && exit 3; test -f green || { echo SATELLE-WAIT busy; echo SATELLE-FINDING expected missing green >&2; exit 75; }; touch scratch'
 again='test ! -f scratch'
 `)
 	writeFile(t, filepath.Join(project, "gates.toml"), `[gates]
@@ -83,7 +83,7 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 			}
 		} else {
 			paths, err := f.Blob(results[0].Output)
-			if err != nil || !strings.Contains(string(paths), "denied") || !strings.Contains(string(paths), "src/private/secret") || probe.Result != "reject" || probe.Exit != 9 || probe.Findings[0].ID != "expected" || !strings.Contains(string(output), "missing green") {
+			if err != nil || !strings.Contains(string(paths), "denied") || !strings.Contains(string(paths), "src/private/secret") || probe.Result != "reject" || probe.Exit != 75 || probe.Findings[0].ID != "expected" || !strings.Contains(string(output), "missing green") {
 				t.Fatalf("%+v %q %q", results, output, paths)
 			}
 		}
@@ -132,7 +132,7 @@ func TestCheckWaitAndMemberRetry(t *testing.T) {
 	project := filepath.Join(root, ".satelle")
 	writeFile(t, filepath.Join(project, "satelle.toml"), `name="checks"
 [members.app.commands]
-verify='test -f ready || { echo SATELLE-WAIT quota 2027-03-10T01:00:00Z; exit 1; }'
+verify='test -f ready'
 `)
 	writeFile(t, filepath.Join(project, "gates.toml"), `[gates]
 probe={kind="check",command="verify"}
@@ -178,9 +178,8 @@ end={terminal=true}
 	}
 	run(base, "launch")
 	writeFile(t, filepath.Join(project, "members.local.toml"), "[members.app]\ncheckout='"+member+"'\n")
-	if w := run(base, "quota").CheckWait; w.Reset != "2027-03-10T01:00:00Z" {
-		t.Fatal(w)
-	}
+	// A missing commit is a checkout failure observed by the host.
+	run(strings.Repeat("a", len(base)), "launch")
 	writeFile(t, filepath.Join(member, "ready"), "ready")
 	if it := run(commit(t, member, "ready"), ""); !it.Done || it.CheckWait != nil {
 		t.Fatal(it)

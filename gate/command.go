@@ -91,6 +91,9 @@ func (c check) runCommand(parent context.Context, dir string, r *factory.CheckRe
 	var output capture
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
+	if cmd.Process != nil {
+		finishGroup(cmd)
+	}
 	r.Truncated = output.truncated
 	switch {
 	case parent.Err() != nil:
@@ -98,7 +101,9 @@ func (c check) runCommand(parent context.Context, dir string, r *factory.CheckRe
 	case ctx.Err() != nil:
 		reject(r, -1, "timeout", "check exceeded "+c.timeout.String())
 		r.Cause = "timeout"
-	case err == nil:
+	case err == nil || errors.Is(err, exec.ErrWaitDelay):
+		// WaitDelay can close pipes inherited by a child after the shell passed.
+		r.Result = "pass"
 	case cmd.ProcessState == nil || cmd.ProcessState.Success():
 		return unavailable(r, "launch", err)
 	default:
@@ -107,37 +112,22 @@ func (c check) runCommand(parent context.Context, dir string, r *factory.CheckRe
 	return output.data.Bytes()
 }
 
-// A command can explicitly signal transient infrastructure on a nonzero
-// exit. Don't infer quota or busy from arbitrary text in a test log.
+// The tree controls both the exit status and the output. It may supply
+// findings, but only the host can identify an infrastructure wait.
 func classifyExit(r *factory.CheckResult, exit int, output string) {
-	r.Exit = exit
-	switch exit {
-	case 126, 127, -1:
-		r.Result, r.Cause = "wait", "launch"
-		return
-	case 75:
-		r.Result, r.Cause = "wait", "busy"
-	}
 	for line := range strings.SplitSeq(output, "\n") {
-		tag, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "SATELLE-FINDING ")
+		if !ok {
+			continue
+		}
 		id, text, _ := strings.Cut(rest, " ")
-		switch tag {
-		case "SATELLE-WAIT":
-			if id == "quota" || id == "launch" || id == "busy" || id == "queue" {
-				r.Result, r.Cause = "wait", id
-				if reset, err := time.Parse(time.RFC3339, text); err == nil {
-					r.Reset = reset.UTC().Format(time.RFC3339)
-				}
-				r.Findings = nil
-				return
-			}
-		case "SATELLE-FINDING":
-			if id != "" && text != "" && r.Result != "wait" {
-				r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text})
-			}
+		if id != "" && text != "" {
+			r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text})
 		}
 	}
-	if r.Result != "wait" {
-		reject(r, exit, fmt.Sprintf("exit-%d", exit), fmt.Sprintf("check exited %d", exit))
+	if exit < 0 {
+		reject(r, exit, "signal", "check terminated by signal")
+		return
 	}
+	reject(r, exit, fmt.Sprintf("exit-%d", exit), fmt.Sprintf("check exited %d", exit))
 }

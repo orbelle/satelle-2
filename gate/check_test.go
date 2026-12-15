@@ -22,17 +22,18 @@ func TestScopeOfPrecedingWriter(t *testing.T) {
 
 func TestCheckExitProtocol(t *testing.T) {
 	for _, tt := range []struct {
-		exit                      int
-		output, result, cause, id string
+		exit       int
+		output, id string
 	}{
-		{127, "", "wait", "launch", ""}, {126, "", "wait", "launch", ""}, {75, "", "wait", "busy", ""},
-		{1, "SATELLE-WAIT quota 2027-03-10T01:00:00Z\n", "wait", "quota", ""},
-		{1, "Test fails when busy or quota exceeded", "reject", "", "probe:exit-1"},
-		{2, "SATELLE-FINDING invariant broken invariant\n", "reject", "", "invariant"},
+		{127, "", "probe:exit-127"}, {126, "", "probe:exit-126"}, {75, "", "probe:exit-75"},
+		{-1, "SATELLE-FINDING crashed abnormal termination", "crashed"},
+		{1, "SATELLE-WAIT quota 2027-03-10T01:00:00Z\nSATELLE-FINDING broken invariant failed\n", "broken"},
+		{1, "Test fails when busy or quota exceeded", "probe:exit-1"},
+		{2, "SATELLE-FINDING invariant broken invariant\nSATELLE-WAIT busy\n", "invariant"},
 	} {
 		r := factory.CheckResult{Gate: "probe"}
 		classifyExit(&r, tt.exit, tt.output)
-		if r.Result != tt.result || r.Exit != tt.exit || r.Cause != tt.cause || tt.id != "" && (len(r.Findings) != 1 || r.Findings[0].ID != tt.id) || tt.cause == "quota" && r.Reset == "" {
+		if r.Result != "reject" || r.Exit != tt.exit || r.Cause != "" || r.Reset != "" || len(r.Findings) != 1 || r.Findings[0].ID != tt.id {
 			t.Errorf("%+v: %+v", tt, r)
 		}
 	}
