@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// One slot across factories and processes running as the serve user on this
+// Acquire takes one slot across factories and processes running as the serve user on this
 // machine. Closing the handle (including on crash) releases it. Never lock
 // the ledger while queued or while running a check.
-func acquire(ctx context.Context) (*os.File, error) {
+func Acquire(ctx context.Context) (*os.File, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return nil, err

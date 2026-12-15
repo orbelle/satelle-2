@@ -44,7 +44,7 @@ func TestTimeoutAndQueue(t *testing.T) {
 	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
 		t.Setenv(k, home)
 	}
-	slot, err := acquire(t.Context())
+	slot, err := Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

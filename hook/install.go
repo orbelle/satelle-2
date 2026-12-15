@@ -26,11 +26,36 @@ var AppliedEvents = append(slices.Clone(Events), "PostToolUse")
 
 // handlers is the hooks block registering the shim for each event.
 func handlers(events []string) map[string]any {
+	return handlersWith(events, Shim)
+}
+
+func handlersWith(events []string, command func(string) string) map[string]any {
 	out := map[string]any{}
 	for _, ev := range events {
-		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": Shim(ev), "timeout": 10}}}}
+		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command(ev), "timeout": 10}}}}
 	}
 	return out
+}
+
+// ReviewSettings goes directly to Claude's --settings. Unlike installed
+// shims these hooks never consult the checkout, environment or PATH to
+// select Satelle, or write a gap log in the read-only review tree.
+func ReviewSettings(p *policy.Policy, origin string) (string, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(bin) {
+		return "", errors.New("review hooks require an absolute Satelle binary")
+	}
+	rules, err := Generate(p, origin)
+	if err != nil {
+		return "", err
+	}
+	head := `d=; bin='` + strings.ReplaceAll(bin, "'", `'\''`) + `'; `
+	hooks := handlersWith(AppliedEvents, func(event string) string { return shim(event, head) })
+	data, err := json.Marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": hooks})
+	return string(data), err
 }
 
 // launchSettingsBytes is the content of the launch settings file for rules
@@ -85,6 +110,10 @@ const markerV2 = " hook-v2 claude "
 // ("timeout -k 1 8"); without it the run is unbounded.
 func Shim(event string) string {
 	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
+	return shim(event, head)
+}
+
+func shim(event, head string) string {
 	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
 	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; `
 	run := `t="${TMPDIR:-/tmp}/satelle-hook.$$"; if command -v timeout >/dev/null 2>&1; then timeout -k 1 8 "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; else "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; fi; rc=$?; ` +

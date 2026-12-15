@@ -38,6 +38,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    advances or returns the story; holds a story whose sessions
                                                    lapse twice; --once is one sweep that waits for its sessions
 Work
+    satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as

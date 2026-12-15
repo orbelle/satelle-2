@@ -55,7 +55,8 @@ STATUS IN THIS BUILD: satelle serve runs a presented station's checks. In observ
 recorded as would_refuse (with the resolved mode and applied_mode) and the story follows next; in enforce
 mode it returns along return within rounds, else it is held. A fields-only start station runs at story new,
 without waiting for the host suite slot. Policy apply places existing stories without running gates.
-Judge, approval and word gates come later: a station with one waits ("judge gates not built").
+satelle serve runs judge and approval stations through the judge runner (satelle judge ID runs one by hand;
+satelle help judges). Word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite
