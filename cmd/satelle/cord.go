@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"golang.org/x/term"
 )
 
 func askCommand(args []string, g globals) error {
@@ -33,8 +34,12 @@ func askCommand(args []string, g globals) error {
 	if file == "" {
 		return errors.New(use)
 	}
+	bound := os.Getenv("SATELLE_ITEM")
+	if bound != "" && item != "" && item != bound {
+		return refused(fmt.Errorf("--item %s is not %s, the item this session holds", item, bound))
+	}
 	if item == "" {
-		item = os.Getenv("SATELLE_ITEM")
+		item = bound
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -101,9 +106,18 @@ func answerCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	// A person answer is the OS user's principal. -actor cannot pose as
+	// someone else, including an agent posing as a person. A remote answer
+	// is the hub token, which Answer refuses unless that principal is a person.
+	f, actor, err := openLedger(dir, "")
 	if err != nil {
 		return err
+	}
+	if g.actor != "" && g.actor != actor {
+		return refused(fmt.Errorf("-actor %s is not the principal mapped to this OS user (%s); a person answer cannot pose as someone else", g.actor, actor))
+	}
+	if f.Local != nil && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return refused(errors.New("answering is a person's act and needs an interactive terminal"))
 	}
 	if err := f.Answer(actor, req, answer, receipt); err != nil {
 		return refused(err)

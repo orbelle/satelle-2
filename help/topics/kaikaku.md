@@ -37,7 +37,7 @@ land = "sh .satelle/scripts/land.sh"
 [jidoka]
 repeat = 2
 window = "14d"
-correction = "correction"
+correction = "substrate"
 ~~~
 
 ~~~toml
@@ -107,29 +107,6 @@ next = "done"
 terminal = true
 ~~~
 
-~~~toml
-# .satelle/workflows/correction.toml
-name = "correction"
-kind = "story"
-prefix = "sto"
-version = 1
-start = "propose"
-
-[stations.propose]
-role = "developer"
-skill = "recover"
-worktree = true
-scope.write = [".satelle/**"]
-scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
-gates = ["scope"]
-return = "propose"
-rounds = 2
-next = "done"
-
-[stations.done]
-terminal = true
-~~~
-
 EXAMPLE
 
     satelle principal add claude --kind agent --roles developer
@@ -140,11 +117,14 @@ EXAMPLE
 DIAGNOSTICS
 
 policy apply refuses: a revision with validation errors (exit 2), a revision that is not the main tip, an actor
-who is not a person with role owner (unless SATELLE_ITEM is an active item at an apply station), a kind prefix
-that changes under existing items or that items of another kind carry, a changed workflow at the same version, a
-removed member or a dropped command under an item, a removed station under an item with no migration map, and a
-person's apply once a substrate workflow is applied. validate itself refuses a prefix that is not three
-lowercase letters, two prefixes for one kind, a request prefix other than req, and two kinds sharing a prefix
-(stories keep sto unless a workflow redeclares kind story). Advisory no-process-route until a workflow writes
-.satelle/ and passes policy-validate (a check whose command is satelle validate, or the policy-validate builtin)
-before an apply station, and jidoka.correction names a workflow.
+who is not a person with role owner, a kind prefix that changes under existing items or that items of another
+kind carry, a changed workflow at the same version, a removed member or a dropped command under an item, a
+removed station under an item with no migration map, and a person's apply once a substrate workflow is applied.
+After that, only an item at the apply station applies, and only the revision its land station recorded, while
+it holds a live lease (SATELLE_ITEM and SATELLE_EPOCH). The item then leaves the station. validate itself
+refuses a prefix that is not three lowercase letters, two prefixes for one kind, a request prefix other than
+req, and two kinds sharing a prefix (stories keep sto unless a workflow redeclares kind story). Error
+ungated-apply: an apply station is reachable from the start without a policy-validate check and a review gate.
+Advisory no-process-route until a workflow writes .satelle/ and passes policy-validate (a check whose command
+is satelle validate, or the policy-validate builtin) before an apply station, and jidoka.correction names a
+workflow.

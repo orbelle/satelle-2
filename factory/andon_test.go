@@ -3,6 +3,7 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -38,6 +39,14 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := f.update(func(s *State) error {
+		it := s.Items[story.ID]
+		it.Epoch = 4
+		it.Lease = &Lease{Owner: "bob", Epoch: 4, Until: time.Now().Add(time.Hour).UnixMilli()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.Ask("bob", AskFile{Kind: "decision", Policy: "paid-service", Question: "one option?", Options: []AndonOption{{ID: "only"}}}); err == nil {
 		t.Fatal("a decision with one option")
 	}
@@ -52,8 +61,18 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Items[story.ID].CheckWait == nil || s.Items[story.ID].CheckWait.Gate != "andon" || s.Items[story.ID].CheckWait.Cause != r.ID {
-		t.Fatalf("story did not wait: %+v", s.Items[story.ID].CheckWait)
+	waited := s.Items[story.ID]
+	if waited.CheckWait == nil || waited.CheckWait.Gate != "andon" || waited.CheckWait.Cause != r.ID || waited.Lease != nil || waited.Epoch != 5 {
+		t.Fatalf("story did not wait with its lease ended: %+v", waited)
+	}
+	fenced := false
+	for _, e := range s.Events {
+		if e.Operation == "request.new" && e.Subject == r.ID && strings.Contains(e.Evidence, `"fenced_epoch":4`) {
+			fenced = true
+		}
+	}
+	if !fenced {
+		t.Fatal("request.new did not record the fenced epoch")
 	}
 	if _, err := f.Ask("bob", decision("Pay for the lookup API?", story.ID)); err == nil || !strings.Contains(err.Error(), "open request") {
 		t.Fatalf("duplicate: %v", err)
@@ -107,5 +126,16 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	}
 	if _, err := f.Ask("bob", decision("third extra?", "")); err == nil || !strings.Contains(err.Error(), "cap") {
 		t.Fatalf("cap: %v", err)
+	}
+	// The cap is this asker's requests with no item. Another item, and another
+	// asker with no item, are not blocked by it.
+	if _, err := f.Ask("bob", decision("on the story?", story.ID)); err != nil {
+		t.Fatalf("cap is per item: %v", err)
+	}
+	if err := f.AddPrincipal("bob", "ada", kernel.Principal{Person: true, Roles: []string{"operator"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Ask("ada", decision("ada asks?", "")); err != nil {
+		t.Fatalf("cap is per asker when there is no item: %v", err)
 	}
 }

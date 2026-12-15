@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func validateCommand(args []string) error {
@@ -38,7 +39,7 @@ func validateCommand(args []string) error {
 	var ledgerState *factory.State
 	if project != "" {
 		repo = filepath.Dir(project)
-		state, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+		state, err := replica.Snapshot(filepath.Join(project, "runtime"))
 		if err == nil {
 			auth, ledgerState = state.Authority, state
 		} else if !errors.Is(err, os.ErrNotExist) {

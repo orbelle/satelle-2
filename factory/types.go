@@ -154,7 +154,7 @@ type Item struct {
 type Andon struct {
 	Policy, Mode, Role, Kind, Question, Why string
 	Options                                 []AndonOption
-	Item                                    string
+	Item, Asker                             string
 	Status                                  string
 	Answer, AnsweredBy, Receipt             string
 	Verdict, Screener, Family               string
@@ -220,4 +220,6 @@ type Factory struct {
 	Origin Origin
 	// Clock is the hub's clock for kernel leases; nil means time.Now.
 	Clock func() time.Time
+	// Guard checks a remote command against the current history under the store lock.
+	Guard func(*State) error
 }

@@ -104,6 +104,7 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 				// Sampling time alone is not a change. A lease may expire
 				// without advancing the ledger, so compare more than head.
 				f.At = u.f.At
+				f.Hub.AgeMS = u.f.Hub.AgeMS // elapsed sampling time alone is not a ledger change
 				if !reflect.DeepEqual(f, u.f) {
 					if err := json.NewEncoder(out).Encode(u.f); err != nil {
 						return err

@@ -13,7 +13,9 @@ import (
 
 // storyDoneWriteBack writes state = "done" and revision into the story file
 // the item was raised from, so file and ledger agree (appendix A.2).
-func storyDoneWriteBack(f *factory.Factory, project, id, revision string) error {
+func storyDoneWriteBack(f interface {
+	Snapshot() (*factory.State, error)
+}, project, id, revision string) error {
 	s, err := f.Snapshot()
 	if err != nil {
 		return err

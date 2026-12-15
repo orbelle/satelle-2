@@ -487,9 +487,19 @@ func (f *Factory) locked(create bool, fn func() error) error {
 
 func (f *Factory) update(fn func(*State) error) error {
 	return f.locked(false, func() error {
+		// Joining never converts an old local ledger into another authority.
+		// Legacy callers must not write a shadow history beside a replica.
+		if _, err := os.Lstat(filepath.Join(f.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("joined replica: submit the command to the hub")
+		}
 		s, upgraded, err := f.snapshot()
 		if err != nil {
 			return err
+		}
+		if f.Guard != nil {
+			if err := f.Guard(s); err != nil {
+				return err
+			}
 		}
 		s.origin = f.Origin
 		if upgraded {

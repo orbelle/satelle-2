@@ -4,8 +4,7 @@
 build:
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle
 
-build-server:
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle-server-2
+build-server: build
 
 dist:
 	go run ./cmd/dist

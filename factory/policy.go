@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -306,40 +307,87 @@ func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item
 // DefaultBranch). Later applies use the branch recorded at the first; a
 // different branch is refused.
 func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
-	return f.applyPolicy(actor, "", branch, load)
+	return f.applyPolicy(actor, "", 0, branch, load)
 }
 
-// ApplyFromStation is policy apply run by an item standing at a station
-// whose action is apply. A person is refused once a substrate workflow is
-// applied (ApplyPolicy); the workflow's apply station is the writer after
-// that. Locally the actor is attribution (SPEC 15.4), not a second check.
-func (f *Factory) ApplyFromStation(actor, item, branch string, load PolicySource) (ApplyReport, error) {
+// ApplyFromStation applies the revision an item's land station recorded.
+// The item must be active at a station whose action is apply, the actor must
+// hold that item's live lease at epoch, and rev must be the sha the land
+// station recorded. The apply and the move off that station are one
+// transaction, so the same item cannot apply again.
+func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	return f.applyPolicy(actor, item, branch, load)
+	return f.applyPolicy(actor, item, epoch, branch, load)
 }
 
-func (f *Factory) applyPolicy(actor, via, branch string, load PolicySource) (ApplyReport, error) {
+// RecordLanding records the revision a land station merged and moves the
+// item onto the following apply station. The lease stays, at the same epoch,
+// so that session can apply. rev is the merge sha, a commit id.
+func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
+	if !commitShape.MatchString(rev) {
+		return fmt.Errorf("a landing records a commit ID, got %q", rev)
+	}
+	return f.update(func(s *State) error {
+		if !s.Blank {
+			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
+		}
+		it, err := s.held(actor, id, epoch, f.now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		if !active(it) || s.Policy == nil {
+			return fmt.Errorf("%s is not at a land station", id)
+		}
+		flow, ok := s.Policy.Workflow(it.Workflow)
+		st, declared := flow.Stations[it.Station]
+		next, nextOK := flow.Stations[st.Next]
+		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
+			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
+		}
+		landedAt := it.Station
+		s.record(actor, "item.land", it.ID, landedAt, mustJSON(map[string]any{"revision": rev}))
+		it.Completed = append(it.Completed, landedAt)
+		it.Station = st.Next
+		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
+		return nil
+	})
+}
+
+func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
 		}
+		var applying *Item
+		var landed, applyStation, advanceTo string
 		if via != "" {
 			it := s.Items[via]
-			action := ""
+			var flow kernel.Flow
+			var st kernel.Station
+			ok := false
 			if it != nil && s.Policy != nil {
-				if flow, ok := s.Policy.Workflow(it.Workflow); ok {
-					action = flow.Stations[it.Station].Action
+				flow, ok = s.Policy.Workflow(it.Workflow)
+				if ok {
+					st = flow.Stations[it.Station]
 				}
 			}
-			if it == nil || !active(it) || action != "apply" {
+			if it == nil || !active(it) || !ok || st.Action != "apply" {
 				return fmt.Errorf("%s is not an active item at a station whose action is apply", via)
 			}
-			if _, ok := s.Authority[actor]; !ok {
-				return fmt.Errorf("principal %q is not declared; policy apply from %s needs a declared principal", actor, via)
+			if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+				return err
 			}
+			landed = landedRevision(s, via)
+			if landed == "" {
+				return fmt.Errorf("%s has no revision recorded by its land station", via)
+			}
+			if st.Next == "" {
+				return fmt.Errorf("%s is at an apply station with no next station", via)
+			}
+			applying, applyStation, advanceTo = it, it.Station, st.Next
 			rep.Via = via
 			rep.Previous = s.Policy.Revision
 		} else {
@@ -380,8 +428,11 @@ func (f *Factory) applyPolicy(actor, via, branch string, load PolicySource) (App
 		if err != nil {
 			return err
 		}
-		if !regexp.MustCompile(`^[0-9a-f]{40,64}$`).MatchString(rev) {
+		if !commitShape.MatchString(rev) {
 			return fmt.Errorf("policy apply needs a resolved commit ID, got %q", rev)
+		}
+		if via != "" && rev != landed {
+			return fmt.Errorf("%s landed %s; %s is not that revision", via, short(landed), short(rev))
 		}
 		rep.Revision = rev
 		if s.Policy != nil && s.Policy.Revision == rev {
@@ -433,6 +484,32 @@ func (f *Factory) applyPolicy(actor, via, branch string, load PolicySource) (App
 		}
 		s.record(actor, "policy.apply", rev, "", mustJSON(evidence))
 		migrateItems(s, actor, rev, moves)
+		if applying != nil && applying.Station == applyStation {
+			flow, ok := s.Policy.Workflow(applying.Workflow)
+			nxt, declared := flow.Stations[advanceTo]
+			if !ok || !declared {
+				return fmt.Errorf("%s leaves %s for %q, which the applied policy does not declare", via, applyStation, advanceTo)
+			}
+			fenced := uint64(0)
+			if applying.Lease != nil {
+				fenced = applying.Lease.Epoch
+			}
+			applying.Completed = append(applying.Completed, applying.Station)
+			applying.Station = advanceTo
+			if nxt.Terminal {
+				applying.Done = true
+				applying.Route = Route(flow)
+			}
+			ev := map[string]any{"policy": rev}
+			if fenced != 0 {
+				ev["fenced_epoch"] = fenced
+			}
+			s.record(actor, "item.advance", applying.ID, advanceTo, mustJSON(ev))
+			if applying.Lease != nil {
+				applying.Lease = nil
+				applying.Epoch++
+			}
+		}
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
@@ -460,6 +537,26 @@ func (f *Factory) applyPolicy(actor, via, branch string, load PolicySource) (App
 }
 
 var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+var commitShape = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+
+// landedRevision is the sha the item's land station last recorded.
+func landedRevision(s *State, id string) string {
+	var rev string
+	for i := range s.Events {
+		e := s.Events[i]
+		if e.Operation != "item.land" || e.Subject != id {
+			continue
+		}
+		var ev struct {
+			Revision string `json:"revision"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Revision != "" {
+			rev = ev.Revision
+		}
+	}
+	return rev
+}
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 

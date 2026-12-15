@@ -48,5 +48,8 @@ no role or no version; a screening roster that is unknown or empty; screening wi
 STATUS IN THIS BUILD: satelle ask --file F raises a request and satelle answer REQ ANSWER resolves a forwarded
 one (a person with the policy's role, and only when SATELLE_ITEM is unset). Decision, approval and person
 requests are forwarded unscreened — the screener roster is declared and is not launched — so they show in the
-frame's approvals and in satelle tui. A delegated policy is settled without the operator. An exact duplicate and
-a request past open_cap are refused. A launched screener is a later stage.
+frame's approvals and in satelle tui. The open cap counts one item's open requests (or one asker's, when the
+request names no item). A forwarded request ends the item's lease. When SATELLE_ITEM is set, --item must equal
+it. A delegated policy is settled without the operator and does not end a lease. An exact duplicate and a
+request past that cap are refused. answer is the OS user's principal, on an interactive terminal; -actor cannot
+name a different principal. A launched screener is a later stage.

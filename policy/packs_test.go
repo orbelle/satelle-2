@@ -30,7 +30,7 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 		!slices.Equal(propose.Scope.Write, []string{".satelle/**"}) || slices.Contains(propose.Scope.Write, "**") {
 		t.Fatalf("substrate route: %+v", sub.Stations)
 	}
-	if kaikaku.Jidoka.Correction != "correction" || kaikaku.Jidoka.Repeat != 2 || kaikaku.Workflows["correction"].Kind != "story" {
+	if kaikaku.Jidoka.Correction != "substrate" || kaikaku.Jidoka.Repeat != 2 || kaikaku.Workflows["substrate"].Kind != "story" || kaikaku.Workflows["correction"].Kind != "" {
 		t.Fatalf("jidoka: %+v", kaikaku.Jidoka)
 	}
 	if !strings.HasPrefix(kaikaku.Members["self"].Commands["validate"], "satelle validate") {

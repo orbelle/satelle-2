@@ -87,7 +87,7 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 				return fmt.Errorf("%s is already waiting on %s", ask.Item, w.Gate)
 			}
 		}
-		if err := ask.capacity(s); err != nil {
+		if err := ask.capacity(s, actor); err != nil {
 			return err
 		}
 		id, err := ledger.NewID(s.Prefix(RequestKind), func(id string) bool { return s.Items[id] != nil })
@@ -102,13 +102,21 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		it := &Item{ID: id, Kind: RequestKind, Fields: map[string]string{"title": ask.Question}, Andon: &Andon{
 			Policy: ask.Policy, Mode: pol.Mode, Role: pol.Role, Kind: ask.Kind,
 			Question: ask.Question, Why: ask.Why, Options: slices.Clone(ask.Options),
-			Item: ask.Item, Status: status, Verdict: verdict, Screener: screener, Unscreened: forward,
+			Item: ask.Item, Asker: actor, Status: status, Verdict: verdict, Screener: screener, Unscreened: forward,
 		}}
 		s.Items[id] = it
-		s.record(actor, "request.new", id, "", mustJSON(map[string]any{
+		fenced := uint64(0)
+		if forward && linked != nil && linked.Lease != nil {
+			fenced = linked.Lease.Epoch
+		}
+		evidence := map[string]any{
 			"policy": ask.Policy, "mode": pol.Mode, "kind": ask.Kind, "question": ask.Question,
-			"why_unsettled": ask.Why, "item": ask.Item, "checked": ask.Checked, "evidence": ask.Evidence,
-		}))
+			"why_unsettled": ask.Why, "item": ask.Item, "asker": actor, "checked": ask.Checked, "evidence": ask.Evidence,
+		}
+		if fenced != 0 {
+			evidence["fenced_epoch"] = fenced
+		}
+		s.record(actor, "request.new", id, "", mustJSON(evidence))
 		s.record("satelle", "request.screened", id, "", mustJSON(map[string]any{
 			"verdict": verdict, "screener": screener, "unscreened": forward, "family": "",
 		}))
@@ -116,6 +124,10 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 			it.Done = true
 		} else if linked != nil {
 			linked.CheckWait = &CheckWait{Gate: "andon", Cause: id}
+			if linked.Lease != nil {
+				linked.Lease = nil
+				linked.Epoch++
+			}
 		}
 		r = Result{ID: id, Item: it}
 		return nil
@@ -151,16 +163,22 @@ func (ask AskFile) matches(mode string) error {
 	return nil
 }
 
-func (ask AskFile) capacity(s *State) error {
+func (ask AskFile) capacity(s *State, asker string) error {
 	open := 0
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
 		if it.Kind != RequestKind || it.Andon == nil || it.Done || it.Cancelled {
 			continue
 		}
-		open++
 		if it.Andon.Policy == ask.Policy && it.Andon.Item == ask.Item && it.Andon.Question == ask.Question {
 			return fmt.Errorf("an open request %s already asks %q on policy %s", id, ask.Question, ask.Policy)
+		}
+		same := it.Andon.Item == "" && it.Andon.Asker == asker
+		if ask.Item != "" {
+			same = it.Andon.Item == ask.Item
+		}
+		if same {
+			open++
 		}
 	}
 	capn := s.Policy.Requests.Screening.OpenCap

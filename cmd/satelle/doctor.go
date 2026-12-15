@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func doctorCommand(args []string, g globals) error {
@@ -34,7 +34,7 @@ func doctorCommand(args []string, g globals) error {
 		return err
 	}
 	opts := installOptions(repo)
-	s, err := (&factory.Factory{Dir: dir}).Snapshot()
+	s, err := replica.Snapshot(dir)
 	if err != nil {
 		return err
 	}

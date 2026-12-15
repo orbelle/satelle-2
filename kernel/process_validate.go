@@ -24,6 +24,7 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		out = append(out, diagnoseMode(file, "mode", f.Mode)...)
 		out = append(out, p.diagnoseWork(file, f, auth)...)
 		out = append(out, p.diagnoseShapeGates(file, f)...)
+		out = append(out, p.diagnoseApply(file, f)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}
 	_, kinds := p.Kinds()
@@ -257,6 +258,35 @@ route:
 	}
 	if !scoped {
 		out = append(out, diagnostic(file, stationLocation(name)+".gates", "tree-writing station lacks a scope gate", "out-of-scope changes can advance unchecked", "add a scope builtin check before another writer or review"))
+	}
+	return out
+}
+
+// diagnoseApply reports an apply station reachable from the start without
+// both a policy-validate check and a review gate (judge or approval).
+func (p Process) diagnoseApply(file string, f Flow) Diagnostics {
+	validated, reviewed := false, false
+	seen := map[string]bool{}
+	var out Diagnostics
+	for at := f.Start; at != "" && !seen[at]; {
+		st, ok := f.Stations[at]
+		if !ok {
+			break
+		}
+		seen[at] = true
+		for _, key := range st.Gates {
+			g := p.Gates[key]
+			if p.policyValidate(g) {
+				validated = true
+			}
+			if g.Kind == "judge" || g.Kind == "approval" {
+				reviewed = true
+			}
+		}
+		if st.Action == "apply" && (!validated || !reviewed) {
+			out = append(out, diagnostic(file, stationLocation(at), "ungated-apply: an apply station is reachable without a policy-validate check and a review gate", "a revision can be applied that no gate reviewed", "put a policy-validate check and a judge or approval on the path before apply"))
+		}
+		at = st.Next
 	}
 	return out
 }

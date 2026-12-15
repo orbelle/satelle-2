@@ -2,7 +2,7 @@ One hub writes the ledger; machines read a verified replica.
 
 MECHANISM
 
-Every factory has exactly one hub: satelle serve on the factory host, or satelle.dev. On a single machine with no
+Every factory has exactly one hub: satelle hub serve on the factory host. On a single machine with no
 hub named, the CLI opens .satelle/runtime/ directly and is its own hub. Every write (story new, claim, push,
 present, apply, ...) is one transaction at the hub. Each event records actor, actor kind (person, agent or
 satelle), session, host and time and is hash-chained: hash = sha256(prev || canonical JSON). The hub has an ID
@@ -10,14 +10,18 @@ satelle), session, host and time and is hash-chained: hash = sha256(prev || cano
 
 FORMAT
 
-    hub = "https://factory-host.lan:7443"     # satelle.toml; omit on a single machine
-    # .satelle/hub.local.toml (machine-local): token_file = "~/.config/satelle/tokens/<factory>"
-    satelle status --json                      # includes ledger {schema, hub_id, seq, head}
+    satelle hub serve --addr HOST:PORT --data DIR [--tls-cert CERT --tls-key KEY]
+    satelle hub token add PRINCIPAL            # local owner, one per machine; prints the secret once
+    satelle hub join URL --token TOKEN         # in a fresh control clone; machine-local settings only
+    satelle sync                               # pull now, replay pending observations
+    satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
 
 EXAMPLE
 
-    satelle status --json | jq .ledger
+    satelle hub join https://factory-host.lan:7443 --token TOKEN
+    satelle sync
+    satelle story list
 
-DIAGNOSTICS: a tampered event (actor, kind, chain) makes every reader refuse the ledger.
-
-STATUS IN THIS BUILD: the local ledger and its hash chain are built; serve, pull and replicas arrive later.
+DIAGNOSTICS: use TLS off loopback. If unreachable, read locally and retry writes after checking sync.
+On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive
+the replica and outbox, never merge them. See docs/HOSTING.md for setup and recovery.

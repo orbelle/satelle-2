@@ -23,7 +23,7 @@ name = "my-repo"
 repeat = 2
 window = "14d"
 refusals = 3
-correction = "correction"
+correction = "substrate"
 ~~~
 
 DIAGNOSTICS

@@ -72,8 +72,9 @@ func storyNew(ctx context.Context, dir, project, actor, path string) error {
 		return refused(err)
 	}
 	fmt.Println(r.ID)
-	if project != "" && r.Item.Station != "" {
-		if err := gate.Intake(ctx, f, filepath.Dir(project), r.ID); err != nil {
+	if f.Local != nil && project != "" && r.Item.Station != "" {
+		f.Local.Origin = f.Origin
+		if err := gate.Intake(ctx, f.Local, filepath.Dir(project), r.ID); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", r.ID, err)
 		}
 	}
@@ -179,7 +180,9 @@ var writeBackPrepared = func() {}
 
 // principalForOSUser maps the OS user to the one principal declaring it.
 // Locally this is attribution, not authentication (SPEC 15.4).
-func principalForOSUser(f *factory.Factory) (string, error) {
+func principalForOSUser(f interface {
+	Snapshot() (*factory.State, error)
+}) (string, error) {
 	owner, err := localOwner()
 	if err != nil {
 		return "", err

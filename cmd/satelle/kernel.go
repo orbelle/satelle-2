@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // errRefused marks a refusal: the command was understood and Satelle said
@@ -125,12 +127,21 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*factory.Factory, string, error) {
-	f, err := factory.Open(dir)
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := replica.Open(dir)
 	if err != nil {
 		return nil, "", err
 	}
 	f.Origin = localOrigin()
+	if f.Local == nil {
+		if _, ok := f.Age(); !ok {
+			return nil, "", refused(replica.ErrQuarantined)
+		}
+		if actor != "" && actor != f.Principal {
+			return nil, "", refused(errors.New("actor does not match hub token"))
+		}
+		return f, f.Principal, nil
+	}
 	if actor == "" {
 		if actor, err = principalForOSUser(f); err != nil {
 			return nil, "", err
@@ -227,30 +238,17 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	load := func(auth kernel.Authority, control string) (kernel.Process, string, error) {
-		p, d, err := policy.Validate(repo, rev, auth)
-		ds, loadErr = d, err
-		if err != nil {
-			return kernel.Process{}, "", err
-		}
-		// The control branch comes from the ledger (or the owner at the first
-		// apply), never from the candidate: until landing is automated, only
-		// its merged tip may apply, and the candidate must keep it.
-		if declared := cmp.Or(p.Members["self"].Main, factory.DefaultBranch); declared != control {
-			return kernel.Process{}, "", fmt.Errorf("%s declares members.self.main = %q, but the control branch is %q; the control branch is set at the first apply (--branch) and a candidate cannot move it", rev, declared, control)
-		}
-		tips := policy.MainTips(repo, control)
-		if !slices.Contains(tips, p.Revision) {
-			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
-				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
-		}
-		return p.Process, p.Revision, nil
-	}
+	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e })
 	var rep factory.ApplyReport
 	if via != "" {
-		rep, err = f.ApplyFromStation(actor, via, branch, load)
+		raw := os.Getenv("SATELLE_EPOCH")
+		epoch, nerr := strconv.ParseUint(raw, 10, 64)
+		if raw == "" || nerr != nil || epoch == 0 {
+			return refused(errors.New("policy apply under SATELLE_ITEM needs SATELLE_EPOCH matching a live lease on that item"))
+		}
+		rep, err = f.ApplyFromStation(actor, via, epoch, branch, source)
 	} else {
-		rep, err = f.ApplyPolicy(actor, branch, load)
+		rep, err = f.ApplyPolicy(actor, branch, source)
 	}
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
@@ -312,10 +310,40 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	if err := f.AddPrincipal(actor, args[1], p); err != nil {
+	if f.Local == nil {
+		return refused(errors.New("grant principals on the hub host"))
+	}
+	f.Local.Origin = f.Origin
+	if err := f.Local.AddPrincipal(actor, args[1], p); err != nil {
 		return refused(err)
 	}
 	out, _ := json.Marshal(p)
 	fmt.Printf("principal %s: %s (granted by %s)\n", args[1], out, actor)
 	return nil
+}
+
+// Both a direct apply and a remote request resolve and validate on the hub
+// checkout. A remote caller sends a commit ID, never workflow definitions.
+func appliedSource(repo, rev string, report func(kernel.Diagnostics, error)) factory.PolicySource {
+	return func(auth kernel.Authority, control string) (kernel.Process, string, error) {
+		p, d, err := policy.Validate(repo, rev, auth)
+		if report != nil {
+			report(d, err)
+		}
+		if err != nil {
+			return kernel.Process{}, "", err
+		}
+		// The control branch comes from the ledger (or the owner at the first
+		// apply), never from the candidate: until landing is automated, only
+		// its merged tip may apply, and the candidate must keep it.
+		if declared := cmp.Or(p.Members["self"].Main, factory.DefaultBranch); declared != control {
+			return kernel.Process{}, "", fmt.Errorf("%s declares members.self.main = %q, but the control branch is %q; the control branch is set at the first apply (--branch) and a candidate cannot move it", rev, declared, control)
+		}
+		tips := policy.MainTips(repo, control)
+		if !slices.Contains(tips, p.Revision) {
+			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
+				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
+		}
+		return p.Process, p.Revision, nil
+	}
 }

@@ -2,8 +2,10 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,13 +14,14 @@ import (
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/policy"
+	"golang.org/x/sys/unix"
 )
 
 // The kaikaku and andon packs, applied with jidoka-delivery, are a clean
 // policy. A station rename needs a migration map. After the substrate
-// workflow is applied a person cannot apply; an item at the apply station
-// can. Requests show in the frame and the TUI, and a repeated fault opens
-// one correction story.
+// workflow is applied a person cannot apply, and a bare SATELLE_ITEM cannot
+// either. Requests show in the frame and the TUI, and a repeated fault opens
+// one correction story on substrate.
 func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
@@ -63,20 +66,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	}
 
 	overlayKaikaku(t, project)
-	writeFile(t, filepath.Join(project, "workflows", "ship.toml"), `name = "ship"
-kind = "story"
-prefix = "sto"
-version = 1
-start = "apply"
-
-[stations.apply]
-action = "apply"
-next = "done"
-
-[stations.done]
-terminal = true
-`)
-	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") {
+	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") || strings.Contains(out, "ungated-apply") {
 		t.Fatalf("combined policy: %s", out)
 	}
 	commit(t, repo, "kaikaku and andon")
@@ -86,19 +76,15 @@ terminal = true
 	if station(t, c, repo, change) != "propose" {
 		t.Fatalf("process story at %s", station(t, c, repo, change))
 	}
-	ship := raise(t, c, repo, "Apply from the station", "ship")
-	if station(t, c, repo, ship) != "apply" {
-		t.Fatalf("apply story at %s", station(t, c, repo, ship))
-	}
-	shipFile := filepath.Join(project, "workflows", "ship.toml")
-	writeFile(t, shipFile, strings.Replace(read(t, shipFile), "version = 1", "version = 2", 1))
-	commit(t, repo, "ship v2")
+	flow = filepath.Join(project, "workflows", "substrate.toml")
+	writeFile(t, flow, strings.Replace(read(t, flow), "version = 1", "version = 2", 1))
+	commit(t, repo, "substrate v2")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "apply station") {
 		t.Fatal(out)
 	}
-	code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + ship}, "policy", "apply", "HEAD")
-	if code != 0 || !strings.Contains(out, "via "+ship) {
-		t.Fatalf("apply from the station: %d %s %s", code, out, errOut)
+	code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + change}, "policy", "apply", "HEAD")
+	if code != 2 || !strings.Contains(out+errOut, "SATELLE_EPOCH") {
+		t.Fatalf("apply with a bare item: %d %s %s", code, out, errOut)
 	}
 
 	ask := filepath.Join(testutil.TempDir(t), "ask.toml")
@@ -129,7 +115,10 @@ consequence = "Acceptance 2 stays unmet."
 	if err := json.Unmarshal([]byte(c.expect(0, repo, "tui", "--once", "--json")), &fr); err != nil || len(fr.Approvals) != 1 {
 		t.Fatalf("tui json: %+v %v", fr.Approvals, err)
 	}
-	c.expect(0, repo, "answer", req, "pay")
+	if out := c.expect(2, repo, "-actor", "claude", "answer", req, "pay"); !strings.Contains(out, "-actor") {
+		t.Fatalf("agent posed as a person: %s", out)
+	}
+	c.expectTTY(0, repo, "answer", req, "pay")
 	if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil || len(fr.Approvals) != 0 {
 		t.Fatalf("after answer: %+v %v", fr.Approvals, err)
 	}
@@ -177,7 +166,7 @@ consequence = "Acceptance 2 stays unmet."
 		t.Fatal(err)
 	}
 	it := s.Items[corr]
-	if it == nil || it.Fields["origin"] != "jidoka" || it.Workflow != "correction" ||
+	if it == nil || it.Fields["origin"] != "jidoka" || it.Workflow != "substrate" ||
 		!strings.Contains(it.Fields["evidence"], first) || !strings.Contains(it.Fields["evidence"], second) ||
 		!strings.HasPrefix(it.Fields["title"], "Correct process: unit") {
 		t.Fatalf("correction item: %+v", it)
@@ -229,7 +218,6 @@ func copyPackFile(t *testing.T, pack, name, dest string) {
 func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
 	copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
-	copyPackFile(t, "kaikaku", "workflows/correction.toml", filepath.Join(project, "workflows", "correction.toml"))
 	copyPackFile(t, "andon", "requests.toml", filepath.Join(project, "requests.toml"))
 	gates := read(t, filepath.Join(project, "gates.toml"))
 	if !strings.Contains(gates, "process-approve") {
@@ -244,7 +232,7 @@ process-approve = { kind = "approval", role = "reviewer" }
 		writeFile(t, filepath.Join(project, "agents.toml"), agents+"constitution = [\"grok\"]\n")
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
-	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"correction\"\n", 1)
+	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"substrate\"\n", 1)
 	settings = strings.Replace(settings, "pr = \"sh .satelle/scripts/pr.sh\"\n",
 		"pr = \"sh .satelle/scripts/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n", 1)
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings)
@@ -277,6 +265,42 @@ func station(t *testing.T, c *cli, repo, id string) string {
 	}
 	t.Fatalf("no story %s", id)
 	return ""
+}
+
+// expectTTY runs satelle with stdin on a terminal, which answer requires.
+func (c *cli) expectTTY(code int, dir string, args ...string) string {
+	c.t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer master.Close()
+	fd := int(master.Fd())
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		c.t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer slave.Close()
+	cmd := exec.Command(c.bin, args...)
+	cmd.Dir, cmd.Stdin = dir, slave
+	cmd.Env = append(os.Environ(), c.env...)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	runErr := cmd.Run()
+	if _, ok := runErr.(*exec.ExitError); runErr != nil && !ok {
+		c.t.Fatal(runErr)
+	}
+	if cmd.ProcessState.ExitCode() != code {
+		c.t.Fatalf("satelle %v: exit %d, want %d\n%s%s", args, cmd.ProcessState.ExitCode(), code, stdout.String(), stderr.String())
+	}
+	return stdout.String() + stderr.String()
 }
 
 func firstLine(s string) string {

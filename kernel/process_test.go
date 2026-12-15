@@ -198,12 +198,14 @@ func TestValidateCommandIsTheProcessRoute(t *testing.T) {
 		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
 			"scope":    {Kind: "check", Builtin: "scope"},
 			"validate": {Kind: "check", Command: "validate"},
+			"approve":  {Kind: "approval", Role: "reviewer"},
 		}},
 		Workflows: map[string]Flow{
 			"substrate": {Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "propose",
 				Stations: map[string]Station{
 					"propose":  {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "validate"},
-					"validate": {Gates: []string{"scope", "validate"}, Failure: "propose", Rounds: 2, Next: "apply"},
+					"validate": {Gates: []string{"scope", "validate", "approve"}, Failure: "propose", Rounds: 2, Next: "review"},
+					"review":   {Gates: []string{"approve"}, Failure: "propose", Rounds: 2, Next: "apply"},
 					"apply":    {Action: "apply", Next: "done"},
 					"done":     {Terminal: true},
 				}},
@@ -218,6 +220,16 @@ func TestValidateCommandIsTheProcessRoute(t *testing.T) {
 	}{"ask": {Mode: "decision", Role: "operator", Version: 1}}
 	if got := p.Diagnose(nil); len(got) != 0 {
 		t.Fatal(got)
+	}
+	stations := p.Workflows["substrate"].Stations
+	stations["validate"] = Station{Gates: []string{"scope", "validate"}, Failure: "propose", Rounds: 2, Next: "apply"}
+	if errs := p.Diagnose(nil).Errors(); len(errs) == 0 || !strings.Contains(errs.Error(), "ungated-apply") {
+		t.Fatalf("apply without a review gate: %v", errs)
+	}
+	p.Workflows["ship"] = Flow{Name: "ship", Kind: "story", Prefix: "sto", Version: 1, Start: "apply",
+		Stations: map[string]Station{"apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}
+	if errs := p.Diagnose(nil).Errors(); !strings.Contains(errs.Error(), "ungated-apply") || !strings.Contains(errs.Error(), "ship") {
+		t.Fatalf("apply with no gates: %v", errs)
 	}
 }
 

@@ -1,0 +1,242 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/pool"
+)
+
+var commitID = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
+
+type Server struct {
+	Policy  func(string) factory.PolicySource
+	Factory *factory.Factory
+	// Intake runs fields-only checks on a hub with a control checkout.
+	Intake func(context.Context, *factory.Factory, string) error
+}
+
+func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
+
+func PlainHTTPAllowedListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return net.ParseIP(host).IsLoopback() || strings.EqualFold(host, "localhost")
+}
+
+func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Satelle-Protocol", strconv.Itoa(Protocol))
+	rep := Reply{Protocol: Protocol}
+	respond := func(status int, message string) {
+		rep.Error = message
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(rep)
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(token) != 64 || len(r.Header.Values("Authorization")) != 1 {
+		respond(401, "invalid hub token")
+		return
+	}
+	principal, err := os.ReadFile(tokenPath(h.Factory.Dir, token))
+	if err != nil {
+		respond(401, "invalid hub token")
+		return
+	}
+	actor := string(principal)
+	s, err := h.Factory.Snapshot()
+	if err != nil {
+		respond(503, err.Error())
+		return
+	}
+	if _, ok := s.Authority[actor]; !ok || actor == "" {
+		respond(403, "unknown principal")
+		return
+	}
+	rep.Position, rep.Principal = At(s), actor
+	w.Header().Set("Satelle-Hub", s.HubID)
+	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
+		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
+		return
+	}
+	switch {
+	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
+		rep.State = s
+	case r.URL.Path == "/v1/events" && r.Method == "GET":
+		q := r.URL.Query()
+		after, err := strconv.ParseUint(q.Get("after"), 10, 64)
+		if err != nil {
+			respond(400, "expected after=N")
+			return
+		}
+		if wait := q.Get("wait"); wait != "" {
+			seconds, err := strconv.Atoi(strings.TrimSuffix(wait, "s"))
+			if err != nil || seconds < 0 || seconds > 30 {
+				respond(400, "wait must be 0..30 seconds")
+				return
+			}
+			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+			// The store publishes by atomic rename. Avoid folding the same
+			// ledger for every idle waiter four times a second.
+			var last os.FileInfo
+			for after == s.Sequence && time.Now().Before(deadline) {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(250 * time.Millisecond):
+				}
+				info, err := os.Stat(filepath.Join(h.Factory.Dir, "state.json"))
+				if err != nil {
+					respond(503, err.Error())
+					return
+				}
+				if last != nil && os.SameFile(info, last) && info.ModTime() == last.ModTime() {
+					continue
+				}
+				last = info
+				s, err = h.Factory.Snapshot()
+				if err != nil {
+					respond(503, err.Error())
+					return
+				}
+				rep.Position = At(s)
+			}
+		}
+		if after > s.Sequence {
+			respond(409, ErrDiverged.Error())
+			return
+		}
+		if after > 0 {
+			rep.Prev = s.Events[after-1].Hash
+		}
+		end := min(after+PageSize, s.Sequence)
+		for _, e := range s.Events[after:end] {
+			rep.Events = append(rep.Events, Event{e.Envelope(), e.Hash})
+		}
+		// The compact events do not carry full item fields. Send the fold once,
+		// at the exact head of the last page, without retransmitting history.
+		if after < end && end == s.Sequence && q.Get("fold") == "1" {
+			s.Events = nil
+			rep.State = s
+		}
+	case r.URL.Path == "/v1/command" && r.Method == "POST":
+		var c Command
+		if err := pool.DecodeCommand(w, r, 0, &c); err != nil {
+			respond(400, err.Error())
+			return
+		}
+		if c.Expected != "" && c.Expected != actor {
+			respond(403, pool.ErrActorMismatch.Error())
+			return
+		}
+		f := *h.Factory
+		f.Guard = func(current *factory.State) error {
+			if c.Base != nil {
+				if err := c.Base.Check(current); err != nil {
+					return err
+				}
+			}
+			if _, ok := current.Authority[actor]; !ok {
+				return errors.New("unknown principal")
+			}
+			switch c.Op {
+			case factory.OpBind, "renew.bound":
+				it := current.Items[c.Item]
+				if it == nil || it.Lease == nil || it.Lease.Owner != actor {
+					return factory.ErrFenced
+				}
+			case factory.OpClaim:
+				if current.Policy != nil && c.Policy != "" && current.Policy.Revision != c.Policy {
+					return errors.New("policy moved; fetch the applied revision and sync before claiming")
+				}
+			}
+			return nil
+		}
+		if c.Story != nil {
+			c.Story.DeriveSections()
+		}
+		var result Result
+		if c.Op == "policy.apply" {
+			if h.Policy == nil || !commitID.MatchString(c.Revision) {
+				respond(409, "policy apply needs a hub control checkout and resolved commit")
+				return
+			}
+			f.Origin = c.Origin
+			var report factory.ApplyReport
+			if c.Item != "" {
+				report, err = f.ApplyFromStation(actor, c.Item, c.Epoch, c.Branch, h.Policy(c.Revision))
+			} else {
+				report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
+			}
+			result.Applied = &report
+		} else {
+			result, err = c.Apply(f, actor)
+		}
+		if err != nil {
+			respond(409, err.Error())
+			return
+		}
+		if c.Op == "story.new" && result.Item.Station != "" && h.Intake != nil {
+			if err := h.Intake(r.Context(), h.Factory, result.ID); err != nil {
+				result.Warning = err.Error()
+			}
+		}
+		s, err = h.Factory.Snapshot()
+		if err != nil {
+			respond(503, err.Error())
+			return
+		}
+		rep.Position, rep.Result = At(s), &result
+	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
+		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
+		switch r.Method {
+		case "PUT":
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBlob))
+			if err != nil {
+				respond(413, "cannot read blob (limit 16 MiB)")
+				return
+			}
+			if factory.BlobDigest(data) != sum {
+				respond(400, "blob digest mismatch")
+				return
+			}
+			if _, err := h.Factory.PutBlob(data); err != nil {
+				respond(500, err.Error())
+				return
+			}
+		case "GET":
+			data, err := h.Factory.Blob(sum)
+			if err != nil {
+				respond(404, "missing or corrupt blob")
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(data)
+			return
+		default:
+			respond(405, "method not allowed")
+			return
+		}
+	default:
+		respond(404, "unknown hub endpoint")
+		return
+	}
+	respond(200, "")
+}

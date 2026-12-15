@@ -763,23 +763,36 @@ func TestMigrationMapMovesStationsAtomically(t *testing.T) {
 	}
 }
 
-// Once a workflow has an apply station, a person cannot apply. An item
-// standing at that station can, and the event names the item.
+// Once a workflow has an apply station, a person cannot apply. The item
+// applies only the revision its land station recorded, under its live lease,
+// and then leaves the station.
 func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	f := ownedLedger(t)
-	ship := kernel.Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "apply",
-		Stations: map[string]kernel.Station{"apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}
+	ship := kernel.Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "land",
+		Stations: map[string]kernel.Station{
+			"land":  {Command: "land", Next: "apply"},
+			"apply": {Action: "apply", Next: "done"},
+			"done":  {Terminal: true},
+		}}
+	landed := func(flows ...kernel.Flow) kernel.Process {
+		p := process(flows...)
+		p.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true"}}
+		return p
+	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto"), ship), revB, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(landed(storyFlow("delivery", "sto"), ship), revB, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.AddPrincipal("bob", "ada", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
 	r, err := f.NewStory("bob", StoryFile{Title: "process change", Workflow: "substrate"})
-	if err != nil || r.Item.Station != "apply" {
+	if err != nil || r.Item.Station != "land" {
 		t.Fatalf("placed: %+v %v", r.Item, err)
 	}
 	plain, err := f.NewStory("bob", StoryFile{Title: "ordinary", Workflow: "delivery"})
@@ -787,23 +800,46 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	ship.Version = 2
+	candidate := landed(storyFlow("delivery", "sto"), ship)
 	before := ledgerBytes(t, f)
-	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto"), ship), revC, nil)); !errors.Is(err, ErrPolicyWriter) {
+	if _, err := f.ApplyPolicy("bob", "", source(candidate, revC, nil)); !errors.Is(err, ErrPolicyWriter) {
 		t.Fatalf("a person applied after the substrate workflow: %v", err)
 	}
-	if _, err := f.ApplyFromStation("claude", plain.ID, "", source(process(storyFlow("delivery", "sto"), ship), revC, nil)); err == nil || !strings.Contains(err.Error(), "apply") {
+	if _, err := f.ApplyFromStation("claude", plain.ID, 1, "", source(candidate, revC, nil)); err == nil || !strings.Contains(err.Error(), "apply") {
 		t.Fatalf("apply from a delivery station: %v", err)
+	}
+	if err := f.update(func(s *State) error {
+		it := s.Items[r.ID]
+		it.Epoch = 7
+		it.Lease = &Lease{Owner: "claude", Epoch: 7, Until: time.Now().Add(time.Hour).UnixMilli()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordLanding("claude", r.ID, 7, revC); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil || s.Items[r.ID].Station != "apply" || s.Items[r.ID].Lease == nil || s.Items[r.ID].Lease.Epoch != 7 {
+		t.Fatalf("after landing: %+v %v", s.Items[r.ID], err)
+	}
+	before = ledgerBytes(t, f)
+	if _, err := f.ApplyFromStation("ada", r.ID, 7, "", source(candidate, revC, nil)); !errors.Is(err, ErrFenced) {
+		t.Fatalf("agent without the lease: %v", err)
+	}
+	if _, err := f.ApplyFromStation("claude", r.ID, 7, "", source(candidate, revD, nil)); err == nil || !strings.Contains(err.Error(), "not that revision") {
+		t.Fatalf("apply of another tip: %v", err)
 	}
 	if ledgerBytes(t, f) != before {
 		t.Fatal("a refused apply changed the ledger")
 	}
-	rep, err := f.ApplyFromStation("claude", r.ID, "", source(process(storyFlow("delivery", "sto"), ship), revC, nil))
+	rep, err := f.ApplyFromStation("claude", r.ID, 7, "", source(candidate, revC, nil))
 	if err != nil || rep.Via != r.ID || rep.Revision != revC {
 		t.Fatalf("apply from the station: %+v %v", rep, err)
 	}
-	s, err := f.Snapshot()
-	if err != nil || s.Policy.Revision != revC || s.Items[r.ID].Station != "apply" {
-		t.Fatalf("after apply: %+v %v", s.Policy, err)
+	s, err = f.Snapshot()
+	if err != nil || s.Policy.Revision != revC || !s.Items[r.ID].Done || s.Items[r.ID].Station != "done" || s.Items[r.ID].Lease != nil || s.Items[r.ID].Epoch != 8 {
+		t.Fatalf("after apply: policy %v item %+v %v", s.Policy, s.Items[r.ID], err)
 	}
 	found := false
 	for _, e := range s.Events {
@@ -813,5 +849,11 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("policy.apply did not name the item")
+	}
+	if _, err := f.ApplyFromStation("claude", r.ID, 8, "", source(candidate, revC, nil)); err == nil || !strings.Contains(err.Error(), "apply") {
+		t.Fatalf("second apply via the same item: %v", err)
+	}
+	if s, err = f.Snapshot(); err != nil || s.Policy.Revision != revC {
+		t.Fatalf("second apply changed the policy: %v", err)
 	}
 }

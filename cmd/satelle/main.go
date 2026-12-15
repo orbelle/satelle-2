@@ -51,7 +51,8 @@ func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
 func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
-	server := flag.String("server", "", "remote authority URL (instead of -dir)")
+	server := flag.String("server", "", "legacy remote authority URL (instead of -dir)")
+	hubURL := flag.String("hub", "", "read a hub directly with -token-file (status or tui)")
 	token := flag.String("token-file", "", "file containing this actor's token")
 	name := flag.String("name", "local", "factory name for the delivery example")
 	forge := flag.String("forge", "", "existing disposable forge directory for the delivery example")
@@ -72,6 +73,15 @@ func run(ctx context.Context) error {
 	if op == "" { // no command: the overview, for a person or an agent
 		usage(os.Stdout)
 		return nil
+	}
+	if *hubURL != "" {
+		if *server != "" || op != "status" && op != "tui" {
+			return errors.New("use --hub for status or tui; join a replica for writes")
+		}
+		*server = *hubURL
+	}
+	if op == "hub" || op == "sync" || op == "pull" {
+		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
 	}
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
@@ -241,12 +251,30 @@ func run(ctx context.Context) error {
 		}
 	}
 	var a authority
-	if *server != "" {
+	var joined *joinedReader
+	if *server != "" && (*hubURL != "" || op == "tui" && *actor == "") {
+		reader, principal, err := directHub(ctx, *server, *token, *actor)
+		if err != nil {
+			return err
+		}
+		a = reader
+		*actor = principal
+	} else if *server != "" {
 		client, err := remote(*server, *actor, *token)
 		if err != nil {
 			return err
 		}
 		a = client
+	} else if op == "status" || op == "tui" || op == "report" {
+		reader, err := openReader(*dir)
+		if err != nil {
+			return err
+		}
+		joined = reader
+		a = reader
+		if *actor == "" {
+			*actor = reader.Principal
+		}
 	} else {
 		f, err := factory.Open(*dir)
 		if err != nil {
@@ -286,10 +314,13 @@ func run(ctx context.Context) error {
 		if statusObserve {
 			return printObserve(s, statusID, statusJSON)
 		}
-		if statusJSON {
+		if statusJSON || joined != nil && joined.Local == nil {
 			f, err := monitorFrame(s, project, "")
 			if err != nil {
 				return err
+			}
+			if joined != nil {
+				f.Hub = joined.health()
 			}
 			return printJSON(f)
 		}

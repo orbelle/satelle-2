@@ -2,20 +2,28 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL and -token-file PATH (remote hub, tui and v2.1 commands)
+    your OS user), --hub URL and --token-file PATH (direct status/tui read); -server URL for v2.1
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
-    satelle policy apply REV [--branch B]          a person with role owner: record REV (the control branch tip)
-                                                   as the applied policy; regenerates installed harness rules
+    satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
+                                                   Once a workflow has an apply station, only an item there
+                                                   applies, and only the revision its land station recorded,
+                                                   under a live lease (SATELLE_ITEM and SATELLE_EPOCH). The
+                                                   item then leaves the station. Regenerates harness rules
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
     satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
     satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
     satelle help [TOPIC] [--json]                  these topics
+Hub (satelle help sync)
+    satelle hub serve --addr HOST:PORT --data DIR  serve an existing runtime; TLS required off loopback
+    satelle hub token add PRINCIPAL                local owner, prints the bearer once
+    satelle hub join URL --token TOKEN             register this machine in a fresh control clone
+    satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
                                                    from the applied policy (repository files only); --binary
@@ -42,23 +50,25 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    that moved is a fault with cause diverged, its tip kept as orphan/
     satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
                                                    (the gates run afterwards, not in the session)
-    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits.
-                                                   A decision, approval or person action is forwarded unscreened;
-                                                   a delegated policy is settled without the operator
+    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits
+                                                   and its lease ends. When SATELLE_ITEM is set, --item must
+                                                   equal it. A decision, approval or person action is forwarded
+                                                   unscreened; a delegated policy is settled without the operator
     satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
 Operator
     satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
-    satelle answer REQ ANSWER [--receipt R]       a person with the policy's role answers a forwarded request;
-                                                   refused when SATELLE_ITEM is set. A person action needs --receipt
+    satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
+                                                   from an interactive terminal; -actor cannot pose as someone
+                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle status --json                          the monitor frame; satelle status prints the full ledger
+    satelle status --json                          the monitor frame; plain status prints the full ledger on the hub
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
-                                                   --json streams changes; remote: --hub URL --actor NAME --token-file PATH
+                                                   --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Approvals lists forwarded
                                                    requests; answer them with satelle answer.

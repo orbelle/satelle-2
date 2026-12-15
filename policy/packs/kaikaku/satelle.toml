@@ -19,4 +19,4 @@ land = "sh .satelle/scripts/land.sh"
 repeat = 2
 window = "14d"
 refusals = 3
-correction = "correction"
+correction = "substrate"
