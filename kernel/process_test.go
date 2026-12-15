@@ -320,6 +320,30 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	}
 }
 
+// AC4: each unbuilt-station diagnostic (outputs, a tree-less agent
+// station, an unbuilt action) states what satelle serve does: it holds the
+// item once as not-built; it never claims items wait there forever.
+func TestUnbuiltStationConsequenceMatchesServe(t *testing.T) {
+	for name, st := range map[string]Station{
+		"outputs":   {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Next: "done"},
+		"tree-less": {Agent: "claude", Role: "dev", Next: "done"},
+		"action":    {Action: "rebase", Next: "done"},
+	} {
+		ds := diagnoseBuildSupport("w.toml", "s", "flow.stations[\"s\"]", st)
+		if len(ds) == 0 {
+			t.Fatalf("%s: no diagnostic", name)
+		}
+		for _, d := range ds {
+			if !strings.Contains(d.Consequence, "holds each item that reaches it once as not-built") {
+				t.Errorf("%s: consequence %q does not say serve holds the item once as not-built", name, d.Consequence)
+			}
+			if strings.Contains(d.Consequence, "forever") {
+				t.Errorf("%s: consequence %q still says forever", name, d.Consequence)
+			}
+		}
+	}
+}
+
 func TestValidateRejectsHarnessRuleFailures(t *testing.T) {
 	makeProc := func(cmd string) Process {
 		return Process{

@@ -1,3 +1,7 @@
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. The agents below are illustrations
+# of the harnesses and families a roster may use; declare in your own
+# .satelle/agents.toml only agents you run. Launch commands are illustrative.
 [agents.grok]
 harness = "grok"
 family = "xai"

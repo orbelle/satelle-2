@@ -201,3 +201,55 @@ func TestRunLandMaterialisesTheAppliedScripts(t *testing.T) {
 		t.Fatal("the land command ran though its scripts were refused")
 	}
 }
+
+// AC1: the serve log line of a tested step states its verdict in plain
+// words (pass, reject with the failing gates, wait with gate and cause)
+// and never ends in a trailing space; a land command's line says ok or
+// failed: <err>, never Go's <nil>.
+func TestTrainLogLinesArePlainWords(t *testing.T) {
+	pass := factory.CheckResult{Gate: "unit", Mode: kernel.Enforce, Result: "pass"}
+	reject := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "reject"}
+	advisory := factory.CheckResult{Gate: "lint", Mode: kernel.Observe, Result: "reject"}
+	wait := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "wait", Cause: "runner busy"}
+	for _, tc := range []struct {
+		results []factory.CheckResult
+		want    string
+	}{
+		{[]factory.CheckResult{pass}, "cnd_1: tested at integration-tests: pass"},
+		{[]factory.CheckResult{pass, advisory}, "cnd_1: tested at integration-tests: pass (advisory gates failing: lint)"},
+		{[]factory.CheckResult{pass, reject}, "cnd_1: tested at integration-tests: reject (failing gates: integration)"},
+		{[]factory.CheckResult{pass, wait}, "cnd_1: tested at integration-tests: wait (gate integration: runner busy)"},
+	} {
+		got := stepLine("cnd_1", "integration-tests", factory.TrainStep{Step: factory.StepTested, Results: tc.results})
+		if got != tc.want {
+			t.Errorf("tested line %q, want %q", got, tc.want)
+		}
+		if strings.HasSuffix(got, " ") {
+			t.Errorf("tested line %q ends in a space", got)
+		}
+	}
+	if got := stepLine("cnd_1", "merge", factory.TrainStep{Step: factory.StepMerged, Revision: revA}); got != "cnd_1: merged at merge "+revA[:12] {
+		t.Errorf("merged line %q", got)
+	}
+	if got := stepLine("cnd_1", "check", factory.TrainStep{Step: factory.StepWait, Cause: "gates"}); got != "cnd_1: wait at check (gates)" {
+		t.Errorf("wait line %q", got)
+	}
+
+	var log strings.Builder
+	x := &step{t: &Train{Log: &log}, ctx: t.Context(), pol: &policy.Policy{},
+		it:       &factory.Item{ID: "cnd_1", Train: &factory.Train{Revision: revA, Base: revB, Branch: "candidate/cnd_1"}},
+		checkout: testutil.TempDir(t), main: "main"}
+	if _, err := x.runLand("true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.runLand("exit 3"); err == nil {
+		t.Fatal("a failing land command reported no error")
+	}
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], `land command "true": ok`) || !strings.HasSuffix(lines[1], `land command "exit 3": failed: exit status 3`) {
+		t.Fatalf("land log lines: %q", lines)
+	}
+	if strings.Contains(log.String(), "<nil>") {
+		t.Fatalf("the land log prints <nil>: %q", log.String())
+	}
+}
