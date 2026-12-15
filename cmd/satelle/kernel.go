@@ -37,6 +37,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
+		"ask": askCommand, "answer": answerCommand, "fault": faultCommand,
 	}[op]
 	if run == nil {
 		return false, nil
@@ -210,9 +211,7 @@ func policyCommand(args []string, g globals) error {
 	if rev == "" {
 		return errors.New(policyUsage)
 	}
-	if item := os.Getenv("SATELLE_ITEM"); item != "" {
-		return refused(fmt.Errorf("policy apply is a person's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
-	}
+	via := os.Getenv("SATELLE_ITEM")
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
@@ -227,7 +226,7 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, branch, func(auth kernel.Authority, control string) (kernel.Process, string, error) {
+	load := func(auth kernel.Authority, control string) (kernel.Process, string, error) {
 		p, d, err := policy.Validate(repo, rev, auth)
 		ds, loadErr = d, err
 		if err != nil {
@@ -245,7 +244,13 @@ func policyCommand(args []string, g globals) error {
 				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
 		}
 		return p.Process, p.Revision, nil
-	})
+	}
+	var rep factory.ApplyReport
+	if via != "" {
+		rep, err = f.ApplyFromStation(actor, via, branch, load)
+	} else {
+		rep, err = f.ApplyPolicy(actor, branch, load)
+	}
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
 	switch {
@@ -261,7 +266,14 @@ func policyCommand(args []string, g globals) error {
 	if previous == "" {
 		previous = "none"
 	}
-	fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
+	if rep.Via != "" {
+		fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s via %s\n", rep.Revision, previous, rep.Branch, actor, rep.Via)
+	} else {
+		fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
+	}
+	for _, m := range rep.Migrated {
+		fmt.Printf("migrated %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
+	}
 	for _, p := range rep.Placed {
 		fmt.Printf("placed %s at %s/%s\n", p.Item, p.Workflow, p.Station)
 	}
