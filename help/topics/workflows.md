@@ -27,8 +27,10 @@ FORMAT
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]
-      performer placeholders: {prompt} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
-      reviewer/judge placeholders: {prompt} {session} {settings} only (validate rejects unexpanded placeholders)
+      performer placeholders: {prompt} {prompt_file} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
+      reviewer/judge placeholders: {prompt} {prompt_file} {session} {settings} only (validate rejects unexpanded placeholders)
+      {prompt_file} is the path of a 0600 file holding the full prompt (a performer's is its {context} file); a
+      {prompt} argument over 96 KiB becomes a short pointer to that file (read it completely, follow it exactly)
       cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once

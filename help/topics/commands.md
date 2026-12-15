@@ -56,7 +56,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
-    satelle unpark ITEM [--why TEXT]               a person releases a parked or not-built hold, or a held train
+    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built or launch hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
