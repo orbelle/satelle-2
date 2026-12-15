@@ -7,6 +7,14 @@ questions). Once satelle pack is built (stage 16), satelle pack add will copy it
 overwriting a file it did not write), fill {{key}} placeholders from --set KEY=VALUE answers and record the pack
 version in satelle.toml. A copied pack belongs to the repository. No pack names the operator as approver.
 
+Installation targets and example files: a pack's installation targets are exactly the files its pack.toml lists
+in files (workflows, gates.toml, kinds, skills, principles, scripts, requests.toml, constitution.md): those are
+what satelle pack add will copy into .satelle/. Every pack also carries satelle.toml and agents.toml, which are
+EXAMPLE FILES, never installed and never overwriting yours: satelle.toml shows the member commands the workflows
+need, and agents.toml shows agents a roster may name (release-train's lists gemini and grok as an illustrative
+objective-review roster). Each starts with an "EXAMPLE FILE, not an installation target" header; merge what you
+need into your own .satelle/satelle.toml and .satelle/agents.toml by hand, declaring only agents you run.
+
 Reference packs embedded as examples in this repository (none can be installed with satelle pack add yet):
 
     kaikaku           change -> review -> apply: the substrate workflow (validates clean; satelle help kaikaku)

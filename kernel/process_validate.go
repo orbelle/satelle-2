@@ -193,19 +193,19 @@ func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 	if len(st.Outputs) > 0 {
 		out = append(out, diagnostic(file, loc+".outputs",
 			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),
-			"the station can never present and items wait here forever",
+			"the station can never present: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"remove outputs until satelle attach is built"))
 	}
 	if st.Performed() && !st.Worktree {
 		out = append(out, diagnostic(file, loc+".worktree",
 			fmt.Sprintf("agent station %q declares no worktree; tree-less agent stations need \"satelle attach\" to present (not built in this build; built in a later stage with satelle attach)", name),
-			"the driver cannot present a tree-less agent station and items wait here forever",
+			"the driver cannot present a tree-less agent station: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"set worktree = true (with scope and a scope gate) or remove this station until satelle attach is built"))
 	}
 	if st.Action != "" && !slices.Contains(BuiltActions, st.Action) {
 		out = append(out, diagnostic(file, loc+".action",
 			fmt.Sprintf("action %q is not implemented in this build (built by %s)", st.Action, actionBuilder(st.Action)),
-			"the driver cannot perform this action and items wait here forever",
+			"the driver cannot perform this action: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"remove the action or station until that stage is built (implemented in this build: "+strings.Join(BuiltActions, ", ")+")"))
 	}
 	return out

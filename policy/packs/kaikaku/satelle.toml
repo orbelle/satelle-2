@@ -1,4 +1,6 @@
-# Example repository settings, not an installation target.
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. Merge what you need into your own
+# .satelle/satelle.toml by hand.
 # A process-change story is placed on substrate (workflow = "substrate").
 # Ordinary delivery stories stay on the member's default workflow, which
 # denies .satelle/. In a factory, declare validate and land on the member

@@ -431,9 +431,73 @@ func (x *step) record(st factory.TrainStep) error {
 	}
 	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
 	if err == nil {
-		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
+		x.t.logf("%s", stepLine(x.it.ID, x.it.Station, st))
 	}
 	return err
+}
+
+// stepLine is the serve log line of a recorded train step: the step, the
+// station and, when it has one, the story or revision and the cause. A
+// tested step says its verdict in plain words: pass, reject with the
+// failing enforced gates, or wait with the waiting gate and its cause.
+func stepLine(id, station string, st factory.TrainStep) string {
+	line := fmt.Sprintf("%s: %s at %s", id, st.Step, station)
+	if subject := cmp.Or(st.Story, short(st.Revision)); subject != "" {
+		line += " " + subject
+	}
+	if st.Step == factory.StepTested {
+		line += ": " + testedVerdict(st.Results)
+	}
+	if st.Cause != "" {
+		line += " (" + st.Cause + ")"
+	}
+	return line
+}
+
+// testedVerdict states a tested step's gate results in plain words, as
+// factory's trainTested reads them: a wait names the waiting gate and its
+// cause; an enforced rejection rejects with the failing gates; otherwise a
+// gate that is not enforced holds the candidate (as gate-failed when it
+// rejected, as not-enforced when it passed), since a candidate lands only
+// on an enforced pass; only an enforced pass of every gate passes.
+func testedVerdict(results []factory.CheckResult) string {
+	var waits, rejects, refused, unenforced []string
+	for _, r := range results {
+		if r.Mode != kernel.Enforce {
+			unenforced = append(unenforced, fmt.Sprintf("%s (%s)", r.Gate, cmp.Or(string(r.Mode), "no mode")))
+		}
+		switch r.Result {
+		case "wait":
+			waits = append(waits, fmt.Sprintf("gate %s: %s", r.Gate, cmp.Or(r.Cause, "no cause given")))
+		case "reject":
+			if r.Mode == kernel.Enforce {
+				rejects = append(rejects, r.Gate)
+			} else {
+				refused = append(refused, r.Gate)
+			}
+		}
+	}
+	switch {
+	case len(waits) > 0:
+		return "wait (" + strings.Join(waits, "; ") + ")"
+	case len(rejects) > 0:
+		return "reject (failing gates: " + strings.Join(rejects, ", ") + ")"
+	case len(refused) > 0:
+		return "hold as gate-failed (failing gates not enforced: " + strings.Join(refused, ", ") + "; a failing candidate never lands)"
+	case len(unenforced) > 0:
+		return "hold as not-enforced (gates not enforced: " + strings.Join(unenforced, ", ") + "; a candidate lands only on an enforced pass)"
+	case len(results) == 0:
+		return "no gates"
+	}
+	return "pass"
+}
+
+// landOutcome is a land command's result in plain words, never Go's <nil>.
+func landOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "failed: " + err.Error()
 }
 
 // space spaces this candidate's next attempt by RetryWait.
@@ -963,7 +1027,7 @@ func (x *step) runLand(command string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	x.t.logf("%s: land command %q: %v", x.it.ID, expanded, err)
+	x.t.logf("%s: land command %q: %s", x.it.ID, expanded, landOutcome(err))
 	return out.String(), err
 }
 

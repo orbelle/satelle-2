@@ -1,4 +1,6 @@
-# Example repository settings, not an installation target.
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. Merge what you need into your own
+# .satelle/satelle.toml by hand.
 # The request policies live in requests.toml. The screener is a reviewer of
 # another family; this example names the roster the screening table uses.
 name = "example"
