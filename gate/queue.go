@@ -103,6 +103,10 @@ func AcquireWithin(ctx context.Context, wait time.Duration) (*os.File, error) {
 // cancelled or whose process exited is seen as stale and removed, and the
 // next live waiter goes ahead without stalling.
 func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File, error) {
+	// A cancelled waiter neither queues nor takes the slot.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	path, err := LockPath()
 	if err != nil {
 		return nil, err
@@ -130,6 +134,13 @@ func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File,
 		return nil, err
 	}
 	for {
+		// Checked before every attempt: a select whose poll and
+		// cancellation fire together may pick the poll.
+		if err := ctx.Err(); err != nil {
+			q.leave(mine, false)
+			file.Close()
+			return nil, err
+		}
 		ok, err := q.take(ctx, mine, file)
 		if err != nil {
 			q.leave(mine, false)
@@ -137,6 +148,12 @@ func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File,
 			return nil, err
 		}
 		if ok {
+			if err := ctx.Err(); err != nil {
+				// Cancelled while taking it: its ticket is already
+				// removed, so closing the file hands the slot on.
+				file.Close()
+				return nil, err
+			}
 			return file, nil
 		}
 		select {
@@ -205,6 +222,9 @@ func (q queue) locked(ctx context.Context, fn func() error) error {
 	}
 	defer m.Close()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		ok, err := tryLock(m)
 		if err != nil {
 			return err

@@ -111,6 +111,47 @@ func tickets(t *testing.T) int {
 	return n
 }
 
+// live counts the waiters queued and waiting for the active slot: tickets a
+// waiter holds locked. A kept place whose waiter is away is not counted. It
+// looks under the queue lock, as enqueue and take do, so its probe never
+// makes a waiter's own ticket look held by another.
+func live(t *testing.T) int {
+	t.Helper()
+	path, err := LockPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := queue{dir: path + ".queue", mutex: path + ".queue.lock"}
+	n := 0
+	err = q.locked(context.Background(), func() error {
+		names, err := q.list()
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			f, free, err := q.claim(name.String())
+			if err != nil {
+				return err
+			}
+			if free {
+				f.Close()
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(q.dir, name.String())); err == nil {
+				n++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // until waits for cond, failing after a few seconds.
 func until(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -129,9 +170,9 @@ type waiter struct {
 	t    Ticket
 }
 
-// serve queues each waiter in turn behind the held slot (each queued before
-// the next arrives), releases the slot, and returns the order the waiters
-// then took it in.
+// serve queues each waiter in turn behind the held slot (each holding its
+// place before the next arrives), releases the slot, and returns the order
+// the waiters then took it in.
 func serve(t *testing.T, held *os.File, waiters []waiter) []string {
 	t.Helper()
 	var mu sync.Mutex
@@ -151,7 +192,9 @@ func serve(t *testing.T, held *os.File, waiters []waiter) []string {
 			time.Sleep(30 * time.Millisecond) // hold it past a few polls
 			slot.Close()
 		}()
-		until(t, w.name+" queued", func() bool { return tickets(t) >= i+1 })
+		// Live tickets, not files: a kept place already on disk must not
+		// count as a waiter that has not yet reclaimed it.
+		until(t, w.name+" queued", func() bool { return live(t) >= i+1 })
 	}
 	held.Close()
 	wg.Wait()
@@ -286,4 +329,60 @@ func TestAcquireKeepsAKeyedPlaceAcrossARetry(t *testing.T) {
 	if n := tickets(t); n != 0 {
 		t.Fatalf("an unkeyed waiter kept a place: %d tickets", n)
 	}
+}
+
+// AC3: a waiter whose context is already cancelled neither queues nor takes
+// a free slot; one cancelled while queued returns ctx.Err(), never the slot,
+// and leaves no ticket behind.
+func TestAcquireReturnsNoSlotToACancelledWaiter(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	if slot, err := AcquireTicket(done, Ticket{Key: "sto_a@rev"}, 0); slot != nil || !errors.Is(err, context.Canceled) {
+		if slot != nil {
+			slot.Close()
+		}
+		t.Fatalf("AC3: a cancelled waiter took the free slot: %v", err)
+	}
+	if n := tickets(t); n != 0 {
+		t.Fatalf("AC3: a cancelled waiter queued: %d tickets", n)
+	}
+	// The slot is still free for a live waiter.
+	slot, err := AcquireWithin(t.Context(), time.Second)
+	if err != nil {
+		t.Fatalf("AC3: the slot was left held: %v", err)
+	}
+	// Waiters cancelled while queued, released around the moment of
+	// cancellation: none returns a slot along with its error.
+	for i := range 20 {
+		ctx, cancel := context.WithCancel(t.Context())
+		got := make(chan error, 1)
+		go func() {
+			s, err := AcquireTicket(ctx, Ticket{}, 0)
+			if s != nil {
+				s.Close()
+				if err == nil && ctx.Err() != nil {
+					err = errors.New("took the slot after its context was cancelled")
+				}
+			}
+			got <- err
+		}()
+		until(t, "the waiter queued", func() bool { return live(t) == 1 })
+		cancel()
+		if i%2 == 0 {
+			slot.Close() // free the slot as the cancellation lands
+		}
+		if err := <-got; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("AC3: run %d: %v", i, err)
+		}
+		if n := tickets(t); n != 0 {
+			t.Fatalf("AC3: run %d: %d tickets left behind", i, n)
+		}
+		if i%2 == 0 {
+			if slot, err = AcquireWithin(t.Context(), time.Second); err != nil {
+				t.Fatalf("AC3: run %d: the slot was not handed on: %v", i, err)
+			}
+		}
+	}
+	slot.Close()
 }
