@@ -477,3 +477,19 @@ func TestFrameListsActiveAndHeldCandidates(t *testing.T) {
 		t.Fatalf("no candidates: %s", data)
 	}
 }
+
+// AC6: the frame carries the driver's build and whether the member's main
+// is ahead of it as "driver" in status --json; without a runtime record the
+// key is absent.
+func TestFrameCarriesTheDriverBuild(t *testing.T) {
+	data, err := json.Marshal(Frame{})
+	if err != nil || strings.Contains(string(data), `"driver"`) {
+		t.Fatalf("a frame without a driver build: %s %v", data, err)
+	}
+	fr := Frame{Driver: &Driver{Version: "2.0.0", Commit: "abc", Running: true, Member: "app", Main: "def", Ahead: 3, State: DriverBehind}}
+	data, err = json.Marshal(fr)
+	want := `"driver":{"version":"2.0.0","commit":"abc","running":true,"member":"app","main":"def","ahead":3,"state":"behind"}`
+	if err != nil || !strings.Contains(string(data), want) {
+		t.Fatalf("frame JSON %s, want %s (%v)", data, want, err)
+	}
+}

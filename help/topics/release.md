@@ -30,6 +30,9 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              LAND CONTRACT below says what it is given and what it must do), then records every item done with the
              landed revision and removes its story branch (only at its approved revision), worktree and the
              candidate's own refs (each only at the revision it was pushed for). A member's main is never deleted.
+    run      a post-land station after land runs the member's declared command once the candidate has landed (POST-LAND
+             COMMANDS below): rebuilding the binary that drives the factory, publishing, notifying. Its stories are
+             already done; a failure holds the candidate and never reverts or un-lands anything.
 
 Every step is a fenced ledger record under the candidate's lease, so a driver killed anywhere resumes from the ledger:
 mid-merge or mid-test the work is redone; between push and record the next driver sees origin main already holding the
@@ -79,6 +82,40 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     [driver]
     git_name = "Satelle"                   # the driver's merge commits' author and committer (both or neither;
     git_email = "satelle@example.com"      # default Satelle <satelle@localhost>, never the host's git config)
+
+POST-LAND COMMANDS
+
+A train workflow may declare stations after its land station whose action is run: generic substrate, not compiled-in
+process. Nothing in the kernel or the driver names the command, the member or what it builds.
+
+    release = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "rebuild" }
+    rebuild = { action = "run", command = "rebuild", rounds = 2, next = "done" }
+    done    = { terminal = true }
+
+    [members.app.commands]
+    rebuild = "git pull --ff-only {remote} {main} && make build"   # any named command; the member must declare it
+
+Validation (satelle validate): run is a built action; command is required and must be a named command the member
+declares (a member that lacks it cannot run the workflow); the station must follow the land station on the normal path
+(land's next, or another run station's) and be followed by another run station or the terminal station; it takes no
+agent, task, skill or worktree, and no gates, return or extract (nothing can be returned after a landing); rounds, when
+set, is not negative. A land station's next is the terminal station or a run station.
+
+When the land step succeeds the stories it carried are recorded done at the landed revision first, and the candidate
+moves to the run station keeping its lease, so the same pass runs the command: sh -c in the member checkout with the
+land command's placeholders ({sha} is the landed revision, {main}, {remote}, {base}, {item}, {branch}, {scripts} from
+the applied policy's Git objects) and its SATELLE_* environment (see LAND CONTRACT). The output is stored as an
+evidence blob. Exit 0 records a ran step and moves the candidate to next; at the terminal station the landed stories'
+worktrees and branches are cleaned up. A non-zero exit records a failed step (cause post-land) with the output as
+evidence and is retried on a later sweep; once rounds failures are counted (at the first with no rounds) the
+candidate holds. A held post-land candidate keeps its landing: its stories stay done, main is never rolled back, and
+satelle unpark ITEM runs the command again at the same station (it never rebuilds). After the landing the ledger
+refuses any step but ran, failed, hold and wait. The candidate stays the member's unfinished candidate while its
+post-land command runs, so the next candidate opens once it is done or held.
+
+A post-land command that rebuilds the executable satelle serve runs makes the new build take effect only when serve
+re-executes itself: [driver] reload = ["binary"] (satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
+the build serve runs and whether the member's main is ahead of it.
 
 LAND CONTRACT
 
@@ -144,11 +181,12 @@ DIAGNOSTICS
 A candidate that cannot go on holds with a cause: not-built (a station action this build cannot perform, or a judge
 or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), gate-failed or not-enforced (a gate that is not
 enforce), candidate-ref (a ref of the build's name exists at another commit), rounds (the
-declared rounds are spent), land (the land command failed: its output is the evidence). satelle show ITEM [--json] gives the
+declared rounds are spent), land (the land command failed: its output is the evidence), post-land (a post-land
+command failed past its rounds; the landing stands). satelle show ITEM [--json] gives the
 evidence: the hold with its reason and recovery, the carried stories with their approved revisions, the extracted
 stories, base and candidate revision, refs, passed stations, gate results with findings, every evidence blob digest,
 and the land status with the land output digest (and its text when the blob is on this machine); satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
-candidate runs for that member; satelle park ITEM takes any item out of serve's hands. Extracted items
+candidate runs for that member (a landed candidate held at a post-land station stays there and runs its command again); satelle park ITEM takes any item out of serve's hands. Extracted items
 return to the extract station with a returned event whose evidence holds the cause, the candidate, the failing
 gates (failed: gate, findings, output), as a gated return does, so the rework session is briefed with why. A workflow on a joined machine needs the hub principal to hold role driver; persons never drive a train.
 

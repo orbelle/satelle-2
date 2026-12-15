@@ -134,3 +134,31 @@ func TestStopHeldRunsTheStopCommandInTheRecordedDir(t *testing.T) {
 		t.Fatalf("the stop command did not run in %s: %v", dir, err)
 	}
 }
+
+// AC1 (sto_115d1d2e) with [driver] reload: a session adopted after a serve
+// restart is not this process's child, so when a reload hands it over the
+// re-executed image polls its process group instead of reaping it (a
+// reaper would see no child, take it as exited and stop a live session).
+func TestReloadHandsOverARestartAdoptedSessionAsPolled(t *testing.T) {
+	d := &Driver{own: map[string]*owned{
+		"sto_a": {epoch: 2, agent: "a", principal: "agent:a", session: "sto_a-2", redispatch: 1,
+			proc: adoptedProcess(&factory.Run{Group: os.Getpid()})},
+	}}
+	sessions, _ := d.supervised()
+	if len(sessions) != 1 || !sessions[0].Adopted {
+		t.Fatalf("handed sessions %+v: want the adopted one marked Adopted", sessions)
+	}
+	p := adopted(sessions[0])
+	if !p.polled() {
+		t.Fatal("a handed-over restart-adopted session must be polled, not reaped")
+	}
+	select {
+	case <-p.exited:
+		t.Fatal("no reaper may report a session this process never started as exited")
+	case <-time.After(50 * time.Millisecond):
+	}
+	child := adopted(handed{Item: "sto_b", Epoch: 1, Group: -1})
+	if child.polled() {
+		t.Fatal("a handed-over child session of this process is waited for, not polled")
+	}
+}

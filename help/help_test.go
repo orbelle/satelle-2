@@ -408,3 +408,29 @@ func TestHelpCommandsDocumentsAdoptionHandoverAndDrain(t *testing.T) {
 		t.Error("help commands still says sessions' leases lapse when serve stops")
 	}
 }
+
+// AC7: satelle help release, workflows and commands document post-land
+// command stations, the driver's self-re-execution and its [driver]
+// reload settings, and the driver build and ahead status of status and tui.
+func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
+	for topic, wants := range map[string][]string{
+		"release": {"POST-LAND COMMANDS", `action = "run"`, "{sha} is the landed revision", "never rolled back",
+			"stories it carried are recorded done", "post-land (a post-land", `reload = ["binary"]`},
+		"workflows": {"DRIVER SELF-RELOAD", `reload = ["binary", "policy"]`, "restart", "member", "between sweeps",
+			"satelle version", "not tried\nagain until the file on disk changes", "original argv and environment", "adopts each handed-over session",
+			`"run" (release-train`},
+		"commands": {"[driver] reload", "re-executes itself between sweeps", "driver\n", ".satelle/runtime/driver.json",
+			"whether the member's main is", "state current|behind|unknown", "same driver build line"},
+	} {
+		body, ok := Lookup(topic)
+		if !ok {
+			t.Fatalf("no topic %s", topic)
+		}
+		flat := strings.Join(strings.Fields(body.Body), " ")
+		for _, want := range wants {
+			if !strings.Contains(flat, strings.Join(strings.Fields(want), " ")) {
+				t.Errorf("satelle help %s lacks %q", topic, want)
+			}
+		}
+	}
+}

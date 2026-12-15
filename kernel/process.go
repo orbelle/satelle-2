@@ -1,5 +1,7 @@
 package kernel
 
+import "slices"
+
 // Process contains declarations only. Principal grants are supplied separately.
 type Process struct {
 	Repository
@@ -49,7 +51,33 @@ type Driver struct {
 	// DefaultGitName <DefaultGitEmail>.
 	GitName  string `toml:"git_name" json:",omitempty"`
 	GitEmail string `toml:"git_email" json:",omitempty"`
+	// Reload lists when satelle serve re-executes itself in place, strictly
+	// between sweeps: "binary" when the content of its executable file on
+	// disk changes (a rebuilt satelle), "policy" when the applied policy's
+	// restart value differs from the one in force when the process started.
+	// Empty (the default) never re-executes. The replacement is verified
+	// first (a regular executable file that answers "satelle version" as
+	// Satelle 2); a failing one is logged once and kept out until the file
+	// changes again.
+	Reload []string `toml:"reload" json:",omitempty"`
+	// Restart is an opaque value a policy change sets to ask a running
+	// satelle serve to re-execute itself (with "policy" in reload).
+	Restart string `toml:"restart" json:",omitempty"`
+	// Member names the member whose main satelle status and satelle tui
+	// compare with the build the driver runs. Unset, the member whose
+	// checkout on this host holds the build's commit (or that the last
+	// landed release candidate landed on) is compared.
+	Member string `toml:"member" json:",omitempty"`
 }
+
+// Reload triggers ([driver] reload).
+const (
+	ReloadBinary = "binary"
+	ReloadPolicy = "policy"
+)
+
+// ReloadsOn reports whether [driver] reload lists trigger.
+func (d Driver) ReloadsOn(trigger string) bool { return slices.Contains(d.Reload, trigger) }
 
 // DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
 // max_reviewers.

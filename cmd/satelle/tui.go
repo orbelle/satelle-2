@@ -95,5 +95,7 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 			set.Factory, set.Mode = cfg.Name, cfg.Mode
 		}
 	}
-	return frame.Build(s, set), nil
+	fr := frame.Build(s, set)
+	fr.Driver = cachedDriverBuild(s, project)
+	return fr, nil
 }

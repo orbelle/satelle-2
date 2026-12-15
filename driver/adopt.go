@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/worktree"
 )
 
-// adopt takes over the sessions an earlier driver process on this host
+// adoptLeft takes over the sessions an earlier driver process on this host
 // left running when it stopped (satelle serve restarted for maintenance or
 // an upgrade), so a restart never wastes a performer session nor lets its
 // lease lapse. A candidate is an item with a live dispatched lease that no
@@ -32,7 +33,7 @@ import (
 //
 // Another host's session, one whose driver still runs (or cannot be
 // told), an interactive one and an expired lease are never adopted.
-func (d *Driver) adopt(ctx context.Context, s *factory.State, pol *policy.Policy, now int64) {
+func (d *Driver) adoptLeft(ctx context.Context, s *factory.State, pol *policy.Policy, now int64) {
 	me := d.id()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
@@ -67,7 +68,7 @@ func (d *Driver) adopt(ctx context.Context, s *factory.State, pol *policy.Policy
 
 // settleGone settles at once the live lease of a session that is gone.
 func (d *Driver) settleGone(pol *policy.Policy, it *factory.Item, why string) {
-	d.abandoner(pol, it.ID, it.Lease.Epoch)(factory.LapseEnded, why, map[string]any{"session": absent.String(), "session_name": it.Run.Session})
+	d.abandoner(it.ID, it.Lease.Epoch, cmp.Or(pol.Driver.Redispatch, 1))(factory.LapseEnded, why, map[string]any{"session": absent.String(), "session_name": it.Run.Session})
 }
 
 // take adopts a live session left by a driver that is gone: the ledger
@@ -83,7 +84,9 @@ func (d *Driver) take(ctx context.Context, s *factory.State, pol *policy.Policy,
 		return
 	}
 	proc := adoptedProcess(r)
-	o := &owned{epoch: epoch, agent: launchedAgent(s, id, epoch, l.Owner), proc: proc}
+	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
+	o := &owned{epoch: epoch, agent: launchedAgent(s, id, epoch, l.Owner), principal: l.Owner, session: r.Session,
+		redispatch: redispatch, proc: proc}
 	d.mu.Lock()
 	if d.own == nil {
 		d.own = map[string]*owned{}
@@ -108,7 +111,7 @@ func (d *Driver) take(ctx context.Context, s *factory.State, pol *policy.Policy,
 			}
 			d.mu.Unlock()
 		}()
-		d.supervise(ctx, proc, k, worktree.Lease{Item: id, Epoch: epoch}, r.Session, d.abandoner(pol, id, epoch))
+		d.supervise(ctx, proc, k, worktree.Lease{Item: id, Epoch: epoch}, r.Session, d.abandoner(id, epoch, redispatch))
 	}()
 }
 

@@ -80,7 +80,14 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
-		Log: os.Stdout, Tick: *tick}
+		Log: os.Stdout, Tick: *tick, Build: buildInfo()}
+	if !*once {
+		// [driver] reload decides, between sweeps, whether this process
+		// re-executes itself from bin with its original argv and environment.
+		if d.Reload, err = driver.NewReloader(bin, os.Args, os.Environ()); err != nil {
+			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
+		}
+	}
 	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick}
 	if *once {
 		err := d.Sweep(ctx)

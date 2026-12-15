@@ -103,6 +103,7 @@ func (p Process) declarations() Diagnostics {
 	}
 	out = append(out, p.diagnosePool()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
+	out = append(out, p.diagnoseDriverReload()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {
@@ -321,6 +322,43 @@ func (d Driver) diagnoseGitIdentity() Diagnostics {
 		local, domain, ok := strings.Cut(d.GitEmail, "@")
 		if !gitIdentityPart(d.GitEmail) || strings.ContainsAny(d.GitEmail, " \t") || !ok || local == "" || domain == "" {
 			out = append(out, diagnostic(repoFile, "driver.git_email", fmt.Sprintf("malformed git_email %q", d.GitEmail), consequence, suggestion))
+		}
+	}
+	return out
+}
+
+// diagnoseDriverReload checks [driver] reload, restart and member: reload
+// lists only the triggers binary and policy, each once; restart is a plain
+// one-line value; member, when set, is a declared member.
+func (p Process) diagnoseDriverReload() Diagnostics {
+	d := p.Driver
+	var out Diagnostics
+	seen := map[string]bool{}
+	for i, trigger := range d.Reload {
+		loc := fmt.Sprintf("driver.reload[%d]", i)
+		switch {
+		case trigger != ReloadBinary && trigger != ReloadPolicy:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("unknown reload trigger %q", trigger),
+				"satelle serve cannot tell when to re-execute itself",
+				"list binary (its executable changed) and/or policy (the applied [driver] restart changed), or leave reload unset to never re-execute"))
+		case seen[trigger]:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("reload trigger %q is listed twice", trigger),
+				"the declaration is ambiguous", "list each trigger once"))
+		}
+		seen[trigger] = true
+	}
+	if d.Restart != "" && !gitIdentityPart(d.Restart) {
+		out = append(out, diagnostic(repoFile, "driver.restart", fmt.Sprintf("malformed restart %q", d.Restart),
+			"a running satelle serve cannot compare it", "use a plain one-line value, such as a date or a counter"))
+	}
+	if d.Restart != "" && !d.ReloadsOn(ReloadPolicy) {
+		out = append(out, warning(repoFile, "driver.restart", "restart is set but reload does not list policy",
+			"changing restart never re-executes satelle serve", "add \"policy\" to [driver] reload, or remove restart"))
+	}
+	if d.Member != "" {
+		if _, ok := p.Members[d.Member]; !ok {
+			out = append(out, diagnostic(repoFile, "driver.member", fmt.Sprintf("undeclared member %q", d.Member),
+				"satelle status cannot compare the driver's build with that member's main", "name a member declared under [members]"))
 		}
 	}
 	return out
