@@ -518,3 +518,68 @@ func TestPresentationNeedsABase(t *testing.T) {
 		t.Fatalf("present: %+v %v", p, err)
 	}
 }
+
+// Review round 2: a worktree station's check evidence must be of the exact
+// presentation satelle done recorded (revision, base and policy); the
+// presentation retires when the gates move the story on.
+func TestChecksRecordOnlyThePresentation(t *testing.T) {
+	x := &leaseFixture{t: t, f: ownedLedger(t), clock: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}
+	x.f.Clock = func() time.Time { return x.clock }
+	if err := x.f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{
+			"code": {Role: "developer", Agent: "claude", Worktree: true, Gates: []string{"inside"}, Next: "done"},
+			"done": {Terminal: true},
+		}}}}
+	proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
+	proc.Gates = map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope"}}
+	if _, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
+		t.Fatal(err)
+	}
+	r, err := x.f.NewStory("bob", StoryFile{Title: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r.ID
+	sum, err := x.f.PutBlob(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := func(revision, base string) []CheckResult {
+		return []CheckResult{{Kind: "check", Gate: "inside", Result: "pass", Policy: polA, Revision: revision, Base: base, Output: sum, GateDigest: BlobDigest([]byte("inside"))}}
+	}
+	if err := x.f.RecordChecks(x.state(), id, result(tipB, polA)); !errors.Is(err, errChanged) {
+		t.Fatalf("recorded checks with nothing presented: %v", err)
+	}
+	a, err := x.f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := a.Lease.Epoch
+	if err := x.f.RecordWorktree("claude", id, e, "story/"+id, polA); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.Push("claude", id, e, "", tipB); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.PushConfirmed("claude", id, e, tipB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.Present("claude", id, e, tipB); err != nil {
+		t.Fatal(err)
+	}
+	for _, wrong := range [][2]string{{polA, polA}, {tipB, tipB}} {
+		if err := x.f.RecordChecks(x.state(), id, result(wrong[0], wrong[1])); !errors.Is(err, errChanged) {
+			t.Fatalf("recorded checks of revision %s base %s: %v", wrong[0], wrong[1], err)
+		}
+	}
+	if err := x.f.RecordChecks(x.state(), id, result(tipB, polA)); err != nil {
+		t.Fatal(err)
+	}
+	s := x.state()
+	if it := s.Items[id]; it.Station != "done" || it.Git.Presented != nil {
+		t.Fatalf("after the gates: at %s presented %+v", it.Station, it.Git.Presented)
+	}
+}
