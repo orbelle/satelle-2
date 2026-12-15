@@ -85,9 +85,11 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 	families := map[string]bool{}
 	reachable := reachableStations(f)
 	for name, st := range f.Stations {
-		if reachable[name] && st.Agent != "" {
-			performers[st.Agent] = true
-			families[p.Agents[st.Agent].Family] = true
+		if reachable[name] {
+			for _, agent := range p.Performers(st) {
+				performers[agent] = true
+				families[p.Agents[agent].Family] = true
+			}
 		}
 	}
 	// Each cause of no-independent-check that is already an error (a roster
@@ -104,6 +106,24 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			}
 			if st.Role == "" || auth != nil && !agentHasRole(auth, st.Agent, st.Role) {
 				out = append(out, diagnostic(file, loc+".role", fmt.Sprintf("agent %q lacks role %q", st.Agent, st.Role), "no authorised agent can perform this assignment", "name a role held by the agent or have a person grant it at the hub"))
+			}
+		}
+		if Level(st.Risk, "low") < 0 {
+			out = append(out, diagnostic(file, loc+".risk", fmt.Sprintf("unknown risk %q", st.Risk), "the pool cannot be matched against it", "use low, medium or high"))
+		}
+		if st.Agent == "" && st.Task != "" {
+			pool := p.Performers(st)
+			var roled []string
+			for _, agent := range pool {
+				if auth == nil || agentHasRole(auth, agent, st.Role) {
+					roled = append(roled, agent)
+				}
+			}
+			switch {
+			case len(pool) == 0:
+				out = append(out, diagnostic(file, loc+".task", fmt.Sprintf("no agent in the pool suits task %q at risk %s", st.Task, orDefault(st.Risk, "low")), "the driver can never select a performer, so the station waits forever", "declare an agent with this task in suited_to and a max_risk at least the station's"))
+			case st.Role == "" || len(roled) == 0:
+				out = append(out, diagnostic(file, loc+".role", fmt.Sprintf("no agent suited to task %q holds role %q", st.Task, st.Role), "no authorised agent can perform this assignment", "name a role and have a person grant it to a suited agent at the hub"))
 			}
 		}
 		for i, cmd := range st.Commands {
@@ -126,10 +146,6 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 				continue
 			}
 			switch g.Kind {
-			case "check":
-				if EffectiveMode(p.Mode, f.Mode, st.Mode, g.Mode) == Enforce {
-					out = append(out, warning(file, at, fmt.Sprintf("check %q resolves to enforce but runs in observe mode", gate), "a rejection is recorded but does not block progress", "do not rely on enforcement until stage 11"))
-				}
 			case "judge":
 				legal := map[string]bool{}
 				for _, agent := range p.Rosters[g.Roster] {

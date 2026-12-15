@@ -52,6 +52,7 @@ func (p Process) declarations() Diagnostics {
 			out = append(out, diagnostic(agentFile, "agents."+name, "incomplete agent declaration", "dispatch or family checks cannot run", "declare harness, family, launch argv and a non-negative max_parallel"))
 		}
 	}
+	out = append(out, p.diagnosePool()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {

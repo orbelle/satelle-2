@@ -57,7 +57,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	flow := s.Policy.Workflows[it.Workflow]
 	st := flow.Stations[it.Station]
-	if intake && (it.Station != flow.Start || st.Agent != "" || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
+	if intake && (it.Station != flow.Start || st.Performed() || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
 		return nil, nil
 	}
 	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {

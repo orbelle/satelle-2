@@ -25,6 +25,10 @@ type Station struct {
 	Failure  string `toml:"return"` // Rework can target any station, including this one.
 	Role     string
 	Agent    string    `json:",omitempty"`
+	// Task and Risk let the driver select the performer from the agent pool
+	// (SPEC 8.2) when no agent is pinned.
+	Task     string    `json:",omitempty"`
+	Risk     string    `json:",omitempty"`
 	Skill    string    `json:",omitempty"`
 	Worktree bool      `json:",omitempty"`
 	Scope    Scope     `json:",omitzero"`
