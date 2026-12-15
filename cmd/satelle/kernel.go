@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -40,6 +41,8 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
+		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
+		"land": func(args []string, g globals) error { return landCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil
@@ -222,9 +225,7 @@ func policyCommand(args []string, g globals) error {
 	if rev == "" {
 		return errors.New(policyUsage)
 	}
-	if item := os.Getenv("SATELLE_ITEM"); item != "" {
-		return refused(fmt.Errorf("policy apply is a person's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
-	}
+	via := os.Getenv("SATELLE_ITEM")
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
@@ -239,7 +240,24 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, branch, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
+	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e })
+	var rep factory.ApplyReport
+	if via != "" {
+		// An empty epoch is the owner's path (no lease). A driver lease still
+		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
+		// factory, and so is an agent.
+		var epoch uint64
+		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
+			var nerr error
+			epoch, nerr = strconv.ParseUint(raw, 10, 64)
+			if nerr != nil || epoch == 0 {
+				return refused(errors.New("policy apply under SATELLE_ITEM needs SATELLE_EPOCH matching a live lease on that item"))
+			}
+		}
+		rep, err = f.ApplyFromStation(actor, via, epoch, branch, source)
+	} else {
+		rep, err = f.ApplyPolicy(actor, branch, source)
+	}
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
 	switch {
@@ -255,7 +273,14 @@ func policyCommand(args []string, g globals) error {
 	if previous == "" {
 		previous = "none"
 	}
-	fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
+	if rep.Via != "" {
+		fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s via %s\n", rep.Revision, previous, rep.Branch, actor, rep.Via)
+	} else {
+		fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
+	}
+	for _, m := range rep.Migrated {
+		fmt.Printf("migrated %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
+	}
 	for _, p := range rep.Placed {
 		fmt.Printf("placed %s at %s/%s\n", p.Item, p.Workflow, p.Station)
 	}

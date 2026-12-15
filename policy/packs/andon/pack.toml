@@ -1,0 +1,4 @@
+name = "andon"
+version = "1.0.0"
+description = "Requests an agent or a gate can raise. A reviewer screens them; the operator answers the ones that are forwarded."
+files = ["requests.toml", "skills/screener.md", "principles/operator-rulings.md"]

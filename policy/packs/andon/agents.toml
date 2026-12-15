@@ -1,0 +1,14 @@
+[agents.grok]
+harness = "grok"
+family = "xai"
+launch = ["grok", "-p", "{prompt}"]
+read_only = true
+
+[agents.gemini]
+harness = "agy"
+family = "google"
+launch = ["agy", "-p", "{prompt}"]
+read_only = true
+
+[rosters]
+screener = ["grok", "gemini"]

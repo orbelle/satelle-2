@@ -81,6 +81,12 @@ type Command struct {
 	Evidence    string               `json:"evidence,omitempty"`
 	Observation *factory.Observation `json:"observation,omitempty"`
 	Event       uint64               `json:"event,omitempty"`
+	Ask         *factory.AskFile     `json:"ask,omitempty"`
+	Answer      string               `json:"answer,omitempty"`
+	Receipt     string               `json:"receipt,omitempty"`
+	Gate        string               `json:"gate,omitempty"`
+	Findings    []string             `json:"findings,omitempty"`
+	Cause       string               `json:"cause,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -154,6 +160,21 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
 	case "replica.diverged":
 		err = f.RecordDivergence(actor, c.Evidence)
+	case "request.ask":
+		if c.Ask == nil {
+			return r, errors.New("missing request")
+		}
+		ask := *c.Ask
+		if ask.Epoch == 0 {
+			ask.Epoch = c.Epoch
+		}
+		r.Result, err = f.Ask(actor, ask)
+	case "request.answer":
+		err = f.Answer(actor, id, c.Answer, c.Receipt)
+	case "fault.record":
+		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
+	case "item.land":
+		err = f.RecordLanding(actor, id, n, c.Revision)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

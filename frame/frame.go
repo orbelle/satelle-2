@@ -79,7 +79,8 @@ type Who struct {
 	Session string `json:"session"`
 }
 
-// Approval is a forwarded request; none exist before the Andon stage.
+// Approval is a forwarded request, oldest first. Delegated and answered
+// requests are not listed; the operator answers a row with satelle answer.
 type Approval struct {
 	ID        string     `json:"id"`
 	Kind      string     `json:"kind"`
@@ -176,6 +177,7 @@ func Build(s *factory.State, set Settings) Frame {
 	for _, id := range legacy {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
+	f.Approvals = approvals(s)
 	if set.Mine != "" {
 		f.View = "mine"
 		f.Stories = slices.DeleteFunc(f.Stories, func(st Story) bool { return !mine[st.ID] })
@@ -196,6 +198,46 @@ func Build(s *factory.State, set Settings) Frame {
 		}
 	}
 	return f
+}
+
+// approvals lists forwarded requests in the order they were raised.
+func approvals(s *factory.State) []Approval {
+	type row struct {
+		seq uint64
+		it  *factory.Item
+	}
+	var rows []row
+	seen := map[string]bool{}
+	for _, e := range s.Events {
+		if e.Operation != "request.new" || seen[e.Subject] {
+			continue
+		}
+		seen[e.Subject] = true
+		it := s.Items[e.Subject]
+		if it == nil || it.Kind != "request" || it.Andon == nil || it.Done || it.Cancelled || it.Andon.Status != "forwarded" {
+			continue
+		}
+		rows = append(rows, row{e.Sequence, it})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].seq != rows[j].seq {
+			return rows[i].seq < rows[j].seq
+		}
+		return rows[i].it.ID < rows[j].it.ID
+	})
+	out := make([]Approval, 0, len(rows))
+	for _, r := range rows {
+		a := r.it.Andon
+		row := Approval{ID: r.it.ID, Kind: a.Kind, Item: a.Item, Question: a.Question, Role: a.Role}
+		for _, o := range a.Options {
+			row.Options = append(row.Options, o.ID)
+		}
+		if a.Verdict != "" || a.Screener != "" {
+			row.Screening = &Screening{Verdict: a.Verdict, Screener: a.Screener, Family: a.Family}
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func summary(e factory.Event) Event {

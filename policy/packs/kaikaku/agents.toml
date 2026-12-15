@@ -1,0 +1,14 @@
+[agents.claude]
+harness = "claude"
+family = "anthropic"
+max_parallel = 4
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
+
+[agents.grok]
+harness = "grok"
+family = "xai"
+launch = ["grok", "-p", "{prompt}"]
+read_only = true
+
+[rosters]
+constitution = ["grok"]

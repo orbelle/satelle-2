@@ -289,3 +289,54 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	}
 	return *r.Applied, nil
 }
+
+func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyFromStation(actor, item, epoch, branch, load)
+	}
+	var report factory.ApplyReport
+	state, err := s.Snapshot()
+	if err != nil {
+		return report, err
+	}
+	control := branch
+	if state.Policy != nil {
+		control = state.Policy.Branch
+	}
+	if control == "" {
+		control = factory.DefaultBranch
+	}
+	_, rev, err := load(state.Authority, control)
+	if err != nil {
+		return report, err
+	}
+	report.Revision = rev
+	r, err := s.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: branch, Revision: rev})
+	if err != nil {
+		return report, err
+	}
+	if r.Applied == nil {
+		return report, errors.New("missing apply report")
+	}
+	return *r.Applied, nil
+}
+
+func (s *Store) RecordLanding(actor, id string, epoch uint64, rev string) error {
+	_, err := s.run(actor, hub.Command{Op: "item.land", Item: id, Epoch: epoch, Revision: rev})
+	return err
+}
+
+func (s *Store) Ask(actor string, ask factory.AskFile) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: "request.ask", Epoch: ask.Epoch, Ask: &ask})
+	return r.Result, err
+}
+
+func (s *Store) Answer(actor, id, answer, receipt string) error {
+	_, err := s.run(actor, hub.Command{Op: "request.answer", Item: id, Answer: answer, Receipt: receipt})
+	return err
+}
+
+func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
+	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
+	return r.ID, err
+}

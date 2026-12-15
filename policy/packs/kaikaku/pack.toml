@@ -1,0 +1,13 @@
+name = "kaikaku"
+version = "1.0.0"
+description = "Process change is a story: propose, validate, review, land, then apply the merged control-branch tip."
+files = ["workflows/substrate.toml", "gates.toml", "constitution.md",
+         "skills/substrate.md", "skills/recover.md", "skills/constitution-review.md",
+         "principles/mechanism-vs-substrate.md", "principles/reference-not-restate.md",
+         "scripts/land.sh"]
+[[questions]]
+key = "judges"
+prompt = "Installed harnesses of another model family, in order of preference, for process review"
+[[questions]]
+key = "land"
+prompt = "Command that merges the process-change pull request (default: sh .satelle/scripts/land.sh)"

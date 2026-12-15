@@ -1,0 +1,9 @@
+# Example repository settings, not an installation target.
+# The request policies live in requests.toml. The screener is a reviewer of
+# another family; this example names the roster the screening table uses.
+name = "example"
+mode = "observe"
+
+[members.self]
+origin = "git@github.com:me/my-repo.git"
+main = "main"

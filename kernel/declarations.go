@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +17,31 @@ const (
 )
 
 func names[T any](m map[string]T) []string { return slices.Sorted(maps.Keys(m)) }
+
+// ParseWindow reads a jidoka window: a positive count and a unit d, h or m
+// (14d is fourteen days). An empty window is unset.
+func ParseWindow(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	if len(s) < 2 {
+		return 0, fmt.Errorf("invalid window %q", s)
+	}
+	n, err := strconv.Atoi(s[:len(s)-1])
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("invalid window %q", s)
+	}
+	switch unit := s[len(s)-1]; unit {
+	case 'd':
+		return time.Duration(n) * 24 * time.Hour, nil
+	case 'h':
+		return time.Duration(n) * time.Hour, nil
+	case 'm':
+		return time.Duration(n) * time.Minute, nil
+	default:
+		return 0, fmt.Errorf("invalid window %q", s)
+	}
+}
 
 // DeclaresVerdictFile also covers embedded placeholders such as --out={verdict}.
 // Check at dispatch too: an older applied policy may predate this restriction.
@@ -37,6 +63,12 @@ func (p Process) declarations() Diagnostics {
 	}
 	for _, h := range names(p.Hooks) {
 		out = append(out, diagnoseMode(repoFile, "hooks."+h+".mode", p.Hooks[h].Mode)...)
+	}
+	if p.Jidoka.Repeat < 0 || p.Jidoka.Refusals < 0 {
+		out = append(out, diagnostic(repoFile, "jidoka", "jidoka limits must not be negative", "repeat faults cannot be counted", "set repeat and refusals to zero or a positive count"))
+	}
+	if _, err := ParseWindow(p.Jidoka.Window); err != nil {
+		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
 	for _, name := range names(p.Members) {
 		m := p.Members[name]

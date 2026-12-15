@@ -24,6 +24,7 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		out = append(out, diagnoseMode(file, "mode", f.Mode)...)
 		out = append(out, p.diagnoseWork(file, f, auth)...)
 		out = append(out, p.diagnoseShapeGates(file, f)...)
+		out = append(out, p.diagnoseApply(file, f)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}
 	_, kinds := p.Kinds()
@@ -273,6 +274,35 @@ route:
 	return out
 }
 
+// diagnoseApply reports an apply station reachable from the start without
+// both a policy-validate check and a review gate (judge or approval).
+func (p Process) diagnoseApply(file string, f Flow) Diagnostics {
+	validated, reviewed := false, false
+	seen := map[string]bool{}
+	var out Diagnostics
+	for at := f.Start; at != "" && !seen[at]; {
+		st, ok := f.Stations[at]
+		if !ok {
+			break
+		}
+		seen[at] = true
+		for _, key := range st.Gates {
+			g := p.Gates[key]
+			if p.policyValidate(g) {
+				validated = true
+			}
+			if g.Kind == "judge" || g.Kind == "approval" {
+				reviewed = true
+			}
+		}
+		if st.Action == "apply" && (!validated || !reviewed) {
+			out = append(out, diagnostic(file, stationLocation(at), "ungated-apply: an apply station is reachable without a policy-validate check and a review gate", "a revision can be applied that no gate reviewed", "put a policy-validate check and a judge or approval on the path before apply"))
+		}
+		at = st.Next
+	}
+	return out
+}
+
 func (p Process) processRoute(f Flow) bool {
 	wrote, validated := false, false
 	for st := range normalPath(f, f.Start) {
@@ -280,12 +310,33 @@ func (p Process) processRoute(f Flow) bool {
 			wrote, validated = p.writesProcess(st.Scope), false
 		}
 		for _, key := range st.Gates {
-			g := p.Gates[key]
-			if wrote && g.Kind == "check" && g.Builtin == "policy-validate" {
+			if wrote && p.policyValidate(p.Gates[key]) {
 				validated = true
 			}
 		}
 		if validated && st.Action == "apply" {
+			return true
+		}
+	}
+	return false
+}
+
+// policyValidate is the check that reads a candidate revision: the
+// policy-validate builtin, or a named command that runs satelle validate
+// (the kaikaku pack's "satelle validate --rev"). Advisories from that
+// command are listed; errors fail it.
+func (p Process) policyValidate(g Gate) bool {
+	if g.Kind != "check" {
+		return false
+	}
+	if g.Builtin == "policy-validate" {
+		return true
+	}
+	if g.Command == "" {
+		return false
+	}
+	for _, member := range p.Members {
+		if strings.HasPrefix(strings.TrimSpace(member.Commands[g.Command]), "satelle validate") {
 			return true
 		}
 	}

@@ -100,6 +100,21 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if intake && (it.Station != flow.Start || st.Performed() || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
 		return nil, nil
 	}
+	// A presented worktree station with nothing to check moves on. Propose is
+	// that station: its checks are the next station's, and no driver runs yet.
+	if len(st.Gates) == 0 && st.Worktree && st.Wait == "" && st.Action == "" && st.Command == "" && st.Next != "" {
+		p, ok := s.PresentedRevision(id)
+		if !ok {
+			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
+		}
+		if revision != p.Revision || base != p.Base || s.Policy.Revision != p.Policy {
+			return nil, fmt.Errorf("%s presented revision %s on base %s under policy %s; the checks must run on exactly those", id, p.Revision, p.Base, p.Policy)
+		}
+		if err := f.AdvanceUngated(s, id); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
 	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}

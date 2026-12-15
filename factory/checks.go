@@ -77,6 +77,45 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 	return f.recordGates(before, id, results, false)
 }
 
+// AdvanceUngated moves a presented worktree station that declares no gates
+// onto its next station. The driver will do this; until it runs, the gate
+// runner does, so a presented change is not stuck before the checks that
+// follow. The presentation stays on the present event.
+func (f *Factory) AdvanceUngated(before *State, id string) error {
+	return f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
+			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
+			s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
+			return errChanged
+		}
+		flow := s.Policy.Workflows[it.Workflow]
+		st := flow.Stations[it.Station]
+		if len(st.Gates) != 0 || !st.Worktree || st.Command != "" || st.Action != "" || st.Wait != "" || st.Next == "" {
+			return fmt.Errorf("%s is not a presented station with no gates", it.Station)
+		}
+		p, ok := s.PresentedRevision(id)
+		if !ok {
+			return fmt.Errorf("%s has nothing presented at %s", id, it.Station)
+		}
+		if it.Git != nil {
+			it.Git.Presented = nil
+		}
+		next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
+		if err != nil {
+			return err
+		}
+		it.Completed = append(it.Completed, it.Station)
+		it.Station = next
+		if flow.Stations[next].Terminal {
+			it.Done = true
+			it.Route = Route(flow)
+		}
+		s.record("satelle", "item.advance", id, next, mustJSON(map[string]string{"revision": p.Revision, "policy": p.Policy}))
+		return nil
+	})
+}
+
 func (f *Factory) recordGates(before *State, id string, results []CheckResult, reviews bool) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
