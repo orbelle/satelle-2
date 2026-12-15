@@ -2,8 +2,10 @@ package hub
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -11,14 +13,41 @@ import (
 
 func TestProxyListener(t *testing.T) {
 	for address, allowed := range map[string]bool{
-		"127.0.0.1:27652": true, "[::1]:27652": true,
-		"10.1.2.3:27652": true, "[fd00::2]:27652": true, ":27652": false, "0.0.0.0:27652": false, "[::]:27652": false,
+		"127.0.0.1:27652": true, "[::1]:27652": false,
+		"10.1.2.3:27652": true, "[fd00::2]:27652": false, ":27652": false, "0.0.0.0:27652": false, "[::]:27652": false,
 		"192.0.2.1:27652": false, "factory.example:27652": false,
 	} {
-		_, err := ProxyAddress(address)
+		_, err := ProxyAddresses(address)
 		if got := err == nil; got != allowed {
 			t.Errorf("plaintext on %q: got %t want %t", address, got, allowed)
 		}
+	}
+}
+
+func ipnet(s string) net.Addr {
+	ip, n, _ := net.ParseCIDR(s)
+	n.IP = ip
+	return n
+}
+
+func TestProxyPrivateResolution(t *testing.T) {
+	fly := []net.Addr{ipnet("127.0.0.1/8"), ipnet("172.19.0.18/29"), ipnet("172.19.2.82/29"), ipnet("fdaa:0:1:a7b:1::2/112"), ipnet("fe80::1/64"), ipnet("203.0.113.9/24")}
+	for name, tc := range map[string]struct {
+		ifaces []net.Addr
+		want   []string
+	}{
+		"two private plus 6pn and public": {fly, []string{"172.19.0.18:8080", "172.19.2.82:8080"}},
+		"one private":                     {[]net.Addr{ipnet("10.0.0.5/24"), ipnet("fdaa::2/112")}, []string{"10.0.0.5:8080"}},
+		"duplicate address":               {[]net.Addr{ipnet("10.0.0.5/24"), ipnet("10.0.0.5/24")}, []string{"10.0.0.5:8080"}},
+		"none":                            {[]net.Addr{ipnet("127.0.0.1/8"), ipnet("203.0.113.9/24"), ipnet("fdaa::2/112")}, nil},
+	} {
+		got, err := proxyAddresses("private:8080", tc.ifaces)
+		if (err == nil) != (tc.want != nil) || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, %v want %v", name, got, err, tc.want)
+		}
+	}
+	if got, err := proxyAddresses("10.9.9.9:8080", fly); err != nil || len(got) != 1 {
+		t.Errorf("explicit address: %v %v", got, err)
 	}
 }
 
