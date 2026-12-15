@@ -30,6 +30,12 @@ func active(f frame.Frame) []frame.Story {
 
 // Render returns plain lines. A zero height means the whole list (--once).
 func Render(f frame.Frame, v View, width, height int) []string {
+	lines, _ := render(f, v, width, height)
+	return lines
+}
+
+// The interactive view retains the clamped scroll position across resizes.
+func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	rows := active(f)
 	running, held := 0, 0
 	for _, s := range rows {
@@ -72,7 +78,10 @@ func Render(f frame.Frame, v View, width, height int) []string {
 				extra = append(extra, "Screening: "+s.Verdict+" "+s.Screener+" "+s.Family)
 			}
 			if v.Detail {
-				body = append(wrap(a.Question, width), extra...)
+				body = wrap(a.Question, width)
+				for _, line := range extra {
+					body = append(body, wrap(line, width)...)
+				}
 			} else {
 				body = append(window(body, v.Selected, height, len(lines)+1+len(extra)), extra...)
 			}
@@ -99,8 +108,8 @@ func Render(f frame.Frame, v View, width, height int) []string {
 		footer = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
 		if height > 0 {
 			n := max(1, height-len(lines)-1)
-			start := min(max(v.Scroll, 0), max(0, len(body)-n))
-			body = body[start:min(start+n, len(body))]
+			v.Scroll = min(max(v.Scroll, 0), max(0, len(body)-n))
+			body = body[v.Scroll:min(v.Scroll+n, len(body))]
 		}
 	}
 	lines = append(lines, body...)
@@ -111,7 +120,7 @@ func Render(f frame.Frame, v View, width, height int) []string {
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(clip(line, width), " ")
 	}
-	return lines
+	return lines, v.Scroll
 }
 
 func cursor(selected bool) string {

@@ -1,0 +1,220 @@
+package tui
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/frame"
+	"golang.org/x/term"
+)
+
+type Options struct {
+	Once, JSON, Mine bool
+}
+
+// Run owns the terminal only for an interactive session. The source is
+// read-only; a slow hub snapshot must not prevent quitting or restoring it.
+func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), opts Options) error {
+	var input chan byte
+	size := func() (int, int) { return 80, 0 }
+	if !opts.Once && !opts.JSON {
+		in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
+		if !term.IsTerminal(in) || !term.IsTerminal(out) {
+			return errors.New("satelle tui needs a terminal; use --once for plain text or --json for a stream")
+		}
+		state, err := term.MakeRaw(in)
+		if err != nil {
+			return err
+		}
+		defer term.Restore(in, state)
+		defer fmt.Print("\x1b[?25h\x1b[?1049l")
+		fmt.Print("\x1b[?1049h\x1b[?25l")
+		size = func() (int, int) {
+			w, h, err := term.GetSize(out)
+			if err != nil || w < 1 || h < 1 {
+				return 80, 24
+			}
+			return w, h
+		}
+		input = make(chan byte)
+		go keys(ctx, os.Stdin, input)
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	return loop(ctx, read, opts, input, ticker.C, os.Stdout, size)
+}
+
+func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Options, input <-chan byte, ticks <-chan time.Time, out io.Writer, size func() (int, int)) error {
+	type update struct {
+		f   frame.Frame
+		err error
+	}
+	results := make(chan update, 1)
+	busy := false
+	refresh := func() {
+		if !busy {
+			busy = true
+			go func(mine bool) {
+				f, err := read(mine)
+				results <- update{f, err}
+			}(opts.Mine)
+		}
+	}
+	var f frame.Frame
+	var v View
+	var last string
+	var cols, rows int
+	refresh()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticks:
+			refresh()
+			continue
+		case k, ok := <-input:
+			if !ok || k == 'q' || k == 3 || k == 4 {
+				return nil
+			}
+			if k == 'm' {
+				opts.Mine = !opts.Mine
+				refresh()
+				continue
+			}
+			v.key(f, k)
+		case u := <-results:
+			busy = false
+			if u.err != nil {
+				return u.err
+			}
+			if (u.f.View == "mine") != opts.Mine {
+				refresh()
+				continue
+			}
+			if opts.JSON {
+				// Sampling time alone is not a change. A lease may expire
+				// without advancing the ledger, so compare more than head.
+				f.At = u.f.At
+				if !reflect.DeepEqual(f, u.f) {
+					if err := json.NewEncoder(out).Encode(u.f); err != nil {
+						return err
+					}
+				}
+				if opts.Once {
+					return nil
+				}
+				f = u.f
+				continue
+			}
+			v.reselect(f, u.f)
+			f = u.f
+		}
+		w, h := size()
+		lines, scroll := render(f, v, w, h)
+		v.Scroll = scroll
+		if opts.Once {
+			_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))
+			return err
+		}
+		if text := strings.Join(lines, "\r\n"); text != last || cols != w || rows != h {
+			if _, err := io.WriteString(out, "\x1b[H\x1b[2J"+text); err != nil {
+				return err
+			}
+			last, cols, rows = text, w, h
+		}
+	}
+}
+
+func (v View) ids(f frame.Frame) []string {
+	var ids []string
+	if v.Approvals {
+		for _, a := range f.Approvals {
+			ids = append(ids, a.ID)
+		}
+	} else {
+		for _, s := range active(f) {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
+// Keep detail attached to an ID, never the next story to occupy its row.
+func (v *View) reselect(old, next frame.Frame) {
+	before, after := v.ids(old), v.ids(next)
+	if v.Selected < len(before) {
+		if i := slices.Index(after, before[v.Selected]); i >= 0 {
+			v.Selected = i
+			return
+		}
+	}
+	v.Selected = max(0, min(v.Selected, len(after)-1))
+	v.Detail, v.Scroll = false, 0
+}
+
+const (
+	up   = 0x80
+	down = 0x81
+)
+
+func (v *View) key(f frame.Frame, k byte) {
+	switch k {
+	case '\t':
+		*v = View{Approvals: !v.Approvals}
+	case '\r', '\n':
+		v.Detail, v.Scroll = !v.Detail && len(v.ids(f)) > 0, 0
+	case up, down:
+		delta := 1
+		if k == up {
+			delta = -1
+		}
+		if v.Detail {
+			v.Scroll = max(0, v.Scroll+delta)
+		} else {
+			v.Selected = max(0, min(v.Selected+delta, len(v.ids(f))-1))
+		}
+	}
+}
+
+func keys(ctx context.Context, in io.Reader, out chan<- byte) {
+	defer close(out)
+	r := bufio.NewReader(in)
+	for {
+		k, err := r.ReadByte()
+		if err != nil {
+			return
+		}
+		if k == 27 {
+			prefix, _ := r.ReadByte()
+			if prefix == '[' || prefix == 'O' {
+				switch key, _ := r.ReadByte(); key {
+				case 'A', 'D':
+					k = up
+				case 'B', 'C':
+					k = down
+				default:
+					continue
+				}
+			} else {
+				k = prefix
+			}
+		}
+		select {
+		case out <- k:
+		case <-ctx.Done():
+			return
+		}
+		if k == 'q' || k == 3 || k == 4 {
+			return
+		}
+	}
+}
