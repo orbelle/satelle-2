@@ -8,9 +8,9 @@
 // keeps at most the substrate's number of sessions running at once.
 //
 // Its own acts (agent.selected, the claim, session.launch, gate results,
-// item.advance, item.return, lease.lapse, hold, driver.wait) are real in
-// every mode; what it would refuse in observe mode is recorded as such by
-// the gates (SPEC 10.1).
+// item.advance, item.return, lease.lapse, hold, driver.wait, driver.rebase)
+// are real in every mode; what it would refuse in observe mode is recorded
+// as such by the gates (SPEC 10.1).
 package driver
 
 import (
@@ -344,6 +344,8 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				running[sel.Chosen]++
 				live++
 			}
+		case st.Action == "rebase":
+			d.rebase(ctx, pol, it, st)
 		case st.Action == "apply":
 			// A person lands a substrate item (satelle land) in this build.
 			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)

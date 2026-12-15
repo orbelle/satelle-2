@@ -145,7 +145,7 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 
 // driverOps are the operations only a driver records: a ledger holding
 // any of them has been driven before.
-var driverOps = []string{OpDriverEnabled, OpDriverWait, OpLaunch, OpRunState, OpTrainOpen}
+var driverOps = []string{OpDriverEnabled, OpDriverWait, OpLaunch, OpRunState, OpTrainOpen, OpRebase}
 
 // EnableDriver records, once per ledger, that satelle serve drives it. On a
 // ledger no driver has worked yet, every active, unleased, unheld item
