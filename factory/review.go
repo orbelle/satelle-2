@@ -62,17 +62,20 @@ func (f *Factory) RecordReviews(before *State, id string, results []CheckResult)
 	return f.recordGates(before, id, results, true)
 }
 
-func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
+// recordReview records one review gate's result and returns the sequence of
+// the gate.result event that carries its verdict: the event it records, or,
+// for a reused verdict, the earlier event that recorded it.
+func (s *State) recordReview(it *Item, r *CheckResult, final bool) (uint64, error) {
 	p, ok := s.ReviewPresentation(it.ID)
 	if !ok || r.Presented != p.Seq {
-		return errChanged
+		return 0, errChanged
 	}
 	var judge *ReviewAttempt
 	for i := range r.Reviews {
 		a := &r.Reviews[i]
 		if a.Agent == "" || a.Family == "" || a.Session == "" || !blobName.MatchString(a.Prompt) ||
 			!blobName.MatchString(a.Context) || !blobName.MatchString(a.Output) {
-			return errors.New("incomplete review evidence")
+			return 0, errors.New("incomplete review evidence")
 		}
 		if !a.Reused {
 			s.record("satelle", "agent.selected", it.ID, it.Station, mustJSON(map[string]any{
@@ -87,13 +90,13 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		}
 	}
 	if r.Result != "wait" && judge == nil {
-		return errors.New("missing reviewer verdict")
+		return 0, errors.New("missing reviewer verdict")
 	}
 	if final && len(r.Deferred) > 0 {
 		st := reviewFollowUp(s.Policy.Shapes[it.Kind], it, r)
 		child, err := s.raiseStory("satelle", st, it.Workflow)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		r.FollowUp = child.ID
 	}
@@ -107,6 +110,11 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 	case reused && r.Result != "wait":
 		// Every vote was recorded with its verdict on an earlier run (a
 		// sibling gate waited): that event stands; no second verdict.
+		seq, ok := s.verdictEvent(it, r, judge)
+		if !ok {
+			return 0, errors.New("reused verdict has no recorded gate result")
+		}
+		return seq, nil
 	case judge == nil || r.Result == "wait":
 		s.record("satelle", OpGateResult, it.ID, it.Station, mustJSON(r))
 	default:
@@ -114,7 +122,30 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		e.Session = judge.Session
 		s.append(e)
 	}
-	return nil
+	return s.Sequence, nil
+}
+
+// verdictEvent finds the gate.result event that recorded a reused
+// verdict: the same gate, presentation, round and gate digest, the same
+// result, and the judge's vote in the same reviewer session.
+func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (uint64, bool) {
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
+		if e.Subject != it.ID || e.Station != it.Station || e.Operation != OpGateResult {
+			continue
+		}
+		var past CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &past) != nil || past.Gate != r.Gate || past.Presented != r.Presented ||
+			past.Round != r.Round || past.GateDigest != r.GateDigest || past.Result != r.Result {
+			continue
+		}
+		for _, a := range past.Reviews {
+			if a.Agent == judge.Agent && a.Session == judge.Session && a.Result == judge.Result {
+				return uint64(i + 1), true
+			}
+		}
+	}
+	return 0, false
 }
 
 // Use the applied headings and the same section parser and placement as
