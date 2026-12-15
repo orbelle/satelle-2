@@ -104,10 +104,8 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	auth := Authority{"agent:author": {Roles: []string{"reviewer"}}, "person": {Person: true, Roles: []string{"editor"}}}
 	ds := p.Diagnose(auth)
 	requireDiagnostics(t, ds.Errors(), `lacks role "editor"`, "outside performer families", "non-performing approver")
-	// Both causes are errors already; the advisory does not repeat them.
-	if w := ds.Warnings(); strings.Contains(w.Error(), "no-independent-check") {
-		t.Fatalf("advisory repeats an error: %v", w)
-	}
+	// Family exclusion is both actionable advice and a non-waivable error.
+	requireDiagnostics(t, ds.Warnings(), "no-independent-check: no independent panel")
 	p.Rosters["review"] = append(p.Rosters["review"], "other")
 	ds = p.Diagnose(auth)
 	requireDiagnostics(t, ds.Errors(), "non-performing approver")

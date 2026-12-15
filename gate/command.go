@@ -16,9 +16,10 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
+// Command prepares a cancellable gate process. Call Finish after Run.
 // Don't inherit an index or worktree from a Git hook. Ignore replacement
 // objects: a local refs/replace must not substitute another commit's tree.
-func command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
+func Command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	env := cmd.Environ()
@@ -33,8 +34,43 @@ func command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// Finish stops any remaining children of a gate process.
+func Finish(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		finishGroup(cmd)
+	}
+}
+
+// Diff returns the committed patch, without external helpers or local replacements.
+func Diff(ctx context.Context, repo, from, to string) ([]byte, error) {
+	if !commitID.MatchString(from) || !commitID.MatchString(to) {
+		return nil, errors.New("expected full base and revision IDs")
+	}
+	return git(ctx, repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", from+".."+to, "--")
+}
+
+// VerifyReadOnly catches a reviewer that changed HEAD or the checkout
+// despite the read-only permissions. A changed tree cannot supply a vote.
+func VerifyReadOnly(ctx context.Context, dir, revision string) error {
+	head, err := git(ctx, dir, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(head)) != revision {
+		return errors.New("review checkout changed revision")
+	}
+	status, err := git(ctx, dir, "--no-optional-locks", "status", "--porcelain", "--ignored")
+	if err != nil {
+		return err
+	}
+	if len(status) != 0 {
+		return errors.New("reviewer changed read-only checkout")
+	}
+	return nil
+}
+
 func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
-	cmd := command(ctx, repo, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.sparseCheckout=false"}, args...)...)
+	cmd := Command(ctx, repo, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.sparseCheckout=false"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -76,34 +112,47 @@ func pruneChecks(ctx context.Context, repo, tempRoot string) error {
 }
 
 func (c check) detached(ctx context.Context, repo string, r *factory.CheckResult) (out []byte) {
+	err := Detached(ctx, repo, r.Revision, func(dir string) error {
+		out = c.runCommand(ctx, dir, r)
+		return nil
+	})
+	if err != nil {
+		out = append(out, unavailable(r, "launch", err)...)
+	}
+	return out
+}
+
+// Detached provides a fresh, verified checkout for exactly one gate attempt.
+func Detached(ctx context.Context, repo, revision string, run func(string) error) (err error) {
+	if !commitID.MatchString(revision) {
+		return errors.New("expected full revision ID")
+	}
 	tmp, err := os.MkdirTemp("", "satelle-check-")
 	if err != nil {
-		return unavailable(r, "launch", err)
+		return err
 	}
 	defer os.RemoveAll(tmp)
 	if err := pruneChecks(ctx, repo, filepath.Dir(tmp)); err != nil {
-		return unavailable(r, "launch", err)
+		return err
 	}
 	dir := filepath.Join(tmp, "tree")
-	if _, err := git(ctx, repo, "worktree", "add", "--quiet", "--detach", dir, r.Revision); err != nil {
-		return unavailable(r, "launch", err)
+	if _, err := git(ctx, repo, "worktree", "add", "--quiet", "--detach", dir, revision); err != nil {
+		return err
 	}
 	defer func() {
 		clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := git(clean, repo, "worktree", "remove", "--force", dir); err != nil {
-			out = append(out, '\n')
-			out = append(out, unavailable(r, "launch", err)...)
-		}
+		_, removeErr := git(clean, repo, "worktree", "remove", "--force", dir)
+		err = errors.Join(err, removeErr)
 	}()
 	head, err := git(ctx, dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return unavailable(r, "launch", err)
+		return err
 	}
-	if strings.TrimSpace(string(head)) != r.Revision {
-		return unavailable(r, "launch", errors.New("unexpected detached HEAD"))
+	if strings.TrimSpace(string(head)) != revision {
+		return errors.New("unexpected detached HEAD")
 	}
-	return c.runCommand(ctx, dir, r)
+	return run(dir)
 }
 
 // Keep draining both pipes even for very noisy commands. Match the default
@@ -123,13 +172,11 @@ func (b *capture) Write(p []byte) (int, error) {
 func (c check) runCommand(parent context.Context, dir string, r *factory.CheckResult) []byte {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
-	cmd := command(ctx, dir, "sh", "-c", c.command)
+	cmd := Command(ctx, dir, "sh", "-c", c.command)
 	var output capture
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
-	if cmd.Process != nil {
-		finishGroup(cmd)
-	}
+	Finish(cmd)
 	r.Truncated = output.truncated
 	switch {
 	case parent.Err() != nil:

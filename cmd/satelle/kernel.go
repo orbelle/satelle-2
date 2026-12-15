@@ -32,6 +32,7 @@ type globals struct{ dir, actor string }
 // story. It reports false for any other command, which main handles.
 func kernelCommand(ctx context.Context, op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
+		"judge":    func(args []string, g globals) error { return judgeCommand(ctx, args, g) },
 		"classify": classifyCommand,
 		"doctor":   doctorCommand,
 		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,

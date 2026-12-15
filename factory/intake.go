@@ -483,7 +483,6 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		sum := st.Digest()
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			other := s.Items[id]
 			switch {
@@ -508,38 +507,46 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		id := st.ID
-		if id == "" {
-			var err error
-			if id, err = ledger.NewID(s.Prefix(StoryKind), func(id string) bool { return s.Items[id] != nil }); err != nil {
-				return err
-			}
-		} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
-			return err
-		}
-		it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
-			Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category}
-		s.Items[id] = it
-		raised := map[string]any{
-			"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
-			"source": st.Source, "sha256": sum}
-		if len(it.Tags) > 0 {
-			raised["tags"] = it.Tags
-		}
-		if it.Category != "" {
-			raised["category"] = it.Category
-		}
-		s.record(actor, "story.new", id, "", mustJSON(raised))
-		switch {
-		case st.State == StateDone:
-			markDone(s, actor, it, st.Revision)
-		case workflow != "":
-			s.place(actor, it, workflow)
-		}
-		r = Result{ID: id, Item: it}
-		return nil
+		var err error
+		r, err = s.raiseStory(actor, st, workflow)
+		return err
 	})
 	return r, err
+}
+
+// raiseStory is also used for kernel-created follow-ups, atomically with
+// the verdict that raised them. External intake checks belong in NewStory.
+func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result, error) {
+	sum := st.Digest()
+	id := st.ID
+	if id == "" {
+		var err error
+		if id, err = ledger.NewID(s.Prefix(StoryKind), func(id string) bool { return s.Items[id] != nil }); err != nil {
+			return Result{}, err
+		}
+	} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
+		return Result{}, err
+	}
+	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
+		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category}
+	s.Items[id] = it
+	raised := map[string]any{
+		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
+		"source": st.Source, "sha256": sum}
+	if len(it.Tags) > 0 {
+		raised["tags"] = it.Tags
+	}
+	if it.Category != "" {
+		raised["category"] = it.Category
+	}
+	s.record(actor, "story.new", id, "", mustJSON(raised))
+	switch {
+	case st.State == StateDone:
+		markDone(s, actor, it, st.Revision)
+	case workflow != "":
+		s.place(actor, it, workflow)
+	}
+	return Result{ID: id, Item: it}, nil
 }
 
 // RecordDone records a bootstrap story that was raised before its work was

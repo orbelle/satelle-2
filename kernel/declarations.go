@@ -17,6 +17,12 @@ const (
 
 func names[T any](m map[string]T) []string { return slices.Sorted(maps.Keys(m)) }
 
+// DeclaresVerdictFile also covers embedded placeholders such as --out={verdict}.
+// Check at dispatch too: an older applied policy may predate this restriction.
+func DeclaresVerdictFile(argv []string) bool {
+	return slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, "{verdict}") })
+}
+
 func diagnoseMode(file, loc string, m Mode) Diagnostics {
 	if m == "" || m == Observe || m == Enforce {
 		return nil
@@ -46,10 +52,20 @@ func (p Process) declarations() Diagnostics {
 			out = append(out, diagnostic(repoFile, "members."+name+".commands", fmt.Sprintf("workflow %q requires undeclared command %q", f.Name, cmd), "this member cannot run its default workflow", "declare the command on this member"))
 		}
 	}
+	switch p.Judges.Session {
+	case "", "cold":
+	case "long":
+		out = append(out, warning(agentFile, "judges.session", "long-reviewer: persistent reviewers weaken independence", "this runner always starts cold", "use session = \"cold\""))
+	default:
+		out = append(out, diagnostic(agentFile, "judges.session", "unknown judge session mode", "review isolation is ambiguous", "use cold"))
+	}
 	for _, name := range names(p.Agents) {
 		a := p.Agents[name]
 		if a.Family == "" || a.Harness == "" || len(a.Launch) == 0 || a.Launch[0] == "" || a.MaxParallel < 0 {
 			out = append(out, diagnostic(agentFile, "agents."+name, "incomplete agent declaration", "dispatch or family checks cannot run", "declare harness, family, launch argv and a non-negative max_parallel"))
+		}
+		if DeclaresVerdictFile(a.Launch) {
+			out = append(out, diagnostic(agentFile, "agents."+name+".launch", "unsupported {verdict} placeholder", "reviewed code can overwrite a verdict file", "remove {verdict} and return the verdict on stdout"))
 		}
 	}
 	for _, name := range names(p.Rosters) {
@@ -161,6 +177,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
+	}
+	if g.Kind == "judge" || g.Kind == "approval" {
+		if g.Combine != "" && g.Combine != "all" || g.Panel < 0 {
+			out = append(out, diagnostic(gateFile, loc, "unsupported review panel", "the verdict cannot be combined", "use a positive panel size and combine = \"all\""))
+		}
+		if g.Kind == "approval" && g.Roster != "" && len(p.Rosters[g.Roster]) == 0 {
+			out = append(out, diagnostic(gateFile, loc, "unknown or empty approval roster", "no reviewer can approve", "declare the roster in agents.toml"))
+		}
 	}
 	switch g.Kind {
 	case "check":
