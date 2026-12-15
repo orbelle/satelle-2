@@ -280,6 +280,10 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		// above (or by its supervisor); an expired interactive one may be
 		// replaced once its tree is safe. A session still running after
 		// satelle done blocks only the tree's reuse, not the gates.
+		if it.Hold != nil && it.Hold.Obligation == factory.LaunchFailed {
+			d.releaseLaunchHold(pol, it)
+			continue // worked from the next sweep, once released
+		}
 		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
@@ -890,7 +894,8 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	defer logFile.Close()
-	vars := Vars{Prompt: prompt, Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
+	vars := Vars{Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
+	vars.promptVars(agent.Launch, prompt, contextPath)
 	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {
 		settings, err := hook.LaunchSettings(d.Control, pol, d.Origin)
 		if err != nil {

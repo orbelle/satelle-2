@@ -506,7 +506,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		workflow := ""
 		if st.State != StateDone {
 			var err error
-			if workflow, err = s.Policy.workflowFor(StoryKind, st.Member, st.Workflow); err != nil {
+			if workflow, err = s.Policy.workflowFor(StoryKind, st.Member, st.Category, st.Workflow); err != nil {
 				return err
 			}
 		}

@@ -22,11 +22,29 @@ import (
 // Vars are the placeholders a launch or launcher command may use.
 type Vars struct {
 	Prompt, Settings, Session, Dir, Context, Log, Model, Item string
-	Epoch                                                     uint64
+	// PromptFile is the file holding the full prompt ({prompt_file}).
+	PromptFile string
+	Epoch      uint64
+}
+
+// performerContract restates, in a pointer prompt, what a performer's
+// full prompt asks of it at the end.
+const performerContract = "Work the station as that file describes, using the satelle commands it lists, and end as it says " +
+	"(satelle done when the work is presented, satelle fault or satelle ask when it cannot be)."
+
+// promptVars sets the prompt placeholders for launch: the prompt inline,
+// or, when its {prompt} argument would exceed kernel.MaxInlinePrompt, a
+// pointer to file, which already holds the full prompt (the session's
+// context file); {prompt_file} is always file.
+func (v *Vars) promptVars(launch []string, prompt, file string) {
+	v.Prompt, v.PromptFile = prompt, file
+	if _, pointer := kernel.PromptPlan(launch, prompt); pointer {
+		v.Prompt = kernel.PromptPointer(file, len(prompt), performerContract)
+	}
 }
 
 func (v Vars) expand(arg string) string {
-	r := strings.NewReplacer("{prompt}", v.Prompt, "{settings}", v.Settings, "{session}", v.Session, "{dir}", v.Dir,
+	r := strings.NewReplacer("{prompt}", v.Prompt, kernel.PromptFilePlaceholder, v.PromptFile, "{settings}", v.Settings, "{session}", v.Session, "{dir}", v.Dir,
 		"{context}", v.Context, "{log}", v.Log, "{model}", v.Model, "{item}", v.Item, "{epoch}", fmt.Sprint(v.Epoch))
 	return r.Replace(arg)
 }

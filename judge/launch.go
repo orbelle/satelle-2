@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -21,6 +24,50 @@ type Launcher interface {
 type Session struct {
 	Name, Agent, Dir, Prompt, Settings string
 	Launch                             []string
+	// PromptDir is where a prompt file is written (a private directory;
+	// empty is the system temporary directory) when the launch names
+	// {prompt_file} or its {prompt} would exceed kernel.MaxInlinePrompt.
+	// The file is removed when the session ends.
+	PromptDir string
+	// Contract restates the output the full prompt asks for, in the
+	// pointer prompt that replaces an oversized {prompt}.
+	Contract string
+}
+
+// CauseExec is the wait cause of a reviewer that could not be executed for
+// a reason retrying will not change (PermanentLaunch): the driver holds
+// the item with the reason instead of retrying every sweep.
+const CauseExec = "exec"
+
+// PermanentLaunch reports whether a launch failed to exec for a reason a
+// retry will not change: the argument list is too long, or the executable
+// is not found, not executable or not a program.
+func PermanentLaunch(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.E2BIG) || errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	var pe *fs.PathError
+	return errors.As(err, &pe) && pe.Op == "fork/exec" &&
+		(errors.Is(pe.Err, syscall.ENOENT) || errors.Is(pe.Err, syscall.EACCES) || errors.Is(pe.Err, syscall.ENOEXEC))
+}
+
+// WritePrompt writes prompt to a new file in dir (the system temporary
+// directory when empty), readable only by its owner, and returns its
+// absolute path.
+func WritePrompt(dir, prompt string) (string, error) {
+	f, err := os.CreateTemp(dir, "satelle-prompt-*.md")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(prompt)
+	if err = errors.Join(err, f.Chmod(0o600), f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return filepath.Abs(f.Name())
 }
 
 // --settings is additive: also disable project and local settings. Supply
@@ -71,7 +118,20 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 	if len(s.Launch) == 0 || !filepath.IsAbs(s.Launch[0]) && strings.ContainsAny(s.Launch[0], `/\`) {
 		return nil, -1, errors.New("use an installed reviewer or an absolute launcher path")
 	}
-	expand := strings.NewReplacer("{prompt}", s.Prompt, "{session}", s.Name, "{settings}", s.Settings)
+	// A prompt too large for one argument goes to a file, and {prompt} gets
+	// a pointer to it; the recorded prompt stays the full one.
+	inline, path := s.Prompt, ""
+	if file, pointer := kernel.PromptPlan(s.Launch, s.Prompt); file {
+		var err error
+		if path, err = WritePrompt(s.PromptDir, s.Prompt); err != nil {
+			return nil, -1, err
+		}
+		defer os.Remove(path)
+		if pointer {
+			inline = kernel.PromptPointer(path, len(s.Prompt), s.Contract)
+		}
+	}
+	expand := strings.NewReplacer("{prompt}", inline, kernel.PromptFilePlaceholder, path, "{session}", s.Name, "{settings}", s.Settings)
 	var args []string
 	for _, arg := range s.Launch[1:] {
 		args = append(args, expand.Replace(arg))
@@ -86,7 +146,7 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 		}
 	}
 	cmd.Env = append(cmd.Env, "SATELLE_SESSION="+s.Name, "SATELLE_AGENT="+s.Agent)
-	if !strings.Contains(strings.Join(s.Launch, "\n"), "{prompt}") {
+	if !strings.Contains(strings.Join(s.Launch, "\n"), "{prompt}") && !kernel.DeclaresPromptFile(s.Launch) {
 		cmd.Stdin = strings.NewReader(s.Prompt)
 	}
 	var stdout, stderr capture

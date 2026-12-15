@@ -62,6 +62,9 @@ func validateCommand(args []string) error {
 	}
 	if *plan {
 		printPlan(p)
+		if err := printMigrations(ledgerState, p); err != nil {
+			return fmt.Errorf("%w: %w", errAgentStopped, err)
+		}
 	}
 	if auth == nil && len(p.Workflows) != 0 {
 		fmt.Println("No local hub grants available; principal roles not checked.")
@@ -133,6 +136,27 @@ func printPlan(p *policy.Policy) {
 				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates)
 		}
 	}
+}
+
+// printMigrations previews what policy apply of p would do to the items
+// in flight in the ledger: each migration its maps make, or the error
+// that would refuse the apply. With no ledger there is nothing to move.
+func printMigrations(s *factory.State, p *policy.Policy) error {
+	if s == nil {
+		fmt.Println("No ledger; item migrations not previewed.")
+		return nil
+	}
+	moves, err := factory.PreviewMigrations(s, p.Process, p.Revision)
+	if err != nil {
+		return fmt.Errorf("policy apply would be refused: %w", err)
+	}
+	for _, m := range moves {
+		fmt.Printf("would migrate %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
+	}
+	if len(moves) == 0 {
+		fmt.Println("No item migrations: every item in flight stays on its station.")
+	}
+	return nil
 }
 
 func permissionMode(argv []string) string {

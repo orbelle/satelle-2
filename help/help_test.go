@@ -237,3 +237,115 @@ func TestHelpDocumentsScriptsPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// AC5 (x02 C1, C3, C5): help release presents no unbuilt pack command as
+// runnable, documents the detached check checkout under the driver's temp
+// directory and the land command's inherited environment and credentials,
+// and gives the land contract its own section covering control != member.
+func TestHelpReleaseMatchesBinary(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no topic release")
+	}
+	body := topic.Body
+	// C1: no line of the EXAMPLE runs satelle pack add.
+	example := body[strings.Index(body, "\nEXAMPLE\n"):strings.Index(body, "\nDIAGNOSTICS\n")]
+	for line := range strings.SplitSeq(example, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "satelle pack") {
+			t.Errorf("help release EXAMPLE runs an unbuilt command: %q", line)
+		}
+	}
+	if !strings.Contains(example, "satelle pack is not built in this build") {
+		t.Error("help release EXAMPLE does not say satelle pack is not built")
+	}
+	// C3: the check checkout and the land command's environment.
+	for _, want := range []string{"$TMPDIR/satelle-check-*/tree", "inherits satelle serve's own environment",
+		"SSH agent", "credential helpers", "SATELLE_BRANCH"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("help release missing %q", want)
+		}
+	}
+	// C5: the land contract is its own section and covers control != member.
+	contract, ok := strings.CutPrefix(body[strings.Index(body, "\nLAND CONTRACT\n"):], "\nLAND CONTRACT\n")
+	if !ok {
+		t.Fatal("help release has no LAND CONTRACT section")
+	}
+	contract = contract[:strings.Index(contract, "\nEXAMPLE\n")]
+	for _, want := range []string{"Before:", "Command:", "Inherited environment and credentials:", "Must do:", "After:",
+		"Factory layout (control != member)", "[members.NAME.commands] land", "satelle member add NAME"} {
+		if !strings.Contains(contract, want) {
+			t.Errorf("land contract missing %q", want)
+		}
+	}
+}
+
+// AC5 (x02 C4): help packs and every pack's example files separate the
+// example files (satelle.toml, agents.toml) from the installation targets
+// pack.toml lists.
+func TestPacksSeparateExamplesFromInstallationTargets(t *testing.T) {
+	topic, ok := Lookup("packs")
+	if !ok {
+		t.Fatal("no topic packs")
+	}
+	for _, want := range []string{"Installation targets and example files", "EXAMPLE FILES", "satelle.toml and agents.toml", "gemini and grok"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help packs missing %q", want)
+		}
+	}
+	packs, err := fs.ReadDir(policy.Packs, "packs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := regexp.MustCompile(`(?s)\nfiles = \[(.*?)\]`)
+	for _, pack := range packs {
+		dir := "packs/" + pack.Name()
+		manifest, err := fs.ReadFile(policy.Packs, dir+"/pack.toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := files.FindSubmatch(manifest)
+		if m == nil {
+			t.Fatalf("%s: pack.toml lists no files", pack.Name())
+		}
+		for _, example := range []string{"satelle.toml", "agents.toml"} {
+			if strings.Contains(string(m[1]), `"`+example+`"`) {
+				t.Errorf("%s: pack.toml installs the example %s", pack.Name(), example)
+			}
+			data, err := fs.ReadFile(policy.Packs, dir+"/"+example)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(data), "# EXAMPLE FILE, not an installation target") {
+				t.Errorf("%s/%s lacks the example header", pack.Name(), example)
+			}
+			// D13: no example promises an unbuilt doctor --live.
+			if strings.Contains(string(data), "doctor --live") {
+				t.Errorf("%s/%s cites the unbuilt doctor --live", pack.Name(), example)
+			}
+		}
+	}
+}
+
+// AC4 (x02 C2): what satelle validate says of an unbuilt station agrees
+// with help commands: serve holds the item once as not-built; neither
+// claims items wait there forever.
+func TestUnbuiltStationDiagnosticAgreesWithHelp(t *testing.T) {
+	commands, _ := Lookup("commands")
+	if !strings.Contains(commands.Body, "is held once (not-built), not waited on forever") {
+		t.Fatal("help commands no longer says serve holds an unbuilt station once")
+	}
+	p := kernel.Process{
+		Repository: kernel.Repository{Name: "demo", Members: map[string]kernel.Member{"self": {Commands: map[string]string{"test": "true"}}}},
+		Workflows: map[string]kernel.Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "s", Stations: map[string]kernel.Station{
+			"s": {Action: "bogus", Next: "done"}, "done": {Terminal: true}}}},
+	}
+	errs := p.Diagnose(nil).Errors()
+	if !strings.Contains(errs.Error(), "holds each item that reaches it once as not-built") || strings.Contains(errs.Error(), "wait here forever") {
+		t.Fatalf("validate's consequence disagrees with serve: %v", errs)
+	}
+	for _, topic := range Topics() {
+		if strings.Contains(topic.Body, "wait here forever") {
+			t.Errorf("help %s claims items wait here forever", topic.Name)
+		}
+	}
+}
