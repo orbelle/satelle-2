@@ -97,12 +97,7 @@ func Pattern(template string) (string, error) {
 	return placeholder.ReplaceAllString(t, "*"), nil
 }
 
-// Generate derives permissions and the autoMode block only from the applied
-// revision's stations and the named commands of the member this repository
-// is: members whose origin is repoOrigin, else the member self. Nothing is
-// scanned from prose, skills or scripts and nothing crosses repositories.
-func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
-	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
+func commandLookup(p *policy.Policy, repoOrigin string) func(string) (string, bool) {
 	// Two passes: every member whose origin is this repository; only when none
 	// matches, the member self alone. Nothing is merged across repositories.
 	members := map[string]map[string]string{}
@@ -123,7 +118,7 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 		memberNames = append(memberNames, n)
 	}
 	sort.Strings(memberNames)
-	lookup := func(name string) (string, bool) {
+	return func(name string) (string, bool) {
 		for _, m := range memberNames {
 			if t := strings.TrimSpace(members[m][name]); t != "" {
 				return t, true
@@ -131,6 +126,15 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 		}
 		return "", false
 	}
+}
+
+// Generate derives permissions and the autoMode block only from the applied
+// revision's stations and the named commands of the member this repository
+// is: members whose origin is repoOrigin, else the member self. Nothing is
+// scanned from prose, skills or scripts and nothing crosses repositories.
+func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
+	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
+	lookup := commandLookup(p, repoOrigin)
 	var flows []string
 	for name := range p.Workflows {
 		flows = append(flows, name)

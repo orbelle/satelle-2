@@ -34,6 +34,7 @@ type globals struct{ dir, actor string }
 func kernelCommand(op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
 		"classify": classifyCommand,
+		"doctor":   doctorCommand,
 		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
 	}[op]
 	if run == nil {

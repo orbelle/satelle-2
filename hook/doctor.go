@@ -1,0 +1,181 @@
+package hook
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Doctor compares the applied policy's generated rules with the repository
+// installation. It never installs, calls a model or executes a sample argv.
+func Doctor(w io.Writer, o InstallOptions, probes []string) error {
+	if err := checkRoot(o); err != nil {
+		return err
+	}
+	m, err := readManifest(o.Root)
+	if err != nil {
+		return err
+	}
+	cfg, _, err := readSettings(settingsPath(o.Root))
+	if err != nil {
+		return err
+	}
+	perms, _ := cfg["permissions"].(map[string]any)
+	visible, _ := json.Marshal(perms)
+	fmt.Fprintf(w, "claude installed=%t; outside Satelle: repository permissions sha256:%x; autoMode not visible\n", m != nil, sha256.Sum256(visible))
+	if o.Policy == nil {
+		fmt.Fprintln(w, "No applied policy. No generated rules; see satelle help packs.")
+		if m != nil && m.Policy != "" {
+			fmt.Fprintln(w, "stale manifest: no policy applied")
+		}
+		return nil
+	}
+	p := o.Policy
+	rules, genErr := Generate(p, o.Origin)
+	if m == nil || m.Policy != p.Revision || m.Harness != "claude" {
+		fmt.Fprintf(w, "stale or missing manifest for %s; run satelle install --harness claude\n", p.Revision)
+	}
+	if m == nil {
+		m = &Manifest{}
+	}
+	allow, deny := strs(perms["allow"]), strs(perms["deny"])
+	d := diagnosis{w, rules, m, allow, deny, genErr != nil}
+	if !d.failed {
+		d.checkInstallation(o.Root)
+	}
+	conflict := false
+	diagnose := func(label, template string) {
+		if d.commandVerdict(label, template) {
+			conflict = true
+		}
+	}
+	lookup := commandLookup(p, o.Origin)
+	for _, wf := range slices.Sorted(maps.Keys(p.Workflows)) {
+		stations := p.Workflows[wf].Stations
+		for _, name := range slices.Sorted(maps.Keys(stations)) {
+			st := stations[name]
+			commands := st.Commands
+			if st.Command != "" && !slices.Contains(commands, st.Command) {
+				commands = append(slices.Clone(commands), st.Command)
+			}
+			for _, cmd := range commands {
+				label := wf + "/" + name + " " + cmd
+				tmpl, _ := lookup(cmd)
+				if agent := p.Agents[st.Agent]; agent.Harness != "" && agent.Harness != "claude" {
+					fmt.Fprintf(w, "%s argv=%q unverified: %s has no verified project rules\n", label, tmpl, agent.Harness)
+					continue
+				}
+				diagnose(label, tmpl)
+			}
+		}
+	}
+	for _, probe := range probes {
+		diagnose("probe", probe)
+	}
+	if genErr != nil {
+		return genErr
+	}
+	if conflict {
+		return errors.New("conflicting Claude permissions")
+	}
+	return nil
+}
+
+func owns(entries []Entry, rule string) bool {
+	return slices.ContainsFunc(entries, func(e Entry) bool { return e.Rule == rule })
+}
+
+func matchesArgv(rule, sample string) bool {
+	return rule == "Bash" || rule == "Bash(*)" || denyMatches(rule, sample)
+}
+
+type diagnosis struct {
+	w           io.Writer
+	rules       Rules
+	m           *Manifest
+	allow, deny []string
+	failed      bool
+}
+
+func (d diagnosis) checkInstallation(root string) {
+	w, rules := d.w, d.rules
+	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(rules.AutoMode.Allow[1:], "")), MaxProseByte)
+	expected, _ := marshal(map[string]any{"autoMode": rules.AutoMode})
+	path := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision, "claude-settings.json")
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {
+		fmt.Fprintln(w, "stale or missing inline autoMode settings:", path)
+	}
+	inline, _ := json.Marshal(map[string]any{"autoMode": rules.AutoMode})
+	fmt.Fprintf(w, "claude --settings '%s'\n", strings.ReplaceAll(string(inline), "'", `'\''`))
+	for _, e := range rules.Allow {
+		if !slices.Contains(d.allow, e.Rule) {
+			fmt.Fprintln(w, "stale allow:", e.Rule)
+		}
+	}
+	for _, rule := range rules.Deny {
+		if !slices.Contains(d.deny, rule) {
+			fmt.Fprintln(w, "stale deny:", rule)
+		} else if !slices.Contains(d.m.Deny, rule) {
+			fmt.Fprintln(w, "overlapping hand deny:", rule)
+		}
+	}
+	for _, e := range d.m.Allow {
+		if !slices.Contains(rules.Allow, e) {
+			fmt.Fprintln(w, "stale manifest entry:", e.Rule)
+		}
+	}
+}
+
+// commandVerdict reports a sample and returns whether permission rules conflict.
+func (d diagnosis) commandVerdict(label, template string) bool {
+	w, rules := d.w, d.rules
+	conflict := false
+	pattern, err := Pattern(template)
+	if err != nil {
+		fmt.Fprintf(w, "%s unverified: %v\n", label, err)
+		return false
+	}
+	sample := strings.ReplaceAll(pattern, "*", "x")
+	granted, blocked := "", ""
+	for _, e := range rules.Allow {
+		if matchesArgv(e.Rule, sample) {
+			granted = e.Rule
+			break
+		}
+	}
+	for _, a := range d.allow {
+		if matchesArgv(a, sample) && !owns(d.m.Allow, a) {
+			fmt.Fprintf(w, "%s overlapping hand allow: %s\n", label, a)
+		}
+	}
+	for _, d := range append(slices.Clone(NeverDeny), d.deny...) {
+		if matchesArgv(d, sample) {
+			blocked = d
+			break
+		}
+	}
+	verdict, rule := "would-prompt", "no applied allow rule"
+	switch {
+	case blocked != "":
+		verdict, rule = "blocked", blocked
+		if granted != "" || slices.ContainsFunc(d.allow, func(a string) bool { return matchesArgv(a, sample) }) {
+			conflict = true
+			rule += " (error: allowed and denied; deny wins)"
+		}
+	case d.failed:
+		verdict, rule = "unverified", "generation failed"
+	case granted != "":
+		verdict, rule = "would-allow", granted
+	}
+	fmt.Fprintf(w, "%s argv=%q %s: %s\n", label, sample, verdict, rule)
+
+	return conflict
+}
