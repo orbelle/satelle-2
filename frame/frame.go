@@ -15,19 +15,23 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+// Frame is one monitor frame. Candidates lists the release train's
+// unfinished candidates (active or held) in the order they opened; a done
+// or cancelled one is not listed.
 type Frame struct {
-	Factory     string     `json:"factory"`
-	Policy      string     `json:"policy"`
-	Mode        string     `json:"mode"`
-	Hub         Hub        `json:"hub"`
-	At          string     `json:"at"`
-	View        string     `json:"view"`
-	Ledger      Ledger     `json:"ledger"`
-	Stories     []Story    `json:"stories"`
-	Approvals   []Approval `json:"approvals"`
-	Counts      Counts     `json:"counts"`
-	NoWorkflows bool       `json:"no_workflows,omitempty"`
-	Sessions    []string   `json:"sessions,omitempty"`
+	Factory     string      `json:"factory"`
+	Policy      string      `json:"policy"`
+	Mode        string      `json:"mode"`
+	Hub         Hub         `json:"hub"`
+	At          string      `json:"at"`
+	View        string      `json:"view"`
+	Ledger      Ledger      `json:"ledger"`
+	Stories     []Story     `json:"stories"`
+	Candidates  []Candidate `json:"candidates"`
+	Approvals   []Approval  `json:"approvals"`
+	Counts      Counts      `json:"counts"`
+	NoWorkflows bool        `json:"no_workflows,omitempty"`
+	Sessions    []string    `json:"sessions,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor
@@ -81,8 +85,9 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold   *Hold   `json:"hold,omitempty"`
-	Events []Event `json:"events,omitempty"`
+	Hold      *Hold   `json:"hold,omitempty"`
+	Candidate string  `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Events    []Event `json:"events,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -93,6 +98,25 @@ type Hold struct {
 	Reason   string `json:"reason"`
 	Parked   bool   `json:"parked"`
 	Recovery string `json:"recovery,omitempty"`
+}
+
+// Candidate is one unfinished release candidate (an item of a train
+// workflow): the stories it carries, its revision and, when held, why.
+type Candidate struct {
+	ID       string   `json:"id"`
+	Member   string   `json:"member"`
+	Workflow string   `json:"workflow"`
+	Station  string   `json:"station"`
+	State    string   `json:"state"`
+	Stories  []string `json:"stories"`
+	Base     string   `json:"base,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	Holder   string   `json:"holder,omitempty"`
+	Waiting  string   `json:"waiting,omitempty"`
+	// Obligation and Reason are a held candidate's hold cause and the why
+	// its hold evidence gives.
+	Obligation string `json:"obligation,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // Event is a recent story event, newest first. Include references, not the
@@ -166,7 +190,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Factory: set.Factory, Policy: set.Policy, Mode: set.Mode,
 		Hub: Hub{OK: true}, At: set.Now.UTC().Format(time.RFC3339), View: "all",
 		Ledger:  Ledger{Schema: s.Schema, HubID: s.HubID, Seq: seq, Head: head},
-		Stories: []Story{}, Approvals: []Approval{},
+		Stories: []Story{}, Candidates: []Candidate{}, Approvals: []Approval{},
 		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
 	}
 	claims := map[string]factory.Event{}
@@ -216,9 +240,22 @@ func Build(s *factory.State, set Settings) Frame {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
 	f.Approvals = approvals(s)
+	f.Candidates = candidates(s, set.Now)
+	carrying := map[string]string{}
+	for _, c := range f.Candidates {
+		for _, id := range c.Stories {
+			carrying[id] = c.ID
+		}
+	}
+	for i := range f.Stories {
+		f.Stories[i].Candidate = carrying[f.Stories[i].ID]
+	}
 	if set.Mine != "" {
 		f.View = "mine"
 		f.Stories = slices.DeleteFunc(f.Stories, func(st Story) bool { return !mine[st.ID] })
+		f.Candidates = slices.DeleteFunc(f.Candidates, func(c Candidate) bool {
+			return !slices.ContainsFunc(c.Stories, func(id string) bool { return mine[id] })
+		})
 		roles := s.Authority[set.Mine].Roles
 		f.Approvals = slices.DeleteFunc(f.Approvals, func(a Approval) bool { return !slices.Contains(roles, a.Role) })
 	}
@@ -321,6 +358,65 @@ func clip(s string) string {
 		return string(r[:reasonLimit-1]) + "~"
 	}
 	return s
+}
+
+// candidates lists the unfinished release candidates (items carrying a
+// train), active or held, in the order they opened.
+func candidates(s *factory.State, now time.Time) []Candidate {
+	opened := map[string]uint64{}
+	for _, e := range s.Events {
+		if e.Operation == factory.OpTrainOpen {
+			if _, ok := opened[e.Subject]; !ok {
+				opened[e.Subject] = e.Sequence
+			}
+		}
+	}
+	var items []*factory.Item
+	for _, it := range s.Items {
+		if it.Train != nil && it.Kind != "" && !it.Done && !it.Cancelled {
+			items = append(items, it)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if opened[items[i].ID] != opened[items[j].ID] {
+			return opened[items[i].ID] < opened[items[j].ID]
+		}
+		return items[i].ID < items[j].ID
+	})
+	out := make([]Candidate, 0, len(items))
+	for _, it := range items {
+		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
+			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
+		switch {
+		case it.Hold != nil:
+			c.State, c.Obligation, c.Reason = "held", it.Hold.Obligation, HoldReason(it.Hold)
+		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
+			c.State, c.Holder = "running", it.Lease.Owner
+		case it.CheckWait != nil:
+			c.State, c.Waiting = "waiting", it.CheckWait.Cause
+			if it.CheckWait.Gate != "" {
+				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// HoldReason is the why of a hold: the why (else the cause) its JSON
+// evidence gives, or its evidence itself when that is plain text.
+func HoldReason(h *factory.Hold) string {
+	if h == nil {
+		return ""
+	}
+	var ev struct{ Why, Cause string }
+	if json.Unmarshal([]byte(h.Evidence), &ev) == nil {
+		if ev.Why != "" {
+			return ev.Why
+		}
+		return ev.Cause
+	}
+	return strings.TrimSpace(h.Evidence)
 }
 
 // approvals lists forwarded requests in the order they were raised.

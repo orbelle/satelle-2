@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -239,5 +240,44 @@ func TestPaneAndPlainText(t *testing.T) {
 	f.Approvals = nil
 	if !strings.Contains(strings.Join(Render(f, View{Approvals: true}, 80, 24), "\n"), "No pending approvals") {
 		t.Fatal("missing empty approvals message")
+	}
+}
+
+// sto_a5511fb2 AC5: active and held candidates render below the stories,
+// with their stories, revision and a held one's cause and reason; a
+// carried story's detail names its candidate.
+func TestCandidatesRender(t *testing.T) {
+	f := fixture()
+	f.Stories[0].Candidate = "cnd_1a2b3c4d"
+	f.Candidates = []frame.Candidate{
+		{ID: "cnd_1a2b3c4d", Member: "self", Workflow: "release", Station: "integration-tests", State: "held",
+			Stories: []string{"sto_1a2b3c4d", "sto_00000001"}, Revision: strings.Repeat("ab", 20),
+			Obligation: "gate-failed", Reason: "integration failed on abababa"},
+		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle"},
+	}
+	got := strings.Join(Render(f, View{}, 80, 0), "\n")
+	want := `  sto_00000003 [........] -/- unplaced queued r0/0 !0 - Queued
+Candidates
+  cnd_1a2b3c4d release integration-tests held 2 stories rev abababa
+    carries sto_1a2b3c4d sto_00000001
+    held: gate-failed: integration failed on abababa
+  cnd_5e6f7a8b release merge-candidate running 0 stories satelle`
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("got:\n%s\nwant suffix:\n%s", got, want)
+	}
+	if d := strings.Join(Render(f, View{Detail: true}, 80, 0), "\n"); !strings.Contains(d, "Candidate: cnd_1a2b3c4d (satelle show cnd_1a2b3c4d)") {
+		t.Fatalf("detail lacks the candidate:\n%s", d)
+	}
+	// Candidates alone are still listed, and fit any width.
+	f.Stories, f.Approvals = nil, nil
+	for _, width := range []int{1, 40, 80} {
+		for _, line := range Render(f, View{}, width, 0) {
+			if utf8.RuneCountInString(line) > width {
+				t.Fatalf("line wider than %d: %q", width, line)
+			}
+		}
+	}
+	if lines := Render(f, View{}, 80, 0); !slices.Contains(lines, "No active stories") || !slices.Contains(lines, "Candidates") {
+		t.Fatalf("candidates without stories: %q", lines)
 	}
 }

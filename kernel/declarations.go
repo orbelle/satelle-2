@@ -101,6 +101,7 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	out = append(out, p.diagnosePool()...)
+	out = append(out, p.Driver.diagnoseGitIdentity()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {
@@ -246,4 +247,37 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, approval or word"))
 	}
 	return out
+}
+
+// diagnoseGitIdentity checks [driver] git_name and git_email: both or
+// neither, each a value Git accepts as an identity.
+func (d Driver) diagnoseGitIdentity() Diagnostics {
+	if d.GitName == "" && d.GitEmail == "" {
+		return nil
+	}
+	const consequence = "the driver cannot author its commits as the declared identity"
+	const suggestion = "set both git_name and git_email under [driver] (for example git_name = \"Satelle\", git_email = \"satelle@example.com\"), or neither for the default Satelle <satelle@localhost>"
+	var out Diagnostics
+	if d.GitName == "" || d.GitEmail == "" {
+		out = append(out, diagnostic(repoFile, "driver", "git_name and git_email must be set together", consequence, suggestion))
+	}
+	if d.GitName != "" && !gitIdentityPart(d.GitName) {
+		out = append(out, diagnostic(repoFile, "driver.git_name", fmt.Sprintf("malformed git_name %q", d.GitName), consequence, suggestion))
+	}
+	if d.GitEmail != "" {
+		local, domain, ok := strings.Cut(d.GitEmail, "@")
+		if !gitIdentityPart(d.GitEmail) || strings.ContainsAny(d.GitEmail, " \t") || !ok || local == "" || domain == "" {
+			out = append(out, diagnostic(repoFile, "driver.git_email", fmt.Sprintf("malformed git_email %q", d.GitEmail), consequence, suggestion))
+		}
+	}
+	return out
+}
+
+// gitIdentityPart reports whether s is a non-blank name or email Git can
+// write into an author line: no angle brackets, no control characters.
+func gitIdentityPart(s string) bool {
+	if strings.TrimSpace(s) == "" || strings.ContainsAny(s, "<>") {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }

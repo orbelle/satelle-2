@@ -513,12 +513,21 @@ func trainPlace(control, member string) (string, string, error) {
 	return m.Checkout, m.Worktrees, nil
 }
 
-// identity gives merge commits an author when the host has none set.
-func identity(dir string) []string {
-	if _, err := gitx.Run(dir, "config", "user.email"); err == nil {
-		return nil
+// identity is the environment every driver commit is made under: the
+// author and committer are the [driver] git_name and git_email, or Satelle's
+// default, never the host's git config (a person's identity must not sign an
+// automated merge).
+func identity(d kernel.Driver) []string {
+	name, email := d.GitIdentity()
+	return []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+}
+
+// identity is this step's driver commit environment under its policy.
+func (x *step) identity() []string {
+	if x.pol == nil {
+		return identity(kernel.Driver{})
 	}
-	return []string{"GIT_AUTHOR_NAME=Satelle", "GIT_AUTHOR_EMAIL=satelle@localhost", "GIT_COMMITTER_NAME=Satelle", "GIT_COMMITTER_EMAIL=satelle@localhost"}
+	return identity(x.pol.Driver)
 }
 
 // tree makes dir a clean detached worktree of checkout at rev.
@@ -568,7 +577,7 @@ func (x *step) build(dir, base string, stories []string, revisions map[string]st
 	if err := tree(x.checkout, dir, base); err != nil {
 		return "", "", "", false, err
 	}
-	env := identity(x.checkout)
+	env := x.identity()
 	for _, id := range stories {
 		r := revisions[id]
 		if !x.have(r, itemBranch(x.s, id)) {
