@@ -64,7 +64,9 @@ func (c *Client) call(ctx context.Context, method, path string, body io.Reader, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
-	if method == "POST" {
+	if strings.HasPrefix(path, "/v1/seed/") {
+		req.Header.Set("Content-Type", "application/x-tar")
+	} else if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)

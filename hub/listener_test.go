@@ -1,9 +1,12 @@
 package hub
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 func TestProxyListener(t *testing.T) {
@@ -20,19 +23,41 @@ func TestProxyListener(t *testing.T) {
 }
 
 func TestProxyHealthAndTransport(t *testing.T) {
-	h := BehindProxy(NewHandler(nil))
+	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := AddToken(f, "owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(BehindProxy(NewHandler(f)))
+	defer srv.Close()
 	for _, tc := range []struct {
-		path, proto string
-		status      int
+		path, proto, token string
+		status             int
 	}{
-		{"/healthz", "", 200}, {"/v1/snapshot", "", 403}, {"/v1/snapshot", "http", 403}, {"/v1/snapshot", "https", 401},
+		{"/healthz", "", "", 200}, {"/v1/snapshot", "", token, 403}, {"/v1/snapshot", "http", token, 403}, {"/v1/snapshot", "https", "", 401}, {"/v1/snapshot", "https", token, 200},
 	} {
-		req := httptest.NewRequest("GET", tc.path, nil)
+		req, err := http.NewRequest("GET", srv.URL+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("X-Forwarded-Proto", tc.proto)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != tc.status || tc.status == http.StatusOK && (rec.Body.Len() != 0 || len(rec.Header()) != 0) {
-			t.Fatal(tc, rec)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != tc.status {
+			t.Fatal(tc.path, resp.Status, err)
+		}
+		if tc.path == "/healthz" && (len(body) != 0 || resp.Header.Get("Satelle-Hub") != "" || resp.Header.Get("Satelle-Protocol") != "") {
+			t.Fatal("health check leaked metadata")
 		}
 	}
 }

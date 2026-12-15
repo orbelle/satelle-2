@@ -159,6 +159,9 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 	if len(args) == 0 {
 		return errors.New(hubUsage)
 	}
+	if (args[0] == "join" || args[0] == "seed") && len(args) > 1 && !strings.HasPrefix(strings.ToLower(args[1]), "https://") {
+		return errors.New("hub join and seed require HTTPS")
+	}
 	switch args[0] {
 	case "seed":
 		if len(args) < 3 {

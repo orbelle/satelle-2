@@ -52,6 +52,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(401, "invalid hub token")
 		return
 	}
+	if target, err := h.Factory.RetiredTo(); err != nil || target != "" {
+		respond(503, "local writer retired or unavailable")
+		return
+	}
 	actor := string(principal)
 	s, err := h.Factory.Snapshot()
 	if err != nil {

@@ -5,8 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/orbelle/satelle/v2/factory"
 	"path/filepath"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 // One file per digest permits independent machine credentials. Neither the

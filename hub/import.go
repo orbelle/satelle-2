@@ -53,6 +53,10 @@ func EmptyVolume(dir, secret string, next Server) (http.Handler, error) {
 			send(401, "invalid hub token")
 			return
 		}
+		if r.Header.Get("Satelle-Protocol") != strconv.Itoa(Protocol) {
+			send(400, "seed protocol mismatch")
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/v1/seed" {
 			send(200, "")
 			return

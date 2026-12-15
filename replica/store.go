@@ -255,7 +255,7 @@ func (s *Store) PushDiverged(actor, id string, n uint64, tip, orphan string) err
 	return err
 }
 
-func (s *Store) ApplyPolicy(actor, branch, repo string, load factory.PolicySource) (factory.ApplyReport, error) {
+func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
@@ -285,6 +285,8 @@ func (s *Store) ApplyPolicy(actor, branch, repo string, load factory.PolicySourc
 		return report, err
 	}
 	report.Revision = rev
+	// A joined store lives at <control>/.satelle/runtime.
+	repo := filepath.Dir(filepath.Dir(s.remote.dir))
 	files, sha, err := policy.RevisionFiles(repo, rev)
 	if err != nil {
 		return report, err

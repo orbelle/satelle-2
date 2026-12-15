@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -40,7 +39,7 @@ shape = { kind = "check", builtin = "fields", fields = [{field = "intent", op = 
 	credential := writeTemp(t, key+"\n")
 	secret := strings.Repeat("b", 64)
 	volume := testutil.TempDir(t)
-	url, ca, _ := startHub(t, c, repo, volume, secret)
+	url, ca, stop := startHub(t, c, repo, volume, secret)
 	seed := func(code int, file string) {
 		t.Helper()
 		c.expect(code, repo, "hub", "seed", url, "--token-file", file, "--ca", ca)
@@ -115,14 +114,27 @@ shape = { kind = "check", builtin = "fields", fields = [{field = "intent", op = 
 	}
 	c.expect(0, repo, "hub", "token", "rm", id)
 	c.expect(2, clone, "sync")
-	if _, err := os.Stat(filepath.Join(volume, "authority", "state.json")); err != nil {
+	stop()
+	// The same volume must resume without a seed secret or checkout.
+	next, nextCA, _ := startHub(t, c, volume, volume, "")
+	restarted, err := hub.NewClientCA(next, key, nextCA)
+	if err != nil {
 		t.Fatal(err)
+	}
+	live, err := restarted.Snapshot(t.Context())
+	if err != nil || live.State.Items[raised] == nil || live.Hub != before.HubID {
+		t.Fatal("restart lost the authority", err)
 	}
 }
 
 func TestHubTransportRefusals(t *testing.T) {
 	c := newCLI(t)
 	dir := testutil.TempDir(t)
+	for _, op := range []string{"join", "seed"} {
+		if out := c.expect(1, dir, "hub", op, "http://127.0.0.1:1234", "--token-file", "unused"); !strings.Contains(out, "require HTTPS") {
+			t.Fatal(out)
+		}
+	}
 	for _, args := range [][]string{{"--addr", "127.0.0.1:0"}, {"--addr", ":8080"}, {"--behind-proxy", "--addr", "0.0.0.0:0"}, {"--behind-proxy", "--addr", "203.0.113.10:0"}, {"--behind-proxy", "--tls-cert", "a", "--tls-key", "b"}} {
 		out := c.expect(1, dir, append([]string{"hub", "serve", "--data", dir}, args...)...)
 		if !strings.Contains(out, "--behind-proxy") {

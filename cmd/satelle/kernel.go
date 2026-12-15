@@ -238,7 +238,7 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, branch, repo, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
+	rep, err := f.ApplyPolicy(actor, branch, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
 	switch {
