@@ -34,8 +34,10 @@ const markerV2 = " hook-v2 claude "
 // pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH. One process
 // both identifies and runs the hook: "hook-v2 claude EVENT" is a top-level
 // command only Satelle 2 has (Satelle 1.x exits nonzero on an unknown command),
-// so a 1.x binary is never asked to run a hook. Its output is forwarded only
-// when it exits 0; otherwise it is discarded and a line is appended to
+// so a 1.x binary is never asked to run a hook. Its output goes to a file, not
+// a pipe the shim waits on, so no descendant that outlives it can hold the shim
+// past the budget (its stderr is discarded for the same reason). The output is
+// forwarded only when it exits 0; otherwise it is discarded and a line is appended to
 // runtime/hook-gaps.log (recorded as hook.gap by the next satelle hook run).
 // With the timeout utility the run is bounded inside the harness's 10 seconds
 // ("timeout -k 1 8"); without it the run is unbounded.
@@ -43,8 +45,8 @@ func Shim(event string) string {
 	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
 	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
 	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; `
-	run := `if command -v timeout >/dev/null 2>&1; then out=$(timeout -k 1 8 "$p" hook-v2 claude ` + event + `); else out=$("$p" hook-v2 claude ` + event + `); fi; rc=$?; ` +
-		`if [ "$rc" -eq 0 ]; then [ -n "$out" ] && printf '%s\n' "$out"; else gap "$p hook-v2 failed (exit $rc), so it is not Satelle 2 or the hook did not finish; its output was discarded; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; fi; exit 0`
+	run := `t="${TMPDIR:-/tmp}/satelle-hook.$$"; if command -v timeout >/dev/null 2>&1; then timeout -k 1 8 "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; else "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; fi; rc=$?; ` +
+		`if [ "$rc" -eq 0 ]; then while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done < "$t"; else gap "$p hook-v2 failed (exit $rc), so it is not Satelle 2 or the hook did not finish; its output was discarded; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; fi; rm -f "$t"; exit 0`
 	return head + gap + find + run
 }
 

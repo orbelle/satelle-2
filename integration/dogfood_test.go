@@ -92,7 +92,7 @@ func TestShimNeverRunsSatelle1x(t *testing.T) {
 // installWithPath runs install, tolerating a non-zero exit, with dir first on PATH.
 func installWithPath(t *testing.T, c *claudeRepo, dir string, extra ...string) string {
 	t.Helper()
-	cli := &cli{t: t, bin: c.bin, env: []string{"HOME=" + filepath.Dir(c.root), "SATELLE_BIN=", "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}}
+	cli := &cli{t: t, bin: c.bin, env: append(gitEnv(filepath.Dir(c.root)), "SATELLE_BIN=", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))}
 	_, out, errOut := cli.exec(c.root, "", nil, append([]string{"install", "--harness", "claude"}, extra...)...)
 	return out + errOut
 }
@@ -136,7 +136,7 @@ func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
 	write(".satelle/workflows/docs.toml", "name = \"docs\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"done\"\n[stations.done]\nterminal = true\n")
 	// vet is declared by a member no workflow places stories on.
 	write(".satelle/satelle.toml", toml("test = \"go test ./...\"\n")+"[members.lib]\ndefault_workflow = \"docs\"\n[members.lib.commands]\nvet = \"go vet ./...\"\n")
-	if code, out, errOut := (&cli{t: t, bin: c.bin, env: []string{"HOME=" + filepath.Dir(c.root)}}).exec(c.root, "", nil, "validate"); code == 0 ||
+	if code, out, errOut := (&cli{t: t, bin: c.bin, env: gitEnv(filepath.Dir(c.root))}).exec(c.root, "", nil, "validate"); code == 0 ||
 		!strings.Contains(out+errOut, "no member declares every command workflow") {
 		t.Fatalf("validate must report it before apply (exit %d): %s%s", code, out, errOut)
 	}
@@ -348,6 +348,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		{"prints a decision then fails", script("failing", deny+"; exit 3"), "failed (exit 3)", false},
 		{"stalls after printing a decision", script("stalled", deny+"; exec sleep 30"), "failed (exit 124)", true},
 		{"ignores TERM", script("stubborn", "trap '' TERM; "+deny+"; sleep 30"), "failed (exit", true},
+		{"a descendant keeps the output open", script("lingering", deny+"; sleep 30 & exec sleep 30"), "failed (exit", true},
 	}
 	_, haveTimeout := exec.LookPath("timeout")
 	for _, tc := range cases {
@@ -367,6 +368,25 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		if countLines(gapsLog) != gaps+1 || !strings.Contains(string(b), tc.gap) {
 			t.Errorf("%s: gap not recorded: %q", tc.name, b)
 		}
+	}
+}
+
+// A successful hook whose descendant outlives it must not hold the shim: its
+// output arrives and the shim returns inside the budget.
+func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("no timeout utility")
+	}
+	c := newClaudeRepo(t)
+	c.satelle(nil, "install", "--harness", "claude")
+	bin := filepath.Join(testutil.TempDir(t), "satelle")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+bin)
+	if strings.TrimSpace(out) != "{\"ok\":true}" || time.Since(start) > 10*time.Second {
+		t.Fatalf("output %q after %v", out, time.Since(start))
 	}
 }
 
@@ -556,4 +576,11 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 			}
 		})
 	}
+}
+
+// gitEnv isolates Git's user-level configuration under home, whatever the
+// machine sets (HOME, XDG_CONFIG_HOME, a global or system config).
+func gitEnv(home string) []string {
+	return []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1"}
 }
