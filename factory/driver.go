@@ -150,10 +150,23 @@ type Run struct {
 	// Group is a child session's process group (registered before the
 	// child may work); 0 for a session held by a launcher.
 	Group int `json:",omitempty"`
+	// Pid is an interactive harness's process (satelle open), which keeps
+	// the terminal's process group; 0 otherwise.
+	Pid int `json:",omitempty"`
 	// Alive and Stop are a launcher-held session's probe and stop commands.
 	Alive, Stop []string `json:",omitempty"`
-	// Driver names the driver process that started it.
+	// Dir is the directory the session was launched in, where its probe and
+	// stop commands run.
+	Dir string `json:",omitempty"`
+	// Driver names the process that started it (host:pid:token).
 	Driver string `json:",omitempty"`
+	// Since is when starting was recorded (Unix milliseconds, authority's
+	// clock): a start still in flight cannot be told from an absent session.
+	Since int64 `json:",omitempty"`
+	// Interactive marks a harness satelle open launched for Owner, a person
+	// steering it: the driver waits for it to end and never stops it.
+	Interactive bool   `json:",omitempty"`
+	Owner       string `json:",omitempty"`
 }
 
 // Unresolved reports whether a session may still be running.
@@ -171,9 +184,32 @@ func (f *Factory) RecordLaunch(id string, epoch uint64, run Run, evidence any) e
 		if it.Run.Unresolved() {
 			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
 		}
-		run.Epoch, run.State = epoch, RunStarting
+		run.Epoch, run.State, run.Since = epoch, RunStarting, f.now().UnixMilli()
+		run.Interactive, run.Owner = false, ""
 		it.Run = &run
 		s.recordEpoch("satelle", OpLaunch, id, it.Station, epoch, mustJSON(evidence))
+		return nil
+	})
+}
+
+// LaunchInteractive records, in state starting, the harness satelle open
+// is about to start under actor's live interactive lease: until it is
+// confirmed stopped no claim reuses the tree, even after the lease expires.
+func (f *Factory) LaunchInteractive(actor, id string, epoch uint64, run Run) error {
+	return f.update(func(s *State) error {
+		it := s.Items[id]
+		now := f.now().UnixMilli()
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != actor || !it.Lease.Interactive || it.Lease.Until <= now {
+			return fmt.Errorf("%w: %s epoch %d is not %s's live interactive lease", ErrFenced, id, epoch, actor)
+		}
+		if it.Run.Unresolved() {
+			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
+		}
+		run.Epoch, run.State, run.Since, run.Interactive, run.Owner = epoch, RunStarting, now, true, actor
+		run.Group, run.Pid, run.Alive, run.Stop = 0, 0, nil, nil
+		it.Run = &run
+		s.recordEpoch(actor, OpLaunch, id, it.Station, epoch, mustJSON(map[string]any{
+			"session": run.Session, "launcher": run.Launcher, "dir": run.Dir, "interactive": true}))
 		return nil
 	})
 }
@@ -189,6 +225,16 @@ var runMoves = map[string][]string{
 // zero, registers its process group). It reports whether it wrote; the
 // same state again writes nothing.
 func (f *Factory) SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error) {
+	return f.setRunState("satelle", id, epoch, state, group, why)
+}
+
+// SetOwnRunState is SetRunState for the harness satelle open launched for
+// actor; for it, process names the harness's pid.
+func (f *Factory) SetOwnRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
+	return f.setRunState(actor, id, epoch, state, process, why)
+}
+
+func (f *Factory) setRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
 		it := s.Items[id]
@@ -196,24 +242,33 @@ func (f *Factory) SetRunState(id string, epoch uint64, state string, group int, 
 			return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
 		}
 		r := it.Run
-		if r.State == state && (group == 0 || group == r.Group) {
+		if actor != "satelle" && (!r.Interactive || r.Owner != actor) {
+			return fmt.Errorf("%w: %s's session %s is not %s's interactive session", ErrFenced, id, r.Session, actor)
+		}
+		group := &r.Group
+		if r.Interactive {
+			group = &r.Pid
+		}
+		if r.State == state && (process == 0 || process == *group) {
 			return errUnchanged
 		}
 		if r.State != state && !slices.Contains(runMoves[r.State], state) {
 			return fmt.Errorf("%s's session %s cannot go from %s to %s", id, r.Session, r.State, state)
 		}
 		r.State = state
-		if group != 0 {
-			r.Group = group
+		if process != 0 {
+			*group = process
 		}
 		ev := map[string]any{"session": r.Session, "state": state}
-		if group != 0 {
-			ev["group"] = group
+		if process != 0 && r.Interactive {
+			ev["pid"] = process
+		} else if process != 0 {
+			ev["group"] = process
 		}
 		if why != "" {
 			ev["why"] = why
 		}
-		s.recordEpoch("satelle", OpRunState, id, it.Station, epoch, mustJSON(ev))
+		s.recordEpoch(actor, OpRunState, id, it.Station, epoch, mustJSON(ev))
 		wrote = true
 		return nil
 	})

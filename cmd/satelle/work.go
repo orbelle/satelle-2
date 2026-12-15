@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
@@ -285,7 +287,34 @@ func shortRev(rev string) string {
 // third of its length while it lives, and releases the lease when it ends
 // without presenting (SPEC 8.2: whatever supervises the session renews).
 func launch(f *replica.Store, actor string, lf worktree.Lease, command []string) error {
-	cmd := exec.Command(command[0], command[1:]...)
+	if _, err := exec.LookPath(command[0]); err != nil {
+		finishLaunch(f, actor, lf)
+		return fmt.Errorf("launch %s: %w", command[0], err)
+	}
+	// The harness is recorded (starting) before it exists, and held at the
+	// session gate until its pid is registered live: a harness that outlives
+	// this supervisor is still known, and the tree is not reused until it is
+	// confirmed stopped.
+	host, _ := os.Hostname()
+	run := factory.Run{Session: fmt.Sprintf("open-%s-%d", lf.Item, lf.Epoch), Launcher: "interactive", Dir: lf.Worktree,
+		Driver: fmt.Sprintf("%s:%d:%s", host, os.Getpid(), rand.Text()[:8])}
+	if err := f.LaunchInteractive(actor, lf.Item, lf.Epoch, run); err != nil {
+		finishLaunch(f, actor, lf)
+		return fmt.Errorf("launch %s: %w", command[0], err)
+	}
+	stopped := func(why string) {
+		if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunStopped, 0, why); err != nil {
+			fmt.Fprintf(os.Stderr, "satelle: the session's end could not be recorded: %v\n", err)
+		}
+	}
+	held, release, err := os.Pipe()
+	if err != nil {
+		stopped("did not start")
+		finishLaunch(f, actor, lf)
+		return err
+	}
+	cmd := exec.Command("/bin/sh", append([]string{"-c", driver.SessionGate, "satelle-session"}, command...)...)
+	cmd.ExtraFiles = []*os.File{held}
 	cmd.Dir = lf.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The launch identity: hooks and agent commands run under it check it
@@ -297,10 +326,23 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 	if self, err := os.Executable(); err == nil {
 		cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
 	}
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	held.Close()
+	if err != nil {
+		release.Close()
+		stopped("did not start")
 		finishLaunch(f, actor, lf)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
+	if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunLive, cmd.Process.Pid, ""); err != nil {
+		release.Close() // the harness exits at the gate, unstarted
+		_ = cmd.Wait()
+		stopped("could not be registered")
+		finishLaunch(f, actor, lf)
+		return fmt.Errorf("launch %s: the session could not be registered: %w", command[0], err)
+	}
+	_, _ = release.WriteString("go\n")
+	release.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	done := make(chan error, 1)
@@ -324,6 +366,7 @@ wait:
 			break wait
 		}
 	}
+	stopped("exited")
 	if finishLaunch(f, actor, lf) {
 		fmt.Printf("released %s (epoch %d): the session ended without satelle done\n", lf.Item, lf.Epoch)
 	}

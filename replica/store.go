@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -202,6 +203,24 @@ func (s *Store) Classify(actor string, seq uint64, class string) error {
 
 func (s *Store) AcceptAdvisory(actor, key, why string) error {
 	_, err := s.run(actor, hub.Command{Op: "advisory.accept", Item: key, Evidence: why})
+	return err
+}
+
+// LaunchInteractive records the harness satelle open is about to start
+// (factory.LaunchInteractive).
+func (s *Store) LaunchInteractive(actor, id string, n uint64, run factory.Run) error {
+	b, err := json.Marshal(run)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpLaunch, Item: id, Epoch: n, Evidence: string(b)})
+	return err
+}
+
+// SetRunState moves actor's interactive session (factory.SetOwnRunState).
+func (s *Store) SetRunState(actor, id string, n uint64, state string, pid int, why string) error {
+	b, _ := json.Marshal(map[string]any{"state": state, "pid": pid, "why": why})
+	_, err := s.run(actor, hub.Command{Op: factory.OpRunState, Item: id, Epoch: n, Evidence: string(b)})
 	return err
 }
 

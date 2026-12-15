@@ -125,11 +125,11 @@ type process struct {
 	dir         string
 }
 
-// gate holds a child session at its first instruction until the driver has
+// SessionGate holds a child session at its first instruction until the driver has
 // registered its process group: the child reads a line on fd 3 and only
 // then runs the session's command; if the driver dies first, the read sees
 // end of file and the child exits without working.
-const childGate = `IFS= read -r go <&3 || exit 111; exec 3<&-; exec "$@"`
+const SessionGate = `IFS= read -r go <&3 || exit 111; exec 3<&-; exec "$@"`
 
 // launch starts plan, and the fallback only after plan definitely did not
 // start and ctx is not cancelled: a launcher that failed after its session
@@ -186,7 +186,7 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 		}
 		defer r.Close()
 		release = w
-		cmd = exec.Command("/bin/sh", append([]string{"-c", childGate, "satelle-session"}, plan.Start...)...)
+		cmd = exec.Command("/bin/sh", append([]string{"-c", SessionGate, "satelle-session"}, plan.Start...)...)
 		cmd.ExtraFiles = []*os.File{r}
 	}
 	cmd.Dir = dir

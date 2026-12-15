@@ -148,10 +148,16 @@ func (d *Driver) supervising(id string) bool {
 	return ok
 }
 
-func (d *Driver) owned(id string) *owned {
+// owned is a copy, taken under the lock, of the session this driver
+// supervises for id (its process is published when its start returns).
+func (d *Driver) owned(id string) (owned, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.own[id]
+	o, ok := d.own[id]
+	if !ok {
+		return owned{}, false
+	}
+	return *o, true
 }
 
 func (d *Driver) reviewingNow(id string) bool {
@@ -164,6 +170,14 @@ func (d *Driver) reviews() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.reviewing)
+}
+
+// publish records the started session's process, under the lock that
+// owned copies under.
+func (d *Driver) publish(o *owned, proc *process) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	o.proc = proc
 }
 
 // id names this driver process in the sessions it starts.
@@ -217,14 +231,39 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	limit := max(pol.Driver.MaxParallel, 1)
 	running := map[string]int{}
 	live := d.reviews()
+	counted := map[string]string{} // item -> the agent whose session takes a slot
 	for _, it := range s.Items {
-		if o := d.owned(it.ID); o != nil {
-			running[o.agent]++
-			live++
+		if o, ok := d.owned(it.ID); ok {
+			counted[it.ID] = o.agent
 		} else if it.Lease != nil && !it.Lease.Interactive && it.Lease.Until > now {
-			running[strings.TrimPrefix(it.Lease.Owner, "agent:")]++
-			live++
+			counted[it.ID] = strings.TrimPrefix(it.Lease.Owner, "agent:")
 		}
+	}
+	for _, agent := range counted {
+		running[agent]++
+		live++
+	}
+	// slot reports whether the item may start a session (its own or a
+	// reviewer's). When every slot is taken and one is its own session,
+	// still running after it presented, that session is stopped (the story
+	// has moved on and needs the slot) and its slot reused; when it cannot
+	// be stopped the item waits with the reason.
+	slot := func(it *factory.Item) bool {
+		if live < limit {
+			return true
+		}
+		agent, own := counted[it.ID]
+		if !own || it.Lease != nil && it.Lease.Until > now {
+			return false // queued: the slots are other stories'
+		}
+		if ok, why := d.reconcile(ctx, it); !ok {
+			d.wait(it, "its own earlier session holds the only free slot: "+why)
+			return false
+		}
+		delete(counted, it.ID)
+		running[agent]--
+		live--
+		return true
 	}
 	set, setErr := pol.LauncherSet()
 	for _, it := range items(s) {
@@ -253,7 +292,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.wait(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
 			if d.Judge == nil {
-				if live >= limit {
+				if !d.reviewingNow(it.ID) && !slot(it) {
 					continue // queued: reviewers are sessions too
 				}
 				if !d.reviewingNow(it.ID) {
@@ -270,7 +309,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Performed() && !st.Worktree:
 			d.wait(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
-			if live >= limit {
+			if !slot(it) {
 				continue // queued: the concurrency limit is reached
 			}
 			if setErr != nil {
@@ -440,59 +479,106 @@ func (d *Driver) setRun(id string, epoch uint64, state string, group int, why st
 }
 
 // probeRun is what is known of a recorded session the driver does not
-// supervise: a child's process group, a launcher's probe, or, for a child
-// recorded as starting before its group was registered, whether the driver
-// that started it still runs (the child is held at the gate until then and
-// exits unstarted when that driver is gone).
+// supervise: a child's process group, an interactive harness's pid, or a
+// launcher's probe run where the session was launched (a directory that
+// is gone leaves it unknown). A session still recorded as starting may be
+// mid-start in the process that recorded it: it is unknown while that
+// process runs; once it is gone a gated child (headless, interactive) has
+// exited unstarted, and a launcher's start is probed only after its start
+// command could no longer be running.
 func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
 	switch {
 	case r.Group != 0:
 		return groupState(r.Group)
-	case len(r.Alive) > 0:
-		return probe(ctx, r.Alive, d.Control)
-	case r.State != factory.RunStarting:
-		return unknown
-	case r.Driver == d.id():
-		return absent // this driver gave up on it before registration
+	case r.Pid != 0:
+		return pidState(r.Pid)
+	case r.State == factory.RunStarting:
+		switch d.starter(r.Driver) {
+		case live:
+			return unknown
+		case absent:
+			if len(r.Alive) == 0 {
+				return absent
+			}
+			if d.Factory.Now().UnixMilli()-r.Since < (startLimit + probeLimit).Milliseconds() {
+				return unknown
+			}
+		default:
+			return unknown
+		}
 	}
-	host, rest, _ := strings.Cut(r.Driver, ":")
+	if len(r.Alive) == 0 || !isDir(r.Dir) {
+		return unknown
+	}
+	return probe(ctx, r.Alive, r.Dir)
+}
+
+func isDir(dir string) bool {
+	fi, err := os.Stat(dir)
+	return dir != "" && err == nil && fi.IsDir()
+}
+
+// pidState is what is known of a single process.
+func pidState(pid int) state {
+	switch err := syscall.Kill(pid, 0); {
+	case err == nil || errors.Is(err, syscall.EPERM):
+		return live
+	case errors.Is(err, syscall.ESRCH):
+		return absent
+	}
+	return unknown
+}
+
+// starter is whether the process that recorded a session's start still
+// runs (live), is gone (absent) or cannot be told (another host). This
+// driver's own starts are in d.own while in flight, so one it no longer
+// owns has ended.
+func (d *Driver) starter(id string) state {
+	if id == d.id() {
+		return absent
+	}
+	host, rest, _ := strings.Cut(id, ":")
 	pidText, _, _ := strings.Cut(rest, ":")
 	pid, err := strconv.Atoi(pidText)
 	if me, _ := os.Hostname(); host != me || err != nil || pid <= 0 {
 		return unknown
 	}
-	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-		return absent
-	}
-	return unknown
+	return pidState(pid)
 }
 
 // reconcile makes sure the item's last session is confirmed stopped before
 // its tree is reused (factory.Claim refuses otherwise, for an operator's
 // open too). A session this driver supervises is stopped (its story has
 // moved on and needs the tree again); another is probed, and stopped when
-// it lives. Unknown stays unknown: nothing is dispatched until it is known.
+// it lives, except an operator's interactive harness, which is waited for.
+// Unknown stays unknown, and a start that may be in flight stays starting:
+// nothing is dispatched until it is known.
 func (d *Driver) reconcile(ctx context.Context, it *factory.Item) (bool, string) {
 	r := it.Run
 	if !r.Unresolved() {
 		return true, ""
 	}
 	var st state
-	if o := d.owned(it.ID); o != nil && o.epoch == r.Epoch && o.proc != nil {
+	if o, ok := d.owned(it.ID); ok && o.epoch == r.Epoch && o.proc != nil {
 		d.logf("%s: stopping session %s (epoch %d) before its tree is reused", it.ID, r.Session, r.Epoch)
 		d.setRun(it.ID, r.Epoch, factory.RunStopping, 0, "the story needs its tree again")
 		st = o.proc.terminate(ctx)
-	} else if o != nil {
+	} else if ok {
 		return false, fmt.Sprintf("session %s (epoch %d) is still being started", r.Session, r.Epoch)
 	} else {
 		st = d.probeRun(ctx, r)
-		if st == live {
+		switch {
+		case st == live && r.Interactive:
+			return false, fmt.Sprintf("the interactive session %s (pid %d, epoch %d) that satelle open launched for %s still runs; end it and the story is dispatched again", r.Session, r.Pid, r.Epoch, r.Owner)
+		case st == live:
 			d.logf("%s: session %s (epoch %d) runs without a lease; stopping it", it.ID, r.Session, r.Epoch)
 			d.setRun(it.ID, r.Epoch, factory.RunStopping, 0, "it runs without a lease")
 			if r.Group != 0 {
 				st = stopGroup(ctx, r.Group)
+			} else if isDir(r.Dir) {
+				st = stopHeld(ctx, r.Alive, r.Stop, r.Dir)
 			} else {
-				st = stopHeld(ctx, r.Alive, r.Stop, d.Control)
+				st = unknown
 			}
 		}
 	}
@@ -504,6 +590,9 @@ func (d *Driver) reconcile(ctx context.Context, it *factory.Item) (bool, string)
 		return false, fmt.Sprintf("session %s (epoch %d) is gone but could not be recorded stopped", r.Session, r.Epoch)
 	case live:
 		return false, fmt.Sprintf("session %s (epoch %d) still runs and could not be stopped (launcher %s); stop it and the story is dispatched again", r.Session, r.Epoch, r.Launcher)
+	}
+	if r.State == factory.RunStarting {
+		return false, fmt.Sprintf("session %s (epoch %d) may still be starting (recorded by %s); the story is not dispatched until its start has ended", r.Session, r.Epoch, r.Driver)
 	}
 	d.setRun(it.ID, r.Epoch, factory.RunUnknown, 0, "its probe could not tell")
 	return false, fmt.Sprintf("the state of session %s (epoch %d) is unknown; the story is not dispatched until it is known", r.Session, r.Epoch)
@@ -775,7 +864,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base}
 	record := func(p Plan) error {
 		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop = p.Launcher, p.Fallback, p.Alive, p.Stop
-		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Driver: d.id()}, rec)
+		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
 	}
 	register := func(group int) error {
 		_, err := f.SetRunState(id, epoch, factory.RunLive, group, "")
@@ -817,9 +906,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		d.logf("%s: launched %s via %s as %s (%s; log %s)", id, agentName, plan.Launcher, name, brief.Situation, logPath)
 	}
-	d.mu.Lock()
-	o.proc = proc
-	d.mu.Unlock()
+	d.publish(o, proc)
 	d.supervise(ctx, proc, k, lf, name, abandon)
 }
 
