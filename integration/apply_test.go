@@ -165,8 +165,11 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings+"validate = \"satelle validate --rev\"\n")
+	agents := read(t, filepath.Join(project, "agents.toml"))
+	writeFile(t, filepath.Join(project, "agents.toml"), agents+"\n[agents.grok]\nharness = \"grok\"\nfamily = \"xai\"\nlaunch = [\"grok\", \"-p\", \"{prompt}\"]\nread_only = true\n")
+	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	gates := read(t, filepath.Join(project, "gates.toml"))
-	writeFile(t, filepath.Join(project, "gates.toml"), gates+"validate = { kind = \"check\", command = \"validate\" }\napprove = { kind = \"approval\", role = \"owner\" }\n")
+	writeFile(t, filepath.Join(project, "gates.toml"), gates+"validate = { kind = \"check\", command = \"validate\" }\napprove = { kind = \"approval\", role = \"reviewer\" }\n")
 	const substrateV1 = "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 1\nstart = \"check\"\n\n[stations.check]\ngates = [\"validate\", \"approve\"]\nnext = \"apply\"\n\n[stations.apply]\naction = \"apply\"\nnext = \"done\"\n\n[stations.done]\nterminal = true\n"
 	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateV1)
 	commit(t, repo, "substrate")
