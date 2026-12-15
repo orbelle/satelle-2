@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestBlankFrameListsRaisedStories(t *testing.T) {
@@ -48,6 +49,44 @@ func TestBlankFrameListsRaisedStories(t *testing.T) {
 		if !strings.Contains(string(data), key) {
 			t.Fatalf("frame JSON lacks %s: %s", key, data)
 		}
+	}
+}
+
+func TestPlacedAndDoneStories(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := f.NewStory("bob", factory.StoryFile{Title: "Landed", Origin: "bootstrap", State: "done", Revision: "abc1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+		"backlog": {Next: "code"}, "code": {Next: "done"}, "done": {Terminal: true}}}
+	rev := strings.Repeat("c0", 20)
+	if _, err := f.ApplyPolicy("bob", func(kernel.Authority) (kernel.Process, string, error) {
+		return kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}, rev, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	placed, err := f.NewStory("bob", factory.StoryFile{Title: "Placed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := Build(s, Settings{})
+	if fr.Policy != rev || len(fr.Stories) != 2 {
+		t.Fatalf("frame: %+v", fr)
+	}
+	if got := fr.Stories[0]; got.ID != done.ID || got.State != "done" || got.Progress != 1 {
+		t.Fatalf("done story: %+v", got)
+	}
+	if got := fr.Stories[1]; got.ID != placed.ID || got.State != "queued" || got.Station != "backlog" ||
+		strings.Join(got.Route, ",") != "backlog,code,done" || got.Progress != 0 {
+		t.Fatalf("placed story: %+v", got)
 	}
 }
 

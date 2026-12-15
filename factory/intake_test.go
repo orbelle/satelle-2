@@ -2,6 +2,7 @@ package factory
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,9 @@ func TestStoryNewMintsPrefixedAttributedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ids []string
-	for range 3 {
+	for i := range 3 {
+		st := st
+		st.Title = fmt.Sprintf("%s %d", st.Title, i) // the same story is raised once
 		r, err := f.NewStory("bob", st)
 		if err != nil {
 			t.Fatal(err)
@@ -86,7 +89,7 @@ func TestStoryNewMintsPrefixedAttributedItems(t *testing.T) {
 		t.Fatalf("stories not in raised order: %v", ids)
 	}
 	it := stories[0]
-	if it.Kind != "story" || it.Member != "satelle-2" || it.Station != "" || it.Fields["title"] != st.Title ||
+	if it.Kind != "story" || it.Member != "satelle-2" || it.Station != "" || it.Fields["title"] != st.Title+" 0" ||
 		it.Fields["intent"] != st.Intent || it.Fields["acceptance"] != st.Acceptance || it.Fields["origin"] != "bootstrap" {
 		t.Fatalf("story item: %+v", it)
 	}

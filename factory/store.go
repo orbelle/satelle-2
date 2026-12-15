@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,12 +43,17 @@ func digest(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ReservedActors are the names Satelle itself records under. They are
+// classified as satelle even if a principal of that name exists, and no
+// principal may take one.
+var ReservedActors = []string{"satelle", "bootstrap", "adoption"}
+
 // actorKind classifies a recorded actor. Principals are persons or agents;
-// any other actor (bootstrap, adoption, satelle) is Satelle itself.
+// any other actor, and always a reserved one, is Satelle itself.
 func (s *State) actorKind(actor string) string {
 	p, ok := s.Authority[actor]
 	switch {
-	case !ok:
+	case slices.Contains(ReservedActors, actor), !ok:
 		return ledger.KindSatelle
 	case p.Person:
 		return ledger.KindPerson
@@ -119,8 +125,10 @@ type Owner struct {
 	Origin       Origin
 }
 
-// OwnerRoles are the roles init grants the person running it.
-var OwnerRoles = []string{"owner", "operator"}
+// OwnerRoles are the roles init grants the person running it: owner and
+// operator (SPEC 4.1) and intake, so that the owner can raise the first
+// stories (SPEC 18 requires role intake for story new).
+var OwnerRoles = []string{"owner", "operator", "intake"}
 
 // InitOwned installs a blank ledger like Init and records the person running
 // init as principal owner: a person with roles owner and operator, mapped to
@@ -177,9 +185,15 @@ func provision(s *State, cfg Config, auth kernel.Authority) error {
 	return nil
 }
 
-// Create is the explicit one-step API for callers supplying both declarations.
+// Create is the explicit one-step API for callers supplying both
+// declarations. Like Init it mints the hub ID (SPEC 7).
 func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
 	s := blankState()
+	hub, err := ledger.NewHubID()
+	if err != nil {
+		return nil, err
+	}
+	s.HubID = hub
 	if err := provision(s, cfg, auth); err != nil {
 		return nil, err
 	}
@@ -278,20 +292,34 @@ func validateState(s *State) error {
 			return fmt.Errorf("state.json: invalid item %q", id)
 		}
 		if it.Kind != "" {
-			if err := ledger.CheckID(it.Kind, id); err != nil {
+			if err := ledger.CheckPrefix(it.Kind, s.Prefix(it.Kind), id); err != nil {
 				return fmt.Errorf("state.json: %w", err)
 			}
 		}
 	}
 	if s.Blank {
-		// A blank installation has no applied workflow. It may hold the
-		// principals recorded at init and kernel items raised by intake.
+		// A kernel ledger has no v2 configuration. It holds the principals,
+		// the applied policy (if any) and kernel items: unplaced until a
+		// policy places them, then on a station of their workflow.
 		if !reflect.DeepEqual(s.Config, Config{}) || len(s.Requests)+len(s.Candidates)+len(s.Goals) != 0 {
 			return errors.New("state.json: blank installation contains configuration or delivery work")
 		}
+		if s.Policy != nil && s.Policy.Revision == "" {
+			return errors.New("state.json: applied policy has no revision")
+		}
 		for id, it := range s.Items {
-			if it.Kind == "" || it.Station != "" || it.Lease != nil || it.Repo != "" {
-				return fmt.Errorf("state.json: blank installation holds placed work %q", id)
+			if it.Kind == "" || it.Lease != nil || it.Repo != "" {
+				return fmt.Errorf("state.json: kernel ledger holds invalid work %q", id)
+			}
+			if it.Station == "" {
+				continue
+			}
+			if s.Policy == nil {
+				return fmt.Errorf("state.json: item %s is placed but no policy is applied", id)
+			}
+			flow, ok := s.Policy.Workflows[it.Workflow]
+			if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
+				return fmt.Errorf("state.json: item %s: station %s/%s is not in the applied policy", id, it.Workflow, it.Station)
 			}
 		}
 		return nil
