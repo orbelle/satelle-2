@@ -214,6 +214,52 @@ func WithID(data []byte, id string) ([]byte, error) {
 	return []byte("+++" + nl + "id = \"" + id + "\"" + nl + text[len("+++"+nl):]), nil
 }
 
+// WithDone writes state = "done" and revision = "REV" into a story file's
+// front matter, replacing those keys where present and otherwise adding them
+// at the end of the front matter; the rest is kept byte for byte.
+func WithDone(data []byte, revision string) ([]byte, error) {
+	if !revisionShape.MatchString(revision) {
+		return nil, fmt.Errorf("revision %q must be a hex commit ID", revision)
+	}
+	text := string(data)
+	nl := "\n"
+	if strings.HasPrefix(text, "+++\r\n") {
+		nl = "\r\n"
+	} else if !strings.HasPrefix(text, "+++\n") {
+		return nil, errors.New("story file must start with a +++ line opening its TOML front matter")
+	}
+	lines := strings.SplitAfter(text, "\n")
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimRight(lines[i], "\r\n") == "+++" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return nil, errors.New("story file front matter is not closed by a +++ line")
+	}
+	set := map[string]string{"state": StateDone, "revision": revision}
+	var out []string
+	out = append(out, lines[0])
+	for _, l := range lines[1:end] {
+		key, _, _ := strings.Cut(l, "=")
+		if v, ok := set[strings.TrimSpace(key)]; ok && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			out = append(out, strings.TrimSpace(key)+" = \""+v+"\""+nl)
+			delete(set, strings.TrimSpace(key))
+			continue
+		}
+		out = append(out, l)
+	}
+	for _, k := range []string{"state", "revision"} {
+		if v, ok := set[k]; ok {
+			out = append(out, k+" = \""+v+"\""+nl)
+		}
+	}
+	out = append(out, lines[end:]...)
+	return []byte(strings.Join(out, "")), nil
+}
+
 func requireIntake(auth kernel.Authority, actor string) error {
 	p, ok := auth[actor]
 	if actor == "" || !ok {

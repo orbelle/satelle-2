@@ -31,7 +31,7 @@ type globals struct{ dir, actor string }
 // story. It reports false for any other command, which main handles.
 func kernelCommand(op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
-		"help": helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
+		"help": helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
 	}[op]
 	if run == nil {
 		return false, nil
@@ -46,6 +46,16 @@ func kernelCommand(op string, args []string, g globals) (bool, error) {
 		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
 	}
 	return true, run(args, g)
+}
+
+// Version is stamped at build time (-ldflags -X main.Version=...). The hook
+// shim runs a binary only when "satelle version" starts with "satelle 2."
+// (hook.VersionPrefix), which tells this product from Satelle 1.x.
+var Version = "2.0.0-dev"
+
+func versionCommand([]string, globals) error {
+	fmt.Printf("satelle %s (schema 3)\n", Version)
+	return nil
 }
 
 func usage(w io.Writer) {
@@ -147,7 +157,7 @@ func storyCommand(args []string, g globals) error {
 		if len(args) < 2 || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *revision == "" {
 			return errors.New("usage: satelle story done ID --revision SHA (the owner, for a bootstrap story whose work landed)")
 		}
-		dir, _, err := ledgerPaths(g.dir)
+		dir, project, err := ledgerPaths(g.dir)
 		if err != nil {
 			return err
 		}
@@ -159,6 +169,9 @@ func storyCommand(args []string, g globals) error {
 			return refused(err)
 		}
 		fmt.Printf("%s done at %s (recorded by %s)\n", args[1], *revision, actor)
+		if err := storyDoneWriteBack(f, project, args[1], *revision); err != nil {
+			fmt.Printf("warning: the ledger holds the story as done, but its file was not updated: %v; set state = \"done\" and revision = %q in its front matter by hand\n", err, *revision)
+		}
 		return nil
 	}
 	return storyUsage()
@@ -223,9 +236,8 @@ func policyCommand(args []string, g globals) error {
 		}
 		return p.Process, p.Revision, nil
 	})
-	for _, d := range ds {
-		fmt.Println(d)
-	}
+	after, _ := f.Snapshot() // the owner's accepted advisories, if any
+	shown, accepted := printAdvisories(ds, after)
 	switch {
 	case errors.Is(err, factory.ErrPolicyUnchanged):
 		fmt.Printf("policy %s is already applied; nothing changed\n", rep.Revision)
@@ -246,7 +258,7 @@ func policyCommand(args []string, g globals) error {
 	for _, u := range rep.Unplaced {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
-	fmt.Printf("%d advisories\n", len(ds.Warnings()))
+	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
 	regenerateHarness(repo, os.Stdout)
 	return nil
 }

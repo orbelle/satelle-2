@@ -35,11 +35,12 @@ func validateCommand(args []string) error {
 	}
 	// A first policy can exist only on the branch under inspection.
 	var auth kernel.Authority
+	var ledgerState *factory.State
 	if project != "" {
 		repo = filepath.Dir(project)
 		state, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 		if err == nil {
-			auth = state.Authority
+			auth, ledgerState = state.Authority, state
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -47,9 +48,7 @@ func validateCommand(args []string) error {
 		return errors.New("no .satelle project found")
 	}
 	p, ds, err := policy.Validate(repo, *rev, auth)
-	for _, d := range ds.Warnings() {
-		fmt.Println(d)
-	}
+	shown, accepted := printAdvisories(ds.Warnings(), ledgerState)
 	if err != nil {
 		var d kernel.Diagnostic
 		if ds.HasErrors() || errors.As(err, &d) {
@@ -66,7 +65,7 @@ func validateCommand(args []string) error {
 	if auth == nil && len(p.Workflows) != 0 {
 		fmt.Println("No local hub grants available; principal roles not checked.")
 	}
-	fmt.Printf("valid: %d workflows, %d advisories\n", len(p.Workflows), len(ds.Warnings()))
+	fmt.Printf("valid: %d workflows, %d advisories%s\n", len(p.Workflows), shown, acceptedNote(accepted))
 	return nil
 }
 
