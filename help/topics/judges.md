@@ -45,8 +45,8 @@ agent's executable changes, or when a person runs satelle unpark ITEM.
 Concurrent station reviews: a station's judge and approval gates (cold-review and approve, say) are independent
 verdicts on one presentation, so they run concurrently and the station takes one review's latency, not their sum.
 Their reviewer sessions are bounded by [driver] max_reviewers in satelle.toml (sessions at once on this host,
-across every review the driver runs and across a station's gates; 0 or unset: 1, so gates run one after another
-until it is raised) and by each roster agent's max_parallel (unset: no per-agent bound). With max_reviewers = 2
+across every review the driver runs and across a station's gates; 0 or unset: the default, 2) and by each
+roster agent's max_parallel (unset: no per-agent bound). With max_reviewers = 2
 and two eligible agents, or one whose max_parallel is unset or at least 2, both gates' sessions run at once; with
 max_reviewers = 1 or a sole agent at max_parallel = 1 they run one at a time. A quota or cooldown reset one gate's
 reviewer reports is seen by its sibling. The results are recorded together, in the station's declared gate order,

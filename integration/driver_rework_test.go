@@ -475,6 +475,7 @@ func TestStationsWithOutputsWait(t *testing.T) {
 // the story is done.
 func TestServeDrivesAStoryThroughReviewAndReworkToDone(t *testing.T) {
 	x := driverRepo(t, false)
+	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "reviewed end to end", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "reject-once")
 	before := len(snapshotOf(t, x.project).Events)

@@ -298,7 +298,7 @@ func (x *suite) acquire(ctx context.Context, agent string) (func(), error) {
 	if x.Sessions == nil {
 		return func() {}, nil
 	}
-	return x.Sessions.Acquire(ctx, agent, x.p.Driver.Reviewers(), x.p.Agents[agent].MaxParallel)
+	return x.Sessions.Acquire(ctx, agent, x.p.Driver.ReviewLimit(), x.p.Agents[agent].MaxParallel)
 }
 
 // verdictContract restates, in a pointer prompt, the output the full

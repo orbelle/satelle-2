@@ -101,20 +101,24 @@ func gateOrder(reviews []review) []string {
 }
 
 // AC4: with max_reviewers >= 2 and a roster that permits two sessions at
-// once (two eligible agents, or one whose max_parallel is unset or >= 2),
+// once (two eligible agents, or one whose max_parallel is unset or >= 2;
+// max_reviewers unset is the default, kernel.DefaultMaxReviewers = 2),
 // the station's two review gates run their sessions concurrently, and the
 // results keep the declared gate order even when the first gate's
 // reviewer finishes last.
 func TestStationReviewGatesRunConcurrently(t *testing.T) {
 	for name, c := range map[string]struct {
-		agents  map[string]kernel.Agent
-		rosters [][]string
+		agents       map[string]kernel.Agent
+		maxReviewers int
+		rosters      [][]string
 	}{
-		"two agents": {map[string]kernel.Agent{"gemini": {Family: "G"}, "grok": {Family: "X"}},
+		"two agents": {map[string]kernel.Agent{"gemini": {Family: "G"}, "grok": {Family: "X"}}, 2,
 			[][]string{{"gemini"}, {"grok"}}},
-		"one agent, max_parallel unset": {map[string]kernel.Agent{"gemini": {Family: "G"}},
+		"two agents, max_reviewers unset (default 2)": {map[string]kernel.Agent{"gemini": {Family: "G"}, "grok": {Family: "X"}}, 0,
+			[][]string{{"gemini"}, {"grok"}}},
+		"one agent, max_parallel unset": {map[string]kernel.Agent{"gemini": {Family: "G"}}, 2,
 			[][]string{{"gemini"}, {"gemini"}}},
-		"one agent, max_parallel 2": {map[string]kernel.Agent{"gemini": {Family: "G", MaxParallel: 2}},
+		"one agent, max_parallel 2": {map[string]kernel.Agent{"gemini": {Family: "G", MaxParallel: 2}}, 2,
 			[][]string{{"gemini"}, {"gemini"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -122,7 +126,7 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 			if len(c.agents) == 2 {
 				l.delay["gemini"] = 100 * time.Millisecond // the first gate's reviewer ends last
 			}
-			x, reviews := twoGates(t, l, &Sessions{}, c.agents, 2, c.rosters...)
+			x, reviews := twoGates(t, l, &Sessions{}, c.agents, c.maxReviewers, c.rosters...)
 			start := time.Now()
 			if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
 				t.Fatal(err)
@@ -141,7 +145,7 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 }
 
 // AC5: one eligible agent with max_parallel = 1, or [driver]
-// max_reviewers = 1 (unset counts as 1), runs one reviewer session at a
+// max_reviewers = 1, runs one reviewer session at a
 // time across the station's gates.
 func TestStationReviewGatesRespectReviewerLimits(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -152,8 +156,6 @@ func TestStationReviewGatesRespectReviewerLimits(t *testing.T) {
 		"agent max_parallel 1": {map[string]kernel.Agent{"gemini": {Family: "G", MaxParallel: 1}}, 2,
 			[][]string{{"gemini"}, {"gemini"}}},
 		"max_reviewers 1": {map[string]kernel.Agent{"gemini": {Family: "G"}, "grok": {Family: "X"}}, 1,
-			[][]string{{"gemini"}, {"grok"}}},
-		"max_reviewers unset": {map[string]kernel.Agent{"gemini": {Family: "G"}, "grok": {Family: "X"}}, 0,
 			[][]string{{"gemini"}, {"grok"}}},
 	} {
 		t.Run(name, func(t *testing.T) {

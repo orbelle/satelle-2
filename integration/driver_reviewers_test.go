@@ -85,10 +85,11 @@ func reviewGates(t *testing.T, s *factory.State, id string) []string {
 
 // AC1: with max_parallel = 2 and two stories reviewing, two stories ready
 // at code are dispatched at once: reviewers take no performer slot, with
-// max_reviewers declared and with its default. AC4 (through the driver):
-// with max_reviewers = 2 the station's two gates (review and approve, one
-// roster agent without max_parallel) run their sessions concurrently, and
-// the results are recorded in the station's declared gate order.
+// max_reviewers declared and with its default (2). AC2/AC4 (through the
+// driver): with max_reviewers = 2 two reviewer sessions run at once across
+// the reviews (a station's gates run concurrently, one roster agent
+// without max_parallel), never more, and the results are recorded in the
+// station's declared gate order.
 func TestReviewersTakeNoPerformerSlot(t *testing.T) {
 	for _, reviewers := range []int{2, 0} {
 		t.Run(map[int]string{2: "declared", 0: "default"}[reviewers], func(t *testing.T) {
@@ -106,7 +107,7 @@ func TestReviewersTakeNoPerformerSlot(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer func() { x.release(t, a, b); cancel(); p.d.Wait() }()
 			reviewing := func(id string) bool { return strings.Contains(p.log.String(), id+": reviewing at approval") }
-			want := []string{a, b}[:max(reviewers, 1)]
+			want := []string{a, b}
 			p.sweepUntil(t, ctx, "the reviews", 30*time.Second, func(*factory.State) bool {
 				for _, id := range want {
 					if !reviewing(id) {
@@ -128,18 +129,14 @@ func TestReviewersTakeNoPerformerSlot(t *testing.T) {
 			if log := p.log.String(); strings.Contains(log, "reviewed at approval") {
 				t.Fatalf("a review ended before the code stories were dispatched\n%s", log)
 			}
-			if reviewers == 0 && reviewing(b) {
-				t.Fatalf("the default max_reviewers ran two reviews at once\n%s", p.log.String())
+			// AC2/AC4: two reviewer sessions run at once across both
+			// reviews, and no more: max_reviewers bounds sessions too.
+			calls := func() int { return len(reviewCalls(x, a)) + len(reviewCalls(x, b)) }
+			waitFor(t, "the review sessions", p.log.String, func() bool { return calls() == 2*2 })
+			time.Sleep(300 * time.Millisecond)
+			if n := calls(); n != 2*2 {
+				t.Fatalf("%d reviewer sessions ran at once, want 2\n%s", n/2, p.log.String())
 			}
-			// AC4: both gates' reviewer sessions of the review holding the
-			// host's gate slot (either story's) are running at once.
-			sessions := 1
-			if reviewers >= 2 {
-				sessions = 2
-			}
-			waitFor(t, "the review sessions", p.log.String, func() bool {
-				return len(reviewCalls(x, a)) == 2*sessions || len(reviewCalls(x, b)) == 2*sessions
-			})
 
 			x.release(t, a, b)
 			s := p.sweepUntil(t, ctx, "both reviews to pass", 60*time.Second, func(s *factory.State) bool {

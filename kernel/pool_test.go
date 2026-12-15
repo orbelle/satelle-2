@@ -143,7 +143,7 @@ func TestDriverGitIdentityValidation(t *testing.T) {
 }
 
 // AC3 (sto_5dd8de3f): a negative [driver] max_reviewers is an error at
-// driver.max_reviewers; zero or unset means one reviewer session at a time.
+// driver.max_reviewers; zero or unset means the default, DefaultMaxReviewers.
 func TestDriverMaxReviewersValidation(t *testing.T) {
 	p := Process{}
 	p.Name = "x"
@@ -157,14 +157,14 @@ func TestDriverMaxReviewersValidation(t *testing.T) {
 	if !found {
 		t.Fatalf("AC3: no error at driver.max_reviewers in %+v", p.Diagnose(Authority{}))
 	}
-	for n, want := range map[int]int{0: 1, 1: 1, 3: 3} {
+	for n, want := range map[int]int{0: DefaultMaxReviewers, 1: 1, 3: 3} {
 		p.Driver.MaxReviewers = n
 		for _, d := range p.Diagnose(Authority{}) {
 			if d.Location == "driver.max_reviewers" {
 				t.Errorf("AC3: max_reviewers %d: unexpected %+v", n, d)
 			}
 		}
-		if got := p.Driver.Reviewers(); got != want {
+		if got := p.Driver.ReviewLimit(); got != want {
 			t.Errorf("max_reviewers %d: effective limit %d, want %d", n, got, want)
 		}
 	}

@@ -44,9 +44,11 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
     [driver] max_parallel = 2 (performer sessions at once on this host; reviewers never take one of these slots),
-      max_reviewers = 2 (cold reviewer sessions at once on this host, across every review and a station's gates,
-      which run concurrently; 0 or unset: 1; validate errors on a negative value at driver.max_reviewers; each
-      reviewer agent's max_parallel bounds its own reviewer sessions too), redispatch = 1 (lapses before a hold),
+      max_reviewers = 2 (judge or approval runs holding a review slot at once on this host, and cold reviewer
+      sessions at once across every review and a station's gates, which run concurrently; default 2; validate
+      errors on a negative value at driver.max_reviewers; each reviewer agent's max_parallel bounds its own
+      reviewer sessions too; a review run never takes the host check slot (gate.lock), so command checks keep
+      running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
@@ -153,9 +155,28 @@ STATUS IN THIS BUILD (station types not built yet)
 
 - Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
 - Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
-- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built (validate errors).
+- action = "rebase" with command = "..." (e.g. jidoka-delivery's pr station): opening or updating a pull request
+  is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
   release train's select station takes the items waiting at the station it names.
 
 Built: action = "select", "merge", "isolate" and "land" (release-train candidate stations), performed by satelle
 serve; see satelle help release.
+
+Built: action = "rebase", performed by satelle serve: before review, the driver brings the story branch up to
+date with the member's main by merging it (a merge, never a history rewrite):
+
+    update = { action = "rebase", gates = ["unit"], return = "code", rounds = 3, next = "approval" }
+
+At the station the driver reconciles any session still recorded on the story's tree, fetches origin/<main> and,
+in the story's worktree, merges it into story/<id> under the driver's Git identity ([driver] git_name and
+git_email), then pushes the branch with --force-with-lease on its recorded tip. A branch that already contains
+main is not merged again. The ledger records driver.rebase and a presentation of the updated revision with the new
+base (the merge-base with main), so the station's own check gates and every later check, judge and approval
+(diff base..revision) are bound to it, and a passing approval records it as the approved revision for the
+release train. Without gates the story moves on to next at once. A conflict is aborted (git merge --abort; the
+tree stays at its tip), its output kept as evidence, and the story returns along return with a finding naming the
+conflicting paths, counting a round (past rounds it holds), before any review is spent. A fetch, worktree or push
+failure is a driver.wait: no round, no return, no hold, and a later sweep tries again. Validate errors on a rebase
+station with return but no positive rounds, with a command, an agent, task or worktree, or a judge or approval
+gate, or without next.

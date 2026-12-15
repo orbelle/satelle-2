@@ -31,10 +31,13 @@ type Driver struct {
 	// running at once on this host (0: 1). Reviewer sessions do not count
 	// against it: they have their own limit, MaxReviewers.
 	MaxParallel int `toml:"max_parallel"`
-	// MaxReviewers is how many cold reviewer sessions (judge and approval
-	// gates) run at once on this host, across every review the driver runs
-	// and across a station's gates, which run concurrently within it
-	// (0: 1). Each reviewer agent's own max_parallel bounds it too.
+	// MaxReviewers is how many judge or approval runs hold a review slot at
+	// once on this host, and how many cold reviewer sessions (judge and
+	// approval gates) run at once across every review the driver runs and
+	// across a station's gates, which run concurrently within a run
+	// (0: DefaultMaxReviewers). Each reviewer agent's own max_parallel bounds
+	// its sessions too. Review runs never take the host check slot, so
+	// checks proceed while reviews run.
 	MaxReviewers int `toml:"max_reviewers" json:",omitempty"`
 	// Redispatch is how many times a story whose session lapsed or ended
 	// without satelle done is dispatched again at the same station before
@@ -48,9 +51,17 @@ type Driver struct {
 	GitEmail string `toml:"git_email" json:",omitempty"`
 }
 
-// Reviewers is the effective reviewer session limit: max_reviewers, or 1
-// when it is not declared.
-func (d Driver) Reviewers() int { return max(d.MaxReviewers, 1) }
+// DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
+// max_reviewers.
+const DefaultMaxReviewers = 2
+
+// ReviewLimit is the effective max_reviewers: the declared value or the default.
+func (d Driver) ReviewLimit() int {
+	if d.MaxReviewers > 0 {
+		return d.MaxReviewers
+	}
+	return DefaultMaxReviewers
+}
 
 // The driver's Git identity when [driver] declares none.
 const (
@@ -159,6 +170,10 @@ type Gate struct {
 	Panel                  int
 	Role, Timeout          string
 	Mode                   Mode
+	// Resource names the host slot a command check queues on: command checks
+	// sharing a resource serialise, distinct resources run side by side. Empty
+	// is the default host check slot (gate.lock). Only command checks take it.
+	Resource string `json:",omitempty"`
 }
 
 type RequestDeclarations struct {
