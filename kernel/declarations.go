@@ -17,6 +17,12 @@ const (
 
 func names[T any](m map[string]T) []string { return slices.Sorted(maps.Keys(m)) }
 
+// DeclaresVerdictFile also covers embedded placeholders such as --out={verdict}.
+// Check at dispatch too: an older applied policy may predate this restriction.
+func DeclaresVerdictFile(argv []string) bool {
+	return slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, "{verdict}") })
+}
+
 func diagnoseMode(file, loc string, m Mode) Diagnostics {
 	if m == "" || m == Observe || m == Enforce {
 		return nil
@@ -57,6 +63,9 @@ func (p Process) declarations() Diagnostics {
 		a := p.Agents[name]
 		if a.Family == "" || a.Harness == "" || len(a.Launch) == 0 || a.Launch[0] == "" || a.MaxParallel < 0 {
 			out = append(out, diagnostic(agentFile, "agents."+name, "incomplete agent declaration", "dispatch or family checks cannot run", "declare harness, family, launch argv and a non-negative max_parallel"))
+		}
+		if DeclaresVerdictFile(a.Launch) {
+			out = append(out, diagnostic(agentFile, "agents."+name+".launch", "unsupported {verdict} placeholder", "reviewed code can overwrite a verdict file", "remove {verdict} and return the verdict on stdout"))
 		}
 	}
 	for _, name := range names(p.Rosters) {

@@ -117,6 +117,13 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 
 func (x *suite) panel(ctx context.Context, review *review, checks []factory.CheckResult) error {
 	r := &review.result
+	// Reject legacy declarations before reusing votes or starting any
+	// session, including when the driver supplies its own launcher.
+	for _, agent := range review.roster {
+		if kernel.DeclaresVerdictFile(x.p.Agents[agent].Launch) {
+			return x.wait(r, "launch", fmt.Errorf("agent %q: %w", agent, errVerdictFile))
+		}
+	}
 	previous, votes := x.history(r)
 	repo, err := gate.Checkout(x.control, x.item.Member)
 	if err != nil {
@@ -214,12 +221,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	a := x.p.Agents[agent]
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
-	prompt := instructions
-	if fileChannel(a.Launch) {
-		prompt += "Write only to the verdict file specified by the launcher.\n"
-	} else {
-		prompt += "Return the verdict on stdout only. Do not write any verdict file.\n"
-	}
+	prompt := instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
 	if retry > 0 {
 		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
 	}

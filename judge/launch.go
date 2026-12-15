@@ -4,25 +4,23 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
-// Launcher starts a fresh session, waits for it and returns stdout; exit 75
-// denotes quota. Expand {verdict} only in argv, never in the environment.
-// The runner owns channel selection, file reads and cleanup for every launcher.
+// Launcher starts a fresh session, waits for it and returns its stdout.
+// Exit 75 denotes quota. Never read verdicts from the filesystem.
 type Launcher interface {
 	Launch(context.Context, Session) (output []byte, exit int, err error)
 }
 
 type Session struct {
-	Name, Agent, Dir, Prompt, Verdict, Settings string
-	Launch                                      []string
+	Name, Agent, Dir, Prompt, Settings string
+	Launch                             []string
 }
 
 // --settings is additive: also disable project and local settings. Supply
@@ -50,6 +48,8 @@ func (s *Session) claudeSettings(settings string) error {
 
 type Headless struct{}
 
+var errVerdictFile = errors.New("unsupported {verdict} placeholder: return the verdict on stdout only")
+
 const maxOutput = 16 << 20
 
 type capture struct {
@@ -65,10 +65,13 @@ func (b *capture) Write(p []byte) (int, error) {
 }
 
 func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
+	if kernel.DeclaresVerdictFile(s.Launch) {
+		return nil, -1, errVerdictFile
+	}
 	if len(s.Launch) == 0 || !filepath.IsAbs(s.Launch[0]) && strings.ContainsAny(s.Launch[0], `/\`) {
 		return nil, -1, errors.New("use an installed reviewer or an absolute launcher path")
 	}
-	expand := strings.NewReplacer("{prompt}", s.Prompt, "{session}", s.Name, "{verdict}", s.Verdict, "{settings}", s.Settings)
+	expand := strings.NewReplacer("{prompt}", s.Prompt, "{session}", s.Name, "{settings}", s.Settings)
 	var args []string
 	for _, arg := range s.Launch[1:] {
 		args = append(args, expand.Replace(arg))
@@ -100,7 +103,7 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 		}
 		return stdout.data.Bytes(), exit, err
 	}
-	if stdout.overflow && s.Verdict == "" {
+	if stdout.overflow {
 		return nil, 0, errors.New("verdict exceeds 16 MiB")
 	}
 	return stdout.data.Bytes(), 0, nil
@@ -108,56 +111,13 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 
 var errUndeclaredVerdict = errors.New("tampering: undeclared verdict beside the review checkout")
 
-func fileChannel(argv []string) bool {
-	for i, arg := range argv {
-		if i > 0 && strings.Contains(arg, "{verdict}") {
-			return true
-		}
-	}
-	return false
-}
-
 func (runner Runner) launch(ctx context.Context, s Session) ([]byte, int, error) {
-	if fileChannel(s.Launch) {
-		private, err := os.MkdirTemp("", "satelle-verdict-")
-		if err != nil {
-			return nil, -1, err
-		}
-		defer os.RemoveAll(private)
-		s.Verdict, err = filepath.Abs(filepath.Join(private, "verdict"))
-		if err != nil {
-			return nil, -1, err
-		}
-	}
 	stdout, exit, err := runner.Launcher.Launch(ctx, s)
-	// The old checkout-relative channel is never legitimate, even for a
-	// file reviewer. Do not follow a link or turn tampering into a retry.
+	// Do not follow a link or turn tampering into a retry.
 	if _, statErr := os.Lstat(filepath.Join(filepath.Dir(s.Dir), "verdict")); !os.IsNotExist(statErr) {
 		return nil, exit, errUndeclaredVerdict
 	}
-	if err != nil || exit != 0 || s.Verdict == "" {
-		return stdout, exit, err
-	}
-	info, err := os.Lstat(s.Verdict)
-	if os.IsNotExist(err) {
-		return nil, 0, nil // missing reply: malformed; never fall back to stdout
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxOutput {
-		return nil, 0, fmt.Errorf("invalid verdict file: %s", s.Verdict)
-	}
-	file, err := os.Open(s.Verdict)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer file.Close()
-	b, err := io.ReadAll(io.LimitReader(file, maxOutput+1))
-	if len(b) > maxOutput {
-		return nil, 0, errors.New("verdict exceeds 16 MiB")
-	}
-	return b, 0, err
+	return stdout, exit, err
 }
 
 // This is a read-only working tree, not OS isolation (SPEC 9.4). Never

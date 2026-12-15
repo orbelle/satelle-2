@@ -24,11 +24,9 @@ From round two the prompt includes the last findings and rework diff. Satelle
 moves unchanged findings into a new story; if nothing remains the gate passes.
 
 Headless launch takes argv from the applied policy. {prompt} is one argument (otherwise stdin);
-{session} is a fresh ID. The verdict is stdout alone unless the applied launch explicitly includes
-{verdict}. In that case write the file at the supplied argument in a fresh private directory; stdout
-cannot replace a missing file. SATELLE_VERDICT is not exported. An unexpected verdict beside the
-checkout is tampering and waits without a retry. A malformed reply gets one fresh retry; a second
-malformed reply waits on that gate without consulting another reviewer.
+{session} is a fresh ID. Return the verdict on stdout only. A verdict file beside the checkout
+is tampering and waits without a retry. A malformed reply gets one fresh retry; a second malformed
+reply waits on that gate without consulting another reviewer.
 Exit 75 signals quota; optionally print SATELLE-WAIT quota 2030-01-01T00:00:00Z or SATELLE-WAIT busy
 with the reset time. Launch failure, timeout and quota try the next legal reviewer. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts.

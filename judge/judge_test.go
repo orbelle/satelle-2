@@ -100,6 +100,15 @@ func TestClaudeReviewSettings(t *testing.T) {
 	}
 }
 
+func TestHeadlessRefusesVerdictPlaceholder(t *testing.T) {
+	for _, argv := range [][]string{{"{verdict}"}, {"reviewer", "{verdict}"}, {"reviewer", "--out={verdict}"}} {
+		_, exit, err := (Headless{}).Launch(t.Context(), Session{Launch: argv})
+		if exit != -1 || !errors.Is(err, errVerdictFile) {
+			t.Errorf("launch %q: exit %d, error %v", argv, exit, err)
+		}
+	}
+}
+
 type fakeLauncher struct{ calls []Session }
 
 func (f *fakeLauncher) Launch(_ context.Context, s Session) ([]byte, int, error) {
@@ -157,7 +166,7 @@ func TestPanelFallbackColdRetryAndAllVotes(t *testing.T) {
 		}
 		seen[s.Name], seen[s.Dir] = true, true
 		if _, err := os.Stat(filepath.Dir(s.Dir)); !os.IsNotExist(err) {
-			t.Fatal("leaked verdict directory")
+			t.Fatal("leaked checkout directory")
 		}
 	}
 	v, err := x.attempt(t.Context(), dir, "writer", "read-only", &r, 0)

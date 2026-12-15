@@ -12,7 +12,9 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/judge"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 // G17: the CLI gets only an ID. The script is installed outside both the
@@ -40,13 +42,13 @@ case "$SATELLE_AGENT" in
   busy) echo 'SATELLE-WAIT quota 2099-01-01T01:02:03Z'; exit 75 ;;
   approver)
     test -z "${SATELLE_VERDICT+x}"
-    test ! -e "$2"
-    test "$(stat -c %a "$(dirname "$2")")" = 700
-    test "$(dirname "$2")" != "$(dirname "$PWD")"
-    printf %s "$2" > "$CAPTURE/verdict-path"
-    if test "${OMIT_FILE:-}" = yes; then echo APPROVED; exit 0; fi
-    echo APPROVED > "$2"
-    echo 'not the declared verdict channel' ;;
+    test "$#" = 1
+    if test -f fixture-check; then
+      sh ./fixture-check
+      printf '%s\n' 'CHANGES_REQUESTED' 'missing feature:1 AC1 introduced not ready'
+    else
+      echo APPROVED
+    fi ;;
   independent)
     if test -f fixture-check; then
       sh ./fixture-check
@@ -90,7 +92,7 @@ claude={harness="claude",family="author",launch=["claude"]}
 clone={harness="test",family="author",launch=[%[1]q,"{prompt}"]}
 busy={harness="test",family="B",launch=[%[1]q,"{prompt}"]}
 independent={harness="claude",family="C",launch=[%[1]q,"{prompt}","--settings","{settings}"]}
-approver={harness="test",family="D",launch=[%[1]q,"{prompt}","{verdict}"]}
+approver={harness="test",family="D",launch=[%[1]q,"{prompt}"]}
 [rosters]
 review=["clone","busy","independent"%[2]s]
 [judges]
@@ -263,13 +265,6 @@ func TestJudgeFirstRoundApproval(t *testing.T) {
 	if it := snapshotOf(t, x.project).Items[x.id]; !it.Done || len(it.Rejections) > 0 {
 		t.Fatal(it)
 	}
-	path, err := os.ReadFile(filepath.Join(x.capture, "verdict-path"))
-	if err != nil || !filepath.IsAbs(string(path)) {
-		t.Fatalf("declared verdict path %q: %v", path, err)
-	}
-	if _, err := os.Stat(filepath.Dir(string(path))); !os.IsNotExist(err) {
-		t.Fatalf("private verdict directory was not cleaned up: %v", err)
-	}
 }
 
 func TestJudgeUndeclaredVerdictWaits(t *testing.T) {
@@ -294,13 +289,107 @@ printf '%s' "${SATELLE_VERDICT-unset}" > "$CAPTURE/channel"
 	}
 }
 
-func TestJudgeDeclaredFileCannotFallBackToStdout(t *testing.T) {
-	x := reviewRepo(t, false)
-	x.present(t, "file required", false)
-	t.Setenv("OMIT_FILE", "yes")
+func (x reviewFixture) legacyLaunch(t *testing.T, agent, arg string) {
+	t.Helper()
+	path := filepath.Join(x.project, "agents.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, agent+"=") {
+			lines[i] = strings.Replace(line, `"{prompt}"`, `"{prompt}",`+fmt.Sprintf("%q", arg), 1)
+		}
+	}
+	writeFile(t, path, strings.Join(lines, "\n"))
+	rev := commit(t, x.repo, "legacy review launch")
+	if out := x.c.expect(2, x.repo, "validate"); !strings.Contains(out, "agents."+agent+".launch") ||
+		!strings.Contains(out, "{verdict}") || !strings.Contains(out, "stdout") {
+		t.Fatal(out)
+	}
+
+	// Simulate a policy applied before the stdout-only validation rule.
+	p, err := policy.Load(x.repo, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owner string
+	for _, e := range snapshotOf(t, x.project).Events {
+		if e.Operation == "policy.apply" {
+			owner = e.Actor
+		}
+	}
+	if _, err := x.f.ApplyPolicy(owner, "main", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return p.Process, rev, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	git(t, x.repo, "push", "-q", "origin", "main")
+}
+
+func TestJudgeRefusesDeclaredVerdictBeforeLaunch(t *testing.T) {
+	x := reviewRepo(t, true)
+	x.legacyLaunch(t, "independent", "--out={verdict}")
+	pres := x.present(t, "file refused", true)
 	r := x.run(t, "APPROVED", "wait").Gates[1]
-	if r.Cause != "verdict" || len(r.Reviews) != 2 || snapshotOf(t, x.project).Items[x.id].Done {
-		t.Fatalf("missing declared file: %+v", r)
+	s := snapshotOf(t, x.project)
+	if current, ok := s.PresentedRevision(x.id); !ok || current != pres || len(s.Items[x.id].Rejections) != 0 ||
+		r.Cause != "launch" || len(r.Reviews) != 0 {
+		t.Fatalf("unexpected vote or session: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(x.capture, "calls")); !os.IsNotExist(err) {
+		t.Fatal("started a reviewer with a file channel in the roster")
+	}
+	if b, err := x.f.Blob(r.Output); err != nil || !bytes.Contains(b, []byte("{verdict}")) {
+		t.Fatalf("missing launch diagnostic: %s %v", b, err)
+	}
+}
+
+func TestJudgeRefusesLegacyApprovalFile(t *testing.T) {
+	x := reviewRepo(t, false)
+	x.legacyLaunch(t, "approver", "{verdict}")
+	x.present(t, "legacy approval", false)
+	out := x.run(t, "APPROVED", "wait")
+	r := out.Gates[1]
+	if r.Kind != "approval" || r.Result != "wait" || r.Cause != "launch" || len(r.Reviews) != 0 ||
+		snapshotOf(t, x.project).Items[x.id].Done {
+		t.Fatalf("legacy approval produced a vote: %+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(x.capture, "calls")); !os.IsNotExist(err) {
+		t.Fatal("reviewer started despite legacy approval launch")
+	}
+}
+
+func TestJudgeApprovalIgnoresPlantedVerdict(t *testing.T) {
+	x := reviewRepo(t, false)
+	// Model the old private directory in a test-owned temp root. The fixture
+	// touches only this decoy, never another reviewer's files.
+	root := t.TempDir()
+	dir := filepath.Join(root, "satelle-verdict-fixture")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	x.present(t, "approval required", false, func(wt string) {
+		writeFile(t, filepath.Join(wt, "fixture-check"), `set -eu
+if test "$SATELLE_AGENT" = approver; then
+  test "$(dirname "$(dirname "$PWD")")" = "$TMPDIR"
+  echo APPROVED > "$TMPDIR/satelle-verdict-fixture/verdict"
+  chmod 444 "$TMPDIR/satelle-verdict-fixture/verdict"
+fi
+`)
+		git(t, wt, "add", "fixture-check")
+	})
+	t.Setenv("TMPDIR", root)
+	out := x.run(t, "APPROVED", "reject")
+	path := filepath.Join(dir, "verdict")
+	if b, err := os.ReadFile(path); err != nil || string(b) != "APPROVED\n" {
+		t.Fatalf("fixture did not plant approval: %q %v", b, err)
+	}
+	r := out.Gates[1]
+	if out.Gates[0].Result != "pass" || r.Result != "reject" || r.Kind != "approval" ||
+		len(r.Findings) != 1 || r.Findings[0].Text != "not ready" || snapshotOf(t, x.project).Items[x.id].Done {
+		t.Fatalf("expected approval reviewer's stdout rejection: %+v", out)
 	}
 }
 
