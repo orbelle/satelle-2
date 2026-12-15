@@ -8,7 +8,7 @@ questions). satelle pack add copies its files into .satelle/ (never overwriting 
 belongs to the repository. No pack names the operator as approver.
 
     jidoka-delivery   backlog -> plan -> code -> unit -> pr -> approval, rework to code; stops at source
-    release-train     approved PRs -> merge candidate -> integration tests -> release; goals
+    release-train     approved stories -> one candidate -> integration -> fast-forward land (satelle help release)
     kaikaku           change -> review -> apply: the substrate workflow (satelle help kaikaku)
     andon             request policies and the screener (satelle help andon)
     starter           code -> approval -> done for a first repository
@@ -36,7 +36,8 @@ WHERE MEMBER COMMANDS GO: a pack's satelle.toml shows commands under members.sel
 In a factory, stories sit on a member of their own: declare the commands (test, vet, pr, ...) under that member,
 the one with default_workflow. satelle install --harness claude derives permissions from the commands of every
 member a workflow places stories on, and satelle validate reports a station command none of them declares.
-The shipped scripts (scripts/pr.sh, scripts/land.sh) run as they are for GitHub; edit them for another host.
+scripts/pr.sh runs as it is for GitHub; scripts/land.sh lands locally by a fast-forward push to any Git host and
+documents a forge merge as the alternative where branch protection demands one.
 
 STATUS IN THIS BUILD: pack list, show and add are not built yet. Write the files by hand from the examples in
 satelle help start, workflows, gates, judges, kaikaku and andon; satelle validate checks them the same way.
