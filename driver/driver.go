@@ -5,7 +5,9 @@
 // a launcher declared in substrate. It runs a presented station's check
 // gates (package gate), hands judge and approval stations to a Judge,
 // notices lapsed leases and sessions that ended without satelle done, and
-// keeps at most the substrate's number of sessions running at once.
+// keeps at most the substrate's number of performer sessions running at
+// once ([driver] max_parallel) and, apart from them, at most its number of
+// reviewer sessions ([driver] max_reviewers).
 //
 // Its own acts (agent.selected, the claim, session.launch, gate results,
 // item.advance, item.return, lease.lapse, hold, driver.wait) are real in
@@ -35,6 +37,7 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -73,6 +76,7 @@ type Driver struct {
 	mu        sync.Mutex
 	own       map[string]*owned // item -> the session this driver supervises
 	reviewing map[string]bool   // items whose judge station is being reviewed
+	sessions  judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried     map[string]time.Time
 	training  bool
 	token     string
@@ -234,9 +238,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	// Performer sessions take the max_parallel slots; reviewer sessions do
+	// not: a review run counts against max_reviewers only, so coding never
+	// waits for reviews to finish (and the reverse).
 	limit := max(pol.Driver.MaxParallel, 1)
+	reviewLimit := pol.Driver.Reviewers()
 	running := map[string]int{}
-	live := d.reviews()
+	live := 0
 	counted := map[string]string{} // item -> the agent whose session takes a slot
 	for _, it := range s.Items {
 		if o, ok := d.owned(it.ID); ok {
@@ -249,26 +257,36 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		running[agent]++
 		live++
 	}
-	// slot reports whether the item may start a session (its own or a
-	// reviewer's). When every slot is taken and one is its own session,
-	// still running after it presented, that session is stopped (the story
-	// has moved on and needs the slot) and its slot reused; when it cannot
-	// be stopped the item waits with the reason.
-	slot := func(it *factory.Item) bool {
-		if live < limit {
-			return true
-		}
+	// yield stops the item's own session, still running after it
+	// presented, when every performer slot is taken: the story has moved
+	// on and its slot is needed. It reports why when it cannot.
+	yield := func(it *factory.Item) (bool, string) {
 		agent, own := counted[it.ID]
-		if !own || it.Lease != nil && it.Lease.Until > now {
-			return false // queued: the slots are other stories'
+		if live < limit || !own || it.Lease != nil && it.Lease.Until > now {
+			return false, ""
 		}
 		if ok, why := d.reconcile(ctx, it); !ok {
-			d.wait(it, "its own earlier session holds the only free slot: "+why)
-			return false
+			return false, why
 		}
 		delete(counted, it.ID)
 		running[agent]--
 		live--
+		return true, ""
+	}
+	// slot reports whether the item may start a performer session. When
+	// every slot is taken and one is its own lingering session, that
+	// session yields it; when it cannot be stopped the item waits with
+	// the reason.
+	slot := func(it *factory.Item) bool {
+		if live < limit {
+			return true
+		}
+		if ok, why := yield(it); !ok {
+			if why != "" {
+				d.wait(it, "its own earlier session holds the only free slot: "+why)
+			}
+			return false // queued: the slots are other stories'
+		}
 		return true
 	}
 	set, setErr := pol.LauncherSet()
@@ -305,15 +323,15 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
 			if d.Judge == nil {
-				if !d.reviewingNow(it.ID) && !slot(it) {
-					continue // queued: reviewers are sessions too
+				if d.reviews() >= reviewLimit {
+					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
 				}
-				if !d.reviewingNow(it.ID) {
-					d.review(ctx, s, pol, it)
-					if d.reviewingNow(it.ID) {
-						live++
-					}
+				// A review takes no performer slot, but a lingering
+				// performer of this story gives its slot back first.
+				if _, why := yield(it); why != "" {
+					d.logf("%s: its earlier session still runs beside the review: %s", it.ID, why)
 				}
+				d.review(ctx, s, pol, it)
 				continue
 			}
 			d.judge(ctx, &pol.Process, it, st)
@@ -1115,8 +1133,10 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 }
 
 // takesSlot reports whether an item's live lease takes one of the
-// driver's agent slots (max_parallel): an agent's or reviewer's lease does;
-// an interactive session's and a train's do not (a train runs no agent).
+// driver's performer slots (max_parallel): a dispatched agent's lease
+// does; an interactive session's and a train's do not (a train runs no
+// agent). Reviewers hold no lease and never take a performer slot: their
+// runs and sessions count against max_reviewers (d.reviews, d.sessions).
 func takesSlot(it *factory.Item, now int64) bool {
 	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
 }

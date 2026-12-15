@@ -43,7 +43,10 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
-    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold),
+    [driver] max_parallel = 2 (performer sessions at once on this host; reviewers never take one of these slots),
+      max_reviewers = 2 (cold reviewer sessions at once on this host, across every review and a station's gates,
+      which run concurrently; 0 or unset: 1; validate errors on a negative value at driver.max_reviewers; each
+      reviewer agent's max_parallel bounds its own reviewer sessions too), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
