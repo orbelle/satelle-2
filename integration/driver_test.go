@@ -26,9 +26,10 @@ import (
 // done), broken-once (commit a file the unit gate rejects, and remove it
 // when the prompt carries that finding), wait-peer (start only once
 // another story's session has started too), slow (work after 2s), hang
-// (never finish) or break-on-rework (from epoch 2 commit the rejected
-// file). Every session appends itself to writers-<item>; when watch names
-// a pid, it first records whether that process still runs.
+// (never finish), break-on-rework (from epoch 2 commit the rejected
+// file) or await (record its pid, then work only once go-<item> exists).
+// Every session appends itself to writers-<item>; when watch names a pid,
+// it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
@@ -51,6 +52,13 @@ slow) sleep 2 ;;
 hang)
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
+await)
+	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	i=0
+	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
+		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
+		sleep 0.05
+	done ;;
 worker)
 	(trap '' TERM; while :; do sleep 0.2; done) &
 	echo "$$ $!" > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"

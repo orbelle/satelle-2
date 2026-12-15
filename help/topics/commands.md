@@ -57,7 +57,23 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    host's hub, it drives only trains, as a principal with role driver.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
-                                                   perform is held once (not-built), not waited on forever
+                                                   perform is held once (not-built), not waited on forever.
+                                                   Restarted, serve adopts the live sessions of leased items that
+                                                   an earlier serve on this host launched and left running (by
+                                                   their process group or launcher probe): it renews their leases
+                                                   under the same holder and epoch, counts them against
+                                                   max_parallel and supervises them until they present or exit;
+                                                   a session found gone is settled at once and dispatched again;
+                                                   another host's, or one whose probe cannot tell, is left alone.
+                                                   Interrupted or terminated (SIGINT, SIGTERM) serve hands over:
+                                                   it starts nothing new, renews each live session's lease once,
+                                                   leaves the sessions running for the next serve to adopt and
+                                                   exits 0
+    satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
+                                                   drain: it starts no new work, keeps renewing live leases and
+                                                   exits 0 once its sessions, reviews and train pass finish (an
+                                                   interrupt meanwhile hands over at once); with no serve running
+                                                   it fails
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
     satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built or launch hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset)

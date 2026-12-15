@@ -6,6 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
@@ -19,14 +24,24 @@ import (
 // sessions it launches, runs the gates of what they present, hands judge
 // and approval stations to the judge, and settles lapsed leases. --once
 // makes one sweep and waits for the sessions it started.
+//
+// A restarted serve adopts the live sessions of leased items an earlier
+// serve on this host left running (driver.Driver.Sweep). Interrupted or
+// terminated (SIGINT, SIGTERM), serve hands its live sessions over: it
+// starts nothing more, renews each live session's lease once, leaves the
+// sessions running for the next serve to adopt, and exits 0. satelle serve
+// --drain asks the serve running for this factory (its runtime serve.pid)
+// to drain instead: it starts no new work and exits 0 once its sessions,
+// reviews and train pass have finished (SIGUSR1).
 func serveCommand(ctx context.Context, args []string, g globals) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	once := fs.Bool("once", false, "one sweep, then wait for the sessions it started")
 	every := fs.Duration("interval", 5*time.Second, "time between sweeps")
 	tick := fs.Duration("tick", factory.LeaseSeconds*time.Second/3, "how often a live session's lease is renewed and a launcher's session probed")
 	adopt := fs.Bool("adopt-existing", false, "on a ledger never driven before, work the items already placed instead of parking them")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 {
-		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing]")
+	drain := fs.Bool("drain", false, "ask the satelle serve running for this factory to finish its running work and stop")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *drain && *once {
+		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain")
 	}
 	if *tick >= factory.LeaseSeconds*time.Second/2 {
 		// A lease renewed less often than twice per term lapses under a
@@ -39,6 +54,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	dir, _, control, err := controlRepo(g, "serve")
 	if err != nil {
 		return err
+	}
+	if *drain {
+		return drainServe(dir)
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
 		return serveJoined(ctx, dir, control, *once, *every, *tick)
@@ -69,8 +87,76 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		d.Wait()
 		return err
 	}
-	fmt.Printf("satelle serve: driving %s every %s (interrupt to stop; sessions keep running and their leases lapse)\n", control, *every)
-	return d.Serve(ctx, *every)
+	drains := make(chan os.Signal, 1)
+	signal.Notify(drains, drainSignal)
+	defer signal.Stop(drains)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-drains:
+				d.Drain()
+			}
+		}
+	}()
+	pidfile := filepath.Join(dir, servePidFile)
+	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		return fmt.Errorf("serve pid file: %w", err)
+	}
+	defer removeOwnPidFile(pidfile)
+	fmt.Printf("satelle serve: driving %s every %s (adopts the live sessions an earlier serve left; interrupt to stop and hand live sessions over to the next serve; satelle serve --drain to finish running work first)\n", control, *every)
+	err = d.Serve(ctx, *every)
+	if ctx.Err() != nil {
+		fmt.Println("satelle serve: stopping: no new work; live sessions keep running, handed over to the next satelle serve")
+	}
+	d.Stop(stopGrace)
+	return err
+}
+
+const (
+	// servePidFile, in the factory's runtime, names the running serve's
+	// process for satelle serve --drain.
+	servePidFile = "serve.pid"
+	// drainSignal asks a running serve to drain.
+	drainSignal = syscall.SIGUSR1
+	// stopGrace bounds how long a stopping serve waits for its hand-over
+	// renewals and in-flight ledger writes.
+	stopGrace = 30 * time.Second
+)
+
+// drainServe is satelle serve --drain: it signals the serve running for
+// this factory (its serve.pid) to drain and returns; that serve exits once
+// its running work has finished.
+func drainServe(dir string) error {
+	pidfile := filepath.Join(dir, servePidFile)
+	b, err := os.ReadFile(pidfile)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no satelle serve is running for this factory (no %s); nothing to drain", pidfile)
+	}
+	if err != nil {
+		return err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return fmt.Errorf("%s does not name a process (%q); no satelle serve to drain", pidfile, strings.TrimSpace(string(b)))
+	}
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("no satelle serve is running for this factory (process %d named by %s is gone); nothing to drain", pid, pidfile)
+	}
+	if err := syscall.Kill(pid, drainSignal); err != nil {
+		return fmt.Errorf("signal satelle serve (pid %d) to drain: %w", pid, err)
+	}
+	fmt.Printf("satelle serve (pid %d) is draining: it starts no new work and stops once its running sessions, reviews and train pass finish\n", pid)
+	return nil
+}
+
+// removeOwnPidFile removes the serve pid file unless another serve has
+// written its own since.
+func removeOwnPidFile(pidfile string) {
+	if b, err := os.ReadFile(pidfile); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(os.Getpid()) {
+		_ = os.Remove(pidfile)
+	}
 }
 
 // serveJoined is satelle serve on a machine joined to another host's hub:
