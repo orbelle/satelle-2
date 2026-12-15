@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -24,7 +25,7 @@ Use a rubric ID, a repository-relative path, one or more criterion IDs and scope
 No Markdown or commentary outside these lines. Write the verdict to SATELLE_VERDICT or stdout.
 `
 
-var findingLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*) ([^:\s]+:[1-9][0-9]*) (AC[1-9][0-9]*(?:,AC[1-9][0-9]*)*) (earlier|introduced|unchanged) (\S.*)$`)
+var findingLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*) ([^:\s]+:[1-9][0-9]*) (\S+) (earlier|introduced|unchanged) (\S.*)$`)
 
 func parseVerdict(raw []byte, rubric []string) ([]factory.Finding, error) {
 	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
@@ -48,10 +49,30 @@ func parseVerdict(raw []byte, rubric []string) ([]factory.Finding, error) {
 		if path.IsAbs(file) || path.Clean(file) != file || file == "." || file == ".." || strings.HasPrefix(file, "../") {
 			return nil, errors.New("expected a repository-relative path")
 		}
-		findings = append(findings, factory.Finding{ID: m[1], Location: m[2], Criteria: strings.Split(m[3], ","),
+		ids := strings.Split(m[3], ",")
+		for _, id := range ids {
+			if !kernel.IsCriterionID(id) {
+				return nil, fmt.Errorf("invalid criterion ID %q", id)
+			}
+		}
+		findings = append(findings, factory.Finding{ID: m[1], Location: m[2], Criteria: ids,
 			Scope: m[4], Text: m[5], Unclassified: !slices.Contains(rubric, m[1])})
 	}
 	return findings, nil
+}
+
+func validCitations(item *factory.Item, findings []factory.Finding) bool {
+	if len(item.Criteria) == 0 {
+		return true // Older or unshaped stories have no ledger addresses to check.
+	}
+	for _, f := range findings {
+		for _, id := range f.Criteria {
+			if !item.HasCriterion(id) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func rubricIDs(skill string) ([]string, error) {

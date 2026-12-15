@@ -81,6 +81,14 @@ cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="en
 approve={kind="approval",role="reviewer",mode="enforce"}
 `)
 		writeFile(t, filepath.Join(project, "skills", "review.md"), "+++\nrubric=['missing']\n+++\nApplied rubric\n")
+		writeFile(t, filepath.Join(project, "kinds", "story.toml"), `criteria="Expected behaviour"
+require_category=true
+sections=[
+  {heading="Request",required=true},
+  {heading="Expected behaviour",required=true},
+  {heading="Exclusions"}
+]
+`)
 		flow := strings.Replace(deliveryPolicy, `gates = ["unit"]`, `gates = ["cold","approve"]`, 1)
 		if mixed {
 			flow = strings.Replace(flow, `gates = ["cold","approve"]`, `gates = ["cold"]`, 1)
@@ -88,7 +96,20 @@ approve={kind="approval",role="reviewer",mode="enforce"}
 		}
 		writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), flow)
 	})
-	id := strings.TrimSpace(c.run(repo, true, "+++\ntitle='Review me'\n+++\n## Intent\nRecord it\n## Acceptance\n- AC1 present\n- AC2 verified\n", "story", "new", "-"))
+	id := strings.TrimSpace(c.run(repo, true, `+++
+title="Review me"
+category="fix"
+tags=["surface:cli", "audit"]
++++
+## Request
+Record it
+## Expected behaviour
+1. The result is present
+2. The evidence is
+   verified
+## Exclusions
+Do not publish
+`, "story", "new", "-"))
 	f, err := factory.Open(filepath.Join(project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +190,10 @@ func TestJudgeColdReviewReworkAndApproval(t *testing.T) {
 	if err != nil || !bytes.HasSuffix(prompt, context) || bytes.Contains(prompt, []byte("NOT APPLIED")) {
 		t.Fatal("context mismatch", err)
 	}
-	for _, part := range []string{"Applied rubric", "AC2 verified", "No verification", "Rework diff " + p.Revision + ".." + next.Revision, "+verified", "-initial"} {
+	for _, part := range []string{"Applied rubric", "Category: fix", "Tags: surface:cli, audit",
+		"## Request\nRecord it", "## Expected behaviour", "## Exclusions\nDo not publish",
+		"AC1: The result is present\nAC2: The evidence is verified", "No verification",
+		"Rework diff " + p.Revision + ".." + next.Revision, "+verified", "-initial"} {
 		if !strings.Contains(string(context), part) {
 			t.Fatalf("missing %q: %s", part, context)
 		}
@@ -218,7 +242,10 @@ func TestJudgeFollowUpAndRoundCap(t *testing.T) {
 			r := x.run(t, reply, want).Gates[0]
 			s := snapshotOf(t, x.project)
 			it, child := s.Items[x.id], s.Items[r.FollowUp]
-			if child == nil || child.Member != it.Member || child.Station != "code" || !strings.Contains(child.Fields["body"], "another issue") || !strings.Contains(child.Fields["body"], x.id) {
+			if child == nil || child.Member != it.Member || child.Station != "code" || child.Category != it.Category ||
+				len(child.Tags) != 2 || !strings.Contains(child.Fields["request"], x.id) ||
+				len(child.Criteria) != 1 || child.Criteria[0].ID != "AC1" || !strings.Contains(child.Criteria[0].Text, "another issue") ||
+				!strings.Contains(child.Fields["expected-behaviour"], "AC2") {
 				t.Fatalf("missing follow-up: %+v %+v", r, child)
 			}
 			if remaining {
@@ -239,7 +266,9 @@ func TestJudgeInfrastructureWait(t *testing.T) {
 		reply, cause string
 		attempts     int
 	}{
-		{"invalid", "verdict", 3}, {"timeout", "timeout", 1}, {"quota", "quota", 1}, {"quota", "quota", 0},
+		{"invalid", "verdict", 3},
+		{"CHANGES_REQUESTED\nmissing feature:1 AC1,AC3 introduced unknown criterion", "verdict", 2},
+		{"timeout", "timeout", 1}, {"quota", "quota", 1}, {"quota", "quota", 0},
 	} {
 		r := x.run(t, tc.reply, "wait").Gates[1]
 		s := snapshotOf(t, x.project)

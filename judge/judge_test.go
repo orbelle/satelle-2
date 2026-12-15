@@ -18,6 +18,19 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
+func TestFieldOnlyStoryUsesFrozenCriteria(t *testing.T) {
+	item := &factory.Item{
+		Fields:   map[string]string{"title": "example", "why": "reason", "checks": "- text from section"},
+		Criteria: []factory.Criterion{{ID: "AC1", Text: "frozen text"}},
+	}
+	var b strings.Builder
+	writeStory(&b, item)
+	want := "Story sections:\n## checks\n- text from section\n## why\nreason\nFrozen criteria (cite these IDs):\nAC1: frozen text\n"
+	if b.String() != want {
+		t.Fatalf("story context: %q", b.String())
+	}
+}
+
 func TestVerdictFormatAndRoundScope(t *testing.T) {
 	for _, bad := range []string{"", " APPROVED", "APPROVED\nnotes", "APPROVED\n\n", "CHANGES_REQUESTED",
 		"CHANGES_REQUESTED\nbug ../file:2 AC1 earlier reason", "CHANGES_REQUESTED\nbug file:0 AC1 earlier reason",

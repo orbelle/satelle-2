@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func (x *suite) wait(r *factory.CheckResult, cause string, reason error) error {
@@ -57,6 +59,34 @@ func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, v
 	return previous, votes
 }
 
+// The frozen Markdown preserves section headings, their order and any
+// preamble. For field-only items render every section deterministically.
+// Never derive AC addresses from a working file or the current shape.
+func writeStory(b *strings.Builder, item *factory.Item) {
+	if item.Category != "" {
+		fmt.Fprintf(b, "Category: %s\n", item.Category)
+	}
+	if len(item.Tags) > 0 {
+		fmt.Fprintf(b, "Tags: %s\n", strings.Join(item.Tags, ", "))
+	}
+	b.WriteString("Story sections:\n")
+	if body := item.Fields["body"]; body != "" {
+		fmt.Fprintln(b, body)
+	} else {
+		for _, key := range slices.Sorted(maps.Keys(item.Fields)) {
+			if !slices.Contains(kernel.ReservedFields, key) {
+				fmt.Fprintf(b, "## %s\n%s\n", key, item.Fields[key])
+			}
+		}
+	}
+	if len(item.Criteria) > 0 {
+		b.WriteString("Frozen criteria (cite these IDs):\n")
+		for _, c := range item.Criteria {
+			fmt.Fprintf(b, "%s: %s\n", c.ID, c.Text)
+		}
+	}
+}
+
 func (x *suite) inputs(ctx context.Context, repo string, r *review, previous factory.CheckResult, checks []factory.CheckResult) (string, error) {
 	item, result := x.item, r.result
 	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
@@ -66,8 +96,8 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
-	fmt.Fprintf(&b, "Review skill %s:\n%s\nStory:\n%s\nIntent:\n%s\nAcceptance:\n%s\n",
-		r.def.Skill, r.skill, item.Fields["body"], item.Fields["intent"], item.Fields["acceptance"])
+	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
+	writeStory(&b, item)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
 	}
@@ -227,7 +257,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		v.Cause = "launch"
 	default:
 		findings, parseErr := parseVerdict(raw, r.rubric)
-		if parseErr != nil {
+		if parseErr != nil || !validCitations(x.item, findings) {
 			v.Cause = "verdict"
 		} else {
 			v.Result, v.Findings = "pass", findings
