@@ -163,10 +163,15 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	if err := os.Remove(filepath.Join(project, "workflows", "broken.toml")); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 1\nstart = \"apply\"\n[stations]\napply = { action = \"apply\", next = \"done\" }\ndone = { terminal = true }\n")
+	settings := read(t, filepath.Join(project, "satelle.toml"))
+	writeFile(t, filepath.Join(project, "satelle.toml"), settings+"validate = \"satelle validate --rev\"\n")
+	gates := read(t, filepath.Join(project, "gates.toml"))
+	writeFile(t, filepath.Join(project, "gates.toml"), gates+"validate = { kind = \"check\", command = \"validate\" }\napprove = { kind = \"approval\", role = \"owner\" }\n")
+	const substrateV1 = "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 1\nstart = \"check\"\n\n[stations.check]\ngates = [\"validate\", \"approve\"]\nnext = \"apply\"\n\n[stations.apply]\naction = \"apply\"\nnext = \"done\"\n\n[stations.done]\nterminal = true\n"
+	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateV1)
 	commit(t, repo, "substrate")
 	c.expect(0, repo, "policy", "apply", "HEAD")
-	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 2\nstart = \"apply\"\n[stations]\napply = { action = \"apply\", next = \"done\" }\ndone = { terminal = true }\n")
+	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), strings.Replace(substrateV1, "version = 1", "version = 2", 1))
 	commit(t, repo, "substrate v2")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "apply station") {
 		t.Fatal(out)

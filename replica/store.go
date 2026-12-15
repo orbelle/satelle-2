@@ -259,6 +259,10 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
+	return s.applyRemote(actor, "", 0, branch, load)
+}
+
+func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
 	var report factory.ApplyReport
 	state, err := s.Snapshot()
 	if err != nil {
@@ -296,7 +300,7 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	}
 	upload := *s
 	upload.Timeout = time.Minute
-	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Branch: control, Revision: rev, Upload: files})
+	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files})
 	if err != nil {
 		return report, err
 	}
@@ -304,4 +308,34 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 		return report, errors.New("missing apply report")
 	}
 	return *r.Applied, nil
+}
+
+func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyFromStation(actor, item, epoch, branch, load)
+	}
+	if item == "" {
+		return factory.ApplyReport{}, errors.New("policy apply from a station needs the item")
+	}
+	return s.applyRemote(actor, item, epoch, branch, load)
+}
+
+func (s *Store) RecordLanding(actor, id string, epoch uint64, rev string) error {
+	_, err := s.run(actor, hub.Command{Op: "item.land", Item: id, Epoch: epoch, Revision: rev})
+	return err
+}
+
+func (s *Store) Ask(actor string, ask factory.AskFile) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: "request.ask", Epoch: ask.Epoch, Ask: &ask})
+	return r.Result, err
+}
+
+func (s *Store) Answer(actor, id, answer, receipt string) error {
+	_, err := s.run(actor, hub.Command{Op: "request.answer", Item: id, Answer: answer, Receipt: receipt})
+	return err
+}
+
+func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
+	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
+	return r.ID, err
 }

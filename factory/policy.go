@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -39,9 +40,18 @@ type Unplaced struct{ Item, Reason string }
 // ApplyReport is what satelle policy apply changed.
 type ApplyReport struct {
 	Revision, Previous, Branch string
-	Placed                     []Placement
-	Unplaced                   []Unplaced
+	// Via is the item whose apply station ran this apply. Empty when a
+	// person applied, which is refused once a workflow has an apply station.
+	Via      string
+	Placed   []Placement
+	Unplaced []Unplaced
+	// Migrated items moved station because the candidate's [migrate] map
+	// said where a removed station's in-flight work goes.
+	Migrated []Migration
 }
+
+// Migration is one item moved by a policy apply's migration map.
+type Migration struct{ Item, Workflow, From, To string }
 
 func short(rev string) string {
 	if len(rev) > 12 {
@@ -230,31 +240,48 @@ func declaredKinds(proc kernel.Process, items map[string]*Item) (map[string]stri
 // active reports whether an item is in flight: placed on a station and not done.
 func active(it *Item) bool { return it.Station != "" && !it.Done && !it.Cancelled }
 
-// checkReapply refuses a new policy that would change the meaning of work in
-// flight: a removed member, workflow or station under an active item, a
-// changed workflow without a higher version, and, until migration exists
-// (stage 10), any change to a workflow that has active items.
-func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item, rev string) error {
-	inflight := map[string][]string{}
+// planReapply refuses a new policy that would drop a member, a workflow or a
+// command under work in flight, or change a workflow without a higher
+// version. A station that was renamed or removed is not refused when the
+// candidate maps it ([migrate.from.<old version>] stations = {old = "new"}).
+// Without a map the apply is refused and nothing is written. The returned
+// moves are applied in the same transaction as the policy.
+func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item, rev string) ([]Migration, error) {
+	var moves []Migration
 	for _, id := range slices.Sorted(maps.Keys(items)) {
 		it := items[id]
 		if !active(it) {
 			continue
 		}
 		if _, ok := proc.Members[it.Member]; !ok {
-			return fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, short(rev))
+			return nil, fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, short(rev))
 		}
 		flow, ok := proc.Workflows[it.Workflow]
-		if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
-			return fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, short(rev))
+		if !ok || flow.Kind != it.Kind {
+			return nil, fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, short(rev))
 		}
 		if missing := proc.MissingCommands(it.Member, flow); len(missing) != 0 {
-			return fmt.Errorf("%s (member %q) is in flight on %s, and %s drops the command %s it needs", id, it.Member, it.Workflow, short(rev), strings.Join(missing, ", "))
+			return nil, fmt.Errorf("%s (member %q) is in flight on %s, and %s drops the command %s it needs", id, it.Member, it.Workflow, short(rev), strings.Join(missing, ", "))
 		}
-		inflight[it.Workflow] = append(inflight[it.Workflow], id)
+		if _, declared := flow.Stations[it.Station]; declared {
+			continue
+		}
+		fromVersion := 0
+		if old != nil {
+			fromVersion = old.Workflows[it.Workflow].Version
+		}
+		mapped := flow.Migrate.From[fmt.Sprint(fromVersion)].Stations[it.Station]
+		suggest := fmt.Sprintf("add [migrate.from.%d] stations = { %s = \"<station>\" }", fromVersion, it.Station)
+		if mapped == "" {
+			return nil, fmt.Errorf("%s is at %s/%s, which %s removed; %s (without a migration map, apply stays refused)", id, it.Workflow, it.Station, short(rev), suggest)
+		}
+		if _, ok := flow.Stations[mapped]; !ok {
+			return nil, fmt.Errorf("%s is at %s/%s; migration maps it to %q, which %s does not declare (%s)", id, it.Workflow, it.Station, mapped, short(rev), suggest)
+		}
+		moves = append(moves, Migration{Item: id, Workflow: it.Workflow, From: it.Station, To: mapped})
 	}
 	if old == nil {
-		return nil
+		return moves, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(old.Workflows)) {
 		was, now := old.Workflows[name], proc.Workflows[name]
@@ -262,14 +289,10 @@ func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Ite
 			continue
 		}
 		if now.Version <= was.Version {
-			return fmt.Errorf("workflow %s changed without a version increase (version %d); a changed workflow takes a higher version", name, now.Version)
-		}
-		if ids := inflight[name]; len(ids) != 0 {
-			return fmt.Errorf("workflow %s changes from version %d to %d with items in flight (%s); migrating them needs a migration (stage 10), so finish them first",
-				name, was.Version, now.Version, strings.Join(ids, ", "))
+			return nil, fmt.Errorf("workflow %s changed without a version increase (version %d); a changed workflow takes a higher version", name, now.Version)
 		}
 	}
-	return nil
+	return moves, nil
 }
 
 // ApplyPolicy records a policy revision as the applied policy (SPEC 13) and
@@ -284,24 +307,117 @@ func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Ite
 // DefaultBranch). Later applies use the branch recorded at the first; a
 // different branch is refused.
 func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
-	return f.ApplyPolicyTree(actor, branch, load, "")
+	return f.applyPolicy(actor, "", 0, branch, load, "")
 }
 
-// ApplyPolicyTree binds the verified declaration manifest to a remote apply.
-func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree string) (ApplyReport, error) {
+// ApplyFromStation applies the revision an item's land station recorded.
+// The item must be active at a station whose action is apply, and rev must
+// be the sha the land station recorded. Until the driver performs that
+// station, a person with role owner may apply with no lease (epoch 0).
+// Anyone else must hold the item's live lease at epoch. The apply and the
+// move off that station are one transaction, so the same item cannot apply
+// again.
+func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
+	if item == "" {
+		return ApplyReport{}, errors.New("policy apply from a station needs the item")
+	}
+	return f.applyPolicy(actor, item, epoch, branch, load, "")
+}
+
+// RecordLanding records the revision a land station merged and moves the
+// item onto the following apply station. A lease, when there is one, stays
+// at the same epoch. Until the driver performs this station, a person with
+// role owner may land with no lease. rev is the merge sha, a commit id.
+// The caller (cmd/) has already required that rev contain the reviewed
+// revision; the ledger stays Git-free and records the sha it is given.
+func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
+	if !commitShape.MatchString(rev) {
+		return fmt.Errorf("a landing records a commit ID, got %q", rev)
+	}
+	return f.update(func(s *State) error {
+		if !s.Blank {
+			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
+		}
+		var it *Item
+		if requirePerson(s.Authority, actor, "owner", "landing") == nil {
+			it = s.Items[id]
+			if it == nil || it.Kind == "" {
+				return fmt.Errorf("no kernel item %s", id)
+			}
+		} else {
+			var err error
+			it, err = s.held(actor, id, epoch, f.now().UnixMilli())
+			if err != nil {
+				return err
+			}
+		}
+		if !active(it) || s.Policy == nil {
+			return fmt.Errorf("%s is not at a land station", id)
+		}
+		flow, ok := s.Policy.Workflow(it.Workflow)
+		st, declared := flow.Stations[it.Station]
+		next, nextOK := flow.Stations[st.Next]
+		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
+			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
+		}
+		landedAt := it.Station
+		s.record(actor, "item.land", it.ID, landedAt, mustJSON(map[string]any{"revision": rev}))
+		it.Completed = append(it.Completed, landedAt)
+		it.Station = st.Next
+		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
+		return nil
+	})
+}
+
+func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
 		}
-		if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
-			return err
-		}
-		if s.Policy != nil {
+		var applying *Item
+		var landed, applyStation, advanceTo string
+		if via != "" {
+			it := s.Items[via]
+			var flow kernel.Flow
+			var st kernel.Station
+			ok := false
+			if it != nil && s.Policy != nil {
+				flow, ok = s.Policy.Workflow(it.Workflow)
+				if ok {
+					st = flow.Stations[it.Station]
+				}
+			}
+			if it == nil || !active(it) || !ok || st.Action != "apply" {
+				return fmt.Errorf("%s is not an active item at a station whose action is apply", via)
+			}
+			// The owner performs an agent-less apply station until the driver
+			// does. A lease holder (the driver, later) still matches epoch.
+			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
+				if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+					return err
+				}
+			}
+			landed = landedRevision(s, via)
+			if landed == "" {
+				return fmt.Errorf("%s has no revision recorded by its land station", via)
+			}
+			if st.Next == "" {
+				return fmt.Errorf("%s is at an apply station with no next station", via)
+			}
+			applying, applyStation, advanceTo = it, it.Station, st.Next
+			rep.Via = via
 			rep.Previous = s.Policy.Revision
-			if name := SubstrateWorkflow(s.Policy.Workflows); name != "" {
-				return fmt.Errorf("%w: the applied policy %s has workflow %q with an apply station, so process changes are its items now (SPEC 13); raise one instead",
-					ErrPolicyWriter, short(s.Policy.Revision), name)
+		} else {
+			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
+				return err
+			}
+			if s.Policy != nil {
+				rep.Previous = s.Policy.Revision
+				if name := SubstrateWorkflow(s.Policy.Workflows); name != "" {
+					return fmt.Errorf("%w: the applied policy %s has workflow %q with an apply station, so process changes are its items now (SPEC 13); raise one instead",
+						ErrPolicyWriter, short(s.Policy.Revision), name)
+				}
 			}
 		}
 		control := branch
@@ -330,8 +446,11 @@ func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree 
 		if err != nil {
 			return err
 		}
-		if !regexp.MustCompile(`^[0-9a-f]{40,64}$`).MatchString(rev) {
+		if !commitShape.MatchString(rev) {
 			return fmt.Errorf("policy apply needs a resolved commit ID, got %q", rev)
+		}
+		if via != "" && rev != landed {
+			return fmt.Errorf("%s landed %s; %s is not that revision", via, short(landed), short(rev))
 		}
 		rep.Revision = rev
 		if tree != "" {
@@ -349,7 +468,8 @@ func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree 
 		if err != nil {
 			return err
 		}
-		if err := checkReapply(s.Policy, proc, s.Items, rev); err != nil {
+		moves, err := planReapply(s.Policy, proc, s.Items, rev)
+		if err != nil {
 			return err
 		}
 		members := map[string]string{}
@@ -368,19 +488,58 @@ func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree 
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes, Gates: proc.Gates}
+			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Gates: proc.Gates, Requests: proc.RequestDeclarations}
+		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
+		s.Policy.Jidoka.Window = proc.Jidoka.Window
+		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version
 		}
-		evidence := map[string]any{"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}
+		evidence := map[string]any{
+			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}
+		if via != "" {
+			evidence["via"] = via
+		}
 		if tree != "" {
 			evidence["tree"] = tree
 		}
+		if len(moves) != 0 {
+			evidence["migrated"] = moves
+		}
 		s.record(actor, "policy.apply", rev, "", mustJSON(evidence))
+		migrateItems(s, actor, rev, moves)
+		if applying != nil && applying.Station == applyStation {
+			flow, ok := s.Policy.Workflow(applying.Workflow)
+			nxt, declared := flow.Stations[advanceTo]
+			if !ok || !declared {
+				return fmt.Errorf("%s leaves %s for %q, which the applied policy does not declare", via, applyStation, advanceTo)
+			}
+			fenced := uint64(0)
+			if applying.Lease != nil {
+				fenced = applying.Lease.Epoch
+			}
+			applying.Completed = append(applying.Completed, applying.Station)
+			applying.Station = advanceTo
+			if nxt.Terminal {
+				applying.Done = true
+				applying.Route = Route(flow)
+			}
+			ev := map[string]any{"policy": rev}
+			if fenced != 0 {
+				ev["fenced_epoch"] = fenced
+			}
+			s.record(actor, "item.advance", applying.ID, advanceTo, mustJSON(ev))
+			if applying.Lease != nil {
+				applying.Lease = nil
+				applying.Epoch++
+			}
+		}
+		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Station != "" || it.Done || it.Cancelled {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {
@@ -404,6 +563,26 @@ func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree 
 }
 
 var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+var commitShape = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+
+// landedRevision is the sha the item's land station last recorded.
+func landedRevision(s *State, id string) string {
+	var rev string
+	for i := range s.Events {
+		e := s.Events[i]
+		if e.Operation != "item.land" || e.Subject != id {
+			continue
+		}
+		var ev struct {
+			Revision string `json:"revision"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Revision != "" {
+			rev = ev.Revision
+		}
+	}
+	return rev
+}
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -473,6 +652,30 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			"kind": kind, "roles": p.Roles, "os_user": p.OSUser, "replaced": replaced}))
 		return nil
 	})
+}
+
+// migrateItems moves each item onto the station the candidate's migration
+// map names and fences a live lease: the lease is cleared and the epoch
+// advances, so a session holding the old epoch can no longer push or
+// present. Holds stay. The move is in the same transaction as the policy.
+func migrateItems(s *State, actor, rev string, moves []Migration) {
+	for _, m := range moves {
+		it := s.Items[m.Item]
+		fenced := uint64(0)
+		if it.Lease != nil {
+			fenced = it.Lease.Epoch
+		}
+		it.Station = m.To
+		ev := map[string]any{"workflow": m.Workflow, "from": m.From, "to": m.To, "policy": rev}
+		if fenced != 0 {
+			ev["fenced_epoch"] = fenced
+		}
+		s.record(actor, "item.migrate", it.ID, m.To, mustJSON(ev))
+		if it.Lease != nil {
+			it.Lease = nil
+			it.Epoch++
+		}
+	}
 }
 
 // checkPresentations refuses to change the applied revision to rev while a

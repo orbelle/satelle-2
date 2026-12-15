@@ -190,6 +190,49 @@ func TestChecksOnNormalPath(t *testing.T) {
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), "scope gate")
 }
 
+func TestValidateCommandIsTheProcessRoute(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{
+			"validate": "satelle validate --rev",
+		}}}},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"scope":    {Kind: "check", Builtin: "scope"},
+			"validate": {Kind: "check", Command: "validate"},
+			"approve":  {Kind: "approval", Role: "reviewer"},
+		}},
+		Workflows: map[string]Flow{
+			"substrate": {Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "propose",
+				Stations: map[string]Station{
+					"propose":  {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "validate"},
+					"validate": {Gates: []string{"scope", "validate", "approve"}, Failure: "propose", Rounds: 2, Next: "review"},
+					"review":   {Gates: []string{"approve"}, Failure: "propose", Rounds: 2, Next: "apply"},
+					"apply":    {Action: "apply", Next: "done"},
+					"done":     {Terminal: true},
+				}},
+			"correction": {Name: "correction", Kind: "story", Prefix: "sto", Version: 1, Start: "done",
+				Stations: map[string]Station{"done": {Terminal: true}}},
+		},
+	}
+	p.Jidoka.Correction = "correction"
+	p.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{"ask": {Mode: "decision", Role: "operator", Version: 1}}
+	if got := p.Diagnose(nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+	stations := p.Workflows["substrate"].Stations
+	stations["validate"] = Station{Gates: []string{"scope", "validate"}, Failure: "propose", Rounds: 2, Next: "apply"}
+	if errs := p.Diagnose(nil).Errors(); len(errs) == 0 || !strings.Contains(errs.Error(), "ungated-apply") {
+		t.Fatalf("apply without a review gate: %v", errs)
+	}
+	p.Workflows["ship"] = Flow{Name: "ship", Kind: "story", Prefix: "sto", Version: 1, Start: "apply",
+		Stations: map[string]Station{"apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}
+	if errs := p.Diagnose(nil).Errors(); !strings.Contains(errs.Error(), "ungated-apply") || !strings.Contains(errs.Error(), "ship") {
+		t.Fatalf("apply with no gates: %v", errs)
+	}
+}
+
 func TestReferencesAcrossDeclarations(t *testing.T) {
 	p := Process{
 		Repository: Repository{Name: "demo", Members: map[string]Member{

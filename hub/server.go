@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
 )
 
@@ -160,6 +161,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("unknown principal")
 			}
 			switch c.Op {
+			case "policy.apply":
+				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
+					return errors.New("remote policy apply requires a person with role owner")
+				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
 				if it == nil || it.Lease == nil || it.Lease.Owner != actor {
@@ -189,7 +194,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			f.Origin = c.Origin
 			var report factory.ApplyReport
-			report, err = f.ApplyPolicyTree(actor, c.Branch, load, c.Tree)
+			report, err = f.ApplyPolicyTree(actor, c.Item, c.Epoch, c.Branch, load, c.Tree)
 			result.Applied = &report
 		} else {
 			result, err = c.Apply(f, actor)

@@ -1,0 +1,13 @@
+# An agent or a gate asks with satelle ask --file. Operator approvals are
+# screened by the screener roster (another family) before a person sees them.
+# satelle answer REQ ANSWER resolves a forwarded request.
+[policies]
+paid-service = { mode = "decision", role = "operator", version = 1 }
+rotate-credential = { mode = "person", role = "operator", version = 1 }
+scope-extension = { mode = "delegated", role = "reviewer", version = 1 }
+
+[screening]
+roster = "screener"
+forward = ["price", "authority", "person"]
+open_cap = 3
+rounds = 2

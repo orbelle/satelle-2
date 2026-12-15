@@ -45,4 +45,13 @@ DIAGNOSTICS
 Advisory no-andon: no request policy, so agents cannot ask and will guess. Errors: a policy with an unknown mode,
 no role or no version; a screening roster that is unknown or empty; screening without positive rounds.
 
-STATUS IN THIS BUILD: declarations are validated; satelle ask and screening arrive in a later stage.
+STATUS IN THIS BUILD: satelle ask --file F raises a request and satelle answer REQ ANSWER resolves a forwarded
+one (a person with the policy's role, and only when SATELLE_ITEM is unset). Decision, approval and person
+requests are forwarded unscreened — the screener roster is declared and is not launched — so they show in the
+frame's approvals and in satelle tui. The open cap counts one item's open requests (or one asker's, when the
+request names no item). A forwarded request ends the item's lease only when the asker holds that live lease
+at its epoch (SATELLE_EPOCH); it cannot fence another session. Linking an item with no live lease needs a
+person who holds the request policy's role. When SATELLE_ITEM is set, --item must equal it. A delegated
+policy is settled without the operator and does not end a lease. An exact duplicate and a
+request past that cap are refused. answer is the OS user's principal, on an interactive terminal; -actor cannot
+name a different principal. A launched screener is a later stage.

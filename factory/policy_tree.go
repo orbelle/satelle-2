@@ -7,6 +7,12 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
+// ApplyPolicyTree carries an uploaded manifest through the same transaction
+// as a direct or station apply. The hub guard additionally requires an owner.
+func (f *Factory) ApplyPolicyTree(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
+	return f.applyPolicy(actor, via, epoch, branch, load, tree)
+}
+
 // A commit can recur (including after a rollback). Never let an upload
 // redefine its tree, even on the already-applied fast path. Older local
 // applies recorded only the digest of the decoded process.

@@ -10,6 +10,99 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+func TestKaikakuAndAndonPacks(t *testing.T) {
+	auth := kernel.Authority{
+		"claude": {Roles: []string{"planner", "developer"}},
+		"grok":   {Roles: []string{"reviewer"}},
+	}
+	kaikaku := loadPack(t, "kaikaku")
+	ds := kaikaku.Diagnose(auth)
+	if ds.HasErrors() {
+		t.Fatal(ds.Errors())
+	}
+	if warnings := codes(ds.Warnings()); len(warnings) != 1 || warnings[0] != "no-andon" {
+		t.Fatalf("kaikaku advisories: %v", ds.Warnings())
+	}
+	sub := kaikaku.Workflows["substrate"]
+	propose := sub.Stations["propose"]
+	if sub.Stations["apply"].Action != "apply" || sub.Start != "propose" ||
+		!slices.Equal([]string{"scope", "validate"}, sub.Stations["validate"].Gates) ||
+		!slices.Equal(propose.Scope.Write, []string{".satelle/**"}) || slices.Contains(propose.Scope.Write, "**") {
+		t.Fatalf("substrate route: %+v", sub.Stations)
+	}
+	if kaikaku.Jidoka.Correction != "substrate" || kaikaku.Jidoka.Repeat != 2 || kaikaku.Workflows["substrate"].Kind != "story" || kaikaku.Workflows["correction"].Kind != "" {
+		t.Fatalf("jidoka: %+v", kaikaku.Jidoka)
+	}
+	if !strings.HasPrefix(kaikaku.Members["self"].Commands["validate"], "satelle validate") {
+		t.Fatal(kaikaku.Members["self"].Commands)
+	}
+	andon := loadPack(t, "andon")
+	ds = andon.Diagnose(auth)
+	if ds.HasErrors() {
+		t.Fatal(ds.Errors())
+	}
+	if warnings := codes(ds.Warnings()); len(warnings) != 1 || warnings[0] != "no-process-route" || strings.Contains(ds.Error(), "no-andon") {
+		t.Fatalf("andon advisories: %v", ds)
+	}
+	if andon.Policies["paid-service"].Mode != "decision" || andon.Screening.Roster != "screener" || andon.Screening.Rounds != 2 {
+		t.Fatalf("requests: %+v %+v", andon.Policies, andon.Screening)
+	}
+	// Together with jidoka-delivery the two advisories each pack leaves open cancel out.
+	together := loadPack(t, "jidoka-delivery")
+	for name, flow := range kaikaku.Workflows {
+		together.Workflows[name] = flow
+	}
+	together.Jidoka = kaikaku.Jidoka
+	mapsMerge(together.Gates, kaikaku.Gates)
+	mapsMerge(together.Agents, kaikaku.Agents)
+	mapsMerge(together.Rosters, kaikaku.Rosters)
+	cmd := together.Members["self"].Commands
+	for k, v := range kaikaku.Members["self"].Commands {
+		cmd[k] = v
+	}
+	together.Policies = andon.Policies
+	together.Screening = andon.Screening
+	mapsMerge(together.Agents, andon.Agents)
+	mapsMerge(together.Rosters, andon.Rosters)
+	ds = together.Diagnose(auth)
+	if ds.HasErrors() || len(ds.Warnings()) != 0 {
+		t.Fatalf("jidoka-delivery + kaikaku + andon: %v", ds)
+	}
+	code := together.Workflows["delivery"].Stations["code"]
+	if !slices.Contains(code.Scope.Deny, ".satelle/**") || !slices.Equal(propose.Scope.Write, []string{".satelle/**"}) {
+		t.Fatal("scopes do not confine process stories to .satelle/ and delivery stories away from it")
+	}
+}
+
+func loadPack(t *testing.T, name string) kernel.Process {
+	t.Helper()
+	dir, err := fs.Sub(Packs, "packs/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadFS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Process
+}
+
+func codes(ds kernel.Diagnostics) []string {
+	var out []string
+	for _, d := range ds {
+		code, _, _ := strings.Cut(d.Message, ":")
+		out = append(out, code)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func mapsMerge[V any](dst, src map[string]V) {
+	for k, v := range src {
+		dst[k] = v
+	}
+}
+
 func TestEmbeddedExamples(t *testing.T) {
 	auth := kernel.Authority{
 		"claude": {Roles: []string{"planner", "developer"}},
