@@ -1,0 +1,27 @@
+name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "backlog"
+
+[stations]
+backlog = { gates = ["story-shape"], next = "plan" }
+plan = { role = "planner", agent = "claude", skill = "plan", outputs = ["plan"], next = "code" }
+unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "pr" }
+pr = { action = "rebase", command = "pr", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
+approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
+approved = { wait = "candidate", next = "done" }
+done = { terminal = true }
+
+[stations.code]
+role = "developer"
+agent = "claude"
+skill = "coder"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**", ".claude/**", ".grok/**", ".pi/**", ".cursor/**"]
+commands = ["test", "vet"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "unit"
