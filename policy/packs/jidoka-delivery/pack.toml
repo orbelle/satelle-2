@@ -8,8 +8,5 @@ files = ["workflows/delivery.toml", "gates.toml", "skills/plan.md", "skills/code
 key = "test"
 prompt = "Command that runs the unit tests"
 [[questions]]
-key = "pr"
-prompt = "Command that opens or updates a story's pull request"
-[[questions]]
 key = "judges"
 prompt = "Installed harnesses of another model family, in order of preference"

@@ -6,6 +6,3 @@ files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts
 [[questions]]
 key = "integration"
 prompt = "Command that runs integration checks"
-[[questions]]
-key = "land"
-prompt = "Command that lands the reviewed candidate through a pull request"

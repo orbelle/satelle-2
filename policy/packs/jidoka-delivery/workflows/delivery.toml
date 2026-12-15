@@ -5,7 +5,7 @@ version = 1
 start = "backlog"
 
 [stations]
-backlog = { gates = ["story-shape"], next = "plan" }
+backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "plan" }
 plan = { role = "planner", agent = "claude", skill = "plan", outputs = ["plan"], next = "code" }
 unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "pr" }
 pr = { action = "rebase", command = "pr", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }

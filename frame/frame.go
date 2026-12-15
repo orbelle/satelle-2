@@ -142,6 +142,12 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			if it.Route != nil {
 				st.Route = it.Route
 			}
+			// A done story is at its route's final station, or at none: never
+			// the last active station the ledger still holds.
+			st.Station = ""
+			if n := len(st.Route); n > 0 {
+				st.Station = st.Route[n-1]
+			}
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
 		}
