@@ -606,8 +606,9 @@ func TestOpenLaunchesInTheWorktreeAndReleases(t *testing.T) {
 // Review round 2 follow-up: done presents; the station's gates check exactly
 // the presented revision, base and policy (another revision or base is
 // refused), wait while the host cannot prepare a check tree (an
-// infrastructure wait keeps the presentation), then advance the story and
-// retire the presentation.
+// infrastructure wait keeps the presentation, and a new policy revision is
+// refused until the gates advance the story), then advance the story,
+// retire the presentation and apply the new revision.
 func TestDoneThenGateWaitThenAdvance(t *testing.T) {
 	c := newCLI(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -664,6 +665,18 @@ func TestDoneThenGateWaitThenAdvance(t *testing.T) {
 		t.Fatal("a wait must keep the presentation")
 	}
 	t.Setenv("TMPDIR", tmp)
+	// Review round 3: a new main tip cannot be applied while the
+	// presentation waits; the apply names the story and changes nothing.
+	writeFile(t, filepath.Join(repo, "NOTES"), "unrelated control change\n")
+	git(t, repo, "add", "NOTES")
+	next := commit(t, repo, "unrelated control change")
+	if code, out, errOut := c.exec(repo, "", nil, "policy", "apply", next); code == 0 || !strings.Contains(out+errOut, id) || !strings.Contains(out+errOut, "waits for its gates") {
+		t.Fatalf("apply during the wait: exit %d: %s%s", code, out, errOut)
+	}
+	s, _ = f.Snapshot()
+	if still, ok := s.PresentedRevision(id); !ok || still != p || s.Policy.Revision != p.Policy {
+		t.Fatalf("the refused apply changed the presentation or policy: %+v %s", still, s.Policy.Revision)
+	}
 	if results, err = gate.Run(ctx, f, repo, id, p.Base, p.Revision); err != nil {
 		t.Fatal(err)
 	}
@@ -692,5 +705,10 @@ func TestDoneThenGateWaitThenAdvance(t *testing.T) {
 		if r.Revision != p.Revision || r.Base != p.Base || r.Policy != p.Policy {
 			t.Fatalf("a gate checked something else than the presentation: %+v", r)
 		}
+	}
+	// Advanced, the new tip applies.
+	c.expect(0, repo, "policy", "apply", next)
+	if s, _ = f.Snapshot(); s.Policy.Revision != next {
+		t.Fatalf("applied %s, want %s", s.Policy.Revision, next)
 	}
 }

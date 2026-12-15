@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -570,6 +571,20 @@ func TestChecksRecordOnlyThePresentation(t *testing.T) {
 	if _, err := x.f.Present("claude", id, e, tipB); err != nil {
 		t.Fatal(err)
 	}
+	// Review round 3: a new policy revision is refused while the
+	// presentation waits for its gates, naming the story, and the refusal
+	// changes nothing.
+	apply := func() error {
+		_, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, tipC, nil })
+		return err
+	}
+	before := x.state()
+	if err := apply(); err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "waits for its gates") {
+		t.Fatalf("applied a policy over an outstanding presentation: %v", err)
+	}
+	if after := x.state(); after.Policy.Revision != polA || len(after.Events) != len(before.Events) || !reflect.DeepEqual(after.Items[id], before.Items[id]) {
+		t.Fatal("a refused apply changed the ledger")
+	}
 	for _, wrong := range [][2]string{{polA, polA}, {tipB, tipB}} {
 		if err := x.f.RecordChecks(x.state(), id, result(wrong[0], wrong[1])); !errors.Is(err, errChanged) {
 			t.Fatalf("recorded checks of revision %s base %s: %v", wrong[0], wrong[1], err)
@@ -581,5 +596,8 @@ func TestChecksRecordOnlyThePresentation(t *testing.T) {
 	s := x.state()
 	if it := s.Items[id]; it.Station != "done" || it.Git.Presented != nil {
 		t.Fatalf("after the gates: at %s presented %+v", it.Station, it.Git.Presented)
+	}
+	if err := apply(); err != nil || x.state().Policy.Revision != tipC {
+		t.Fatalf("apply after the advance: %v", err)
 	}
 }
