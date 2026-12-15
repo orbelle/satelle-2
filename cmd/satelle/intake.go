@@ -105,13 +105,34 @@ func storySource(project, path string) string {
 
 // writeBackID replaces FILE with what was read from it (data, from the
 // regular file read) plus id = "ID" in the front matter, atomically and
-// keeping its mode. If the path is now another file, not a regular file, or
-// holds edits made while the story was raised, it writes nothing.
+// keeping its mode. The replacement is written and closed first; only then is
+// the path checked (the same regular file, holding exactly data) and renamed
+// at once, so an edit made at any point before the check is kept: the
+// window left is the check-to-rename gap, not a file write.
 func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
 	updated, err := factory.WithID(data, id)
 	if err != nil {
 		return err
 	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(updated)
+	if err == nil {
+		err = tmp.Chmod(read.Mode().Perm())
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	writeBackPrepared()
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -122,23 +143,12 @@ func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
 	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
 		return errors.New("the file changed while the story was raised; its edits are kept")
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(updated)
-	if err == nil {
-		err = tmp.Chmod(info.Mode().Perm())
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// writeBackPrepared runs between preparing the replacement and checking the
+// path; tests use it to edit the file at that point.
+var writeBackPrepared = func() {}
 
 // principalForOSUser maps the OS user to the one principal declaring it.
 // Locally this is attribution, not authentication (SPEC 15.4).

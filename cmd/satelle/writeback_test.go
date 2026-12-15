@@ -46,6 +46,26 @@ func TestWriteBackIDKeepsChangedOrReplacedFiles(t *testing.T) {
 		t.Fatalf("edit lost: %q", got)
 	}
 
+	// Edited while the replacement was being written: the edit is kept, and
+	// no temporary file is left behind.
+	info = setup()
+	writeBackPrepared = func() {
+		if err := os.WriteFile(path, edited, 0640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := writeBackID(path, info, original, "sto_1a2b3c4d")
+	writeBackPrepared = func() {}
+	if err == nil {
+		t.Fatal("overwrote a file edited during the write-back")
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(edited) {
+		t.Fatalf("edit lost: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".story-*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+
 	// Replaced by a symlink: the target is not touched.
 	info = setup()
 	target := filepath.Join(dir, "elsewhere.md")
