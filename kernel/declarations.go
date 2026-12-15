@@ -46,6 +46,13 @@ func (p Process) declarations() Diagnostics {
 			out = append(out, diagnostic(repoFile, "members."+name+".commands", fmt.Sprintf("workflow %q requires undeclared command %q", f.Name, cmd), "this member cannot run its default workflow", "declare the command on this member"))
 		}
 	}
+	switch p.Judges.Session {
+	case "", "cold":
+	case "long":
+		out = append(out, warning(agentFile, "judges.session", "long-reviewer: persistent reviewers weaken independence", "this runner always starts cold", "use session = \"cold\""))
+	default:
+		out = append(out, diagnostic(agentFile, "judges.session", "unknown judge session mode", "review isolation is ambiguous", "use cold"))
+	}
 	for _, name := range names(p.Agents) {
 		a := p.Agents[name]
 		if a.Family == "" || a.Harness == "" || len(a.Launch) == 0 || a.Launch[0] == "" || a.MaxParallel < 0 {
@@ -161,6 +168,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && len(g.Fields) != 0 {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
+	}
+	if g.Kind == "judge" || g.Kind == "approval" {
+		if g.Combine != "" && g.Combine != "all" || g.Panel < 0 {
+			out = append(out, diagnostic(gateFile, loc, "unsupported review panel", "the verdict cannot be combined", "use a positive panel size and combine = \"all\""))
+		}
+		if g.Kind == "approval" && g.Roster != "" && len(p.Rosters[g.Roster]) == 0 {
+			out = append(out, diagnostic(gateFile, loc, "unknown or empty approval roster", "no reviewer can approve", "declare the roster in agents.toml"))
+		}
 	}
 	switch g.Kind {
 	case "check":
