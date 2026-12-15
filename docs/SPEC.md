@@ -628,6 +628,13 @@ monitor (a Herdr mod, the satelle.dev web UI) wraps this output and the answer c
 
 ## 17. Servers, the monorepo and releases
 
+**Naming** (owner decision, December 2026: "the naming of the services can revert to satelle-hub and satelle-server.
+Once v1 is parked, can rename v2"). Satelle 2 has two components: the hub (satelle-hub, the internal ledger writer)
+and the server (satelle-server, the public service with sign-in, the landing page and the hub protocol). The server's
+binary, command directory, image and settings are still called satelle-dev in this repository and in this document; a
+later story renames them satelle-server. Hosted names that would collide with 1.x, which still owns satelle-server
+(its Fly app, repository and image), use an interim name with a 2 until 1.x is parked, and are renamed then.
+
 ### 17.1 Two servers, one repository
 
 The CLI and both servers live in this repository (one Go module), sharing the ledger, protocol, policy and frame
@@ -669,6 +676,14 @@ CLI concern: the kernel, the ledger schema and the existing /v1 commands do not 
 administration endpoints beside them: grants, invitations, members, init); a principal and its roles stay on the
 ledger (kernel.Principal), and the hub only decides which principal a bearer is.
 
+**One public surface** (owner decision, December 2026: "the hub can move internal, if not already, and comms transport
+through satelle-2-server"). satelle-dev, the server (satelle-2-server to the owner), is the only public surface of a
+hosted factory: every client request (sync, status, tui, login) goes to it, it authenticates the bearer and then
+serves the hub protocol, and the hub is not exposed on its own. Today the hub is embedded in the server's process (one
+writer per factory); if it is ever split into its own process, it listens only on the private network and accepts
+requests only from the server. satelle hub serve with token files remains for local and self-hosted use and is never
+the hosted surface. The hosted image and the hosted Fly app are the server's, not a hub's.
+
 **What 1.x does (read from orbelle/satelle and orbelle/satelle-server, December 2026).** satelle.dev is an OAuth
 *protected resource*, not an authorization server: it serves no authorize, token or authorization-server metadata
 endpoint (internal/web/web.go:88-129), and its /.well-known/oauth-protected-resource/api names the upstream identity
@@ -703,21 +718,48 @@ protocol change is one commit tested against both binaries (17.1), and a second 
 1.x mistake. Its release identity is separate (satelle-dev/vX.Y.Z). Its deploy authority stays with
 satelle-server-infra (17.2). Its first version does only sign-in, a landing page and the hub of one factory.
 
-**Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE,
-max_age=0, ID token checked for issuer, audience = client id, signature, expiry and auth_time), as satelle.dev's
-browser sign-in is (internal/auth/browser.go:76-183). Every upstream sign-in carries a fresh random state that is
-single-use on the server (10-minute expiry) and bound to the browser by a flow cookie (HttpOnly, Secure,
-SameSite=Lax, Path=/auth/callback) holding the state and PKCE verifier; the callback refuses a missing, mismatched,
-expired or replayed state before it exchanges the code, as 1.x does (browser.go:126-151, internal/web/signin.go:53-82).
-The browser session that sign-in starts is a cookie (HttpOnly, Secure, SameSite=Lax). Browser pages that change
-state (invitation redemption, device approval and denial) act only on POST with a CSRF token tied to that session and
-an Origin header equal to <base>; a GET never binds, approves, denies or spends. Accounts are keyed on (namespace, subject). With its own client
-in the same WorkOS environment as satelle.dev and the same namespace, a person is the same identity in both; their 1.x
-workspaces and projects do not carry over (an import, below). The code is provider-neutral: a self-hosted
-satelle-dev names any OIDC issuer. Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER,
-SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE and SATELLE_DEV_OWNER_EMAIL with SATELLE_DEV_OWNER_PRINCIPAL
-are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the only secret. Registering the client (redirect URI
-<base>/auth/callback) and placing the secret are Level 0.
+**Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE S256,
+a fresh authentication asked for with max_age=0 and prompt=login, ID token checked for issuer, audience = client id,
+signature, expiry, nonce and freshness), as satelle.dev's browser sign-in is (internal/auth/browser.go:76-183).
+Freshness is auth_time not before the sign-in started; for a provider whose ID token carries no auth_time, as Clerk's
+does not, story 01c sets the rule. Every upstream sign-in carries a fresh random state that is single-use on the
+server (10-minute expiry) and bound to the browser by a flow cookie (HttpOnly, Secure, SameSite=Lax,
+Path=/auth/callback) holding the state and PKCE verifier; the callback refuses a missing, mismatched, expired or
+replayed state before it exchanges the code, as 1.x does (browser.go:126-151, internal/web/signin.go:53-82). The
+browser session that sign-in starts is a cookie (HttpOnly, Secure, SameSite=Lax). Browser pages that change state
+(invitation redemption, device approval and denial) act only on POST with a CSRF token tied to that session and an
+Origin header equal to <base>; a GET never binds, approves, denies or spends.
+
+**Accounts and the provider.** Accounts are keyed on (namespace, subject): the namespace names one provider instance
+and the subject is that instance's stable user id. The hosted deployment signs in through **Clerk** (owner decision,
+December 2026: "I will switch to Clerk for authentication"): satelle-dev is an OAuth application of the owner's Clerk
+production instance, under the namespace clerk. 1.x signs in through WorkOS, so no identity is shared with
+satelle.dev: a person's 1.x account is another (namespace, subject), and nothing carries over by identity. What can
+match across them is a verified email, which is how the owner is bound (below) and how an optional import of 1.x
+workspaces matches people (story 09). The code is provider-neutral: a self-hosted satelle-dev names any OIDC issuer
+that meets the provider requirements below. Changing provider, or Clerk instance, means a new namespace on a new
+volume (or a migration story): nobody carries over, and each person is bound again by owner email or invitation.
+Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE
+and SATELLE_DEV_OWNER_EMAIL with SATELLE_DEV_OWNER_PRINCIPAL are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the
+only secret. Registering the client (redirect URI <base>/auth/callback) and placing the secret are Level 0;
+docs/HOSTING.md gives the Clerk steps.
+
+**Provider requirements.** Any OpenID Connect provider serves satelle-dev if it offers all of these; nothing else
+about the provider is assumed, so the provider can change again without a redesign:
+
+1. Discovery at <issuer>/.well-known/openid-configuration whose issuer equals SATELLE_DEV_OIDC_ISSUER character for
+   character (a trailing slash counts), naming authorization_endpoint, token_endpoint and jwks_uri.
+2. A confidential client for satelle-dev: a client id and secret accepted by HTTP Basic at the token endpoint
+   (client_secret_basic), the authorization code flow with PKCE S256, and the exact redirect URI <base>/auth/callback.
+3. The scopes openid, email and profile, with an ID token in the token response; satelle-dev calls no userinfo
+   endpoint and keeps no provider access or refresh token.
+4. ID tokens signed RS256 (an RSA key of 2048 bits or more) or ES256 (P-256), whose kid names a key at jwks_uri,
+   carrying iss, aud (containing the client id; azp equal to it when aud has several), exp, the nonce sent, a stable
+   sub that is never reassigned, email and email_verified (true or "true"). Without a verified email nobody can be
+   bound as owner.
+5. A fresh authentication on every sign-in: the provider honours max_age=0 or prompt=login. auth_time is checked when
+   the provider issues it (story 01c covers one that does not).
+6. Nothing else: consent screens, logout, refresh tokens, organisations and userinfo are not used.
 
 **Endpoints.** <base> is an origin (scheme, host, optional port; no path). A factory's resource is <base>/v1 (and,
 with many factories, <base>/f/<factory>/v1); its protected-resource metadata is at the RFC 9728 well-known URI, formed
@@ -803,18 +845,20 @@ depends on satelle.dev.
 **Many factories.** One satelle-dev service serves many factories: one authorization server and one callback URL for
 all, a factory addressed as <base>/f/<factory>/v1 with its own resource and protected-resource metadata (the RFC 9728
 rule above), and accounts, bindings, grants, invitations and workspaces in one Postgres database. Every grant names
-one factory's resource and is refused at any other: a person runs satelle login once per factory per machine (the
-provider's browser session usually makes each later one a single approval), hubs.toml holds one entry per factory,
+one factory's resource and is refused at any other: a person runs satelle login once per factory per machine (each a
+fresh sign-in at the provider, which satelle-dev asks for), hubs.toml holds one entry per factory,
 and revoking or leaking one factory's grant leaves the others untouched. A workspace is a set of factories and members for listing and
 creating factories; it never grants a factory role, which stays on that factory's ledger. Each factory's ledger stays
 a single-writer store with its own lock; moving the ledger into Postgres is a separate design. The first version
 serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the
 current one-app-per-factory deploy keeps working; the path form and Postgres arrive together.
 
-**Replacing satelle-server.** satelle-dev runs beside satelle.dev on its own host name with its own WorkOS client.
-It grows the web UI, workspaces and MCP (17.1); an import reads satelle-server's users, identities, workspaces and
-members from a read-only export, keyed on (namespace, subject); satelle.dev's DNS moves when 1.x clients are retired.
-At no step does the live 1.x server change; its WorkOS client and secrets are left alone.
+**Replacing satelle-server.** satelle-dev runs beside satelle.dev on its own host name and signs in through Clerk, not
+1.x's WorkOS. It grows the web UI, workspaces and MCP (17.1). 1.x identities do not carry over (another provider,
+other subjects); an optional import (story 09) reads satelle-server's workspaces and members from a read-only export
+and attaches them to a satelle-dev account only when it signs in with the same verified email, and the owner may drop
+it instead. satelle.dev's DNS moves when 1.x clients are retired. At no step does the live 1.x server change; its
+WorkOS client and secrets are left alone.
 
 The stories that deliver this are in docs/stories-login/.
 
@@ -935,8 +979,13 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     gates and the ledger are the fundamentals (1); messaging after sync (8.4); Linux first, tests local then forge (20);
     monitoring is satelle tui over attachable terminals (16).
 14. **Hosted sign-in** (d02, the owner: "users need to be able to authenticate to the hub without a token"):
-    satelle-dev is public with sign-in built in, its own authorization server for the CLI and a relying party of the
-    upstream provider satelle.dev uses, with its own client there; the live 1.x server does not change (17.3).
+    satelle-dev is public with sign-in built in, its own authorization server for the CLI and a relying party of an
+    upstream OpenID Connect provider, with its own client there; the live 1.x server does not change (17.3).
+15. **Clerk, one public surface, naming** (d03, the owner: "I will switch to Clerk for authentication"; "the hub can
+    move internal, if not already, and comms transport through satelle-2-server"; "the naming of the services can
+    revert to satelle-hub and satelle-server"): the hosted provider is Clerk, so 1.x identities do not carry over and
+    the provider requirements of 17.3 are the contract; the server is the only public surface and the hub is never
+    exposed on its own; the components are the hub and the server, with interim names where 1.x collides (17).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
