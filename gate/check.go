@@ -115,7 +115,10 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 		}
 		return nil, nil
 	}
-	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
+	// A rebase station's gates check the revision the driver's merge of
+	// main recorded there (factory.RecordRebase), like a presentation.
+	rebase := st.Action == "rebase"
+	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" && !rebase || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}
 	if len(st.Outputs) > 0 {
@@ -135,9 +138,13 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")
 	}
-	if st.Worktree && !intake {
-		// A worktree station's gates check exactly what satelle done presented.
+	if (st.Worktree || rebase) && !intake {
+		// A worktree station's gates check exactly what satelle done presented;
+		// a rebase station's, exactly what the driver's update recorded.
 		p, ok := s.PresentedRevision(id)
+		if !ok && rebase {
+			return nil, fmt.Errorf("%s has no updated revision recorded at %s; the driver merges main there first", id, it.Station)
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
 		}

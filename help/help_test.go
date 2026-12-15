@@ -148,6 +148,15 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 			t.Errorf("help workflows missing unbuilt station type %q", want)
 		}
 	}
+	// AC7: action = "rebase" is documented as built, with its merge of main.
+	for _, want := range []string{`Built: action = "rebase"`, "merges it into story/<id>", "--force-with-lease", "git merge --abort", "driver.wait"} {
+		if !strings.Contains(workflows, want) {
+			t.Errorf("help workflows does not document the built rebase action: missing %q", want)
+		}
+	}
+	if strings.Contains(workflows, "driver rebase and PR open/update are not built") || strings.Contains(start, "driver rebase and PR open/update are not built") {
+		t.Error("help still claims the driver's rebase is not built")
+	}
 	commands := must("commands")
 	for _, want := range []string{"satelle status                                 the human monitor frame", "satelle status --raw"} {
 		if !strings.Contains(commands, want) {
@@ -343,7 +352,7 @@ func TestUnbuiltStationDiagnosticAgreesWithHelp(t *testing.T) {
 	p := kernel.Process{
 		Repository: kernel.Repository{Name: "demo", Members: map[string]kernel.Member{"self": {Commands: map[string]string{"test": "true"}}}},
 		Workflows: map[string]kernel.Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "s", Stations: map[string]kernel.Station{
-			"s": {Action: "rebase", Next: "done"}, "done": {Terminal: true}}}},
+			"s": {Action: "bogus", Next: "done"}, "done": {Terminal: true}}}},
 	}
 	errs := p.Diagnose(nil).Errors()
 	if !strings.Contains(errs.Error(), "holds each item that reaches it once as not-built") || strings.Contains(errs.Error(), "wait here forever") {

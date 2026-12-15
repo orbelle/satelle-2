@@ -149,6 +149,11 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 				out = append(out, diagnostic(file, at, fmt.Sprintf("undeclared gate %q", gate), "the station cannot present", "declare the gate in gates.toml or correct its name"))
 				continue
 			}
+			if st.Action == "rebase" && g.Kind != "check" {
+				out = append(out, diagnostic(file, at, fmt.Sprintf("rebase station %q declares %s gate %q", name, g.Kind, gate),
+					"the rebase station runs check gates on the updated revision; reviews belong to the station after it",
+					"move the gate to the review station the rebase station's next names"))
+			}
 			switch g.Kind {
 			case "judge":
 				legal := map[string]bool{}
@@ -208,21 +213,54 @@ func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 			"the driver cannot perform this action: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"remove the action or station until that stage is built (implemented in this build: "+strings.Join(BuiltActions, ", ")+")"))
 	}
+	if st.Action == "rebase" {
+		out = append(out, diagnoseRebase(file, name, loc, st)...)
+	}
+	return out
+}
+
+// diagnoseRebase checks a station with action = "rebase": the driver
+// merges the member's main into the story branch there (no agent, no
+// worktree session), a conflict takes its return route within its rounds,
+// and opening or updating a pull request (a command) is not built.
+func diagnoseRebase(file, name, loc string, st Station) Diagnostics {
+	var out Diagnostics
+	if st.Failure != "" && st.Rounds <= 0 && len(st.Gates) == 0 {
+		// A gated station's return is already checked by diagnoseStation.
+		out = append(out, diagnostic(file, loc+".rounds",
+			fmt.Sprintf("rebase station %q declares return %q without positive rounds", name, st.Failure),
+			"merge conflicts could return the story forever without raising a fault",
+			"set rounds to a positive limit of conflict returns"))
+	}
+	if st.Command != "" {
+		out = append(out, diagnostic(file, loc+".command",
+			fmt.Sprintf("action \"rebase\" at station %q runs no command (%q): opening or updating a pull request is not built in this build", name, st.Command),
+			"the driver would merge main but never run the command, so the station would not do what it declares",
+			"remove command from the rebase station"))
+	}
+	if st.Performed() || st.Worktree {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("action \"rebase\" at station %q is the driver's: it takes no agent, task or worktree", name),
+			"an agent would be dispatched instead of the merge of main",
+			"move the agent work to its own station before the rebase station"))
+	}
+	if st.Next == "" {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("rebase station %q has no next station", name),
+			"an updated story has nowhere to go",
+			"name the review station the updated revision goes to"))
+	}
 	return out
 }
 
 // BuiltActions are the station actions this build performs: apply (a
-// person's satelle land) and the train's select, merge, isolate and land,
-// which satelle serve performs (SPEC 14).
-var BuiltActions = []string{"apply", "select", "merge", "isolate", "land"}
+// person's satelle land), rebase (the driver merges the member's main into
+// the story branch before review) and the train's select, merge, isolate
+// and land, which satelle serve performs (SPEC 14).
+var BuiltActions = []string{"apply", "rebase", "select", "merge", "isolate", "land"}
 
-func actionBuilder(action string) string {
-	switch action {
-	case "rebase":
-		return "driver pr-station / stage 7 (SPEC 11)"
-	default:
-		return "no planned stage (supported in this build: " + strings.Join(BuiltActions, ", ") + "; planned: rebase in stage 7)"
-	}
+func actionBuilder(string) string {
+	return "no planned stage (supported in this build: " + strings.Join(BuiltActions, ", ") + ")"
 }
 
 // Selection and extraction refer to the selected kind, not to the candidate

@@ -299,16 +299,12 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	})
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares no worktree`, "satelle attach")
 
-	// Unbuilt actions (rebase, unknown) -> error naming what builds them.
-	for action, wantStage := range map[string]string{
-		"rebase": "stage 7",
-		"bogus":  "supported in this build: apply, select, merge, isolate, land",
-	} {
-		p = base(map[string]Station{"s": {Action: action, Next: "done"}, "done": {Terminal: true}})
-		requireDiagnostics(t, p.Diagnose(nil).Errors(), `action "`+action+`" is not implemented`, wantStage)
-	}
-	// The train's actions are built (S22): satelle serve performs them.
-	for _, action := range []string{"apply", "select", "merge", "isolate", "land"} {
+	// An unknown action -> error naming what this build supports.
+	p = base(map[string]Station{"s": {Action: "bogus", Next: "done"}, "done": {Terminal: true}})
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), `action "bogus" is not implemented`, "supported in this build: apply, rebase, select, merge, isolate, land")
+	// The train's actions are built (S22), and the driver's rebase: satelle
+	// serve performs them.
+	for _, action := range []string{"apply", "rebase", "select", "merge", "isolate", "land"} {
 		st := Station{Action: action, Next: "done"}
 		if action == "select" {
 			st.Select = Selection{Kind: "story", Station: "done"}
@@ -327,7 +323,7 @@ func TestUnbuiltStationConsequenceMatchesServe(t *testing.T) {
 	for name, st := range map[string]Station{
 		"outputs":   {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Next: "done"},
 		"tree-less": {Agent: "claude", Role: "dev", Next: "done"},
-		"action":    {Action: "rebase", Next: "done"},
+		"action":    {Action: "bogus", Next: "done"},
 	} {
 		ds := diagnoseBuildSupport("w.toml", "s", "flow.stations[\"s\"]", st)
 		if len(ds) == 0 {
@@ -472,6 +468,55 @@ func TestApprovalWithoutIndependentReviewerAgentIsError(t *testing.T) {
 	rest, _ := ds.Unaccepted(func(string) bool { return true })
 	if !rest.HasErrors() || !strings.Contains(rest.Errors().Error(), "the approval cannot run") {
 		t.Fatalf("error was accepted away: %v", rest)
+	}
+}
+
+// AC1: action = "rebase" is built: a rebase station placed before approval
+// with return, rounds and next validates without a not-built error, and one
+// that declares return without positive rounds (or a pull-request command,
+// an agent or a review gate) fails validation.
+func TestValidateAcceptsTheRebaseAction(t *testing.T) {
+	proc := func(rebase Station) Process {
+		return Process{
+			Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{"test": "go test ./...", "pr": "sh pr.sh"}}}},
+			AgentDeclarations: AgentDeclarations{
+				Agents: map[string]Agent{"claude": {Harness: "claude", Family: "anthropic", Launch: []string{"claude", "-p", "{prompt}"}}},
+			},
+			GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+				"scope":  {Kind: "check", Builtin: "scope"},
+				"test":   {Kind: "check", Command: "test"},
+				"review": {Kind: "judge", Roster: "judges"},
+			}},
+			Workflows: map[string]Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]Station{
+				"code":     {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Gates: []string{"scope"}, Failure: "code", Rounds: 2, Next: "update"},
+				"update":   rebase,
+				"approval": {Wait: "review", Next: "done"},
+				"done":     {Terminal: true},
+			}}},
+		}
+	}
+	ok := proc(Station{Action: "rebase", Failure: "code", Rounds: 3, Next: "approval"})
+	if errs := ok.Diagnose(nil).Errors(); strings.Contains(errs.Error(), "rebase") || strings.Contains(errs.Error(), "not implemented") {
+		t.Fatalf("a well-formed rebase station failed validation: %v", errs)
+	}
+	gated := proc(Station{Action: "rebase", Gates: []string{"test"}, Failure: "code", Rounds: 3, Next: "approval"})
+	if errs := gated.Diagnose(nil).Errors(); strings.Contains(errs.Error(), "rebase") {
+		t.Fatalf("a rebase station with check gates failed validation: %v", errs)
+	}
+	for name, tc := range map[string]struct {
+		st   Station
+		want []string
+	}{
+		"no rounds":       {Station{Action: "rebase", Failure: "code", Next: "approval"}, []string{`stations["update"].rounds`, "without positive rounds"}},
+		"gated no rounds": {Station{Action: "rebase", Gates: []string{"test"}, Failure: "code", Next: "approval"}, []string{"needs positive rounds"}},
+		"pr command":      {Station{Action: "rebase", Command: "pr", Failure: "code", Rounds: 2, Next: "approval"}, []string{`action "rebase"`, "pull request is not built"}},
+		"agent":           {Station{Action: "rebase", Task: "code", Failure: "code", Rounds: 2, Next: "approval"}, []string{"takes no agent"}},
+		"review gate":     {Station{Action: "rebase", Gates: []string{"review"}, Failure: "code", Rounds: 2, Next: "approval"}, []string{"declares judge gate"}},
+		"no next":         {Station{Action: "rebase", Failure: "code", Rounds: 2}, []string{"has no next station"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireDiagnostics(t, proc(tc.st).Diagnose(nil).Errors(), tc.want...)
+		})
 	}
 }
 
