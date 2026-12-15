@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
 )
 
@@ -30,7 +30,7 @@ var errAgentStopped = errors.New("agent stopped; report to the host")
 // (hash chain and state checked; read-only, never upgraded on disk). No local
 // file can name it. hook, install and doctor all call it.
 func appliedRevision(root string) (string, error) {
-	s, err := (&factory.Factory{Dir: filepath.Join(root, ".satelle", "runtime")}).Snapshot()
+	s, err := replica.Snapshot(filepath.Join(root, ".satelle", "runtime"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil // no ledger here yet: nothing is applied
 	}

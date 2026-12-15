@@ -111,6 +111,9 @@ func ParseStory(data []byte) (StoryFile, error) {
 	return st, nil
 }
 
+// DeriveSections discards client-supplied field values at the wire boundary.
+func (st *StoryFile) DeriveSections() { st.Sections = parseSections(st.Body) }
+
 // parseSections reads the ## sections of a story body into fields; the body
 // itself is kept whole. It never refuses a file: a heading inside a fenced
 // code block is text, a heading whose field would shadow front-matter

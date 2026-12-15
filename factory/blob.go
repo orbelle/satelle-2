@@ -19,6 +19,8 @@ func (f *Factory) PutBlob(data []byte) (string, error) {
 
 var blobName = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
+func ValidBlobDigest(sum string) bool { return blobName.MatchString(sum) }
+
 func (f *Factory) Blob(sum string) ([]byte, error) {
 	if !blobName.MatchString(sum) {
 		return nil, fmt.Errorf("invalid blob digest %q", sum)

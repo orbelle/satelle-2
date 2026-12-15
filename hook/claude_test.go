@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 type repo struct {
@@ -505,7 +506,7 @@ func TestGapLinesSurviveALedgerFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(rt, "state.json"), []byte("{broken"), 0o600)
-	h := &handler{Env: r.env, in: Input{SessionID: "s"}, f: f}
+	h := &handler{Env: r.env, in: Input{SessionID: "s"}, f: &replica.Store{Local: f}}
 	h.recordGaps()
 	if got := mustRead(t, filepath.Join(rt, "hook-gaps.log")); !strings.Contains(got, "one") || !strings.Contains(got, "two") || !strings.Contains(got, "leftover") {
 		t.Fatalf("unrecorded lines must go back to the live log, got %q", got)
