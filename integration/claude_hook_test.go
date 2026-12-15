@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -227,9 +228,7 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
 	c.git("commit", "-q", "-m", "policy")
 	rev := c.git("rev-parse", "HEAD")
-	if err := os.WriteFile(filepath.Join(c.root, ".satelle", "runtime", "applied-policy"), []byte(rev+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	c.satelle(nil, "policy", "apply", "main")
 	out := c.satelle(nil, "install", "--harness", "claude")
 	if !strings.Contains(out, "claude --settings ") {
 		t.Fatalf("install must print the --settings path: %s", out)
@@ -256,6 +255,79 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 	}
 }
 
+// The applied revision reaches the hooks from the ledger alone: installed on
+// a blank repository, the harness has no rules; policy apply records the
+// revision and regenerates them, and SessionStart names it, with no
+// runtime/applied-policy file anywhere.
+func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
+	c := newClaudeRepo(t)
+	c.satelle(nil, "install", "--harness", "claude")
+	settings := func() map[string]any {
+		t.Helper()
+		cfg := map[string]any{}
+		data, err := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if perms, ok := settings()["permissions"].(map[string]any); ok && len(array(perms["allow"])) != 0 {
+		t.Fatalf("blank install generated rules: %v", perms)
+	}
+	if out := c.shim("SessionStart", "session_start.json"); !strings.Contains(out, "no workflow") {
+		t.Fatalf("blank context: %s", out)
+	}
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("commit", "-q", "-m", "policy")
+	rev := c.git("rev-parse", "HEAD")
+	if out := c.satelle(nil, "policy", "apply", "main"); !strings.Contains(out, "regenerated the claude harness rules from "+rev) {
+		t.Fatalf("apply did not regenerate the harness: %s", out)
+	}
+	if allow := array(settings()["permissions"].(map[string]any)["allow"]); len(allow) != 1 || allow[0] != "Bash(go test ./...)" {
+		t.Fatalf("regenerated allow: %v", allow)
+	}
+	if !strings.Contains(c.shim("SessionStart", "session_start.json"), rev[:12]) {
+		t.Fatal("context must name the applied revision")
+	}
+	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "applied-policy")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a sidecar exists: %v", err)
+	}
+	// A harness that cannot be regenerated never fails the apply.
+	if err := os.WriteFile(filepath.Join(c.root, ".claude", "settings.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.root, "NOTES.md"), []byte("next\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.git("add", "NOTES.md")
+	c.git("commit", "-q", "-m", "next")
+	next := c.git("rev-parse", "HEAD")
+	if out := c.satelle(nil, "policy", "apply", "main"); !strings.Contains(out, "applied policy "+next) || !strings.Contains(out, "were not regenerated") {
+		t.Fatalf("apply with a broken harness: %s", out)
+	}
+	if s, err := factory.ReadSnapshot(filepath.Join(c.root, ".satelle", "runtime")); err != nil || s.Policy.Revision != next {
+		t.Fatalf("applied: %v", err)
+	}
+}
+
+func array(v any) []any {
+	a, _ := v.([]any)
+	return a
+}
+
 // A Write whose body exceeds the old 4 MiB read limit is judged on its path.
 func TestClaudeHookJudgesLargeWrite(t *testing.T) {
 	c := newClaudeRepo(t)
@@ -269,7 +341,7 @@ func TestClaudeHookJudgesLargeWrite(t *testing.T) {
 	}
 	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
 	c.git("commit", "-q", "-m", "policy")
-	os.WriteFile(filepath.Join(c.root, ".satelle", "runtime", "applied-policy"), []byte(c.git("rev-parse", "HEAD")+"\n"), 0o600)
+	c.satelle(nil, "policy", "apply", "main")
 	payload, _ := json.Marshal(map[string]any{"session_id": "big", "cwd": c.root, "hook_event_name": "PreToolUse", "tool_name": "Write",
 		"tool_input": map[string]any{"file_path": filepath.Join(c.root, ".satelle", "satelle.toml"), "content": strings.Repeat("x", 5<<20)}})
 	if out := c.satelle(payload, "hook", "claude", "PreToolUse"); strings.TrimSpace(out) != "" {

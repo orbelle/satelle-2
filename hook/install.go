@@ -251,6 +251,13 @@ func Uninstall(o InstallOptions) error {
 	return os.Remove(manifestPath(o.Root))
 }
 
+// Installed reports whether Satelle's claude registration is installed in
+// the repository at root (its manifest exists).
+func Installed(root string) (bool, error) {
+	m, err := readManifest(root)
+	return m != nil, err
+}
+
 func readManifest(root string) (*Manifest, error) {
 	b, err := os.ReadFile(manifestPath(root))
 	if errors.Is(err, os.ErrNotExist) {

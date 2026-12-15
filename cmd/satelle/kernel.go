@@ -247,6 +247,7 @@ func policyCommand(args []string, g globals) error {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
 	fmt.Printf("%d advisories\n", len(ds.Warnings()))
+	regenerateHarness(repo, os.Stdout)
 	return nil
 }
 

@@ -2,7 +2,7 @@ Hooks: per-repository harness wiring that gives context, records sessions and ne
 
 MECHANISM
 
-satelle install --harness claude (also grok, pi, cursor) writes repository files only (.claude/settings.json and
+satelle install --harness claude (grok, pi and cursor at stage 15) writes repository files only (.claude/settings.json and
 the like), merging into existing settings. The registrations are shims that run satelle hook <harness> <event>;
 every decision is made by the binary from the applied policy revision, never from files in the worktree.
 
@@ -25,4 +25,6 @@ mode = "observe"
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
 
-STATUS IN THIS BUILD: install and the Claude hook protocol arrive with stage 3; earlier builds have none.
+STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe mode only (nothing
+refuses until a process item promotes a hook). satelle policy apply regenerates an installed harness's rules from
+the newly applied revision.
