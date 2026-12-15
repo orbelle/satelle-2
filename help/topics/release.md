@@ -76,6 +76,8 @@ EXAMPLE
     satelle pack add release-train          # the workflow, gates and scripts/land.sh above
     satelle serve                           # drives the agent stations and the train
     satelle show cnd_1a2b3c4d               # the candidate: members, revisions, gate evidence, extractions
+    satelle show cnd_1a2b3c4d --json        # the same as one JSON object
+    satelle status                          # active and held candidates below the stories (also tui, status --json)
 
 Across machines: join each machine to the hub (satelle hub join URL --token-file FILE) as a principal with role
 driver and run
@@ -89,8 +91,10 @@ DIAGNOSTICS
 A candidate that cannot go on holds with a cause: not-built (a station action this build cannot perform, or a judge
 or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), gate-failed or not-enforced (a gate that is not
 enforce), candidate-ref (a ref of the build's name exists at another commit), rounds (the
-declared rounds are spent), land (the land command failed: its output is the evidence). satelle show ITEM gives the
-evidence; satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
+declared rounds are spent), land (the land command failed: its output is the evidence). satelle show ITEM [--json] gives the
+evidence: the hold with its reason and recovery, the carried stories with their approved revisions, the extracted
+stories, base and candidate revision, refs, passed stations, gate results with findings, every evidence blob digest,
+and the land status with the land output digest (and its text when the blob is on this machine); satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
 candidate runs for that member; satelle park ITEM takes any item out of serve's hands. Extracted items
 return to the extract station with a returned event whose evidence holds the cause, the candidate, the failing
 gates (failed: gate, findings, output), as a gated return does, so the rework session is briefed with why. A workflow on a joined machine needs the hub principal to hold role driver; persons never drive a train.

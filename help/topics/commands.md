@@ -90,13 +90,22 @@ Operator
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
-    satelle status                                 the human monitor frame (same as satelle tui --once)
+    satelle status                                 the human monitor frame (same as satelle tui --once); lists
+                                                   active and held release candidates below the stories
+    satelle show ITEM [--json]                     one item in full: kind, title, member, workflow, state, station,
+                                                   route, hold (obligation, reason, recovery), gate results (gate,
+                                                   kind, mode, result, findings) and evidence blob digests; for a
+                                                   release candidate also its stories with approved revisions,
+                                                   extracted stories, base and candidate revision, refs, passed
+                                                   stations and land status with the land output (its text when
+                                                   the blob is on this machine). An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
-    satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
+    satelle tui [--once] [--json] [--all|--mine]   read-only Stories (with release candidates) and Approvals;
+                                                   --once prints one frame,
                                                    --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Approvals lists forwarded
