@@ -45,18 +45,21 @@ DIAGNOSTICS
 
 Errors: an unknown kind or builtin; a check with neither or both of command and builtin; fields on anything but
 the fields builtin; an empty fields list without shape = true, a bad regular expression or an in list with no
-values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares; a judge with
-no skill or an empty roster; an approval or word with no role; an invalid timeout or mode.
-With hub grants: an approval role no non-performer holds.
+values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares;
+a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an approval or
+word with no role; an invalid timeout or mode.
+With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
+agent in the roster (error, cannot be accepted away).
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
 check; put the test check first, so a reviewer is never the first to find a failing test.
 
-STATUS IN THIS BUILD: satelle serve runs a presented station's checks. In observe mode a failed check is
-recorded as would_refuse (with the resolved mode and applied_mode) and the story follows next; in enforce
-mode it returns along return within rounds, else it is held. A fields-only start station runs at story new,
-without waiting for the host suite slot. Policy apply places existing stories without running gates.
-satelle serve runs judge and approval stations through the judge runner (satelle judge ID runs one by hand;
-satelle help judges). Word gates come later.
+STATUS IN THIS BUILD: satelle serve runs a presented station's checks. Implemented check builtins are fields and
+scope (policy-validate, migration-preview, weakening and coverage are not implemented as kernel builtins yet;
+kaikaku runs a named validate command). In observe mode a failed check is recorded as would_refuse (with the
+resolved mode and applied_mode) and the story follows next; in enforce mode it returns along return within rounds,
+else it is held. A fields-only start station runs at story new, without waiting for the host suite slot. Policy
+apply places existing stories without running gates. satelle serve runs judge and approval stations through the
+judge runner (satelle judge ID runs one by hand; satelle help judges). Word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite

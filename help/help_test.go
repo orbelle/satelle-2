@@ -112,3 +112,49 @@ func TestTopicExamplesValidate(t *testing.T) {
 		}
 	}
 }
+
+// D13: help start, help packs, help workflows, help jidoka and help commands
+// match the binary and list each unbuilt station type.
+func TestHelpTopicsMatchBinary(t *testing.T) {
+	must := func(name string) string {
+		t.Helper()
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("missing topic %s", name)
+		}
+		return topic.Body
+	}
+	start := must("start")
+	if strings.Contains(start, "Not yet: judge and approval gates") {
+		t.Fatal("help start still claims judge and approval gates are not built")
+	}
+	for _, want := range []string{"check/judge/approval gates", "satelle attach", `action = "rebase"`, `action = "select"`, `wait = "..."`, "status (human frame"} {
+		if !strings.Contains(start, want) {
+			t.Errorf("help start missing %q", want)
+		}
+	}
+	packs := must("packs")
+	if strings.Contains(packs, "Packs: reference processes shipped in the binary as files you copy and own.") {
+		t.Fatal("help packs still presents pack add as available")
+	}
+	for _, want := range []string{"not built yet", "jidoka-delivery", "release-train", "plan and pr are not built yet", "Planned (not embedded in this build): starter"} {
+		if !strings.Contains(packs, want) {
+			t.Errorf("help packs missing %q", want)
+		}
+	}
+	workflows := must("workflows")
+	for _, want := range []string{"Declared outputs", "worktree = true", `action = "rebase"`, `action = "select"`, `wait = "..."`} {
+		if !strings.Contains(workflows, want) {
+			t.Errorf("help workflows missing unbuilt station type %q", want)
+		}
+	}
+	commands := must("commands")
+	for _, want := range []string{"satelle status                                 the human monitor frame", "satelle status --raw"} {
+		if !strings.Contains(commands, want) {
+			t.Errorf("help commands missing %q", want)
+		}
+	}
+	if strings.Contains(must("jidoka"), "Holds in enforce mode and\nrecovery sessions are a later stage.") {
+		t.Fatal("help jidoka still claims enforce-mode holds are unbuilt")
+	}
+}
