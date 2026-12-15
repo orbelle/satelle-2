@@ -50,7 +50,6 @@ func TestTerminalHoldRequiresCorrectionBeforeReassignment(t *testing.T) {
 				cfg = Config{Name: "terminal", Substrate: Workflows, Workflows: map[string]kernel.Flow{"self": flow}}
 			}
 			st := flow.Stations["approve"]
-			st.Tools = []string{"inspect"}
 			st.Checks = []kernel.Check{{Field: "ready", Op: "present"}}
 			flow.Stations["approve"] = st
 			end := flow.Stations["done"]
@@ -80,7 +79,9 @@ func TestTerminalHoldRequiresCorrectionBeforeReassignment(t *testing.T) {
 				run("reviewer", submit, true)
 			}
 			lease := run("reviewer", Command{Op: "claim"}, true)
-			hook := Command{Op: "hook", Repo: "self", Station: "approve", Tool: "inspect", Epoch: lease.Lease.Epoch}
+			// The v2.1 tool-grant hook operation is retired (appendix I); renew
+			// probes the same live assignment: owner, epoch and expiry.
+			hook := Command{Op: "renew", Repo: "self", Station: "approve", Epoch: lease.Lease.Epoch}
 			run("reviewer", hook, true)
 			advance := Command{Op: "advance", Station: "approve", Revision: lease.Revision, Epoch: hook.Epoch}
 			run("reviewer", advance, false)
@@ -108,11 +109,11 @@ func TestTerminalHoldRequiresCorrectionBeforeReassignment(t *testing.T) {
 func TestRepositorySpecificSubstrates(t *testing.T) {
 	cfg := Config{Name: "company", Substrate: Workflows, Workflows: map[string]kernel.Flow{
 		"catalogue": {Start: "index", Stations: map[string]kernel.Station{
-			"index":   {Role: "editor", Next: "indexed", Tools: []string{"list"}},
+			"index":   {Role: "editor", Next: "indexed"},
 			"indexed": {},
 		}},
 		"journal": {Start: "index", Required: []string{"revise", "archive"}, Stations: map[string]kernel.Station{
-			"index": {Role: "editor", Next: "attest", Failure: "revise", Tools: []string{"read"},
+			"index": {Role: "editor", Next: "attest", Failure: "revise",
 				Checks: []kernel.Check{{Field: "edition", Op: "present"}}},
 			"revise":  {},
 			"attest":  {Role: "archivist", Next: "archive"},
@@ -149,13 +150,12 @@ func TestRepositorySpecificSubstrates(t *testing.T) {
 	c := do("bot", Command{Op: "claim", Repo: "catalogue"})
 	do("bot", Command{Op: "resume", ID: "j", Fields: map[string]string{"edition": "first"}})
 	j := do("bot", Command{Op: "claim", Repo: "journal"})
-	hook := Command{Op: "hook", ID: "j", Repo: "journal", Station: "index", Epoch: j.Lease.Epoch, Tool: "read"}
+	// renew probes the live assignment (the v2.1 tool-grant hook op is retired).
+	hook := Command{Op: "renew", ID: "j", Epoch: j.Lease.Epoch}
 	do("bot", hook)
 	refuse("other", hook)
-	hook.Tool = "list"
-	refuse("bot", hook)
 	st := cfg.Workflows["journal"].Stations["index"]
-	st.Tools = []string{"list"}
+	st.Checks = append(st.Checks, kernel.Check{Field: "edition", Op: "matches", Value: "."})
 	cfg.Workflows["journal"].Stations["index"] = st
 	if err := f.Configure("owner", cfg); err != nil {
 		t.Fatal(err)

@@ -25,6 +25,21 @@ Harness (satelle help hooks)
 Intake
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
+    satelle member add NAME --checkout P --worktrees W
+                                                   where a member's checkout and story worktrees live on this host
+                                                   (machine-local .satelle/members.local.toml)
+Work
+    satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
+                                                   on story/ITEM under the member's root and runs CMD there (default
+                                                   claude; a claude command gets the applied hooks and autoMode as
+                                                   --settings); the session's hooks bind to the lease and renew it
+Agent commands (run in a story worktree; they act on its lease)
+    satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
+                                                   recorded as would_refuse (observe) or refused (enforce)
+    satelle push                                   push the story branch, and only it, from the recorded tip; a remote
+                                                   that moved is a fault with cause diverged, its tip kept as orphan/
+    satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
+                                                   (the gates run afterwards, not in the session)
 Operator
     satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
 Read
@@ -35,8 +50,8 @@ Read
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Answering is a later stage.
 
-Later stages: install for grok, pi and cursor, pack, member add, serve, work, pull, open, answer, resume, cancel, escape,
-and the agent commands (context, run, commit, push, attach, done, fault, ask).
+Later stages: install for grok, pi and cursor, pack, serve, work, pull, answer, resume, cancel, escape,
+and the agent commands context, run, attach, fault and ask.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

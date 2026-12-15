@@ -37,10 +37,14 @@ func TestInitRecordsOwnerAndHubOnly(t *testing.T) {
 	if len(s.Items)+len(s.Requests)+len(s.Candidates)+len(s.Goals) != 0 || len(s.Config.Flow.Stations)+len(s.Config.Workflows) != 0 {
 		t.Fatal("init wrote work or a workflow")
 	}
-	if len(s.Events) != 2 || s.Events[0].Operation != "init" || s.Events[1].Operation != "principal.add" {
+	// The store seals the snapshot to the chain at creation (SPEC 9.4).
+	if len(s.Events) != 3 || s.Events[0].Operation != "init" || s.Events[1].Operation != "principal.add" || s.Events[2].Operation != OpSeal {
 		t.Fatalf("events: %+v", s.Events)
 	}
-	for _, e := range s.Events {
+	if e := s.Events[2]; e.Actor != "satelle" || e.ActorKind != ledger.KindSatelle || s.Integrity == "" {
+		t.Fatalf("seal: %+v, integrity %q", e, s.Integrity)
+	}
+	for _, e := range s.Events[:2] {
 		if e.Actor != "bob" || e.ActorKind != ledger.KindPerson || e.Host != "nuc" || e.Session != "s-init" || e.At == "" {
 			t.Fatalf("unattributed event: %+v", e)
 		}
@@ -52,7 +56,7 @@ func TestInitRecordsOwnerAndHubOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := plain.Snapshot(); err != nil || p.HubID == "" || p.HubID == s.HubID || p.Sequence != 0 || len(p.Authority) != 0 {
+	if p, err := plain.Snapshot(); err != nil || p.HubID == "" || p.HubID == s.HubID || p.Sequence != 1 || p.Events[0].Operation != OpSeal || len(p.Authority) != 0 {
 		t.Fatalf("explicit -dir init: %+v %v", p, err)
 	}
 }
@@ -93,8 +97,9 @@ func TestEventsCarryKindAndEpoch(t *testing.T) {
 	}
 }
 
-// writeLegacy rewrites a ledger as v2.1 wrote it: schema 2, no hub ID and
-// events without hash, link, kind, time, session, host or epoch.
+// writeLegacy rewrites a ledger as v2.1 wrote it: schema 2, no hub ID, no
+// integrity digest or store.seal event, and events without hash, link, kind,
+// time, session, host or epoch.
 func writeLegacy(t *testing.T, dir string) []byte {
 	t.Helper()
 	path := filepath.Join(dir, "state.json")
@@ -108,11 +113,19 @@ func writeLegacy(t *testing.T, dir string) []byte {
 	}
 	raw["Schema"] = 2
 	delete(raw, "HubID")
+	delete(raw, "Integrity")
+	var events []any
 	for _, e := range raw["Events"].([]any) {
+		if e.(map[string]any)["Operation"] == OpSeal {
+			continue
+		}
 		for _, k := range []string{"Prev", "Hash", "At", "ActorKind", "Session", "Host", "Epoch"} {
 			delete(e.(map[string]any), k)
 		}
+		e.(map[string]any)["Sequence"] = len(events) + 1
+		events = append(events, e)
 	}
+	raw["Events"], raw["Sequence"] = events, len(events)
 	if data, err = json.Marshal(raw); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +175,7 @@ func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {
 	for _, e := range after.Events {
 		ops = append(ops, e.Operation)
 	}
-	if strings.Join(ops, ",") != "create,submit,advance,ledger.upgrade,submit,advance" {
+	if strings.Join(ops, ",") != "create,submit,advance,ledger.upgrade,store.seal,submit,advance" {
 		t.Fatalf("history after upgrade: %v", ops)
 	}
 	old := filepath.Join(testutil.TempDir(t), "old")

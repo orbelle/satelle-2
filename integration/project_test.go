@@ -43,8 +43,9 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	run(sub, false, "", "satelle", "report")
 	run(root, true, "", "satelle", "init")
 	run(sub, false, "", "satelle", "init")
-	// init records two events: the hub's creation and the owner principal.
-	if got := run(sub, true, "", "satelle", "report"); strings.TrimSpace(got) != `{"Blank":true,"Sequence":2}` {
+	// init records three events: the hub's creation, the owner principal and
+	// the store's seal of the snapshot to the chain (SPEC 9.4).
+	if got := run(sub, true, "", "satelle", "report"); strings.TrimSpace(got) != `{"Blank":true,"Sequence":3}` {
 		t.Fatal(got)
 	}
 	project := filepath.Join(root, ".satelle")

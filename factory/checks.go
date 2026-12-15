@@ -65,6 +65,13 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 		if it.Revision != "" && first.Revision != it.Revision {
 			return errChanged
 		}
+		if st.Worktree {
+			// The suite must be of the presentation satelle done recorded.
+			p, ok := s.PresentedRevision(id)
+			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {
+				return errChanged
+			}
+		}
 		var wait *CheckWait
 		rejected := false
 		for i, r := range results {
@@ -141,6 +148,10 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			return nil
 		}
 		it.CheckWait = nil
+		if it.Git != nil {
+			// The station's gates took the presentation; a later visit presents anew.
+			it.Git.Presented = nil
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
 		if err != nil {

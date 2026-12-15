@@ -68,6 +68,19 @@ func (s *State) record(actor, op, subject, station, evidence string) {
 
 // recordAs records with an actor kind taken before the transaction changed it.
 func (s *State) recordAs(actor, kind, op, subject, station, evidence string) {
+	s.append(s.event(actor, kind, op, subject, station, evidence))
+}
+
+// recordEpoch records an event that ends a lease, still naming its epoch.
+func (s *State) recordEpoch(actor, op, subject, station string, epoch uint64, evidence string) {
+	e := s.event(actor, s.actorKind(actor), op, subject, station, evidence)
+	e.Epoch = epoch
+	s.append(e)
+}
+
+// event attributes an event to actor and to this transaction's origin; it
+// names the epoch of the subject's live lease, if any.
+func (s *State) event(actor, kind, op, subject, station, evidence string) Event {
 	e := Event{Actor: actor, ActorKind: kind, Session: s.origin.Session, Host: s.origin.Host,
 		At: time.Now().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
 	if e.Host == "" {
@@ -76,7 +89,7 @@ func (s *State) recordAs(actor, kind, op, subject, station, evidence string) {
 	if it := s.Items[subject]; it != nil && it.Lease != nil {
 		e.Epoch = it.Lease.Epoch
 	}
-	s.append(e)
+	return e
 }
 
 // append chains an already attributed event onto the ledger.
@@ -212,7 +225,57 @@ func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
 	return createState(dir, s)
 }
 
+// integrityOf is the digest State.Integrity must hold for s.
+func integrityOf(s *State) string {
+	c := *s
+	c.Events, c.Integrity = nil, ""
+	b, err := json.Marshal(&c)
+	if err != nil {
+		panic(err) // JSON data types only
+	}
+	_, head := ledger.Head(s.Events)
+	h := sha256.New()
+	h.Write([]byte(head))
+	h.Write(b)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// sealed reports whether the chain records that this ledger's snapshot is
+// bound to it; from then on a missing digest is tampering, not age.
+func sealed(s *State) bool {
+	for _, e := range s.Events {
+		if e.Operation == OpSeal {
+			return true
+		}
+	}
+	return false
+}
+
+// seal records store.seal once, the first time a ledger is written by a
+// store that keeps the integrity digest (at creation, or the first write to
+// a ledger written before it existed).
+func seal(s *State) {
+	if !sealed(s) {
+		s.record("satelle", OpSeal, s.HubID, "", mustJSON(map[string]any{
+			"covers": "items and their fields, authority, policy and configuration, bound to the chain head on every write"}))
+	}
+}
+
+// checkIntegrity refuses a snapshot whose folded state no longer matches the
+// digest the store wrote with it (SPEC 9.4).
+func checkIntegrity(s *State) error {
+	const repair = "the store refuses it; restore state.json from a backup (satelle doctor --fix arrives with doctor)"
+	switch {
+	case s.Integrity == "" && sealed(s):
+		return fmt.Errorf("state.json: the integrity digest is missing from a sealed ledger: the file was rewritten outside Satelle (tampering); %s", repair)
+	case s.Integrity != "" && s.Integrity != integrityOf(s):
+		return fmt.Errorf("state.json: items, authority or policy do not match the integrity digest bound to event %d: the file was changed outside Satelle (tampering); %s", s.Sequence, repair)
+	}
+	return nil
+}
+
 func createState(dir string, s *State) (*Factory, error) {
+	seal(s)
 	if err := validateState(s); err != nil {
 		return nil, err
 	}
@@ -279,6 +342,8 @@ func (f *Factory) snapshot() (*State, bool, error) {
 	if s.Schema == LegacySchema {
 		upgradeLegacy(s)
 		upgraded = true
+	} else if err := checkIntegrity(s); err != nil {
+		return nil, false, err
 	}
 	if err := validateState(s); err != nil {
 		return nil, false, err
@@ -320,7 +385,7 @@ func validateState(s *State) error {
 			return errors.New("state.json: applied policy has no revision")
 		}
 		for id, it := range s.Items {
-			if it.Kind == "" || it.Lease != nil || it.Repo != "" {
+			if it.Kind == "" || it.Repo != "" || it.Lease != nil && (!active(it) || it.Hold != nil) {
 				return fmt.Errorf("state.json: kernel ledger holds invalid work %q", id)
 			}
 			if it.Station == "" {
@@ -436,6 +501,7 @@ func (f *Factory) update(fn func(*State) error) error {
 			s.record("satelle", "ledger.upgrade", s.HubID, "", mustJSON(map[string]any{
 				"from": LegacySchema, "to": Schema, "hub": s.HubID}))
 		}
+		seal(s)
 		result := fn(s)
 		var stop refusal
 		if result != nil && !errors.As(result, &stop) {
@@ -452,6 +518,7 @@ func (f *Factory) update(fn func(*State) error) error {
 }
 
 func (f *Factory) save(s *State) error {
+	s.Integrity = integrityOf(s)
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err

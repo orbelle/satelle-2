@@ -233,6 +233,11 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			}
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
+			if _, presented := s.PresentedRevision(it.ID); presented {
+				st.State = "gates" // satelle done presented; the station's gates decide
+			} else if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
+				st.State = "running"
+			}
 		}
 	}
 	if it.Kind == "" { // v2 compiled substrate
@@ -259,6 +264,9 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 		st.State = "running"
 		c := claims[it.ID]
 		st.Who = &Who{Agent: it.Lease.Owner, Host: c.Host, Session: c.Session}
+		if it.Lease.Session != "" { // the harness session bound to the lease (SPEC 8.2)
+			st.Who.Session = it.Lease.Session
+		}
 	}
 	return st
 }

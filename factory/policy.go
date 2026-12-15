@@ -284,6 +284,9 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 		if s.Policy != nil && s.Policy.Revision == rev {
 			return ErrPolicyUnchanged
 		}
+		if err := checkPresentations(s, rev); err != nil {
+			return err
+		}
 		kinds, err := declaredKinds(proc, s.Items)
 		if err != nil {
 			return err
@@ -398,4 +401,24 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			"kind": kind, "roles": p.Roles, "os_user": p.OSUser, "replaced": replaced}))
 		return nil
 	})
+}
+
+// checkPresentations refuses to change the applied revision to rev while a
+// story's presentation waits for its gates: the gates check exactly the
+// presented revision, base and policy, so a new policy would strand it, and
+// moving a presentation to another policy needs a migration (stage 10). It
+// runs inside the apply's transaction; once the gates advance the story the
+// apply is allowed again.
+func checkPresentations(s *State, rev string) error {
+	var waiting []string
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		if p, ok := s.PresentedRevision(id); ok && p.Policy != rev {
+			waiting = append(waiting, fmt.Sprintf("%s (presented %s at %s under policy %s)", id, short(p.Revision), p.Station, short(p.Policy)))
+		}
+	}
+	if len(waiting) != 0 {
+		return fmt.Errorf("%s waits for its gates on its presentation; applying %s now would strand it, so let its gates advance it first (moving a presentation to another policy needs a migration)",
+			strings.Join(waiting, ", "), short(rev))
+	}
+	return nil
 }

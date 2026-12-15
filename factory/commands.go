@@ -83,16 +83,13 @@ func (f *Factory) Configure(actor string, cfg Config) error {
 
 func (f *Factory) Do(actor string, c Command) (Result, error) {
 	autoGoal := ""
-	if c.Op == "dispatch" || c.Op == "hook" {
+	if c.Op == "dispatch" {
 		s, err := f.Snapshot()
 		if err != nil {
 			return Result{}, err
 		}
 		if s.Blank {
 			return Result{}, ErrBlank
-		}
-		if c.Op == "hook" {
-			return guardAgent(s, actor, c, time.Now().UnixMilli())
 		}
 		if s.Config.Substrate == Workflows {
 			return Result{}, ErrDeliveryOnly

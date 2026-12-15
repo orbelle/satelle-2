@@ -24,6 +24,9 @@ import (
 // the performer's worktree. Before a tree exists, fields need neither ID.
 // One call runs one station. Waits leave it retryable; rejection advances in
 // observe mode. No station action, dispatch or later gate kind is implicit.
+// At a worktree station base and revision must be exactly those of the
+// presentation satelle done recorded (factory.State.PresentedRevision),
+// under the policy applied then.
 func Run(ctx context.Context, f *factory.Factory, control, id, base, revision string) ([]factory.CheckResult, error) {
 	return run(ctx, f, control, id, base, revision, false)
 }
@@ -62,6 +65,16 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")
+	}
+	if st.Worktree && !intake {
+		// A worktree station's gates check exactly what satelle done presented.
+		p, ok := s.PresentedRevision(id)
+		if !ok {
+			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
+		}
+		if revision != p.Revision || base != p.Base || s.Policy.Revision != p.Policy {
+			return nil, fmt.Errorf("%s presented revision %s on base %s under policy %s; the checks must run on exactly those", id, p.Revision, p.Base, p.Policy)
+		}
 	}
 	p, err := policy.Load(control, s.Policy.Revision)
 	if err != nil {

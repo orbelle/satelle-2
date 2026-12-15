@@ -41,7 +41,7 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	call(false, "", "-forge", repo, "init")
 	call(true, "", "init")
 	var s factory.State
-	if err := json.Unmarshal(call(true, "", "status"), &s); err != nil || !s.Blank || s.Sequence != 0 ||
+	if err := json.Unmarshal(call(true, "", "status"), &s); err != nil || !s.Blank || s.Sequence != 1 || s.Events[0].Operation != factory.OpSeal ||
 		s.Config.Substrate != "" || len(s.Config.Flow.Stations)+len(s.Config.Workflows)+len(s.Authority)+len(s.Config.Repositories) != 0 {
 		t.Fatalf("installation supplied policy or authority: %v %+v", err, s)
 	}

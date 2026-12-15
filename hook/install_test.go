@@ -2,6 +2,7 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestBlankInstallRegistersShimsOnly(t *testing.T) {
 		}
 	}
 	if _, ok := hooks["PostToolUse"]; ok {
-		t.Error("PostToolUse is not registered until it does something")
+		t.Error("a blank install registers no PostToolUse: without an applied policy it does nothing")
 	}
 	var m Manifest
 	if err := json.Unmarshal([]byte(mustRead(t, res.Manifest)), &m); err != nil || m.Harness != "claude" || len(m.Hooks) != len(Events) || m.Entries != len(Events) || !m.Created {
@@ -98,9 +99,21 @@ func TestInstallMergesIdempotentlyAndUninstallRemovesOnlyOurs(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Skipped, ","), "Read(./.env)") {
 		t.Fatalf("overlapping hand entry must be reported: %v", res.Skipped)
 	}
+	// Under an applied policy the after-action hook is registered (rework
+	// item 3), and the launch settings carry every applied hook as well as
+	// the autoMode block, so a launched session is wired whatever its branch
+	// tracks.
+	if post := cfg["hooks"].(map[string]any)["PostToolUse"]; post == nil || !strings.Contains(fmt.Sprint(post), "hook-v2 claude PostToolUse") {
+		t.Fatalf("PostToolUse not registered under an applied policy: %v", cfg["hooks"])
+	}
 	auto := mustRead(t, res.AutoSettings)
-	if !strings.Contains(auto, `"autoMode"`) || !strings.Contains(auto, `"$defaults"`) || strings.Contains(auto, `"hooks"`) || !strings.HasSuffix(filepath.ToSlash(res.AutoSettings), p.Revision+"/claude-settings.json") {
+	if !strings.Contains(auto, `"autoMode"`) || !strings.Contains(auto, `"$defaults"`) || !strings.HasSuffix(filepath.ToSlash(res.AutoSettings), p.Revision+"/claude-settings.json") {
 		t.Fatalf("auto-mode settings: %s at %s", auto, res.AutoSettings)
+	}
+	for _, ev := range AppliedEvents {
+		if !strings.Contains(auto, "hook-v2 claude "+ev) {
+			t.Fatalf("launch settings lack the %s hook: %s", ev, auto)
+		}
 	}
 	if err := Uninstall(o); err != nil {
 		t.Fatal(err)
