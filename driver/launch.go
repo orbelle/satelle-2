@@ -21,7 +21,7 @@ import (
 // Vars are the placeholders a launch or launcher command may use.
 type Vars struct {
 	Prompt, Settings, Session, Dir, Context, Log, Model, Item string
-	Epoch                                                    uint64
+	Epoch                                                     uint64
 }
 
 func (v Vars) expand(arg string) string {

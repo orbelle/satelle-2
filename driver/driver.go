@@ -17,12 +17,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -444,7 +444,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	}
 	defer logFile.Close()
 	vars := Vars{Prompt: prompt, Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
-	if slices.ContainsFunc(agent.Launch, func(a string) bool { return contains(a, "{settings}") }) {
+	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {
 		settings, err := hook.LaunchSettings(d.Control, pol, d.Origin)
 		if err != nil {
 			abandon("the harness settings cannot be generated: "+err.Error(), nil)
@@ -567,16 +567,3 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 	}
 	return m.Checkout, m.Worktrees, nil
 }
-
-func contains(s, sub string) bool { return len(sub) > 0 && len(s) >= len(sub) && (s == sub || indexOf(s, sub) >= 0) }
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
-}
-
-var errStopped = errors.New("stopped")

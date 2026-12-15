@@ -37,6 +37,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
+		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil

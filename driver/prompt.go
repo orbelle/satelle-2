@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -137,6 +139,69 @@ func (b Brief) file(name string) string {
 	return strings.TrimSpace(string(data))
 }
 
+type section struct{ heading, text string }
+
+// sections are the story's sections in its kind's shape order (substrate:
+// kinds/<kind>.toml), then any other section field by name. The criteria
+// section is given as its numbered criteria, AC1, AC2, ..., as the ledger
+// addresses them.
+func (b Brief) sections() []section {
+	it := b.Item
+	shape := b.Policy.Shapes[it.Kind]
+	criteria := kernel.SectionField(shape.Criteria)
+	var out []section
+	seen := map[string]bool{}
+	for _, f := range kernel.ReservedFields {
+		seen[f] = true
+	}
+	add := func(heading, field string) {
+		if seen[field] {
+			return
+		}
+		seen[field] = true
+		text := strings.TrimSpace(it.Fields[field])
+		if field == criteria && len(it.Criteria) > 0 {
+			var list []string
+			for _, c := range it.Criteria {
+				list = append(list, fmt.Sprintf("- %s: %s", c.ID, c.Text))
+			}
+			text = "Acceptance criteria, each to be met and addressed by its ID:\n" + strings.Join(list, "\n")
+		}
+		if text != "" {
+			out = append(out, section{heading, text})
+		}
+	}
+	for _, sec := range shape.Sections {
+		add(sec.Heading, kernel.SectionField(sec.Heading))
+	}
+	if shape.Criteria != "" {
+		add(shape.Criteria, criteria)
+	}
+	for _, field := range slices.Sorted(maps.Keys(it.Fields)) {
+		add(headingOf(field), field)
+	}
+	if len(out) == 0 && strings.TrimSpace(it.Fields["body"]) != "" {
+		out = append(out, section{"Story", strings.TrimSpace(it.Fields["body"])})
+	}
+	if criteria == "" && len(it.Criteria) > 0 {
+		var list []string
+		for _, c := range it.Criteria {
+			list = append(list, fmt.Sprintf("- %s: %s", c.ID, c.Text))
+		}
+		out = append(out, section{"Acceptance criteria", strings.Join(list, "\n")})
+	}
+	return out
+}
+
+// headingOf turns a section field back into a heading: intent is Intent.
+func headingOf(field string) string {
+	h := strings.ReplaceAll(field, "-", " ")
+	if h == "" {
+		return h
+	}
+	return strings.ToUpper(h[:1]) + h[1:]
+}
+
 // Prompt builds the session's context. It is deterministic for a brief, so
 // the recorded blob is exactly what the session was given.
 func (b Brief) Prompt() string {
@@ -172,17 +237,15 @@ func (b Brief) Prompt() string {
 	}
 	line("")
 	line("## Story %s: %s", it.ID, it.Fields["title"])
-	for _, f := range []struct{ key, head string }{{"intent", "Intent"}, {"acceptance", "Acceptance"}} {
-		if v := strings.TrimSpace(it.Fields[f.key]); v != "" {
-			line("")
-			line("### %s", f.head)
-			line("")
-			line("%s", v)
-		}
-	}
-	if body := strings.TrimSpace(it.Fields["body"]); body != "" && it.Fields["intent"] == "" && it.Fields["acceptance"] == "" {
+	if len(it.Tags) > 0 || it.Category != "" {
 		line("")
-		line("%s", body)
+		line("Category: %s. Tags: %s.", cmpOr(it.Category, "none"), cmpOr(strings.Join(it.Tags, ", "), "none"))
+	}
+	for _, sec := range b.sections() {
+		line("")
+		line("### %s", sec.heading)
+		line("")
+		line("%s", sec.text)
 	}
 	line("")
 	line("## Station %s (workflow %s)", b.Station, it.Workflow)

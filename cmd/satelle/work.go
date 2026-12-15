@@ -367,7 +367,13 @@ func findLease(g globals, what string) (*leased, error) {
 	if err != nil {
 		return nil, refused(fmt.Errorf("%s acts on the lease of the story worktree it runs in: %w", what, err))
 	}
-	f, actor, err := openLedger(filepath.Join(l.Project, "runtime"), g.actor)
+	// A session the driver launched acts as its lease holder (the agent
+	// principal), named by the lease file its launch identity matches.
+	who := g.actor
+	if who == "" && os.Getenv("SATELLE_ITEM") == l.Item && os.Getenv("SATELLE_EPOCH") == fmt.Sprint(l.Epoch) {
+		who = l.Holder
+	}
+	f, actor, err := openLedger(filepath.Join(l.Project, "runtime"), who)
 	if err != nil {
 		return nil, err
 	}
