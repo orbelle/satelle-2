@@ -52,8 +52,8 @@ to build from source and Git for the integration tests. To evaluate alongside
 
 `make build` and `make dist` produce only the CLI. The [self-hosted
 server](docs/SERVER.md) has independent build and packaging targets.
-[Hosted releases](docs/HOSTING.md) require separate app and infrastructure
-permissions. This repository does not deploy to Fly.
+[Hosted releases](docs/HOSTING.md) separate image delivery (this repository)
+from Fly configuration and first deploys (`satelle-server-infra`).
 
 Linux and macOS:
 
