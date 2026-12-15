@@ -24,8 +24,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	once := fs.Bool("once", false, "one sweep, then wait for the sessions it started")
 	every := fs.Duration("interval", 5*time.Second, "time between sweeps")
 	tick := fs.Duration("tick", factory.LeaseSeconds*time.Second/3, "how often a live session's lease is renewed and a launcher's session probed")
+	adopt := fs.Bool("adopt-existing", false, "on a ledger never driven before, work the items already placed instead of parking them")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 {
-		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s]")
+		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing]")
 	}
 	if *tick >= factory.LeaseSeconds*time.Second/2 {
 		// A lease renewed less often than twice per term lapses under a
@@ -47,6 +48,15 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	f.Origin = localOrigin()
+	// The first serve on a ledger never driven leaves the items already
+	// placed alone (parked) unless told to adopt them (x01 D9).
+	parked, err := f.EnableDriver(*adopt)
+	if err != nil {
+		return err
+	}
+	for _, id := range parked {
+		fmt.Printf("%s parked: placed before satelle serve was first enabled (satelle unpark %s lets serve work it)\n", id, id)
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		return err

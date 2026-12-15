@@ -316,9 +316,10 @@ func (b Brief) Prompt() string {
 	line("## How to finish")
 	line("")
 	line("1. Make the change in the worktree and stage it with git add.")
-	line("2. satelle commit -m MESSAGE (checks the staged paths against the scope, then commits on story/%s).", it.ID)
-	line("3. satelle push (pushes story/%s, and only it).", it.ID)
-	line("4. satelle done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
+	line("2. \"$SATELLE_BIN\" commit -m MESSAGE (checks the staged paths against the scope, then commits on story/%s).", it.ID)
+	line("3. \"$SATELLE_BIN\" push (pushes story/%s, and only it).", it.ID)
+	line("4. \"$SATELLE_BIN\" done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
+	line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
 	line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
 	out := w.String()
 	if len(out) > maxPrompt {

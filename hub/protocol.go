@@ -195,6 +195,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
 	case "item.land":
 		err = f.RecordLanding(actor, id, n, c.Revision)
+	case factory.OpPark:
+		err = f.Park(actor, id, c.Evidence)
+	case factory.OpUnpark:
+		err = f.Unpark(actor, id, c.Evidence)
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {

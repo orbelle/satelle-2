@@ -365,10 +365,12 @@ func TestTheJudgeSeamCannotPassAStation(t *testing.T) {
 	}
 }
 
-// Item 5: a station that declares outputs waits until attachments exist:
-// a fields station (which intake leaves to the driver) is not checked and
-// advanced, and a worktree station's presentation is not checked and
-// advanced without its report.
+// Item 5: a station that declares outputs is not performed until
+// attachments exist: a fields station (which intake leaves to the driver) is
+// not checked and advanced, and a worktree station's presentation is not
+// checked and advanced without its report. Since x01 D2 the driver records
+// one not-built hold (it was a wait repeated every sweep); a person unparks
+// the item to work it by hand.
 func TestStationsWithOutputsWait(t *testing.T) {
 	x := driverRepo(t, false)
 	x.reapply(t, func(wf string) string {
@@ -377,8 +379,13 @@ func TestStationsWithOutputsWait(t *testing.T) {
 	fields := x.story(t, "needs a brief", "")
 	x.serve(t)
 	it := snapshotOf(t, x.project).Items[fields]
-	if it.Station != "backlog" || it.CheckWait == nil || !strings.Contains(it.CheckWait.Cause, "requires outputs (brief)") {
-		t.Fatalf("fields station: %+v %+v", it, it.CheckWait)
+	if it.Station != "backlog" || it.Hold == nil || it.Hold.Obligation != factory.NotBuilt || !strings.Contains(it.Hold.Evidence, "requires outputs (brief)") {
+		t.Fatalf("fields station: %+v %+v", it, it.Hold)
+	}
+	held := len(snapshotOf(t, x.project).Events)
+	x.serve(t)
+	if n := len(snapshotOf(t, x.project).Events); n != held {
+		t.Fatalf("a second sweep recorded %d more events on a held item", n-held)
 	}
 
 	// The worktree station: an operator presents without the report.
@@ -391,9 +398,11 @@ func TestStationsWithOutputsWait(t *testing.T) {
 		t.Fatalf("intake: %+v", it)
 	}
 	x.serve(t)
-	if s := snapshotOf(t, x.project); claimsOf(s, tree) != 0 || s.Items[tree].CheckWait == nil || !strings.Contains(s.Items[tree].CheckWait.Cause, "requires outputs (report)") {
+	if s := snapshotOf(t, x.project); claimsOf(s, tree) != 0 || s.Items[tree].Hold == nil || !strings.Contains(s.Items[tree].Hold.Evidence, "requires outputs (report)") {
 		t.Fatalf("dispatched without its outputs: %+v", s.Items[tree])
 	}
+	x.c.expect(2, x.repo, "open", tree, "--no-launch")
+	x.c.expect(0, x.repo, "unpark", tree, "--why", "worked by hand")
 	x.c.expect(0, x.repo, "open", tree, "--no-launch")
 	wt := filepath.Join(x.wtRoot, tree)
 	writeFile(t, filepath.Join(wt, "work.txt"), "by hand\n")

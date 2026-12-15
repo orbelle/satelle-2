@@ -324,7 +324,9 @@ As an operator, I want %s, so that I can see it.
 
 func (x *driverFixture) serve(t *testing.T, args ...string) string {
 	t.Helper()
-	return x.c.expect(0, x.repo, append([]string{"serve", "--once"}, args...)...)
+	// The fixture's stories are placed before its first serve, which would
+	// park them (x01 D9): these tests adopt them.
+	return x.c.expect(0, x.repo, append([]string{"serve", "--once", "--adopt-existing"}, args...)...)
 }
 
 // until runs serve --once until done holds for the snapshot, at most n times.
@@ -454,7 +456,7 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 		t.Fatalf("the recorded prompt %s is not what the session got", launches[0].Prompt)
 	}
 	for _, want := range []string{"CONSTITUTION-TEXT", "PRINCIPLE-TEXT", "SKILL-TEXT", "the lease holder", "As an operator",
-		"AC1: Given a leased story", "AC2: Given a free story", "\".satelle/**\"", "unit: if test -e broken", "satelle done", "story/" + id} {
+		"AC1: Given a leased story", "AC2: Given a free story", "\".satelle/**\"", "unit: if test -e broken", "\"$SATELLE_BIN\" done", "story/" + id} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("the prompt lacks %q:\n%s", want, prompt)
 		}

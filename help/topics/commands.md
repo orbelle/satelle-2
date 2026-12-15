@@ -41,7 +41,7 @@ Intake
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
 Driver (satelle help workflows: the agent pool and launchers)
-    satelle serve [--once] [--interval 5s] [--tick 100s]
+    satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing]
                                                    the driver: every interval it selects an agent from the pool for
                                                    each ready agent station, claims it, prepares the worktree and
                                                    launches the session through agents.toml's launchers (the
@@ -49,7 +49,15 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    judge and approval stations (the judge runner, cold reviewer
                                                    sessions) and advances or returns the story; holds a story whose
                                                    sessions lapse twice; stops a session whose lease is gone before
-                                                   dispatching again; --once is one sweep that waits for its work
+                                                   dispatching again; --once is one sweep that waits for its work.
+                                                   It drives trains too (satelle help release); joined to another
+                                                   host's hub, it drives only trains, as a principal with role driver.
+                                                   The first serve on a ledger never driven parks the items already
+                                                   placed unless --adopt-existing; a station this build cannot
+                                                   perform is held once (not-built), not waited on forever
+    satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
+    satelle unpark ITEM [--why TEXT]               a person releases a parked or not-built hold, or a held train
+                                                   candidate (it rebuilds from its merge station, rounds reset)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
