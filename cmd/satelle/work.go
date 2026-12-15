@@ -170,6 +170,13 @@ func openCommand(args []string, g globals) error {
 	if noLaunch && len(command) != 0 {
 		return errors.New(use)
 	}
+	if isClaude(command) {
+		for _, a := range command[1:] {
+			if a == "--settings" || strings.HasPrefix(a, "--settings=") {
+				return refused(errors.New("open supplies claude's --settings (the applied hooks and autoMode); pass other arguments only"))
+			}
+		}
+	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("open is an operator's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
@@ -244,16 +251,26 @@ func openCommand(args []string, g globals) error {
 		return nil
 	}
 	if len(command) == 0 {
+		command = []string{"claude"}
+	}
+	if isClaude(command) {
 		// The applied revision's hooks and autoMode go in the launch settings,
-		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2).
+		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2),
+		// for the default launch and an explicit claude command alike; the
+		// command's own arguments follow them unchanged.
 		settings, err := hook.LaunchSettings(control, pol, gitOrigin(control))
 		if err != nil {
 			finishLaunch(f, actor, lf)
 			return err
 		}
-		command = []string{"claude", "--settings", settings}
+		command = append([]string{command[0], "--settings", settings}, command[1:]...)
 	}
 	return launch(f, actor, lf, command)
+}
+
+// isClaude reports whether command runs Claude Code (by its program name).
+func isClaude(command []string) bool {
+	return len(command) > 0 && strings.TrimSuffix(filepath.Base(command[0]), ".exe") == "claude"
 }
 
 func shortRev(rev string) string {
@@ -272,13 +289,12 @@ func launch(f *factory.Factory, actor string, lf worktree.Lease, command []strin
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The launch identity: hooks and agent commands run under it check it
 	// against the worktree's lease, so a stale or foreign child never acts
-	// on a lease that is not its own. SATELLE_BIN lets the hook shim run
-	// this same binary.
+	// on a lease that is not its own. SATELLE_BIN pins the hook shim to this
+	// same binary, the one that claimed the lease, whatever the parent's
+	// environment says.
 	cmd.Env = append(os.Environ(), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
-	if os.Getenv("SATELLE_BIN") == "" {
-		if self, err := os.Executable(); err == nil {
-			cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
-		}
+	if self, err := os.Executable(); err == nil {
+		cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
 	}
 	if err := cmd.Start(); err != nil {
 		finishLaunch(f, actor, lf)
@@ -423,15 +439,7 @@ func commitCommand(args []string, g globals) error {
 	if !st.Worktree {
 		return refused(fmt.Errorf("station %s declares no worktree: its work does not write the tree", x.item.Station))
 	}
-	var outside, reasons []string
-	for _, p := range staged {
-		if why := st.Scope.Outside(x.item.Station, p); why != "" {
-			outside = append(outside, p)
-			if !slices.Contains(reasons, why) {
-				reasons = append(reasons, why)
-			}
-		}
-	}
+	outside, reasons := outsideScope(st.Scope, x.item.Station, staged)
 	if len(outside) > 0 {
 		evidence := boundedPaths(outside)
 		maps.Copy(evidence, map[string]any{"command": "commit", "rule": "outside-scope", "reasons": sample(reasons, 5, 512),
@@ -456,6 +464,27 @@ func commitCommand(args []string, g globals) error {
 	}
 	fmt.Printf("committed %s on %s (%d paths); not pushed: satelle push\n", shortRev(head), x.lease.Branch, len(staged))
 	return nil
+}
+
+// maxReasons is how many distinct reasons a commit observation keeps.
+const maxReasons = 5
+
+// outsideScope returns every staged path outside the station's scope (all
+// of them are counted and hashed) and at most maxReasons distinct reasons:
+// once five are kept no more are collected, so a large change costs one
+// scope check per path.
+func outsideScope(scope kernel.Scope, station string, staged []string) (outside, reasons []string) {
+	for _, p := range staged {
+		why := scope.Outside(station, p)
+		if why == "" {
+			continue
+		}
+		outside = append(outside, p)
+		if len(reasons) < maxReasons && !slices.Contains(reasons, why) {
+			reasons = append(reasons, why)
+		}
+	}
+	return outside, reasons
 }
 
 // boundedPaths summarizes paths for an observation: how many, a digest of

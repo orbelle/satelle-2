@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -20,11 +22,21 @@ import (
 // checkout.
 func worktreeRepo(t *testing.T, c *cli) (repo, project, root string, stories []string) {
 	t.Helper()
+	return worktreeRepoWith(t, c, nil)
+}
+
+// worktreeRepoWith is worktreeRepo with edit applied to the policy files
+// before they are committed and applied.
+func worktreeRepoWith(t *testing.T, c *cli, edit func(project string)) (repo, project, root string, stories []string) {
+	t.Helper()
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
 		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
 		t.Setenv(k, v)
 	}
 	repo, project, first := appliedRepo(t, c)
+	if edit != nil {
+		edit(project)
+	}
 	commit(t, repo, "delivery policy")
 	c.expect(0, repo, "policy", "apply", "main")
 	origin := filepath.Join(filepath.Dir(repo), "origin.git")
@@ -339,8 +351,33 @@ func TestStaleOrForeignLaunchIsRefused(t *testing.T) {
 // revision whatever the story branch tracks: its --settings register every
 // hook, PostToolUse included, so a shell change trips the tripwire and the
 // bound session's hooks renew the lease; a failing shim still exits 0.
+//
+// Review round 2: the launch is pinned to the binary that claimed the lease
+// (SATELLE_BIN is set to open's own executable even when the parent has
+// another), and an explicit "open ITEM -- claude ARGS" gets the same
+// settings with its arguments kept.
 func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
 	c := newCLI(t)
+	self, err := filepath.EvalSymlinks(c.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, extra := range map[string][]string{"default": nil, "explicit": {"--", "claude", "-p", "hello world"}} {
+		t.Run(name, func(t *testing.T) { launchedHarness(t, c, self, extra) })
+	}
+	// A claude command that brings its own --settings is refused before any claim.
+	repo, project, _, ids := worktreeRepo(t, c)
+	for _, arg := range [][]string{{"--settings", "x.json"}, {"--settings=x.json"}} {
+		if out := c.expect(2, repo, append([]string{"open", ids[0], "--", "claude"}, arg...)...); !strings.Contains(out, "supplies claude's --settings") {
+			t.Fatalf("conflicting settings: %s", out)
+		}
+	}
+	if l := snapshotOf(t, project).Items[ids[0]].Lease; l != nil {
+		t.Fatalf("a refused open claimed: %+v", l)
+	}
+}
+
+func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[0]
 	capture := testutil.TempDir(t)
@@ -349,9 +386,11 @@ func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
 	if err := os.Chmod(filepath.Join(fake, "claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	open := exec.Command(c.bin, "open", id)
+	open := exec.Command(c.bin, append([]string{"open", id}, extra...)...)
 	open.Dir = repo
-	open.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "CAPTURE="+capture)
+	// The parent names another satelle: the launch must not inherit it.
+	open.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "CAPTURE="+capture,
+		"SATELLE_BIN=/nonexistent/other-checkout/satelle")
 	var openOut strings.Builder
 	open.Stdout, open.Stderr = &openOut, &openOut
 	if err := open.Start(); err != nil {
@@ -370,7 +409,11 @@ func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond) // env is written after args
 	argv := strings.Split(strings.TrimSpace(string(args)), "\n")
-	if len(argv) != 2 || argv[0] != "--settings" {
+	want := 2
+	if len(extra) > 0 {
+		want += len(extra) - 2 // the command's own arguments after "-- claude"
+	}
+	if len(argv) != want || argv[0] != "--settings" || len(extra) > 0 && strings.Join(argv[2:], "|") != strings.Join(extra[2:], "|") {
 		t.Fatalf("launch arguments: %q", argv)
 	}
 	var settings struct {
@@ -388,10 +431,17 @@ func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
 	}
 	var launched []string
 	envData, _ := os.ReadFile(filepath.Join(capture, "env"))
+	pinned := ""
 	for _, kv := range strings.Split(string(envData), "\n") {
 		if strings.HasPrefix(kv, "SATELLE_") {
 			launched = append(launched, kv)
 		}
+		if v, ok := strings.CutPrefix(kv, "SATELLE_BIN="); ok {
+			pinned = v
+		}
+	}
+	if got, err := filepath.EvalSymlinks(pinned); err != nil || got != self {
+		t.Fatalf("the launch's SATELLE_BIN is %q, not the test-built CLI %s", pinned, self)
 	}
 	shim := func(event string, extra []string, stdin string) {
 		t.Helper()
@@ -550,5 +600,97 @@ func TestOpenLaunchesInTheWorktreeAndReleases(t *testing.T) {
 	// open is an operator's act, refused under an item's lease.
 	if code, _, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + id}, "open", ids[0], "--no-launch"); code != 2 || !strings.Contains(errOut, "SATELLE_ITEM") {
 		t.Fatalf("open under a lease: %d %s", code, errOut)
+	}
+}
+
+// Review round 2 follow-up: done presents; the station's gates check exactly
+// the presented revision, base and policy (another revision or base is
+// refused), wait while the host cannot prepare a check tree (an
+// infrastructure wait keeps the presentation), then advance the story and
+// retire the presentation.
+func TestDoneThenGateWaitThenAdvance(t *testing.T) {
+	c := newCLI(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	repo, project, root, ids := worktreeRepoWith(t, c, func(project string) {
+		edit := func(name, from, to string) {
+			t.Helper()
+			p := filepath.Join(project, name)
+			b, err := os.ReadFile(p)
+			if err != nil || !strings.Contains(string(b), from) {
+				t.Fatalf("%s: %v", name, err)
+			}
+			writeFile(t, p, strings.Replace(string(b), from, to, 1))
+		}
+		edit("satelle.toml", "test = \"go test ./...\"\n", "test = \"go test ./...\"\nready = 'test -f feature.go'\n")
+		edit("gates.toml", "[gates]\n", "[gates]\nready = { kind = \"check\", command = \"ready\" }\n")
+		edit(filepath.Join("workflows", "delivery.toml"), "gates = [\"scope\"]", "gates = [\"scope\", \"ready\"]")
+	})
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, "feature.go"), "package app\n")
+	git(t, wt, "add", "feature.go")
+	c.expect(0, wt, "commit", "-m", "feature")
+	c.expect(0, wt, "push")
+	c.expect(0, wt, "done")
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	p, ok := s.PresentedRevision(id)
+	if !ok {
+		t.Fatal("nothing presented")
+	}
+	ctx := context.Background()
+	tmp := os.TempDir()
+	t.Setenv("TMPDIR", filepath.Join(testutil.TempDir(t), "gone")) // the host cannot prepare a check tree
+	mainTip := strings.TrimSpace(git(t, repo, "rev-parse", "main"))
+	for _, wrong := range [][2]string{{p.Base, mainTip}, {p.Revision, p.Revision}} {
+		if _, err := gate.Run(ctx, f, repo, id, wrong[0], wrong[1]); err == nil || !strings.Contains(err.Error(), "exactly those") {
+			t.Fatalf("checks ran on base %s revision %s: %v", wrong[0], wrong[1], err)
+		}
+	}
+	results, err := gate.Run(ctx, f, repo, id, p.Base, p.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	it := s.Items[id]
+	if len(results) != 2 || results[1].Result != "wait" || it.Station != "code" || it.CheckWait == nil {
+		t.Fatalf("wait: %+v at %s wait %+v", results, it.Station, it.CheckWait)
+	}
+	if still, ok := s.PresentedRevision(id); !ok || still != p {
+		t.Fatal("a wait must keep the presentation")
+	}
+	t.Setenv("TMPDIR", tmp)
+	if results, err = gate.Run(ctx, f, repo, id, p.Base, p.Revision); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	it = s.Items[id]
+	if it.Station != "review" || it.Git.Presented != nil || it.CheckWait != nil {
+		t.Fatalf("advance: at %s, presented %+v", it.Station, it.Git.Presented)
+	}
+	if _, ok := s.PresentedRevision(id); ok {
+		t.Fatal("the presentation outlived its gates")
+	}
+	var checked []factory.CheckResult
+	for _, e := range s.Events {
+		if e.Operation == factory.OpGateResult && e.Subject == id {
+			var r factory.CheckResult
+			if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
+				t.Fatal(err)
+			}
+			checked = append(checked, r)
+		}
+	}
+	if len(checked) != 4 {
+		t.Fatalf("gate results: %+v", checked)
+	}
+	for _, r := range checked {
+		if r.Revision != p.Revision || r.Base != p.Base || r.Policy != p.Policy {
+			t.Fatalf("a gate checked something else than the presentation: %+v", r)
+		}
 	}
 }

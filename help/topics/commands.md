@@ -27,7 +27,8 @@ Intake
 Work
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
-                                                   claude); the session's hooks bind to the lease and renew it
+                                                   claude; a claude command gets the applied hooks and autoMode as
+                                                   --settings); the session's hooks bind to the lease and renew it
 Agent commands (run in a story worktree; they act on its lease)
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)

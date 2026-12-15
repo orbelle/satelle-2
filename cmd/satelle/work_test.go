@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -68,5 +69,20 @@ func TestLateExitOfAnOldLaunchLeavesTheNextLease(t *testing.T) {
 	}
 	if _, err := worktree.Read(runtime, st.ID); err == nil {
 		t.Fatal("the current lease file was left behind")
+	}
+}
+
+// Commit-scope reasons stop at five while every offending path is still
+// counted (review round 2, item 10 follow-up).
+func TestOutsideScopeKeepsFiveReasonsAndEveryPath(t *testing.T) {
+	scope := kernel.Scope{Write: []string{"src/**"}}
+	var staged []string
+	for i := range 3000 {
+		staged = append(staged, fmt.Sprintf("docs/%04d.md", i))
+	}
+	staged = append(staged, "src/ok.go")
+	outside, reasons := outsideScope(scope, "code", staged)
+	if len(outside) != 3000 || len(reasons) != maxReasons || outside[2999] != "docs/2999.md" {
+		t.Fatalf("outside %d, reasons %d", len(outside), len(reasons))
 	}
 }
