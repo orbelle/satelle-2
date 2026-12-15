@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -261,9 +262,30 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		if len(enforced) > 0 {
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
+		if approver := approvedBy(results); approver != "" {
+			it.Revision = first.Revision
+			it.ApprovedBy = approver
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
+}
+
+// approvedBy returns the approving reviewer agent(s) when a station's approval
+// gate passed (D7). A rejected approval in observe mode returns "".
+func approvedBy(results []CheckResult) string {
+	var approvers []string
+	for _, r := range results {
+		if r.Kind != "approval" || r.Result != "pass" {
+			continue
+		}
+		for _, a := range r.Reviews {
+			if a.Result == "pass" && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
+				approvers = append(approvers, a.Agent)
+			}
+		}
+	}
+	return strings.Join(approvers, ",")
 }
 
 // WaitBound is how long an infrastructure wait may last before the
@@ -316,6 +338,7 @@ func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rej
 			return err
 		}
 		it.Station = target
+		it.Revision, it.ApprovedBy = "", ""
 		var findings []any
 		for _, f := range failed {
 			if list, ok := f["findings"].([]Finding); ok {
