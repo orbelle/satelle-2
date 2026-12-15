@@ -1,0 +1,104 @@
+Declare a workflow: stations, routes, rounds and who performs each station.
+
+MECHANISM
+
+A workflow (.satelle/workflows/<name>.toml) moves items of one kind through stations. Each station either has an
+agent (the driver launches it in the item's worktree) or none (the driver itself runs its gates or action). A
+station presents when its work is done; its gates decide: pass follows next, a rejection follows return with
+findings, and after rounds rejections the item faults and holds (Jidoka). A hold is a state of the item, not a
+station. Any process can be a workflow: code delivery, a docs review, a deployment promotion.
+
+FORMAT
+
+    name, kind, prefix, version, start     identity: file name = name; prefix is 3 lowercase letters (IDs prefix_<8 hex>)
+    mode                                   observe | enforce for the whole workflow (default: satelle.toml's)
+    [stations.<name>]
+      role, agent, skill                   who performs it; agent names an agents.toml entry
+      worktree, scope.write, scope.deny    a tree-writing station and the globs it may write
+      commands                             named commands (satelle.toml members.<m>.commands) it may run
+      outputs                              named attachments required before presenting
+      gates, return, rounds                obligations, where a rejection goes, rejections before a fault
+      next, terminal, wait, action         route on; end; typed wait; a kernel Git action (rebase, select, merge, isolate, land, apply)
+      command, extract, select, lock       action argument, culprit route, selection, candidate lock
+      mode                                 per-station observe | enforce
+    [migrate.from.<version>] stations = { old = "new" }   station map when version increments
+
+EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
+another family judges.
+
+~~~toml
+# .satelle/satelle.toml
+name = "handbook"
+mode = "observe"
+
+[members.self]
+origin = "git@github.com:me/handbook.git"
+default_workflow = "docs"
+
+[members.self.commands]
+proofread = "vale docs/"
+~~~
+
+~~~toml
+# .satelle/agents.toml
+[agents.writer]
+harness = "claude"
+family = "anthropic"
+launch = ["claude", "-p", "{prompt}"]
+
+[agents.editor]
+harness = "agy"
+family = "google"
+launch = ["agy", "-p", "{prompt}"]
+read_only = true
+
+[rosters]
+editorial = ["editor"]
+~~~
+
+~~~toml
+# .satelle/gates.toml
+[gates]
+scope = { kind = "check", builtin = "scope" }
+proofread = { kind = "check", command = "proofread" }
+edit-review = { kind = "judge", skill = "edit-review", roster = "editorial", panel = 1, combine = "all" }
+~~~
+
+~~~toml
+# .satelle/workflows/docs.toml
+name = "docs"
+kind = "page"
+prefix = "pag"
+version = 1
+start = "draft"
+
+[stations.draft]
+role = "writer"
+agent = "writer"
+skill = "write"
+worktree = true
+scope.write = ["docs/**"]
+commands = ["proofread"]
+gates = ["scope", "proofread"]
+return = "draft"
+rounds = 3
+next = "review"
+
+[stations.review]
+gates = ["edit-review"]
+return = "draft"
+rounds = 2
+next = "published"
+
+[stations.published]
+terminal = true
+~~~
+
+DIAGNOSTICS (satelle validate)
+
+Errors: an undeclared route, gate, agent or command; a required station unreachable from start; a terminal with
+routes; a tree-writing station with no scope builtin before the next writer or review; a station with gates and a
+return but no positive rounds (every gated return, approval included); a workflow whose name, kind, prefix or
+version is missing. With hub grants: an agent station whose agent lacks its role.
+Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
+no-process-route, no-andon; an unreachable station.
