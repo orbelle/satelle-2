@@ -81,6 +81,25 @@ func TestReviewerMustBeIndependentAndApproverMustHaveRole(t *testing.T) {
 	}
 }
 
+func TestClaudeReviewSettings(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--settings", "{settings}"}, {"--settings={settings}"}} {
+		s := Session{Launch: append(append([]string{"claude", "-p"}, flags...), "--", "{prompt}")}
+		want := []string{"claude", "--setting-sources", "user", "--settings", "{settings}", "-p", "--", "{prompt}"}
+		if err := s.claudeSettings("inline"); err != nil || !slices.Equal(s.Launch, want) || s.Settings != "inline" {
+			t.Fatalf("unexpected review settings: %+v %v", s, err)
+		}
+	}
+	for _, flags := range [][]string{
+		{"--settings", "local.json"}, {"--settings=local.json"},
+		{"--setting-sources", "project"}, {"--setting-sources=user,local"},
+	} {
+		s := Session{Launch: append([]string{"claude", "--settings", "{settings}"}, flags...)}
+		if s.claudeSettings("inline") == nil {
+			t.Errorf("accepted conflicting settings: %v", flags)
+		}
+	}
+}
+
 type fakeLauncher struct{ calls []Session }
 
 func (f *fakeLauncher) Launch(_ context.Context, s Session) ([]byte, int, error) {
@@ -124,7 +143,7 @@ func TestPanelFallbackColdRetryAndAllVotes(t *testing.T) {
 		f: &factory.Factory{Dir: t.TempDir()}, item: &factory.Item{Member: "self"}, reset: map[string]time.Time{}}
 	x.p.Agents = map[string]kernel.Agent{"missing": {Family: "A"}, "first": {Family: "B"}, "second": {Family: "C"}}
 	r := review{def: kernel.Gate{Panel: 2}, roster: []string{"missing", "first", "second"}, timeout: time.Minute,
-		result: factory.CheckResult{Round: 1, Base: rev, Revision: rev}}
+		result: factory.CheckResult{Round: 1, Base: rev, Revision: rev, Policy: rev}}
 	if err := x.panel(t.Context(), &r, nil); err != nil {
 		t.Fatal(err)
 	}

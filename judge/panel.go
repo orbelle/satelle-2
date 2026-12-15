@@ -122,6 +122,9 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	if err != nil {
 		return x.wait(r, "launch", err)
 	}
+	if err := gate.VerifyReviewWiring(ctx, x.control, r.Policy, repo, r.Revision); err != nil {
+		return x.wait(r, "launch", err)
+	}
 	input, err := x.inputs(ctx, repo, review, previous, checks)
 	if err != nil {
 		return x.wait(r, "launch", err)
@@ -236,13 +239,12 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		}
 		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt}
 		if a.Harness == "claude" {
-			settings, err := hook.LaunchSettings(x.control, x.p, x.p.Members["self"].Origin)
+			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {
 				return err
 			}
-			s.Settings = settings
-			if !slices.Contains(s.Launch, "{settings}") {
-				s.Launch = append(s.Launch, "--settings", settings)
+			if err := s.claudeSettings(settings); err != nil {
+				return err
 			}
 		}
 		var launchErr error

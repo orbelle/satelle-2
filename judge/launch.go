@@ -25,6 +25,29 @@ type Session struct {
 	Launch                                      []string
 }
 
+// --settings is additive: also disable project and local settings. Supply
+// these options before any -- separator, allowing the A.1 placeholder.
+func (s *Session) claudeSettings(settings string) error {
+	if len(s.Launch) == 0 {
+		return errors.New("missing Claude launch argv")
+	}
+	args := []string{s.Launch[0], "--setting-sources", "user", "--settings", "{settings}"}
+	for rest := s.Launch[1:]; len(rest) > 0; rest = rest[1:] {
+		switch {
+		case len(rest) > 1 && rest[0] == "--settings" && rest[1] == "{settings}":
+			rest = rest[1:]
+		case rest[0] == "--settings={settings}":
+		case rest[0] == "--settings", strings.HasPrefix(rest[0], "--settings="),
+			rest[0] == "--setting-sources", strings.HasPrefix(rest[0], "--setting-sources="):
+			return errors.New("Satelle supplies Claude review settings and setting sources")
+		default:
+			args = append(args, rest[0])
+		}
+	}
+	s.Launch, s.Settings = args, settings
+	return nil
+}
+
 type Headless struct{}
 
 const maxOutput = 16 << 20
@@ -55,7 +78,7 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 	cmd.Env = nil
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
-		if key != "CLAUDECODE" && !strings.HasSuffix(key, "_SESSION_ID") {
+		if key != "CLAUDECODE" && key != "CLAUDE_PROJECT_DIR" && !strings.HasSuffix(key, "_SESSION_ID") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}

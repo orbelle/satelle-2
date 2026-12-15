@@ -33,6 +33,11 @@ Exit 75 signals quota; optionally print SATELLE-WAIT quota 2030-01-01T00:00:00Z 
 with the reset time. Launch failure, timeout and quota try the next legal reviewer. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts.
 
+Before launching any reviewer, Satelle compares the revision's harness wiring with the applied policy.
+Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. For Claude,
+Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle
+binary. Omit those flags from launch or use --settings {settings} for the applied settings.
+
 FORMAT: [rosters] in agents.toml; the gate names roster, skill, panel and combine.
 
 ~~~toml
