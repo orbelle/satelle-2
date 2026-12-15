@@ -248,6 +248,7 @@ func cloneItem(it *Item) *Item {
 		c.Run = &r
 	}
 	c.Fields = maps.Clone(it.Fields)
+	c.Train = it.Train.clone()
 	return &c
 }
 

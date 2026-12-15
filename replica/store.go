@@ -339,6 +339,38 @@ func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string
 	return s.applyRemote(actor, item, epoch, branch, load)
 }
 
+// OpenTrain opens a member's release train at the hub (factory.OpenTrain).
+func (s *Store) OpenTrain(actor, workflow, member string, sel factory.TrainStep) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpTrainOpen, Workflow: workflow, Member: member, Train: &sel})
+	return r.Item, err
+}
+
+// ClaimTrain claims a candidate's train lease at the hub (factory.ClaimTrain).
+func (s *Store) ClaimTrain(actor, id string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpTrainClaim, Item: id})
+	return r.Item, err
+}
+
+// RecordTrain records a candidate's step at the hub (factory.RecordTrain).
+func (s *Store) RecordTrain(actor, id string, n uint64, step factory.TrainStep) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpTrainStep, Item: id, Epoch: n, Train: &step})
+	return err
+}
+
+// PutBlob stores evidence: at the hub for a joined replica, else locally.
+func (s *Store) PutBlob(data []byte) (string, error) {
+	if s.Local != nil {
+		return s.local().PutBlob(data)
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+	defer cancel()
+	return c.PutBlob(ctx, data)
+}
+
 func (s *Store) RecordLanding(actor, id string, epoch uint64, rev string) error {
 	_, err := s.run(actor, hub.Command{Op: "item.land", Item: id, Epoch: epoch, Revision: rev})
 	return err

@@ -47,6 +47,9 @@ type CheckResult struct {
 	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
 	Deferred   []Finding         `json:"deferred,omitempty"`
 	FollowUp   string            `json:"follow_up,omitempty"`
+	// Members are the item revisions a release candidate's revision merged
+	// (story -> approved revision): its evidence binds both.
+	Members map[string]string `json:"members,omitempty"`
 }
 
 // Finding is one reason a gate rejected. Criteria cites the acceptance

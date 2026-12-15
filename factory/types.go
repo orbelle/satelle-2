@@ -152,6 +152,8 @@ type Item struct {
 	// Andon is set on a request item (kind request): the question, its
 	// policy and, once a person answers, the answer.
 	Andon *Andon `json:",omitempty"`
+	// Train is set on a release train's candidate item (train.go).
+	Train *Train `json:",omitempty"`
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded
@@ -193,6 +195,9 @@ type Lease struct {
 	// launches: once expired it is settled with one lapse (Lapse) before
 	// the item is claimed again.
 	Dispatched bool `json:",omitempty"`
+	// Train marks a release train's lease (ClaimTrain): the driver holding
+	// it works the candidate, and an expired one is simply claimed again.
+	Train bool `json:",omitempty"`
 }
 
 type Hold struct {
