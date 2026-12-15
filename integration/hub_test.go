@@ -63,6 +63,13 @@ func TestHubCLI(t *testing.T) {
 		return path
 	}
 	a, b := clone("a"), clone("b")
+	if msg := c.expect(0, a, "policy", "apply", "main"); !strings.Contains(msg, "already applied") {
+		t.Fatal(msg)
+	}
+	tokenPath := filepath.Join(a, ".satelle", "runtime", "hub.token")
+	c.expect(0, a, "--hub", url, "--token-file", tokenPath, "status", "--json")
+	c.expect(0, a, "tui", "--hub", url, "--token-file", tokenPath, "--once", "--json")
+	c.expect(1, a, "--hub", url, "--token-file", tokenPath, "-actor", "claude", "status", "--json")
 	if code, _, msg := c.exec(a, "+++\ntitle='spoof'\n+++\n", nil, "-actor", "claude", "story", "new", "-"); code != 2 || !strings.Contains(msg, "token") {
 		t.Fatal(code, msg)
 	}

@@ -238,29 +238,7 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	if f.Local == nil {
-		return refused(errors.New("apply policy on the hub host with its control checkout"))
-	}
-	f.Local.Origin = f.Origin
-	rep, err := f.Local.ApplyPolicy(actor, branch, func(auth kernel.Authority, control string) (kernel.Process, string, error) {
-		p, d, err := policy.Validate(repo, rev, auth)
-		ds, loadErr = d, err
-		if err != nil {
-			return kernel.Process{}, "", err
-		}
-		// The control branch comes from the ledger (or the owner at the first
-		// apply), never from the candidate: until landing is automated, only
-		// its merged tip may apply, and the candidate must keep it.
-		if declared := cmp.Or(p.Members["self"].Main, factory.DefaultBranch); declared != control {
-			return kernel.Process{}, "", fmt.Errorf("%s declares members.self.main = %q, but the control branch is %q; the control branch is set at the first apply (--branch) and a candidate cannot move it", rev, declared, control)
-		}
-		tips := policy.MainTips(repo, control)
-		if !slices.Contains(tips, p.Revision) {
-			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
-				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
-		}
-		return p.Process, p.Revision, nil
-	})
+	rep, err := f.ApplyPolicy(actor, branch, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
 	switch {
@@ -324,4 +302,30 @@ func principalCommand(args []string, g globals) error {
 	out, _ := json.Marshal(p)
 	fmt.Printf("principal %s: %s (granted by %s)\n", args[1], out, actor)
 	return nil
+}
+
+// Both a direct apply and a remote request resolve and validate on the hub
+// checkout. A remote caller sends a commit ID, never workflow definitions.
+func appliedSource(repo, rev string, report func(kernel.Diagnostics, error)) factory.PolicySource {
+	return func(auth kernel.Authority, control string) (kernel.Process, string, error) {
+		p, d, err := policy.Validate(repo, rev, auth)
+		if report != nil {
+			report(d, err)
+		}
+		if err != nil {
+			return kernel.Process{}, "", err
+		}
+		// The control branch comes from the ledger (or the owner at the first
+		// apply), never from the candidate: until landing is automated, only
+		// its merged tip may apply, and the candidate must keep it.
+		if declared := cmp.Or(p.Members["self"].Main, factory.DefaultBranch); declared != control {
+			return kernel.Process{}, "", fmt.Errorf("%s declares members.self.main = %q, but the control branch is %q; the control branch is set at the first apply (--branch) and a candidate cannot move it", rev, declared, control)
+		}
+		tips := policy.MainTips(repo, control)
+		if !slices.Contains(tips, p.Revision) {
+			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
+				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
+		}
+		return p.Process, p.Revision, nil
+	}
 }

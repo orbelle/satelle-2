@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -23,7 +25,8 @@ const readBudget = 350 * time.Millisecond
 
 type joinedReader struct {
 	*replica.Store
-	stale bool
+	stale    atomic.Bool
+	watching bool
 }
 
 func openReader(dir string) (*joinedReader, error) {
@@ -35,8 +38,11 @@ func openReader(dir string) (*joinedReader, error) {
 }
 
 func (j *joinedReader) Snapshot() (*factory.State, error) {
+	if j.watching {
+		return j.Store.Snapshot()
+	}
 	err := j.Refresh(readBudget, false)
-	j.stale = err != nil
+	j.stale.Store(err != nil)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle: reading stale replica:", err)
 	}
@@ -45,11 +51,62 @@ func (j *joinedReader) Snapshot() (*factory.State, error) {
 
 func (j *joinedReader) health() frame.Hub {
 	age, ok := j.Age()
-	return frame.Hub{OK: ok && !j.stale, AgeMS: age.Milliseconds()}
+	return frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
 }
 
 func (j *joinedReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("read-only view")
+}
+
+// Explicit --hub reads have no durable replica. Check the snapshot before
+// rendering it; --actor can constrain a token, never choose its identity.
+type directReader struct {
+	ctx       context.Context
+	client    *hub.Client
+	principal string
+	first     *factory.State
+}
+
+func directHub(ctx context.Context, url, path, actor string) (*directReader, string, error) {
+	if path == "" {
+		return nil, "", errors.New("--hub requires --token-file")
+	}
+	token, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := hub.NewClient(url, strings.TrimSpace(string(token)))
+	if err != nil {
+		return nil, "", err
+	}
+	d := &directReader{ctx: ctx, client: c, principal: actor}
+	d.first, err = d.Snapshot()
+	return d, d.principal, err
+}
+func (d *directReader) Snapshot() (*factory.State, error) {
+	if d.first != nil {
+		s := d.first
+		d.first = nil
+		return s, nil
+	}
+	rep, err := d.client.Snapshot(d.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return nil, err
+	}
+	if rep.Position != hub.At(rep.State) {
+		return nil, hub.ErrDiverged
+	}
+	if d.principal != "" && d.principal != rep.Principal {
+		return nil, errors.New("actor does not match hub token")
+	}
+	d.principal = rep.Principal
+	return rep.State, nil
+}
+func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
+	return factory.Result{}, errors.New("join a replica for writes")
 }
 
 const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] [--tls-cert FILE --tls-key FILE] | hub token add PRINCIPAL [--data DIR] | hub join URL --token TOKEN | sync | pull [--reset]"
@@ -218,6 +275,7 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 	}
 	h := hub.Server{Factory: f}
 	if project != "" {
+		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
 		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
 			return gate.Intake(ctx, f, filepath.Dir(project), id)
 		}

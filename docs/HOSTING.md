@@ -82,6 +82,7 @@ Neither a deployment nor infrastructure credentials are part of this build.
   address appropriate for pass-through. The TCP check is liveness only;
   verify readiness with an authenticated snapshot and a known head.
 - The minimal image is a ledger endpoint, without Git or a control checkout.
-  Keep policy application and principal grants on the authority host.
+  A remote policy apply requires a hub checkout at the same merged tip.
+  Grant principals on the authority host.
   A checkout-backed hub can run intake fields checks; the data-only image
   cannot execute gates. Do not place forge credentials in the image.

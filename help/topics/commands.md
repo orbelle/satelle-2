@@ -2,7 +2,7 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL and -token-file PATH (remote hub, tui and v2.1 commands)
+    your OS user), --hub URL and --token-file PATH (direct status/tui read); -server URL for v2.1
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
@@ -55,7 +55,7 @@ Read
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
-                                                   --json streams changes; remote: --hub URL --actor NAME --token-file PATH
+                                                   --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Answering is a later stage.
 

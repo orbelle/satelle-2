@@ -51,7 +51,8 @@ func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
 func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
-	server := flag.String("server", "", "remote authority URL (instead of -dir)")
+	server := flag.String("server", "", "legacy remote authority URL (instead of -dir)")
+	hubURL := flag.String("hub", "", "read a hub directly with -token-file (status or tui)")
 	token := flag.String("token-file", "", "file containing this actor's token")
 	name := flag.String("name", "local", "factory name for the delivery example")
 	forge := flag.String("forge", "", "existing disposable forge directory for the delivery example")
@@ -72,6 +73,12 @@ func run(ctx context.Context) error {
 	if op == "" { // no command: the overview, for a person or an agent
 		usage(os.Stdout)
 		return nil
+	}
+	if *hubURL != "" {
+		if *server != "" || op != "status" && op != "tui" {
+			return errors.New("use --hub for status or tui; join a replica for writes")
+		}
+		*server = *hubURL
 	}
 	if op == "hub" || op == "sync" || op == "pull" {
 		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
@@ -245,7 +252,14 @@ func run(ctx context.Context) error {
 	}
 	var a authority
 	var joined *joinedReader
-	if *server != "" {
+	if *server != "" && (*hubURL != "" || op == "tui" && *actor == "") {
+		reader, principal, err := directHub(ctx, *server, *token, *actor)
+		if err != nil {
+			return err
+		}
+		a = reader
+		*actor = principal
+	} else if *server != "" {
 		client, err := remote(*server, *actor, *token)
 		if err != nil {
 			return err

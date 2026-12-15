@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
@@ -25,6 +26,24 @@ func parseTUI(args []string, opts *tui.Options, server, actor, token *string) bo
 func tuiCommand(ctx context.Context, a interface {
 	Snapshot() (*factory.State, error)
 }, project, actor string, opts tui.Options) error {
+	if j, ok := a.(*joinedReader); ok && j.Local == nil && !opts.Once {
+		watch, cancel := context.WithCancel(ctx)
+		defer cancel()
+		j.watching = true
+		go func() {
+			for watch.Err() == nil {
+				err := j.Wait(watch)
+				j.stale.Store(err != nil)
+				if err != nil {
+					select {
+					case <-watch.Done():
+						return
+					case <-time.After(2 * time.Second):
+					}
+				}
+			}
+		}()
+	}
 	return tui.Run(ctx, func(mine bool) (frame.Frame, error) {
 		s, err := a.Snapshot()
 		if err != nil {
