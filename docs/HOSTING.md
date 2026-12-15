@@ -15,18 +15,25 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
 ### Image and tags
 
-- **Image:** `ghcr.io/orbelle/satelle-2`
-- **Tags:** `:<commit-sha>` (immutable, built from `main`) and `:main` (latest
-  `main` build).
+- **Image:** `ghcr.io/orbelle/satelle-hub` (distinct from `satelle`, the CLI,
+  and `satelle-server`, version 1; OCI `source` and `revision` labels still
+  point at `orbelle/satelle-2` so the package links to this repository).
+- **Tags:** `:<commit-sha>` (immutable, built from `main`), `:<version>`
+  (resolved from `satelle-hub.version` in `.version`, which is also stamped
+  into the binary as `main.Version`), and `:main` (latest `main` build).
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image built
   from the root `Dockerfile` by `.github/workflows/image.yml` on pushes to `main`
-  that change image inputs.
-- **Automated image swap:** when repository variable `HUB_FLY_APP` and secret
-  `FLY_API_TOKEN` are set, `.github/workflows/image.yml` also pushes the exact
-  same image to `registry.fly.io/<HUB_FLY_APP>` (tagged `:<commit-sha>` and
-  `:main`) and, once infrastructure has created the single machine, swaps only
-  the image (`--image`, `--strategy immediate`, no `--config`). Without `HUB_FLY_APP` the deploy job is
-  skipped.
+  that change image inputs (including `.version`).
+- **Automated image swap:** when repository variable `HUB_FLY_APP` (e.g.
+  `satelle-hub`; kept at repository scope because the job-level `if` runs
+  before the job's environment is applied) and secret `FLY_API_TOKEN` in the
+  `hub-production` GitHub environment are set, `.github/workflows/image.yml`
+  also pushes the exact same image to `registry.fly.io/<HUB_FLY_APP>` (tagged
+  `:<commit-sha>` and `:main`) and, once infrastructure has created the single
+  machine, swaps only the image (`--image`, `--strategy immediate`, no
+  `--config`), verifies `[env]` is preserved, and runs an unauthenticated
+  `GET https://<HUB_FLY_APP>.fly.dev/healthz` smoke check requiring HTTP `200`.
+  Without `HUB_FLY_APP` the deploy job is skipped.
 
 ### Process, user, and flags
 
@@ -126,7 +133,8 @@ No other environment variables or secrets are read by the hub image:
 ### Upgrade and rollback by image tag
 
 - **Upgrade:** replace the single machine in place with the target immutable
-  `ghcr.io/orbelle/satelle-2:<sha>` (or `registry.fly.io/<app>:<sha>`) tag
+  `ghcr.io/orbelle/satelle-hub:<sha>` (or `:<version>` /
+  `registry.fly.io/<app>:<sha>`) tag
   using an immediate replace strategy. Confirm `GET /healthz` returns `200`,
   then verify continuity from a joined checkout with `satelle sync` and
   `satelle status --json`.
