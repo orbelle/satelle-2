@@ -161,7 +161,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story done ID --revision SHA")
+	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 func storyCommand(ctx context.Context, args []string, g globals) error {
@@ -173,6 +173,10 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyTemplate(args[1:], g)
 	case "list":
 		return storyList(args[1:], g)
+	case "close":
+		return storyClose(args[1:], g)
+	case "cancel":
+		return storyCancel(args[1:], g)
 	case "new":
 		if len(args) != 2 {
 			return storyUsage()

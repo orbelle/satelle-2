@@ -211,6 +211,20 @@ func (s *Store) RecordDone(actor, id, rev string) error {
 	return err
 }
 
+// CloseStory records a story whose work landed outside the factory as done
+// (factory.CloseStory).
+func (s *Store) CloseStory(actor, id, rev, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpStoryClose, Item: id, Revision: rev, Evidence: why})
+	return err
+}
+
+// CancelStory cancels a story, optionally superseded by another
+// (factory.CancelStory).
+func (s *Store) CancelStory(actor, id, why, supersededBy string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpStoryCancel, Item: id, Evidence: why, SupersededBy: supersededBy})
+	return err
+}
+
 func (s *Store) Classify(actor string, seq uint64, class string) error {
 	_, err := s.run(actor, hub.Command{Op: "classify", Event: seq, Evidence: class})
 	return err
