@@ -1,4 +1,4 @@
-.PHONY: build build-server dist dist-server test release-check
+.PHONY: build build-server dist dist-server test release-check check
 .DEFAULT_GOAL := test
 
 VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -23,3 +23,12 @@ test:
 
 release-check:
 	go run ./cmd/check-goals
+
+# check runs what the forge runs (gofmt, vet, JSON test run, check-goals) and
+# exits non-zero on the first failure.
+check:
+	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }
+	go vet ./...
+	@out=$$(mktemp); trap 'rm -f "$$out"' EXIT; \
+	go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; exit 1; }; \
+	go run ./cmd/check-goals "$$out" || { echo "CHECK FAILED: check-goals" >&2; exit 1; }
