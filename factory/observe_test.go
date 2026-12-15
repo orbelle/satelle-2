@@ -1,0 +1,46 @@
+package factory
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestObserveOnceAndBoundStory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "rt")
+	f, err := InitOwned(dir, "x", Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Origin = Origin{Host: "h", Session: "s1"}
+	ok, err := f.Observe(OpSessionSeen, "s1", map[string]string{"harness": "claude"}, true)
+	if err != nil || !ok {
+		t.Fatalf("first: %v %v", ok, err)
+	}
+	if ok, err = f.Observe(OpSessionSeen, "s1", map[string]string{"harness": "claude"}, true); err != nil || ok {
+		t.Fatalf("duplicate session.seen written: %v %v", ok, err)
+	}
+	f.Origin.Session = "s2"
+	if ok, _ = f.Observe(OpSessionSeen, "s2", 1, true); !ok {
+		t.Fatal("another session must record")
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := s.Events[len(s.Events)-1]
+	if last.Actor != "satelle" || last.ActorKind != "satelle" || last.Session != "s2" || last.Host != "h" {
+		t.Fatalf("attribution: %+v", last)
+	}
+	if s.BoundStory("s1") != nil || s.BoundStory("") != nil {
+		t.Fatal("no story is bound yet")
+	}
+	f.Origin.Session = "s3"
+	r, err := f.NewStory("bob", StoryFile{Title: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if it := s.BoundStory("s3"); it == nil || it.ID != r.ID {
+		t.Fatalf("bound story: %+v", it)
+	}
+}
