@@ -22,7 +22,7 @@ Label new findings in untouched code unchanged. They become follow-up work.
 Return exactly APPROVED alone, or CHANGES_REQUESTED followed by one or more lines:
 ID FILE:LINE AC1,AC2 SCOPE TEXT
 Use a rubric ID, a repository-relative path, one or more criterion IDs and scope earlier|introduced|unchanged.
-No Markdown or commentary outside these lines. Write the verdict to SATELLE_VERDICT or stdout.
+No Markdown or commentary outside these lines.
 `
 
 var findingLine = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*) ([^:\s]+:[1-9][0-9]*) (\S+) (earlier|introduced|unchanged) (\S.*)$`)

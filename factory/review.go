@@ -13,6 +13,7 @@ import (
 // ReviewAttempt names the exact inputs and raw output of one cold session.
 // Keep invalid replies and unavailable agents alongside the final verdict.
 type ReviewAttempt struct {
+	Tampered bool      `json:"tampered,omitempty"`
 	Agent    string    `json:"agent"`
 	Family   string    `json:"family"`
 	Session  string    `json:"session"`

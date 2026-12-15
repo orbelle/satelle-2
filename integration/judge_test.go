@@ -25,19 +25,32 @@ git symbolic-ref -q HEAD && exit 4
 test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
 test ! -e scratch
 test "$(stat -c %a feature)" = 444 || test "$(stat -c %a feature)" = 400
-test ! -e "$SATELLE_VERDICT"
 printf %s "$1" > "$CAPTURE/$SATELLE_SESSION"
 echo "$SATELLE_AGENT" >> "$CAPTURE/calls"
 case "$SATELLE_AGENT" in
   clone) exit 9 ;;
   busy) echo 'SATELLE-WAIT quota 2099-01-01T01:02:03Z'; exit 75 ;;
-  approver) echo APPROVED ;;
+  approver)
+    test -z "${SATELLE_VERDICT+x}"
+    test ! -e "$2"
+    test "$(stat -c %a "$(dirname "$2")")" = 700
+    test "$(dirname "$2")" != "$(dirname "$PWD")"
+    printf %s "$2" > "$CAPTURE/verdict-path"
+    if test "${OMIT_FILE:-}" = yes; then echo APPROVED; exit 0; fi
+    echo APPROVED > "$2"
+    echo 'not the declared verdict channel' ;;
   independent)
+    if test -f fixture-check; then
+      sh ./fixture-check
+      printf '%s\n' "$REPLY"
+      exit 0
+    fi
+    test -z "${SATELLE_VERDICT+x}"
     case "$REPLY" in
       timeout) sleep 20 ;;
       invalid) echo 'APPROVED maybe' ;;
       quota) echo 'SATELLE-WAIT quota 2098-01-02T01:02:03Z'; exit 75 ;;
-      *) printf '%s\n' "$REPLY" > "$SATELLE_VERDICT" ;;
+      *) printf '%s\n' "$REPLY" ;;
     esac ;;
 esac
 `
@@ -69,7 +82,7 @@ claude={harness="claude",family="author",launch=["claude"]}
 clone={harness="test",family="author",launch=[%[1]q,"{prompt}"]}
 busy={harness="test",family="B",launch=[%[1]q,"{prompt}"]}
 independent={harness="test",family="C",launch=[%[1]q,"{prompt}"]}
-approver={harness="test",family="D",launch=[%[1]q,"{prompt}"]}
+approver={harness="test",family="D",launch=[%[1]q,"{prompt}","{verdict}"]}
 [rosters]
 review=["clone","busy","independent"%[2]s]
 [judges]
@@ -117,7 +130,7 @@ Do not publish
 	return reviewFixture{c, repo, project, root, capture, id, f}
 }
 
-func (x reviewFixture) present(t *testing.T, content string, mixed bool) factory.Presentation {
+func (x reviewFixture) present(t *testing.T, content string, mixed bool, extra ...func(string)) factory.Presentation {
 	t.Helper()
 	x.c.expect(0, x.repo, "open", x.id, "--no-launch")
 	wt := filepath.Join(x.root, x.id)
@@ -126,6 +139,9 @@ func (x reviewFixture) present(t *testing.T, content string, mixed bool) factory
 	}
 	writeFile(t, filepath.Join(wt, "feature"), content+"\n")
 	git(t, wt, "add", "feature")
+	for _, add := range extra {
+		add(wt)
+	}
 	x.c.expect(0, wt, "commit", "-m", content)
 	x.c.expect(0, wt, "push")
 	x.c.expect(0, wt, "done")
@@ -224,6 +240,45 @@ func TestJudgeFirstRoundApproval(t *testing.T) {
 	}
 	if it := snapshotOf(t, x.project).Items[x.id]; !it.Done || len(it.Rejections) > 0 {
 		t.Fatal(it)
+	}
+	path, err := os.ReadFile(filepath.Join(x.capture, "verdict-path"))
+	if err != nil || !filepath.IsAbs(string(path)) {
+		t.Fatalf("declared verdict path %q: %v", path, err)
+	}
+	if _, err := os.Stat(filepath.Dir(string(path))); !os.IsNotExist(err) {
+		t.Fatalf("private verdict directory was not cleaned up: %v", err)
+	}
+}
+
+func TestJudgeUndeclaredVerdictWaits(t *testing.T) {
+	x := reviewRepo(t, true)
+	p := x.present(t, "stdout", true, func(wt string) {
+		writeFile(t, filepath.Join(wt, "fixture-check"), `set -eu
+if test -n "${SATELLE_VERDICT:-}"; then echo APPROVED > "$SATELLE_VERDICT"; fi
+echo APPROVED > ../verdict
+printf '%s' "${SATELLE_VERDICT-unset}" > "$CAPTURE/channel"
+`)
+		git(t, wt, "add", "fixture-check")
+	})
+	t.Setenv("SATELLE_VERDICT", filepath.Join(x.capture, "inherited"))
+	r := x.run(t, "CHANGES_REQUESTED\nmissing feature:1 AC1 introduced not ready", "wait").Gates[1]
+	if channel, err := os.ReadFile(filepath.Join(x.capture, "channel")); err != nil || string(channel) != "unset" {
+		t.Fatalf("reviewed code saw verdict channel %q: %v", channel, err)
+	}
+	s := snapshotOf(t, x.project)
+	if current, ok := s.PresentedRevision(x.id); !ok || current != p || len(s.Items[x.id].Rejections) > 0 ||
+		r.Cause != "verdict" || len(r.Reviews) != 2 || r.Reviews[1].Result != "wait" || !r.Reviews[1].Tampered {
+		t.Fatalf("unexpected vote or retry: %+v", r)
+	}
+}
+
+func TestJudgeDeclaredFileCannotFallBackToStdout(t *testing.T) {
+	x := reviewRepo(t, false)
+	x.present(t, "file required", false)
+	t.Setenv("OMIT_FILE", "yes")
+	r := x.run(t, "APPROVED", "wait").Gates[1]
+	if r.Cause != "verdict" || len(r.Reviews) != 2 || snapshotOf(t, x.project).Items[x.id].Done {
+		t.Fatalf("missing declared file: %+v", r)
 	}
 }
 

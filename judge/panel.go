@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -162,7 +161,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 					return err
 				}
 				r.Reviews = append(r.Reviews, vote)
-				if vote.Cause != "verdict" {
+				if vote.Cause != "verdict" || vote.Tampered {
 					break
 				}
 			}
@@ -213,6 +212,11 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
 	prompt := instructions
+	if fileChannel(a.Launch) {
+		prompt += "Write only to the verdict file specified by the launcher.\n"
+	} else {
+		prompt += "Return the verdict on stdout only. Do not write any verdict file.\n"
+	}
 	if retry > 0 {
 		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
 	}
@@ -230,7 +234,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		if err := permissions(dir, false); err != nil {
 			return err
 		}
-		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt, Verdict: filepath.Join(filepath.Dir(dir), "verdict")}
+		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt}
 		if a.Harness == "claude" {
 			settings, err := hook.LaunchSettings(x.control, x.p, x.p.Members["self"].Origin)
 			if err != nil {
@@ -242,13 +246,15 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 			}
 		}
 		var launchErr error
-		raw, v.Exit, launchErr = x.Launcher.Launch(ctx, s)
+		raw, v.Exit, launchErr = x.launch(ctx, s)
 		if launchErr != nil {
 			return launchErr
 		}
 		return gate.VerifyReadOnly(ctx, dir, r.result.Revision)
 	})
 	switch {
+	case errors.Is(err, errUndeclaredVerdict):
+		v.Cause, v.Tampered = "verdict", true
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		v.Cause = "timeout"
 	case v.Exit == 75:

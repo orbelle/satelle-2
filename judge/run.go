@@ -224,7 +224,8 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	if g.Combine != "" && g.Combine != "all" {
 		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
 	}
-	b, _ := json.Marshal([]any{name, g, r.skill, roster, x.p.Agents})
+	// Do not reuse votes recorded before isolated launch and verdict channels.
+	b, _ := json.Marshal([]any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents})
 	p := x.presentation
 	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
 		Roster: g.Roster, Candidates: roster, Excluded: excluded,

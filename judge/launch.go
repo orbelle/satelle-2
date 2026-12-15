@@ -13,8 +13,9 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 )
 
-// Launcher starts a fresh session and waits for its verdict. A successful
-// launch returns the exact file (or stdout) bytes; exit 75 denotes quota.
+// Launcher starts a fresh session, waits for it and returns stdout; exit 75
+// denotes quota. Expand {verdict} only in argv, never in the environment.
+// The runner owns channel selection, file reads and cleanup for every launcher.
 type Launcher interface {
 	Launch(context.Context, Session) (output []byte, exit int, err error)
 }
@@ -58,7 +59,7 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "SATELLE_SESSION="+s.Name, "SATELLE_VERDICT="+s.Verdict, "SATELLE_AGENT="+s.Agent)
+	cmd.Env = append(cmd.Env, "SATELLE_SESSION="+s.Name, "SATELLE_AGENT="+s.Agent)
 	if !strings.Contains(strings.Join(s.Launch, "\n"), "{prompt}") {
 		cmd.Stdin = strings.NewReader(s.Prompt)
 	}
@@ -76,12 +77,47 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 		}
 		return stdout.data.Bytes(), exit, err
 	}
+	if stdout.overflow && s.Verdict == "" {
+		return nil, 0, errors.New("verdict exceeds 16 MiB")
+	}
+	return stdout.data.Bytes(), 0, nil
+}
+
+var errUndeclaredVerdict = errors.New("tampering: undeclared verdict beside the review checkout")
+
+func fileChannel(argv []string) bool {
+	for i, arg := range argv {
+		if i > 0 && strings.Contains(arg, "{verdict}") {
+			return true
+		}
+	}
+	return false
+}
+
+func (runner Runner) launch(ctx context.Context, s Session) ([]byte, int, error) {
+	if fileChannel(s.Launch) {
+		private, err := os.MkdirTemp("", "satelle-verdict-")
+		if err != nil {
+			return nil, -1, err
+		}
+		defer os.RemoveAll(private)
+		s.Verdict, err = filepath.Abs(filepath.Join(private, "verdict"))
+		if err != nil {
+			return nil, -1, err
+		}
+	}
+	stdout, exit, err := runner.Launcher.Launch(ctx, s)
+	// The old checkout-relative channel is never legitimate, even for a
+	// file reviewer. Do not follow a link or turn tampering into a retry.
+	if _, statErr := os.Lstat(filepath.Join(filepath.Dir(s.Dir), "verdict")); !os.IsNotExist(statErr) {
+		return nil, exit, errUndeclaredVerdict
+	}
+	if err != nil || exit != 0 || s.Verdict == "" {
+		return stdout, exit, err
+	}
 	info, err := os.Lstat(s.Verdict)
 	if os.IsNotExist(err) {
-		if stdout.overflow {
-			return nil, 0, errors.New("verdict exceeds 16 MiB")
-		}
-		return stdout.data.Bytes(), 0, nil
+		return nil, 0, nil // missing reply: malformed; never fall back to stdout
 	}
 	if err != nil {
 		return nil, 0, err
