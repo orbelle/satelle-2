@@ -42,6 +42,17 @@ long, executable not found or not executable), serve records it once and holds t
 the reason (satelle status, satelle show, tui); it resumes when the applied policy, the satelle binary or the
 agent's executable changes, or when a person runs satelle unpark ITEM.
 
+Concurrent station reviews: a station's judge and approval gates (cold-review and approve, say) are independent
+verdicts on one presentation, so they run concurrently and the station takes one review's latency, not their sum.
+Their reviewer sessions are bounded by [driver] max_reviewers in satelle.toml (sessions at once on this host,
+across every review the driver runs and across a station's gates; 0 or unset: the default, 2) and by each
+roster agent's max_parallel (unset: no per-agent bound). With max_reviewers = 2
+and two eligible agents, or one whose max_parallel is unset or at least 2, both gates' sessions run at once; with
+max_reviewers = 1 or a sole agent at max_parallel = 1 they run one at a time. A quota or cooldown reset one gate's
+reviewer reports is seen by its sibling. The results are recorded together, in the station's declared gate order,
+whichever finishes first. Reviewers never take a performer slot ([driver] max_parallel): coding sessions are
+dispatched while reviews run, and a story ready for review beyond max_reviewers waits without taking one.
+
 Before launching any reviewer, Satelle compares the revision's harness wiring with the applied policy.
 Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. For Claude,
 Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle

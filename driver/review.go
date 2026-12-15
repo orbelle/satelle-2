@@ -18,13 +18,16 @@ import (
 )
 
 // review runs a judge or approval station with the judge runner
-// (judge.Runner), off the sweep: at most one run per item at a time, none
+// (judge.Runner), off the sweep: at most one run per item at a time and
+// at most [driver] max_reviewers runs at once (Sweep), none
 // while an earlier run's wait has not reached its reset or the retry
 // interval. The runner evaluates the station's checks (gate.Evaluate),
 // launches cold reviewer sessions and commits every gate's result in one
 // guarded transaction (factory.RecordReviews) bound to the presentation it
 // reviewed, so a verdict is recorded once: a second run finds the item
-// moved and records nothing.
+// moved and records nothing. Every run shares the driver's reviewer
+// sessions (d.sessions), so at most max_reviewers reviewer sessions run
+// at once across the driver, whatever their stations' gates.
 func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Policy, it *factory.Item) {
 	if _, ok := s.ReviewPresentation(it.ID); !ok {
 		d.wait(it, "a judge station reviews a presentation; nothing current was presented for review")
@@ -48,7 +51,7 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
-		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}}.Run(ctx, d.Factory, d.Control, it.ID)
+		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, d.Factory, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)
 		}

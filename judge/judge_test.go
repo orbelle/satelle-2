@@ -148,7 +148,7 @@ func TestPanelFallbackColdRetryAndAllVotes(t *testing.T) {
 	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base")
 	rev := git("rev-parse", "HEAD")
 	fake := &fakeLauncher{}
-	x := suite{Runner: Runner{fake}, p: &policy.Policy{}, state: &factory.State{}, control: dir,
+	x := suite{Runner: Runner{Launcher: fake}, p: &policy.Policy{}, state: &factory.State{}, control: dir,
 		f: &factory.Factory{Dir: t.TempDir()}, item: &factory.Item{Member: "self"}, reset: map[string]time.Time{}}
 	x.p.Agents = map[string]kernel.Agent{"missing": {Family: "A"}, "first": {Family: "B"}, "second": {Family: "C"}}
 	r := review{def: kernel.Gate{Panel: 2}, roster: []string{"missing", "first", "second"}, timeout: time.Minute,

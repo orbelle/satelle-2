@@ -91,6 +91,7 @@ func assertCitesRejection(t *testing.T, x *driverFixture, s *factory.State, id s
 // recorded for it in the same transaction.
 func TestAFreshRejectionCitesItsOwnResultEvent(t *testing.T) {
 	x := driverRepo(t, false)
+	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "rejected fresh", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "reject-once")
 	s, log := x.until(t, 12, func(s *factory.State) bool {
@@ -110,6 +111,7 @@ func TestAFreshRejectionCitesItsOwnResultEvent(t *testing.T) {
 // rejection's gate.result, not the ledger head (the approval's).
 func TestAReusedRejectionCitesTheOriginalVerdict(t *testing.T) {
 	x := driverRepo(t, false)
+	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "rejected then reused", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "reject-wait-once")
 	s, log := x.until(t, 12, func(s *factory.State) bool {

@@ -27,9 +27,18 @@ type Repository struct {
 
 // Driver is the [driver] table of satelle.toml.
 type Driver struct {
-	// MaxParallel is how many agent sessions the driver keeps running at
-	// once on this host (0: 1).
+	// MaxParallel is how many performer (agent) sessions the driver keeps
+	// running at once on this host (0: 1). Reviewer sessions do not count
+	// against it: they have their own limit, MaxReviewers.
 	MaxParallel int `toml:"max_parallel"`
+	// MaxReviewers is how many judge or approval runs hold a review slot at
+	// once on this host, and how many cold reviewer sessions (judge and
+	// approval gates) run at once across every review the driver runs and
+	// across a station's gates, which run concurrently within a run
+	// (0: DefaultMaxReviewers). Each reviewer agent's own max_parallel bounds
+	// its sessions too. Review runs never take the host check slot, so
+	// checks proceed while reviews run.
+	MaxReviewers int `toml:"max_reviewers" json:",omitempty"`
 	// Redispatch is how many times a story whose session lapsed or ended
 	// without satelle done is dispatched again at the same station before
 	// it is held as abandoned (0: 1, SPEC 8.1).
@@ -40,10 +49,6 @@ type Driver struct {
 	// DefaultGitName <DefaultGitEmail>.
 	GitName  string `toml:"git_name" json:",omitempty"`
 	GitEmail string `toml:"git_email" json:",omitempty"`
-	// MaxReviewers is how many judge or approval runs hold a review slot at
-	// once on this host (0: DefaultMaxReviewers). Review runs never take the
-	// host check slot, so checks proceed while reviews run.
-	MaxReviewers int `toml:"max_reviewers" json:",omitempty"`
 }
 
 // DefaultMaxReviewers bounds concurrent review runs when [driver] declares no

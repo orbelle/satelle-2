@@ -26,10 +26,24 @@ func (x *suite) wait(r *factory.CheckResult, cause string, reason error) error {
 	return err
 }
 
+// noteReset records the reset an unavailable reviewer waits on; a
+// sibling gate running concurrently reads it (resetOf).
 func (x *suite) noteReset(a factory.ReviewAttempt) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	if reset, err := time.Parse(time.RFC3339, a.Reset); err == nil && reset.After(x.reset[a.Agent]) {
+		if x.reset == nil {
+			x.reset = map[string]time.Time{}
+		}
 		x.reset[a.Agent] = reset
 	}
+}
+
+// resetOf is the reset agent waits on (zero: none known).
+func (x *suite) resetOf(agent string) time.Time {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.reset[agent]
 }
 
 // Reuse a valid verdict when a sibling or another panel seat waited. A
@@ -166,29 +180,59 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		return 1
 	})
+	// cooling reports whether agent waits on a reset, noting it.
+	cooling := func(agent string) bool {
+		until := x.resetOf(agent)
+		if !until.After(time.Now()) {
+			return false
+		}
+		if r.Excluded == nil {
+			r.Excluded = map[string]string{}
+		}
+		r.Excluded[agent] = "reset " + until.UTC().Format(time.RFC3339)
+		if earliest.IsZero() || until.Before(earliest) {
+			earliest = until
+		}
+		return true
+	}
 	for _, agent := range agents {
 		vote, ok := votes[agent]
 		if !ok {
-			if until := x.reset[agent]; until.After(time.Now()) {
-				if r.Excluded == nil {
-					r.Excluded = map[string]string{}
-				}
-				r.Excluded[agent] = "reset " + until.UTC().Format(time.RFC3339)
-				if earliest.IsZero() || until.Before(earliest) {
-					earliest = until
-				}
+			if cooling(agent) {
 				continue
 			}
+			// Wait for a place under max_reviewers and the agent's
+			// max_parallel, then look again: a sibling gate's session may
+			// have met the agent's quota meanwhile.
+			if err := review.turn(ctx); err != nil {
+				return x.wait(r, "launch", fmt.Errorf("waiting for the previous gate: %w", err))
+			}
+			release, err := x.acquire(ctx, agent)
+			if err != nil {
+				return x.wait(r, "launch", fmt.Errorf("waiting for a reviewer session: %w", err))
+			}
+			if cooling(agent) {
+				release()
+				continue
+			}
+			review.begun()
 			for attempt := 0; attempt < 2; attempt++ {
 				vote, err = x.attempt(ctx, repo, agent, input, review, attempt)
 				if err != nil {
+					release()
 					return err
 				}
 				r.Reviews = append(r.Reviews, vote)
+				if vote.Result == "wait" {
+					// Note a quota or cooldown reset before release, so a
+					// sibling gate waiting in acquire sees it when it wakes.
+					x.noteReset(vote)
+				}
 				if vote.Cause != "verdict" || vote.Tampered {
 					break
 				}
 			}
+			release()
 		} else {
 			r.Reviews = append(r.Reviews, vote)
 		}
@@ -197,7 +241,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		if vote.Result == "wait" {
 			unavailable = &vote
 			x.noteReset(vote)
-			if until := x.reset[agent]; until.After(time.Now()) && (earliest.IsZero() || until.Before(earliest)) {
+			if until := x.resetOf(agent); until.After(time.Now()) && (earliest.IsZero() || until.Before(earliest)) {
 				earliest = until
 			}
 			if vote.Cause == "verdict" || ctx.Err() != nil {
@@ -247,16 +291,26 @@ func execOnly(reviews []factory.ReviewAttempt, earliest time.Time) bool {
 	return true
 }
 
+// acquire takes a reviewer session's place under [driver] max_reviewers
+// and the agent's max_parallel (no bound without Sessions) and returns its
+// release.
+func (x *suite) acquire(ctx context.Context, agent string) (func(), error) {
+	if x.Sessions == nil {
+		return func() {}, nil
+	}
+	return x.Sessions.Acquire(ctx, agent, x.p.Driver.ReviewLimit(), x.p.Agents[agent].MaxParallel)
+}
+
 // verdictContract restates, in a pointer prompt, the output the full
 // review prompt defines.
 const verdictContract = "Print only the verdict in the format that file defines: exactly APPROVED alone, or CHANGES_REQUESTED " +
 	"followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). Print nothing else, no Markdown or commentary, and write no verdict file."
 
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
-	ctx, cancel := context.WithTimeout(parent, r.timeout)
-	defer cancel()
 	a := x.p.Agents[agent]
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
+	ctx, cancel := context.WithTimeout(parent, r.timeout)
+	defer cancel()
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
 	prompt := instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
 	if retry > 0 {
