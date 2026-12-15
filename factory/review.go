@@ -33,25 +33,51 @@ type ReviewAttempt struct {
 // Neither a push alone nor a presentation before a new lease is sufficient.
 func (s *State) ReviewPresentation(id string) (Presentation, bool) {
 	it := s.Items[id]
+	p, ok := s.lastPresentation(it)
+	if !ok || p.Policy != s.Policy.Revision {
+		return Presentation{}, false
+	}
+	if s.Policy.Workflows[it.Workflow].Stations[it.Station].Worktree {
+		if current, ok := s.PresentedRevision(id); !ok || current != p {
+			return Presentation{}, false
+		}
+	}
+	return p, true
+}
+
+// StalePresentation is the presentation an item's review would take but
+// for its policy: the last present event of its epoch, of its recorded tip
+// and base, made under an earlier applied policy than the one in force. A
+// policy applied after an item presented leaves it so (its review refuses
+// a presentation of another policy); the driver reconciles it once
+// (ReconcilePresentation). ok is false when the item's last presentation is
+// current, of another revision, base or epoch, or when it has none.
+func (s *State) StalePresentation(id string) (Presentation, bool) {
+	p, ok := s.lastPresentation(s.Items[id])
+	if !ok || p.Policy == "" || p.Policy == s.Policy.Revision {
+		return Presentation{}, false
+	}
+	return p, true
+}
+
+// lastPresentation is the item's last present event when it is of the
+// item's epoch, recorded tip and base, with no push in flight: whatever
+// policy it was made under. Only the last present event counts.
+func (s *State) lastPresentation(it *Item) (Presentation, bool) {
 	if it == nil || it.Git == nil || it.Git.Pending != "" || s.Policy == nil || !active(it) {
 		return Presentation{}, false
 	}
 	for i := len(s.Events) - 1; i >= 0; i-- {
 		e := s.Events[i]
-		if e.Subject != id || e.Operation != OpPresent {
+		if e.Subject != it.ID || e.Operation != OpPresent {
 			continue
 		}
 		var p Presentation
 		if json.Unmarshal([]byte(e.Evidence), &p) != nil || e.Epoch != it.Epoch ||
-			p.Policy != s.Policy.Revision || p.Revision != it.Git.Pushed || p.Base != it.Git.Base {
-			break
+			p.Revision != it.Git.Pushed || p.Base != it.Git.Base {
+			return Presentation{}, false
 		}
 		p.Station, p.By, p.Seq, p.Epoch = e.Station, e.Actor, e.Sequence, e.Epoch
-		if s.Policy.Workflows[it.Workflow].Stations[it.Station].Worktree {
-			if current, ok := s.PresentedRevision(id); !ok || current != p {
-				break
-			}
-		}
 		return p, true
 	}
 	return Presentation{}, false

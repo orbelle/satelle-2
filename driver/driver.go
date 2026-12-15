@@ -316,6 +316,14 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		if judged && !presented && !st.Performed() {
+			if p, stale := s.StalePresentation(it.ID); stale {
+				// A policy applied after the story presented: settled once
+				// (route back or re-present), worked from the next sweep.
+				d.reconcilePolicy(s, it, p)
+				continue
+			}
+		}
 		switch {
 		case len(st.Outputs) > 0:
 			// Declared outputs are presented with satelle attach: until it

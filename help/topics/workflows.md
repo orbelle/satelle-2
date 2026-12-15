@@ -24,6 +24,20 @@ FORMAT
       mode                                 per-station observe | enforce
     [migrate.from.<version>] stations = { old = "new" }   station map when version increments
 
+Changing a workflow under items in flight (satelle policy apply): a changed workflow takes a higher version; a
+removed or renamed station needs a [migrate.from.<old version>] map for the items on it (otherwise apply is
+refused). A story already past its checks and waiting at a judge or approval station keeps a presentation of the
+policy it was presented under, which no review accepts after the apply. The driver reconciles such a story once,
+automatically, before reviewing it: when the new policy inserted a station, or changed the gates, a gate's
+definition, the mode or the action of a station, between the station that presented and the judge station, the
+story returns to the earliest such station (item.return, cause policy, round 0, no person), so for example a newly
+inserted update = { action = "rebase" } station rebases and presents it under the new policy, and a check station
+whose gates changed checks it again and passes it on presented under the new policy. When no station in between
+changed, the story's recorded tip and base are presented again under the new policy (a present event by satelle in
+its epoch) and its review proceeds. No round is spent either way. satelle validate --plan previews each of these
+beside the migrations, and a person with role owner can return any item by hand with
+satelle return ITEM --to STATION --why REASON (satelle help commands).
+
 Which workflow a new story goes on (satelle.toml, read from the applied policy, never the working tree):
 
     [members.<m>]       default_workflow = "delivery"

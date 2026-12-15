@@ -79,6 +79,34 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	}()
 }
 
+// reconcilePolicy settles, once, an item at a judge station whose
+// presentation p was made under an earlier policy than the applied one (a
+// policy applied while it was reviewed, or after check stations took its
+// presentation): it reads the policy p was made under from the control
+// repository, plans the settlement (factory.PlanReconcile: back to the
+// earliest station the applied policy inserted or changed, else a
+// re-presentation) and records it in a guarded transaction against the
+// state the sweep read, so a second sweep finds the item settled.
+func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item, p factory.Presentation) {
+	var old *factory.PolicyView
+	if was, err := policy.Load(d.Control, p.Policy); err == nil {
+		v := factory.ProcessView(p.Policy, was.Process)
+		old = &v
+	} else {
+		d.logf("%s: the policy %s it was presented under cannot be read: %v", it.ID, short(p.Policy), err)
+	}
+	r := factory.PlanReconcile(it, p, old, s.Policy.View())
+	if err := d.Factory.ReconcilePresentation(s, r); err != nil {
+		d.logf("%s: reconcile at %s after policy %s: %v", it.ID, it.Station, short(s.Policy.Revision), err)
+		return
+	}
+	if r.To != "" {
+		d.logf("%s: returned from %s to %s under policy %s: %s", it.ID, it.Station, r.To, short(r.Policy), r.Why)
+		return
+	}
+	d.logf("%s: presented again at %s under policy %s: %s", it.ID, it.Station, short(r.Policy), r.Why)
+}
+
 // reason is the text of a result's output blob on one line, clipped.
 func (d *Driver) reason(digest string) string {
 	b, err := d.Factory.Blob(digest)

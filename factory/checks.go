@@ -281,6 +281,11 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
 		}
+		// Gates of the applied policy passed the revision presented under
+		// an earlier one (a story routed back here after a policy apply):
+		// it goes on presented under the applied policy, so the judge
+		// station downstream reviews it.
+		s.representChecked(it, first.Revision, first.Base, first.Policy)
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})

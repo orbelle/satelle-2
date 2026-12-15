@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -62,7 +63,14 @@ func validateCommand(args []string) error {
 	}
 	if *plan {
 		printPlan(p)
-		if err := printMigrations(ledgerState, p); err != nil {
+		load := func(rev string) (factory.PolicyView, error) {
+			was, err := policy.Load(repo, rev)
+			if err != nil {
+				return factory.PolicyView{}, err
+			}
+			return factory.ProcessView(rev, was.Process), nil
+		}
+		if err := printMigrations(os.Stdout, ledgerState, p, load); err != nil {
 			return fmt.Errorf("%w: %w", errAgentStopped, err)
 		}
 	}
@@ -140,10 +148,15 @@ func printPlan(p *policy.Policy) {
 
 // printMigrations previews what policy apply of p would do to the items
 // in flight in the ledger: each migration its maps make, or the error
-// that would refuse the apply. With no ledger there is nothing to move.
-func printMigrations(s *factory.State, p *policy.Policy) error {
+// that would refuse the apply, and then each reconciliation the driver
+// would make after it (factory.PreviewReconciles): a story at a judge
+// station whose presentation would predate the applied policy returns to
+// the earliest station p inserted or changed, or is presented again. load
+// reads the policy an already stale presentation was made under. With no
+// ledger there is nothing to move.
+func printMigrations(w io.Writer, s *factory.State, p *policy.Policy, load func(string) (factory.PolicyView, error)) error {
 	if s == nil {
-		fmt.Println("No ledger; item migrations not previewed.")
+		fmt.Fprintln(w, "No ledger; item migrations not previewed.")
 		return nil
 	}
 	moves, err := factory.PreviewMigrations(s, p.Process, p.Revision)
@@ -151,10 +164,21 @@ func printMigrations(s *factory.State, p *policy.Policy) error {
 		return fmt.Errorf("policy apply would be refused: %w", err)
 	}
 	for _, m := range moves {
-		fmt.Printf("would migrate %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
+		fmt.Fprintf(w, "would migrate %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
 	}
 	if len(moves) == 0 {
-		fmt.Println("No item migrations: every item in flight stays on its station.")
+		fmt.Fprintln(w, "No item migrations: every item in flight stays on its station.")
+	}
+	reconciles := factory.PreviewReconciles(s, p.Process, p.Revision, load)
+	for _, r := range reconciles {
+		if r.To != "" {
+			fmt.Fprintf(w, "would return %s %s/%s -> %s after apply: %s\n", r.Item, r.Workflow, r.Station, r.To, r.Why)
+			continue
+		}
+		fmt.Fprintf(w, "would present %s again at %s/%s after apply: %s\n", r.Item, r.Workflow, r.Station, r.Why)
+	}
+	if len(reconciles) == 0 {
+		fmt.Fprintln(w, "No post-apply reconciliations: no item at a judge station holds a presentation the apply would make stale.")
 	}
 	return nil
 }
