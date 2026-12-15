@@ -229,6 +229,21 @@ func TestHelpDocumentsScriptsPlaceholder(t *testing.T) {
 	}
 }
 
+// AC7: satelle help gates documents resource on command checks and the slot
+// rules; satelle help workflows documents [driver] max_reviewers.
+func TestHelpDocumentsSlots(t *testing.T) {
+	gates, _ := Lookup("gates")
+	for _, want := range []string{"resource = \"go-test\"", "gates.<name>.resource", "Builtin checks (fields", "max_reviewers"} {
+		if !strings.Contains(gates.Body, want) {
+			t.Errorf("AC7: help gates lacks %q", want)
+		}
+	}
+	workflows, _ := Lookup("workflows")
+	if !strings.Contains(workflows.Body, "max_reviewers = 2") || !strings.Contains(workflows.Body, "never takes the host check slot") {
+		t.Error("AC7: help workflows lacks [driver] max_reviewers")
+	}
+}
+
 // AC5 (x02 C1, C3, C5): help release presents no unbuilt pack command as
 // runnable, documents the detached check checkout under the driver's temp
 // directory and the land command's inherited environment and credentials,

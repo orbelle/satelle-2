@@ -103,8 +103,10 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if err != nil {
 		return Result{}, err
 	}
+	// A review holds one of [driver] max_reviewers review slots, never the
+	// host check slot: checks keep running while long reviews are under way.
 	queued := time.Now()
-	slot, queueErr := gate.Acquire(ctx)
+	slot, queueErr := gate.AcquireReview(ctx, p.Driver.ReviewLimit())
 	delay := time.Since(queued).Milliseconds()
 	if slot != nil {
 		defer slot.Close()

@@ -217,6 +217,9 @@ func (p Process) diagnosePool() Diagnostics {
 	if p.Driver.MaxParallel < 0 || p.Driver.Redispatch < 0 {
 		out = append(out, diagnostic(repoFile, "driver", "negative driver limit", "the driver cannot honour it", "use non-negative max_parallel and redispatch"))
 	}
+	if p.Driver.MaxReviewers < 0 {
+		out = append(out, diagnostic(repoFile, "driver.max_reviewers", "negative max_reviewers", "no review run could take a review slot", fmt.Sprintf("use a positive max_reviewers, or omit it for the default %d", DefaultMaxReviewers)))
+	}
 	return out
 }
 
