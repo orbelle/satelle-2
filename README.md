@@ -117,6 +117,8 @@ for the complete two-story example, pooled work and trusted adapter boundary.
 ```sh
 make test           # unit, integration and acceptance tests
 make release-check  # mandatory; reruns fresh tests and checks the baseline
+make check          # the forge's check in one command: gofmt, go vet, JSON test run, check-goals
+                    # (a package with no tests fails it: check-goals blocks on any skip)
 go test -race -count=1 ./...
 ```
 

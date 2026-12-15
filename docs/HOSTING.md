@@ -11,14 +11,45 @@ ledger, authority grants, token lookup files, and blobs. **All principals can
 read all ledger data and blobs.** Keep owner credentials off agent accounts.
 Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
+## Naming and the public surface
+
+**Naming** (owner decision, December 2026): Satelle 2 has two components, the
+hub (`satelle-hub`, the internal ledger writer) and the server
+(`satelle-server`, the public service with sign-in, the landing page and the
+hub protocol). The server's binary, command directory, Dockerfile, image and
+`SATELLE_DEV_*` settings are still called `satelle-dev` in this document; a
+later story renames them `satelle-server`. Hosted names that would collide
+with 1.x, which still owns `satelle-server` (its Fly app, repository and
+image), use an interim name with a 2 until 1.x is parked, and are renamed
+then.
+
+**One public surface** (owner decision, December 2026): the server
+(`satelle-dev`, which the owner also calls satelle-2-server) is the only
+public surface of a hosted factory. Every client request (`satelle sync`,
+`status`, `tui`, `login`) goes to it; it authenticates and then serves the hub
+protocol. The hub is not exposed on its own: today it is embedded in the
+server's process (one writer); if it is ever split into its own process, it
+listens only on the private network and accepts only the server. `satelle hub
+serve` with token files remains for local and self-hosted use and is never the
+hosted surface. The hosted image and the hosted Fly app are the server's, not
+a hub's.
+
+**Not yet aligned (left unchanged here):** the `ghcr.io/orbelle/satelle-hub`
+image contract below and the `deploy` job of `.github/workflows/image.yml`,
+which swaps that image into `HUB_FLY_APP` in the `hub-production` environment,
+describe the token-file deployment that predates this decision. They stay
+until a story moves the hosted app to the server image; read them as
+token-file mode, not as the hosted surface of Satelle 2.
+
 ## Two authentication modes
 
 - **Sign-in mode (target, SPEC 17.3; delivered by `docs/stories-login/`).** A
   separate image, `ghcr.io/orbelle/satelle-dev`, runs `satelle-dev serve`
   (`cmd/satelle-dev`): a landing page,
-  sign-in through the upstream OpenID Connect provider (for satelle.dev's
-  deployment, the WorkOS environment satelle.dev already uses, with a separate
-  client registered for satelle-dev) and the hub. People run
+  sign-in through the upstream OpenID Connect provider (for the hosted
+  deployment, an OAuth application of the owner's Clerk production instance;
+  any provider meeting the provider requirements of SPEC 17.3 works) and the
+  hub. Identities are not shared with satelle.dev (version 1 uses WorkOS). People run
   `satelle login URL`; headless machines run `satelle login URL --device`
   and a person approves them in a browser; the driver gives each agent session
   a lease credential. Nobody carries a token file, and there is no seed token.
@@ -42,7 +73,8 @@ the hub with token files.
 
 ### Image and tags
 
-- **Image:** `ghcr.io/orbelle/satelle-hub` (distinct from `satelle`, the CLI,
+- **Image:** `ghcr.io/orbelle/satelle-hub`, token-file mode (local and
+  self-hosted; not the hosted surface, see above) (distinct from `satelle`, the CLI,
   and `satelle-server`, version 1; OCI `source` and `revision` labels still
   point at `orbelle/satelle-2` so the package links to this repository).
 - **Tags:** `:<commit-sha>` (immutable, built from `main`), `:<version>`
@@ -162,7 +194,7 @@ In sign-in mode `satelle-dev serve` reads these instead of `SATELLE_SEED_TOKEN`:
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret; the only secret the image reads |
-| `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name accounts are keyed under; use satelle.dev's namespace so identities match |
+| `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim) |
 
 Registering the client at the provider and placing the secret are
@@ -222,10 +254,38 @@ Steps below mark whether **Infrastructure** (`satelle-server-infra`) or the
 ### 1. Provision and first deploy *(Infrastructure)*
 
 **Sign-in mode:** in place of step 2 below, register a confidential OIDC client
-for satelle-dev at the provider (redirect URI `<base>/auth/callback`, scopes
+for satelle-dev at a provider meeting SPEC 17.3's provider requirements (redirect URI `<base>/auth/callback`, scopes
 `openid email profile`), set the settings and the client secret from the table
 above, and set `SATELLE_DEV_OWNER_EMAIL` and `SATELLE_DEV_OWNER_PRINCIPAL`.
 No seed token is generated.
+
+**Clerk (the hosted deployment).** The owner, in the Clerk Dashboard
+(https://dashboard.clerk.com):
+
+1. Selects the application's **Production** instance, creating it if needed
+   (it needs a domain the owner controls and the DNS records the **Domains**
+   page lists). Its issuer is the Frontend API URL, `https://clerk.<domain>`.
+   A **Development** instance (issuer `https://<slug>.clerk.accounts.dev`) is
+   for trials only: a relaxed security posture, 100 users by default, and its
+   own user ids, so it needs its own namespace and volume.
+2. Requires an email address, verified, for every user, so that ID tokens carry
+   `email` and `email_verified: true` (the owner binding needs both).
+3. Opens **OAuth applications**, selects **Add application**, then **Create
+   OAuth application**: name `satelle-server`, scopes `openid`, `email` and
+   `profile`. Copies the **Client Secret** from the dialog; Clerk shows it once.
+4. On the application's page: copies the **Client ID**; adds the redirect URI
+   `https://<host>/auth/callback` exactly; leaves **Public** off (a
+   confidential client); makes sure **Require PKCE** is on (Clerk turns it on by
+   default for newly created instances; check it on an older one). The consent
+   screen may stay on.
+5. Opens `<issuer>/.well-known/openid-configuration` and copies its `issuer`
+   value exactly (Clerk's has no trailing slash).
+
+The owner hands infrastructure `SATELLE_DEV_OIDC_ISSUER` (that issuer),
+`SATELLE_DEV_OIDC_CLIENT_ID`, `SATELLE_DEV_OIDC_CLIENT_SECRET` (privately, as
+the secret), `SATELLE_DEV_OIDC_NAMESPACE=clerk` and the redirect URI used.
+Until story 01c (`docs/stories-login/01c-clerk-compatibility.md`) lands,
+satelle-dev refuses Clerk's ID tokens, which carry no `auth_time`.
 
 Infrastructure provisions the host from the image contract above:
 
