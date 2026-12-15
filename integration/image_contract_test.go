@@ -78,9 +78,64 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 	}
 }
 
+// yamlJobSection returns the body of job name under the top-level jobs: block.
+func yamlJobSection(wf, name string) (string, bool) {
+	lines := strings.Split(wf, "\n")
+	inJobs := false
+	start := -1
+	prefix := "  " + name + ":"
+	for i, line := range lines {
+		if !inJobs {
+			if strings.TrimSpace(line) == "jobs:" && !strings.HasPrefix(line, " ") {
+				inJobs = true
+			}
+			continue
+		}
+		if start < 0 {
+			if line == prefix {
+				start = i
+			}
+			continue
+		}
+		if len(line) > 0 && !strings.HasPrefix(line, " ") {
+			return strings.Join(lines[start:i], "\n"), true
+		}
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			return strings.Join(lines[start:i], "\n"), true
+		}
+	}
+	if start >= 0 {
+		return strings.Join(lines[start:], "\n"), true
+	}
+	return "", false
+}
+
+// yamlConcurrencyGroup extracts the concurrency group value from a YAML block.
+func yamlConcurrencyGroup(block string) string {
+	lines := strings.Split(block, "\n")
+	inConc := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inConc {
+			if trimmed == "concurrency:" {
+				inConc = true
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "group:"); ok {
+			return strings.TrimSpace(rest)
+		}
+		if trimmed != "" && !strings.HasPrefix(trimmed, "cancel-in-progress:") {
+			break
+		}
+	}
+	return ""
+}
+
 // TestHubImageWorkflowContract pins .github/workflows/image.yml: main-only,
-// path-filtered, ubuntu-only, cancelling concurrency, GHCR publish, and an
-// optional Fly image-only swap that never applies config or secrets.
+// path-filtered, ubuntu-only, per-job concurrency (cancelling for image,
+// non-cancelling for deploy), GHCR publish to github.repository, and an
+// optional Fly image-only immediate swap that never applies config or secrets.
 func TestHubImageWorkflowContract(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "image.yml"))
@@ -97,16 +152,15 @@ func TestHubImageWorkflowContract(t *testing.T) {
 		"'go.sum'",
 		"'Dockerfile'",
 		"'.github/workflows/image.yml'",
-		"cancel-in-progress: true",
 		"runs-on: ubuntu-latest",
-		"ghcr.io/orbelle/satelle-2-hub",
+		"ghcr.io/${{ github.repository }}",
+		"org.opencontainers.image.source=https://github.com/${{ github.repository }}",
+		"org.opencontainers.image.revision=${{ github.sha }}",
 		"${GHCR_IMAGE}:${{ github.sha }}",
 		"${GHCR_IMAGE}:main",
 		"vars.HUB_FLY_APP != ''",
 		"secrets.FLY_API_TOKEN",
 		"registry.fly.io/${{ vars.HUB_FLY_APP }}",
-		"flyctl deploy --app",
-		"--image",
 		"actions/checkout@v6",
 		"docker/login-action@v3",
 		"superfly/flyctl-actions/setup-flyctl@master",
@@ -117,6 +171,7 @@ func TestHubImageWorkflowContract(t *testing.T) {
 	}
 
 	for _, banned := range []string{
+		"ghcr.io/orbelle/satelle-2-hub",
 		"pull_request:",
 		"matrix:",
 		"macos-",
@@ -130,10 +185,104 @@ func TestHubImageWorkflowContract(t *testing.T) {
 			t.Errorf("image.yml must not contain %q", banned)
 		}
 	}
+
+	header, _, ok := strings.Cut(wf, "\njobs:\n")
+	if !ok {
+		t.Fatal("image.yml missing top-level jobs: block")
+	}
+	if strings.Contains(header, "concurrency:") {
+		t.Error("image.yml must set concurrency per job, not at workflow level (so a newer push cannot cancel an in-flight deploy)")
+	}
+
+	imageJob, ok := yamlJobSection(wf, "image")
+	if !ok {
+		t.Fatal("image.yml missing image job")
+	}
+	imageGroup := yamlConcurrencyGroup(imageJob)
+	if imageGroup == "" {
+		t.Error("image job missing concurrency group")
+	}
+	if !strings.Contains(imageJob, "cancel-in-progress: true") {
+		t.Error("image job must set cancel-in-progress: true")
+	}
+	if !strings.Contains(imageJob, "GHCR_IMAGE: ghcr.io/${{ github.repository }}") {
+		t.Error("image job must publish to ghcr.io/${{ github.repository }}")
+	}
+
+	deployJob, ok := yamlJobSection(wf, "deploy")
+	if !ok {
+		t.Fatal("image.yml missing deploy job")
+	}
+	deployGroup := yamlConcurrencyGroup(deployJob)
+	if deployGroup == "" {
+		t.Error("deploy job missing concurrency group")
+	}
+	if deployGroup == imageGroup {
+		t.Errorf("deploy job concurrency group %q must be distinct from image job group", deployGroup)
+	}
+	if !strings.Contains(deployJob, "cancel-in-progress: false") {
+		t.Error("deploy job must set cancel-in-progress: false")
+	}
+	if strings.Contains(deployJob, "cancel-in-progress: true") {
+		t.Error("deploy job must not set cancel-in-progress: true")
+	}
+	if !strings.Contains(deployJob, "GHCR_IMAGE: ghcr.io/${{ github.repository }}") {
+		t.Error("deploy job must pull from ghcr.io/${{ github.repository }}")
+	}
+
+	foundDeploy := false
+	for _, line := range strings.Split(deployJob, "\n") {
+		if !strings.Contains(line, "flyctl deploy") {
+			continue
+		}
+		foundDeploy = true
+		for _, flag := range []string{"--app", "--image", "--strategy immediate"} {
+			if !strings.Contains(line, flag) {
+				t.Errorf("flyctl deploy command %q missing %q", strings.TrimSpace(line), flag)
+			}
+		}
+	}
+	if !foundDeploy {
+		t.Error("deploy job missing flyctl deploy command")
+	}
+}
+
+// TestPlatformChecksWorkflowContract pins .github/workflows/platforms.yml:
+// pull_request and workflow_dispatch only (no push trigger), ubuntu-only, and
+// cancelling concurrency.
+func TestPlatformChecksWorkflowContract(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "platforms.yml"))
+	if err != nil {
+		t.Fatalf("read .github/workflows/platforms.yml: %v", err)
+	}
+	wf := executableYAML(string(raw))
+
+	for _, want := range []string{
+		"pull_request:",
+		"workflow_dispatch:",
+		"cancel-in-progress: true",
+		"os: [ubuntu-latest]",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("platforms.yml missing required contract item %q", want)
+		}
+	}
+
+	for _, banned := range []string{
+		"push:",
+		"macos-",
+		"windows-",
+	} {
+		if strings.Contains(wf, banned) {
+			t.Errorf("platforms.yml must not contain %q", banned)
+		}
+	}
 }
 
 // TestHostingContractHasNoFlyCLI ensures docs/HOSTING.md stays an image
-// contract + operator runbook without Fly provisioning commands.
+// contract + operator runbook without Fly provisioning commands, and names the
+// published GHCR repository consistently with README.md.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
@@ -143,7 +292,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	doc := string(raw)
 
 	for _, want := range []string{
-		"ghcr.io/orbelle/satelle-2-hub",
+		"ghcr.io/orbelle/satelle-2",
 		"--behind-proxy",
 		"private:8080",
 		"/healthz",
@@ -154,6 +303,10 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/HOSTING.md missing image contract item %q", want)
 		}
+	}
+
+	if strings.Contains(doc, "ghcr.io/orbelle/satelle-2-hub") {
+		t.Error("docs/HOSTING.md must use ghcr.io/orbelle/satelle-2, not ghcr.io/orbelle/satelle-2-hub")
 	}
 
 	for _, banned := range []string{
@@ -167,5 +320,16 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		if strings.Contains(doc, banned) {
 			t.Errorf("docs/HOSTING.md must not contain Fly CLI command %q; infrastructure owns Fly operations", banned)
 		}
+	}
+
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	if !strings.Contains(string(readme), "ghcr.io/orbelle/satelle-2") {
+		t.Error("README.md missing published image name ghcr.io/orbelle/satelle-2")
+	}
+	if strings.Contains(string(readme), "ghcr.io/orbelle/satelle-2-hub") {
+		t.Error("README.md must not reference ghcr.io/orbelle/satelle-2-hub")
 	}
 }
