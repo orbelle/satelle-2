@@ -222,8 +222,8 @@ func (p Process) diagnosePool() Diagnostics {
 
 var (
 	launchPlaceholder = regexp.MustCompile(`\{[a-zA-Z_][a-zA-Z0-9_-]*\}`)
-	performerVars     = []string{"{prompt}", "{settings}", "{session}", "{dir}", "{context}", "{log}", "{model}", "{item}", "{epoch}"}
-	judgeVars         = []string{"{prompt}", "{session}", "{settings}"}
+	performerVars     = []string{"{prompt}", PromptFilePlaceholder, "{settings}", "{session}", "{dir}", "{context}", "{log}", "{model}", "{item}", "{epoch}"}
+	judgeVars         = []string{"{prompt}", PromptFilePlaceholder, "{session}", "{settings}"}
 )
 
 // diagnoseLaunchPlaceholders reports any placeholder in an agent's launch argv

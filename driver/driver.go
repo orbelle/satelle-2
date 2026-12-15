@@ -888,7 +888,8 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	defer logFile.Close()
-	vars := Vars{Prompt: prompt, Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
+	vars := Vars{Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
+	vars.promptVars(agent.Launch, prompt, contextPath)
 	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {
 		settings, err := hook.LaunchSettings(d.Control, pol, d.Origin)
 		if err != nil {

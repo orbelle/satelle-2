@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -228,6 +229,11 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	return nil
 }
 
+// verdictContract restates, in a pointer prompt, the output the full
+// review prompt defines.
+const verdictContract = "Print only the verdict in the format that file defines: exactly APPROVED alone, or CHANGES_REQUESTED " +
+	"followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). Print nothing else, no Markdown or commentary, and write no verdict file."
+
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
@@ -252,7 +258,10 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		if err := permissions(dir, false); err != nil {
 			return err
 		}
-		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt}
+		// A prompt file goes beside the read-only checkout, in the private
+		// directory gate.Detached removes, never into the reviewed tree.
+		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
+			PromptDir: filepath.Dir(dir), Contract: verdictContract}
 		if a.Harness == "claude" {
 			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {
