@@ -2,7 +2,7 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL and -token-file PATH (remote hub, v2.1 commands only)
+    your OS user), -server URL and -token-file PATH (remote hub, tui and v2.1 commands)
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
@@ -26,6 +26,21 @@ Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
+    satelle member add NAME --checkout P --worktrees W
+                                                   where a member's checkout and story worktrees live on this host
+                                                   (machine-local .satelle/members.local.toml)
+Work
+    satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
+                                                   on story/ITEM under the member's root and runs CMD there (default
+                                                   claude; a claude command gets the applied hooks and autoMode as
+                                                   --settings); the session's hooks bind to the lease and renew it
+Agent commands (run in a story worktree; they act on its lease)
+    satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
+                                                   recorded as would_refuse (observe) or refused (enforce)
+    satelle push                                   push the story branch, and only it, from the recorded tip; a remote
+                                                   that moved is a fault with cause diverged, its tip kept as orphan/
+    satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
+                                                   (the gates run afterwards, not in the session)
 Operator
     satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
 Read
@@ -33,9 +48,13 @@ Read
     satelle status --json                          the monitor frame; satelle status prints the full ledger
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
+    satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
+                                                   --json streams changes; remote: --hub URL --actor NAME --token-file PATH
+                                                   Tab switches views, arrows select, Enter opens/closes details,
+                                                   m toggles mine/all, q quits. Answering is a later stage.
 
-Later stages: install for grok, pi and cursor, pack, member add, serve, work, tui, pull, open, answer, resume, cancel, escape,
-and the agent commands (context, run, commit, push, attach, done, fault, ask).
+Later stages: install for grok, pi and cursor, pack, serve, work, pull, answer, resume, cancel, escape,
+and the agent commands context, run, attach, fault and ask.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

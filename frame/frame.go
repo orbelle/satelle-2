@@ -1,9 +1,12 @@
 // Package frame is the monitor model (SPEC 16, appendix A.7): the one view
-// that satelle status --json prints and satelle tui will render.
+// that satelle status --json prints and satelle tui renders.
 package frame
 
 import (
+	"encoding/json"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -12,16 +15,17 @@ import (
 )
 
 type Frame struct {
-	Factory string `json:"factory"`
-	Policy  string `json:"policy"`
-	Mode    string `json:"mode"`
-	Hub     Hub    `json:"hub"`
-	At      string `json:"at"`
-	View    string `json:"view"`
-	// Ledger is not in A.7; it lets a reader check which head it saw.
-	Ledger    Ledger     `json:"ledger"`
-	Stories   []Story    `json:"stories"`
-	Approvals []Approval `json:"approvals"`
+	Factory     string     `json:"factory"`
+	Policy      string     `json:"policy"`
+	Mode        string     `json:"mode"`
+	Hub         Hub        `json:"hub"`
+	At          string     `json:"at"`
+	View        string     `json:"view"`
+	Ledger      Ledger     `json:"ledger"`
+	Stories     []Story    `json:"stories"`
+	Approvals   []Approval `json:"approvals"`
+	NoWorkflows bool       `json:"no_workflows,omitempty"`
+	Sessions    []string   `json:"sessions,omitempty"`
 }
 
 type Hub struct {
@@ -50,9 +54,23 @@ type Story struct {
 	WouldRefuse int      `json:"would_refuse"`
 	// Tags, Category and Criteria (the number of acceptance criteria, AC1
 	// to AC<n>) come from the story file and its kind's shape.
-	Tags     []string `json:"tags"`
-	Category string   `json:"category"`
-	Criteria int      `json:"criteria"`
+	Tags       []string `json:"tags"`
+	Category   string   `json:"category"`
+	Criteria   int      `json:"criteria"`
+	Obligation string   `json:"obligation,omitempty"`
+	Events     []Event  `json:"events,omitempty"`
+}
+
+// Event is a recent story event, newest first. Include references, not the
+// evidence payload (which can include arbitrary commands and file contents).
+type Event struct {
+	Seq      uint64 `json:"seq"`
+	Op       string `json:"op"`
+	Actor    string `json:"actor"`
+	Station  string `json:"station,omitempty"`
+	Gate     string `json:"gate,omitempty"`
+	Result   string `json:"result,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 type Who struct {
@@ -63,17 +81,27 @@ type Who struct {
 
 // Approval is a forwarded request; none exist before the Andon stage.
 type Approval struct {
-	ID       string   `json:"id"`
-	Kind     string   `json:"kind"`
-	Item     string   `json:"item"`
-	Question string   `json:"question"`
-	Options  []string `json:"options"`
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Item      string     `json:"item"`
+	Question  string     `json:"question"`
+	Options   []string   `json:"options"`
+	Role      string     `json:"role,omitempty"`
+	Screening *Screening `json:"screening,omitempty"`
+}
+
+type Screening struct {
+	Verdict  string `json:"verdict"`
+	Screener string `json:"screener"`
+	Family   string `json:"family"`
 }
 
 // Settings come from the repository (satelle.toml), not the ledger.
 type Settings struct {
 	Factory, Mode, Policy string
 	Now                   time.Time
+	// Mine, when nonempty, selects the raising principal and their roles.
+	Mine string
 }
 
 // Build folds one frame from a snapshot. Kernel stories come first in the
@@ -103,10 +131,18 @@ func Build(s *factory.State, set Settings) Frame {
 		Hub: Hub{OK: true}, At: set.Now.UTC().Format(time.RFC3339), View: "all",
 		Ledger:  Ledger{Schema: s.Schema, HubID: s.HubID, Seq: seq, Head: head},
 		Stories: []Story{}, Approvals: []Approval{},
+		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}
+	mine := map[string]bool{}
 	for _, e := range s.Events {
+		if e.Operation == factory.OpSessionSeen && f.NoWorkflows {
+			f.Sessions = append(f.Sessions, e.Session)
+		}
+		if set.Mine != "" && e.Actor == set.Mine && (e.Operation == "story.new" || e.Operation == "submit") {
+			mine[e.Subject] = true
+		}
 		if e.Operation == factory.OpWouldRefuse {
 			refusals[e.Subject]++
 		}
@@ -137,7 +173,40 @@ func Build(s *factory.State, set Settings) Frame {
 	for _, id := range legacy {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
+	if set.Mine != "" {
+		f.View = "mine"
+		f.Stories = slices.DeleteFunc(f.Stories, func(st Story) bool { return !mine[st.ID] })
+		roles := s.Authority[set.Mine].Roles
+		f.Approvals = slices.DeleteFunc(f.Approvals, func(a Approval) bool { return !slices.Contains(roles, a.Role) })
+	}
+	rows := make(map[string]*Story)
+	for i := range f.Stories {
+		row := &f.Stories[i]
+		if row.State != "done" {
+			rows[row.ID] = row
+		}
+	}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
+		if row := rows[e.Subject]; row != nil && len(row.Events) < 5 {
+			row.Events = append(row.Events, summary(e))
+		}
+	}
 	return f
+}
+
+func summary(e factory.Event) Event {
+	ev := Event{Seq: e.Sequence, Op: e.Operation, Actor: e.Actor, Station: e.Station}
+	var ref struct{ Gate, Result, Output, SHA256 string }
+	if strings.HasPrefix(e.Evidence, "sha256:") {
+		ev.Evidence = e.Evidence
+	} else if json.Unmarshal([]byte(e.Evidence), &ref) == nil {
+		ev.Gate, ev.Result, ev.Evidence = ref.Gate, ref.Result, ref.Output
+		if ev.Evidence == "" && ref.SHA256 != "" {
+			ev.Evidence = "sha256:" + strings.TrimPrefix(ref.SHA256, "sha256:")
+		}
+	}
+	return ev
 }
 
 // route is the normal route through flow and the share of it before station.
@@ -170,6 +239,11 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			}
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
+			if _, presented := s.PresentedRevision(it.ID); presented {
+				st.State = "gates" // satelle done presented; the station's gates decide
+			} else if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
+				st.State = "running"
+			}
 		}
 	}
 	if it.Kind == "" { // v2 compiled substrate
@@ -183,20 +257,22 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 		}
 		st.Route, st.Progress = route(flow, it.Station)
 		station, declared := flow.Stations[it.Station]
-		switch {
-		case it.Cancelled:
-			st.State = "cancelled"
-		case it.Hold != nil:
-			st.State = "held"
-		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
-			st.State = "running"
-		case declared && station.Next == "":
+		if declared && station.Next == "" {
 			st.State, st.Progress = "done", 1
 		}
 	}
-	if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
+	switch {
+	case it.Cancelled:
+		st.State = "cancelled"
+	case it.Hold != nil:
+		st.State, st.Obligation = "held", it.Hold.Obligation
+	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
+		st.State = "running"
 		c := claims[it.ID]
 		st.Who = &Who{Agent: it.Lease.Owner, Host: c.Host, Session: c.Session}
+		if it.Lease.Session != "" { // the harness session bound to the lease (SPEC 8.2)
+			st.Who.Session = it.Lease.Session
+		}
 	}
 	return st
 }

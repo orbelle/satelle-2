@@ -31,7 +31,7 @@ func TestBlankFrameListsRaisedStories(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 41, 7, 0, time.UTC)
 	fr := Build(s, Settings{Factory: "my-repo", Now: now})
 	if fr.Factory != "my-repo" || fr.Mode != "observe" || fr.Policy != "" || fr.View != "all" || fr.At != "2026-12-15T12:41:07Z" ||
-		!fr.Hub.OK || fr.Ledger.Schema != 3 || fr.Ledger.Seq != 4 || fr.Ledger.HubID != s.HubID || !strings.HasPrefix(fr.Ledger.Head, "sha256:") {
+		!fr.Hub.OK || fr.Ledger.Schema != 3 || fr.Ledger.Seq != 5 || fr.Ledger.HubID != s.HubID || !strings.HasPrefix(fr.Ledger.Head, "sha256:") {
 		t.Fatalf("frame header: %+v", fr)
 	}
 	if len(fr.Stories) != 2 || fr.Stories[0].ID != ids[0] || fr.Stories[1].Title != "Second" {
@@ -221,5 +221,99 @@ func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
 	}
 	if b.State != "queued" || b.Station != "plan" || b.Title != "add b" || len(b.Route) == 0 || b.Route[0] != "intake" || b.Progress <= 0 {
 		t.Fatalf("queued item: %+v", b)
+	}
+}
+
+// Stage 4: a leased story is running with its holder and bound session; a
+// presented one waits for its gates.
+func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 12, 41, 7, 0, time.UTC)
+	f.Clock = func() time.Time { return now }
+	proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{"code": {Role: "developer", Agent: "claude", Worktree: true, Next: "done"}, "done": {Terminal: true}}}}}
+	proc.Name, proc.Members = "my-repo", map[string]kernel.Member{"self": {}}
+	rev := strings.Repeat("a", 40)
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, rev, nil }); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, title := range []string{"Leased", "Presented"} {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	a, err := f.Claim("bob", factory.Claim{Item: ids[0], Interactive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Bind(ids[0], a.Lease.Epoch, "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.Claim("bob", factory.Claim{Item: ids[1], Interactive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := strings.Repeat("b", 40)
+	if err := f.RecordWorktree("bob", ids[1], b.Lease.Epoch, "story/"+ids[1], rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Push("bob", ids[1], b.Lease.Epoch, "", tip); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.PushConfirmed("bob", ids[1], b.Lease.Epoch, tip); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Present("bob", ids[1], b.Lease.Epoch, tip); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := Build(s, Settings{Now: now})
+	running, gates := fr.Stories[0], fr.Stories[1]
+	if running.State != "running" || running.Who == nil || running.Who.Agent != "bob" || running.Who.Session != "sess-1" {
+		t.Fatalf("running: %+v who %+v", running, running.Who)
+	}
+	if gates.State != "gates" || gates.Who != nil || gates.Station != "code" {
+		t.Fatalf("presented: %+v", gates)
+	}
+	if late := Build(s, Settings{Now: now.Add(time.Hour)}); late.Stories[0].State != "queued" || late.Stories[0].Who != nil {
+		t.Fatalf("an expired lease still shows running: %+v", late.Stories[0])
+	}
+}
+
+func TestMonitorDetailsAndMine(t *testing.T) {
+	s := &factory.State{Blank: true, Items: map[string]*factory.Item{
+		"a": {ID: "a", Kind: "story", Station: "code", Lease: &factory.Lease{Owner: "worker", Until: 2000}},
+		"b": {ID: "b", Kind: "story", Hold: &factory.Hold{Obligation: "scope"}},
+	}, Events: []factory.Event{
+		{Sequence: 1, Subject: "a", Operation: "story.new", Actor: "bob"},
+		{Sequence: 2, Subject: "b", Operation: "story.new", Actor: "alice"},
+		{Sequence: 3, Subject: "a", Operation: "claim", Host: "nuc", Session: "session1"},
+		{Sequence: 4, Subject: "a", Operation: "renew"},
+		{Sequence: 5, Subject: "a", Operation: "renew"},
+		{Sequence: 6, Subject: "a", Operation: "renew"},
+		{Sequence: 7, Subject: "a", Operation: factory.OpGateResult, Evidence: `{"gate":"unit","result":"reject","output":"sha256:abc","command":"private"}`},
+		{Sequence: 8, Subject: "session2", Operation: factory.OpSessionSeen, Session: "session2"},
+	}}
+	f := Build(s, Settings{Mine: "bob", Now: time.Unix(1, 0)})
+	if f.View != "mine" || len(f.Stories) != 1 || !f.NoWorkflows || strings.Join(f.Sessions, ",") != "session2" {
+		t.Fatalf("mine: %+v", f)
+	}
+	a := f.Stories[0]
+	if a.State != "running" || a.Who == nil || a.Who.Host != "nuc" || len(a.Events) != 5 || a.Events[4].Seq != 3 ||
+		a.Events[0].Gate != "unit" || a.Events[0].Result != "reject" || a.Events[0].Evidence != "sha256:abc" {
+		t.Fatalf("running: %+v", a)
+	}
+	all := Build(s, Settings{Now: time.Unix(2, 0)})
+	if all.Stories[0].State != "queued" || all.Stories[1].State != "held" || all.Stories[1].Obligation != "scope" {
+		t.Fatalf("after expiry: %+v", all)
 	}
 }

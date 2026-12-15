@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
 // errAgentStopped marks a failure that a calling agent should stop on (exit 2
@@ -69,11 +71,19 @@ func hookCommand(args []string) (err error) {
 	if start == "" {
 		start, _ = os.Getwd()
 	}
-	project, perr := findProject(start)
-	if perr != nil || project == "" {
-		return nil // not a Satelle repository: nothing to record or say
+	// A story worktree's pointer names its factory (SPEC 5: the factory is
+	// found from the checkout); elsewhere the checkout's own .satelle/.
+	var root, project string
+	if p, top, ok := worktree.ReadPointer(start); ok {
+		root, project = top, p.Project
+	} else {
+		found, perr := findProject(start)
+		if perr != nil || found == "" {
+			return nil // not a Satelle repository: nothing to record or say
+		}
+		root, project = filepath.Dir(found), found
 	}
-	root := filepath.Dir(project)
+	control := filepath.Dir(project)
 	runtime = filepath.Join(project, "runtime")
 	stdin, rerr := io.ReadAll(io.LimitReader(os.Stdin, maxHookInput))
 	if rerr != nil {
@@ -82,11 +92,12 @@ func hookCommand(args []string) (err error) {
 	}
 	host, _ := os.Hostname()
 	out, herr := hook.Handle(hook.Env{
-		Root: root, Project: project, Host: host,
-		Applied: func() (string, error) { return appliedRevision(root) },
+		Root: root, Project: project, Control: control, Host: host,
+		Applied: func() (string, error) { return appliedRevision(control) },
 		// Stage 3 is observe only, whatever the policy declares: nothing refuses
 		// until a process item promotes a hook (SPEC 20).
-		Mode: kernel.Observe,
+		Mode:   kernel.Observe,
+		Launch: launchIdentity(),
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -284,4 +295,15 @@ func regenerateHarness(root string, w io.Writer) {
 		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
 		reportDirty(w, root, before)
 	}
+}
+
+// launchIdentity is the item and epoch satelle open launched this process
+// tree for (SATELLE_ITEM, SATELLE_EPOCH); zero outside a launched session.
+func launchIdentity() hook.Launch {
+	item := os.Getenv("SATELLE_ITEM")
+	if item == "" {
+		return hook.Launch{}
+	}
+	epoch, _ := strconv.ParseUint(os.Getenv("SATELLE_EPOCH"), 10, 64)
+	return hook.Launch{Item: item, Epoch: epoch}
 }

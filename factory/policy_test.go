@@ -94,7 +94,7 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 			t.Fatalf("apply event: %+v", e)
 		}
 	}
-	if got := strings.Join(ops[2:], ","); got != "story.new,story.new,story.new,story.done,story.new,policy.apply,item.place" {
+	if got := strings.Join(ops[3:], ","); got != "story.new,story.new,story.new,story.done,story.new,policy.apply,item.place" {
 		t.Fatalf("events: %s", got)
 	}
 

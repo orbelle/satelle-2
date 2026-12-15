@@ -42,7 +42,9 @@ type Station struct {
 	// Action selects a capability supplied by the substrate.
 	Action string
 	Checks []Check `toml:"-"`
-	// Exact names offered by the host's pre-action hook. Empty denies all.
+	// Tools is the v2.1 per-station tool grant, retired with its hook
+	// operation (appendix I: exact tool names per station are dropped). It is
+	// still decoded so a v2.1 ledger stays readable; nothing reads it.
 	Tools []string `json:",omitempty" toml:"-"`
 }
 

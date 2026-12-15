@@ -13,12 +13,54 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-// Events registered for Claude Code. PostToolUse is handled by the binary but
-// not registered: it would spawn a process on every tool call to do nothing
-// until the tripwire exists (stage 4). SessionEnd is registered because a
-// session's end state (SPEC 4.1 session.seen) is known only there; Stop fires
-// at the end of every turn.
+// Events registered for Claude Code on a blank install. SessionEnd is
+// registered because a session's end state (SPEC 4.1 session.seen) is known
+// only there; Stop fires at the end of every turn. PostToolUse is the
+// after-action point (tripwire and interactive renewal, SPEC 9.4): it does
+// nothing without an applied policy, so it is registered only with one
+// (AppliedEvents).
 var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"}
+
+// AppliedEvents are the events registered under an applied policy.
+var AppliedEvents = append(slices.Clone(Events), "PostToolUse")
+
+// handlers is the hooks block registering the shim for each event.
+func handlers(events []string) map[string]any {
+	out := map[string]any{}
+	for _, ev := range events {
+		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": Shim(ev), "timeout": 10}}}}
+	}
+	return out
+}
+
+// launchSettingsBytes is the content of the launch settings file for rules
+// (what LaunchSettings writes and doctor expects).
+func launchSettingsBytes(rules Rules) ([]byte, error) {
+	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+}
+
+// LaunchSettings writes the inline --settings file of the applied revision
+// (runtime/harness/<rev>/claude-settings.json under root's .satelle): the
+// autoMode block and the hooks of every applied event. satelle open passes
+// it to the harness it launches, so a story branch whose tracked
+// .claude/settings.json lacks the hooks (or predates them) is still wired;
+// Claude Code runs an identical handler once when both register it.
+func LaunchSettings(root string, p *policy.Policy, origin string) (string, error) {
+	rules, err := Generate(p, origin)
+	if err != nil {
+		return "", fmt.Errorf("auto-mode generation failed: %w", err)
+	}
+	dir := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	b, err := launchSettingsBytes(rules)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "claude-settings.json")
+	return path, writeFile(path, b)
+}
 
 // marker identifies a handler as Satelle's. Ownership is decided by the
 // manifest, never by this text alone (SPEC 9.1: never replace a registration
@@ -80,8 +122,8 @@ type InstallOptions struct {
 type InstallResult struct {
 	Settings string
 	Manifest string
-	// AutoSettings is the inline --settings file carrying the autoMode block,
-	// empty on a blank install.
+	// AutoSettings is the inline --settings file carrying the autoMode block
+	// and the applied hooks (LaunchSettings), empty on a blank install.
 	AutoSettings string
 	Skipped      []string // generated rules already present by hand (never deleted)
 }
@@ -157,7 +199,11 @@ func Install(o InstallOptions) (InstallResult, error) {
 	}
 	m := Manifest{Harness: "claude", Created: !existed || old != nil && old.Created}
 	hooks := object(cfg, "hooks")
-	for _, ev := range Events {
+	events := Events
+	if o.Policy != nil {
+		events = AppliedEvents
+	}
+	for _, ev := range events {
 		cmd := Shim(ev)
 		handler := map[string]any{"type": "command", "command": cmd, "timeout": 10}
 		hooks[ev] = append(array(hooks[ev]), map[string]any{"hooks": []any{handler}})
@@ -187,16 +233,7 @@ func Install(o InstallOptions) (InstallResult, error) {
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
 		}
-		dir := filepath.Join(o.Root, ".satelle", "runtime", "harness", rules.Revision)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return res, err
-		}
-		auto, err := marshal(map[string]any{"autoMode": rules.AutoMode})
-		if err != nil {
-			return res, err
-		}
-		res.AutoSettings = filepath.Join(dir, "claude-settings.json")
-		if err := writeFile(res.AutoSettings, auto); err != nil {
+		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
 			return res, err
 		}
 	}
@@ -422,7 +459,7 @@ func removeEntries(cfg map[string]any, m Manifest) {
 // manifest (removeEntries has already taken the manifest's out).
 func ownedElsewhere(cfg map[string]any) string {
 	hooks, _ := cfg["hooks"].(map[string]any)
-	for _, ev := range Events {
+	for _, ev := range AppliedEvents {
 		for _, g := range array(hooks[ev]) {
 			gm, _ := g.(map[string]any)
 			for _, x := range array(gm["hooks"]) {

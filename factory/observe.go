@@ -3,6 +3,8 @@ package factory
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 )
 
 // Operations recorded by harness hooks (SPEC 4.1, 9, 10). They are Satelle's
@@ -46,21 +48,16 @@ func (f *Factory) Observe(op, subject string, evidence any, once bool) (bool, er
 	return written, err
 }
 
-// BoundStory is the story this harness session is bound to: the item named by
-// the latest event the session itself wrote about a story. Binding by the
-// first hook event from a leased worktree arrives with leases (stage 4);
-// until then a session is bound only when it raised or touched a story. It
-// returns nil when the session has none.
+// BoundStory is the kernel item whose lease is bound to this harness
+// session: the first hook event from the lease's worktree during the lease
+// records the session (SPEC 8.2, Factory.Bind). The lease may have expired
+// since; the caller compares Lease.Until with its clock. nil when none.
 func (s *State) BoundStory(session string) *Item {
 	if session == "" {
 		return nil
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
-		if e.Session != session {
-			continue
-		}
-		if it := s.Items[e.Subject]; it != nil && it.Kind == StoryKind && !it.Cancelled {
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		if it := s.Items[id]; it.Kind != "" && it.Lease != nil && it.Lease.Session == session {
 			return it
 		}
 	}

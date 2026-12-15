@@ -85,6 +85,7 @@ version = 1
 start = "code"
 [stations.code]
 role = "developer"
+agent = "claude"
 worktree = true
 scope.write = ["src/**", "*.md"]
 scope.deny = ["src/secret/**"]
@@ -182,18 +183,15 @@ func TestPromptContextOnlyWhenNeeded(t *testing.T) {
 	if out := r.run("UserPromptSubmit", "s1", map[string]any{"prompt": "again"}); len(out) != 0 {
 		t.Fatalf("no new information, no context: %s", out)
 	}
-	// A story bound to the session is announced once, when it appears.
-	f, _ := factory.Open(filepath.Join(r.project, "runtime"))
-	f.Origin = factory.Origin{Host: "h", Session: "s1"}
-	res, err := f.NewStory("bob", factory.StoryFile{Title: "Make it better"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := context(t, r.run("UserPromptSubmit", "s1", nil), "UserPromptSubmit")
-	if !strings.Contains(text, res.ID) || !strings.Contains(text, "Make it better") {
+	// A story bound to the session (its first hook event from the leased
+	// worktree binds it, stage 4) is announced once, when it appears.
+	r.apply()
+	w := r.lease()
+	text := context(t, r.runIn(w.Worktree, "UserPromptSubmit", "s1", nil), "UserPromptSubmit")
+	if !strings.Contains(text, "bound to story "+w.Item) || !strings.Contains(text, "leased ") {
 		t.Fatalf("bound story missing from context: %s", text)
 	}
-	if out := r.run("UserPromptSubmit", "s1", nil); len(out) != 0 {
+	if out := r.runIn(w.Worktree, "UserPromptSubmit", "s1", nil); len(out) != 0 {
 		t.Fatalf("story announced twice: %s", out)
 	}
 }
@@ -309,11 +307,11 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 		input      map[string]any
 		rule       string
 	}{
-		// No story is bound to the session: an ordinary edit records nothing
-		// (unbound-session waits for leases, stage 4).
-		{"unbound write", "Write", map[string]any{"file_path": filepath.Join(r.root, "src", "a.go")}, ""},
-		{"relative path", "Edit", map[string]any{"file_path": "src/a.go"}, ""},
-		{"notebook", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(r.root, "n.ipynb")}, ""},
+		// No lease covers the checkout (stage 4): an ordinary edit is what
+		// enforce would refuse as no-lease, so observe records it and allows.
+		{"unbound write", "Write", map[string]any{"file_path": filepath.Join(r.root, "src", "a.go")}, "no-lease"},
+		{"relative path", "Edit", map[string]any{"file_path": "src/a.go"}, "no-lease"},
+		{"notebook", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(r.root, "n.ipynb")}, "no-lease"},
 		{"process file", "Edit", map[string]any{"file_path": filepath.Join(r.root, ".satelle", "satelle.toml")}, "protected-path"},
 		{"wiring", "Write", map[string]any{"file_path": filepath.Join(r.root, ".claude", "settings.json")}, "protected-path"},
 		{"git metadata", "Write", map[string]any{"file_path": filepath.Join(r.root, ".git", "config")}, "protected-path"},
@@ -360,17 +358,47 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 	}
 }
 
+// A story worktree leased to a person (satelle open) binds the session of
+// the first hook event from it; that session's in-scope writes are not
+// refused, its out-of-scope writes are recorded as outside-scope, and a
+// second session's writes there as unbound-session (SPEC 8.2, 9.1).
 func TestBoundSessionWritesInsideScopeAreNotRefused(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
-	f, _ := factory.Open(filepath.Join(r.project, "runtime"))
-	f.Origin = factory.Origin{Host: "h", Session: "s1"}
-	if _, err := f.NewStory("bob", factory.StoryFile{Title: "t"}); err != nil {
-		t.Fatal(err)
+	w := r.lease()
+	r.runIn(w.Worktree, "SessionStart", "s1", nil)
+	s := r.state()
+	if it := s.Items[w.Item]; it.Lease.Session != "s1" {
+		t.Fatalf("first hook event did not bind: %+v", it.Lease)
 	}
-	r.run("PreToolUse", "s1", map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(r.root, "main.go")}})
+	if b := s.BoundStory("s1"); b == nil || b.ID != w.Item {
+		t.Fatal("bound story")
+	}
+	write := func(session, path string) {
+		r.runIn(w.Worktree, "PreToolUse", session, map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(w.Worktree, path)}})
+	}
+	write("s1", "src/a.go")
 	if n := len(r.events(factory.OpWouldRefuse)); n != 0 {
-		t.Fatalf("a bound session's checkout write is not refused (no station placed yet): %d", n)
+		t.Fatalf("an in-scope write of the bound session was recorded: %d", n)
+	}
+	write("s1", "main.go")
+	write("s2", "src/a.go")
+	ev := r.events(factory.OpWouldRefuse)
+	if len(ev) != 2 || !strings.Contains(ev[0].Evidence, `"rule":"outside-scope"`) || !strings.Contains(ev[1].Evidence, `"rule":"unbound-session"`) ||
+		ev[0].Subject != w.Item || ev[1].Subject != w.Item {
+		t.Fatalf("would_refuse: %+v", ev)
+	}
+	if ctx := context(t, r.runIn(w.Worktree, "SessionStart", "s2", nil), "SessionStart"); !strings.Contains(ctx, "bound to another session (s1)") {
+		t.Fatalf("second session context: %s", ctx)
+	}
+	if ctx := context(t, r.runIn(w.Worktree, "SessionStart", "s1", nil), "SessionStart"); !strings.Contains(ctx, "bound to story "+w.Item) || !strings.Contains(ctx, "satelle done") {
+		t.Fatalf("bound context: %s", ctx)
+	}
+	// The lease lapses: writes are recorded as no-lease.
+	r.now = r.now.Add((factory.LeaseSeconds + 1) * time.Second)
+	write("s1", "src/b.go")
+	if ev := r.events(factory.OpWouldRefuse); len(ev) != 3 || !strings.Contains(ev[2].Evidence, `"rule":"no-lease"`) {
+		t.Fatalf("lapsed: %+v", ev)
 	}
 }
 
@@ -382,7 +410,7 @@ func TestDecideScope(t *testing.T) {
 	it := &factory.Item{ID: "sto_00000000", Kind: "story", Workflow: "delivery", Station: "code"}
 	for path, want := range map[string]string{
 		"src/a.go": "", "README.md": "", "src/secret/k.go": "outside-scope", "docs/a.md": "outside-scope", "main.go": "outside-scope"} {
-		got := Decide(r.root, r.root, filepath.Join(r.root, path), it, p)
+		got := Decide(r.root, r.root, filepath.Join(r.root, path), Bound{Item: it}, p)
 		switch {
 		case want == "" && got != nil, want != "" && (got == nil || got.Rule != want):
 			t.Errorf("%s: got %+v, want %q", path, got, want)
@@ -417,21 +445,6 @@ func TestUnreadablePolicyAllowsAndSaysSo(t *testing.T) {
 	if _, err := Handle(r.env, "PreToolUse", r.in("PreToolUse", "s1", map[string]any{"tool_name": "Write",
 		"tool_input": map[string]any{"file_path": filepath.Join(r.root, "x")}})); err == nil {
 		t.Fatal("an unreadable policy is a gap the caller records")
-	}
-}
-
-func TestMatchScope(t *testing.T) {
-	for _, tc := range []struct {
-		glob, path string
-		want       bool
-	}{
-		{"**", "a/b/c", true}, {"src/**", "src/a/b.go", true}, {"src/**", "src", false}, {"*.md", "a.md", true}, {"*.md", "d/a.md", false},
-		{"**/*.md", "d/e/a.md", true}, {"**/*.md", "a.md", true}, {".satelle/**", ".satelle/runtime/state.json", true},
-		{"docs/", "docs/x/y", true}, {"a?c", "abc", true}, {"a?c", "a/c", false}, {"a.b", "aXb", false},
-	} {
-		if got := matchScope(tc.glob, tc.path); got != tc.want {
-			t.Errorf("matchScope(%q, %q) = %v", tc.glob, tc.path, got)
-		}
 	}
 }
 
@@ -551,14 +564,15 @@ func TestSymlinkInsideCheckoutPointingOutsideIsOutsideCheckout(t *testing.T) {
 	// Not cleaned: ".." after the link steps up from where the link points.
 	dotdot := filepath.Join(r.root, "sub", "link") + sep + ".." + sep + "secret.txt"
 	for _, p := range []string{filepath.Join(r.root, "link", "new.txt"), filepath.Join(r.root, "link", "sub", "deep.txt"), dotdot} {
-		got := Decide(r.root, r.root, p, nil, r.policyOrFail())
+		got := Decide(r.root, r.root, p, Bound{}, r.policyOrFail())
 		if got == nil || got.Rule != "outside-checkout" {
 			t.Errorf("%s: got %+v, want outside-checkout", p, got)
 		}
 	}
 	for _, p := range []string{filepath.Join(r.root, "real", "x.txt"), filepath.Join(r.root, "sub") + sep + "missing" + sep + ".." + sep + "x.txt"} {
-		if got := Decide(r.root, r.root, p, nil, r.policyOrFail()); got != nil {
-			t.Errorf("%s: an ordinary path must not be refused: %+v", p, got)
+		// Inside the checkout: only the lease rule (no-lease, nothing bound) applies.
+		if got := Decide(r.root, r.root, p, Bound{}, r.policyOrFail()); got == nil || got.Rule != "no-lease" {
+			t.Errorf("%s: an ordinary path is not outside the checkout: %+v", p, got)
 		}
 	}
 }

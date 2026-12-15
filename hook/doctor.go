@@ -112,7 +112,7 @@ type diagnosis struct {
 func (d diagnosis) checkInstallation(root string) {
 	w, rules := d.w, d.rules
 	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(rules.AutoMode.Allow[1:], "")), MaxProseByte)
-	expected, _ := marshal(map[string]any{"autoMode": rules.AutoMode})
+	expected, _ := launchSettingsBytes(rules)
 	path := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision, "claude-settings.json")
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {
 		fmt.Fprintln(w, "stale or missing inline autoMode settings:", path)

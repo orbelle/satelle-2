@@ -353,7 +353,7 @@ func TestStoryNewRefusesUnsafeFiles(t *testing.T) {
 		t.Fatal(out)
 	}
 	s, err := factory.ReadSnapshot(filepath.Join(repo, ".satelle", "runtime"))
-	if err != nil || len(s.Items) != 0 || len(s.Events) != 2 {
+	if err != nil || len(s.Items) != 0 || len(s.Events) != 3 { // init, principal.add, store.seal
 		t.Fatalf("a refused story was recorded: %v %v", s, err)
 	}
 	if got, _ := os.ReadFile(target); string(got) != "+++\ntitle = \"linked\"\n+++\n" {
