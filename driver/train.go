@@ -426,14 +426,33 @@ type step struct {
 }
 
 func (x *step) record(st factory.TrainStep) error {
-	if err := x.ctx.Err(); err != nil {
-		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
-	}
-	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+	err := x.commit(st)
 	if err == nil {
 		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
 	}
 	return err
+}
+
+// commit records st under the train lease, without logging it.
+func (x *step) commit(st factory.TrainStep) error {
+	if err := x.ctx.Err(); err != nil {
+		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
+	}
+	return x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+}
+
+// unchangedWait reports whether the candidate still waits exactly as it did
+// (before, with the same start): the last record added nothing.
+func (x *step) unchangedWait(before *factory.CheckWait) bool {
+	if before == nil {
+		return false
+	}
+	s, err := x.t.Ledger.Snapshot()
+	if err != nil {
+		return false
+	}
+	now := s.Items[x.it.ID]
+	return now != nil && before.Unchanged(now.CheckWait)
 }
 
 // space spaces this candidate's next attempt by RetryWait.
@@ -670,14 +689,16 @@ func (x *step) merge() (bool, error) {
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
 }
 
-// gates runs the station's check gates on revision (built on base).
+// gates runs the station's check gates on revision (built on base). They
+// queue for the host gate slot with train priority, ahead of story checks,
+// so queued story gates cannot starve the train.
 func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 	for _, g := range x.st.Gates {
 		if k := x.pol.Gates[g].Kind; k != "check" {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(x.ctx, x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // test runs the station's gates on the candidate revision and records them.
@@ -698,15 +719,26 @@ func (x *step) test() (bool, error) {
 	}
 	for _, r := range results {
 		if r.Result == "wait" {
-			// The tested step keeps the gate's wait; the retry is spaced
-			// here, with no second wait overwriting it.
-			err := x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
-			x.space()
-			x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
-			return false, err
+			return false, x.testedWait(results, r)
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+}
+
+// testedWait records the tested step of a suite in which r waits: the step
+// keeps the gate's wait, and the retry is spaced here, with no second wait
+// overwriting it. The same wait again records nothing (the factory keeps
+// the wait already recorded) and is not logged again.
+func (x *step) testedWait(results []factory.CheckResult, r factory.CheckResult) error {
+	before := x.it.CheckWait
+	step := factory.TrainStep{Step: factory.StepTested, Results: results}
+	x.space()
+	if err := x.commit(step); err != nil || x.unchangedWait(before) {
+		return err
+	}
+	x.t.logf("%s: %s at %s", x.it.ID, step.Step, x.it.Station)
+	x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
+	return nil
 }
 
 // rebuild is one isolation rebuild: the candidate without one story.

@@ -233,6 +233,8 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 
 // One queue admission covers all tree checks in the presentation. Report
 // that same delay on each, outside its timeout. No slot for field predicates.
+// The admission waits in the class ctx carries (WithPriority), and its key
+// (the item and revision) keeps its place for the next sweep's retry.
 func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
 	var slot *os.File
 	var queueErr error
@@ -246,7 +248,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		if !fields {
 			if slot == nil && queueErr == nil {
 				queued := time.Now()
-				slot, queueErr = Acquire(ctx)
+				slot, queueErr = AcquireTicket(ctx, Ticket{Priority: PriorityOf(ctx), Key: queueKey(it, seed.Revision)}, QueueWait)
 				queuedMS = time.Since(queued).Milliseconds()
 				if slot != nil {
 					defer slot.Close()
@@ -269,6 +271,15 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		results = append(results, r)
 	}
 	return results, nil
+}
+
+// queueKey names a suite's place in the gate queue: the item's checks of
+// one revision. An item without an ID keeps no place.
+func queueKey(it *factory.Item, revision string) string {
+	if it == nil || it.ID == "" {
+		return ""
+	}
+	return it.ID + "@" + revision
 }
 
 // Diagnose allows the scope gate to follow its writer in a separate station.

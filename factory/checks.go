@@ -184,11 +184,11 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		// infrastructure wait gets retried as a suite and cannot spend a round.
 		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
-		// At a review station, the same infrastructure wait again with no
-		// new verdict is a retry of the wait already recorded (an
-		// unavailable judge): it is recorded once, not on every retry, and
-		// its bound runs from the first.
-		if reviews && pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
+		// The same infrastructure wait again (a busy gate slot, an
+		// unavailable judge) with no new verdict is a retry of the wait
+		// already recorded: it is recorded once, not on every sweep, and its
+		// bound runs from the first. A wait past its bound is recorded below.
+		if pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
 			return errUnchanged
 		}
 		// An enforced obligation whose wait outlived its bound holds the item
@@ -288,6 +288,12 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		return nil
 	}
 	return err
+}
+
+// Unchanged reports whether w and o are the same wait with the same start:
+// a record between them added nothing (nil is no wait).
+func (w *CheckWait) Unchanged(o *CheckWait) bool {
+	return w != nil && sameWait(o, w) && w.Since.Equal(o.Since)
 }
 
 // sameWait reports whether an item already waits on w: the same gate,

@@ -1,10 +1,12 @@
 package gate
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,5 +88,202 @@ func TestAcquireBoundedQueueWait(t *testing.T) {
 
 	if _, err := AcquireWithin(t.Context(), 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
 		t.Fatalf("AcquireWithin error = %v, want %v", err, ErrQueueWait)
+	}
+}
+
+// tickets counts the waiters queued for the active slot.
+func tickets(t *testing.T) int {
+	t.Helper()
+	path, err := LockPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(path + ".queue")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if _, ok := parseTicket(e.Name()); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// until waits for cond, failing after a few seconds.
+func until(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waiter is one caller of AcquireTicket in serve.
+type waiter struct {
+	name string
+	ctx  context.Context
+	t    Ticket
+}
+
+// serve queues each waiter in turn behind the held slot (each queued before
+// the next arrives), releases the slot, and returns the order the waiters
+// then took it in.
+func serve(t *testing.T, held *os.File, waiters []waiter) []string {
+	t.Helper()
+	var mu sync.Mutex
+	var got []string
+	var wg sync.WaitGroup
+	for i, w := range waiters {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slot, err := AcquireTicket(w.ctx, w.t, 0)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			got = append(got, w.name)
+			mu.Unlock()
+			time.Sleep(30 * time.Millisecond) // hold it past a few polls
+			slot.Close()
+		}()
+		until(t, w.name+" queued", func() bool { return tickets(t) >= i+1 })
+	}
+	held.Close()
+	wg.Wait()
+	return got
+}
+
+// AC1: waiters A, B and C that queue in that order behind a held slot take
+// it in that order as each holder releases it.
+func TestAcquireServesWaitersInArrivalOrder(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	got := serve(t, held, []waiter{{"A", ctx, Ticket{}}, {"B", ctx, Ticket{}}, {"C", ctx, Ticket{}}})
+	if strings.Join(got, ",") != "A,B,C" {
+		t.Fatalf("AC1: served %v, want A,B,C", got)
+	}
+	if n := tickets(t); n != 0 {
+		t.Fatalf("AC1: %d tickets left behind", n)
+	}
+}
+
+// AC2: a release train's gate arriving behind queued story waiters takes
+// the slot first; the stories follow in arrival order.
+func TestAcquireServesTheTrainAheadOfQueuedStories(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	story := t.Context()
+	train := WithPriority(t.Context(), PriorityTrain)
+	if PriorityOf(train) != PriorityTrain || PriorityOf(story) != PriorityStory {
+		t.Fatal("AC2: priority not carried by the context")
+	}
+	got := serve(t, held, []waiter{
+		{"A", story, Ticket{Priority: PriorityOf(story)}},
+		{"B", story, Ticket{Priority: PriorityOf(story)}},
+		{"train", train, Ticket{Priority: PriorityOf(train)}},
+	})
+	if strings.Join(got, ",") != "train,A,B" {
+		t.Fatalf("AC2: served %v, want train,A,B", got)
+	}
+}
+
+// AC3: a queued waiter whose context is cancelled, and the ticket of a
+// waiter whose process exited (its file left behind, no longer locked),
+// are skipped and removed: the next live waiter takes the slot at once.
+func TestAcquireSkipsCancelledAndExitedWaiters(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(LockDirEnv, dir)
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ticket of an exited process, first in line: no process holds it.
+	exited := filepath.Join(dir, "gate.lock.queue", ticketName{class: PriorityTrain, seq: 1, key: "-"}.String())
+	if err := os.WriteFile(exited, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() bool { _, err := os.Stat(exited); return errors.Is(err, os.ErrNotExist) }
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancelledErr := make(chan error, 1)
+	go func() {
+		slot, err := AcquireTicket(cancelled, Ticket{}, 0)
+		if slot != nil {
+			slot.Close()
+		}
+		cancelledErr <- err
+	}()
+	until(t, "the exited ticket removed and the cancelled waiter queued", func() bool { return gone() && tickets(t) == 1 })
+	took := make(chan time.Time, 1)
+	go func() {
+		slot, err := AcquireTicket(t.Context(), Ticket{}, 0)
+		if err != nil {
+			t.Error(err)
+			took <- time.Time{}
+			return
+		}
+		took <- time.Now()
+		slot.Close()
+	}()
+	until(t, "the live waiter queued", func() bool { return tickets(t) == 2 })
+	cancel()
+	if err := <-cancelledErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("AC3: cancelled waiter returned %v", err)
+	}
+	if n := tickets(t); n != 1 {
+		t.Fatalf("AC3: the cancelled waiter's ticket was not removed: %d tickets", n)
+	}
+	released := time.Now()
+	held.Close()
+	at := <-took
+	if at.IsZero() || at.Sub(released) > 2*time.Second {
+		t.Fatalf("AC3: the live waiter stalled %s behind stale tickets", at.Sub(released))
+	}
+	if n := tickets(t); n != 0 {
+		t.Fatalf("AC3: %d tickets left behind", n)
+	}
+}
+
+// A keyed waiter that gives up at its bound keeps its place for its retry:
+// it is skipped while away, and on return goes ahead of later arrivals.
+func TestAcquireKeepsAKeyedPlaceAcrossARetry(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireTicket(t.Context(), Ticket{Key: "sto_a@rev"}, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("keyed waiter: %v, want %v", err, ErrQueueWait)
+	}
+	if n := tickets(t); n != 1 {
+		t.Fatalf("the keyed place was not kept: %d tickets", n)
+	}
+	ctx := t.Context()
+	got := serve(t, held, []waiter{{"later", ctx, Ticket{}}, {"returning", ctx, Ticket{Key: "sto_a@rev"}}})
+	if strings.Join(got, ",") != "returning,later" {
+		t.Fatalf("served %v, want returning,later", got)
+	}
+	// An unkeyed waiter that gives up keeps no place.
+	held, err = Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if _, err := AcquireWithin(t.Context(), 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatal(err)
+	}
+	if n := tickets(t); n != 0 {
+		t.Fatalf("an unkeyed waiter kept a place: %d tickets", n)
 	}
 }

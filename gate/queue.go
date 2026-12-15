@@ -1,11 +1,17 @@
 package gate
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +26,45 @@ var ErrQueueWait = errors.New("gate queue slot busy")
 // QueueWait bounds how long Acquire waits for the host gate slot before
 // returning ErrQueueWait so the check records a queue wait instead of hanging.
 var QueueWait = time.Minute
+
+// QueueKeep is how long a keyed waiter that gave up at QueueWait keeps its
+// place in the queue for its next attempt with the same key. While it is
+// away its ticket is skipped, never waited on, so the slot does not idle.
+var QueueKeep = 5 * time.Minute
+
+// Priority is a waiter's class in the gate queue: a higher class is served
+// before every waiter of a lower class, and within a class in arrival order.
+type Priority int
+
+const (
+	// PriorityStory is the class of a story's checks.
+	PriorityStory Priority = 0
+	// PriorityTrain is the class of a release train's gates: it is served
+	// ahead of queued story checks so they cannot starve the train.
+	PriorityTrain Priority = 1
+)
+
+type priorityKey struct{}
+
+// WithPriority returns ctx carrying the gate queue class p for the checks
+// run under it (Evaluate, Run, Acquire).
+func WithPriority(ctx context.Context, p Priority) context.Context {
+	return context.WithValue(ctx, priorityKey{}, p)
+}
+
+// PriorityOf is the gate queue class ctx carries (PriorityStory by default).
+func PriorityOf(ctx context.Context) Priority {
+	p, _ := ctx.Value(priorityKey{}).(Priority)
+	return p
+}
+
+// Ticket is one waiter's request for the slot: its class and, for a waiter
+// that retries (a check suite on the next sweep), a key that keeps its place
+// for QueueKeep after it gives up. An empty key keeps no place.
+type Ticket struct {
+	Priority Priority
+	Key      string
+}
 
 // LockPath returns the lock file for the active slot scope: SATELLE_GATE_LOCK/gate.lock
 // when set, otherwise os.UserCacheDir()/satelle/gate.lock.
@@ -37,17 +82,36 @@ func LockPath() (string, error) {
 // Acquire takes one slot in the active scope (LockPath). Closing the handle
 // (including on crash) releases it. Never lock the ledger while queued or while
 // running a check. Waits at most QueueWait before returning ErrQueueWait.
+// Its class is the one ctx carries (WithPriority).
 func Acquire(ctx context.Context) (*os.File, error) {
-	return AcquireWithin(ctx, QueueWait)
+	return AcquireTicket(ctx, Ticket{Priority: PriorityOf(ctx)}, QueueWait)
 }
 
 // AcquireWithin is Acquire bounded by wait (a non-positive wait bounds only by ctx).
 func AcquireWithin(ctx context.Context, wait time.Duration) (*os.File, error) {
+	return AcquireTicket(ctx, Ticket{Priority: PriorityOf(ctx)}, wait)
+}
+
+// AcquireTicket is Acquire for ticket t, bounded by wait (a non-positive
+// wait bounds only by ctx).
+//
+// Waiters are served in order, not by whoever polls first: each takes a
+// ticket in the queue directory beside the lock (gate.queue), numbered in
+// arrival order under a short queue lock, and only the first live ticket
+// (highest class, then lowest number) may take the slot. A waiter holds a
+// lock on its own ticket while it waits, so a ticket whose waiter was
+// cancelled or whose process exited is seen as stale and removed, and the
+// next live waiter goes ahead without stalling.
+func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File, error) {
 	path, err := LockPath()
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	q := queue{dir: path + ".queue", mutex: path + ".queue.lock"}
+	if err := os.MkdirAll(q.dir, 0700); err != nil {
 		return nil, err
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
@@ -60,9 +124,15 @@ func AcquireWithin(ctx context.Context, wait time.Duration) (*os.File, error) {
 		defer timer.Stop()
 		deadline = timer.C
 	}
-	for ctx.Err() == nil {
-		ok, err := tryLock(file)
+	mine, err := q.enqueue(ctx, t)
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	for {
+		ok, err := q.take(ctx, mine, file)
 		if err != nil {
+			q.leave(mine, false)
 			file.Close()
 			return nil, err
 		}
@@ -71,14 +141,270 @@ func AcquireWithin(ctx context.Context, wait time.Duration) (*os.File, error) {
 		}
 		select {
 		case <-ctx.Done():
+			q.leave(mine, false)
 			file.Close()
 			return nil, ctx.Err()
 		case <-deadline:
+			q.leave(mine, t.Key != "")
 			file.Close()
 			return nil, fmt.Errorf("%w: waited %s for %s", ErrQueueWait, wait, path)
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	file.Close()
-	return nil, ctx.Err()
+}
+
+// queue is the ticket directory of one slot and the lock guarding it.
+type queue struct{ dir, mutex string }
+
+// ticket is a waiter's place: its file (locked while its waiter waits).
+type ticket struct {
+	name string
+	file *os.File
+}
+
+// ticketName orders by class (higher first), then arrival.
+type ticketName struct {
+	class Priority
+	seq   uint64
+	key   string // the key's digest, "-" for none
+}
+
+func (n ticketName) String() string {
+	// 9-class sorts a higher class first; the sequence is zero padded.
+	return fmt.Sprintf("%d-%020d-%s.ticket", 9-int(n.class), n.seq, n.key)
+}
+
+func parseTicket(name string) (ticketName, bool) {
+	base, ok := strings.CutSuffix(name, ".ticket")
+	parts := strings.SplitN(base, "-", 3)
+	if !ok || len(parts) != 3 {
+		return ticketName{}, false
+	}
+	class, err1 := strconv.Atoi(parts[0])
+	seq, err2 := strconv.ParseUint(parts[1], 10, 64)
+	if err1 != nil || err2 != nil {
+		return ticketName{}, false
+	}
+	return ticketName{class: Priority(9 - class), seq: seq, key: parts[2]}, true
+}
+
+func keyDigest(key string) string {
+	if key == "" {
+		return "-"
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:8])
+}
+
+// locked runs fn holding the queue lock. It is held only for a few file
+// operations, so it is polled briefly rather than waited on blindly.
+func (q queue) locked(ctx context.Context, fn func() error) error {
+	m, err := os.OpenFile(q.mutex, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	for {
+		ok, err := tryLock(m)
+		if err != nil {
+			return err
+		}
+		if ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+	return fn()
+}
+
+// enqueue takes t's place: the place its key kept, when one is free, or a
+// new ticket after every other.
+func (q queue) enqueue(ctx context.Context, t Ticket) (*ticket, error) {
+	var mine *ticket
+	err := q.locked(ctx, func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		key := keyDigest(t.Key)
+		var last uint64
+		for _, n := range names {
+			last = max(last, n.seq)
+			if t.Key == "" || n.key != key || n.class != t.Priority || mine != nil {
+				continue
+			}
+			// The place this key kept while its waiter was away, unless
+			// another waiter with the key holds it now.
+			f, ok, err := q.claim(n.String())
+			if err != nil {
+				return err
+			}
+			if ok {
+				if err := f.Truncate(0); err != nil {
+					f.Close()
+					return err
+				}
+				mine = &ticket{name: n.String(), file: f}
+			}
+		}
+		if mine != nil {
+			return nil
+		}
+		name := ticketName{class: t.Priority, seq: last + 1, key: key}.String()
+		f, err := os.OpenFile(filepath.Join(q.dir, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		if ok, err := tryLock(f); !ok || err != nil {
+			f.Close()
+			os.Remove(filepath.Join(q.dir, name))
+			return cmp.Or(err, fmt.Errorf("gate queue ticket %s is locked", name))
+		}
+		mine = &ticket{name: name, file: f}
+		return nil
+	})
+	return mine, err
+}
+
+// take reports whether mine is the first live ticket and took the slot.
+// Stale tickets ahead of it are removed; kept places ahead of it are skipped.
+func (q queue) take(ctx context.Context, mine *ticket, slot *os.File) (bool, error) {
+	took := false
+	err := q.locked(ctx, func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			name := n.String()
+			if name == mine.name {
+				ok, err := tryLock(slot)
+				if err != nil || !ok {
+					return err
+				}
+				took = true
+				mine.file.Close()
+				return os.Remove(filepath.Join(q.dir, name))
+			}
+			f, free, err := q.claim(name)
+			if err != nil {
+				return err
+			}
+			if !free {
+				return nil // a live waiter is ahead
+			}
+			// Its waiter is gone: a place kept within QueueKeep is skipped,
+			// any other ticket (cancelled, crashed, expired) is removed.
+			kept := keptUntil(f)
+			f.Close()
+			if time.Now().Before(kept) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(q.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		// mine is missing (removed by hand): queue again at the back.
+		again, err := q.renew(mine)
+		if err != nil {
+			return err
+		}
+		*mine = *again
+		return nil
+	})
+	return took, err
+}
+
+// renew re-creates a lost ticket at the back of the queue. The caller holds
+// the queue lock.
+func (q queue) renew(mine *ticket) (*ticket, error) {
+	n, _ := parseTicket(mine.name)
+	names, err := q.list()
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range names {
+		n.seq = max(n.seq, o.seq)
+	}
+	n.seq++
+	mine.file.Close()
+	name := n.String()
+	f, err := os.OpenFile(filepath.Join(q.dir, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := tryLock(f); !ok || err != nil {
+		f.Close()
+		return nil, cmp.Or(err, fmt.Errorf("gate queue ticket %s is locked", name))
+	}
+	return &ticket{name: name, file: f}, nil
+}
+
+// leave gives up mine: it keeps its place for QueueKeep when keep is set
+// (a keyed waiter that timed out), else its ticket is removed.
+func (q queue) leave(mine *ticket, keep bool) {
+	// Leaving must not depend on a cancelled context.
+	_ = q.locked(context.Background(), func() error {
+		if keep && QueueKeep > 0 {
+			_, err := mine.file.WriteString(time.Now().Add(QueueKeep).UTC().Format(time.RFC3339Nano))
+			if mine.file.Close() == nil && err == nil {
+				return nil
+			}
+		}
+		mine.file.Close() // before removing: Windows removes no open file
+		return os.Remove(filepath.Join(q.dir, mine.name))
+	})
+}
+
+// claim locks ticket name if no waiter holds it. A free ticket's file is
+// returned open and locked; the caller closes it.
+func (q queue) claim(name string) (*os.File, bool, error) {
+	f, err := os.OpenFile(filepath.Join(q.dir, name), os.O_RDWR, 0600)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := tryLock(f)
+	if err != nil || !ok {
+		f.Close()
+		return nil, false, err
+	}
+	return f, true, nil
+}
+
+// keptUntil is when a kept place ends (zero for a ticket that keeps none).
+func keptUntil(f *os.File) time.Time {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return time.Time{}
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return time.Time{}
+	}
+	at, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b)))
+	return at
+}
+
+// list returns the queue's tickets in service order.
+func (q queue) list() ([]ticketName, error) {
+	entries, err := os.ReadDir(q.dir)
+	if err != nil {
+		return nil, err
+	}
+	var names []ticketName
+	for _, e := range entries {
+		if n, ok := parseTicket(e.Name()); ok {
+			names = append(names, n)
+		}
+	}
+	slices.SortFunc(names, func(a, b ticketName) int {
+		return cmp.Or(cmp.Compare(b.class, a.class), cmp.Compare(a.seq, b.seq))
+	})
+	return names, nil
 }
