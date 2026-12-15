@@ -2,11 +2,13 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
@@ -253,6 +255,269 @@ func TestHookFromWorktreeBindsTheSession(t *testing.T) {
 	}
 	if l := snapshotOf(t, project).Items[id].Lease; l == nil || l.Session != "sess-a" {
 		t.Fatalf("another session must not take the binding: %+v", l)
+	}
+	// Once bound, commands run in the worktree are the bound session's acts.
+	writeFile(t, filepath.Join(wt, ".satelle", "note.md"), "n\n")
+	git(t, wt, "add", "-f", ".satelle/note.md")
+	c.expect(0, wt, "commit", "-m", "note")
+	var commitRefusal *factory.Event
+	for _, e := range snapshotOf(t, project).Events {
+		if e.Operation == factory.OpWouldRefuse && strings.Contains(e.Evidence, `"command":"commit"`) {
+			commitRefusal = &e
+		}
+	}
+	if commitRefusal == nil || commitRefusal.Session != "sess-a" {
+		t.Fatalf("a command in a bound worktree must be the bound session's act: %+v", commitRefusal)
+	}
+}
+
+// runHook runs satelle hook claude EVENT as a harness in dir would, with
+// extra environment (a launched session's identity).
+func runHook(t *testing.T, bin, dir string, env []string, session, event, tool, path string) string {
+	t.Helper()
+	in, _ := json.Marshal(map[string]any{"session_id": session, "cwd": dir, "hook_event_name": event,
+		"tool_name": tool, "tool_input": map[string]any{"file_path": path, "content": "x", "command": "true"}})
+	cmd := exec.Command(bin, "hook", "claude", event)
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(string(in))
+	cmd.Env = append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir), env...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("hook %s must exit 0: %v %s", event, err, out)
+	}
+	return string(out)
+}
+
+// Rework item 1: after a story's first launch ends and it is opened again
+// (epoch 2), the old child's identity is refused by commit, push and done,
+// and its hooks neither bind nor renew; a child of another live story is
+// refused in this story's worktree. Nothing they try is recorded.
+func TestStaleOrForeignLaunchIsRefused(t *testing.T) {
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id, other := ids[0], ids[1]
+	mark := filepath.Join(testutil.TempDir(t), "identity")
+	c.expect(0, repo, "open", id, "--", "sh", "-c", `printf '%s %s' "$SATELLE_ITEM" "$SATELLE_EPOCH" > "$0"`, mark)
+	if got, _ := os.ReadFile(mark); string(got) != id+" 1" {
+		t.Fatalf("first launch identity %q", got)
+	}
+	c.expect(0, repo, "open", id, "--no-launch")
+	c.expect(0, repo, "open", other, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, "x.go"), "package app\n")
+	git(t, wt, "add", "x.go")
+	c.expect(0, wt, "commit", "-m", "x")
+	before := len(snapshotOf(t, project).Events)
+	stale := []string{"SATELLE_ITEM=" + id, "SATELLE_EPOCH=1"}
+	foreign := []string{"SATELLE_ITEM=" + other, "SATELLE_EPOCH=1"}
+	for _, env := range [][]string{stale, foreign} {
+		for _, args := range [][]string{{"push"}, {"done"}, {"commit", "-m", "y"}} {
+			code, _, errOut := c.exec(wt, "", env, args...)
+			if code != 2 || !strings.Contains(errOut, "launched for") {
+				t.Fatalf("%v under %v: exit %d %s", args, env, code, errOut)
+			}
+		}
+		if out := runHook(t, c.bin, wt, env, "old-child", "SessionStart", "", ""); !strings.Contains(out, "launched for") {
+			t.Fatalf("hook context: %s", out)
+		}
+	}
+	s := snapshotOf(t, project)
+	if l := s.Items[id].Lease; l == nil || l.Epoch != 2 || l.Session != "" {
+		t.Fatalf("a stale or foreign hook bound the lease: %+v", l)
+	}
+	for _, e := range s.Events[before:] {
+		if e.Subject == id && e.Operation != factory.OpSessionSeen {
+			t.Fatalf("a refused process recorded %s on %s", e.Operation, id)
+		}
+	}
+	// The current identity works.
+	if code, out, errOut := c.exec(wt, "", []string{"SATELLE_ITEM=" + id, "SATELLE_EPOCH=2"}, "push"); code != 0 {
+		t.Fatalf("push under the current identity: %d %s%s", code, out, errOut)
+	}
+}
+
+// Rework item 3: the harness open launches is wired from the applied
+// revision whatever the story branch tracks: its --settings register every
+// hook, PostToolUse included, so a shell change trips the tripwire and the
+// bound session's hooks renew the lease; a failing shim still exits 0.
+func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	capture := testutil.TempDir(t)
+	fake := filepath.Join(testutil.TempDir(t), "bin")
+	writeFile(t, filepath.Join(fake, "claude"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE/args\"\nenv > \"$CAPTURE/env\"\nwhile [ ! -f \"$CAPTURE/stop\" ]; do sleep 0.05; done\n")
+	if err := os.Chmod(filepath.Join(fake, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open := exec.Command(c.bin, "open", id)
+	open.Dir = repo
+	open.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "CAPTURE="+capture)
+	var openOut strings.Builder
+	open.Stdout, open.Stderr = &openOut, &openOut
+	if err := open.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		writeFile(t, filepath.Join(capture, "stop"), "")
+		open.Wait()
+	}()
+	var args []byte
+	for deadline := time.Now().Add(20 * time.Second); len(args) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the harness was not launched: %s", openOut.String())
+		}
+		args, _ = os.ReadFile(filepath.Join(capture, "args"))
+	}
+	time.Sleep(100 * time.Millisecond) // env is written after args
+	argv := strings.Split(strings.TrimSpace(string(args)), "\n")
+	if len(argv) != 2 || argv[0] != "--settings" {
+		t.Fatalf("launch arguments: %q", argv)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string }
+		}
+	}
+	data, err := os.ReadFile(argv[1])
+	if err != nil || json.Unmarshal(data, &settings) != nil {
+		t.Fatalf("launch settings: %v %s", err, data)
+	}
+	wt := filepath.Join(root, id)
+	if _, err := os.Stat(filepath.Join(wt, ".claude", "settings.json")); !os.IsNotExist(err) {
+		t.Fatal("the fixture branch must track no hooks")
+	}
+	var launched []string
+	envData, _ := os.ReadFile(filepath.Join(capture, "env"))
+	for _, kv := range strings.Split(string(envData), "\n") {
+		if strings.HasPrefix(kv, "SATELLE_") {
+			launched = append(launched, kv)
+		}
+	}
+	shim := func(event string, extra []string, stdin string) {
+		t.Helper()
+		hs := settings.Hooks[event]
+		if len(hs) != 1 || len(hs[0].Hooks) != 1 {
+			t.Fatalf("%s not registered in the launch settings: %s", event, data)
+		}
+		cmd := exec.Command("sh", "-c", hs[0].Hooks[0].Command)
+		cmd.Dir, cmd.Stdin = wt, strings.NewReader(stdin)
+		cmd.Env = append(append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+wt), launched...), extra...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s shim must exit 0: %v %s", event, err, out)
+		}
+	}
+	input := func(event string) string {
+		b, _ := json.Marshal(map[string]any{"session_id": "sess-l", "cwd": wt, "hook_event_name": event,
+			"tool_name": "Bash", "tool_input": map[string]any{"command": "echo > .satelle/evil.toml"}})
+		return string(b)
+	}
+	shim("SessionStart", nil, input("SessionStart"))
+	s := snapshotOf(t, project)
+	lease := s.Items[id].Lease
+	if lease == nil || lease.Session != "sess-l" {
+		t.Fatalf("the launched session did not bind: %+v", lease)
+	}
+	// A third of the lease has passed (the hub's record is moved back as a
+	// renewal 101s ago would have left it).
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Clock = func() time.Time { return time.Now().Add(-101 * time.Second) }
+	if _, err := f.Renew(lease.Owner, id, lease.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	aged := snapshotOf(t, project).Items[id].Lease.Until
+	writeFile(t, filepath.Join(wt, ".satelle", "evil.toml"), "x = 1\n") // the shell command's change
+	shim("PostToolUse", nil, input("PostToolUse"))
+	s = snapshotOf(t, project)
+	if got := s.Items[id].Lease.Until; got <= aged {
+		t.Fatalf("the bound session's PostToolUse did not renew the lease: %d <= %d", got, aged)
+	}
+	var trips []string
+	for _, e := range s.Events {
+		if e.Operation == factory.OpTripwire && e.Subject == id {
+			trips = append(trips, e.Evidence)
+		}
+	}
+	if len(trips) != 1 || !strings.Contains(trips[0], ".satelle/evil.toml") || !strings.Contains(trips[0], `"rule":"outside-scope"`) {
+		t.Fatalf("tripwire after the shell change: %v", trips)
+	}
+	// Failures never block the harness.
+	shim("PostToolUse", []string{"SATELLE_BIN=/nonexistent/satelle"}, input("PostToolUse"))
+	shim("PostToolUse", nil, "}{")
+}
+
+// Rework item 10: observe never blocks the work it observes. A staged
+// change far beyond the observation limit commits, and the would_refuse is
+// recorded with a count, a digest and a bounded sample.
+func TestLargeOutOfScopeCommitStillCommitsInObserve(t *testing.T) {
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	const n = 3000
+	for i := range n {
+		writeFile(t, filepath.Join(wt, ".satelle", "bulk", fmt.Sprintf("%04d-%s.txt", i, strings.Repeat("long-name-", 8))), "x")
+	}
+	git(t, wt, "add", "-f", ".satelle/bulk")
+	if out := c.expect(0, wt, "commit", "-m", "bulk"); !strings.Contains(out, "would refuse 3000 paths") {
+		t.Fatalf("commit: %s", out)
+	}
+	if got := strings.TrimSpace(git(t, wt, "rev-list", "--count", "HEAD")); got == "1" {
+		t.Fatal("nothing was committed")
+	}
+	refusals := eventsOf(snapshotOf(t, project), factory.OpWouldRefuse, id)
+	if len(refusals) != 1 || len(refusals[0]) > 16<<10 {
+		t.Fatalf("observation: %d records, %d bytes", len(refusals), len(refusals[0]))
+	}
+	var ev struct {
+		Count  int
+		Digest string
+		Paths  []string
+	}
+	if err := json.Unmarshal([]byte(refusals[0]), &ev); err != nil || ev.Count != n || !strings.HasPrefix(ev.Digest, "sha256:") || len(ev.Paths) != 20 {
+		t.Fatalf("bounded evidence: %+v %v", ev, err)
+	}
+}
+
+// Rework item 7: a push with nothing new still checks the remote; a remote
+// moved since the recorded push is a divergence, and a second divergence in
+// the same epoch keeps its tip on a new orphan branch, never over the first.
+func TestNoOpPushStillDetectsDivergence(t *testing.T) {
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, "mine.go"), "package app\n")
+	git(t, wt, "add", "mine.go")
+	c.expect(0, wt, "commit", "-m", "mine")
+	c.expect(0, wt, "push")
+	foreign := func(name string) string {
+		t.Helper()
+		git(t, repo, "switch", "-q", "-c", name, "main")
+		writeFile(t, filepath.Join(repo, name+".txt"), name)
+		sha := commit(t, repo, name)
+		git(t, repo, "push", "-q", "--force", "origin", name+":refs/heads/story/"+id)
+		git(t, repo, "switch", "-q", "main")
+		return sha
+	}
+	first := foreign("first")
+	if out := c.expect(2, wt, "push"); !strings.Contains(out, "diverged") {
+		t.Fatalf("no-op push over a moved remote: %s", out)
+	}
+	second := foreign("second")
+	c.expect(2, wt, "push")
+	if got := strings.TrimSpace(git(t, wt, "rev-parse", "orphan/"+id+"-1")); got != first {
+		t.Fatalf("the first orphan was replaced: %s", got)
+	}
+	if got := strings.TrimSpace(git(t, wt, "rev-parse", "orphan/"+id+"-1-2")); got != second {
+		t.Fatalf("the second orphan: %s", got)
+	}
+	if faults := eventsOf(snapshotOf(t, project), factory.OpFault, id); len(faults) != 2 {
+		t.Fatalf("faults: %v", faults)
 	}
 }
 

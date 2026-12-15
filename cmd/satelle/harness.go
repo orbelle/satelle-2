@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -92,7 +93,8 @@ func hookCommand(args []string) (err error) {
 		Applied: func() (string, error) { return appliedRevision(control) },
 		// Stage 3 is observe only, whatever the policy declares: nothing refuses
 		// until a process item promotes a hook (SPEC 20).
-		Mode: kernel.Observe,
+		Mode:   kernel.Observe,
+		Launch: launchIdentity(),
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -194,4 +196,15 @@ func regenerateHarness(root string, w io.Writer) {
 	} else {
 		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
 	}
+}
+
+// launchIdentity is the item and epoch satelle open launched this process
+// tree for (SATELLE_ITEM, SATELLE_EPOCH); zero outside a launched session.
+func launchIdentity() hook.Launch {
+	item := os.Getenv("SATELLE_ITEM")
+	if item == "" {
+		return hook.Launch{}
+	}
+	epoch, _ := strconv.ParseUint(os.Getenv("SATELLE_EPOCH"), 10, 64)
+	return hook.Launch{Item: item, Epoch: epoch}
 }

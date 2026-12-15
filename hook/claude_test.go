@@ -85,6 +85,7 @@ version = 1
 start = "code"
 [stations.code]
 role = "developer"
+agent = "claude"
 worktree = true
 scope.write = ["src/**", "*.md"]
 scope.deny = ["src/secret/**"]

@@ -26,6 +26,10 @@ func (h *handler) bind() {
 		return
 	}
 	h.b.Leased = lf.Item
+	if l := h.Launch; l.Item != "" && (l.Item != lf.Item || l.Epoch != lf.Epoch) {
+		h.b.Mismatch = fmt.Sprintf("this session was launched for %s epoch %d, but this worktree's lease is %s epoch %d", l.Item, l.Epoch, lf.Item, lf.Epoch)
+		return
+	}
 	it := state.Items[lf.Item]
 	if it == nil || it.Lease == nil || it.Lease.Epoch != lf.Epoch || it.Lease.Until <= h.Now().UnixMilli() {
 		h.b.Lapsed = true
@@ -44,8 +48,8 @@ func (h *handler) bind() {
 	switch {
 	case err == nil:
 		h.b.Item = bound
-		lf.Session = h.in.SessionID
-		_ = worktree.Write(h.runtime(), lf) // the lease file mirrors the binding
+		// The lease file mirrors the binding, only while it is still this epoch's.
+		_ = worktree.Update(h.runtime(), lf.Item, lf.Epoch, func(l *worktree.Lease) { l.Session = h.in.SessionID })
 	case errors.Is(err, factory.ErrBoundSession):
 		h.b.Other = strings.TrimSpace(strings.TrimPrefix(err.Error(), factory.ErrBoundSession.Error()))
 	default:
@@ -77,7 +81,12 @@ func (h *handler) renew() {
 	if left > 2*factory.LeaseSeconds*1000/3 {
 		return
 	}
-	_, _ = h.f.RenewBound(it.ID, it.Lease.Epoch, h.in.SessionID)
+	renewed, err := h.f.RenewBound(it.ID, it.Lease.Epoch, h.in.SessionID)
+	if err != nil {
+		return
+	}
+	h.b.Item = renewed
+	_ = worktree.Update(h.runtime(), it.ID, it.Lease.Epoch, func(l *worktree.Lease) { l.Until = renewed.Lease.Until })
 }
 
 // hit is one change the tripwire saw.

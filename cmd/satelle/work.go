@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -193,6 +196,9 @@ func openCommand(args []string, g globals) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", s.Policy.Revision, err)
 	}
+	if st, ok := pol.Workflows[it.Workflow].Stations[it.Station]; ok && !st.Worktree {
+		return refused(fmt.Errorf("station %s declares no worktree: its work does not write the tree, so open prepares no story branch for it", it.Station))
+	}
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
 	checkout, root, err := memberPlace(control, it.Member)
 	if err != nil {
@@ -211,7 +217,11 @@ func openCommand(args []string, g globals) error {
 	}()
 	w, err := gitx.EnsureWorktree(checkout, root, id, main, claimed.Git.Pushed)
 	if err != nil {
-		return err
+		return refused(err)
+	}
+	if w.Preserved != "" {
+		fmt.Printf("local work on %s did not contain the recorded tip %s: it is kept on %s and the branch resumes from the recorded tip\n",
+			w.Branch, shortRev(claimed.Git.Pushed), w.Preserved)
 	}
 	if err := f.RecordWorktree(actor, id, epoch, w.Branch, w.Base); err != nil {
 		return err
@@ -234,17 +244,16 @@ func openCommand(args []string, g globals) error {
 		return nil
 	}
 	if len(command) == 0 {
-		command = []string{"claude"}
-		if auto := filepath.Join(runtime, "harness", s.Policy.Revision, "claude-settings.json"); fileExists(auto) {
-			command = append(command, "--settings", auto)
+		// The applied revision's hooks and autoMode go in the launch settings,
+		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2).
+		settings, err := hook.LaunchSettings(control, pol, gitOrigin(control))
+		if err != nil {
+			finishLaunch(f, actor, lf)
+			return err
 		}
+		command = []string{"claude", "--settings", settings}
 	}
 	return launch(f, actor, lf, command)
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }
 
 func shortRev(rev string) string {
@@ -261,11 +270,18 @@ func launch(f *factory.Factory, actor string, lf worktree.Lease, command []strin
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = lf.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// A cross-check only: the hooks bind by worktree, not by environment.
+	// The launch identity: hooks and agent commands run under it check it
+	// against the worktree's lease, so a stale or foreign child never acts
+	// on a lease that is not its own. SATELLE_BIN lets the hook shim run
+	// this same binary.
 	cmd.Env = append(os.Environ(), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
+	if os.Getenv("SATELLE_BIN") == "" {
+		if self, err := os.Executable(); err == nil {
+			cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
+		}
+	}
 	if err := cmd.Start(); err != nil {
-		_ = f.Release(actor, lf.Item, lf.Epoch)
-		_ = worktree.Remove(filepath.Join(lf.Project, "runtime"), lf.Item)
+		finishLaunch(f, actor, lf)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -279,28 +295,40 @@ wait:
 	for {
 		select {
 		case <-tick.C:
-			if _, err := f.Renew(actor, lf.Item, lf.Epoch); err != nil {
+			renewed, err := f.Renew(actor, lf.Item, lf.Epoch)
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "satelle: lease renewal failed: %v\n", err)
+				continue
 			}
+			_ = worktree.Update(filepath.Join(lf.Project, "runtime"), lf.Item, lf.Epoch, func(l *worktree.Lease) { l.Until = renewed.Lease.Until })
 		case <-ctx.Done():
 			// The harness got the interrupt too; wait for it to end.
 		case runErr = <-done:
 			break wait
 		}
 	}
-	runtime := filepath.Join(lf.Project, "runtime")
-	if s, err := f.Snapshot(); err == nil {
-		if it := s.Items[lf.Item]; it != nil && it.Lease != nil && it.Lease.Epoch == lf.Epoch && it.Lease.Owner == actor {
-			if err := f.Release(actor, lf.Item, lf.Epoch); err == nil {
-				fmt.Printf("released %s (epoch %d): the session ended without satelle done\n", lf.Item, lf.Epoch)
-			}
-		}
+	if finishLaunch(f, actor, lf) {
+		fmt.Printf("released %s (epoch %d): the session ended without satelle done\n", lf.Item, lf.Epoch)
 	}
-	_ = worktree.Remove(runtime, lf.Item)
 	if runErr != nil {
 		return fmt.Errorf("%s: %w", command[0], runErr)
 	}
 	return nil
+}
+
+// finishLaunch ends a launched session's lease: it releases the lease if it
+// is still this epoch's (the ledger fences an older one) and removes the
+// lease file only while it is still this epoch's, so a late exit of an old
+// child never touches its successor's lease. It reports whether it released.
+func finishLaunch(f *factory.Factory, actor string, lf worktree.Lease) bool {
+	released := false
+	if s, err := f.Snapshot(); err == nil {
+		if it := s.Items[lf.Item]; it != nil && it.Lease != nil && it.Lease.Epoch == lf.Epoch && it.Lease.Owner == actor {
+			released = f.Release(actor, lf.Item, lf.Epoch) == nil
+		}
+	}
+	_ = worktree.Remove(filepath.Join(lf.Project, "runtime"), lf.Item, lf.Epoch)
+	return released
 }
 
 // leased is what the agent commands act on: the lease found from the working
@@ -331,12 +359,28 @@ func findLease(g globals, what string) (*leased, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A process satelle open launched carries its identity; it acts only on
+	// that lease (an old child after a reopen, or a child in another story's
+	// worktree, is refused before anything is recorded).
+	if item := os.Getenv("SATELLE_ITEM"); item != "" {
+		if epoch := os.Getenv("SATELLE_EPOCH"); item != l.Item || epoch != fmt.Sprint(l.Epoch) {
+			return nil, refused(fmt.Errorf("this process was launched for %s epoch %s, but %s is the worktree of %s epoch %d; a stale or foreign session does not act on it",
+				item, epoch, l.Worktree, l.Item, l.Epoch))
+		}
+	}
 	it := s.Items[l.Item]
 	if it == nil || it.Git == nil {
 		return nil, refused(fmt.Errorf("the ledger has no story branch for %s", l.Item))
 	}
-	if b := gitx.Branch(l.Worktree); b != l.Branch {
-		return nil, refused(fmt.Errorf("%s is on %q, not the item branch %s; check it out again", l.Worktree, b, l.Branch))
+	if l.Branch != it.Git.Branch {
+		return nil, refused(fmt.Errorf("the lease file names branch %s, but the ledger's story branch of %s is %s", l.Branch, l.Item, it.Git.Branch))
+	}
+	if b := gitx.Branch(l.Worktree); b != it.Git.Branch {
+		return nil, refused(fmt.Errorf("%s is on %q, not the item branch %s; check it out again", l.Worktree, b, it.Git.Branch))
+	}
+	// Once a session is bound, the commands run in its worktree are its acts (SPEC 8.2).
+	if it.Lease != nil && it.Lease.Epoch == l.Epoch && it.Lease.Session != "" {
+		f.Origin.Session = it.Lease.Session
 	}
 	return &leased{lease: l, f: f, actor: actor, state: s, item: it, control: filepath.Dir(l.Project)}, nil
 }
@@ -376,22 +420,32 @@ func commitCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if !st.Worktree {
+		return refused(fmt.Errorf("station %s declares no worktree: its work does not write the tree", x.item.Station))
+	}
 	var outside, reasons []string
 	for _, p := range staged {
 		if why := st.Scope.Outside(x.item.Station, p); why != "" {
-			outside, reasons = append(outside, p), append(reasons, why)
+			outside = append(outside, p)
+			if !slices.Contains(reasons, why) {
+				reasons = append(reasons, why)
+			}
 		}
 	}
 	if len(outside) > 0 {
-		if _, err := x.f.Observe(factory.OpWouldRefuse, x.item.ID, map[string]any{
-			"command": "commit", "rule": "outside-scope", "paths": outside, "reason": strings.Join(reasons, " "),
-			"policy": x.state.Policy.Revision, "mode": string(mode), "epoch": x.lease.Epoch}, false); err != nil {
-			return err
-		}
+		evidence := boundedPaths(outside)
+		maps.Copy(evidence, map[string]any{"command": "commit", "rule": "outside-scope", "reasons": sample(reasons, 5, 512),
+			"policy": x.state.Policy.Revision, "mode": string(mode), "epoch": x.lease.Epoch})
+		_, oerr := x.f.Observe(factory.OpWouldRefuse, x.item.ID, evidence, false)
 		if mode == kernel.Enforce {
-			return refused(fmt.Errorf("staged paths outside the scope of station %s: %s", x.item.Station, strings.Join(reasons, " ")))
+			return refused(errors.Join(fmt.Errorf("%d staged paths outside the scope of station %s: %s", len(outside), x.item.Station, strings.Join(sample(reasons, 3, 512), " ")), oerr))
 		}
-		fmt.Fprintf(os.Stderr, "satelle: observe: would refuse %s (outside the scope of %s); committing anyway\n", strings.Join(outside, ", "), x.item.Station)
+		if oerr != nil {
+			// Observe never blocks the work it observes (SPEC 10.1).
+			fmt.Fprintf(os.Stderr, "satelle: observe: the observation was not recorded: %v\n", oerr)
+		}
+		fmt.Fprintf(os.Stderr, "satelle: observe: would refuse %d paths (%s) outside the scope of %s; committing anyway\n",
+			len(outside), strings.Join(sample(outside, 5, 256), ", "), x.item.Station)
 	}
 	if _, err := gitx.Run(x.lease.Worktree, "commit", "--quiet", "-m", *msg); err != nil {
 		return err
@@ -404,6 +458,30 @@ func commitCommand(args []string, g globals) error {
 	return nil
 }
 
+// boundedPaths summarizes paths for an observation: how many, a digest of
+// the whole list and a bounded sample, so the evidence stays within the
+// observation limit however much was staged.
+func boundedPaths(paths []string) map[string]any {
+	h := sha256.New()
+	for _, p := range paths {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+	}
+	return map[string]any{"count": len(paths), "digest": "sha256:" + hex.EncodeToString(h.Sum(nil)), "paths": sample(paths, 20, 256)}
+}
+
+// sample is at most n of items, each cut to max bytes.
+func sample(items []string, n, max int) []string {
+	out := make([]string, 0, min(n, len(items)))
+	for _, s := range items[:min(n, len(items))] {
+		if len(s) > max {
+			s = s[:max] + "…"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func pushCommand(args []string, g globals) error {
 	if len(args) != 0 {
 		return errors.New("usage: satelle push (pushes the item branch, and only it)")
@@ -412,44 +490,83 @@ func pushCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	head, err := gitx.Commit(x.lease.Worktree, "HEAD")
+	// The destination is the ledger's story branch (findLease checked that
+	// the worktree is on it), never a ref of the caller's choosing.
+	branch, id, epoch, wt := x.item.Git.Branch, x.item.ID, x.lease.Epoch, x.lease.Worktree
+	head, err := gitx.Commit(wt, "HEAD")
 	if err != nil {
 		return err
 	}
-	from := x.item.Git.Pushed
-	if head == from {
-		fmt.Printf("%s is already pushed at %s\n", x.lease.Branch, shortRev(head))
-		return nil
+	// The lease is checked even when there is nothing new to push.
+	if _, err := x.f.CheckLease(x.actor, id, epoch); err != nil {
+		return refused(err)
 	}
-	id, epoch := x.item.ID, x.lease.Epoch
+	from := x.item.Git.Pushed
+	remote, err := gitx.RemoteTip(wt, "origin", branch)
+	if err != nil {
+		return err
+	}
+	switch {
+	case remote == from && head == from:
+		fmt.Printf("%s is already pushed at %s\n", branch, shortRev(head))
+		return nil
+	case remote == from:
+	case remote == head && x.item.Git.Pending == head:
+		// This lease's own push landed before it was confirmed.
+		if err := x.f.PushConfirmed(x.actor, id, epoch, head); err != nil {
+			return err
+		}
+		fmt.Printf("confirmed %s on origin %s (pushed earlier, now recorded)\n", shortRev(head), branch)
+		return nil
+	default:
+		// The remote moved without a recorded push: never adopted.
+		return diverged(x, branch, from, remote)
+	}
 	if err := x.f.Push(x.actor, id, epoch, from, head); err != nil {
 		return refused(err)
 	}
-	if err := gitx.PushWithLease(x.lease.Worktree, "origin", x.lease.Branch, from, head); err != nil {
-		remote, rerr := gitx.RemoteTip(x.lease.Worktree, "origin", x.lease.Branch)
+	if err := gitx.PushWithLease(wt, "origin", branch, from, head); err != nil {
+		remote, rerr := gitx.RemoteTip(wt, "origin", branch)
 		if rerr != nil || remote == from {
 			return fmt.Errorf("git push failed and the remote branch is where the hub recorded it; retry satelle push: %w", err)
 		}
-		// The remote moved without a recorded push: keep its tip, never merge it.
-		orphan := fmt.Sprintf("orphan/%s-%d", id, epoch)
-		if tip, ferr := gitx.Fetch(x.lease.Worktree, "origin", x.lease.Branch); ferr == nil {
-			if _, berr := gitx.Run(x.lease.Worktree, "branch", "--force", orphan, tip); berr != nil {
-				orphan = ""
-			}
-		} else {
-			orphan = ""
+		if remote != head {
+			return diverged(x, branch, from, remote)
 		}
-		if derr := x.f.PushDiverged(x.actor, id, epoch, remote, orphan); derr != nil {
-			return derr
-		}
-		return refused(fmt.Errorf("%s diverged: origin is at %s, but the hub recorded %q; the remote tip is kept as %s and nothing was pushed (fault diverged recorded)",
-			x.lease.Branch, shortRev(remote), shortRev(from), cmp.Or(orphan, "(not kept: fetch failed)")))
 	}
 	if err := x.f.PushConfirmed(x.actor, id, epoch, head); err != nil {
 		return err
 	}
-	fmt.Printf("pushed %s to origin %s (recorded; from %s)\n", shortRev(head), x.lease.Branch, shortRev(from))
+	fmt.Printf("pushed %s to origin %s (recorded; from %s)\n", shortRev(head), branch, shortRev(from))
 	return nil
+}
+
+// diverged records a remote story branch that is not where the hub recorded
+// it: a fault with cause diverged (observe: recorded, not held). The remote
+// tip is kept on a new orphan/<id>-<epoch> branch, only when the fetched
+// commit is the tip observed, and never over an earlier orphan branch.
+func diverged(x *leased, branch, from, remote string) error {
+	id, epoch, wt := x.item.ID, x.lease.Epoch, x.lease.Worktree
+	orphan, kept := "", ""
+	fetched, ferr := gitx.Fetch(wt, "origin", branch)
+	switch {
+	case ferr != nil:
+		kept = fmt.Sprintf("not kept: the fetch failed (%v)", ferr)
+	case fetched != remote:
+		kept = fmt.Sprintf("not kept: the fetch returned %s, not the observed %s (the remote is moving)", shortRev(fetched), shortRev(remote))
+	default:
+		name, err := gitx.KeepRef(wt, fmt.Sprintf("orphan/%s-%d", id, epoch), fetched)
+		if err != nil {
+			kept = fmt.Sprintf("not kept: %v", err)
+		} else {
+			orphan, kept = name, "kept as "+name
+		}
+	}
+	if err := x.f.PushDiverged(x.actor, id, epoch, remote, orphan); err != nil {
+		return err
+	}
+	return refused(fmt.Errorf("%s diverged: origin is at %s, but the hub recorded %q; the remote tip is %s and nothing was pushed (fault diverged recorded)",
+		branch, shortRev(remote), shortRev(from), kept))
 }
 
 func doneCommand(args []string, g globals) error {
@@ -475,18 +592,18 @@ func doneCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	remote, err := gitx.RemoteTip(x.lease.Worktree, "origin", x.lease.Branch)
+	remote, err := gitx.RemoteTip(x.lease.Worktree, "origin", x.item.Git.Branch)
 	if err != nil {
 		return err
 	}
 	if remote != head {
-		return refused(fmt.Errorf("HEAD %s is not pushed (origin %s is at %s); satelle push first", shortRev(head), x.lease.Branch, shortRev(remote)))
+		return refused(fmt.Errorf("HEAD %s is not pushed (origin %s is at %s); satelle push first", shortRev(head), x.item.Git.Branch, shortRev(remote)))
 	}
 	p, err := x.f.Present(x.actor, x.item.ID, x.lease.Epoch, head)
 	if err != nil {
 		return refused(err)
 	}
-	_ = worktree.Remove(filepath.Join(x.lease.Project, "runtime"), x.item.ID)
+	_ = worktree.Remove(filepath.Join(x.lease.Project, "runtime"), x.item.ID, x.lease.Epoch)
 	fmt.Printf("presented %s at %s (station %s, base %s, policy %s); the lease is released and the session may end: the driver runs the gates\n",
 		x.item.ID, shortRev(p.Revision), p.Station, shortRev(p.Base), shortRev(p.Policy))
 	return nil

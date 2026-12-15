@@ -84,8 +84,14 @@ func (r *repo) policyAt() *policy.Policy {
 // runIn runs a hook event for a session working in dir (a story worktree).
 func (r *repo) runIn(dir, event, session string, extra map[string]any) []byte {
 	r.t.Helper()
+	return r.runLaunched(dir, Launch{}, event, session, extra)
+}
+
+// runLaunched is runIn for a session satelle open launched with identity l.
+func (r *repo) runLaunched(dir string, l Launch, event, session string, extra map[string]any) []byte {
+	r.t.Helper()
 	env := r.env
-	env.Root, env.Control = dir, r.root
+	env.Root, env.Control, env.Launch = dir, r.root, l
 	m := map[string]any{"session_id": session, "cwd": dir, "hook_event_name": event}
 	for k, v := range extra {
 		m[k] = v
@@ -161,5 +167,45 @@ func TestInteractiveLeaseRenewedByItsHookAfterAThird(t *testing.T) {
 	r.runIn(w.Worktree, "PostToolUse", "s1", map[string]any{"tool_name": "Bash"})
 	if got := r.state().Items[w.Item].Lease.Until; got != r.now.UnixMilli()+factory.LeaseSeconds*1000 {
 		t.Fatalf("not renewed: %d", got)
+	}
+	// The lease file follows the renewal (rework item 5).
+	if l, err := worktree.Read(filepath.Join(r.project, "runtime"), w.Item); err != nil || l.Until != r.now.UnixMilli()+factory.LeaseSeconds*1000 || l.Session != "s1" {
+		t.Fatalf("lease file after renewal: %+v %v", l, err)
+	}
+}
+
+// Rework item 1: a hook whose launch identity (SATELLE_ITEM, SATELLE_EPOCH)
+// is not the lease of the worktree it runs in neither binds nor renews it;
+// the hook still succeeds and the write is recorded as no-lease.
+func TestMismatchedLaunchNeitherBindsNorRenews(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	w := r.lease()
+	write := map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(w.Worktree, "src", "a.go"), "content": "x"}}
+	for _, l := range []Launch{{w.Item, w.Epoch + 1}, {"sto_00000000", w.Epoch}} {
+		out := r.runLaunched(w.Worktree, l, "SessionStart", "old", nil)
+		if !strings.Contains(string(out), "launched for "+l.Item) {
+			t.Fatalf("context must explain the mismatch: %s", out)
+		}
+		r.runLaunched(w.Worktree, l, "PreToolUse", "old", write)
+		if s := r.state().Items[w.Item].Lease.Session; s != "" {
+			t.Fatalf("a mismatched launch bound the lease to %q", s)
+		}
+	}
+	refusals := r.events(factory.OpWouldRefuse)
+	if len(refusals) != 2 || !strings.Contains(refusals[0].Evidence, `"rule":"no-lease"`) || !strings.Contains(refusals[0].Evidence, "launched for") {
+		t.Fatalf("would_refuse: %+v", refusals)
+	}
+	// The session launched for this lease binds; a renewal from a hook whose
+	// identity is stale does not happen.
+	r.runLaunched(w.Worktree, Launch{w.Item, w.Epoch}, "SessionStart", "s1", nil)
+	if s := r.state().Items[w.Item].Lease.Session; s != "s1" {
+		t.Fatalf("the launched session did not bind: %q", s)
+	}
+	until := r.state().Items[w.Item].Lease.Until
+	r.now = r.now.Add(110 * time.Second)
+	r.runLaunched(w.Worktree, Launch{w.Item, w.Epoch + 1}, "PostToolUse", "s1", map[string]any{"tool_name": "Bash"})
+	if got := r.state().Items[w.Item].Lease.Until; got != until {
+		t.Fatal("a mismatched hook renewed the lease")
 	}
 }

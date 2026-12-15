@@ -116,6 +116,17 @@ type Env struct {
 	Now     func() time.Time
 	// Mode is observe or enforce. The binary passes observe: stage 3 refuses nothing.
 	Mode kernel.Mode
+	// Launch is the item and epoch satelle open launched this session's
+	// harness for (SATELLE_ITEM, SATELLE_EPOCH), zero when it was not
+	// launched by open. A hook whose launch identity is not the lease of the
+	// worktree it runs in never binds or renews it.
+	Launch Launch
+}
+
+// Launch is a launched session's identity.
+type Launch struct {
+	Item  string
+	Epoch uint64
 }
 
 func (e Env) runtime() string { return filepath.Join(e.Project, "runtime") }
@@ -609,6 +620,8 @@ func (h *handler) context(full bool) string {
 			line("This session is bound to story %s: %s%s, lease epoch %d until %s, branch %s.", b.Item.ID, b.Item.Fields["title"], h.where(pol.p, b.Item),
 				b.Item.Lease.Epoch, time.UnixMilli(b.Item.Lease.Until).UTC().Format(time.RFC3339), b.Item.Git.Branch)
 			line("Commit with satelle commit -m MSG, push with satelle push, present with satelle done (gates run after done, not in this session).")
+		case b.Mismatch != "":
+			line("%s; this session is not bound to it and should not write here.", strings.ToUpper(b.Mismatch[:1])+b.Mismatch[1:])
 		case b.Other != "":
 			line("This worktree's lease (story %s) is bound to another session (%s); this session should not write here.", b.Leased, b.Other)
 		case b.Lapsed:
@@ -708,6 +721,10 @@ type Bound struct {
 	// Lapsed is set when the checkout's lease is no longer live (expired or
 	// fenced by a later epoch).
 	Lapsed bool
+	// Mismatch explains why a launched session's identity is not the lease
+	// of the worktree it runs in (an old child after a reopen, or a child
+	// working in another story's worktree).
+	Mismatch string
 }
 
 // Decide is the file-tool refusal rule set of SPEC 9.1, in order: outside
@@ -736,6 +753,8 @@ func Decide(root, cwd, target string, b Bound, p *policy.Policy) *Refusal {
 		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy; change it through a process item.", rel}
 	}
 	switch {
+	case b.Item == nil && b.Mismatch != "":
+		return &Refusal{"no-lease", b.Mismatch + "; this session neither binds to nor renews that lease, so it does not write here.", rel}
 	case b.Item == nil && b.Other != "":
 		return &Refusal{"unbound-session", fmt.Sprintf("This worktree's lease (story %s) is bound to another session (%s); only that session writes here.", b.Leased, b.Other), rel}
 	case b.Item == nil && b.Lapsed:

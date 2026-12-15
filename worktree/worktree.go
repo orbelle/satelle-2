@@ -59,13 +59,70 @@ func leasePath(runtime, item string) (string, error) {
 	return filepath.Join(leaseDir(runtime), item+".json"), nil
 }
 
-// Write stores the lease file (before launch, appendix D), atomically.
-func Write(runtime string, l Lease) error {
-	p, err := leasePath(runtime, l.Item)
+// ErrSuperseded means the lease file belongs to a later epoch than the
+// caller's: a late cleanup, binding or renewal of an old epoch leaves it be.
+var ErrSuperseded = errors.New("the lease file belongs to a later epoch")
+
+// withItem serializes changes to one item's lease file on this host: an
+// exclusive lock on runtime/leases/<item>.lock for the read-check-write.
+func withItem(runtime, item string, fn func(path string) error) error {
+	p, err := leasePath(runtime, item)
 	if err != nil {
 		return err
 	}
-	return writeJSON(p, l)
+	if err := os.MkdirAll(leaseDir(runtime), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(strings.TrimSuffix(p, ".json")+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := hostfs.Lock(lock); err != nil {
+		return err
+	}
+	return fn(p)
+}
+
+func readFile(p string) (Lease, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return Lease{}, err
+	}
+	var l Lease
+	if err := json.Unmarshal(b, &l); err != nil {
+		return Lease{}, fmt.Errorf("%s: %w", p, err)
+	}
+	return l, nil
+}
+
+// Write stores the lease file (before launch, appendix D), atomically. A
+// file of a later epoch is never replaced by an earlier one.
+func Write(runtime string, l Lease) error {
+	return withItem(runtime, l.Item, func(p string) error {
+		if old, err := readFile(p); err == nil && old.Epoch > l.Epoch {
+			return fmt.Errorf("%w: %s is at epoch %d, not %d", ErrSuperseded, l.Item, old.Epoch, l.Epoch)
+		}
+		return writeJSON(p, l)
+	})
+}
+
+// Update applies fn to the lease file of item only while it is still the
+// file of epoch (a binding mirrored, a renewal's new expiry); otherwise it
+// returns ErrSuperseded (or the read error) and changes nothing.
+func Update(runtime, item string, epoch uint64, fn func(*Lease)) error {
+	return withItem(runtime, item, func(p string) error {
+		l, err := readFile(p)
+		if err != nil {
+			return err
+		}
+		if l.Epoch != epoch {
+			return fmt.Errorf("%w: %s is at epoch %d, not %d", ErrSuperseded, item, l.Epoch, epoch)
+		}
+		fn(&l)
+		l.Item, l.Epoch = item, epoch
+		return writeJSON(p, l)
+	})
 }
 
 func writeJSON(p string, v any) error {
@@ -91,16 +148,23 @@ func writeJSON(p string, v any) error {
 	return hostfs.Replace(tmp.Name(), p)
 }
 
-// Remove deletes the lease file (on release); a missing file is no error.
-func Remove(runtime, item string) error {
-	p, err := leasePath(runtime, item)
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+// Remove deletes the lease file of item when it is still the file of epoch
+// (on release or presentation); a missing file, or one a later epoch has
+// written since, is left as it is and is no error.
+func Remove(runtime, item string, epoch uint64) error {
+	return withItem(runtime, item, func(p string) error {
+		l, err := readFile(p)
+		if errors.Is(err, os.ErrNotExist) || err == nil && l.Epoch != epoch {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
 }
 
 // Read returns one lease file.
@@ -109,15 +173,7 @@ func Read(runtime, item string) (Lease, error) {
 	if err != nil {
 		return Lease{}, err
 	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return Lease{}, err
-	}
-	var l Lease
-	if err := json.Unmarshal(b, &l); err != nil {
-		return Lease{}, fmt.Errorf("%s: %w", p, err)
-	}
-	return l, nil
+	return readFile(p)
 }
 
 // All returns every lease file on this host, by item. Unreadable files are skipped.
