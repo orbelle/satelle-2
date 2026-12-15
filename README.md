@@ -19,12 +19,20 @@ repository or multi-repository factory, run:
 
 ```sh
 satelle init
-satelle report
+satelle story new story.md
+satelle status --json
 ```
 
-`init` creates `.satelle/.gitignore` and blank local state under
-`.satelle/runtime/`. Track the ignore rules and your `.satelle/factory.json`
-in Git. No workflow or grants are generated. See [commissioning](docs/COMMISSION.md)
+`init` creates `.satelle/satelle.toml` (name, mode observe, member self with
+the origin remote), `.satelle/.gitignore` and a schema 3 ledger under
+`.satelle/runtime/` that records a hub ID and you, the person running it, as
+principal owner (roles owner and operator). Track the ignore rules,
+`satelle.toml` and your `.satelle/factory.json` in Git. No workflow is
+generated. `story new` raises a story from a file with TOML front matter
+(SPEC appendix A.2) and prints its `sto_` ID; `status --json` prints the
+monitor frame. Every ledger event records actor, actor kind, session
+(`SATELLE_SESSION`) and host, and is hash-chained. A schema 2 ledger is still
+read and is upgraded to schema 3 at its first write. See [commissioning](docs/COMMISSION.md)
 for the configuration format and clone behaviour. Subdirectories use the same
 project up to the Git checkout boundary. For pooled work, point the CLI at
 the shared authority with `-server`; never sync ledgers.
