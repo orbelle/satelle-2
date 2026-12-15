@@ -73,6 +73,9 @@ func run(ctx context.Context) error {
 		usage(os.Stdout)
 		return nil
 	}
+	if op == "hub" || op == "sync" || op == "pull" {
+		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
+	}
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}
@@ -241,12 +244,23 @@ func run(ctx context.Context) error {
 		}
 	}
 	var a authority
+	var joined *joinedReader
 	if *server != "" {
 		client, err := remote(*server, *actor, *token)
 		if err != nil {
 			return err
 		}
 		a = client
+	} else if op == "status" || op == "tui" || op == "report" {
+		reader, err := openReader(*dir)
+		if err != nil {
+			return err
+		}
+		joined = reader
+		a = reader
+		if *actor == "" {
+			*actor = reader.Principal
+		}
 	} else {
 		f, err := factory.Open(*dir)
 		if err != nil {
@@ -286,10 +300,13 @@ func run(ctx context.Context) error {
 		if statusObserve {
 			return printObserve(s, statusID, statusJSON)
 		}
-		if statusJSON {
+		if statusJSON || joined != nil && joined.Local == nil {
 			f, err := monitorFrame(s, project, "")
 			if err != nil {
 				return err
+			}
+			if joined != nil {
+				f.Hub = joined.health()
 			}
 			return printJSON(f)
 		}

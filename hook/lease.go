@@ -19,13 +19,16 @@ import (
 // hook event from a leased worktree during the lease, records the session
 // as the lease's (SPEC 8.2). It never fails the hook: a ledger it cannot
 // read or write leaves the session unbound.
-func (h *handler) bind() {
+func (h *handler) bind(event string) {
 	lf, ok := worktree.Covering(h.runtime(), h.Root)
 	state, err := h.f.Snapshot()
 	if !ok || err != nil {
 		return
 	}
 	h.b.Leased = lf.Item
+	if h.f.Epoch == 0 {
+		h.f.Epoch = lf.Epoch
+	}
 	if l := h.Launch; l.Item != "" && (l.Item != lf.Item || l.Epoch != lf.Epoch) {
 		h.b.Mismatch = fmt.Sprintf("this session was launched for %s epoch %d, but this worktree's lease is %s epoch %d", l.Item, l.Epoch, lf.Item, lf.Epoch)
 		return
@@ -42,6 +45,10 @@ func (h *handler) bind() {
 	case "":
 	default:
 		h.b.Other = it.Lease.Session
+		return
+	}
+	// Pre-tool decisions must never wait on a remote lease mutation.
+	if h.f.Local == nil && event != "SessionStart" {
 		return
 	}
 	bound, err := h.f.Bind(lf.Item, lf.Epoch, h.in.SessionID)

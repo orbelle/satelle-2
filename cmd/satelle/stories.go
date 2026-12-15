@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // storyStates are the states a frame gives a story (SPEC 16).
@@ -22,9 +23,12 @@ func readLedger(dir string) (*factory.State, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	f, err := factory.Open(dir)
+	f, err := replica.Open(dir)
 	if err != nil {
 		return nil, "", err
+	}
+	if err := f.Refresh(readBudget, false); err != nil {
+		fmt.Fprintln(os.Stderr, "satelle: reading stale replica:", err)
 	}
 	s, err := f.Snapshot()
 	return s, project, err

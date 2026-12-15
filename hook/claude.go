@@ -41,6 +41,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // Input is the part of Claude Code's hook stdin Satelle reads (fields are the
@@ -162,15 +163,23 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	if e.Now == nil {
 		e.Now = time.Now
 	}
-	f, err := factory.Open(e.runtime())
+	f, err := replica.Open(e.runtime())
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	f.Clock = e.Now
+	f.Timeout = time.Second
+	f.Epoch = e.Launch.Epoch
+	if event == "SessionStart" {
+		if err := f.Refresh(time.Second, true); err != nil {
+			age, _ := f.Age()
+			fmt.Fprintf(os.Stderr, "satelle: stale replica (%s): %v\n", age.Round(time.Millisecond), err)
+		}
+	}
 	h := &handler{Env: e, in: in, f: f}
 	h.recordGaps()
-	h.bind()
+	h.bind(event)
 	switch event {
 	case "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse":
 		// The session record is load/modify/save; parallel Stop and SessionEnd
@@ -201,7 +210,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 type handler struct {
 	Env
 	in Input
-	f  *factory.Factory
+	f  *replica.Store
 	b  Bound
 }
 

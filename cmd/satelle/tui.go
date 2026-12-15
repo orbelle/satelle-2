@@ -30,8 +30,15 @@ func tuiCommand(ctx context.Context, a interface {
 		if err != nil {
 			return frame.Frame{}, err
 		}
+		build := func(name string) (frame.Frame, error) {
+			fr, err := monitorFrame(s, project, name)
+			if j, ok := a.(*joinedReader); ok {
+				fr.Hub = j.health()
+			}
+			return fr, err
+		}
 		if !mine {
-			return monitorFrame(s, project, "")
+			return build("")
 		}
 		principal := actor
 		if principal == "" {
@@ -51,7 +58,7 @@ func tuiCommand(ctx context.Context, a interface {
 				return frame.Frame{}, errors.New("no principal for this user; specify --actor")
 			}
 		}
-		return monitorFrame(s, project, principal)
+		return build(principal)
 	}, opts)
 }
 

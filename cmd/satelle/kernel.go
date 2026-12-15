@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // errRefused marks a refusal: the command was understood and Satelle said
@@ -124,12 +125,21 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*factory.Factory, string, error) {
-	f, err := factory.Open(dir)
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := replica.Open(dir)
 	if err != nil {
 		return nil, "", err
 	}
 	f.Origin = localOrigin()
+	if f.Local == nil {
+		if _, ok := f.Age(); !ok {
+			return nil, "", refused(replica.ErrQuarantined)
+		}
+		if actor != "" && actor != f.Principal {
+			return nil, "", refused(errors.New("actor does not match hub token"))
+		}
+		return f, f.Principal, nil
+	}
 	if actor == "" {
 		if actor, err = principalForOSUser(f); err != nil {
 			return nil, "", err
@@ -228,7 +238,11 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, branch, func(auth kernel.Authority, control string) (kernel.Process, string, error) {
+	if f.Local == nil {
+		return refused(errors.New("apply policy on the hub host with its control checkout"))
+	}
+	f.Local.Origin = f.Origin
+	rep, err := f.Local.ApplyPolicy(actor, branch, func(auth kernel.Authority, control string) (kernel.Process, string, error) {
 		p, d, err := policy.Validate(repo, rev, auth)
 		ds, loadErr = d, err
 		if err != nil {
@@ -300,7 +314,11 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	if err := f.AddPrincipal(actor, args[1], p); err != nil {
+	if f.Local == nil {
+		return refused(errors.New("grant principals on the hub host"))
+	}
+	f.Local.Origin = f.Origin
+	if err := f.Local.AddPrincipal(actor, args[1], p); err != nil {
 		return refused(err)
 	}
 	out, _ := json.Marshal(p)

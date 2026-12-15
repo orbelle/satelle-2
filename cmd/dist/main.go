@@ -16,7 +16,7 @@ import (
 )
 
 func main() {
-	server := flag.Bool("server", false, "package the standalone server instead of the CLI")
+	server := flag.Bool("server", false, "include the hub hosting guide")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
@@ -34,7 +34,7 @@ type product struct {
 
 func target(server bool) product {
 	if server {
-		return product{"satelle-server-2", "dist-server", "docs/SERVER.md"}
+		return product{"satelle", "dist-server", "docs/HOSTING.md"}
 	}
 	return product{"satelle", "dist", "docs/PLATFORMS.md"}
 }
