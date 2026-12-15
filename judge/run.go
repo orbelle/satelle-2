@@ -115,7 +115,7 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			return Result{}, err
 		}
 		if current.Policy == nil || current.Policy.Revision != p.Revision || current.HubID != s.HubID ||
-			!reflect.DeepEqual(current.Items[id], it) || !reflect.DeepEqual(current.Authority, s.Authority) {
+			!factory.SameItem(current.Items[id], it) || !reflect.DeepEqual(current.Authority, s.Authority) {
 			return Result{}, errors.New("review inputs changed while queued")
 		}
 		x.state, s = current, current

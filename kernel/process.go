@@ -21,6 +21,19 @@ type Repository struct {
 		Repeat, Refusals   int
 		Window, Correction string
 	}
+	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
+	Driver Driver
+}
+
+// Driver is the [driver] table of satelle.toml.
+type Driver struct {
+	// MaxParallel is how many agent sessions the driver keeps running at
+	// once on this host (0: 1).
+	MaxParallel int `toml:"max_parallel"`
+	// Redispatch is how many times a story whose session lapsed or ended
+	// without satelle done is dispatched again at the same station before
+	// it is held as abandoned (0: 1, SPEC 8.1).
+	Redispatch int
 }
 
 type Member struct {
@@ -35,13 +48,25 @@ type AgentDeclarations struct {
 	Agents  map[string]Agent
 	Rosters map[string][]string
 	Judges  struct{ Session string }
+	// Launchers is the [launchers] table as decoded: default and fallback
+	// name launchers, every other key declares one (see Process.LauncherSet).
+	Launchers map[string]any `json:",omitempty"`
 }
 
 type Agent struct {
 	Harness, Family string
-	MaxParallel     int `toml:"max_parallel"`
-	Launch          []string
-	ReadOnly        bool `toml:"read_only"`
+	// Model and Cost describe the agent for selection; cost is low, medium
+	// (the default) or high.
+	Model, Cost string
+	// SuitedTo lists the task types a station may declare that this agent
+	// performs; MaxRisk is the highest station risk it may take (default low).
+	SuitedTo    []string `toml:"suited_to"`
+	MaxRisk     string   `toml:"max_risk"`
+	MaxParallel int      `toml:"max_parallel"`
+	Launch      []string
+	ReadOnly    bool `toml:"read_only"`
+	// Launcher overrides the default launcher for this agent.
+	Launcher string `json:",omitempty"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

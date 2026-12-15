@@ -1,0 +1,91 @@
+package kernel
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLauncherSet(t *testing.T) {
+	p := Process{}
+	set, err := p.LauncherSet()
+	if err != nil || set.Default != Headless || len(set.Declared) != 0 {
+		t.Fatalf("empty: %+v %v", set, err)
+	}
+	p.Launchers = map[string]any{
+		"default": "hc", "fallback": "headless",
+		"hc":   []any{"hc", "run", "--bg", "--name", "{session}", "--cwd", "{dir}", "--", "{launch}"},
+		"tmux": map[string]any{"start": []any{"tmux", "new", "-d", "{launch}"}, "alive": []any{"tmux", "has", "-t", "{session}"}},
+	}
+	set, err = p.LauncherSet()
+	if err != nil || set.Default != "hc" || set.Fallback != Headless || len(set.Declared["hc"].Start) != 9 || len(set.Declared["tmux"].Alive) != 4 {
+		t.Fatalf("declared: %+v %v", set, err)
+	}
+	if l, ok := set.Get(Headless); !ok || l.Name != Headless {
+		t.Fatal("headless is built in")
+	}
+	for name, bad := range map[string]map[string]any{
+		"no launch":    {"x": []any{"x", "run"}},
+		"headless":     {"headless": []any{"{launch}"}},
+		"undeclared":   {"default": "nope"},
+		"unknown key":  {"x": map[string]any{"start": []any{"{launch}"}, "kill": []any{"y"}}},
+		"stop alone":   {"x": map[string]any{"start": []any{"{launch}"}, "stop": []any{"y"}}},
+		"not a string": {"x": []any{1, "{launch}"}},
+	} {
+		p.Launchers = bad
+		if _, err := p.LauncherSet(); err == nil {
+			t.Errorf("%s: accepted %v", name, bad)
+		}
+	}
+}
+
+func TestSuitsAndPerformers(t *testing.T) {
+	p := Process{}
+	p.Agents = map[string]Agent{
+		"cheap":  {SuitedTo: []string{"code"}, MaxRisk: "medium"},
+		"low":    {SuitedTo: []string{"code"}},
+		"judge":  {SuitedTo: []string{"code"}, MaxRisk: "high", ReadOnly: true},
+		"review": {SuitedTo: []string{"review"}, MaxRisk: "high"},
+	}
+	st := Station{Task: "code", Risk: "medium", Worktree: true}
+	if got := strings.Join(p.Performers(st), ","); got != "cheap" {
+		t.Fatalf("performers %s", got)
+	}
+	if why := p.Agents["low"].Suits(st); !strings.Contains(why, "max_risk low") {
+		t.Fatal(why)
+	}
+	if why := p.Agents["judge"].Suits(st); !strings.Contains(why, "read-only") {
+		t.Fatal(why)
+	}
+	if got := p.Performers(Station{Agent: "review", Task: "code"}); len(got) != 1 || got[0] != "review" {
+		t.Fatalf("pinned: %v", got)
+	}
+	if !st.Performed() || (Station{}).Performed() {
+		t.Fatal("Performed")
+	}
+	if Level("", "medium") != 1 || Level("huge", "low") != -1 {
+		t.Fatal("levels")
+	}
+}
+
+func TestDiagnosePool(t *testing.T) {
+	p := Process{}
+	p.Name = "x"
+	p.Agents = map[string]Agent{"a": {Harness: "h", Family: "f", Launch: []string{"a"}, SuitedTo: []string{"code"}, MaxRisk: "extreme", Cost: "free", Launcher: "ghost"}}
+	p.Driver.MaxParallel = -1
+	p.Workflows = map[string]Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]Station{
+		"code": {Task: "plan", Risk: "low", Role: "developer", Next: "done"},
+		"done": {Terminal: true},
+	}}}
+	var msgs []string
+	for _, d := range p.Diagnose(Authority{}) {
+		if d.Severity == SeverityError {
+			msgs = append(msgs, d.Location+": "+d.Message)
+		}
+	}
+	all := strings.Join(msgs, "\n")
+	for _, want := range []string{"agents.a.max_risk", "agents.a.cost", "agents.a.launcher", "driver", "no agent in the pool suits task \"plan\""} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
+	}
+}

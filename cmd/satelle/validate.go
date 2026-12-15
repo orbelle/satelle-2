@@ -122,6 +122,8 @@ func printPlan(p *policy.Policy) {
 			if s.Agent != "" {
 				a := p.Agents[s.Agent]
 				harness, permission = a.Harness, permissionMode(a.Launch)
+			} else if s.Task != "" {
+				harness = "pool(" + strings.Join(p.Performers(s), ",") + ")"
 			}
 			var gates []string
 			for _, key := range s.Gates {

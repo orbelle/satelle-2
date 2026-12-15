@@ -4,12 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const OpGateResult = "gate.result"
+const (
+	OpGateResult = "gate.result"
+	// OpAdvance moves an item along its normal edge, OpReturn along its
+	// return route (rework), and OpHold stops it (SPEC 12.3).
+	OpAdvance = "item.advance"
+	OpReturn  = "item.return"
+	OpHold    = "hold"
+)
 
 // CheckResult is the JSON evidence on a gate.result event. The event envelope
 // supplies item, station and attribution (appendix D); output is a blob ID.
@@ -60,6 +68,9 @@ type CheckWait struct {
 }
 
 // RecordChecks commits one station presentation from the local runner only.
+// A failed obligation in observe mode is recorded as would_refuse and the
+// item takes its normal edge (SPEC 10.1); in enforce mode the item returns
+// to the station's return route within its rounds, else it is held.
 // Never expose this as a Do command: the performer cannot supply a verdict.
 // As in runChecks, the expensive work happens outside the transaction.
 func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) error {
@@ -110,7 +121,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
 			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
+			s.HubID != before.HubID || !SameItem(it, before.Items[id]) {
 			return errChanged
 		}
 		flow := s.Policy.Workflows[it.Workflow]
@@ -128,6 +139,12 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {
 				return errChanged
 			}
+		} else if it.Git != nil && it.Git.Pushed != "" && (first.Revision != it.Git.Pushed || first.Base != it.Git.Base) {
+			// Downstream of the tree, the suite must be of the recorded tip.
+			return errChanged
+		}
+		if len(st.Outputs) > 0 {
+			return errors.New("a station with declared outputs needs attachments, which are not built")
 		}
 		if reviews {
 			p, ok := s.ReviewPresentation(id)
@@ -136,7 +153,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			}
 		}
 		var wait *CheckWait
-		var blocking *CheckResult
 		rejected := false
 		for i, r := range results {
 			validKind := r.Kind == "check" || reviews && (r.Kind == "judge" || r.Kind == "approval")
@@ -155,9 +171,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				}
 			case "reject":
 				rejected = true
-				if reviews && r.Kind != "check" && r.Mode == kernel.Enforce && blocking == nil {
-					blocking = &results[i]
-				}
 			case "pass":
 			default:
 				return errors.New("unknown check result")
@@ -165,15 +178,27 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		}
 		// A suite rejects once, even when several obligations fail. An outstanding
 		// infrastructure wait gets retried as a suite and cannot spend a round.
-		expired := wait != nil && !wait.Since.IsZero() && time.Since(wait.Since) >= 6*time.Hour
+		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
+		// An enforced obligation whose wait outlived its bound holds the item
+		// (SPEC 12.2) before any rejection returns it: a return would spend a
+		// round on what the infrastructure, not the work, failed.
+		exhausted := false
+		for _, r := range results {
+			if expired && r.Result == "wait" && r.Mode == kernel.Enforce {
+				exhausted = true
+			}
+		}
 		round := it.Rejections[it.Station] + 1
-		if rejected && !pending && !(reviews && expired) {
+		if rejected && !pending && !exhausted {
 			if it.Rejections == nil {
 				it.Rejections = map[string]int{}
 			}
 			it.Rejections[it.Station] = round
 		}
+		// Every failed obligation whose mode is enforce, check or review, in
+		// station order: the station settles once, with all their findings.
+		var enforced []map[string]any
 		for i := range results {
 			r := &results[i]
 			if reviews && r.Kind != "check" {
@@ -197,12 +222,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			if r.Result != "reject" && !(expired && r.Result == "wait") {
 				continue
 			}
-			if reviews && r.Kind != "check" && r.Mode == kernel.Enforce {
-				if expired && r.Result == "wait" {
-					blocking = r
-				}
-				continue
-			}
 			action, target := "hold", ""
 			if r.Result == "reject" && st.Failure != "" && round < st.Rounds {
 				var err error
@@ -213,7 +232,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				action = "return"
 			}
 			observation := map[string]any{
-				"gate": r.Gate, "obligation": r.Gate, "result_event": s.Sequence,
+				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result_event": s.Sequence,
 				"output": r.Output, "policy": r.Policy, "revision": r.Revision,
 				"action": action, "return": target, "round": round,
 				"mode": r.Mode, "applied_mode": kernel.Observe,
@@ -222,6 +241,12 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				observation["cause"] = "infrastructure"
 				delete(observation, "round")
 			}
+			if r.Mode == kernel.Enforce {
+				// Enforce: the driver returns or holds the item for real below.
+				observation["findings"], observation["applied_mode"] = r.Findings, kernel.Enforce
+				enforced = append(enforced, observation)
+				continue
+			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))
 		}
 		if pending {
@@ -229,25 +254,95 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			return nil
 		}
 		it.CheckWait = nil
-		if blocking != nil {
-			return s.rejectReview(it, flow, blocking, round)
-		}
 		if it.Git != nil {
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
+		if len(enforced) > 0 {
+			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
-		next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
+		return s.advance(it, flow, first.Revision, first.Policy)
+	})
+}
+
+// WaitBound is how long an infrastructure wait may last before the
+// obligation holds the item (SPEC 12.2).
+const WaitBound = 6 * time.Hour
+
+// SameItem reports whether a and b are the same item state for a gate
+// transaction: everything but the driver's session record, which moves
+// with the session's process and not with the work.
+func SameItem(a, b *Item) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	x, y := *a, *b
+	x.Run, y.Run = nil, nil
+	return reflect.DeepEqual(&x, &y)
+}
+
+// advance moves it along its normal edge (item.advance).
+func (s *State) advance(it *Item, flow kernel.Flow, revision, policy string) error {
+	next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
+	if err != nil {
+		return err
+	}
+	it.CheckWait = nil
+	it.Completed = append(it.Completed, it.Station)
+	it.Station = next
+	if flow.Stations[next].Terminal {
+		it.Done = true
+		it.Route = Route(flow)
+	}
+	s.record("satelle", OpAdvance, it.ID, next, mustJSON(map[string]string{"revision": revision, "policy": policy}))
+	return nil
+}
+
+// settleFailure is an enforced failure of a station's obligations: a
+// rejection within the station's rounds returns the item along its return
+// route with the findings (item.return); a rejection past its rounds, or an
+// infrastructure wait past its bound, holds it (SPEC 12.3). failed lists the
+// failed obligations with their findings and evidence.
+func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rejected bool, round int, revision, policy string, failed []map[string]any) error {
+	from := it.Station
+	it.CheckWait = nil
+	if it.Git != nil {
+		it.Git.Presented = nil
+	}
+	if rejected && st.Failure != "" && round < st.Rounds {
+		target, err := kernel.NextStation(it.Workflow, flow, from, kernel.RouteFailure)
 		if err != nil {
 			return err
 		}
-		it.Completed = append(it.Completed, it.Station)
-		it.Station = next
-		if flow.Stations[next].Terminal {
-			it.Done = true
-			it.Route = Route(flow)
+		it.Station = target
+		var findings []any
+		for _, f := range failed {
+			if list, ok := f["findings"].([]Finding); ok {
+				for _, x := range list {
+					findings = append(findings, x)
+				}
+			}
 		}
-		s.record("satelle", "item.advance", id, next, mustJSON(map[string]string{"revision": first.Revision, "policy": first.Policy}))
+		// failed[] carries each obligation's evidence; gate, return and
+		// findings summarise them (the first failed gate, every finding).
+		s.record("satelle", OpReturn, it.ID, target, mustJSON(map[string]any{
+			"from": from, "to": target, "return": target, "gate": failed[0]["gate"], "round": round, "rounds": st.Rounds,
+			"revision": revision, "policy": policy, "failed": failed, "findings": findings}))
 		return nil
-	})
+	}
+	cause := "rounds"
+	if !rejected {
+		cause = "infrastructure"
+	}
+	obligations := make([]string, 0, len(failed))
+	for _, f := range failed {
+		obligations = append(obligations, fmt.Sprint(f["gate"]))
+	}
+	evidence := mustJSON(map[string]any{"cause": cause, "round": round, "rounds": st.Rounds,
+		"revision": revision, "policy": policy, "failed": failed})
+	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role,
+		Recovery: "fix the cause, then resume the story (satelle resume is not built yet)"}
+	s.record("satelle", OpHold, it.ID, from, evidence)
+	return nil
 }

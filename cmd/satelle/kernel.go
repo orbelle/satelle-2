@@ -40,7 +40,8 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
-		"ask": askCommand, "answer": answerCommand, "fault": faultCommand,
+		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
+		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
 		"land": func(args []string, g globals) error { return landCommand(ctx, args, g) },
 	}[op]
 	if run == nil {

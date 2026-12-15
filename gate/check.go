@@ -29,7 +29,46 @@ import (
 // presentation satelle done recorded (factory.State.PresentedRevision),
 // under the policy applied then.
 func Run(ctx context.Context, f *factory.Factory, control, id, base, revision string) ([]factory.CheckResult, error) {
-	return run(ctx, f, control, id, base, revision, false)
+	return run(ctx, f, control, id, base, revision, false, nil)
+}
+
+// Expect is the item as the caller saw it when it chose to run its
+// station's checks: the station, the lease epoch, the presentation (its
+// event sequence, 0 for none), the base and revision to check and the
+// applied policy. RunExpect runs only on exactly that item, and its result
+// commits only while the item is unchanged, so a stale caller never checks
+// one revision and advances another.
+type Expect struct {
+	Station                string
+	Epoch, Presented       uint64
+	Base, Revision, Policy string
+}
+
+// ExpectOf is what id's current station's checks run on in s: the
+// presentation at a worktree station, else the recorded pushed tip.
+func ExpectOf(s *factory.State, id string) Expect {
+	it := s.Items[id]
+	if it == nil {
+		return Expect{}
+	}
+	e := Expect{Station: it.Station, Epoch: it.Epoch}
+	if s.Policy != nil {
+		e.Policy = s.Policy.Revision
+	}
+	if p, ok := s.PresentedRevision(id); ok {
+		e.Presented, e.Base, e.Revision = p.Seq, p.Base, p.Revision
+	} else if it.Git != nil {
+		e.Base, e.Revision = it.Git.Base, it.Git.Pushed
+	}
+	return e
+}
+
+// ErrStale refuses a run whose expectation no longer holds.
+var ErrStale = errors.New("the item changed since its checks were chosen")
+
+// RunExpect is Run bound to e (see Expect).
+func RunExpect(ctx context.Context, f *factory.Factory, control, id string, e Expect) ([]factory.CheckResult, error) {
+	return run(ctx, f, control, id, e.Base, e.Revision, false, &e)
 }
 
 // Intake presents a fields-only start station at story new (SPEC 11), before
@@ -38,13 +77,13 @@ func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := run(ctx, f, control, id, "", "", true)
+	_, err := run(ctx, f, control, id, "", "", true, nil)
 	return err
 }
 
 var commitID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
-func run(ctx context.Context, f *factory.Factory, control, id, base, revision string, intake bool) ([]factory.CheckResult, error) {
+func run(ctx context.Context, f *factory.Factory, control, id, base, revision string, intake bool, expect *Expect) ([]factory.CheckResult, error) {
 	s, err := f.Snapshot()
 	if err != nil {
 		return nil, err
@@ -58,7 +97,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	flow := s.Policy.Workflows[it.Workflow]
 	st := flow.Stations[it.Station]
-	if intake && (it.Station != flow.Start || st.Agent != "" || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
+	if intake && (it.Station != flow.Start || st.Performed() || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
 		return nil, nil
 	}
 	// A presented worktree station with nothing to check moves on. Propose is
@@ -78,6 +117,20 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
+	}
+	if len(st.Outputs) > 0 {
+		// Declared outputs are presented with satelle attach, which is not
+		// built: the station cannot be satisfied by its gates alone.
+		return nil, fmt.Errorf("station %s requires outputs %s, which need attachments (satelle attach is not built yet)", it.Station, strings.Join(st.Outputs, ", "))
+	}
+	if expect != nil {
+		if now := ExpectOf(s, id); now != *expect {
+			return nil, fmt.Errorf("%w: expected %+v, now %+v", ErrStale, *expect, now)
+		}
+	}
+	if !st.Worktree && !intake && it.Git != nil && it.Git.Pushed != "" && (revision != it.Git.Pushed || base != it.Git.Base) {
+		// Downstream of the tree, checks run on the recorded pushed tip.
+		return nil, fmt.Errorf("%s's recorded revision is %s on base %s; the checks must run on exactly those", id, it.Git.Pushed, it.Git.Base)
 	}
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")

@@ -48,6 +48,13 @@ func git(repo string, args ...string) ([]byte, error) {
 	return data, err
 }
 
+// Show reads a file under .satelle/ at a commit of repo (a skill, the
+// constitution, a principle): the applied revision's copy, never the
+// working tree's.
+func Show(repo, rev, name string) ([]byte, error) {
+	return git(repo, "show", "--no-textconv", rev+":.satelle/"+name)
+}
+
 func loadRevision(repo, rev string) (*Policy, error) {
 	files, sha, err := RevisionFiles(repo, rev)
 	if err != nil {

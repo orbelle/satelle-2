@@ -124,7 +124,7 @@ func TestConcurrentClaimsOneWins(t *testing.T) {
 func TestKernelLeaseFencing(t *testing.T) {
 	x := newLeaseFixture(t)
 	id := x.ids[0]
-	a, err := x.f.Claim("claude", Claim{Item: id})
+	a, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`}) // the driver's dispatch
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +143,14 @@ func TestKernelLeaseFencing(t *testing.T) {
 	if err := x.f.Push("claude", id, a.Lease.Epoch, "", tipB); !errors.Is(err, ErrFenced) {
 		t.Fatalf("an expired holder pushed: %v", err)
 	}
+	// An expired dispatched epoch is settled with one lapse before it is
+	// replaced (S10 rework item 2).
+	if _, err := x.f.Claim("claude", Claim{Item: id}); err == nil || !strings.Contains(err.Error(), "unsettled") {
+		t.Fatalf("an unsettled dispatched lease was replaced: %v", err)
+	}
+	if _, err := x.f.Lapse(id, a.Lease.Epoch, LapseExpired, 1, nil); err != nil {
+		t.Fatal(err)
+	}
 	b, err := x.f.Claim("claude", Claim{Item: id})
 	if err != nil || b.Lease.Epoch != 2 {
 		t.Fatalf("reclaim after expiry: %+v %v", b, err)
@@ -156,7 +164,7 @@ func TestKernelLeaseFencing(t *testing.T) {
 	if it := x.state().Items[id]; it.Lease != nil {
 		t.Fatalf("release kept the lease: %+v", it.Lease)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,renew,claim,release" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,agent.selected,claim,renew,lease.lapse,claim,release" {
 		t.Fatalf("history: %s", got)
 	}
 }
