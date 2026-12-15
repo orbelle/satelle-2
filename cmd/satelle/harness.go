@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
 // errAgentStopped marks a failure that a calling agent should stop on (exit 2
@@ -66,11 +67,19 @@ func hookCommand(args []string) (err error) {
 	if start == "" {
 		start, _ = os.Getwd()
 	}
-	project, perr := findProject(start)
-	if perr != nil || project == "" {
-		return nil // not a Satelle repository: nothing to record or say
+	// A story worktree's pointer names its factory (SPEC 5: the factory is
+	// found from the checkout); elsewhere the checkout's own .satelle/.
+	var root, project string
+	if p, top, ok := worktree.ReadPointer(start); ok {
+		root, project = top, p.Project
+	} else {
+		found, perr := findProject(start)
+		if perr != nil || found == "" {
+			return nil // not a Satelle repository: nothing to record or say
+		}
+		root, project = filepath.Dir(found), found
 	}
-	root := filepath.Dir(project)
+	control := filepath.Dir(project)
 	runtime = filepath.Join(project, "runtime")
 	stdin, rerr := io.ReadAll(io.LimitReader(os.Stdin, maxHookInput))
 	if rerr != nil {
@@ -79,8 +88,8 @@ func hookCommand(args []string) (err error) {
 	}
 	host, _ := os.Hostname()
 	out, herr := hook.Handle(hook.Env{
-		Root: root, Project: project, Host: host,
-		Applied: func() (string, error) { return appliedRevision(root) },
+		Root: root, Project: project, Control: control, Host: host,
+		Applied: func() (string, error) { return appliedRevision(control) },
 		// Stage 3 is observe only, whatever the policy declares: nothing refuses
 		// until a process item promotes a hook (SPEC 20).
 		Mode: kernel.Observe,
