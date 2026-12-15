@@ -193,3 +193,43 @@ func TestVotesSurviveSiblingWaitButNotNewPresentation(t *testing.T) {
 		t.Fatal(votes)
 	}
 }
+
+// x01 D8: the approval gate's input is its own (the approver's framing)
+// and every review carries the station's check output, not only its digest.
+func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q", "-b", "main")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base")
+	rev := run("rev-parse", "HEAD")
+	f := &factory.Factory{Dir: t.TempDir()}
+	out, err := f.PutBlob([]byte("ok  example/unit 0.1s\nUNIT-EVIDENCE\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := suite{p: &policy.Policy{}, state: &factory.State{}, control: dir, f: f,
+		item: &factory.Item{ID: "sto_1", Member: "self", Fields: map[string]string{"title": "t"}}, reset: map[string]time.Time{}}
+	checks := []factory.CheckResult{{Gate: "unit", Result: "pass", Output: out}}
+	for _, kind := range []string{"judge", "approval"} {
+		r := review{def: kernel.Gate{Kind: kind}, result: factory.CheckResult{Gate: kind, Kind: kind, Round: 1, Base: rev, Revision: rev}}
+		input, err := x.inputs(t.Context(), dir, &r, factory.CheckResult{}, checks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(input, "UNIT-EVIDENCE") {
+			t.Fatalf("%s input lacks the check output:\n%s", kind, input)
+		}
+		if approver := strings.Contains(input, "You are the approver"); approver != (kind == "approval") {
+			t.Fatalf("%s input: approver framing %v", kind, approver)
+		}
+	}
+}
