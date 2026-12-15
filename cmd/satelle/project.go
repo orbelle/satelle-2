@@ -44,9 +44,15 @@ func findProject(start string) (string, error) {
 			if !info.IsDir() {
 				return "", fmt.Errorf("%s must be a real directory", project)
 			}
-			return project, nil
+			// An ancestor .satelle without a satelle.toml is not a Satelle 2
+			// install (Satelle 1.x keeps a machine runtime directory like that
+			// under the home folder): it is neither discovered nor a reason for
+			// init to refuse. The start directory's own .satelle always counts.
+			if _, serr := os.Stat(filepath.Join(project, "satelle.toml")); dir == physical || serr == nil {
+				return project, nil
+			}
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
@@ -144,7 +150,16 @@ init only creates a new .satelle/. To start a schema 3 install here:
   1. move the old directory aside: mv %s %s.old   (if it is tracked, also: git rm -r --cached %s)
   2. run satelle init
   3. copy back what you keep (stories, notes); process files are rewritten as policy (satelle help start)`,
-		where, strings.Join(held, ", "), ledger, project, project, project)
+		where, listNames(held, 5), ledger, project, project, project)
+}
+
+// listNames shows at most max names and a count of the rest, so a directory
+// with hundreds of entries never floods a message.
+func listNames(names []string, max int) string {
+	if len(names) <= max {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more (%d entries)", strings.Join(names[:max], ", "), len(names)-max, len(names))
 }
 
 // blankSettings is satelle.toml after a blank init (appendix A.1).

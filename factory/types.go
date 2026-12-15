@@ -85,6 +85,8 @@ type State struct {
 	// is refused (SPEC 9.4 store integrity). Empty only in a ledger written
 	// before integrity existed and not written since (no store.seal event).
 	Integrity string `json:",omitempty"`
+	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
+	Accepted map[string]Acceptance `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 }

@@ -34,7 +34,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	run := map[string]func([]string, globals) error{
 		"classify": classifyCommand,
 		"doctor":   doctorCommand,
-		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand,
+		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 	}[op]
@@ -51,6 +51,17 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
 	}
 	return true, run(args, g)
+}
+
+// Version is stamped at build time (-ldflags -X main.Version=...). Install
+// (not the hook shim) asks a binary for "satelle version" once, to tell Satelle 2
+// ("satelle 2.", hook.VersionPrefix) from 1.x and say which binary hooks will
+// run; the shim itself makes one hook-v2 invocation per hook.
+var Version = "2.0.0-dev"
+
+func versionCommand([]string, globals) error {
+	fmt.Printf("satelle %s (schema 3)\n", Version)
+	return nil
 }
 
 func usage(w io.Writer) {
@@ -152,7 +163,7 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if len(args) < 2 || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *revision == "" {
 			return errors.New("usage: satelle story done ID --revision SHA (the owner, for a bootstrap story whose work landed)")
 		}
-		dir, _, err := ledgerPaths(g.dir)
+		dir, project, err := ledgerPaths(g.dir)
 		if err != nil {
 			return err
 		}
@@ -164,6 +175,9 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 			return refused(err)
 		}
 		fmt.Printf("%s done at %s (recorded by %s)\n", args[1], *revision, actor)
+		if err := storyDoneWriteBack(f, project, args[1], *revision); err != nil {
+			fmt.Printf("warning: the ledger holds the story as done, but its file was not updated: %v; set state = \"done\" and revision = %q in its front matter by hand\n", err, *revision)
+		}
 		return nil
 	}
 	return storyUsage()
@@ -228,9 +242,8 @@ func policyCommand(args []string, g globals) error {
 		}
 		return p.Process, p.Revision, nil
 	})
-	for _, d := range ds {
-		fmt.Println(d)
-	}
+	after, _ := f.Snapshot() // the owner's accepted advisories, if any
+	shown, accepted := printAdvisories(ds, after)
 	switch {
 	case errors.Is(err, factory.ErrPolicyUnchanged):
 		fmt.Printf("policy %s is already applied; nothing changed\n", rep.Revision)
@@ -251,7 +264,7 @@ func policyCommand(args []string, g globals) error {
 	for _, u := range rep.Unplaced {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
-	fmt.Printf("%d advisories\n", len(ds.Warnings()))
+	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
 	regenerateHarness(repo, os.Stdout)
 	return nil
 }

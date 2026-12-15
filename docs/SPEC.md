@@ -143,7 +143,7 @@ Packs (appendix F): starter, jidoka-delivery, kaikaku, andon, release-train, and
 satelle-factory and id4me-factory, built from those plus what each factory needs.
 
 **Diagnostics steer toward Jidoka and Kaikaku.** satelle validate reports errors (contradictions that stop
-loading) and advisories (gaps a person may accept, recorded once acknowledged; not yet built, apply prints them and records none). Errors and advisories come from
+loading) and advisories (gaps the owner may accept: satelle advisory accept KEY --why REASON records who accepted it and why in the ledger, and validate and apply then stop repeating that advisory, counting it as accepted; an error is never accepted away). Errors and advisories come from
 kernel.Diagnose, extended; there is no second route checker.
 
 | Advisory | Raised when |

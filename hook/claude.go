@@ -631,7 +631,7 @@ func (h *handler) context(full bool) string {
 		}
 	}
 	if full {
-		line("Start with: satelle help, satelle pack list, satelle validate. Satelle never edits user-level settings.")
+		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
 	}
 	return b.String()
 }

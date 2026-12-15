@@ -67,14 +67,29 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 // Satelle did not write).
 const marker = " hook claude "
 
+// markerV2 is the same for the shim's own entry command.
+const markerV2 = " hook-v2 claude "
+
 // Shim is the command a settings file runs for one event. Every path ends in
 // exit 0 (SPEC 9.3: Claude Code refuses only by permissionDecision deny, never
-// by exit 2, and a failing hook must not block). A missing binary appends a
-// line to runtime/hook-gaps.log, which the next satelle hook run records.
+// by exit 2, and a failing hook must not block). The binary is the machine-local
+// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH. One process
+// both identifies and runs the hook: "hook-v2 claude EVENT" is a top-level
+// command only Satelle 2 has (Satelle 1.x exits nonzero on an unknown command),
+// so a 1.x binary is never asked to run a hook. Its output goes to a file, not
+// a pipe the shim waits on, so no descendant that outlives it can hold the shim
+// past the budget (its stderr is discarded for the same reason). The output is
+// forwarded only when it exits 0; otherwise it is discarded and a line is appended to
+// runtime/hook-gaps.log (recorded as hook.gap by the next satelle hook run).
+// With the timeout utility the run is bounded inside the harness's 10 seconds
+// ("timeout -k 1 8"); without it the run is unbounded.
 func Shim(event string) string {
-	return `bin="${SATELLE_BIN:-satelle}"; if command -v "$bin" >/dev/null 2>&1; then "$bin" hook claude ` + event +
-		`; else d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` +
-		event + `: satelle binary not found" >> "$d/hook-gaps.log"; fi; exit 0`
+	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
+	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
+	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; `
+	run := `t="${TMPDIR:-/tmp}/satelle-hook.$$"; if command -v timeout >/dev/null 2>&1; then timeout -k 1 8 "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; else "$p" hook-v2 claude ` + event + ` >"$t" 2>/dev/null; fi; rc=$?; ` +
+		`if [ "$rc" -eq 0 ]; then while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done < "$t"; else gap "$p hook-v2 failed (exit $rc), so it is not Satelle 2 or the hook did not finish; its output was discarded; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; fi; rm -f "$t"; exit 0`
+	return head + gap + find + run
 }
 
 // Manifest records exactly what Install wrote (appendix A.9), so uninstall
@@ -449,7 +464,7 @@ func ownedElsewhere(cfg map[string]any) string {
 			gm, _ := g.(map[string]any)
 			for _, x := range array(gm["hooks"]) {
 				xm, _ := x.(map[string]any)
-				if c, _ := xm["command"].(string); strings.Contains(c, marker) {
+				if c, _ := xm["command"].(string); strings.Contains(c, marker) || strings.Contains(c, markerV2) {
 					return c
 				}
 			}

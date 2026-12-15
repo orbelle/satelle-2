@@ -45,7 +45,7 @@ func TestBlankInstallRegistersShimsOnly(t *testing.T) {
 		g := hooks[ev].([]any)[0].(map[string]any)
 		h := g["hooks"].([]any)[0].(map[string]any)
 		cmd := h["command"].(string)
-		if _, has := g["matcher"]; has || h["type"] != "command" || !strings.Contains(cmd, "hook claude "+ev) || !strings.HasSuffix(cmd, "exit 0") {
+		if _, has := g["matcher"]; has || h["type"] != "command" || !strings.Contains(cmd, "hook-v2 claude "+ev) || !strings.HasSuffix(cmd, "exit 0") {
 			t.Errorf("%s registration: %v", ev, g)
 		}
 		if strings.Contains(cmd, "exit 2") {

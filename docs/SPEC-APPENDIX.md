@@ -663,7 +663,7 @@ context said: no workflows, Satelle records sessions and refuses nothing, see sa
            story to code; three failed rounds hold it. Releases land through a release pull request merged by the
            landing step. Everything starts in observe. One advisory, no-return-path: a story failing story-shape
            in backlog is held, not returned, and is replaced by a superseding story. The advisory is listed by
-           satelle validate; acknowledgement is not built. Go ahead?
+           satelle validate until the owner accepts it once with satelle advisory accept (recorded with who and why). Go ahead?
     User:  Yes.
     Agent: (writes the files on branch satelle/setup, commits, runs satelle validate --rev HEAD: no errors, the
            advisory still listed) and opens a pull request to main. Three things need you, because they are credentials and security settings:
@@ -814,7 +814,7 @@ Numbers in parentheses are SPEC sections.
   story done ID --revision SHA is the owner's, for a bootstrap story whose work already landed.
 - **Ledger-level events** carry as subject the factory name (init), the principal (principal.add), the hub ID (ledger.upgrade) or
   the policy commit (policy.apply). principal.add records the granting actor's kind from before the grant.
-- **Not built:** landing at apply, advisory acknowledgement, principal removal, pack list, show and add (stage 16), migration.
+- **Not built:** landing at apply, principal removal, pack list, show and add (stage 16), migration.
 
 ### M.2 Messaging (section 8.4)
 

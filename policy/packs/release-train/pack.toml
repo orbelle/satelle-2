@@ -4,8 +4,8 @@ description = "Merge approved stories, test and isolate failures, then release a
 requires = ["jidoka-delivery"]
 files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts/land.sh", "skills/objective-review.md"]
 [[questions]]
+key = "land"
+prompt = "Command that lands the reviewed candidate through its pull request (default: sh .satelle/scripts/land.sh {pr} {sha}, a GitHub script you may replace)"
+[[questions]]
 key = "integration"
 prompt = "Command that runs integration checks"
-[[questions]]
-key = "land"
-prompt = "Command that lands the reviewed candidate through a pull request"

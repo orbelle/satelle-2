@@ -19,6 +19,45 @@ func requireDiagnostics(t *testing.T, ds Diagnostics, wants ...string) {
 	}
 }
 
+func TestAdvisoryKeyAndAcceptance(t *testing.T) {
+	d := warning("a.toml", "stations.x.return", "no-return-path: gated station has no return", "c", "s")
+	if d.Code() != "no-return-path" || d.Key() != "no-return-path@a.toml:stations.x.return" {
+		t.Fatalf("%q %q", d.Code(), d.Key())
+	}
+	if c := warning("f", "l", "plain message here", "c", "s").Code(); c != "advisory" {
+		t.Fatalf("code %q", c)
+	}
+	ds := Diagnostics{d, warning("b", "l", "no-andon: x", "c", "s"), diagnostic("a.toml", "l", "no-return-path: an error", "c", "s")}
+	rest, n := ds.Unaccepted(func(key string) bool { return key == d.Key() })
+	if n != 1 || len(rest) != 2 {
+		t.Fatalf("accepted %d, left %v", n, rest)
+	}
+	// An error is never accepted away.
+	if _, n := ds.Unaccepted(func(string) bool { return true }); n != 2 {
+		t.Fatalf("accepted %d, want only the two advisories", n)
+	}
+}
+
+func TestWorkflowNeedsARunnerWithTheFullCommandSet(t *testing.T) {
+	delivery := Flow{Name: "delivery", Kind: "story", Stations: map[string]Station{"code": {Commands: []string{"test", "vet"}}}}
+	p := Process{Repository: Repository{Name: "f", Members: map[string]Member{
+		"self": {},
+		"app":  {DefaultWorkflow: "delivery", Commands: map[string]string{"vet": "go vet ./..."}},
+		"lib":  {Commands: map[string]string{"test": "go test ./..."}},
+	}}, Workflows: map[string]Flow{"delivery": delivery}}
+	// Every command is declared somewhere, but no member declares them all.
+	requireDiagnostics(t, p.diagnoseRunners("w.toml", delivery), "no member declares every command workflow \"delivery\" needs", "app lacks test", "lib lacks vet")
+	if got := p.Runners(delivery); len(got) != 0 {
+		t.Fatalf("runners %v", got)
+	}
+	// A member with the full set runs it, whether or not it is a default, and
+	// the old self fallback does not matter.
+	p.Members["lib"] = Member{Commands: map[string]string{"test": "go test ./...", "vet": "go vet ./..."}}
+	if got := strings.Join(p.Runners(delivery), ","); got != "lib" || len(p.diagnoseRunners("w.toml", delivery)) != 0 {
+		t.Fatalf("runners %q", got)
+	}
+}
+
 func TestReturnAndRounds(t *testing.T) {
 	f := Flow{Start: "write", Stations: map[string]Station{
 		"write":  {Next: "review"},

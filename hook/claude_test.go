@@ -146,10 +146,13 @@ func context(t *testing.T, out []byte, event string) string {
 func TestBlankInstallContextAndAllow(t *testing.T) {
 	r := newRepo(t)
 	text := context(t, r.run("SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
-	for _, want := range []string{"no workflow yet", "observe mode", "Jidoka", "Kaikaku", "blank install", "bound to no story", "satelle help", "satelle pack list", "satelle validate"} {
+	for _, want := range []string{"no workflow yet", "observe mode", "Jidoka", "Kaikaku", "blank install", "bound to no story", "satelle help", "satelle validate"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("context lacks %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "pack list") {
+		t.Errorf("context names a command that is not built:\n%s", text)
 	}
 	if n := strings.Count(text, "\n"); n > 20 {
 		t.Errorf("context is %d lines, want about 20", n)

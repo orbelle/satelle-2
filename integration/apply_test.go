@@ -149,7 +149,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	for _, s := range fr.Stories {
 		states[s.ID] = s.State + "@" + s.Station + ":" + strings.Join(s.Route, ">")
 	}
-	if fr.Policy != rev1 || states[first] != "done@code:code>review>done" || states[done] != "done@:" || states[second] != "queued@code:code>review>done" {
+	if fr.Policy != rev1 || states[first] != "done@done:code>review>done" || states[done] != "done@:" || states[second] != "queued@code:code>review>done" {
 		t.Fatalf("frame: policy %s, %v", fr.Policy, states)
 	}
 
