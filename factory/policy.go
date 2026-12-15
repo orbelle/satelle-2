@@ -121,6 +121,16 @@ func (p *AppliedPolicy) workflowFor(kind, member, named string) (string, error) 
 		kind, strings.Join(of, ", "), member)
 }
 
+// Route lists a workflow's stations from its start along next.
+func Route(flow kernel.Flow) []string {
+	out := []string{}
+	for at, seen := flow.Start, map[string]bool{}; at != "" && !seen[at]; at = flow.Stations[at].Next {
+		seen[at] = true
+		out = append(out, at)
+	}
+	return out
+}
+
 // runnable refuses a workflow whose named commands member does not declare
 // (kernel.Process.MissingCommands, kept in the applied policy).
 func (p *AppliedPolicy) runnable(member, workflow string) error {

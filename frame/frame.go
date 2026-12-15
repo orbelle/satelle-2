@@ -123,11 +123,7 @@ func Build(s *factory.State, set Settings) Frame {
 
 // route is the normal route through flow and the share of it before station.
 func route(flow kernel.Flow, station string) ([]string, float64) {
-	out := []string{}
-	for at, seen := flow.Start, map[string]bool{}; at != "" && !seen[at]; at = flow.Stations[at].Next {
-		seen[at] = true
-		out = append(out, at)
-	}
+	out := factory.Route(flow)
 	progress := 0.0
 	for i, name := range out {
 		if name == station {
@@ -140,11 +136,14 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
 	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued"}
 	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
-		if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
-			st.Route, st.Progress = route(flow, it.Station)
-		}
-		if it.Done {
+		switch flow, ok := s.Policy.Workflow(it.Workflow); {
+		case it.Done: // its route as it finished, never a later version's
 			st.State, st.Progress = "done", 1
+			if it.Route != nil {
+				st.Route = it.Route
+			}
+		case ok && it.Station != "":
+			st.Route, st.Progress = route(flow, it.Station)
 		}
 	}
 	if it.Kind == "" { // v2 compiled substrate

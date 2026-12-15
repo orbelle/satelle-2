@@ -93,6 +93,53 @@ func TestPlacedAndDoneStories(t *testing.T) {
 	}
 }
 
+// A finished story keeps the route and station it finished on after its
+// workflow changes (SPEC 13), through a reopened ledger.
+func TestDoneStoryKeepsItsHistoricalRoute(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(flow kernel.Flow, rev string) {
+		t.Helper()
+		if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+			p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
+			p.Members = map[string]kernel.Member{"self": {}}
+			return p, rev, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+		"backlog": {Next: "done"}, "done": {Terminal: true}}}, strings.Repeat("a1", 20))
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "landed", Origin: "bootstrap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
+		t.Fatal(err)
+	}
+	apply(kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 2, Start: "queue", Stations: map[string]kernel.Station{
+		"queue": {Next: "done"}, "done": {Terminal: true}}}, strings.Repeat("b2", 20))
+	reopened, err := factory.Open(f.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := reopened.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Build(s, Settings{}).Stories[0]
+	if got.ID != r.ID || got.State != "done" || got.Station != "backlog" || strings.Join(got.Route, ",") != "backlog,done" || got.Progress != 1 {
+		t.Fatalf("finished story read against v2: %+v", got)
+	}
+	// A finished item with no recorded route shows none, not today's.
+	s.Items[r.ID].Route = nil
+	if got := Build(s, Settings{}).Stories[0]; len(got.Route) != 0 {
+		t.Fatalf("borrowed a later route: %+v", got)
+	}
+}
+
 func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
 	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("press", testutil.TempDir(t)), factory.DefaultAuthority())
 	if err != nil {

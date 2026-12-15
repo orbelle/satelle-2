@@ -98,7 +98,10 @@ type Item struct {
 	SourceDigest string `json:",omitempty"`
 	// Done marks a kernel item finished; for now only a bootstrap story the
 	// owner records as already landed (its Revision is the landed commit).
-	Done                     bool `json:",omitempty"`
+	Done bool `json:",omitempty"`
+	// Route is a finished item's route on the workflow version it finished
+	// on, kept so later versions never reinterpret it (SPEC 13).
+	Route                    []string `json:",omitempty"`
 	Repo, Station, Performer string
 	Fields                   map[string]string
 	// Files is a revision's complete change, relative to its repository.
