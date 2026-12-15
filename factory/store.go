@@ -491,6 +491,11 @@ func (f *Factory) update(fn func(*State) error) error {
 		if err != nil {
 			return err
 		}
+		if f.Guard != nil {
+			if err := f.Guard(s); err != nil {
+				return err
+			}
+		}
 		s.origin = f.Origin
 		if upgraded {
 			if s.HubID == "" {

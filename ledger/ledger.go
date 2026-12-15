@@ -47,7 +47,8 @@ type Event struct {
 	Hash      string `json:",omitempty"`
 }
 
-type canonical struct {
+// Envelope is the canonical event on the sync wire, without its hash.
+type Envelope struct {
 	Seq       uint64 `json:"seq"`
 	Prev      string `json:"prev"`
 	At        string `json:"at"`
@@ -62,6 +63,13 @@ type canonical struct {
 	Evidence  string `json:"evidence"`
 }
 
+func (e Event) Envelope() Envelope {
+	return Envelope{e.Sequence, e.Prev, e.At, e.Actor, e.ActorKind, e.Session, e.Host, e.Operation, e.Subject, e.Station, e.Epoch, e.Evidence}
+}
+func (e Envelope) Event(hash string) Event {
+	return Event{e.Seq, e.Prev, e.At, e.Actor, e.ActorKind, e.Session, e.Host, e.Op, e.Item, e.Station, e.Epoch, e.Evidence, hash}
+}
+
 // Canonical is the event without its hash, the form appendix D fixes: keys in
 // the order seq, prev, at, actor, actor_kind, session, host, op, item,
 // station, epoch, evidence, every key present (empty strings and zero
@@ -71,8 +79,7 @@ func (e Event) Canonical() []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(canonical{e.Sequence, e.Prev, e.At, e.Actor, e.ActorKind, e.Session, e.Host,
-		e.Operation, e.Subject, e.Station, e.Epoch, e.Evidence}); err != nil {
+	if err := enc.Encode(e.Envelope()); err != nil {
 		panic(err) // only strings and integers
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
