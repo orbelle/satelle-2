@@ -274,6 +274,34 @@ The frame, one per change with satelle tui --json:
 
 Files use {{key}} placeholders. pack add refuses to overwrite a file it did not write and records the version.
 
+### A.9 Auto-mode generation (section 9.6)
+
+Source: the applied revision's stations and named commands (name, argv template, target kind); no text is scanned.
+
+    // .claude/settings.json: only the marked keys are Satelle's; the manifest lists them
+    { "permissions": { "allow": ["Bash(gh pr create *)", "Bash(git push -u origin story/*)"],
+                       "deny":  ["Bash(git push --force*)", "Bash(git push * main)"] } }
+    // .satelle/harness/claude.manifest: policy revision, each entry's station and command id, entry count, bytes
+    // inline per launch: claude --settings '{"autoMode":{"environment":["$defaults","..."],"allow":["$defaults",
+    //   "At the land station: gh pr merge <n> --squash --match-head-commit <sha> on the story's own approved PR."],
+    //   "soft_deny":["$defaults","..."],"hard_deny":["$defaults","..."]}}'
+
+Rule text names the exact argv shape and station; no dates, task ids or "the user granted". Unconditional never-list
+entries go in permissions.deny and hard_deny; "unless a station names it" entries go in soft_deny. Uninstall removes
+only manifest-matched entries. Per harness:
+
+| Harness | Generated | Where | Without equivalent |
+|---|---|---|---|
+| Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | interactive sessions outside Satelle do not see autoMode |
+| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | refuses hooks and unsandboxed(...) |
+| Cursor | allow/deny in .cursor/cli.json if verified | repo | none until verified |
+| Grok, pi | none | none | pre-action hook refuses the never-list |
+
+doctor, per station command: render sample argv; verdict pass, would-prompt, blocked or unverified, with the
+deciding rule (deny wins; allowed and denied is an error); reach check (hash of rules visible to an outside session);
+staleness (revision, cap, overlapping hand entries reported, never deleted). doctor --classify (opt-in, costs model
+calls) runs each command through claude -p in a throwaway auto-mode session.
+
 ## Appendix B. Gap table
 
 Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker/, substrate/).
@@ -302,7 +330,7 @@ Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker
 | 18 CLI | main.go: init, install-hook, hook, agent-hooks, check-agent, bind-agent, commission, diagnose, configure, example, commission-example, do, status, report, work, preview, stage, rollback | The section 18 set. Removed: do, bind-agent, install-hook, agent-hooks, check-agent, example, commission-example, configure, commission, diagnose, report, work -adapter, preview, stage, rollback |
 | doctor | factory/adopt.go previews, stages and rolls back schema 1 to 2 adoption (29-39); no doctor checks | doctor checks and --fix for machine-local repairs; no adoption of v2.1 state (G13 proposed for removal, decision 4) |
 
-## Appendix C. Proposed goals G14 to G27 (full scenarios)
+## Appendix C. Proposed goals G14 to G29 (full scenarios)
 
 **G14 Dispatch without a person.** Start satelle serve; no chat session runs. Submit a well-formed story. Observe a
 lease, a worktree on story/<id> under the member's declared root, a fixture session whose context holds the
@@ -394,6 +422,12 @@ presentation, answer an infra request and run an infra named command: each is re
 or by the station's command list, and recorded. Neither the product session's environment nor any file readable
 from its worktree holds the infra token or credential. Out of scope: an agent running as the infra host's OS user
 (decision 11), which is why the merge of SPEC 17.2 waits for Level 0/1 separation.
+
+**G29 Auto mode follows policy.** A fixture factory declares station command "gh pr create" in its applied revision.
+Generation writes the marked permissions keys and manifest; in a Satelle-launched session (--settings inline) that
+command is not blocked by auto mode, an undeclared command (for example "curl") gets no grant and doctor reports it
+would-prompt, and a force push is denied. A second repository with a different revision shows none of the first's
+rules in its settings, manifest or inline block. Uninstall removes only manifest entries and leaves a hand-added one.
 
 ## Appendix D. Sync protocol (section 7)
 

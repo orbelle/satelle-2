@@ -361,6 +361,23 @@ Satelle runs. Only OS isolation stops them; the prototype has none (decision 11)
 An enforce refusal says what was refused, why and what to do instead. After jidoka.refusals refusals in one lease,
 or a control-checkout tripwire hit, the item is held (cause scope or control) and the worktree kept as evidence.
 
+### 9.6 Auto mode and harness permissions
+
+Claude Code auto mode blocks actions a workflow legitimately needs; 1.x answered with a user-level union of prose
+scanned from skills and scripts (unbounded, cross-repository, stale). Satelle 2 generates permissions **only from
+the applied policy revision's stations and their named commands**, never from prose or scripts. For Claude: narrow
+permissions.allow and permissions.deny in the repository's .claude/settings.json, a Satelle-owned marked key set
+with a manifest (A.9); and the autoMode block (environment, allow, soft_deny, hard_deny, each led by "$defaults"),
+which Claude does not read from project settings, passed inline with --settings on every session Satelle launches.
+Satelle never edits user-level settings. Rules are regenerated on policy apply (a pending revision generates
+nothing), removed on uninstall by manifest match only, and bounded (40 allow entries, 8 KB of prose; apply fails
+naming the station). Nothing is merged across repositories. The fixed never-list is not derived from policy: force
+push; pushing or merging main outside a landing station; bypassing branch protection; production targets and
+unnamed deploys; deleting remotes or cloud resources; secrets; approving as a person. Other harnesses (A.9): agy
+permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook alone refuses the never-list there.
+doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
+whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
+
 ## 10. Modes, promotion and escape
 
 ### 10.1 Observe and enforce
@@ -643,6 +660,7 @@ outcomes (stations of 11 and 14); G13, adoption of v2.1 state, a schema that nev
 | G26 Many machines, one hub | Two machines claim concurrently and one wins; a fenced holder's push is refused; divergence quarantines, never merges |
 | G27 A blank kernel that leads to Jidoka | A blank install allows and records only; diagnostics name what a workflow lacks; pack add and apply run a story |
 | G28 Authority separated by workflow | An agent leased on a product station cannot claim, push, approve, answer or run commands for an infra member, and holds none of its credentials |
+| G29 Auto mode follows policy | A declared station command is not blocked in a Satelle-launched session; an undeclared one gets no grant; no rule is visible across repositories |
 
 ## 20. Bootstrap and build order
 
@@ -660,11 +678,11 @@ attribution limit of 15.4. From stage 10 the kaikaku workflow is the only writer
 2. [go] Policy at a revision: TOML via git show, validate on kernel.Diagnose with the new errors and advisories,
    first apply, help topics. [local] apply the factory's first policy (observe).
 3. [go] Claude hook protocol, observe only: context, session.seen, would_refuse decisions, fail-open, install
-   shims, --settings from the applied revision (G21 for Claude). [local] real Claude Code and Code Mode sessions.
+   shims, --settings from the applied revision (G21 for Claude); auto-mode generation (9.6, A.9). [local] real Claude Code and Code Mode sessions.
 4. [go] Worktrees and leases: worktree creation, satelle open, commit, hub-checked push, done (records only),
    tripwire, store integrity (G15 in observe). [local] stories worked in worktrees.
 5. [go] Check gates: detached checkout, scope and fields builtins, gate queue, evidence blobs, waits, status
-   --observe, classify (G16).
+   --observe, classify (G16); doctor auto-mode check (G29).
 6. [go] Hub and sync in satelle serve: /v1/events and /v1/blobs, replica, outbox, quarantine, two-process claim
    race (G26); cmd/satelle-server-2 removed. [local] a second machine pulls and works.
 7. [go] Driver: serve sweep, dispatch with a fixture harness, binding, context, re-dispatch, pr-station rebase, work
