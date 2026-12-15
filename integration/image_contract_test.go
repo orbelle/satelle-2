@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -404,21 +405,37 @@ var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`
 
 func assertOnlySatelleHubGHCR(t *testing.T, name, text string) {
 	t.Helper()
+	assertOnlyGHCR(t, name, text, "ghcr.io/orbelle/satelle-hub")
+}
+
+// assertOnlyGHCR fails when text names no GHCR image, omits
+// ghcr.io/orbelle/satelle-hub, or names any GHCR image outside allowed.
+func assertOnlyGHCR(t *testing.T, name, text string, allowed ...string) {
+	t.Helper()
 	refs := ghcrImageRef.FindAllString(text, -1)
 	if len(refs) == 0 {
 		t.Errorf("%s missing published image name ghcr.io/orbelle/satelle-hub", name)
 		return
 	}
+	hasHub := false
 	for _, ref := range refs {
-		if ref != "ghcr.io/orbelle/satelle-hub" {
-			t.Errorf("%s references %q; expected only ghcr.io/orbelle/satelle-hub", name, ref)
+		if ref == "ghcr.io/orbelle/satelle-hub" {
+			hasHub = true
 		}
+		if !slices.Contains(allowed, ref) {
+			t.Errorf("%s references %q; expected only %s", name, ref, strings.Join(allowed, " or "))
+		}
+	}
+	if !hasHub {
+		t.Errorf("%s missing published image name ghcr.io/orbelle/satelle-hub", name)
 	}
 }
 
 // TestHostingContractHasNoFlyCLI ensures docs/HOSTING.md stays an image
 // contract + operator runbook without Fly provisioning commands, and names the
-// published GHCR repository consistently with README.md.
+// published GHCR repository consistently with README.md. HOSTING.md may also
+// name ghcr.io/orbelle/satelle-dev, the sign-in mode image (SPEC 17.3); README.md
+// stays pinned to satelle-hub alone.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
@@ -445,7 +462,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 			t.Errorf("docs/HOSTING.md missing image contract item %q", want)
 		}
 	}
-	assertOnlySatelleHubGHCR(t, "docs/HOSTING.md", doc)
+	assertOnlyGHCR(t, "docs/HOSTING.md", doc, "ghcr.io/orbelle/satelle-hub", "ghcr.io/orbelle/satelle-dev")
 
 	for _, banned := range []string{
 		"fly apps ",
