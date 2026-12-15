@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,6 +45,13 @@ type rebaseFixture struct {
 
 func rebaseRepo(t *testing.T) *rebaseFixture {
 	t.Helper()
+	return rebaseRepoWith(t, rebaseWorkflow, nil, nil)
+}
+
+// rebaseRepoWith is rebaseRepo with its own workflow, extra .satelle files
+// and principals (added before the policy is applied).
+func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, principals map[string]kernel.Principal) *rebaseFixture {
+	t.Helper()
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
 		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
 		t.Setenv(k, v)
@@ -59,9 +67,12 @@ func rebaseRepo(t *testing.T) *rebaseFixture {
 		".satelle/satelle.toml": fmt.Sprintf("name = \"app\"\nmode = \"observe\"\n[members.self]\norigin = %q\nmain = \"main\"\n"+
 			"[members.self.commands]\nunit = \"sh check.sh\"\n", x.origin),
 		".satelle/gates.toml":              "[gates]\nunit = { kind = \"check\", command = \"unit\", timeout = \"5m\", mode = \"enforce\" }\n",
-		".satelle/workflows/delivery.toml": rebaseWorkflow,
+		".satelle/workflows/delivery.toml": workflow,
 		"check.sh":                         "#!/bin/sh\nif [ -e broken ]; then echo 'SATELLE-FINDING broken the tree holds broken'; exit 1; fi\n",
 		"README.md":                        "app\n",
+	}
+	for name, body := range extra {
+		files[name] = body
 	}
 	for name, body := range files {
 		writeFile(t, filepath.Join(x.repo, name), body)
@@ -81,6 +92,11 @@ func rebaseRepo(t *testing.T) *rebaseFixture {
 	}
 	if err := f.AddPrincipal("bob", "dev", kernel.Principal{Roles: []string{"developer"}}); err != nil {
 		t.Fatal(err)
+	}
+	for name, p := range principals {
+		if err := f.AddPrincipal("bob", name, p); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p, err := policy.Load(x.repo, rev)
@@ -102,6 +118,16 @@ func (x *rebaseFixture) Write(p []byte) (int, error) { return x.log.Write(p) }
 // worktree, commit files, push, present): code has no gates, so its check
 // run moves it to update. It returns the story and its pushed tip.
 func (x *rebaseFixture) coded(title string, files map[string]string) (string, string) {
+	x.t.Helper()
+	return x.codedWith(title, files, "dev", false, nil)
+}
+
+// codedWith is coded by actor (on an interactive lease when interactive),
+// with a session recorded on the story's tree under the code lease
+// (session, when not nil, records it) that stays unresolved after the
+// story is presented: a lingering session the rebase must reconcile before
+// it touches the tree.
+func (x *rebaseFixture) codedWith(title string, files map[string]string, actor string, interactive bool, session func(id string, epoch uint64)) (string, string) {
 	t := x.t
 	t.Helper()
 	r, err := x.f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n"})
@@ -109,16 +135,19 @@ func (x *rebaseFixture) coded(title string, files map[string]string) (string, st
 		t.Fatal(err)
 	}
 	id := r.ID
-	claimed, err := x.f.Claim("dev", factory.Claim{Item: id})
+	claimed, err := x.f.Claim(actor, factory.Claim{Item: id, Interactive: interactive})
 	if err != nil {
 		t.Fatal(err)
 	}
 	epoch := claimed.Lease.Epoch
+	if session != nil {
+		session(id, epoch)
+	}
 	w, err := gitx.EnsureWorktree(x.dev, filepath.Join(x.root, "dev-wt"), id, "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := x.f.RecordWorktree("dev", id, epoch, w.Branch, w.Base); err != nil {
+	if err := x.f.RecordWorktree(actor, id, epoch, w.Branch, w.Base); err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range files {
@@ -127,14 +156,14 @@ func (x *rebaseFixture) coded(title string, files map[string]string) (string, st
 	git(t, w.Path, "add", ".")
 	git(t, w.Path, "commit", "-q", "-m", title)
 	rev := strings.TrimSpace(git(t, w.Path, "rev-parse", "HEAD"))
-	if err := x.f.Push("dev", id, epoch, "", rev); err != nil {
+	if err := x.f.Push(actor, id, epoch, "", rev); err != nil {
 		t.Fatal(err)
 	}
 	git(t, w.Path, "push", "-q", "origin", "HEAD:refs/heads/"+w.Branch)
-	if err := x.f.PushConfirmed("dev", id, epoch, rev); err != nil {
+	if err := x.f.PushConfirmed(actor, id, epoch, rev); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.f.Present("dev", id, epoch, rev); err != nil {
+	if _, err := x.f.Present(actor, id, epoch, rev); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gate.Run(t.Context(), x.f, x.repo, id, w.Base, rev); err != nil {
@@ -259,11 +288,14 @@ func TestRebaseLeavesAnUpToDateBranch(t *testing.T) {
 
 // AC4: a branch that conflicts with main is aborted (the tree clean at its
 // tip), the conflict output kept as evidence, and the story returns to code
-// with a finding naming the conflicting path; nothing is reviewed.
+// with a finding naming each conflicting path exactly (one holding a
+// space too); nothing is reviewed.
 func TestRebaseReturnsAConflictToCode(t *testing.T) {
 	x := rebaseRepo(t)
-	id, from := x.coded("Rename the app", map[string]string{"README.md": "the story's app\n"})
+	spaced := "docs/read me.md"
+	id, from := x.coded("Rename the app", map[string]string{"README.md": "the story's app\n", spaced: "the story's notes\n"})
 	x.advanceMain("README.md", "main's app\n")
+	x.advanceMain(spaced, "main's notes\n")
 	x.sweep()
 	s := x.state()
 	it := s.Items[id]
@@ -288,12 +320,17 @@ func TestRebaseReturnsAConflictToCode(t *testing.T) {
 		Failed []struct {
 			Gate     string
 			Output   string
+			Paths    []string
 			Findings []factory.Finding
 		}
 	}
 	if err := json.Unmarshal([]byte(returns[0].Evidence), &ret); err != nil || len(ret.Failed) != 1 || len(ret.Failed[0].Findings) != 1 ||
-		!strings.Contains(ret.Failed[0].Findings[0].Text, "README.md") {
+		!strings.Contains(ret.Failed[0].Findings[0].Text, "README.md") || !strings.Contains(ret.Failed[0].Findings[0].Text, spaced) {
 		t.Fatalf("return evidence: %s", returns[0].Evidence)
+	}
+	// AC4: the paths are read NUL-separated, never split at whitespace.
+	if paths := ret.Failed[0].Paths; !slices.Equal(paths, []string{"README.md", spaced}) {
+		t.Fatalf("conflicting paths %q, want README.md and %q", paths, spaced)
 	}
 	out, err := x.f.Blob(ret.Failed[0].Output)
 	if err != nil || !strings.Contains(string(out), "CONFLICT") {

@@ -146,12 +146,12 @@ func (d *Driver) mergeMain(pol *policy.Policy, dir, from, main, mainBranch, bran
 	msg := fmt.Sprintf("Merge %s %s into %s", mainBranch, short(main), branch)
 	out, err := gitx.Raw(dir, identity(pol.Driver), "merge", "--no-edit", "--no-verify", "-m", msg, main)
 	if err != nil {
-		unmerged, _ := gitx.Run(dir, "diff", "--name-only", "--diff-filter=U")
+		paths := unmergedPaths(dir)
 		text := strings.TrimSpace(string(out) + "\n" + err.Error())
 		_, _ = gitx.Run(dir, "merge", "--abort")
 		restore(dir, from)
-		if unmerged != "" || strings.Contains(text, "CONFLICT") {
-			return "", []byte(text), &mergeConflict{paths: strings.Fields(unmerged)}, nil
+		if len(paths) > 0 || strings.Contains(text, "CONFLICT") {
+			return "", []byte(text), &mergeConflict{paths: paths}, nil
 		}
 		return "", nil, nil, fmt.Errorf("%s %s cannot be merged into %s: %s", mainBranch, short(main), branch, text)
 	}
@@ -161,6 +161,23 @@ func (d *Driver) mergeMain(pol *policy.Policy, dir, from, main, mainBranch, bran
 		return "", nil, nil, err
 	}
 	return rev, out, nil, nil
+}
+
+// unmergedPaths lists the paths a stopped merge left unmerged in dir, read
+// NUL-separated so a path holding whitespace or special characters is
+// named exactly (as gitx.Staged reads staged paths).
+func unmergedPaths(dir string) []string {
+	out, err := gitx.Raw(dir, nil, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 // conflict records a merge conflict with main: its output as an evidence
