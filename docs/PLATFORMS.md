@@ -94,7 +94,7 @@ go run ./cmd/dist
 The last command (`make dist`) cross-builds all six CLI ZIPs in `dist/`,
 verifies the command, OS, architecture and disabled cgo in each binary's Go
 metadata, and writes `dist/SHA256SUMS`. For self-hosting, see `docs/SERVER.md`
-in the source. Neither build uploads or publishes anything. The native
-platform workflow runs tests on Linux, macOS and Windows. The test account
+in the source. Neither build uploads or publishes anything. The platform
+workflow runs tests on Linux only until the Linux version is settled; macOS and Windows return in a later platform story. The test account
 must be able to create disposable symlinks; these checks are not skipped.
 Cross-compilation alone is not native runtime validation.
