@@ -55,7 +55,7 @@ func TestDisposableFactoryCLI(t *testing.T) {
 	do("publisher", `{"Op":"release","ID":"both"}`)
 	do("evaluator", `{"Op":"close","ID":"welcome"}`)
 	var state factory.State
-	if err := json.Unmarshal(call("", "status"), &state); err != nil {
+	if err := json.Unmarshal(call("", "status", "--raw"), &state); err != nil {
 		t.Fatal(err)
 	}
 	candidate := state.Candidates["both"]

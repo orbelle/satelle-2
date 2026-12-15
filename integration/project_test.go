@@ -65,7 +65,7 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	run(sub, false, "", "satelle", "-actor", "machine", "configure")
 	run(sub, true, "", "satelle", "-actor", "owner", "configure")
 	var state factory.State
-	if err := json.Unmarshal([]byte(run(root, true, "", "satelle", "status")), &state); err != nil ||
+	if err := json.Unmarshal([]byte(run(root, true, "", "satelle", "status", "--raw")), &state); err != nil ||
 		len(state.Items) != 2 || state.Items["one"].Station != "draft" || state.Items["two"].Station != "edit" {
 		t.Fatalf("wrong project ledger: %v %+v", err, state.Items)
 	}

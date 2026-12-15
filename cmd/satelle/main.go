@@ -103,7 +103,7 @@ func run(ctx context.Context) error {
 	if len(rest) > 0 {
 		rest = rest[1:]
 	}
-	var statusJSON, statusObserve bool
+	var statusJSON, statusObserve, statusRaw bool
 	var statusID string
 	var monitor tui.Options
 	argsOK := len(rest) == 0
@@ -114,14 +114,18 @@ func run(ctx context.Context) error {
 		argsOK = parseTUI(rest, &monitor, server, actor, token)
 	case "status":
 		sub := flag.NewFlagSet("status", flag.ContinueOnError)
-		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame")
+		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame as JSON")
 		sub.BoolVar(&statusObserve, "observe", false, "list observed checks and would-refuse classifications")
+		sub.BoolVar(&statusRaw, "raw", false, "print the raw ledger state as JSON")
 		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 			statusID, rest = rest[0], rest[1:]
 		}
 		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0
 		if argsOK && statusID != "" && !statusObserve {
 			return errors.New("status ID requires --observe; use status --json for the full frame")
+		}
+		if argsOK && statusRaw && (statusJSON || statusObserve) {
+			return errors.New("status --raw cannot be combined with --json or --observe")
 		}
 	}
 	if op == "" || !argsOK {
@@ -317,17 +321,21 @@ func run(ctx context.Context) error {
 		if statusObserve {
 			return printObserve(s, statusID, statusJSON)
 		}
-		if statusJSON || joined != nil && joined.Local == nil {
-			f, err := monitorFrame(s, project, "")
-			if err != nil {
-				return err
-			}
-			if joined != nil {
-				f.Hub = joined.health()
-			}
+		if statusRaw {
+			return printJSON(s)
+		}
+		f, err := monitorFrame(s, project, "")
+		if err != nil {
+			return err
+		}
+		if joined != nil {
+			f.Hub = joined.health()
+		}
+		if statusJSON {
 			return printJSON(f)
 		}
-		return printJSON(s)
+		_, err = fmt.Println(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n"))
+		return err
 	case "work":
 		if *goal != "" && (*adapter != "" || *repo != "" || *station != "") {
 			return errors.New("choose story work or shared goal delivery")

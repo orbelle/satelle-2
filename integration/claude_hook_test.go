@@ -157,7 +157,7 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 	if n := len(c.events("would_refuse")); n != 0 {
 		t.Fatalf("blank install: %d would_refuse", n)
 	}
-	if st := c.satelle(nil, "status"); !strings.Contains(st, "session.seen") {
+	if st := c.satelle(nil, "status", "--raw"); !strings.Contains(st, "session.seen") {
 		t.Fatal("status does not show the recorded session")
 	}
 	// uninstall leaves the repository as it was

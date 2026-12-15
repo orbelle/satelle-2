@@ -126,9 +126,14 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatalf("first story: %+v", s)
 	}
 	c.run(repo, false, "", "status", "--yaml")
+	c.run(repo, false, "", "status", "--raw", "--json")
+
+	if plain, once := c.run(repo, true, "", "status"), c.run(repo, true, "", "tui", "--once"); plain != once || !strings.Contains(plain, first) || !strings.Contains(plain, "my-repo") {
+		t.Fatalf("plain status:\n%s\ntui --once:\n%s", plain, once)
+	}
 
 	var s factory.State
-	if err := json.Unmarshal([]byte(c.run(repo, true, "", "status")), &s); err != nil {
+	if err := json.Unmarshal([]byte(c.run(repo, true, "", "status", "--raw")), &s); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.Verify(s.Events); err != nil {
