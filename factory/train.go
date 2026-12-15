@@ -2,6 +2,7 @@ package factory
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -67,14 +68,25 @@ var ErrTrainLocked = errors.New("the member's train is locked")
 type Train struct {
 	Stories   []string          `json:",omitempty"`
 	Revisions map[string]string `json:",omitempty"`
-	// Branch is the candidate branch on the member's remote.
+	// Branch is the current build's candidate ref on the member's remote
+	// (TrainBranch), set when the build is recorded.
 	Branch string `json:",omitempty"`
 	// Base is the member main the candidate revision was merged onto.
 	Base     string `json:",omitempty"`
 	Revision string `json:",omitempty"`
-	// Passed maps a gated station to the candidate revision its gates
-	// passed on (observe: recorded would_refuse counts as passed).
-	Passed map[string]string `json:",omitempty"`
+	// Passed maps a gated station to its enforced pass: every gate of the
+	// station ran in mode enforce and passed, on the candidate revision under
+	// the applied policy revision. A pass under another policy revision is
+	// void (a policy applied since may change the gates), and nothing but an
+	// enforced pass is recorded: a gate that fails or is not enforced holds
+	// the candidate.
+	Passed map[string]TrainPass `json:",omitempty"`
+	// Refs are the candidate refs pushed on the remote for this candidate's
+	// builds (branch -&gt; the revision pushed to it). Each build pushes its own
+	// ref, derived from the candidate and its revision, and never moves an
+	// existing one; cleanup deletes only these, each only while it is still
+	// at its revision.
+	Refs map[string]string `json:",omitempty"`
 	// Failed is the revision whose enforced gates rejected at the current
 	// station: isolation runs before anything else.
 	Failed string `json:",omitempty"`
@@ -92,7 +104,37 @@ func (t *Train) clone() *Train {
 	c.Extracted = slices.Clone(t.Extracted)
 	c.Revisions = maps.Clone(t.Revisions)
 	c.Passed = maps.Clone(t.Passed)
+	c.Refs = maps.Clone(t.Refs)
 	return &c
+}
+
+// TrainPass is an enforced pass of a station's gates.
+type TrainPass struct {
+	Revision string // the candidate revision
+	Policy   string // the applied policy revision the gates ran under
+}
+
+// PassedOn reports whether station's gates passed, enforced, on the
+// candidate's current revision under the applied policy revision policy.
+func (t *Train) PassedOn(station, policy string) bool {
+	if t == nil || t.Revision == "" {
+		return false
+	}
+	p, ok := t.Passed[station]
+	return ok && p.Revision == t.Revision && p.Policy == policy
+}
+
+// TrainBranch is the candidate ref a build of candidate id (of kind) at
+// revision is pushed to: always derived, never named by a caller, and one
+// per build, so a push never moves a ref another build or machine pushed.
+func TrainBranch(kind, id, revision string) string {
+	return kind + "/" + id + "-" + short(revision)
+}
+
+// TrainBranchOf reports whether branch is a candidate ref of candidate id.
+func TrainBranchOf(kind, id, branch string) bool {
+	rest, ok := strings.CutPrefix(branch, kind+"/"+id+"-")
+	return ok && rest != "" && !strings.ContainsAny(rest, "/")
 }
 
 // TrainStep is one recorded step of a candidate. The driver proposes it;
@@ -109,6 +151,9 @@ type TrainStep struct {
 	Evidence string        `json:"evidence,omitempty"` // a blob digest
 	Findings []Finding     `json:"findings,omitempty"`
 	Results  []CheckResult `json:"results,omitempty"`
+	// Output is a blob digest of the plain failing output an extracted
+	// story's rework sees (a merge conflict); gate failures carry their own.
+	Output string `json:"output,omitempty"`
 	// Repaired marks a landing found on the remote rather than made now (a
 	// driver stopped between the push and its record).
 	Repaired bool `json:"repaired,omitempty"`
@@ -276,7 +321,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 		}
 		now := f.now().UnixMilli()
 		it := &Item{ID: id, Kind: flow.Kind, Member: member, Workflow: workflow, Station: flow.Start,
-			Epoch: 1, Train: &Train{Branch: flow.Kind + "/" + id}}
+			Epoch: 1, Train: &Train{}}
 		it.Lease = &Lease{Owner: actor, Epoch: 1, Until: now + 1000*LeaseSeconds, Train: true}
 		s.Items[id] = it
 		s.record(actor, OpTrainOpen, id, it.Station, mustJSON(map[string]any{
@@ -295,9 +340,11 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 	return out, err
 }
 
-// ClaimTrain takes (or renews) the lease of a candidate whose lease is
-// free or expired: a driver that stopped mid-step is replaced by whichever
-// machine claims next, which resumes from the ledger.
+// ClaimTrain takes the lease of a candidate whose lease is free or
+// expired: a driver that stopped mid-step is replaced by whichever machine
+// claims next, which resumes from the ledger. A live lease is refused to
+// everyone, the same actor name included (two serve processes on one host,
+// two machines sharing a driver token): its holder extends it with Renew.
 func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
@@ -311,7 +358,7 @@ func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 		now := f.now().UnixMilli()
 		prev := map[string]any{}
 		if l := it.Lease; l != nil {
-			if l.Until > now && l.Owner != actor {
+			if l.Until > now {
 				return fmt.Errorf("%w: %s's train is held by %s (epoch %d)", ErrLeased, id, l.Owner, l.Epoch)
 			}
 			prev = map[string]any{"owner": l.Owner, "epoch": l.Epoch, "until": l.Until}
@@ -332,6 +379,9 @@ func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 // nothing.
 func (f *Factory) RecordTrain(actor, id string, epoch uint64, step TrainStep) error {
 	err := f.update(func(s *State) error {
+		if err := s.trainDriver(actor); err != nil {
+			return err
+		}
 		now := f.now().UnixMilli()
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
@@ -354,10 +404,10 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		return err
 	}
 	if it.Train == nil {
-		it.Train = &Train{Branch: it.Kind + "/" + it.ID}
+		it.Train = &Train{}
 	}
 	t := it.Train
-	for _, b := range []string{step.Evidence} {
+	for _, b := range []string{step.Evidence, step.Output} {
 		if b != "" && !blobName.MatchString(b) {
 			return fmt.Errorf("evidence %q is not a blob digest", b)
 		}
@@ -412,7 +462,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			}
 			revisions[sid] = story.Git.Pushed
 		}
-		it.Train = &Train{Stories: slices.Clone(step.Stories), Revisions: revisions, Branch: cmp.Or(t.Branch, it.Kind+"/"+it.ID), Extracted: t.Extracted}
+		it.Train = &Train{Stories: slices.Clone(step.Stories), Revisions: revisions, Extracted: t.Extracted, Refs: t.Refs}
 		record(map[string]any{"stories": step.Stories, "revisions": revisions})
 		return s.advance(it, flow, "", s.Policy.Revision)
 	case StepMerged:
@@ -425,10 +475,15 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if !commitShape.MatchString(step.Base) || !commitShape.MatchString(step.Revision) {
 			return errors.New("a merge records full base and revision commit IDs")
 		}
-		t.Base, t.Revision, t.Passed, t.Failed = step.Base, step.Revision, nil, ""
-		if step.Branch != "" {
-			t.Branch = step.Branch
+		branch := TrainBranch(it.Kind, it.ID, step.Revision)
+		if step.Branch != "" && step.Branch != branch {
+			return fmt.Errorf("the candidate ref of %s at %s is %s, derived from the candidate; a step does not name it (%q)", it.ID, short(step.Revision), branch, step.Branch)
 		}
+		t.Base, t.Revision, t.Passed, t.Failed, t.Branch = step.Base, step.Revision, nil, "", branch
+		if t.Refs == nil {
+			t.Refs = map[string]string{}
+		}
+		t.Refs[branch] = step.Revision
 		record(map[string]any{"base": t.Base, "revision": t.Revision, "branch": t.Branch, "stories": t.Stories, "revisions": t.Revisions})
 		return s.advance(it, flow, t.Revision, s.Policy.Revision)
 	case StepTested:
@@ -456,11 +511,15 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if t.Revision == "" || step.Revision != t.Revision {
 			return fmt.Errorf("the landing names %s, the candidate is %s", short(step.Revision), short(t.Revision))
 		}
+		if t.Landed != "" {
+			return fmt.Errorf("%s already landed %s", it.ID, short(t.Landed))
+		}
 		for _, gated := range GatedStations(flow, it.Station) {
-			if t.Passed[gated] != t.Revision {
-				return fmt.Errorf("the candidate revision %s has not passed the gates of %s", short(t.Revision), gated)
+			if !t.PassedOn(gated, s.Policy.Revision) {
+				return fmt.Errorf("the candidate revision %s has no enforced pass of the gates of %s under the applied policy %s", short(t.Revision), gated, short(s.Policy.Revision))
 			}
 		}
+		sel := TrainSelection(flow)
 		record(map[string]any{"revision": t.Revision, "base": t.Base, "stories": t.Stories, "revisions": t.Revisions, "repaired": step.Repaired})
 		for _, sid := range t.Stories {
 			story := s.Items[sid]
@@ -468,7 +527,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				continue
 			}
 			sflow, ok := s.Policy.Workflow(story.Workflow)
-			if !ok {
+			if !ok || story.Station != sel.Station {
 				continue
 			}
 			next := sflow.Stations[story.Station].Next
@@ -476,7 +535,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				continue
 			}
 			story.Completed = append(story.Completed, story.Station)
-			story.Station, story.CheckWait, story.Revision = next, nil, t.Revision
+			story.Station, story.CheckWait, story.Revision, story.Hold = next, nil, t.Revision, nil
 			if sflow.Stations[next].Terminal {
 				story.Done = true
 				story.Route = Route(sflow)
@@ -527,17 +586,22 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 		"revision": it.Train.Revision, "stories": it.Train.Stories, "findings": step.Findings})
 	st, _ := s.stationOf(it)
 	it.Hold = &Hold{Station: it.Station, Obligation: cause, Evidence: evidence, Role: st.Role,
-		Recovery: "the candidate's stories wait at their station for a new candidate; fix the cause, then cancel or resume this candidate"}
+		Recovery: "the candidate keeps its stories (no other candidate selects them); fix the cause, then satelle unpark " + it.ID + " to rebuild it, or cancel it"}
 	it.Lease, it.CheckWait = nil, nil
 	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 	return nil
 }
 
 // trainTested records the check gate results of the candidate revision at
-// its station. All pass (or fail only in observe): the station's gates
-// passed on that revision and, unless it lands, the candidate moves on. An
-// enforced rejection marks the revision failed and the candidate stays for
-// isolation. A wait is kept as the candidate's wait.
+// its station. Kind and mode come from the applied policy, never from the
+// caller: a result whose kind or mode differs from what the policy resolves
+// is refused. Only an enforced pass of every gate counts: the station's
+// gates passed on that revision under the applied policy revision and,
+// unless it lands, the candidate moves on. An enforced rejection marks the
+// revision failed and the candidate stays for isolation. A rejection or a
+// pass of a gate that is not enforced records what it would refuse and
+// holds the candidate: a candidate never lands on gates that do not bind.
+// A wait is kept as the candidate's wait.
 func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step TrainStep) error {
 	t := it.Train
 	if len(st.Gates) == 0 || t.Revision == "" {
@@ -548,10 +612,18 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 	}
 	var wait *CheckWait
 	rejected := false
+	var unenforced, refused []string
 	for i, r := range step.Results {
-		if r.Kind != "check" || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision || r.Revision != t.Revision ||
+		name := st.Gates[i]
+		g, declared := s.Policy.Gates[name]
+		mode := kernel.EffectiveMode(kernel.Mode(s.Policy.Mode), flow.Mode, st.Mode, g.Mode)
+		if !declared || g.Kind != "check" || r.Kind != "check" || r.Gate != name || r.Mode != mode ||
+			r.Policy != s.Policy.Revision || r.Revision != t.Revision ||
 			r.Base != t.Base || !blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
-			return fmt.Errorf("invalid evidence for gate %q", r.Gate)
+			return fmt.Errorf("invalid evidence for gate %q (the applied policy resolves it as a %s in mode %s)", r.Gate, cmp.Or(g.Kind, "undeclared gate"), mode)
+		}
+		if mode != kernel.Enforce {
+			unenforced = append(unenforced, name+" ("+string(mode)+")")
 		}
 		switch r.Result {
 		case "wait":
@@ -559,8 +631,10 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 				wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy}
 			}
 		case "reject":
-			if r.Mode == kernel.Enforce {
+			if mode == kernel.Enforce {
 				rejected = true
+			} else {
+				refused = append(refused, name)
 			}
 		case "pass":
 		default:
@@ -574,7 +648,7 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		if r.Result == "reject" && r.Mode != kernel.Enforce && wait == nil {
 			s.record("satelle", OpWouldRefuse, it.ID, it.Station, mustJSON(map[string]any{
 				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result_event": s.Sequence, "output": r.Output,
-				"policy": r.Policy, "revision": r.Revision, "members": t.Revisions, "action": "isolate",
+				"policy": r.Policy, "revision": r.Revision, "members": t.Revisions, "action": "hold",
 				"mode": r.Mode, "applied_mode": kernel.Observe}))
 		}
 	}
@@ -592,10 +666,17 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		t.Failed = t.Revision
 		return nil
 	}
-	if t.Passed == nil {
-		t.Passed = map[string]string{}
+	if len(unenforced) > 0 {
+		cause, why := "not-enforced", fmt.Sprintf("station %s's gates %s are not enforced; a candidate lands only on an enforced pass (set mode = \"enforce\" on them)", it.Station, strings.Join(unenforced, ", "))
+		if len(refused) > 0 {
+			cause, why = "gate-failed", fmt.Sprintf("gates %s failed on %s and are not enforced, so isolation does not run; a failing candidate never lands", strings.Join(refused, ", "), short(t.Revision))
+		}
+		return s.trainHold(it, cause, TrainStep{Why: why})
 	}
-	t.Passed[it.Station] = t.Revision
+	if t.Passed == nil {
+		t.Passed = map[string]TrainPass{}
+	}
+	t.Passed[it.Station] = TrainPass{Revision: t.Revision, Policy: s.Policy.Revision}
 	t.Failed = ""
 	if st.Action == "land" {
 		return nil // the landing step moves it
@@ -621,6 +702,7 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 		return fmt.Errorf("workflow %s declares no extract station", flow.Name)
 	}
 	story := s.Items[step.Story]
+	failed := s.trainFailures(it, step)
 	record(map[string]any{"story": step.Story, "to": to, "revision": t.Revision, "approved": t.Revisions[step.Story]})
 	if story != nil && active(story) && story.Lease == nil {
 		sflow, ok := s.Policy.Workflow(story.Workflow)
@@ -634,14 +716,14 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 		}
 		s.record("satelle", OpReturn, story.ID, to, mustJSON(map[string]any{
 			"from": from, "to": to, "return": to, "cause": step.Cause, "candidate": it.ID, "revision": t.Revision,
-			"approved": t.Revisions[step.Story], "evidence": step.Evidence, "findings": step.Findings, "round": 0}))
+			"approved": t.Revisions[step.Story], "evidence": step.Evidence, "findings": step.Findings, "failed": failed, "round": 0}))
 	}
 	t.Stories = slices.DeleteFunc(slices.Clone(t.Stories), func(id string) bool { return id == step.Story })
 	delete(t.Revisions, step.Story)
 	t.Extracted = append(t.Extracted, step.Story)
 	t.Base, t.Revision, t.Passed, t.Failed = "", "", nil, ""
 	it.CheckWait = nil
-	if st.Action == "isolate" {
+	if st.Action == "isolate" || len(st.Gates) > 0 {
 		if it.Rejections == nil {
 			it.Rejections = map[string]int{}
 		}
@@ -651,7 +733,7 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	switch {
 	case len(t.Stories) == 0:
 		target = flow.Start
-		it.Train = &Train{Branch: t.Branch, Extracted: t.Extracted}
+		it.Train = &Train{Extracted: t.Extracted, Refs: t.Refs}
 	case st.Action == "merge":
 		return nil // rebuilt where it is
 	default:
@@ -664,4 +746,38 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	s.record("satelle", OpReturn, it.ID, target, mustJSON(map[string]any{"from": from, "to": target, "cause": "extracted " + step.Story,
 		"round": it.Rejections[from], "rounds": st.Rounds}))
 	return nil
+}
+
+// trainFailures is what an extracted story's rework is shown (the failed
+// list of its item.return, as a gated return carries): each check gate
+// that rejected the candidate's revision with its findings and output, or,
+// for an extraction no gate decided (a merge conflict), the cause with the
+// step's findings and output.
+func (s *State) trainFailures(it *Item, step TrainStep) []map[string]any {
+	var failed []map[string]any
+	seen := map[string]bool{}
+	if rev := it.Train.Revision; rev != "" {
+		for i := len(s.Events) - 1; i >= 0; i-- {
+			e := s.Events[i]
+			if e.Subject != it.ID || e.Operation != OpGateResult {
+				continue
+			}
+			var r CheckResult
+			if json.Unmarshal([]byte(e.Evidence), &r) != nil || r.Revision != rev {
+				break
+			}
+			if r.Result == "reject" && !seen[r.Gate] {
+				seen[r.Gate] = true
+				failed = append(failed, map[string]any{"gate": r.Gate, "findings": r.Findings, "output": r.Output})
+			}
+		}
+	}
+	if len(failed) == 0 {
+		findings := step.Findings
+		if findings == nil {
+			findings = []Finding{}
+		}
+		failed = append(failed, map[string]any{"gate": step.Cause, "findings": findings, "output": cmp.Or(step.Output, step.Evidence)})
+	}
+	return failed
 }

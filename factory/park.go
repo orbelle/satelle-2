@@ -35,6 +35,8 @@ func (f *Factory) Park(actor, id, why string) error {
 			return fmt.Errorf("%s is already held at %s (%s)", id, it.Hold.Station, it.Hold.Obligation)
 		case it.Lease != nil && it.Lease.Until > now:
 			return fmt.Errorf("%s is leased by %s until its session ends; park it after", id, it.Lease.Owner)
+		case it.Lease != nil && it.Lease.Dispatched:
+			return fmt.Errorf("%s's dispatched lease (epoch %d) expired unsettled; the driver records its lapse first, park it after", id, it.Lease.Epoch)
 		}
 		s.parkItem(actor, it, strings.TrimSpace(why))
 		return nil
@@ -45,6 +47,9 @@ func (s *State) parkItem(actor string, it *Item, why string) {
 	if why == "" {
 		why = "parked by " + actor
 	}
+	// Callers park only items whose lease, if any, expired: a held item has
+	// no lease (validateState), so the expired one goes with the hold.
+	it.Lease = nil
 	it.Hold = &Hold{Station: it.Station, Obligation: Parked, Evidence: why, Recovery: "satelle unpark " + it.ID}
 	it.CheckWait = nil
 	s.record(actor, OpPark, it.ID, it.Station, mustJSON(map[string]string{"why": why}))
@@ -112,15 +117,22 @@ func (s *State) person(actor, act string) error {
 // driver repeats forever. It reports whether it wrote.
 func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 	wrote := false
+	now := f.now().UnixMilli()
 	err := f.update(func(s *State) error {
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || s.Policy == nil {
 			return errUnchanged
 		}
+		if it.Lease != nil && it.Lease.Until > now {
+			return fmt.Errorf("%s is leased by %s (epoch %d); the driver holds it only once the lease ends", id, it.Lease.Owner, it.Lease.Epoch)
+		}
+		if it.Lease != nil && it.Lease.Dispatched {
+			return errUnchanged // its lapse is recorded first
+		}
 		role := s.Policy.Workflows[it.Workflow].Stations[station].Role
 		it.Hold = &Hold{Station: station, Obligation: NotBuilt, Evidence: cause, Role: role,
 			Recovery: "change the workflow through a process item, or satelle unpark " + id + " once the build performs the station"}
-		it.CheckWait = nil
+		it.CheckWait, it.Lease = nil, nil // an expired lease ends with the hold
 		s.record("satelle", OpHold, id, station, mustJSON(map[string]string{"cause": NotBuilt, "why": cause}))
 		wrote = true
 		return nil
@@ -152,7 +164,7 @@ func (f *Factory) EnableDriver(adopt bool) ([]string, error) {
 		if !adopt {
 			for _, id := range sortedItemIDs(s) {
 				it := s.Items[id]
-				if !active(it) || it.Hold != nil || it.Train != nil || it.Lease != nil && it.Lease.Until > now {
+				if !active(it) || it.Hold != nil || it.Train != nil || it.Lease != nil && (it.Lease.Until > now || it.Lease.Dispatched) {
 					continue
 				}
 				s.parkItem("satelle", it, "placed before satelle serve was first enabled; satelle unpark "+id+" lets serve work it")

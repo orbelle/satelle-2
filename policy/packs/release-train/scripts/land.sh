@@ -26,8 +26,13 @@ fi
 sha=$1
 main=$2
 remote=${3:-origin}
-git fetch --quiet --no-tags "$remote" "refs/heads/$main"
-current=$(git rev-parse --verify FETCH_HEAD)
+# Fetch main into a ref of this run's own, never the shared FETCH_HEAD: any
+# concurrent fetch in this repository (the driver, a story worktree)
+# overwrites FETCH_HEAD between the fetch and its read.
+own="refs/satelle/land/$$"
+trap 'git update-ref -d "$own" 2>/dev/null || true' EXIT
+git fetch --quiet --no-tags --no-write-fetch-head "$remote" "+refs/heads/$main:$own"
+current=$(git rev-parse --verify "$own^{commit}")
 if ! git merge-base --is-ancestor "$current" "$sha"; then
 	echo "land: $sha is not a fast-forward of $remote/$main ($current); not pushing" >&2
 	exit 1

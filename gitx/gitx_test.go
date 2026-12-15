@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -281,5 +282,49 @@ func TestPushPublishesNoTags(t *testing.T) {
 	}
 	if tags := git(t, origin, "tag", "--list"); tags != "" {
 		t.Fatalf("tags published with the story branch: %q", tags)
+	}
+}
+
+// S22 rework, must-fix 3: Fetch never reads the shared FETCH_HEAD. Other
+// fetches in the same repository (a story worktree, a land command) run
+// all the while and write FETCH_HEAD; every Fetch of main still returns
+// main's commit, and leaves no ref of its own behind.
+func TestFetchReadsItsOwnRefNotFetchHead(t *testing.T) {
+	checkout, _ := member(t)
+	main := git(t, checkout, "rev-parse", "HEAD")
+	git(t, checkout, "checkout", "-q", "-b", "other")
+	other := commitFile(t, checkout, "other.txt")
+	git(t, checkout, "push", "-q", "origin", "other")
+	git(t, checkout, "checkout", "-q", "main")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = exec.Command("git", "-C", checkout, "fetch", "-q", "--no-tags", "origin", "refs/heads/other").Run()
+			}
+		}()
+	}
+	var bad []string
+	for i := range 60 {
+		got, err := Fetch(checkout, "origin", "main")
+		if err != nil || got != main {
+			bad = append(bad, fmt.Sprintf("fetch %d: %s %v", i, got, err))
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if len(bad) > 0 {
+		t.Fatalf("Fetch of main (%s) returned another commit (other is %s): %v", main, other, bad)
+	}
+	if refs := git(t, checkout, "for-each-ref", "refs/satelle"); refs != "" {
+		t.Fatalf("Fetch left refs behind: %s", refs)
 	}
 }

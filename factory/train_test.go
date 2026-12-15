@@ -15,14 +15,11 @@ import (
 // station, land. Principals: dev (developer), m1 and m2 (driver).
 func trainLedger(t *testing.T) (*Factory, *time.Time) {
 	t.Helper()
-	f := ownedLedger(t)
-	now := time.Now()
-	f.Clock = func() time.Time { return now }
-	for name, roles := range map[string][]string{"dev": {"developer"}, "m1": {DriverRole}, "m2": {DriverRole}} {
-		if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: roles}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return trainLedgerMode(t, kernel.Enforce)
+}
+
+// trainProcess is trainLedger's policy, its gate it in mode.
+func trainProcess(mode kernel.Mode) kernel.Process {
 	story := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
 		"code":     {Role: "developer", Task: "code", Worktree: true, Next: "approved"},
 		"approved": {Wait: "candidate", Next: "done"},
@@ -34,9 +31,22 @@ func trainLedger(t *testing.T) (*Factory, *time.Time) {
 		"land":   {Action: "land", Command: "land", Failure: "merge", Rounds: 1, Next: "done"},
 		"done":   {Terminal: true}}}
 	p := process(story, train)
-	p.Gates = map[string]kernel.Gate{"it": {Kind: "check", Command: "it", Mode: kernel.Enforce}}
+	p.Gates = map[string]kernel.Gate{"it": {Kind: "check", Command: "it", Mode: mode}}
 	p.Members["self"] = kernel.Member{Commands: map[string]string{"it": "true", "land": "true"}}
-	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+	return p
+}
+
+func trainLedgerMode(t *testing.T, mode kernel.Mode) (*Factory, *time.Time) {
+	t.Helper()
+	f := ownedLedger(t)
+	now := time.Now()
+	f.Clock = func() time.Time { return now }
+	for name, roles := range map[string][]string{"dev": {"developer"}, "m1": {DriverRole}, "m2": {DriverRole}} {
+		if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.ApplyPolicy("bob", "", source(trainProcess(mode), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	return f, &now
@@ -97,7 +107,7 @@ func TestTrainLockFenceAndLanding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Station != "merge" || len(c.Train.Stories) != 2 || c.Train.Revisions[a] != revC || c.Train.Branch != "candidate/"+c.ID {
+	if c.Station != "merge" || len(c.Train.Stories) != 2 || c.Train.Revisions[a] != revC || c.Train.Branch != "" {
 		t.Fatalf("opened %+v %+v", c, c.Train)
 	}
 	if _, err := f.OpenTrain("m2", "ship", "self", TrainStep{}); !errors.Is(err, ErrTrainLocked) {

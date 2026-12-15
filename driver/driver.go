@@ -241,7 +241,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	for _, it := range s.Items {
 		if o, ok := d.owned(it.ID); ok {
 			counted[it.ID] = o.agent
-		} else if it.Lease != nil && !it.Lease.Interactive && it.Lease.Until > now {
+		} else if takesSlot(it, now) {
 			counted[it.ID] = strings.TrimPrefix(it.Lease.Owner, "agent:")
 		}
 	}
@@ -1107,4 +1107,11 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run satelle member add %s --checkout PATH --worktrees PATH", member, member)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+// takesSlot reports whether an item's live lease takes one of the
+// driver's agent slots (max_parallel): an agent's or reviewer's lease does;
+// an interactive session's and a train's do not (a train runs no agent).
+func takesSlot(it *factory.Item, now int64) bool {
+	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
 }

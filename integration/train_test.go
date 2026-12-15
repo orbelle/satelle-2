@@ -33,7 +33,8 @@ import (
 
 const trainCheck = "#!/bin/sh\n" +
 	"if [ -e broken ]; then echo 'SATELLE-FINDING broken-file the tree holds broken'; exit 1; fi\n" +
-	"if [ -e left ] && [ -e right ]; then echo 'SATELLE-FINDING pair left and right clash'; exit 1; fi\n"
+	"if [ -e left ] && [ -e right ]; then echo 'SATELLE-FINDING pair left and right clash'; exit 1; fi\n" +
+	"if [ -e slow ]; then sleep 5; fi\n"
 
 type trainFixture struct {
 	t                  *testing.T
@@ -310,7 +311,7 @@ func TestTrainExtractsTheCulpritAndLandsTheRest(t *testing.T) {
 		t.Fatalf("culprit %s at %s", b, it.Station)
 	}
 	ret := events(s, b, factory.OpReturn)
-	if len(ret) != 1 || !strings.Contains(ret[0].Evidence, "broken-file") || !strings.Contains(ret[0].Evidence, "\"cause\":\"integration\"") {
+	if len(ret) != 1 || !strings.Contains(ret[0].Evidence, "broken-file") || !strings.Contains(ret[0].Evidence, "\"cause\":\"gates\"") {
 		t.Fatalf("culprit's return carries no failing finding: %+v", ret)
 	}
 	if strings.Contains(git(t, x.repo, "ls-tree", "-r", "--name-only", x.remoteMain()), "broken") {
@@ -362,8 +363,9 @@ func TestTrainRepairsALandingPushedButNotRecorded(t *testing.T) {
 	pushed := x.remoteMain()
 	next := x.train(x.f, "satelle", x.repo)
 	next.Now = func() time.Time { return time.UnixMilli(x.now.Load()) }
-	// Another driver process: the lease it sees is not its own run's.
-	x.sweep(&driver.Train{Ledger: x.f, Actor: "satelle-other", Control: x.repo, Log: x, Now: next.Now})
+	// Another driver process under the same actor name (a second serve on
+	// the host): a live lease is nobody's to claim, its own name included.
+	x.sweep(&driver.Train{Ledger: x.f, Actor: "satelle", Control: x.repo, Log: x, Now: next.Now})
 	if s := x.state(x.f); candidates(s)[0].Done {
 		t.Fatal("repaired under a live lease")
 	}
@@ -388,7 +390,11 @@ func TestTrainRebuildsWhenMainMoved(t *testing.T) {
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	outside := ""
+	var refs []string // the candidate refs on origin as each build is recorded
 	moving := &killAt{TrainLedger: x.f, after: func(step factory.TrainStep) {
+		if step.Step == factory.StepMerged {
+			refs = append(refs, git(t, x.repo, "ls-remote", x.origin, "refs/heads/candidate/*"))
+		}
 		if step.Step != factory.StepTested || outside != "" {
 			return
 		}
@@ -414,6 +420,20 @@ func TestTrainRebuildsWhenMainMoved(t *testing.T) {
 	if !rebuilt || len(events(s, c.ID, factory.OpGateResult)) != 2 {
 		t.Fatalf("no rebuild and retest after main moved\n%s", x.logged())
 	}
+	// Each build pushed its own derived ref and none was moved: when the
+	// rebuild was recorded the first build's ref was still at its revision.
+	// After the landing cleanup deleted exactly those refs.
+	if len(c.Train.Refs) != 2 || len(refs) != 2 {
+		t.Fatalf("refs %v, seen %q", c.Train.Refs, refs)
+	}
+	for ref, rev := range c.Train.Refs {
+		if !factory.TrainBranchOf("candidate", c.ID, ref) || !strings.Contains(refs[1], rev+"\trefs/heads/"+ref) {
+			t.Fatalf("candidate ref %s at %s not kept as pushed: %q", ref, rev, refs[1])
+		}
+	}
+	if left := strings.TrimSpace(git(t, x.repo, "ls-remote", x.origin, "refs/heads/candidate/*")); left != "" {
+		t.Fatalf("candidate refs left on origin: %s", left)
+	}
 }
 
 // killAt is the ledger as a driver sees it until it dies: the step named
@@ -423,12 +443,12 @@ type killAt struct {
 	driver.TrainLedger
 	step  string
 	after func(factory.TrainStep)
-	dead  bool
+	dead  atomic.Bool
 }
 
 func (k *killAt) RecordTrain(actor, id string, epoch uint64, step factory.TrainStep) error {
-	if k.dead || step.Step == k.step {
-		k.dead = true
+	if k.dead.Load() || step.Step == k.step {
+		k.dead.Store(true)
 		return errors.New("killed")
 	}
 	err := k.TrainLedger.RecordTrain(actor, id, epoch, step)
@@ -439,10 +459,17 @@ func (k *killAt) RecordTrain(actor, id string, epoch uint64, step factory.TrainS
 }
 
 func (k *killAt) Release(actor, id string, epoch uint64) error {
-	if k.dead {
+	if k.dead.Load() {
 		return errors.New("killed")
 	}
 	return k.TrainLedger.Release(actor, id, epoch)
+}
+
+func (k *killAt) Renew(actor, id string, epoch uint64) (*factory.Item, error) {
+	if k.dead.Load() {
+		return nil, errors.New("killed")
+	}
+	return k.TrainLedger.Renew(actor, id, epoch)
 }
 
 // Two machines joined to one hub race for the train: the hub's lock gives

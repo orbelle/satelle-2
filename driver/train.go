@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -77,6 +78,11 @@ type Train struct {
 	Tick time.Duration
 	// RetryWait spaces retries of a candidate that waited (default 1m).
 	RetryWait time.Duration
+	// Lease is how long a granted or renewed train lease lasts as this
+	// driver counts it (default factory.LeaseSeconds), from the moment it
+	// asked: the work stops at nine tenths of it unless a renewal extended
+	// it, whatever the hub's clock says.
+	Lease time.Duration
 	// Now is the clock for max_wait (default time.Now).
 	Now func() time.Time
 
@@ -94,6 +100,8 @@ func (t *Train) logf(format string, a ...any) {
 }
 
 func (t *Train) remote() string { return cmp.Or(t.Remote, "origin") }
+
+func (t *Train) lease() time.Duration { return cmp.Or(t.Lease, factory.LeaseSeconds*time.Second) }
 
 func (t *Train) now() time.Time {
 	if t.Now != nil {
@@ -139,6 +147,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 			if len(stories) == 0 {
 				continue
 			}
+			asked := time.Now()
 			it, err := t.Ledger.OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
 			switch {
 			case errors.Is(err, factory.ErrTrainLocked) || err != nil && strings.Contains(err.Error(), factory.ErrTrainLocked.Error()):
@@ -147,7 +156,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 				t.logf("train %s/%s: open: %v", name, member, err)
 			default:
 				t.logf("%s: opened the %s train of %s with %s", it.ID, name, member, strings.Join(stories, ", "))
-				t.work(ctx, pol, it.ID, it.Epoch)
+				t.work(ctx, pol, it.ID, it.Epoch, asked)
 			}
 		}
 	}
@@ -165,8 +174,8 @@ func (t *Train) Sweep(ctx context.Context) error {
 		if !trainActive(s, it) {
 			continue
 		}
-		if l := it.Lease; l != nil && l.Until > t.now().UnixMilli() && l.Owner != t.Actor {
-			continue // another driver holds it
+		if l := it.Lease; l != nil && l.Until > t.now().UnixMilli() {
+			continue // a live lease is its holder's, whoever asks (same actor name included)
 		}
 		t.mu.Lock()
 		last := t.waited[it.ID]
@@ -180,12 +189,13 @@ func (t *Train) Sweep(ctx context.Context) error {
 				continue // nothing due: no claim
 			}
 		}
+		asked := time.Now()
 		claimed, err := t.Ledger.ClaimTrain(t.Actor, it.ID)
 		if err != nil {
 			t.logf("%s: claim: %v", it.ID, err)
 			continue
 		}
-		t.work(ctx, pol, claimed.ID, claimed.Epoch)
+		t.work(ctx, pol, claimed.ID, claimed.Epoch, asked)
 	}
 	return nil
 }
@@ -288,17 +298,50 @@ func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]s
 	return out, ""
 }
 
+// trainLease is this driver's count of a train lease it holds: the
+// work's context is cancelled once the lease lapses (nine tenths of Lease
+// after the last grant or renewal was asked for) or is fenced, so nothing
+// runs on a lease another machine may have claimed.
+type trainLease struct {
+	t      *Train
+	id     string
+	epoch  uint64
+	lapse  *time.Timer
+	cancel context.CancelFunc
+}
+
+func (l *trainLease) granted(asked time.Time) {
+	l.lapse.Reset(time.Until(asked.Add(l.t.lease() * 9 / 10)))
+}
+
+// renew extends the lease at the hub and counts it from when it asked.
+func (l *trainLease) renew() error {
+	asked := time.Now()
+	if _, err := l.t.Ledger.Renew(l.t.Actor, l.id, l.epoch); err != nil {
+		return err
+	}
+	l.granted(asked)
+	return nil
+}
+
 // work takes the candidate as far as it goes now under the lease of
-// epoch, renewing it meanwhile and releasing it after.
-func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch uint64) {
+// epoch (granted as asked at asked), renewing it meanwhile and releasing
+// it after. The work stops when the lease is fenced or lapses unrenewed.
+func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch uint64, asked time.Time) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	l := &trainLease{t: t, id: id, epoch: epoch, cancel: cancel}
+	l.lapse = time.AfterFunc(time.Until(asked.Add(t.lease()*9/10)), func() {
+		t.logf("%s: train lease epoch %d lapsed unrenewed; its work stops", id, epoch)
+		cancel()
+	})
+	defer l.lapse.Stop()
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		tick := time.NewTicker(cmp.Or(t.Tick, factory.LeaseSeconds*time.Second/3))
+		tick := time.NewTicker(cmp.Or(t.Tick, t.lease()/3))
 		defer tick.Stop()
 		for {
 			select {
@@ -308,8 +351,8 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 				return
 			case <-tick.C:
 			}
-			if _, err := t.Ledger.Renew(t.Actor, id, epoch); err != nil {
-				if errors.Is(err, factory.ErrFenced) || strings.Contains(err.Error(), "lease") {
+			if err := l.renew(); err != nil {
+				if errors.Is(err, factory.ErrFenced) || strings.Contains(err.Error(), "lease") || strings.Contains(err.Error(), "role") {
 					t.logf("%s: train lease epoch %d lost: %v", id, epoch, err)
 					cancel()
 					return
@@ -336,6 +379,16 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			t.logf("%s: %v", id, err)
 			return
 		}
+		if s.Policy != nil && s.Policy.Revision != pol.Revision {
+			// A policy applied while the candidate ran: its gates, commands
+			// and members are read from the applied revision, never a stale one.
+			p, err := policy.Load(t.Control, s.Policy.Revision)
+			if err != nil {
+				t.logf("%s: applied policy %s: %v", id, short(s.Policy.Revision), err)
+				return
+			}
+			pol = p
+		}
 		it := s.Items[id]
 		if it == nil || !trainActive(s, it) || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != t.Actor {
 			if it != nil && it.Done && it.Train != nil && it.Train.Landed != "" {
@@ -343,7 +396,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			}
 			return
 		}
-		x := &step{t: t, ctx: ctx, s: s, pol: pol, it: it, epoch: epoch}
+		x := &step{t: t, ctx: ctx, s: s, pol: pol, it: it, epoch: epoch, lease: l}
 		x.flow = s.Policy.Workflows[it.Workflow]
 		x.st = x.flow.Stations[it.Station]
 		moved, err := x.run()
@@ -367,11 +420,15 @@ type step struct {
 	flow  kernel.Flow
 	st    kernel.Station
 	epoch uint64
+	lease *trainLease
 
 	checkout, root, main string
 }
 
 func (x *step) record(st factory.TrainStep) error {
+	if err := x.ctx.Err(); err != nil {
+		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
+	}
 	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
 	if err == nil {
 		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
@@ -379,14 +436,19 @@ func (x *step) record(st factory.TrainStep) error {
 	return err
 }
 
-// wait records a wait once per cause and spaces this candidate's retries.
-func (x *step) wait(cause, why string) (bool, error) {
+// space spaces this candidate's next attempt by RetryWait.
+func (x *step) space() {
 	x.t.mu.Lock()
 	if x.t.waited == nil {
 		x.t.waited = map[string]time.Time{}
 	}
 	x.t.waited[x.it.ID] = time.Now()
 	x.t.mu.Unlock()
+}
+
+// wait records a wait once per cause and spaces this candidate's retries.
+func (x *step) wait(cause, why string) (bool, error) {
+	x.space()
 	x.t.logf("%s: waits at %s: %s: %s", x.it.ID, x.it.Station, cause, why)
 	return false, x.record(factory.TrainStep{Step: factory.StepWait, Cause: cause, Why: why})
 }
@@ -424,7 +486,7 @@ func (x *step) run() (bool, error) {
 		return x.isolate()
 	case x.st.Action == "merge":
 		return x.merge()
-	case x.st.Action == "land" && (len(x.st.Gates) == 0 || x.it.Train.Passed[x.it.Station] == x.it.Train.Revision):
+	case x.st.Action == "land" && (len(x.st.Gates) == 0 || x.it.Train.PassedOn(x.it.Station, x.s.Policy.Revision)):
 		return x.land()
 	case len(x.st.Gates) > 0:
 		return x.test()
@@ -532,16 +594,24 @@ func (x *step) build(dir, base string, stories []string, revisions map[string]st
 }
 
 // extract sends story out of the candidate with evidence as its finding.
-func (x *step) extract(story, cause, why string, evidence any, findings []factory.Finding) (bool, error) {
+// output, when given, is the plain failing text the story's rework sees
+// (a gate rejection's own output is found by the ledger).
+func (x *step) extract(story, cause, why string, evidence any, findings []factory.Finding, output string) (bool, error) {
 	b, _ := json.Marshal(evidence)
 	blob, err := x.t.Ledger.PutBlob(b)
 	if err != nil {
 		return false, err
 	}
+	text := ""
+	if output != "" {
+		if text, err = x.t.Ledger.PutBlob([]byte(output)); err != nil {
+			return false, err
+		}
+	}
 	if len(findings) == 0 {
 		findings = []factory.Finding{{ID: x.it.Workflow + ":" + cause, Text: firstLine(why)}}
 	}
-	return true, x.record(factory.TrainStep{Step: factory.StepExtract, Story: story, Cause: cause, Why: why, Evidence: blob, Findings: findings})
+	return true, x.record(factory.TrainStep{Step: factory.StepExtract, Story: story, Cause: cause, Why: why, Evidence: blob, Findings: findings, Output: text})
 }
 
 func firstLine(s string) string {
@@ -567,17 +637,26 @@ func (x *step) merge() (bool, error) {
 		return x.wait("merge", err.Error())
 	case bad != "" && conflict:
 		return x.extract(bad, "conflict", why, map[string]any{"candidate": x.it.ID, "base": base, "story": bad,
-			"approved": t.Revisions[bad], "merged_before": t.Stories[:slices.Index(t.Stories, bad)], "output": why}, nil)
+			"approved": t.Revisions[bad], "merged_before": t.Stories[:slices.Index(t.Stories, bad)], "output": why}, nil, why)
 	case bad != "":
 		return x.wait("merge", why)
 	}
-	branch := cmp.Or(t.Branch, x.it.Kind+"/"+x.it.ID)
-	remoteTip, err := gitx.RemoteTip(x.checkout, x.t.remote(), branch)
-	if err == nil {
-		err = gitx.PushWithLease(x.checkout, x.t.remote(), branch, remoteTip, rev)
-	}
-	if err != nil {
-		return x.wait("push", fmt.Sprintf("the candidate branch %s cannot be pushed: %v", branch, err))
+	// Each build has its own ref, derived from the candidate and the
+	// revision, pushed only where none exists: no ref is ever moved, so a
+	// fenced or stale driver cannot overwrite what another pushed.
+	branch := factory.TrainBranch(x.it.Kind, x.it.ID, rev)
+	tip, err := gitx.RemoteTip(x.checkout, x.t.remote(), branch)
+	switch {
+	case err != nil:
+		return x.wait("push", fmt.Sprintf("the candidate ref %s cannot be read on %s: %v", branch, x.t.remote(), err))
+	case tip == rev:
+		// pushed by an attempt that stopped before recording it
+	case tip != "":
+		return x.hold("candidate-ref", fmt.Sprintf("the candidate ref %s is on %s at %s, not at the build %s; a candidate ref is never moved", branch, x.t.remote(), short(tip), short(rev)), nil)
+	default:
+		if err := gitx.PushWithLease(x.checkout, x.t.remote(), branch, "", rev); err != nil {
+			return x.wait("push", fmt.Sprintf("the candidate ref %s cannot be pushed: %v", branch, err))
+		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
 }
@@ -610,8 +689,12 @@ func (x *step) test() (bool, error) {
 	}
 	for _, r := range results {
 		if r.Result == "wait" {
-			_ = x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
-			return x.wait("gates", fmt.Sprintf("gate %s waits (%s)", r.Gate, r.Cause))
+			// The tested step keeps the gate's wait; the retry is spaced
+			// here, with no second wait overwriting it.
+			err := x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+			x.space()
+			x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
+			return false, err
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
@@ -655,8 +738,8 @@ func (x *step) isolate() (bool, error) {
 		return x.hold("rounds", fmt.Sprintf("%d extractions at %s reached its rounds (%d); the candidate still fails", x.it.Rejections[x.it.Station], x.it.Station, x.st.Rounds), failing)
 	}
 	if len(t.Stories) == 1 {
-		return x.extract(t.Stories[0], "integration", fmt.Sprintf("candidate %s (%s) fails %s with only %s in it", x.it.ID, short(t.Revision), x.it.Station, t.Stories[0]),
-			map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing}, failing.Findings)
+		return x.extract(t.Stories[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s with only %s in it", x.it.ID, short(t.Revision), x.it.Station, t.Stories[0]),
+			map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing}, failing.Findings, "")
 	}
 	var probes []rebuild
 	var culprits []string
@@ -666,8 +749,10 @@ func (x *step) isolate() (bool, error) {
 		dir := filepath.Join(x.root, x.it.ID+"-probe")
 		rev, bad, why, _, err := x.build(dir, t.Base, rest, t.Revisions)
 		switch {
-		case err != nil || bad != "":
-			p.Result, p.Why = "unbuilt", cmp.Or(why, fmt.Sprint(err))
+		case err != nil:
+			return x.wait("isolate", fmt.Sprintf("rebuilding without %s: %v", without, err))
+		case bad != "":
+			p.Result, p.Why = "unbuilt", why
 		default:
 			p.Revision = rev
 			results, err := x.gates(t.Base, rev)
@@ -691,8 +776,8 @@ func (x *step) isolate() (bool, error) {
 	_, _ = gitx.Run(x.checkout, "worktree", "remove", "--force", filepath.Join(x.root, x.it.ID+"-probe"))
 	evidence := map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing, "probes": probes}
 	if len(culprits) == 1 {
-		return x.extract(culprits[0], "integration", fmt.Sprintf("candidate %s (%s) fails %s; rebuilt without %s it passes", x.it.ID, short(t.Revision), x.it.Station, culprits[0]),
-			evidence, failing.Findings)
+		return x.extract(culprits[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s; rebuilt without %s it passes", x.it.ID, short(t.Revision), x.it.Station, culprits[0]),
+			evidence, failing.Findings, "")
 	}
 	cause := "interaction"
 	if len(culprits) > 1 {
@@ -735,8 +820,9 @@ func (x *step) failure() failing {
 func (x *step) land() (bool, error) {
 	t := x.it.Train
 	for _, gated := range factory.GatedStations(x.flow, x.it.Station) {
-		if t.Revision == "" || t.Passed[gated] != t.Revision {
-			return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: "the candidate revision has not passed the gates of " + gated})
+		if !t.PassedOn(gated, x.s.Policy.Revision) {
+			return true, x.record(factory.TrainStep{Step: factory.StepRebuild,
+				Cause: fmt.Sprintf("the candidate revision has no enforced pass of the gates of %s under the applied policy %s", gated, short(x.s.Policy.Revision))})
 		}
 	}
 	tip, err := x.fetchMain()
@@ -749,12 +835,25 @@ func (x *step) land() (bool, error) {
 	if tip != t.Base {
 		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("main moved from %s to %s", short(t.Base), short(tip))})
 	}
+	// Another machine may have built and tested the candidate: fetch its
+	// revision from its ref before judging it.
+	if !x.have(t.Revision, t.Branch) {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("the candidate revision %s is neither in %s nor on %s", short(t.Revision), x.checkout, x.t.remote())})
+	}
 	if ok, err := gitx.IsAncestor(x.checkout, t.Base, t.Revision); err != nil || !ok {
 		return x.hold("not-fast-forward", fmt.Sprintf("the candidate revision %s does not descend from its base %s", short(t.Revision), short(t.Base)), nil)
 	}
 	command := strings.TrimSpace(x.pol.Members[x.it.Member].Commands[x.st.Command])
 	if x.st.Command == "" || command == "" {
 		return x.hold("no-land-command", fmt.Sprintf("station %s names no land command member %s declares", x.it.Station, x.it.Member), nil)
+	}
+	// The land command runs only under a lease renewed just now, so it
+	// cannot run while another machine may hold the candidate.
+	if err := x.ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := x.lease.renew(); err != nil {
+		return false, fmt.Errorf("the train lease could not be renewed before landing; not landing: %w", err)
 	}
 	out, runErr := x.runLand(command)
 	after, err := x.fetchMain()
@@ -772,7 +871,10 @@ func (x *step) land() (bool, error) {
 	if runErr != nil {
 		why = "the land command failed: " + runErr.Error()
 	}
-	return true, x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "land", Why: why, Evidence: blob})
+	// The next attempt waits for a later sweep (RetryWait), not this loop.
+	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "land", Why: why, Evidence: blob})
+	x.space()
+	return false, err
 }
 
 // contains reports whether main tip has the candidate revision: equal, or
@@ -818,6 +920,10 @@ func (x *step) runLand(command string) (string, error) {
 	expanded := strings.NewReplacer(pairs...).Replace(command)
 	cmd := exec.CommandContext(x.ctx, "sh", "-c", expanded)
 	cmd.Dir = x.checkout
+	// The lease ending kills the command and everything it started.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
 	env := []string{}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "SATELLE_") && !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") {
@@ -863,9 +969,19 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 			t.logf("%s: %s kept: %v", it.ID, dir, err)
 		}
 	}
+	// A remote branch is deleted only when the caller names the commit it
+	// must still be at, and never a member's main.
+	protected := map[string]bool{"": true, "HEAD": true, "main": true}
+	for _, m := range pol.Members {
+		protected[cmp.Or(m.Main, "main")] = true
+	}
 	deleteRemote := func(branch, at string) {
+		if at == "" || protected[branch] {
+			t.logf("%s: remote branch %q not deleted: it is protected or no expected commit is known", it.ID, branch)
+			return
+		}
 		tip, err := gitx.RemoteTip(checkout, t.remote(), branch)
-		if err != nil || tip == "" || at != "" && tip != at {
+		if err != nil || tip == "" || tip != at {
 			return
 		}
 		if _, err := gitx.Run(checkout, "push", "--porcelain", "--no-follow-tags", "--force-with-lease=refs/heads/"+branch+":"+tip, t.remote(), ":refs/heads/"+branch); err != nil {
@@ -883,13 +999,22 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 				t.logf("%s: local %s kept: it has commits the landing does not", it.ID, branch)
 			}
 		}
-		deleteRemote(branch, it.Train.Revisions[id])
+		// Only a story the landing finished, on the branch the hub
+		// recorded for it, at its approved revision.
+		if story := s.Items[id]; story != nil && story.Done && story.Git != nil && (story.Git.Branch == "" || story.Git.Branch == branch) {
+			deleteRemote(branch, it.Train.Revisions[id])
+		}
 		if l, err := worktree.Read(runtime, id); err == nil {
 			_ = worktree.Remove(runtime, id, l.Epoch)
 		}
 	}
 	remove(filepath.Join(root, it.ID))
-	deleteRemote(cmp.Or(it.Train.Branch, it.Kind+"/"+it.ID), landed)
+	// The candidate's own refs, each at the build it was pushed for.
+	for _, ref := range slices.Sorted(maps.Keys(it.Train.Refs)) {
+		if factory.TrainBranchOf(it.Kind, it.ID, ref) {
+			deleteRemote(ref, it.Train.Refs[ref])
+		}
+	}
 	_, _ = gitx.Run(checkout, "worktree", "prune")
 	t.logf("%s: cleaned the landed stories' worktrees and branches", it.ID)
 }

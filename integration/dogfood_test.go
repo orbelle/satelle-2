@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -479,6 +481,79 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	}
 	if strings.Contains(string(body), "--force") || strings.Contains(string(body), "\ngh ") {
 		t.Fatal("the default land script forces or lands through a forge")
+	}
+}
+
+// S22 rework, must-fix 3: land.sh reads main from a ref of its own, never
+// the shared FETCH_HEAD. While other fetches in the same repository write
+// FETCH_HEAD with a branch the candidate descends from, the script still
+// judges against the real main and refuses with its own message, naming
+// main's commit; it leaves no ref behind.
+func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
+	pack, err := fs.Sub(policy.Packs, "packs/release-train")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
+		t.Setenv(k, v)
+	}
+	root := testutil.TempDir(t)
+	origin := filepath.Join(root, "origin.git")
+	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	work := filepath.Join(root, "work")
+	git(t, root, "clone", "-q", origin, work)
+	body, _ := fs.ReadFile(pack, "scripts/land.sh")
+	writeFile(t, filepath.Join(work, ".satelle", "scripts", "land.sh"), string(body))
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-q", "-m", "base")
+	base := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/story", "HEAD:refs/heads/main")
+	writeFile(t, filepath.Join(work, "moved.txt"), "moved\n")
+	git(t, work, "add", "moved.txt")
+	git(t, work, "commit", "-q", "-m", "main moved")
+	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/main")
+	moved := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	git(t, work, "checkout", "-q", "--detach", base)
+	writeFile(t, filepath.Join(work, "c.txt"), "c\n")
+	git(t, work, "add", "c.txt")
+	git(t, work, "commit", "-q", "-m", "candidate on the old main")
+	candidate := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = exec.Command("git", "-C", work, "fetch", "-q", "--no-tags", "origin", "refs/heads/story").Run()
+			}
+		}()
+	}
+	var bad []string
+	for i := range 25 {
+		c := exec.Command("sh", ".satelle/scripts/land.sh", candidate, "main", "origin")
+		c.Dir = work
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "land: "+candidate+" is not a fast-forward of origin/main ("+moved+")") {
+			bad = append(bad, fmt.Sprintf("run %d: %v %s", i, err, out))
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if len(bad) > 0 {
+		t.Fatalf("land.sh judged against something other than main %s: %v", moved, bad)
+	}
+	if main := strings.Fields(git(t, work, "ls-remote", "origin", "refs/heads/main"))[0]; main != moved {
+		t.Fatalf("main moved to %s", main)
+	}
+	if refs := strings.TrimSpace(git(t, work, "for-each-ref", "refs/satelle")); refs != "" {
+		t.Fatalf("land.sh left refs: %s", refs)
 	}
 }
 
