@@ -67,15 +67,18 @@ func TestGenerateRefusals(t *testing.T) {
 		st   kernel.Station
 		want string
 	}{
-		"undeclared": {map[string]string{}, kernel.Station{Commands: []string{"nope"}}, "station land"},
-		"never-list": {map[string]string{"x": "git push --force origin story/a"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
-		"push-main":  {map[string]string{"x": "git push origin main"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
-		"plus-ref":   {map[string]string{"x": "git push origin +{branch}"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
-		"chained":    {map[string]string{"x": "make a && make b"}, kernel.Station{Commands: []string{"x"}}, "chains"},
+		"undeclared":       {map[string]string{}, kernel.Station{Commands: []string{"nope"}}, "station land"},
+		"never-list":       {map[string]string{"x": "git push --force origin story/a"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"push-main":        {map[string]string{"x": "git push origin main"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"plus-ref":         {map[string]string{"x": "git push origin +{branch}"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"push-refs-main":   {map[string]string{"x": "git push origin refs/heads/main"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"push-refs-master": {map[string]string{"x": "git push origin refs/heads/master"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"push-head-refs":   {map[string]string{"x": "git push {remote} HEAD:refs/heads/main"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"chained":          {map[string]string{"x": "make a && make b"}, kernel.Station{Commands: []string{"x"}}, "chains"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Generate(testPolicy(tc.cmds, map[string]kernel.Station{"land": tc.st}), "")
-			if err == nil || !strings.Contains(err.Error(), "land") || !strings.Contains(err.Error(), strings.TrimPrefix(tc.want, "station ")) {
+			if err == nil || !strings.Contains(err.Error(), "station land") || !strings.Contains(err.Error(), strings.TrimPrefix(tc.want, "station ")) {
 				t.Fatalf("want error naming station land and %q, got %v", tc.want, err)
 			}
 		})
