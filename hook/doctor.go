@@ -144,7 +144,7 @@ func (d diagnosis) commandVerdict(label, template string) bool {
 		return false
 	}
 	sample := strings.ReplaceAll(pattern, "*", "x")
-	granted, blocked := "", ""
+	granted, blocked, hand := "", "", ""
 	for _, e := range rules.Allow {
 		if matchesArgv(e.Rule, sample) {
 			granted = e.Rule
@@ -153,6 +153,7 @@ func (d diagnosis) commandVerdict(label, template string) bool {
 	}
 	for _, a := range d.allow {
 		if matchesArgv(a, sample) && !owns(d.m.Allow, a) {
+			hand = a
 			fmt.Fprintf(w, "%s overlapping hand allow: %s\n", label, a)
 		}
 	}
@@ -174,6 +175,8 @@ func (d diagnosis) commandVerdict(label, template string) bool {
 		verdict, rule = "unverified", "generation failed"
 	case granted != "":
 		verdict, rule = "would-allow", granted
+	case hand != "":
+		verdict, rule = "would-allow", "hand rule "+hand
 	}
 	fmt.Fprintf(w, "%s argv=%q %s: %s\n", label, sample, verdict, rule)
 
