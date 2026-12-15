@@ -65,9 +65,21 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	auth := Authority{"agent:author": {Roles: []string{"reviewer"}}, "person": {Person: true, Roles: []string{"editor"}}}
 	ds := p.Diagnose(auth)
 	requireDiagnostics(t, ds.Errors(), `lacks role "editor"`, "outside performer families", "non-performing approver")
-	requireDiagnostics(t, ds.Warnings(), "no-independent-check")
+	// Both causes are errors already; the advisory does not repeat them.
+	if w := ds.Warnings(); strings.Contains(w.Error(), "no-independent-check") {
+		t.Fatalf("advisory repeats an error: %v", w)
+	}
 	p.Rosters["review"] = append(p.Rosters["review"], "other")
-	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check")
+	ds = p.Diagnose(auth)
+	requireDiagnostics(t, ds.Errors(), "non-performing approver")
+	if w := ds.Warnings(); strings.Contains(w.Error(), "no-independent-check") {
+		t.Fatalf("advisory repeats the approval error: %v", w)
+	}
+	// Without a judge gate the advisory stands: no error reports that cause.
+	noJudge := p.Workflows["draft"]
+	noJudge.Stations["review"] = Station{Gates: []string{"approve"}, Failure: "edit", Rounds: 2}
+	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check: no independent judge")
+	noJudge.Stations["review"] = Station{Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2}
 	auth["agent:author"] = Principal{Roles: []string{"editor"}}
 	auth["other"] = Principal{Roles: []string{"reviewer"}}
 	if errs := p.Diagnose(auth).Errors(); len(errs) != 0 {

@@ -40,7 +40,10 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			families[p.Agents[st.Agent].Family] = true
 		}
 	}
-	independent, blockedApproval := false, false
+	// Each cause of no-independent-check that is already an error (a roster
+	// with no legal judge, an approval only performers can give) is not
+	// repeated as the advisory.
+	independent, blockedJudge := false, false
 	for _, name := range stationNames(f.Stations) {
 		st := f.Stations[name]
 		loc := stationLocation(name)
@@ -80,21 +83,19 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 					}
 				}
 				if len(legal) < max(1, g.Panel) {
+					blockedJudge = true
 					out = append(out, diagnostic(file, at, fmt.Sprintf("roster %q cannot fill the panel outside performer families", g.Roster), "independent judgement is impossible", "add judges from another family to the roster"))
 				} else if reachable[name] {
 					independent = true
 				}
 			case "approval":
 				if auth != nil && !hasApprover(auth, performers, g.Role) {
-					blockedApproval = true
 					out = append(out, diagnostic(file, at, fmt.Sprintf("role %q has no non-performing approver", g.Role), "no independent principal can approve this revision", "have a person grant the role to a distinct reviewer at the hub"))
 				}
 			}
 		}
 	}
-	if blockedApproval {
-		out = append(out, warning(file, "stations", "no-independent-check: approval lacks a distinct reviewer", "approval cannot provide independent scrutiny", "separate performer and reviewer grants at the hub"))
-	} else if len(performers) > 0 && !independent {
+	if len(performers) > 0 && !independent && !blockedJudge {
 		out = append(out, warning(file, "stations", "no-independent-check: no independent judge", "performers' work lacks review by another family", "add a judge gate with a roster outside all performer families"))
 	}
 	return out
