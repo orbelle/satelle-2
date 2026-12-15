@@ -37,9 +37,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	if d.reviewing == nil {
 		d.reviewing = map[string]bool{}
 	}
-	if d.reviewing[it.ID] {
+	if d.reviewing[it.ID] || d.draining || ctx.Err() != nil {
 		d.mu.Unlock()
-		return
+		return // already reviewing, or no new work: a drain or stop came
 	}
 	if w := it.CheckWait; w != nil && w.Gate != "" && d.Factory.Now().Before(revisit(w, d.tried[it.ID], cmp.Or(d.RetryWait, time.Minute))) {
 		d.mu.Unlock()

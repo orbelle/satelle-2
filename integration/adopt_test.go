@@ -529,3 +529,65 @@ func TestServeTerminatedWhileDrainingHandsOverAndTheNextServeAdopts(t *testing.T
 	}
 	x.presentedOnce(t, id, out)
 }
+
+// AC6: a drain that comes while a review runs (max_reviewers = 1, a second
+// story queued for review) starts no new review: Serve keeps going until
+// the running review has ended, then returns; the queued story is never
+// reviewed.
+func TestDrainWaitsForTheRunningReviewAndStartsNoOther(t *testing.T) {
+	x := driverRepo(t, false)
+	x.setReviewers(t, 1)
+	a := x.story(t, "in review when drained", "")
+	b := x.story(t, "queued for review", "")
+	x.toApproval(t, a, b)
+
+	p := x.inProcess(t, nil)
+	p.d.Judge = nil
+	p.d.RetryWait = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { x.release(t, a, b); cancel(); p.d.Wait() }()
+	reviewing := func(id string) bool { return strings.Contains(p.log.String(), id+": reviewing at approval") }
+	served := make(chan error, 1)
+	go func() { served <- p.d.Serve(ctx, 50*time.Millisecond) }()
+	first, queued := a, b
+	within(t, 30*time.Second, "the first review", p.log.String, func() bool { return reviewing(a) || reviewing(b) })
+	if reviewing(b) {
+		first, queued = b, a
+	}
+	waitFor(t, "the first review session", p.log.String, func() bool { return len(reviewCalls(x, first)) >= 1 })
+	p.d.Drain()
+	time.Sleep(500 * time.Millisecond)
+	select {
+	case err := <-served:
+		t.Fatalf("serve returned (%v) while the review ran\n%s", err, p.log.String())
+	default:
+	}
+	x.release(t, first, queued)
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatalf("serve did not return once the review ended\n%s", p.log.String())
+	}
+	if log := p.log.String(); !strings.Contains(log, first+": reviewed at approval") || reviewing(queued) || !strings.Contains(log, "drained") {
+		t.Fatalf("drain: the running review did not finish, or the queued one started\n%s", log)
+	}
+}
+
+// AC6: satelle serve --drain fails cleanly when serve.pid names a process
+// that has gone (a serve that died without removing it).
+func TestServeDrainWithAStaleServePidFails(t *testing.T) {
+	x := driverRepo(t, false)
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	pid := gone.ProcessState.Pid()
+	writeFile(t, filepath.Join(x.project, "runtime", "serve.pid"), fmt.Sprintf("%d\n", pid))
+	code, _, stderr := x.c.exec(x.repo, "", nil, "serve", "--drain")
+	if code == 0 || !strings.Contains(stderr, "no satelle serve is running") || !strings.Contains(stderr, fmt.Sprintf("process %d", pid)) {
+		t.Fatalf("drain with a stale serve.pid: exit %d: %s", code, stderr)
+	}
+}

@@ -332,7 +332,11 @@ func stopHeld(ctx context.Context, alive, stop []string, dir string) state {
 	}
 	if len(stop) > 0 {
 		c, cancel := context.WithTimeout(ctx, probeLimit)
-		_ = exec.CommandContext(c, stop[0], stop[1:]...).Run()
+		cmd := exec.CommandContext(c, stop[0], stop[1:]...)
+		if isDir(dir) {
+			cmd.Dir = dir // the recorded Run.Dir, as the probe runs in
+		}
+		_ = cmd.Run()
 		cancel()
 	}
 	return settle(ctx, get)

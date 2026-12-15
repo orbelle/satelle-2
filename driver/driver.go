@@ -190,6 +190,10 @@ func (d *Driver) drainingNow() bool {
 	return d.draining
 }
 
+// halted reports whether the driver may start no new work: it drains or
+// its context has ended (a stop hands over).
+func (d *Driver) halted(ctx context.Context) bool { return ctx.Err() != nil || d.drainingNow() }
+
 // drained reports whether a draining driver has nothing left running.
 func (d *Driver) drained() bool {
 	d.mu.Lock()
@@ -301,10 +305,11 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
-	draining := d.drainingNow()
-	if !draining {
-		defer d.train(ctx)
-	}
+	// A drain or a stop may arrive at any point of the sweep: every place
+	// that starts work (the item loop, a dispatch, a review, the train
+	// pass deferred here) asks again (halted) instead of trusting a
+	// snapshot taken at the start.
+	defer d.train(ctx)
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
 	// Sessions an earlier driver on this host left running under a live
@@ -326,7 +331,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.logf("%s: lease epoch %d lapsed", it.ID, l.Epoch)
 		}
 	}
-	if draining {
+	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
 	if s, err = f.Snapshot(); err != nil {
@@ -387,6 +392,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if d.drainingNow() {
+			return nil // drained mid-sweep: no item after this point is started
 		}
 		// A live lease is its holder's; an expired dispatched one is settled
 		// above (or by its supervisor); an expired interactive one may be
@@ -456,6 +464,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				d.wait(it, sel.Why)
 				continue
 			}
+			if d.halted(ctx) {
+				return nil // a drain or stop came while this item was prepared
+			}
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
 				live++
@@ -474,13 +485,14 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	return nil
 }
 
-// train starts a pass of the trains unless one still runs.
+// train starts a pass of the trains unless one still runs, the driver
+// drains or its context has ended.
 func (d *Driver) train(ctx context.Context) {
 	if d.Train == nil {
 		return
 	}
 	d.mu.Lock()
-	if d.training {
+	if d.training || d.draining || ctx.Err() != nil {
 		d.mu.Unlock()
 		return
 	}
