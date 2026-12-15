@@ -116,7 +116,7 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fr.Factory != "my-repo" || fr.Mode != "observe" || fr.Policy != "" || fr.Ledger.Schema != ledger.Schema ||
-		fr.Ledger.Seq != 4 || !strings.HasPrefix(fr.Ledger.HubID, "hub_") || len(fr.Stories) != 2 {
+		fr.Ledger.Seq != 5 || !strings.HasPrefix(fr.Ledger.HubID, "hub_") || len(fr.Stories) != 2 {
 		t.Fatalf("frame: %+v", fr)
 	}
 	if s := fr.Stories[0]; s.ID != first || s.Title != "Report lease holder in status" || s.State != "queued" || s.Member != "self" {
@@ -134,11 +134,14 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 	ops := []string{}
 	for _, e := range s.Events {
 		ops = append(ops, e.Operation)
+		if e.Operation == factory.OpSeal && e.ActorKind == ledger.KindSatelle {
+			continue // the store's own seal at creation (SPEC 9.4)
+		}
 		if e.ActorKind != ledger.KindPerson || e.Session != "fixture-session" || e.Host == "" || e.At == "" {
 			t.Fatalf("unattributed event: %+v", e)
 		}
 	}
-	if strings.Join(ops, ",") != "init,principal.add,story.new,story.new" {
+	if strings.Join(ops, ",") != "init,principal.add,store.seal,story.new,story.new" {
 		t.Fatalf("events: %v", ops)
 	}
 	if len(s.Authority) != 1 || len(s.Config.Flow.Stations)+len(s.Config.Workflows) != 0 {
@@ -162,11 +165,18 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 	if err := os.WriteFile(path, bytes.Replace(data, []byte("Report lease"), []byte("Rewrote lease"), 1), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c.run(repo, true, "", "status", "--json") // item text is not in the chain; the event digest is
+	// Item fields are bound to the chain by store integrity (stage 4, SPEC
+	// 9.4): rewriting a title in the snapshot is refused like a rewritten event.
+	c.run(repo, false, "", "status", "--json")
+	c.run(repo, false, "+++\ntitle = \"After tampering\"\n+++\n", "story", "new", "-")
 	if err := os.WriteFile(path, bytes.Replace(data, []byte(`"Operation":"story.new"`), []byte(`"Operation":"story.gone"`), 1), 0600); err != nil {
 		t.Fatal(err)
 	}
 	c.run(repo, false, "", "status", "--json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.run(repo, true, "", "status", "--json")
 }
 
 // A global flag before validate is the global flag set's business, not a

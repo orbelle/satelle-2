@@ -249,8 +249,10 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 			t.Errorf("%s: observe mode must not emit a decision: %q", f, out)
 		}
 	}
+	// The write to notes.txt is no-lease (no lease covers the checkout, stage
+	// 4) and the edit of satelle.toml is protected-path.
 	refuse := c.events("would_refuse")
-	if len(refuse) != 1 || !strings.Contains(refuse[0].Evidence, "protected-path") {
+	if len(refuse) != 2 || !strings.Contains(refuse[0].Evidence, `"rule":"no-lease"`) || !strings.Contains(refuse[1].Evidence, "protected-path") {
 		t.Fatalf("would_refuse (file tools only; Bash and REPL are not judged): %+v", refuse)
 	}
 }

@@ -38,8 +38,9 @@ func TestBuildAdoptionPlanPreservesSchemaOneState(t *testing.T) {
 	if held == nil || held.Hold == nil || !strings.Contains(held.Hold.Evidence, "unit failed with missing fixture") {
 		t.Fatalf("hold was not preserved: %#v", held)
 	}
-	if len(plan.State.Events) != len(state.Events)+1 {
-		t.Fatalf("event count = %d, want %d", len(plan.State.Events), len(state.Events)+1)
+	// The store seals the staged snapshot (store.seal), then records adoption.
+	if len(plan.State.Events) != len(state.Events)+2 || plan.State.Events[len(state.Events)].Operation != OpSeal {
+		t.Fatalf("event count = %d, want %d", len(plan.State.Events), len(state.Events)+2)
 	}
 	last := plan.State.Events[len(plan.State.Events)-1]
 	if last.Operation != adoptionOperation || last.Station != adoptionStation {

@@ -183,11 +183,15 @@ func buildAdoptionPlan(sourceDir, stageDir string, source *State) (*AdoptionPlan
 	sourceDigest := digest(source)
 	issues := adoptionIssues(sourceDir, stageDir, source)
 	upgradeLegacy(migrated)
+	// Sealed before the adoption event, so that event stays the last one and
+	// the stage digest is of the state as it will be written (integrity set).
+	seal(migrated)
 	migrated.record(adoptionActor, adoptionOperation, "schema-1", adoptionStation, mustJSON(adoptionEvidence{
 		SourceDigest: sourceDigest,
 		FromSchema:   source.Schema,
 		ToSchema:     Schema,
 	}))
+	migrated.Integrity = integrityOf(migrated)
 	if err := validateState(migrated); err != nil {
 		issues = append(issues, AdoptionIssue{
 			Severity: "error",

@@ -318,6 +318,7 @@ func TestRewrittenSnapshotIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	integrity := x.state().Integrity
 	for name, change := range map[string][2]string{
 		"item field": {`"title":"one"`, `"title":"uno"`},
 		"authority":  {`"Roles":["developer"]`, `"Roles":["developer","owner"]`},
@@ -330,7 +331,7 @@ func TestRewrittenSnapshotIsRefused(t *testing.T) {
 			t.Fatalf("%s: fixture lacks %s", name, change[0])
 		}
 		if name == "stripped" {
-			tampered = strings.Replace(string(data), `,"Integrity":"`+x.state().Integrity+`"`, "", 1)
+			tampered = strings.Replace(string(data), `,"Integrity":"`+integrity+`"`, "", 1)
 		}
 		if err := os.WriteFile(path, []byte(tampered), 0o600); err != nil {
 			t.Fatal(err)
