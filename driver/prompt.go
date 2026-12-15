@@ -1,0 +1,284 @@
+package driver
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/pelletier/go-toml/v2"
+)
+
+// The session's context, which is also its initial prompt (SPEC 8.2): the
+// constitution, the principles the skill names, the skill, the item (title,
+// intent, acceptance), scope and commands, findings from the last failed
+// presentation, and the agent commands. Its situation selects what is
+// repeated: fresh (first visit), rework (returned with findings) or resume
+// (re-dispatched after a lapse, with the previous session's log tail).
+
+// Situations.
+const (
+	Fresh  = "fresh"
+	Rework = "rework"
+	Resume = "resume"
+)
+
+// maxPrompt bounds the prompt (it is passed as one argument).
+const maxPrompt = 96 << 10
+
+// Brief is what a session's context is built from.
+type Brief struct {
+	Factory   string
+	Policy    *policy.Policy
+	Control   string // the control repository, read at Policy.Revision
+	Item      *factory.Item
+	Station   string
+	Worktree  string
+	Situation string
+	// Findings are the failed obligations of the last return (rework).
+	Findings []Failure
+	// LogTail is the end of the previous session's log (resume).
+	LogTail string
+}
+
+// Failure is one failed obligation of a return: the gate, its findings and
+// the tail of its output.
+type Failure struct {
+	Gate     string            `json:"gate"`
+	Findings []factory.Finding `json:"findings"`
+	Output   string            `json:"output"` // blob digest
+	Tail     string            `json:"-"`
+}
+
+// lastReturn is the failures of the item's last return to its current
+// station, if the item has been at no other station since.
+func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
+		if e.Subject != id {
+			continue
+		}
+		switch e.Operation {
+		case factory.OpAdvance, factory.OpHold:
+			return nil
+		case factory.OpReturn:
+			var ev struct{ Failed []Failure }
+			if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+				return nil
+			}
+			for i := range ev.Failed {
+				if out, err := f.Blob(ev.Failed[i].Output); err == nil {
+					ev.Failed[i].Tail = tail(string(out), 30, 2048)
+				}
+			}
+			return ev.Failed
+		}
+	}
+	return nil
+}
+
+// tail is the last n lines of text, at most max bytes.
+func tail(text string, n, max int) string {
+	text = strings.TrimRight(text, "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > max {
+		out = "…" + out[len(out)-max:]
+	}
+	return out
+}
+
+func logTail(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	return tail(string(b), 40, 4096)
+}
+
+// skill reads a skill at the policy revision (skills/NAME.md or
+// skills/NAME/SKILL.md) and the principles its front matter names.
+func (b Brief) skill(name string) (body string, principles []string) {
+	if name == "" || b.Policy == nil {
+		return "", nil
+	}
+	data, err := policy.Show(b.Control, b.Policy.Revision, "skills/"+name+".md")
+	if err != nil {
+		if data, err = policy.Show(b.Control, b.Policy.Revision, "skills/"+name+"/SKILL.md"); err != nil {
+			return "", nil
+		}
+	}
+	text := string(data)
+	if rest, ok := strings.CutPrefix(text, "+++\n"); ok {
+		if front, after, ok := strings.Cut(rest, "\n+++\n"); ok {
+			var meta struct{ Principles []string }
+			_ = toml.Unmarshal([]byte(front), &meta)
+			return strings.TrimSpace(after), meta.Principles
+		}
+	}
+	return strings.TrimSpace(text), nil
+}
+
+func (b Brief) file(name string) string {
+	if b.Policy == nil {
+		return ""
+	}
+	data, err := policy.Show(b.Control, b.Policy.Revision, name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// Prompt builds the session's context. It is deterministic for a brief, so
+// the recorded blob is exactly what the session was given.
+func (b Brief) Prompt() string {
+	var w bytes.Buffer
+	line := func(f string, a ...any) { fmt.Fprintf(&w, f+"\n", a...) }
+	it := b.Item
+	flow := b.Policy.Workflows[it.Workflow]
+	st := flow.Stations[b.Station]
+	line("# Satelle: story %s at station %s", it.ID, b.Station)
+	line("")
+	line("You are an agent working one story in factory %s, under applied policy %s. Situation: %s.", b.Factory, short(b.Policy.Revision), b.Situation)
+	line("Satelle launched this session: no person is driving it and none will answer questions here. Do the station's work, then present it.")
+	if c := b.file("constitution.md"); c != "" {
+		line("")
+		line("## Constitution")
+		line("")
+		line("%s", c)
+	}
+	skill, principles := b.skill(st.Skill)
+	for _, name := range principles {
+		if text := b.file("principles/" + name + ".md"); text != "" {
+			line("")
+			line("## Principle: %s", name)
+			line("")
+			line("%s", text)
+		}
+	}
+	if skill != "" {
+		line("")
+		line("## Skill: %s", st.Skill)
+		line("")
+		line("%s", skill)
+	}
+	line("")
+	line("## Story %s: %s", it.ID, it.Fields["title"])
+	for _, f := range []struct{ key, head string }{{"intent", "Intent"}, {"acceptance", "Acceptance"}} {
+		if v := strings.TrimSpace(it.Fields[f.key]); v != "" {
+			line("")
+			line("### %s", f.head)
+			line("")
+			line("%s", v)
+		}
+	}
+	if body := strings.TrimSpace(it.Fields["body"]); body != "" && it.Fields["intent"] == "" && it.Fields["acceptance"] == "" {
+		line("")
+		line("%s", body)
+	}
+	line("")
+	line("## Station %s (workflow %s)", b.Station, it.Workflow)
+	line("")
+	if st.Task != "" {
+		line("- Task: %s, risk %s.", st.Task, cmpOr(st.Risk, "low"))
+	}
+	line("- Worktree: %s on branch story/%s (only this branch is yours).", b.Worktree, it.ID)
+	if len(st.Scope.Write) > 0 {
+		line("- Scope: you may write %s.", strings.Join(quote(st.Scope.Write), ", "))
+	}
+	if len(st.Scope.Deny) > 0 {
+		line("- Never write %s.", strings.Join(quote(st.Scope.Deny), ", "))
+	}
+	if len(st.Commands) > 0 {
+		commands := b.Policy.Members[it.Member].Commands
+		line("- Commands you may run (advisory: the gates run them again on your pushed revision):")
+		for _, name := range st.Commands {
+			line("  - %s: %s", name, commands[name])
+		}
+	}
+	if len(st.Gates) > 0 {
+		line("- After you present, the driver runs the gates %s on the pushed revision.", strings.Join(st.Gates, ", "))
+	}
+	if len(b.Findings) > 0 {
+		line("")
+		line("## Findings from the last failed presentation (rework)")
+		line("")
+		line("Your last presentation was returned. Fix these, then present again:")
+		for _, f := range b.Findings {
+			for _, fd := range f.Findings {
+				line("- %s: %s: %s", f.Gate, fd.ID, fd.Text)
+			}
+			if len(f.Findings) == 0 {
+				line("- %s failed", f.Gate)
+			}
+			if f.Tail != "" {
+				line("")
+				line("Output of %s (end):", f.Gate)
+				line("")
+				line("```")
+				line("%s", f.Tail)
+				line("```")
+			}
+		}
+	}
+	if b.Situation == Resume {
+		line("")
+		line("## Resume")
+		line("")
+		line("An earlier session at this station ended without presenting (its lease lapsed or it exited). Continue from what the branch holds.")
+		if b.LogTail != "" {
+			line("Its log ended with:")
+			line("")
+			line("```")
+			line("%s", b.LogTail)
+			line("```")
+		}
+	}
+	line("")
+	line("## How to finish")
+	line("")
+	line("1. Make the change in the worktree and stage it with git add.")
+	line("2. satelle commit -m MESSAGE (checks the staged paths against the scope, then commits on story/%s).", it.ID)
+	line("3. satelle push (pushes story/%s, and only it).", it.ID)
+	line("4. satelle done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
+	line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
+	out := w.String()
+	if len(out) > maxPrompt {
+		out = out[:maxPrompt] + "\n… (context cut at its size limit)\n"
+	}
+	return out
+}
+
+func quote(globs []string) []string {
+	out := slices.Clone(globs)
+	for i, g := range out {
+		out[i] = "\"" + g + "\""
+	}
+	return out
+}
+
+func short(rev string) string {
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+// situation is fresh, rework or resume for an item about to be dispatched.
+func situation(s *factory.State, id string, failures []Failure) string {
+	switch {
+	case s.Lapses(id) > 0:
+		return Resume
+	case len(failures) > 0:
+		return Rework
+	}
+	return Fresh
+}
