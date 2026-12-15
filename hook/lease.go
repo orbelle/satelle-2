@@ -28,6 +28,7 @@ func (h *handler) bind(event string) {
 	h.b.Leased = lf.Item
 	if h.f.Epoch == 0 {
 		h.f.Epoch = lf.Epoch
+		h.f.LeaseItem = lf.Item
 	}
 	if l := h.Launch; l.Item != "" && (l.Item != lf.Item || l.Epoch != lf.Epoch) {
 		h.b.Mismatch = fmt.Sprintf("this session was launched for %s epoch %d, but this worktree's lease is %s epoch %d", l.Item, l.Epoch, lf.Item, lf.Epoch)

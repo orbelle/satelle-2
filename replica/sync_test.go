@@ -2,6 +2,7 @@ package replica
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ func check(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
 func newHub(t *testing.T) (*factory.Factory, *httptest.Server, *atomic.Int64) {
 	t.Helper()
 	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "bob"})
@@ -42,6 +44,7 @@ func newHub(t *testing.T) (*factory.Factory, *httptest.Server, *atomic.Int64) {
 	t.Cleanup(srv.Close)
 	return f, srv, &now
 }
+
 func join(t *testing.T, f *factory.Factory, url, actor string) *Store {
 	t.Helper()
 	token, err := hub.AddToken(f, "bob", actor)
@@ -52,6 +55,7 @@ func join(t *testing.T, f *factory.Factory, url, actor string) *Store {
 	check(t, err)
 	return s
 }
+
 func TestTwoMachines(t *testing.T) {
 	f, srv, now := newHub(t)
 	a := join(t, f, srv.URL, "bob")
@@ -138,6 +142,7 @@ func TestTwoMachines(t *testing.T) {
 		t.Fatal("offline read or queued write", err)
 	}
 }
+
 func TestRestoreAndForkQuarantineBeforeReplay(t *testing.T) {
 	for _, fork := range []bool{true, false} {
 		f, srv, _ := newHub(t)
@@ -189,17 +194,19 @@ func TestRestoreAndForkQuarantineBeforeReplay(t *testing.T) {
 		}
 	}
 }
+
 func TestTamperAndReset(t *testing.T) {
 	f, srv, _ := newHub(t)
 	s := join(t, f, srv.URL, "bob")
 	for _, file := range []string{"snapshot.json", "events.jsonl", "head"} {
 		check(t, writeAtomic(s.remote.path("replica/"+file), []byte("{}")))
-		if _, err := Open(s.remote.dir); !errors.Is(err, ErrQuarantined) {
+		if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
 			t.Fatal(file, err)
 		}
 		check(t, Reset(t.Context(), s.remote.dir))
 	}
 }
+
 func TestNoNetworkOnFreshRead(t *testing.T) {
 	f, _, _ := newHub(t)
 	var count atomic.Int64
@@ -213,4 +220,63 @@ func TestNoNetworkOnFreshRead(t *testing.T) {
 	if count.Load() != 1 {
 		t.Fatal(count.Load())
 	}
+}
+
+func TestReadBudgetIncludesBusyWriter(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	check(t, lock(s.remote.path("sync.lock"), func() error {
+		if err := s.Refresh(30*time.Millisecond, true); err == nil {
+			t.Fatal("busy refresh succeeded")
+		}
+		_, err := s.Snapshot()
+		return err
+	}))
+}
+
+// A command can be the first contact with a restored hub. A check on
+// subsequent pull alone would be too late to prevent the write.
+func TestGuardChecksHistoryBeforeFirstWrite(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	path := filepath.Join(f.Dir, "state.json")
+	backup, err := os.ReadFile(path)
+	check(t, err)
+	_, err = s.NewStory("bob", factory.StoryFile{Title: "before rollback"})
+	check(t, err)
+	check(t, writeAtomic(path, backup))
+	if _, err := s.NewStory("bob", factory.StoryFile{Title: "must not be appended"}); !errors.Is(err, ErrQuarantined) {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	check(t, err)
+	if !bytes.Equal(after, backup) {
+		t.Fatal("restored ledger changed before quarantine")
+	}
+}
+
+func TestLongPollDoesNotBlockLocalWrite(t *testing.T) {
+	f, _, _ := newHub(t)
+	h := hub.NewHandler(f)
+	waiting := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("wait") == "25" {
+			waiting <- struct{}{}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	s := join(t, f, srv.URL, "bob")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Wait(ctx) }()
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("monitor did not poll")
+	}
+	_, err := s.NewStory("bob", factory.StoryFile{Title: "while watching"})
+	check(t, err)
+	check(t, <-done)
 }

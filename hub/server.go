@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +19,10 @@ import (
 	"github.com/orbelle/satelle/v2/pool"
 )
 
+var commitID = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
+
 type Server struct {
+	Policy  func(string) factory.PolicySource
 	Factory *factory.Factory
 	// Intake runs fields-only checks on a hub with a control checkout.
 	Intake func(context.Context, *factory.Factory, string) error
@@ -88,12 +93,24 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+			// The store publishes by atomic rename. Avoid folding the same
+			// ledger for every idle waiter four times a second.
+			var last os.FileInfo
 			for after == s.Sequence && time.Now().Before(deadline) {
 				select {
 				case <-r.Context().Done():
 					return
 				case <-time.After(250 * time.Millisecond):
 				}
+				info, err := os.Stat(filepath.Join(h.Factory.Dir, "state.json"))
+				if err != nil {
+					respond(503, err.Error())
+					return
+				}
+				if last != nil && os.SameFile(info, last) && info.ModTime() == last.ModTime() {
+					continue
+				}
+				last = info
 				s, err = h.Factory.Snapshot()
 				if err != nil {
 					respond(503, err.Error())
@@ -155,7 +172,19 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.Story != nil {
 			c.Story.DeriveSections()
 		}
-		result, err := c.Apply(f, actor)
+		var result Result
+		if c.Op == "policy.apply" {
+			if h.Policy == nil || !commitID.MatchString(c.Revision) {
+				respond(409, "policy apply needs a hub control checkout and resolved commit")
+				return
+			}
+			f.Origin = c.Origin
+			var report factory.ApplyReport
+			report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
+			result.Applied = &report
+		} else {
+			result, err = c.Apply(f, actor)
+		}
 		if err != nil {
 			respond(409, err.Error())
 			return

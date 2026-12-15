@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/pool"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 type Client struct {
@@ -30,6 +31,7 @@ func NewClient(endpoint, token string) (*Client, error) {
 	}
 	return &Client{strings.TrimRight(u.String(), "/"), token, &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
+
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	var rep Reply
 	req, err := http.NewRequestWithContext(ctx, method, c.url+path, body)
@@ -67,12 +69,15 @@ func (c *Client) call(ctx context.Context, method, path string, body io.Reader, 
 	}
 	return rep, nil
 }
+
 func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
 	return c.call(ctx, "GET", "/v1/snapshot", nil, nil)
 }
+
 func (c *Client) Events(ctx context.Context, after uint64, wait int) (Reply, error) {
 	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=1", after, wait), nil, nil)
 }
+
 func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	b, err := json.Marshal(cmd)
 	if err != nil {
@@ -80,11 +85,13 @@ func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	}
 	return c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
 }
+
 func (c *Client) PutBlob(ctx context.Context, data []byte) (string, error) {
 	sum := factory.BlobDigest(data)
 	_, err := c.call(ctx, "PUT", "/v1/blobs/"+sum, bytes.NewReader(data), nil)
 	return sum, err
 }
+
 func (c *Client) Blob(ctx context.Context, sum string) ([]byte, error) {
 	if !factory.ValidBlobDigest(sum) {
 		return nil, errors.New("invalid blob digest")

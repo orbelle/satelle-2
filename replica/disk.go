@@ -4,6 +4,7 @@ package replica
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,10 +23,12 @@ type metadata struct {
 	Principal string
 	Checked   time.Time
 }
+
 type view struct {
 	metadata
 	state *factory.State
 }
+
 type remote struct {
 	dir, url, tokenFile string
 }
@@ -44,6 +47,30 @@ func lock(path string, fn func() error) error {
 	return fn()
 }
 
+// The sync lock may be held during network I/O. A read or hook must not
+// spend longer waiting for another process than its entire refresh budget.
+func (r *remote) withSync(ctx context.Context, fn func() error) error {
+	f, err := os.OpenFile(r.path("sync.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for {
+		ok, err := hostfs.TryLock(f)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return fn()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func writeAtomic(path string, b []byte) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".write-")
@@ -60,6 +87,7 @@ func writeAtomic(path string, b []byte) error {
 	}
 	return hostfs.SyncDir(dir)
 }
+
 func put(path string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -67,6 +95,7 @@ func put(path string, v any) error {
 	}
 	return writeAtomic(path, b)
 }
+
 func get(path string, v any) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -89,6 +118,7 @@ func (r *remote) disk(fn func() error) error {
 		return fn()
 	})
 }
+
 func (r *remote) publish(v view) error {
 	tmp, err := os.MkdirTemp(r.dir, ".incoming-")
 	if err != nil {
@@ -130,6 +160,7 @@ func (r *remote) publish(v view) error {
 		return os.RemoveAll(prev)
 	})
 }
+
 func (r *remote) load() (v view, err error) {
 	err = r.disk(func() error {
 		var head hub.Head
@@ -181,6 +212,7 @@ func (r *remote) quarantined() bool {
 	_, err := os.Stat(r.path("replica/QUARANTINED"))
 	return !errors.Is(err, os.ErrNotExist)
 }
+
 func (r *remote) quarantine(v view, p hub.Position, cause error) error {
 	err := put(r.path("replica/QUARANTINED"), map[string]any{"local": v.Position, "remote": p, "reason": cause.Error()})
 	return errors.Join(ErrQuarantined, cause, err)

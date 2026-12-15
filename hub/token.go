@@ -6,11 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
-	"os"
-	"path/filepath"
 )
 
 // One file per digest permits independent machine credentials. Neither the
@@ -18,6 +19,7 @@ import (
 func tokenPath(dir, token string) string {
 	return filepath.Join(dir, "tokens", fmt.Sprintf("%x", sha256.Sum256([]byte(token))))
 }
+
 func AddToken(f *factory.Factory, owner, principal string) (string, error) {
 	s, err := f.Snapshot()
 	if err != nil {

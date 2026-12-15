@@ -21,6 +21,7 @@ type Store struct {
 	remote    *remote
 	Principal string
 	Origin    factory.Origin
+	LeaseItem string
 	Epoch     uint64
 	Clock     func() time.Time
 	Timeout   time.Duration
@@ -36,6 +37,7 @@ func Reset(ctx context.Context, dir string) error {
 	}
 	return s.Sync(ctx, true)
 }
+
 func open(dir string, reset bool) (*Store, error) {
 	project := filepath.Dir(dir)
 	var cfg policy.HubSettings
@@ -64,25 +66,33 @@ func open(dir string, reset bool) (*Store, error) {
 	if reset {
 		return &Store{remote: r}, nil
 	}
-	v, err := r.load()
-	if err != nil {
-		return nil, r.quarantine(v, hub.Position{}, err)
+	// Only identity is needed here. Snapshot and every write validate the
+	// entire generation, without paying for a second fold on every CLI read.
+	var m metadata
+	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
+		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
-	return &Store{remote: r, Principal: v.Principal, Timeout: 10 * time.Second}, nil
+	return &Store{remote: r, Principal: m.Principal, Timeout: 10 * time.Second}, nil
 }
+
 func (s *Store) local() *factory.Factory {
 	f := *s.Local
 	f.Origin = s.Origin
 	f.Clock = s.Clock
 	return &f
 }
+
 func (s *Store) Snapshot() (*factory.State, error) {
 	if s.Local != nil {
 		return s.Local.Snapshot()
 	}
 	v, err := s.remote.load()
-	return v.state, err
+	if err != nil {
+		return nil, s.remote.quarantine(v, hub.Position{}, err)
+	}
+	return v.state, nil
 }
+
 func Snapshot(dir string) (*factory.State, error) {
 	s, err := Open(dir)
 	if err != nil {
@@ -90,6 +100,7 @@ func Snapshot(dir string) (*factory.State, error) {
 	}
 	return s.Snapshot()
 }
+
 func (s *Store) Sync(ctx context.Context, reset bool) error {
 	if s.remote == nil {
 		return errors.New("no remote hub; use satelle hub join URL --token TOKEN")
@@ -100,6 +111,7 @@ func (s *Store) Sync(ctx context.Context, reset bool) error {
 	_, err := s.remote.sync(ctx, nil)
 	return err
 }
+
 func (s *Store) Age() (time.Duration, bool) {
 	if s.remote == nil {
 		return 0, true
@@ -108,6 +120,7 @@ func (s *Store) Age() (time.Duration, bool) {
 	err := s.remote.disk(func() error { return get(s.remote.path("replica/hub.json"), &m) })
 	return max(0, time.Since(m.Checked)), err == nil && !s.remote.quarantined()
 }
+
 func (s *Store) Refresh(budget time.Duration, force bool) error {
 	if s.remote == nil {
 		return nil
@@ -123,6 +136,7 @@ func (s *Store) Refresh(budget time.Duration, force bool) error {
 	defer cancel()
 	return s.Sync(ctx, false)
 }
+
 func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 	c.Origin = s.Origin
 	if s.Local != nil {
@@ -140,14 +154,17 @@ func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 	}
 	return res, err
 }
+
 func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, error) {
 	r, err := s.run(actor, hub.Command{Op: "story.new", Story: &st})
 	return r.Result, err
 }
+
 func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
 	r, err := s.run(actor, hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
 	return r.Item, err
 }
+
 func (s *Store) Present(actor, id string, n uint64, rev string) (factory.Presentation, error) {
 	r, err := s.run(actor, hub.Command{Op: factory.OpPresent, Item: id, Epoch: n, Revision: rev})
 	if err != nil {
@@ -158,55 +175,98 @@ func (s *Store) Present(actor, id string, n uint64, rev string) (factory.Present
 	}
 	return *r.Presented, nil
 }
+
 func (s *Store) Bind(id string, n uint64, session string) (*factory.Item, error) {
 	s2 := *s
 	s2.Origin.Session = session
 	r, err := s2.run("", hub.Command{Op: factory.OpBind, Item: id, Epoch: n})
 	return r.Item, err
 }
+
 func (s *Store) RenewBound(id string, n uint64, session string) (*factory.Item, error) {
 	s2 := *s
 	s2.Origin.Session = session
 	r, err := s2.run("", hub.Command{Op: "renew.bound", Item: id, Epoch: n})
 	return r.Item, err
 }
+
 func (s *Store) RecordDone(actor, id, rev string) error {
 	_, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
 	return err
 }
+
 func (s *Store) Classify(actor string, seq uint64, class string) error {
 	_, err := s.run(actor, hub.Command{Op: "classify", Event: seq, Evidence: class})
 	return err
 }
+
 func (s *Store) AcceptAdvisory(actor, key, why string) error {
 	_, err := s.run(actor, hub.Command{Op: "advisory.accept", Item: key, Evidence: why})
 	return err
 }
+
 func (s *Store) Renew(actor, id string, n uint64) (*factory.Item, error) {
 	r, err := s.run(actor, hub.Command{Op: "renew", Item: id, Epoch: n})
 	return r.Item, err
 }
+
 func (s *Store) Release(actor, id string, n uint64) error {
 	_, err := s.run(actor, hub.Command{Op: "release", Item: id, Epoch: n})
 	return err
 }
+
 func (s *Store) CheckLease(actor, id string, n uint64) (*factory.Item, error) {
 	r, err := s.run(actor, hub.Command{Op: "lease.check", Item: id, Epoch: n})
 	return r.Item, err
 }
+
 func (s *Store) RecordWorktree(actor, id string, n uint64, branch, base string) error {
 	_, err := s.run(actor, hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
 	return err
 }
+
 func (s *Store) Push(actor, id string, n uint64, from, to string) error {
 	_, err := s.run(actor, hub.Command{Op: "push", Item: id, Epoch: n, From: from, To: to})
 	return err
 }
+
 func (s *Store) PushConfirmed(actor, id string, n uint64, to string) error {
 	_, err := s.run(actor, hub.Command{Op: "push.confirm", Item: id, Epoch: n, To: to})
 	return err
 }
+
 func (s *Store) PushDiverged(actor, id string, n uint64, tip, orphan string) error {
 	_, err := s.run(actor, hub.Command{Op: "push.diverged", Item: id, Epoch: n, To: tip, Branch: orphan})
 	return err
+}
+
+func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyPolicy(actor, branch, load)
+	}
+	var report factory.ApplyReport
+	state, err := s.Snapshot()
+	if err != nil {
+		return report, err
+	}
+	control := branch
+	if state.Policy != nil {
+		control = state.Policy.Branch
+	}
+	if control == "" {
+		control = factory.DefaultBranch
+	}
+	_, rev, err := load(state.Authority, control)
+	if err != nil {
+		return report, err
+	}
+	report.Revision = rev
+	r, err := s.run(actor, hub.Command{Op: "policy.apply", Branch: branch, Revision: rev})
+	if err != nil {
+		return report, err
+	}
+	if r.Applied == nil {
+		return report, errors.New("missing apply report")
+	}
+	return *r.Applied, nil
 }

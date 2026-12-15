@@ -13,6 +13,15 @@ func Lock(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
 }
 
+// TryLock lets a bounded replica refresh skip a busy network writer.
+func TryLock(file *os.File) (bool, error) {
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == syscall.EWOULDBLOCK {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func OpenSnapshot(path string) (*os.File, error) { return os.Open(path) }
 
 func SingleLink(_ string, info os.FileInfo) bool {

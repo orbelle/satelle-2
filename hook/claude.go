@@ -171,6 +171,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	f.Clock = e.Now
 	f.Timeout = time.Second
 	f.Epoch = e.Launch.Epoch
+	f.LeaseItem = e.Launch.Item
 	if event == "SessionStart" {
 		if err := f.Refresh(time.Second, true); err != nil {
 			age, _ := f.Age()

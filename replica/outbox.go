@@ -18,6 +18,7 @@ func (r *remote) hasOutbox() bool {
 	info, err := os.Stat(r.path("outbox.jsonl"))
 	return err == nil && info.Size() != 0
 }
+
 func (r *remote) outbox() ([]byte, error) {
 	b, err := os.ReadFile(r.path("outbox.jsonl"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -44,7 +45,7 @@ func (s *Store) Observe(op, item string, evidence any, once bool) (bool, error) 
 	if meta.Epoch == 0 {
 		meta.Epoch = s.Epoch
 	}
-	o := factory.Observation{ID: rand.Text(), Op: op, Item: item, Epoch: meta.Epoch, At: time.Now(), Evidence: b}
+	o := factory.Observation{ID: rand.Text(), Op: op, Item: item, LeaseItem: s.LeaseItem, Epoch: meta.Epoch, At: time.Now(), Evidence: b}
 	if err := o.Validate(); err != nil {
 		return false, err
 	}

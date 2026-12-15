@@ -3,13 +3,14 @@ package hub
 import (
 	"bytes"
 	"context"
-	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/kernel"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestServerReplacementPreservesAuthority(t *testing.T) {

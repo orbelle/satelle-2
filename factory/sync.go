@@ -21,12 +21,13 @@ func VerifyReplica(s *State) error {
 
 // Observation has no authority to advance an item or supply a verdict.
 type Observation struct {
-	ID       string          `json:"id"`
-	Op       string          `json:"op"`
-	Item     string          `json:"item"`
-	Epoch    uint64          `json:"epoch"`
-	At       time.Time       `json:"at"`
-	Evidence json.RawMessage `json:"evidence"`
+	ID        string          `json:"id"`
+	Op        string          `json:"op"`
+	Item      string          `json:"item"`
+	LeaseItem string          `json:"lease_item,omitempty"`
+	Epoch     uint64          `json:"epoch"`
+	At        time.Time       `json:"at"`
+	Evidence  json.RawMessage `json:"evidence"`
 }
 
 func (o Observation) Validate() error {
@@ -68,8 +69,12 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 		}
 		stale := false
 		if o.Epoch != 0 {
-			it := s.Items[o.Item]
-			stale = it == nil || it.Lease == nil || it.Lease.Epoch != o.Epoch || it.Lease.Until <= f.now().UnixMilli()
+			id := o.LeaseItem
+			if id == "" {
+				id = o.Item
+			}
+			it := s.Items[id]
+			stale = it == nil || it.Lease == nil || it.Lease.Owner != actor || it.Lease.Epoch != o.Epoch || it.Lease.Until <= f.now().UnixMilli()
 		}
 		for k, v := range map[string]any{"late": true, "stale": stale, "observed_at": o.At, "observation_id": o.ID, "epoch": o.Epoch} {
 			data[k] = json.RawMessage(mustJSON(v))

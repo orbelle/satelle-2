@@ -24,6 +24,7 @@ func (r *remote) client() (*hub.Client, error) {
 	}
 	return hub.NewClient(r.url, strings.TrimSpace(string(token)))
 }
+
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
 	rep, err := c.Snapshot(ctx)
 	if err != nil {
@@ -52,7 +53,7 @@ func Join(ctx context.Context, dir, url, token string) error {
 		return err
 	}
 	r := remote{dir, url, filepath.Join(dir, "hub.token")}
-	return lock(r.path("sync.lock"), func() error {
+	return r.withSync(ctx, func() error {
 		config := filepath.Join(filepath.Dir(dir), "hub.local.toml")
 		for _, name := range []string{config, r.path("replica"), r.path("outbox.jsonl")} {
 			if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
@@ -166,7 +167,7 @@ func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Comman
 }
 
 func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, err error) {
-	err = lock(r.path("sync.lock"), func() error {
+	err = r.withSync(ctx, func() error {
 		if r.quarantined() {
 			return ErrQuarantined
 		}
@@ -177,6 +178,9 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		c, err := r.client()
 		if err != nil {
 			return err
+		}
+		if cmd != nil && cmd.Op == factory.OpClaim && v.state.Policy != nil {
+			cmd.Policy = v.state.Policy.Revision
 		}
 		// Pull before replay, then pin every command to the verified prefix too:
 		// the hub may have been replaced between the GET and POST.
@@ -196,9 +200,6 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		if cmd.Expected != "" && cmd.Expected != v.Principal {
 			return errors.New("actor does not match hub token")
 		}
-		if cmd.Op == factory.OpClaim && v.state.Policy != nil {
-			cmd.Policy = v.state.Policy.Revision
-		}
 		rep, err := r.send(ctx, c, v, *cmd)
 		if err != nil {
 			return err
@@ -214,7 +215,7 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 
 // Reset archives observations as evidence, never as commands in the new history.
 func (r *remote) reset(ctx context.Context) error {
-	return lock(r.path("sync.lock"), func() error {
+	return r.withSync(ctx, func() error {
 		if !r.quarantined() {
 			return errors.New("replica is not quarantined")
 		}
@@ -256,4 +257,32 @@ func (r *remote) reset(ctx context.Context) error {
 			return r.pull(ctx, c, &fresh, &rep.Position)
 		})
 	})
+}
+
+// Wait is the monitor's long poll. Never hold the replica write lock while
+// waiting: a local command can advance the head and wake the poll itself.
+// Re-read under the lock before applying any changes.
+func (s *Store) Wait(ctx context.Context) error {
+	r := s.remote
+	if r == nil {
+		return errors.New("no joined hub")
+	}
+	if r.quarantined() {
+		return ErrQuarantined
+	}
+	v, err := r.load()
+	if err != nil {
+		return err
+	}
+	c, err := r.client()
+	if err != nil {
+		return err
+	}
+	if !r.hasOutbox() {
+		_, err = c.Events(ctx, v.Head.Seq, 25)
+		if err != nil && !errors.Is(err, hub.ErrDiverged) {
+			return err
+		}
+	}
+	return s.Sync(ctx, false)
 }

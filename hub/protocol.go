@@ -4,6 +4,7 @@ package hub
 import (
 	"errors"
 	"fmt"
+
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -18,6 +19,7 @@ type Head struct {
 	Seq  uint64 `json:"seq"`
 	Hash string `json:"hash"`
 }
+
 type Position struct {
 	Hub  string `json:"hub"`
 	Head Head   `json:"head"`
@@ -27,6 +29,7 @@ func At(s *factory.State) Position {
 	seq, hash := ledger.Head(s.Events)
 	return Position{s.HubID, Head{seq, hash}}
 }
+
 func (p Position) Check(s *factory.State) error {
 	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
 		return ErrDiverged
@@ -38,6 +41,7 @@ type Event struct {
 	ledger.Envelope
 	Hash string `json:"hash"`
 }
+
 type Reply struct {
 	Protocol int `json:"protocol"`
 	Position
@@ -48,11 +52,14 @@ type Reply struct {
 	Result    *Result        `json:"result,omitempty"`
 	Error     string         `json:"error,omitempty"`
 }
+
 type Result struct {
+	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
 	Presented *factory.Presentation `json:"presented,omitempty"`
 	Warning   string                `json:"warning,omitempty"`
 }
+
 type Command struct {
 	Op     string         `json:"op"`
 	Item   string         `json:"item,omitempty"`
