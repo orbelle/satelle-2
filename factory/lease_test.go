@@ -124,7 +124,7 @@ func TestConcurrentClaimsOneWins(t *testing.T) {
 func TestKernelLeaseFencing(t *testing.T) {
 	x := newLeaseFixture(t)
 	id := x.ids[0]
-	a, err := x.f.Claim("claude", Claim{Item: id})
+	a, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`}) // the driver's dispatch
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestKernelLeaseFencing(t *testing.T) {
 	if it := x.state().Items[id]; it.Lease != nil {
 		t.Fatalf("release kept the lease: %+v", it.Lease)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,renew,lease.lapse,claim,release" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,agent.selected,claim,renew,lease.lapse,claim,release" {
 		t.Fatalf("history: %s", got)
 	}
 }

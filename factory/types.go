@@ -158,6 +158,10 @@ type Lease struct {
 	// Interactive marks a lease taken by satelle open for a person to steer;
 	// its session's hooks renew it.
 	Interactive bool `json:",omitempty"`
+	// Dispatched marks a lease the driver claimed for a session it
+	// launches: once expired it is settled with one lapse (Lapse) before
+	// the item is claimed again.
+	Dispatched bool `json:",omitempty"`
 }
 
 type Hold struct {

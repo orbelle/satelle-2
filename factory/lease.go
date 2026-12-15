@@ -141,7 +141,7 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		// A launched session is confirmed stopped before anyone reuses its
 		// tree, an operator's open as much as the driver's claim.
 		return fmt.Sprintf("%s's session %s (epoch %d) is %s; its tree is reused once it is confirmed stopped", it.ID, it.Run.Session, it.Run.Epoch, it.Run.State)
-	case it.Lease != nil && !it.Lease.Interactive:
+	case it.Lease != nil && it.Lease.Dispatched:
 		// A dispatched epoch is settled with exactly one lapse (Lapse) before
 		// anything replaces it: its session may still run in the tree.
 		return fmt.Sprintf("%s's dispatched lease (epoch %d) expired unsettled; the driver records its lapse before the item is claimed again", it.ID, it.Lease.Epoch)
@@ -215,7 +215,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		}
 		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
 		it.Epoch++
-		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive}
+		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive, Dispatched: c.Selection != ""}
 		if it.Git == nil {
 			it.Git = &StoryGit{Branch: "story/" + it.ID}
 		}
