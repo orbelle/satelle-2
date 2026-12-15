@@ -155,6 +155,9 @@ func who(s frame.Story) string {
 		return "-"
 	}
 	name := s.Who.Agent
+	if s.Who.Person != "" {
+		name = s.Who.Person
+	}
 	if s.Who.Host != "" {
 		name += "@" + s.Who.Host
 	}

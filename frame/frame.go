@@ -74,7 +74,8 @@ type Event struct {
 }
 
 type Who struct {
-	Agent   string `json:"agent"`
+	Agent   string `json:"agent,omitempty"`
+	Person  string `json:"person,omitempty"`
 	Host    string `json:"host"`
 	Session string `json:"session"`
 }
@@ -314,7 +315,12 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 		st.State = "running"
 		c := claims[it.ID]
-		st.Who = &Who{Agent: it.Lease.Owner, Host: c.Host, Session: c.Session}
+		st.Who = &Who{Host: c.Host, Session: c.Session}
+		if c.ActorKind == ledger.KindPerson || c.ActorKind == "" && s.Authority[it.Lease.Owner].Person {
+			st.Who.Person = it.Lease.Owner
+		} else {
+			st.Who.Agent = it.Lease.Owner
+		}
 		if it.Lease.Session != "" { // the harness session bound to the lease (SPEC 8.2)
 			st.Who.Session = it.Lease.Session
 		}

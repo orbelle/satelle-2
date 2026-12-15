@@ -3,11 +3,14 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +25,10 @@ type Client struct {
 }
 
 func NewClient(endpoint, token string) (*Client, error) {
+	return NewClientCA(endpoint, token, "")
+}
+
+func NewClientCA(endpoint, token, ca string) (*Client, error) {
 	u, err := pool.Endpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -29,7 +36,24 @@ func NewClient(endpoint, token string) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("hub token required")
 	}
-	return &Client{strings.TrimRight(u.String(), "/"), token, &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	client := &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if ca != "" {
+		if u.Scheme != "https" {
+			return nil, errors.New("--ca requires HTTPS")
+		}
+		data, err := os.ReadFile(ca)
+		if err != nil {
+			return nil, err
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(data) {
+			return nil, errors.New("expected a PEM CA certificate")
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		client.Transport = transport
+	}
+	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
@@ -40,7 +64,9 @@ func (c *Client) call(ctx context.Context, method, path string, body io.Reader, 
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
-	if method == "POST" {
+	if strings.HasPrefix(path, "/v1/seed/") {
+		req.Header.Set("Content-Type", "application/x-tar")
+	} else if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)

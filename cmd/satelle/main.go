@@ -119,7 +119,10 @@ func run(ctx context.Context) error {
 		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 			statusID, rest = rest[0], rest[1:]
 		}
-		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0 && (statusID == "" || statusObserve)
+		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0
+		if argsOK && statusID != "" && !statusObserve {
+			return errors.New("status ID requires --observe; use status --json for the full frame")
+		}
 	}
 	if op == "" || !argsOK {
 		flag.Usage()

@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
-	"github.com/orbelle/satelle/v2/replica"
 )
 
 // storyStates are the states a frame gives a story (SPEC 16).
@@ -23,14 +23,15 @@ func readLedger(dir string) (*factory.State, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	f, err := replica.Open(dir)
+	f, err := openReader(dir)
 	if err != nil {
 		return nil, "", err
 	}
-	if err := f.Refresh(readBudget, false); err != nil {
-		fmt.Fprintln(os.Stderr, "satelle: reading stale replica:", err)
-	}
+	age, _ := f.Age()
 	s, err := f.Snapshot()
+	if err == nil && f.Local == nil && !f.stale.Load() && age < 2*time.Second {
+		fmt.Fprintf(os.Stderr, "satelle: cached replica (age %s); satelle sync for the latest head\n", age.Round(time.Millisecond))
+	}
 	return s, project, err
 }
 

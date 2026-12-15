@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,27 +15,21 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
 )
 
 var commitID = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 type Server struct {
-	Policy  func(string) factory.PolicySource
-	Factory *factory.Factory
-	// Intake runs fields-only checks on a hub with a control checkout.
+	Checkout string
+	Policy   func(string) factory.PolicySource
+	Factory  *factory.Factory
+	// Intake runs fields-only checks.
 	Intake func(context.Context, *factory.Factory, string) error
 }
 
 func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
-
-func PlainHTTPAllowedListen(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	return net.ParseIP(host).IsLoopback() || strings.EqualFold(host, "localhost")
-}
 
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -58,6 +51,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	principal, err := os.ReadFile(tokenPath(h.Factory.Dir, token))
 	if err != nil {
 		respond(401, "invalid hub token")
+		return
+	}
+	if target, err := h.Factory.RetiredTo(); err != nil || target != "" {
+		respond(503, "local writer retired or unavailable")
 		return
 	}
 	actor := string(principal)
@@ -148,6 +145,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
+			currentToken, err := os.ReadFile(tokenPath(f.Dir, token))
+			if err != nil || string(currentToken) != actor {
+				return errors.New("hub token revoked")
+			}
+			if c.Op == "token.rm" && c.Item == filepath.Base(tokenPath(f.Dir, token)) {
+				return errors.New("switch to another owner token before revoking this one")
+			}
 			if c.Base != nil {
 				if err := c.Base.Check(current); err != nil {
 					return err
@@ -157,6 +161,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("unknown principal")
 			}
 			switch c.Op {
+			case "policy.apply":
+				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
+					return errors.New("remote policy apply requires a person with role owner")
+				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
 				if it == nil || it.Lease == nil || it.Lease.Owner != actor {
@@ -174,17 +182,19 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var result Result
 		if c.Op == "policy.apply" {
-			if h.Policy == nil || !commitID.MatchString(c.Revision) {
-				respond(409, "policy apply needs a hub control checkout and resolved commit")
+			var load factory.PolicySource
+			switch {
+			case c.Tree != "":
+				load = h.uploaded(c)
+			case h.Policy != nil && commitID.MatchString(c.Revision):
+				load = h.Policy(c.Revision) // pre-upload clients
+			default:
+				respond(409, "policy apply needs a resolved commit and policy tree")
 				return
 			}
 			f.Origin = c.Origin
 			var report factory.ApplyReport
-			if c.Item != "" {
-				report, err = f.ApplyFromStation(actor, c.Item, c.Epoch, c.Branch, h.Policy(c.Revision))
-			} else {
-				report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
-			}
+			report, err = f.ApplyPolicyTree(actor, c.Item, c.Epoch, c.Branch, load, c.Tree)
 			result.Applied = &report
 		} else {
 			result, err = c.Apply(f, actor)

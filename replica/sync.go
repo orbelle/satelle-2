@@ -22,7 +22,7 @@ func (r *remote) client() (*hub.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub token: %w", err)
 	}
-	return hub.NewClient(r.url, strings.TrimSpace(string(token)))
+	return hub.NewClientCA(r.url, strings.TrimSpace(string(token)), r.ca)
 }
 
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
@@ -45,14 +45,25 @@ func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
 // Join pins the URL alongside the credential. Never send a stored bearer to
 // a URL taken from a newly checked-out branch.
 func Join(ctx context.Context, dir, url, token string) error {
-	c, err := hub.NewClient(url, token)
+	return JoinCA(ctx, dir, url, token, "")
+}
+
+func JoinCA(ctx context.Context, dir, url, token, ca string) error {
+	if ca != "" {
+		abs, err := filepath.Abs(ca)
+		if err != nil {
+			return err
+		}
+		ca = abs
+	}
+	c, err := hub.NewClientCA(url, token, ca)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	r := remote{dir, url, filepath.Join(dir, "hub.token")}
+	r := remote{dir, url, filepath.Join(dir, "hub.token"), ca}
 	return r.withSync(ctx, func() error {
 		config := filepath.Join(filepath.Dir(dir), "hub.local.toml")
 		for _, name := range []string{config, r.path("replica"), r.path("outbox.jsonl")} {
@@ -60,12 +71,23 @@ func Join(ctx context.Context, dir, url, token string) error {
 				return fmt.Errorf("%s already exists; use satelle sync", name)
 			}
 		}
+		var retired *hub.Position
 		if local, err := factory.Open(dir); err == nil {
 			s, err := local.Snapshot()
 			if err != nil {
 				return err
 			}
-			if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
+			target, err := local.RetiredTo()
+			if err != nil {
+				return err
+			}
+			if target != "" {
+				if strings.TrimRight(url, "/") != target {
+					return errors.New("join the seeded destination of this retired ledger")
+				}
+				pos := hub.At(s)
+				retired = &pos
+			} else if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
 				return errors.New("cannot join over an active local ledger; use a fresh checkout")
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -75,7 +97,10 @@ func Join(ctx context.Context, dir, url, token string) error {
 		if err != nil {
 			return err
 		}
-		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile})
+		if retired != nil && retired.Check(v.state) != nil {
+			return errors.New("hub does not contain the retired ledger")
+		}
+		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile, CA: ca})
 		if err != nil {
 			return err
 		}
@@ -199,6 +224,15 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		if cmd.Expected != "" && cmd.Expected != v.Principal {
 			return errors.New("actor does not match hub token")
+		}
+		if cmd.Upload != nil {
+			if err := r.pull(ctx, c, &v, nil); err != nil {
+				return err
+			}
+			cmd.Tree, err = c.UploadPolicy(ctx, cmd.Upload)
+			if err != nil {
+				return err
+			}
 		}
 		rep, err := r.send(ctx, c, v, *cmd)
 		if err != nil {

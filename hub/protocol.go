@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -55,6 +56,8 @@ type Reply struct {
 }
 
 type Result struct {
+	Token   string               `json:"token,omitempty"`
+	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
 	Presented *factory.Presentation `json:"presented,omitempty"`
@@ -62,11 +65,14 @@ type Result struct {
 }
 
 type Command struct {
-	Op     string         `json:"op"`
-	Item   string         `json:"item,omitempty"`
-	Epoch  uint64         `json:"epoch,omitempty"`
-	Origin factory.Origin `json:"origin"`
-	Base   *Position      `json:"base,omitempty"`
+	Tree   string            `json:"tree,omitempty"`
+	Upload map[string][]byte `json:"-"`
+	Grant  *kernel.Principal `json:"grant,omitempty"`
+	Op     string            `json:"op"`
+	Item   string            `json:"item,omitempty"`
+	Epoch  uint64            `json:"epoch,omitempty"`
+	Origin factory.Origin    `json:"origin"`
+	Base   *Position         `json:"base,omitempty"`
 	// Expected is a precondition, never the source of identity.
 	Expected    string               `json:"expected,omitempty"`
 	Story       *factory.StoryFile   `json:"story,omitempty"`
@@ -95,6 +101,17 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	f.Origin = c.Origin
 	id, n := c.Item, c.Epoch
 	switch c.Op {
+	case "principal.add":
+		if c.Grant == nil {
+			return r, errors.New("missing principal grant")
+		}
+		err = f.AddPrincipal(actor, id, *c.Grant)
+	case "token.add":
+		r.Token, err = AddToken(&f, actor, id)
+	case "token.rm":
+		err = f.ChangeToken(actor, factory.Token{ID: id}, true)
+	case "token.ls":
+		r.Tokens, err = f.ListTokens(actor)
 	case "story.new":
 		if c.Story == nil {
 			return r, errors.New("missing story")

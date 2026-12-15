@@ -307,7 +307,7 @@ func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item
 // DefaultBranch). Later applies use the branch recorded at the first; a
 // different branch is refused.
 func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
-	return f.applyPolicy(actor, "", 0, branch, load)
+	return f.applyPolicy(actor, "", 0, branch, load, "")
 }
 
 // ApplyFromStation applies the revision an item's land station recorded.
@@ -321,7 +321,7 @@ func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch stri
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	return f.applyPolicy(actor, item, epoch, branch, load)
+	return f.applyPolicy(actor, item, epoch, branch, load, "")
 }
 
 // RecordLanding records the revision a land station merged and moves the
@@ -369,7 +369,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 	})
 }
 
-func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
+func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
 		if !s.Blank {
@@ -453,6 +453,11 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			return fmt.Errorf("%s landed %s; %s is not that revision", via, short(landed), short(rev))
 		}
 		rep.Revision = rev
+		if tree != "" {
+			if err := checkPolicyTree(s, rev, tree, proc); err != nil {
+				return err
+			}
+		}
 		if s.Policy != nil && s.Policy.Revision == rev {
 			return ErrPolicyUnchanged
 		}
@@ -484,7 +489,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Requests: proc.RequestDeclarations}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
@@ -496,6 +501,9 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}
 		if via != "" {
 			evidence["via"] = via
+		}
+		if tree != "" {
+			evidence["tree"] = tree
 		}
 		if len(moves) != 0 {
 			evidence["migrated"] = moves
@@ -617,6 +625,17 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			return fmt.Errorf("%q is the last owner; another person must hold role owner first", name)
 		}
 		prior, replaced := s.Authority[name]
+		if replaced && prior.Person != p.Person {
+			tokens, err := f.tokens()
+			if err != nil {
+				return err
+			}
+			for _, token := range tokens {
+				if token.Principal == name {
+					return fmt.Errorf("revoke tokens for %s before changing principal kind", name)
+				}
+			}
+		}
 		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
 			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
 		}

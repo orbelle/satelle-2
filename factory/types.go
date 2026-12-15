@@ -58,6 +58,8 @@ type AppliedPolicy struct {
 	// Members maps each declared member to its default workflow ("" none).
 	Members   map[string]string
 	Workflows map[string]kernel.Flow
+	// Gates supplies fields-only intake on hubs without a Git checkout.
+	Gates map[string]kernel.Gate `json:",omitempty"`
 	// Shapes are the item kinds' declared shapes (kinds/): placement numbers
 	// a story's acceptance criteria from them.
 	Shapes map[string]kernel.Shape `json:",omitempty"`

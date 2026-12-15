@@ -56,18 +56,28 @@ func Show(repo, rev, name string) ([]byte, error) {
 }
 
 func loadRevision(repo, rev string) (*Policy, error) {
+	files, sha, err := RevisionFiles(repo, rev)
+	if err != nil {
+		return nil, err
+	}
+	return LoadFiles(files, sha)
+}
+
+// RevisionFiles enumerates only the declarations consumed by Load. Never send
+// runtime, machine settings, worktree contents or unrelated tracked files.
+func RevisionFiles(repo, rev string) (map[string][]byte, string, error) {
 	id, err := git(repo, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
 	if err != nil {
-		return nil, fmt.Errorf("resolve policy revision %q: %w", rev, err)
+		return nil, "", fmt.Errorf("resolve policy revision %q: %w", rev, err)
 	}
 	sha := strings.TrimSpace(string(id))
 	// Enumerate the same immutable tree as the blobs. A file absent at this
 	// revision must never be borrowed from the working tree (or vice versa).
 	tree, err := git(repo, "ls-tree", "--full-tree", "-rz", sha, "--", ".satelle/")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	var files []string
+	files := map[string][]byte{}
 	for entry := range strings.SplitSeq(string(tree), "\x00") {
 		meta, file, ok := strings.Cut(entry, "\t")
 		name := strings.TrimPrefix(file, ".satelle/")
@@ -75,16 +85,13 @@ func loadRevision(repo, rev string) (*Policy, error) {
 			continue
 		}
 		if !strings.HasPrefix(meta, "100") || name == "workflows" || name == "kinds" {
-			return nil, invalid(name, "file", "expected a regular file under .satelle/")
+			return nil, "", invalid(name, "file", "expected a regular file under .satelle/")
 		}
-		files = append(files, name)
+		data, err := git(repo, "show", "--no-textconv", sha+":.satelle/"+name)
+		if err != nil {
+			return nil, "", err
+		}
+		files[name] = data
 	}
-	p, err := load(files, func(name string) ([]byte, error) {
-		return git(repo, "show", "--no-textconv", sha+":.satelle/"+name)
-	})
-	if err != nil {
-		return nil, err
-	}
-	p.Revision = sha
-	return p, nil
+	return files, sha, nil
 }

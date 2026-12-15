@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -63,7 +64,7 @@ func open(dir string, reset bool) (*Store, error) {
 	if p := os.Getenv("SATELLE_TOKEN_FILE"); p != "" {
 		cfg.TokenFile = p
 	}
-	r := &remote{dir, cfg.Hub, cfg.TokenFile}
+	r := &remote{dir, cfg.Hub, cfg.TokenFile, cfg.CA}
 	if reset {
 		return &Store{remote: r}, nil
 	}
@@ -104,7 +105,7 @@ func Snapshot(dir string) (*factory.State, error) {
 
 func (s *Store) Sync(ctx context.Context, reset bool) error {
 	if s.remote == nil {
-		return errors.New("no remote hub; use satelle hub join URL --token TOKEN")
+		return errors.New("no remote hub; use satelle hub join URL --token-file FILE")
 	}
 	if reset {
 		return s.remote.reset(ctx)
@@ -154,6 +155,20 @@ func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 		fmt.Fprintln(os.Stderr, "intake checks pending:", res.Warning)
 	}
 	return res, err
+}
+
+func (s *Store) AddPrincipal(actor, name string, p kernel.Principal) error {
+	_, err := s.run(actor, hub.Command{Op: "principal.add", Item: name, Grant: &p})
+	return err
+}
+
+func (s *Store) Tokens(actor, action, target string) (hub.Result, error) {
+	switch action {
+	case "add", "rm", "ls":
+	default:
+		return hub.Result{}, errors.New("unknown token operation")
+	}
+	return s.run(actor, hub.Command{Op: "token." + action, Item: target})
 }
 
 func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, error) {
@@ -263,14 +278,27 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
+	return s.applyRemote(actor, "", 0, branch, load)
+}
+
+func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
 	var report factory.ApplyReport
 	state, err := s.Snapshot()
 	if err != nil {
 		return report, err
 	}
+	if !state.Authority[actor].Person || kernel.Require(state.Authority, actor, "owner") != nil {
+		return report, errors.New("policy apply requires a person with role owner")
+	}
 	control := branch
 	if state.Policy != nil {
 		control = state.Policy.Branch
+		if control == "" {
+			control = factory.DefaultBranch
+		}
+		if branch != "" && branch != control {
+			return report, fmt.Errorf("the control branch is %s, recorded at the first apply", control)
+		}
 	}
 	if control == "" {
 		control = factory.DefaultBranch
@@ -280,7 +308,18 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 		return report, err
 	}
 	report.Revision = rev
-	r, err := s.run(actor, hub.Command{Op: "policy.apply", Branch: branch, Revision: rev})
+	// A joined store lives at <control>/.satelle/runtime.
+	repo := filepath.Dir(filepath.Dir(s.remote.dir))
+	files, sha, err := policy.RevisionFiles(repo, rev)
+	if err != nil {
+		return report, err
+	}
+	if sha != rev {
+		return report, errors.New("policy commit changed")
+	}
+	upload := *s
+	upload.Timeout = time.Minute
+	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files})
 	if err != nil {
 		return report, err
 	}
@@ -294,31 +333,10 @@ func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string
 	if s.Local != nil {
 		return s.local().ApplyFromStation(actor, item, epoch, branch, load)
 	}
-	var report factory.ApplyReport
-	state, err := s.Snapshot()
-	if err != nil {
-		return report, err
+	if item == "" {
+		return factory.ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	control := branch
-	if state.Policy != nil {
-		control = state.Policy.Branch
-	}
-	if control == "" {
-		control = factory.DefaultBranch
-	}
-	_, rev, err := load(state.Authority, control)
-	if err != nil {
-		return report, err
-	}
-	report.Revision = rev
-	r, err := s.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: branch, Revision: rev})
-	if err != nil {
-		return report, err
-	}
-	if r.Applied == nil {
-		return report, errors.New("missing apply report")
-	}
-	return *r.Applied, nil
+	return s.applyRemote(actor, item, epoch, branch, load)
 }
 
 func (s *Store) RecordLanding(actor, id string, epoch uint64, rev string) error {

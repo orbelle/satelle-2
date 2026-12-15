@@ -229,7 +229,36 @@ func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
 func integrityOf(s *State) string {
 	c := *s
 	c.Events, c.Integrity = nil, ""
-	b, err := json.Marshal(&c)
+	return snapshotDigest(s, &c)
+}
+
+// The trial's schema-3 snapshots predate the Jidoka and Requests structs.
+// JSON omitempty still emits zero structs, so their addition changed the
+// sealed bytes. Accept the earlier encoding ONLY for an otherwise identical
+// state with neither declaration. The next write uses the current encoding.
+func trialSeal(s *State) bool {
+	if s.Policy == nil || s.Policy.Gates != nil || !reflect.ValueOf(s.Policy.Jidoka).IsZero() ||
+		!reflect.ValueOf(s.Policy.Requests).IsZero() {
+		return false
+	}
+	c := *s
+	c.Events, c.Integrity = nil, ""
+	// Shadow the two fields with omitted pointers. Keep Accepted after Policy
+	// in the canonical key order, including any advisory acknowledgements.
+	type trialPolicy struct {
+		*AppliedPolicy
+		Jidoka, Requests *struct{} `json:",omitempty"`
+	}
+	old := struct {
+		*State
+		Policy   trialPolicy
+		Accepted map[string]Acceptance `json:",omitempty"`
+	}{&c, trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
+	return s.Integrity == snapshotDigest(s, old)
+}
+
+func snapshotDigest(s *State, fold any) string {
+	b, err := json.Marshal(fold)
 	if err != nil {
 		panic(err) // JSON data types only
 	}
@@ -268,7 +297,7 @@ func checkIntegrity(s *State) error {
 	switch {
 	case s.Integrity == "" && sealed(s):
 		return fmt.Errorf("state.json: the integrity digest is missing from a sealed ledger: the file was rewritten outside Satelle (tampering); %s", repair)
-	case s.Integrity != "" && s.Integrity != integrityOf(s):
+	case s.Integrity != "" && s.Integrity != integrityOf(s) && !trialSeal(s):
 		return fmt.Errorf("state.json: items, authority or policy do not match the integrity digest bound to event %d: the file was changed outside Satelle (tampering); %s", s.Sequence, repair)
 	}
 	return nil
@@ -487,6 +516,11 @@ func (f *Factory) locked(create bool, fn func() error) error {
 
 func (f *Factory) update(fn func(*State) error) error {
 	return f.locked(false, func() error {
+		if target, err := f.RetiredTo(); err != nil {
+			return err
+		} else if target != "" {
+			return fmt.Errorf("local writer retired to %s; join the hub", target)
+		}
 		// Joining never converts an old local ledger into another authority.
 		// Legacy callers must not write a shadow history beside a replica.
 		if _, err := os.Lstat(filepath.Join(f.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {

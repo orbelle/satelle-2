@@ -30,6 +30,8 @@ func tuiCommand(ctx context.Context, a interface {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
 		j.watching = true
+		age, ok := j.Age()
+		j.stale.Store(!ok || age >= 2*time.Second)
 		go func() {
 			for watch.Err() == nil {
 				err := j.Wait(watch)

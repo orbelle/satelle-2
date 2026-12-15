@@ -1,7 +1,11 @@
 package factory
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -9,6 +13,54 @@ import (
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
+
+func TestTrialVolumeSeal(t *testing.T) {
+	f := newBlank(t)
+	if _, err := f.ApplyPolicy("bob", "", source(process(), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Policy.Gates = nil
+	s.Accepted = map[string]Acceptance{"test": {}}
+	// Reproduce the old on-disk policy bytes independently of trialSeal.
+	p, err := json.Marshal(s.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, _, ok := bytes.Cut(p, []byte(`,"Jidoka":`))
+	if !ok {
+		t.Fatal("expected current policy encoding")
+	}
+	fold := *s
+	fold.Integrity, fold.Events = "", nil
+	b, err := json.Marshal(fold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = bytes.Replace(b, p, append(bytes.Clone(prefix), '}'), 1)
+	head := s.Events[len(s.Events)-1].Hash
+	s.Integrity = fmt.Sprintf("sha256:%x", sha256.Sum256(append([]byte(head), b...)))
+	if err := VerifyReplica(s); err != nil {
+		t.Fatal(err)
+	}
+	s.Policy.Jidoka.Repeat = 1
+	if VerifyReplica(s) == nil {
+		t.Fatal("accepted unsealed Jidoka declaration")
+	}
+	s.Policy.Jidoka.Repeat = 0
+	s.Policy.Requests.Screening.Roster = "other"
+	if VerifyReplica(s) == nil {
+		t.Fatal("accepted unsealed request declarations")
+	}
+	s.Policy.Requests.Screening.Roster = ""
+	s.Policy.Name = "changed"
+	if VerifyReplica(s) == nil {
+		t.Fatal("accepted changed trial policy")
+	}
+}
 
 func testLedger(t *testing.T) *Factory {
 	t.Helper()
