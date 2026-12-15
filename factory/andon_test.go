@@ -1,0 +1,111 @@
+package factory
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+func requestPolicy() kernel.Process {
+	p := process(storyFlow("delivery", "sto"))
+	p.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{
+		"paid-service":      {Mode: "decision", Role: "operator", Version: 1},
+		"rotate-credential": {Mode: "person", Role: "operator", Version: 1},
+		"scope-extension":   {Mode: "delegated", Role: "reviewer", Version: 1},
+	}
+	p.Screening.OpenCap = 2
+	p.Screening.Rounds = 2
+	p.Screening.Roster = "screener"
+	p.Screening.Forward = []string{"price", "authority", "person"}
+	return p
+}
+
+func decision(question, item string) AskFile {
+	return AskFile{Kind: "decision", Policy: "paid-service", Question: question, Why: "spend", Item: item,
+		Options: []AndonOption{{ID: "pay", Label: "Pay", Consequence: "USD 40"}, {ID: "stop", Label: "Stop", Consequence: "unmet"}}}
+}
+
+func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", "", source(requestPolicy(), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	story, err := f.NewStory("bob", StoryFile{Title: "needs a price"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Ask("bob", AskFile{Kind: "decision", Policy: "paid-service", Question: "one option?", Options: []AndonOption{{ID: "only"}}}); err == nil {
+		t.Fatal("a decision with one option")
+	}
+	if _, err := f.Ask("mallory", decision("who?", "")); err == nil {
+		t.Fatal("undeclared principal asked")
+	}
+	r, err := f.Ask("bob", decision("Pay for the lookup API?", story.ID))
+	if err != nil || r.Item.Andon.Status != "forwarded" || !r.Item.Andon.Unscreened || r.Item.Kind != RequestKind {
+		t.Fatalf("ask: %+v %v", r.Item, err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Items[story.ID].CheckWait == nil || s.Items[story.ID].CheckWait.Gate != "andon" || s.Items[story.ID].CheckWait.Cause != r.ID {
+		t.Fatalf("story did not wait: %+v", s.Items[story.ID].CheckWait)
+	}
+	if _, err := f.Ask("bob", decision("Pay for the lookup API?", story.ID)); err == nil || !strings.Contains(err.Error(), "open request") {
+		t.Fatalf("duplicate: %v", err)
+	}
+	delegated, err := f.Ask("bob", AskFile{Kind: "action", Policy: "scope-extension", Question: "Widen the scope?"})
+	if err != nil || !delegated.Item.Done || delegated.Item.Andon.Status != "delegated" {
+		t.Fatalf("delegated: %+v %v", delegated.Item, err)
+	}
+	if s, _ = f.Snapshot(); s.Items[story.ID].CheckWait.Cause != r.ID {
+		t.Fatal("a delegated request waited the item")
+	}
+	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Answer("claude", r.ID, "pay", ""); err == nil {
+		t.Fatal("an agent answered")
+	}
+	if err := f.Answer("bob", r.ID, "maybe", ""); err == nil || !strings.Contains(err.Error(), "not an option") {
+		t.Fatalf("bad option: %v", err)
+	}
+	if err := f.Answer("bob", delegated.ID, "yes", ""); err == nil || !strings.Contains(err.Error(), "settled") {
+		t.Fatalf("answered a delegated request: %v", err)
+	}
+	person, err := f.Ask("bob", AskFile{Kind: "action", Policy: "rotate-credential", Question: "Rotate the key?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Answer("bob", person.ID, "rotated", ""); err == nil || !strings.Contains(err.Error(), "receipt") {
+		t.Fatalf("person action without a receipt: %v", err)
+	}
+	if err := f.Answer("bob", person.ID, "rotated", "ticket-9"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Answer("bob", r.ID, "pay", ""); err != nil {
+		t.Fatal(err)
+	}
+	s, err = f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Items[story.ID].CheckWait != nil || !s.Items[r.ID].Done || s.Items[r.ID].Andon.Answer != "pay" || s.Items[r.ID].Andon.AnsweredBy != "bob" {
+		t.Fatalf("after answer: story %+v request %+v", s.Items[story.ID].CheckWait, s.Items[r.ID].Andon)
+	}
+	// The cap counts open requests. Two fit; the third is refused. Delegated
+	// requests are already settled and do not count.
+	if _, err := f.Ask("bob", decision("first extra?", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Ask("bob", decision("second extra?", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Ask("bob", decision("third extra?", "")); err == nil || !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("cap: %v", err)
+	}
+}
