@@ -487,7 +487,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		record(map[string]any{"base": t.Base, "revision": t.Revision, "branch": t.Branch, "stories": t.Stories, "revisions": t.Revisions})
 		return s.advance(it, flow, t.Revision, s.Policy.Revision)
 	case StepTested:
-		return s.trainTested(it, flow, st, step)
+		return s.trainTested(it, flow, st, step, time.UnixMilli(now))
 	case StepExtract:
 		return s.trainExtract(actor, it, flow, st, step, record)
 	case StepRebuild:
@@ -601,8 +601,10 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 // revision failed and the candidate stays for isolation. A rejection or a
 // pass of a gate that is not enforced records what it would refuse and
 // holds the candidate: a candidate never lands on gates that do not bind.
-// A wait is kept as the candidate's wait.
-func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step TrainStep) error {
+// A wait is kept as the candidate's wait: the same wait again within
+// WaitBound (same gate, cause, reset, revision, base and policy) records
+// nothing and keeps its start.
+func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step TrainStep, now time.Time) error {
 	t := it.Train
 	if len(st.Gates) == 0 || t.Revision == "" {
 		return fmt.Errorf("station %s has no gates to test, or the candidate no revision", it.Station)
@@ -640,6 +642,9 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		default:
 			return errors.New("unknown check result")
 		}
+	}
+	if w := it.CheckWait; wait != nil && sameWait(w, wait) && now.Sub(w.Since) < WaitBound {
+		return errUnchanged
 	}
 	for i := range step.Results {
 		r := step.Results[i]

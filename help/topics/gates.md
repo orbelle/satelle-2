@@ -73,8 +73,10 @@ slot (gate-NAME.lock); one without resource shares the default host check slot (
 resource serialise; checks on distinct resources (say go-test and pr) run side by side. Builtin checks (fields,
 fields with shape = true, scope) are quick and read-only and take no slot. Judge and approval runs take no check
 slot either: each holds one of [driver] max_reviewers review slots (satelle help workflows). Slot files live in
-os.UserCacheDir()/satelle, or SATELLE_GATE_LOCK when set. A slot still busy after a minute records a queue
-wait (no round spent).
+os.UserCacheDir()/satelle, or SATELLE_GATE_LOCK when set. Waiters for a check slot are served in arrival order,
+a release train's gates ahead of queued story checks; a cancelled or exited waiter's place is skipped. A slot
+still busy after a minute records a queue wait (no round spent); the suite keeps its place for the next sweep,
+and an unchanged wait is recorded once.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite

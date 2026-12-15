@@ -461,6 +461,11 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 			case now.Station != it.Station:
 				where = "; now at " + now.Station
 			case now.CheckWait != nil:
+				if it.CheckWait.Unchanged(now.CheckWait) {
+					// RecordChecks kept the wait already recorded (the
+					// same wait again): nothing new to log.
+					return
+				}
 				where = "; waits"
 			}
 		}

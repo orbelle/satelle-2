@@ -1,14 +1,17 @@
 package driver
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -20,10 +23,10 @@ const (
 	revC = "3333333333333333333333333333333333333333"
 )
 
-// S22 rework, must-fix 4: a story the train extracts is dispatched for
-// rework with why: its last return carries the failing gate, findings and
-// output, so the driver's prompt shows them.
-func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
+// trainAtCheck is a ledger whose candidate c (lease m1, epoch 1) carries
+// story id and waits at its gated check station with revision revB on revA.
+func trainAtCheck(t *testing.T) (*factory.Factory, kernel.Process, string, *factory.Item) {
+	t.Helper()
 	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +84,14 @@ func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
 	if err := f.RecordTrain("m1", c.ID, 1, factory.TrainStep{Step: factory.StepMerged, Base: revA, Revision: revB, Stories: []string{id}}); err != nil {
 		t.Fatal(err)
 	}
+	return f, p, id, c
+}
+
+// S22 rework, must-fix 4: a story the train extracts is dispatched for
+// rework with why: its last return carries the failing gate, findings and
+// output, so the driver's prompt shows them.
+func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
+	f, p, id, c := trainAtCheck(t)
 	out, _ := f.PutBlob([]byte("--- FAIL: TestPair\nleft and right clash\n"))
 	findings := []factory.Finding{{ID: "TestPair", Text: "left and right clash"}}
 	rejected := factory.CheckResult{Gate: "it", Kind: "check", Mode: kernel.Enforce, Result: "reject", Revision: revB, Base: revA, Policy: revA,
@@ -91,7 +102,7 @@ func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
 	if err := f.RecordTrain("m1", c.ID, 1, factory.TrainStep{Step: factory.StepExtract, Story: id, Cause: "gates", Findings: findings}); err != nil {
 		t.Fatal(err)
 	}
-	s, _ = f.Snapshot()
+	s, _ := f.Snapshot()
 	if s.Items[id].Station != "code" {
 		t.Fatalf("extracted story at %s", s.Items[id].Station)
 	}
@@ -199,6 +210,68 @@ func TestRunLandMaterialisesTheAppliedScripts(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("the land command ran though its scripts were refused")
+	}
+}
+
+// AC2: the train's gates (step.gates) queue for the host gate slot with
+// train priority. AC4: a candidate whose gate waits on the slot again,
+// unchanged, appends no second gate.result and is not logged again.
+func TestTrainGatesQueueWithTrainPriorityAndLogAWaitOnce(t *testing.T) {
+	lockDir := t.TempDir()
+	t.Setenv(gate.LockDirEnv, lockDir)
+	prev := gate.QueueWait
+	gate.QueueWait = 50 * time.Millisecond
+	t.Cleanup(func() { gate.QueueWait = prev })
+	held, err := gate.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	f, p, _, c := trainAtCheck(t)
+	var log bytes.Buffer
+	tr := &Train{Ledger: f, Actor: "m1", Control: t.TempDir(), Log: &log}
+	pol := &policy.Policy{Process: p, Revision: revA}
+	sweep := func() []factory.CheckResult {
+		t.Helper()
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		it := s.Items[c.ID]
+		flow := p.Workflows[it.Workflow]
+		x := &step{t: tr, ctx: t.Context(), s: s, pol: pol, it: it, flow: flow, st: flow.Stations[it.Station], epoch: 1}
+		results, err := x.gates(revA, revB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Result != "wait" || results[0].Cause != "queue" {
+			t.Fatalf("gates behind a held slot: %+v", results)
+		}
+		if err := x.testedWait(results, results[0]); err != nil {
+			t.Fatal(err)
+		}
+		return results
+	}
+	sweep()
+	// The timed-out train waiter keeps its place, in the train class.
+	entries, err := os.ReadDir(filepath.Join(lockDir, "gate.lock.queue"))
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), fmt.Sprintf("%d-", 9-int(gate.PriorityTrain))) {
+		t.Fatalf("AC2: the train's queue ticket: %v %v", entries, err)
+	}
+	s, _ := f.Snapshot()
+	first, events := *s.Items[c.ID].CheckWait, len(s.Events)
+	logged := log.String()
+	if strings.Count(logged, "waits at check: gate it waits (queue)") != 1 {
+		t.Fatalf("first wait not logged once: %q", logged)
+	}
+	sweep()
+	s, _ = f.Snapshot()
+	if len(s.Events) != events || !s.Items[c.ID].CheckWait.Unchanged(&first) {
+		t.Fatalf("AC4: an unchanged train wait appended %d events, wait %+v", len(s.Events)-events, s.Items[c.ID].CheckWait)
+	}
+	if log.String() != logged {
+		t.Fatalf("AC4: an unchanged train wait was logged again: %q", strings.TrimPrefix(log.String(), logged))
 	}
 }
 

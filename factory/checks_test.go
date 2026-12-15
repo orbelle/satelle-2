@@ -133,7 +133,13 @@ func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
 		if want == 0 && (it.CheckWait == nil || it.CheckWait.Since.Format(time.RFC3339Nano) != firstWait) {
 			t.Fatalf("wait window changed: %+v, first event at %s", it.CheckWait, firstWait)
 		}
-		if runs != attempt*2 || refusals != want || it.Rejections[flow.Start] != want || it.Done != (want == 1) {
+		// AC4: the same queue wait again is recorded once, not per sweep;
+		// AC5: the completing run is recorded and settles the item.
+		wantRuns := 2
+		if attempt == 4 {
+			wantRuns = 4
+		}
+		if runs != wantRuns || refusals != want || it.Rejections[flow.Start] != want || it.Done != (want == 1) {
 			t.Fatalf("attempt %d: runs=%d refusals=%d item=%+v", attempt, runs, refusals, it)
 		}
 	}
