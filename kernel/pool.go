@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -215,6 +216,116 @@ func (p Process) diagnosePool() Diagnostics {
 	}
 	if p.Driver.MaxParallel < 0 || p.Driver.Redispatch < 0 {
 		out = append(out, diagnostic(repoFile, "driver", "negative driver limit", "the driver cannot honour it", "use non-negative max_parallel and redispatch"))
+	}
+	return out
+}
+
+var (
+	launchPlaceholder = regexp.MustCompile(`\{[a-zA-Z_][a-zA-Z0-9_-]*\}`)
+	performerVars     = []string{"{prompt}", "{settings}", "{session}", "{dir}", "{context}", "{log}", "{model}", "{item}", "{epoch}"}
+	judgeVars         = []string{"{prompt}", "{session}", "{settings}"}
+)
+
+// diagnoseLaunchPlaceholders reports any placeholder in an agent's launch argv
+// or a declared launcher's argv that the launcher running it does not expand
+// in this build (D11).
+func (p Process) diagnoseLaunchPlaceholders() Diagnostics {
+	var out Diagnostics
+	reviewers := p.reviewerAgents()
+	for _, name := range names(p.Agents) {
+		a := p.Agents[name]
+		loc := "agents." + name + ".launch"
+		allowed := performerVars
+		isReviewer := reviewers[name]
+		if isReviewer {
+			allowed = judgeVars
+		}
+		seen := map[string]bool{}
+		for _, arg := range a.Launch {
+			for _, ph := range launchPlaceholder.FindAllString(arg, -1) {
+				if ph == "{verdict}" || slices.Contains(allowed, ph) || seen[ph] {
+					continue
+				}
+				seen[ph] = true
+				if isReviewer && slices.Contains(performerVars, ph) {
+					out = append(out, diagnostic(agentFile, loc,
+						fmt.Sprintf("launch template for reviewer %q uses placeholder %s that the judge launcher does not expand (expands only %s; built by the driver/judge launcher fix)", name, ph, strings.Join(judgeVars, ", ")),
+						"the reviewer session receives the literal placeholder text instead of its value",
+						"pass a literal value in launch (for example the model name) or remove "+ph))
+				} else {
+					out = append(out, diagnostic(agentFile, loc,
+						fmt.Sprintf("launch template for agent %q uses placeholder %s that its launcher does not expand (supported: %s)", name, ph, strings.Join(allowed, ", ")),
+						"the session receives the literal placeholder text",
+						"use only supported placeholders or a literal value"))
+				}
+			}
+		}
+	}
+	set, err := p.LauncherSet()
+	if err != nil {
+		return out
+	}
+	for _, name := range names(set.Declared) {
+		l := set.Declared[name]
+		checkArgv := func(field string, argv []string, allowLaunchElem bool) {
+			seen := map[string]bool{}
+			for _, arg := range argv {
+				if allowLaunchElem && arg == "{launch}" {
+					continue
+				}
+				for _, ph := range launchPlaceholder.FindAllString(arg, -1) {
+					if slices.Contains(performerVars, ph) || seen[ph] {
+						continue
+					}
+					seen[ph] = true
+					out = append(out, diagnostic(agentFile, fmt.Sprintf("launchers.%s.%s", name, field),
+						fmt.Sprintf("launcher %q %s uses placeholder %s that the launcher does not expand (supported: %s)", name, field, ph, strings.Join(performerVars, ", ")),
+						"the launcher runs with the literal placeholder text",
+						"use {launch} only as its own element in start and only supported placeholders elsewhere"))
+				}
+			}
+		}
+		checkArgv("start", l.Start, true)
+		checkArgv("alive", l.Alive, false)
+		checkArgv("stop", l.Stop, false)
+	}
+	return out
+}
+
+// reviewerAgents returns every agent that can be launched by the judge runner:
+// any member of a declared roster, or any non-performer agent selected via
+// ReviewRoster for a judge or approval gate.
+func (p Process) reviewerAgents() map[string]bool {
+	out := map[string]bool{}
+	for _, roster := range p.Rosters {
+		for _, agent := range roster {
+			out[agent] = true
+		}
+	}
+	for _, f := range p.Workflows {
+		families := map[string]bool{}
+		reachable := reachableStations(f)
+		for name, st := range f.Stations {
+			if reachable[name] {
+				for _, agent := range p.Performers(st) {
+					families[p.Agents[agent].Family] = true
+				}
+			}
+		}
+		for _, st := range f.Stations {
+			for _, gName := range st.Gates {
+				g := p.Gates[gName]
+				if g.Kind != "judge" && g.Kind != "approval" {
+					continue
+				}
+				_, roster := p.ReviewRoster(st, g)
+				for _, agent := range roster {
+					if fam := p.Agents[agent].Family; fam != "" && !families[fam] {
+						out[agent] = true
+					}
+				}
+			}
+		}
 	}
 	return out
 }

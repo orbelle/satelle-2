@@ -184,7 +184,9 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	writeFile(t, reviewer, fmt.Sprintf(fakeReviewer, x.agentDir))
 	stop := filepath.Join(x.agentDir, "stop.sh")
 	writeFile(t, stop, fmt.Sprintf(fakeStop, x.agentDir))
-	for _, p := range []string{agent, hc, probe, reviewer, stop} {
+	unit := filepath.Join(x.agentDir, "unit.sh")
+	writeFile(t, unit, fmt.Sprintf("#!/bin/sh\nif test -e broken || test -e %s/flaky; then echo \"SATELLE-FINDING unit-broken the file broken must not exist\"; exit 1; fi\n", x.agentDir))
+	for _, p := range []string{agent, hc, probe, reviewer, stop, unit} {
 		_ = os.Chmod(p, 0o755)
 	}
 	if err := os.Mkdir(x.repo, 0o700); err != nil {
@@ -200,12 +202,12 @@ mode = "observe"
 origin = "git@example.com:app.git"
 
 [members.self.commands]
-unit = 'if test -e broken || test -e %s/flaky; then echo "SATELLE-FINDING unit-broken the file broken must not exist"; exit 1; fi'
+unit = %q
 strict = 'echo "SATELLE-FINDING strict-fail never passes"; exit 1'
 
 [driver]
 max_parallel = 2
-`, x.agentDir))
+`, unit))
 	writeFile(t, filepath.Join(x.project, "agents.toml"), fmt.Sprintf(`[launchers]
 default = "hc"
 fallback = "headless"
@@ -456,7 +458,7 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 		t.Fatalf("the recorded prompt %s is not what the session got", launches[0].Prompt)
 	}
 	for _, want := range []string{"CONSTITUTION-TEXT", "PRINCIPLE-TEXT", "SKILL-TEXT", "the lease holder", "As an operator",
-		"AC1: Given a leased story", "AC2: Given a free story", "\".satelle/**\"", "unit: if test -e broken", "\"$SATELLE_BIN\" done", "story/" + id} {
+		"AC1: Given a leased story", "AC2: Given a free story", "\".satelle/**\"", "unit: " + filepath.Join(x.agentDir, "unit.sh"), "\"$SATELLE_BIN\" done", "story/" + id} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("the prompt lacks %q:\n%s", want, prompt)
 		}

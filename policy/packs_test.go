@@ -65,8 +65,15 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	mapsMerge(together.Agents, andon.Agents)
 	mapsMerge(together.Rosters, andon.Rosters)
 	ds = together.Diagnose(auth)
-	if ds.HasErrors() || len(ds.Warnings()) != 0 {
-		t.Fatalf("jidoka-delivery + kaikaku + andon: %v", ds)
+	if len(ds.Warnings()) != 0 {
+		t.Fatalf("jidoka-delivery + kaikaku + andon advisories: %v", ds.Warnings())
+	}
+	// D2: jidoka-delivery's plan (outputs, tree-less agent) and pr (rebase action)
+	// are unbuilt in this build and must be reported as errors by validate.
+	if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), `station "plan" declares outputs`) ||
+		!strings.Contains(errs.Error(), `agent station "plan" declares no worktree`) ||
+		!strings.Contains(errs.Error(), `action "rebase" is not implemented`) {
+		t.Fatalf("expected only unbuilt delivery station errors: %v", errs)
 	}
 	code := together.Workflows["delivery"].Stations["code"]
 	if !slices.Contains(code.Scope.Deny, ".satelle/**") || !slices.Equal(propose.Scope.Write, []string{".satelle/**"}) {
@@ -136,13 +143,25 @@ func TestEmbeddedExamples(t *testing.T) {
 			}
 			// Neither example installs Kaikaku or Andon; every gated station
 			// returns, so no-return-path never appears out of the box.
+			// D2: both reference packs include stations not yet built (plan/pr in
+			// jidoka-delivery; select/merge/isolate/land in release-train), which
+			// validate now reports as errors.
 			ds := p.Diagnose(auth)
-			if ds.HasErrors() || len(ds) != 2 || strings.Contains(ds.Error(), "no-return-path") {
+			if warnings := ds.Warnings(); len(warnings) != 2 || strings.Contains(warnings.Error(), "no-return-path") {
 				t.Fatal(ds)
 			}
 			for _, code := range []string{"no-process-route", "no-andon"} {
-				if !strings.Contains(ds.Error(), code) {
-					t.Fatalf("missing %q in %v", code, ds)
+				if !strings.Contains(ds.Warnings().Error(), code) {
+					t.Fatalf("missing %q in %v", code, ds.Warnings())
+				}
+			}
+			if name == "jidoka-delivery" {
+				if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), "satelle attach") || !strings.Contains(errs.Error(), `action "rebase"`) {
+					t.Fatalf("expected unbuilt plan/pr errors: %v", errs)
+				}
+			} else {
+				if errs := ds.Errors(); len(errs) != 4 || !strings.Contains(errs.Error(), `action "select"`) || !strings.Contains(errs.Error(), `action "land"`) {
+					t.Fatalf("expected unbuilt release-train errors: %v", errs)
 				}
 			}
 			// Scripts run as shipped: no placeholder is left to fill.

@@ -15,7 +15,7 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
 ### Image and tags
 
-- **Image:** `ghcr.io/orbelle/satelle-2-hub`
+- **Image:** `ghcr.io/orbelle/satelle-2`
 - **Tags:** `:<commit-sha>` (immutable, built from `main`) and `:main` (latest
   `main` build).
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image built
@@ -25,7 +25,7 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
   `FLY_API_TOKEN` are set, `.github/workflows/image.yml` also pushes the exact
   same image to `registry.fly.io/<HUB_FLY_APP>` (tagged `:<commit-sha>` and
   `:main`) and, once infrastructure has created the single machine, swaps only
-  the image (`--image`, no `--config`). Without `HUB_FLY_APP` the deploy job is
+  the image (`--image`, `--strategy immediate`, no `--config`). Without `HUB_FLY_APP` the deploy job is
   skipped.
 
 ### Process, user, and flags
@@ -126,7 +126,7 @@ No other environment variables or secrets are read by the hub image:
 ### Upgrade and rollback by image tag
 
 - **Upgrade:** replace the single machine in place with the target immutable
-  `ghcr.io/orbelle/satelle-2-hub:<sha>` (or `registry.fly.io/<app>:<sha>`) tag
+  `ghcr.io/orbelle/satelle-2:<sha>` (or `registry.fly.io/<app>:<sha>`) tag
   using an immediate replace strategy. Confirm `GET /healthz` returns `200`,
   then verify continuity from a joined checkout with `satelle sync` and
   `satelle status --json`.

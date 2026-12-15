@@ -225,8 +225,8 @@ func TestJudgeColdReviewReworkAndApproval(t *testing.T) {
 		}
 	}
 	s = snapshotOf(t, x.project)
-	if !s.Items[x.id].Done || s.Items[x.id].Rejections["review"] != 1 {
-		t.Fatal(s.Items[x.id])
+	if it := s.Items[x.id]; !it.Done || it.Rejections["review"] != 1 || it.Revision != next.Revision || it.ApprovedBy != "approver" {
+		t.Fatal(it)
 	}
 	var approved bool
 	for _, e := range s.Events {
@@ -262,7 +262,7 @@ func TestJudgeFirstRoundApproval(t *testing.T) {
 		out.Gates[1].Revision != p.Revision || out.Gates[1].Reviews[0].Agent != "approver" {
 		t.Fatal(out)
 	}
-	if it := snapshotOf(t, x.project).Items[x.id]; !it.Done || len(it.Rejections) > 0 {
+	if it := snapshotOf(t, x.project).Items[x.id]; !it.Done || len(it.Rejections) > 0 || it.Revision != p.Revision || it.ApprovedBy != "approver" {
 		t.Fatal(it)
 	}
 }
