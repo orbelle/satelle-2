@@ -5,17 +5,16 @@ package gate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/intake"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -73,9 +72,13 @@ func RunExpect(ctx context.Context, f *factory.Factory, control, id string, e Ex
 
 // Intake presents a fields-only start station at story new (SPEC 11), before
 // a worktree exists. Leave work requiring a performer or action to the driver.
+// A data-only hub (no control checkout) runs the shared fields-only check.
 func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if control == "" {
+		return intake.Run(ctx, f, id)
 	}
 	_, err := run(ctx, f, control, id, "", "", true, nil)
 	return err
@@ -97,7 +100,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	flow := s.Policy.Workflows[it.Workflow]
 	st := flow.Stations[it.Station]
-	if intake && (it.Station != flow.Start || st.Performed() || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
+	if intake && !fieldsOnly(flow, it.Station) {
 		return nil, nil
 	}
 	// A presented worktree station with nothing to check moves on. Propose is
@@ -336,20 +339,6 @@ func writerScope(flow kernel.Flow, at string) kernel.Scope {
 	return scope
 }
 
-// citedOnly keeps the criteria a finding cites only where the item has them:
-// a check's output comes from the tree and may name criteria that do not exist.
-func citedOnly(r *factory.CheckResult, it *factory.Item) {
-	for i := range r.Findings {
-		var kept []string
-		for _, id := range r.Findings[i].Criteria {
-			if it.HasCriterion(id) {
-				kept = append(kept, id)
-			}
-		}
-		r.Findings[i].Criteria = kept
-	}
-}
-
 type check struct {
 	name, command string
 	definition    kernel.Gate
@@ -361,25 +350,14 @@ type check struct {
 
 func (c check) digest() string {
 	// Include what the gate resolves to, not just the command's symbolic name.
-	b, _ := json.Marshal([]any{c.name, c.definition, c.command, c.scope, c.shape})
-	return factory.BlobDigest(b)
+	return intake.Digest(c.name, c.definition, c.command, c.scope, c.shape)
 }
 
 func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
 	if c.definition.Builtin == "fields" {
-		values := it.FieldValues()
-		checks := slices.Clone(c.definition.Fields)
-		if c.shape != nil {
-			checks = append(checks, c.shape.Checks(values)...)
-		}
-		if err := kernel.CheckFields(checks, values); err != nil {
-			reject(r, 1, "fields", err.Error())
-			r.Findings[0].Criteria = failedCriteria(checks, values)
-			return []byte(err.Error())
-		}
-		return nil
+		return fields(r, c.definition, c.shape, it)
 	}
 	repo, err := Checkout(control, it.Member)
 	if err != nil {
@@ -411,18 +389,6 @@ func Checkout(control, member string) (string, error) {
 		}
 	}
 	return repo, nil
-}
-
-// failedCriteria names the criteria (AC1 ...) whose own predicates fail, so
-// the finding cites them.
-func failedCriteria(checks []kernel.Check, values map[string]string) []string {
-	var out []string
-	for _, ch := range checks {
-		if kernel.IsCriterionID(ch.Field) && !slices.Contains(out, ch.Field) && kernel.CheckFields([]kernel.Check{ch}, values) != nil {
-			out = append(out, ch.Field)
-		}
-	}
-	return out
 }
 
 func scopeOutput(r *factory.CheckResult, scope kernel.Scope, paths []byte) []byte {
@@ -458,9 +424,10 @@ func unavailable(r *factory.CheckResult, cause string, err error) []byte {
 	return []byte(err.Error())
 }
 
-func reject(r *factory.CheckResult, exit int, class, text string) {
-	r.Result, r.Exit = "reject", exit
-	if len(r.Findings) == 0 {
-		r.Findings = []factory.Finding{{ID: r.Gate + ":" + class, Text: text}}
-	}
-}
+// The fields check and its helpers are shared with satelle-dev (package intake).
+var (
+	fields     = intake.Fields
+	fieldsOnly = intake.FieldsOnly
+	reject     = intake.Reject
+	citedOnly  = intake.CitedOnly
+)
