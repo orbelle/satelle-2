@@ -163,6 +163,9 @@ Appendix G gives a full transcript. In outline, for "make changes here planned, 
 4. The person runs satelle policy apply BRANCH: the **first apply** lands the branch with the pack's land command (a
    pull request merge) and records the policy revision. It stays the policy writer until the applied policy has a
    workflow with an apply station (kaikaku's); then it is refused and only that workflow applies process changes.
+   Until landing is automated (stages 11, 14), apply lands nothing: the person merges the branch and apply accepts
+   only the tip of the control repository's main (members.self.main; local or origin), so an unmerged branch never
+   becomes the applied policy.
 5. The person starts satelle serve. The agent, whose principal holds role intake, raises the first story with
    satelle story new. Everything runs in observe until a process story promotes a gate (10.2).
 
@@ -501,10 +504,12 @@ round; a policy that moved underneath reruns policy-validate and migration-previ
 command (a pull request merge), then in one transaction migrates in-flight items and records policy = <main sha>. Two
 parallel process items therefore both land, one after the other. If migration fails nothing changes and the item holds
 at apply with the report. Editing or pulling .satelle/ never changes live policy; doctor reports main ahead of the
-applied policy as drift.
+applied policy as drift. Once a policy is applied, intake checks members, and the monitor shows the factory name and
+mode, from the applied revision, never from the working tree.
 
-**Migration.** A changed workflow increments version and may map stations ([migrate.from.1] stations = {test =
-"code"}). For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
+**Migration.** A changed workflow increments version (apply refuses a changed workflow at the same version) and may
+map stations ([migrate.from.1] stations = {test = "code"}). Until migration is built (stage 10), apply refuses any
+change to a workflow with items in flight and the removal of a member with items in flight. For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
 map); fence its lease; carry evidence whose gate digests are unchanged; run new or changed gates; keep holds.
 
 ## 14. Shared delivery and goals on Git

@@ -106,7 +106,8 @@ forge token live on the serve host and are placed by a person (credentials, SPEC
     ## Acceptance
     - Given a leased story, when I run satelle status, then holder, station and epoch are shown.
 
-Keys: title (required); member (default self, declared in satelle.toml); workflow (optional: else the member's
+Keys: title (required); member (default self; declared in satelle.toml before the first apply, in the applied
+policy after it); workflow (optional: else the member's
 default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (written
 back by story new); state and revision (only state = "done" with the landed commit, only with origin = "bootstrap",
 only by the owner). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
@@ -462,7 +463,8 @@ the order seq, prev, at, actor, actor_kind, session, host, op, item, station, ep
 (empty strings and zero included), no HTML escaping, no trailing newline; the first event's prev is "". actor is
 the principal name (or satelle, bootstrap or adoption, which are always actor_kind satelle); actor_kind (person,
 agent or satelle) carries the kind, and kind:name is only a display form. evidence is a string (usually a JSON
-document). The hub ID, hub_<16 hex>, is minted at init and returned with every reply. Only events are chained: the
+document). item holds the event's subject: an item ID, or for ledger-level events the factory name (init), the
+principal (principal.add), the hub ID (ledger.upgrade) or the policy commit (policy.apply). The hub ID, hub_<16 hex>, is minted at init and returned with every reply. Only events are chained: the
 folded item fields in the snapshot are covered by store integrity (SPEC 9.4), not by the chain.
 
 **Schema 2.** A v2.1 (schema 2) ledger stays readable: it is sealed into a chain in memory on read (legacy events
@@ -733,6 +735,7 @@ Numbers in parentheses are SPEC sections.
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
+               satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)
