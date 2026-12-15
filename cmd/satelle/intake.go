@@ -92,7 +92,11 @@ func storySource(project, path string) string {
 		abs = real
 	}
 	if project != "" {
-		repo := filepath.Dir(project)
+		// -dir may be relative (.satelle/runtime): compare absolute paths.
+		repo, err := filepath.Abs(filepath.Dir(project))
+		if err != nil {
+			return filepath.ToSlash(abs)
+		}
 		if real, err := filepath.EvalSymlinks(repo); err == nil {
 			repo = real
 		}

@@ -304,6 +304,37 @@ func TestAppliedPolicyIgnoresTheWorkingTree(t *testing.T) {
 	}
 }
 
+// A story file is one item whether the ledger is found by discovery or named
+// by a relative -dir: the source is repository-relative either way, so the
+// second intake of the same path is refused in both orders (appendix A.2).
+func TestStorySourceIsRepositoryRelativeWithRelativeDir(t *testing.T) {
+	c := newCLI(t)
+	byDir := []string{"-dir", filepath.Join(".satelle", "runtime"), "story", "new", "stories/a.md"}
+	byDiscovery := []string{"story", "new", "stories/a.md"}
+	for name, order := range map[string][2][]string{"dir first": {byDir, byDiscovery}, "discovery first": {byDiscovery, byDir}} {
+		repo := testutil.TempDir(t)
+		git(t, repo, "init", "-q")
+		c.expect(0, repo, "init")
+		story := filepath.Join(repo, "stories", "a.md")
+		writeFile(t, story, "+++\ntitle = \"first\"\n+++\n")
+		id := strings.TrimSpace(c.expect(0, repo, order[0]...))
+		runtime := filepath.Join(repo, ".satelle", "runtime")
+		s, err := factory.ReadSnapshot(runtime)
+		if err != nil || s.Items[id] == nil || s.Items[id].Source != "stories/a.md" {
+			t.Fatalf("%s: source %+v %v", name, s.Items[id], err)
+		}
+		// Replaced by a different story with no id: the path still matches.
+		writeFile(t, story, "+++\ntitle = \"second\"\n+++\n")
+		before, _ := os.ReadFile(filepath.Join(runtime, "state.json"))
+		if out := c.expect(2, repo, order[1]...); !strings.Contains(out, "stories/a.md") {
+			t.Fatalf("%s: %s", name, out)
+		}
+		if after, _ := os.ReadFile(filepath.Join(runtime, "state.json")); string(after) != string(before) {
+			t.Fatalf("%s: a refused intake changed the ledger", name)
+		}
+	}
+}
+
 // story new refuses a symlinked file and an empty id before raising.
 func TestStoryNewRefusesUnsafeFiles(t *testing.T) {
 	c := newCLI(t)
