@@ -768,31 +768,6 @@ func resolveExisting(p string) string {
 	return cur
 }
 
-// matchScope matches a scope glob: ** crosses directories, * and ? do not,
-// and a trailing / means everything beneath that directory.
 func matchScope(glob, rel string) bool {
-	if strings.HasSuffix(glob, "/") {
-		glob += "**"
-	}
-	var re strings.Builder
-	re.WriteString("^")
-	for i := 0; i < len(glob); i++ {
-		switch c := glob[i]; {
-		case strings.HasPrefix(glob[i:], "**/"):
-			re.WriteString("(.*/)?")
-			i += 2
-		case strings.HasPrefix(glob[i:], "**"):
-			re.WriteString(".*")
-			i++
-		case c == '*':
-			re.WriteString("[^/]*")
-		case c == '?':
-			re.WriteString("[^/]")
-		default:
-			re.WriteString(regexp.QuoteMeta(string(c)))
-		}
-	}
-	re.WriteString("$")
-	ok, _ := regexp.MatchString(re.String(), path.Clean(rel))
-	return ok
+	return kernel.ScopePattern(glob).MatchString(path.Clean(rel))
 }

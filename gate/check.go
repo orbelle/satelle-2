@@ -1,0 +1,227 @@
+// Package gate runs the non-agent checks of a presented station. It has no
+// scheduler and accepts neither an agent verdict nor a command from the caller.
+package gate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// Run is the handoff from presentation. The serve host supplies the control
+// repository root and the recorded full member commit IDs, never a branch or
+// the performer's worktree. Before a tree exists, fields need neither ID.
+// One call runs one station. Waits leave it retryable; rejection advances in
+// observe mode. No station action, dispatch or later gate kind is implicit.
+func Run(ctx context.Context, f *factory.Factory, control, id, base, revision string) ([]factory.CheckResult, error) {
+	return run(ctx, f, control, id, base, revision, false)
+}
+
+// Intake presents a fields-only start station at placement (SPEC 11), before
+// a worktree exists. Leave work requiring a performer or action to the driver.
+func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
+	_, err := run(ctx, f, control, id, "", "", true)
+	return err
+}
+
+var commitID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
+
+func run(ctx context.Context, f *factory.Factory, control, id, base, revision string, intake bool) ([]factory.CheckResult, error) {
+	s, err := f.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	it := s.Items[id]
+	if it == nil || it.Station == "" || it.Done || it.Cancelled || it.Lease != nil || it.Hold != nil || s.Policy == nil {
+		if intake {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s is not ready for checks", id)
+	}
+	flow := s.Policy.Workflows[it.Workflow]
+	st := flow.Stations[it.Station]
+	if intake && (it.Station != flow.Start || st.Agent != "" || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
+		return nil, nil
+	}
+	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
+		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
+	}
+	if it.Revision != "" && it.Revision != revision {
+		return nil, errors.New("presented revision changed")
+	}
+	p, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if p.Revision != s.Policy.Revision {
+		return nil, errors.New("applied revision changed")
+	}
+	checks := make([]check, 0, len(st.Gates))
+	for _, name := range st.Gates {
+		g := p.Gates[name]
+		if intake && g.Builtin != "fields" {
+			return nil, nil
+		}
+		c := check{name: name, definition: g, timeout: 15 * time.Minute}
+		if g.Kind != "check" {
+			return nil, fmt.Errorf("%s is not a check", name)
+		}
+		if g.Timeout != "" {
+			c.timeout, err = time.ParseDuration(g.Timeout)
+			if err != nil || c.timeout <= 0 {
+				return nil, fmt.Errorf("%s: invalid timeout %q", name, g.Timeout)
+			}
+		}
+		switch g.Builtin {
+		case "fields":
+		case "scope":
+			c.scope = writerScope(flow, it.Station)
+		case "":
+			c.command = p.Members[it.Member].Commands[g.Command]
+			if strings.TrimSpace(c.command) == "" {
+				return nil, fmt.Errorf("%s: missing member command %s", name, g.Command)
+			}
+		default:
+			return nil, fmt.Errorf("%s: unsupported builtin %s", name, g.Builtin)
+		}
+		if g.Builtin != "fields" && (!commitID.MatchString(base) || !commitID.MatchString(revision)) {
+			return nil, errors.New("checks require full base and revision commit IDs")
+		}
+		checks = append(checks, c)
+	}
+	results := make([]factory.CheckResult, 0, len(checks))
+	for _, c := range checks {
+		r := factory.CheckResult{Gate: c.name, Kind: "check", Policy: p.Revision, Revision: revision, Base: base, GateDigest: c.digest(), Command: c.command, Result: "pass"}
+		output := c.execute(ctx, control, it, &r)
+		r.Output, err = f.PutBlob(output)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	if err := f.RecordChecks(s, id, results); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// Diagnose allows the scope gate to follow its writer in a separate station.
+func writerScope(flow kernel.Flow, at string) kernel.Scope {
+	st := flow.Stations[at]
+	if st.Worktree || len(st.Scope.Write)+len(st.Scope.Deny) > 0 {
+		return st.Scope
+	}
+	var scope kernel.Scope
+	for _, name := range factory.Route(flow) {
+		if name == at {
+			break
+		}
+		if w := flow.Stations[name]; w.Worktree {
+			scope = w.Scope
+		}
+	}
+	return scope
+}
+
+type check struct {
+	name, command string
+	definition    kernel.Gate
+	scope         kernel.Scope
+	timeout       time.Duration
+}
+
+func (c check) digest() string {
+	// Include what the gate resolves to, not just the command's symbolic name.
+	b, _ := json.Marshal([]any{c.name, c.definition, c.command, c.scope})
+	return factory.BlobDigest(b)
+}
+
+func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
+	queued := time.Now()
+	slot, err := acquire(ctx)
+	r.QueuedMS = time.Since(queued).Milliseconds()
+	if err != nil {
+		return unavailable(r, "queue", err)
+	}
+	defer slot.Close()
+	start := time.Now()
+	defer func() { r.MS = time.Since(start).Milliseconds() }()
+	if c.definition.Builtin == "fields" {
+		if err := kernel.CheckFields(c.definition.Fields, it.Fields); err != nil {
+			reject(r, 1, "fields", err.Error())
+			return []byte(err.Error())
+		}
+		return nil
+	}
+	repo := control
+	if it.Member != "self" {
+		local, err := policy.LoadLocal(control)
+		if err != nil {
+			return unavailable(r, "launch", err)
+		}
+		repo = local.Members[it.Member].Checkout
+		if !filepath.IsAbs(repo) {
+			return unavailable(r, "launch", fmt.Errorf("member %s needs an absolute checkout in members.local.toml", it.Member))
+		}
+	}
+	if c.definition.Builtin == "scope" {
+		ctx, cancel := context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+		paths, err := git(ctx, repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", r.Base+".."+r.Revision, "--")
+		if err != nil {
+			return unavailable(r, "launch", err)
+		}
+		return scopeOutput(r, c.scope, paths)
+	}
+	return c.detached(ctx, repo, r)
+}
+
+func scopeOutput(r *factory.CheckResult, scope kernel.Scope, paths []byte) []byte {
+	compile := func(globs []string) func(string) bool {
+		var patterns []*regexp.Regexp
+		for _, g := range globs {
+			patterns = append(patterns, kernel.ScopePattern(g))
+		}
+		return func(path string) bool {
+			for _, p := range patterns {
+				if p.MatchString(path) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	allow, deny := compile(scope.Write), compile(scope.Deny)
+	var out bytes.Buffer
+	for path := range strings.SplitSeq(string(paths), "\x00") {
+		if path != "" && (deny(path) || len(scope.Write) > 0 && !allow(path)) {
+			fmt.Fprintf(&out, "outside scope: %q\n", path)
+		}
+	}
+	if out.Len() > 0 {
+		reject(r, 1, "scope", "changed paths outside station scope")
+	}
+	return out.Bytes()
+}
+
+func unavailable(r *factory.CheckResult, cause string, err error) []byte {
+	r.Result, r.Cause, r.Exit = "wait", cause, -1
+	return []byte(err.Error())
+}
+
+func reject(r *factory.CheckResult, exit int, class, text string) {
+	r.Result, r.Exit = "reject", exit
+	if len(r.Findings) == 0 {
+		r.Findings = []factory.Finding{{ID: r.Gate + ":" + class, Text: text}}
+	}
+}

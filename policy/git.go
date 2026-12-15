@@ -9,6 +9,14 @@ import (
 func git(repo string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = repo
+	// Applied files must come from this repository and this commit, even
+	// when invoked by a Git hook or when local replacement refs exist.
+	for _, v := range cmd.Environ() {
+		if !strings.HasPrefix(v, "GIT_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_NO_REPLACE_OBJECTS=1")
 	data, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(exit.Stderr)))

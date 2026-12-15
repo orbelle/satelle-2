@@ -70,6 +70,9 @@ func storyNew(dir, project, actor, path string) error {
 		return refused(err)
 	}
 	fmt.Println(r.ID)
+	if project != "" && r.Item.Station != "" {
+		runIntakeChecks(f, filepath.Dir(project), r.ID)
+	}
 	if path == "-" || st.ID != "" {
 		return nil
 	}
