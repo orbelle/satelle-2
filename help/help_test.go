@@ -158,3 +158,56 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 		t.Fatal("help jidoka still claims enforce-mode holds are unbuilt")
 	}
 }
+
+// AC4: help release and help workflows document the [driver] Git identity,
+// the forge marking a pull request merged under the pushing credential when
+// the land push brings its head to main, the driver/bot credential needed for
+// separate attribution, and the story title for driver-opened pull requests.
+func TestHelpDocumentsDriverIdentityAndForgeLanding(t *testing.T) {
+	for _, name := range []string{"release", "workflows"} {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("missing topic %s", name)
+		}
+		body := strings.Join(strings.Fields(topic.Body), " ")
+		for _, want := range []string{
+			"git_name", "git_email", "Satelle <satelle@localhost>", "never the host's git config",
+			"marks", "merged by the account whose credential pushed",
+			"driver/bot credential", "PR and land commands",
+			"story title", "last commit subject",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("AC4: help %s missing %q", name, want)
+			}
+		}
+	}
+	release, _ := Lookup("release")
+	if strings.Contains(release.Body, "nothing is merged on the forge") {
+		t.Error("AC4: help release still claims nothing is merged on the forge")
+	}
+}
+
+// AC2, AC3: [driver] git_name and git_email decode strictly from
+// satelle.toml, and one without the other fails validation.
+func TestDriverGitIdentityDecodes(t *testing.T) {
+	load := func(toml string) *policy.Policy {
+		t.Helper()
+		p, err := policy.LoadFS(fstest.MapFS{"satelle.toml": &fstest.MapFile{Data: []byte("name = \"x\"\n[driver]\n" + toml)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := load("git_name = \"Factory Bot\"\ngit_email = \"bot@factory.example\"\n")
+	if n, e := p.Driver.GitIdentity(); n != "Factory Bot" || e != "bot@factory.example" {
+		t.Fatalf("AC2: decoded %s <%s>", n, e)
+	}
+	p = load("git_name = \"Factory Bot\"\n")
+	var found bool
+	for _, d := range p.Diagnose(kernel.Authority{}).Errors() {
+		found = found || strings.Contains(d.Message, "git_name and git_email must be set together")
+	}
+	if !found {
+		t.Fatal("AC3: a lone git_name validates")
+	}
+}

@@ -34,6 +34,27 @@ type Driver struct {
 	// without satelle done is dispatched again at the same station before
 	// it is held as abandoned (0: 1, SPEC 8.1).
 	Redispatch int
+	// GitName and GitEmail are the Git identity the driver authors and
+	// commits its own commits as (a candidate's merge commits), whatever the
+	// host's git config says. Both or neither: unset, the driver commits as
+	// DefaultGitName <DefaultGitEmail>.
+	GitName  string `toml:"git_name" json:",omitempty"`
+	GitEmail string `toml:"git_email" json:",omitempty"`
+}
+
+// The driver's Git identity when [driver] declares none.
+const (
+	DefaultGitName  = "Satelle"
+	DefaultGitEmail = "satelle@localhost"
+)
+
+// GitIdentity is the name and email the driver's own commits carry: the
+// declared git_name and git_email, or the Satelle default.
+func (d Driver) GitIdentity() (name, email string) {
+	if d.GitName == "" && d.GitEmail == "" {
+		return DefaultGitName, DefaultGitEmail
+	}
+	return d.GitName, d.GitEmail
 }
 
 type Member struct {
