@@ -149,3 +149,80 @@ satelle report
 
 The old hook request now fails. `issue-1` is at `archive`. No forge,
 development roles or software-delivery sequence was required.
+
+## Project hooks for individual file tools
+
+For local `workflows` projects the CLI can also translate Grok and Claude
+events to the same checkpoint. This is opt-in. It never edits provider
+settings, grants folder trust or changes an existing workflow. The host
+must keep control of the launcher, ledger and registrations. Do not dispatch
+an agent if the client does not actually invoke a blocking pre-tool hook.
+
+1. Choose the files at each agent station in the project's workflow.
+   For example, use `"Tools":["session","read:main.go","write:main.go"]`
+   at an implementation station and `"Tools":["session","read:main.go"]`
+   at review. Use exact checkout-relative paths with `/`, not globs.
+   Apply through normal commissioning or authorised configuration. A bare
+   `read`, `file`, or `write` does not grant these permissions.
+2. From the authority root, run `satelle install-hook` once. Render the
+   registrations for the **selected** clients. For a single project whose
+   workflow key is `self`:
+
+```sh
+satelle -repo self -checkout . -harness grok agent-hooks
+satelle -repo self -checkout . -harness claude agent-hooks
+```
+
+The commands print JSON only. The project owner reviews and tracks the
+Grok output in `.grok/hooks/satelle.json` and the Claude `hooks` object in
+`.claude/settings.json`. Preserve unrelated settings. Never replace existing
+hooks blindly: the check requires the exact event set and commands, so
+resolve competing handlers before using this adapter. For a sibling
+checkout use `-repo app -checkout ../app` throughout, from the factory root.
+Do not create another ledger there. The emitted command uses the factory
+directory name; use the same layout on other hosts. Use a POSIX command
+shell (Git Bash on Windows). The Git checkout and the workflow key need
+not have the same name.
+
+3. Check each registration. This verifies files, the installed CLI build
+   and the presence of a file-capable station. **It cannot verify client
+   activation.** A different installed binary requires a host-reviewed
+   upgrade. `install-hook` will not replace it automatically.
+
+```sh
+satelle -repo self -checkout . -harness claude check-agent
+```
+
+4. The operator decides folder trust. Check the project entries in the
+   client's hooks view and look for 1.x callbacks or other global settings
+   that conflict. Use a fresh session at the checkout root. SessionStart
+   and UserPromptSubmit report the native ID. Verify it with the host.
+   The host, not the agent, claims a job and binds the actual lease:
+
+```sh
+satelle -actor machine -session NATIVE_ID -repo self -checkout . -harness claude bind-agent <<'JSON'
+{"ID":"job","Station":"edit","Epoch":1}
+JSON
+```
+
+Bindings are exclusive per harness/session in the ignored runtime. Use a
+fresh session at handoff. The host supplies identity and checkout; a
+client event cannot supply the actor, item, station or epoch. PreToolUse
+checks the current lease for every action. Reads require existing regular
+files. Edit, Write and single-file replacements require `write:path`.
+Linked files, control directories, ambiguous paths and unsupported tools
+are refused. Stop flags a live assignment but never advances it.
+
+5. Before commissioning a client build, prove the boundary in disposable
+   checkouts. Inspect the actual file before and after an unbound attempt,
+   a bound edit, a hold, a fresh claim and a read-only handoff. Verify the
+   client refuses shell and compound tools even with a valid write lease.
+   **Claude Code Mode exposes `REPL`, not individual file tools.** It is
+   not supported. Do not grant `REPL` to make an edit work. Stop on a
+   missing hook, refusal or permission prompt and return evidence to the
+   host. Never answer an operator prompt on their behalf.
+
+`TestProjectAgents` exercises both layouts and both event formats using
+disposable real ledgers and synthetic client input. It does not launch a
+trusted client. Project hooks are not an OS sandbox, protection against a
+host changing files concurrently, or proof that a client loaded them.

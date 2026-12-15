@@ -29,6 +29,11 @@ for the configuration format and clone behaviour. Subdirectories use the same
 project up to the Git checkout boundary. For pooled work, point the CLI at
 the shared authority with `-server`; never sync ledgers.
 
+For a local agent project, `agent-hooks` prints opt-in Grok or Claude
+registrations. `check-agent` verifies the files and `bind-agent` ties a
+native session to a live lease. [Verify actual client interception](docs/COMMISSION.md#project-hooks-for-individual-file-tools)
+before dispatch. A blank installation alone controls no client.
+
 ## Start here
 
 The CLI, server and optional native hook target **Linux, macOS and Windows**

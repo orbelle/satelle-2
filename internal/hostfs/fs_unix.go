@@ -15,6 +15,11 @@ func Lock(file *os.File) error {
 
 func OpenSnapshot(path string) (*os.File, error) { return os.Open(path) }
 
+func SingleLink(_ string, info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink == 1
+}
+
 func Replace(from, to string) error { return os.Rename(from, to) }
 
 func SyncDir(path string) error {

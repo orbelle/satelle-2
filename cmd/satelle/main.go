@@ -66,7 +66,10 @@ func run(ctx context.Context) error {
 	runner := flag.String("runner", "", "local integration and outcome adapter (absolute executable)")
 	adapter := flag.String("adapter", "", "worker station adapter (absolute executable)")
 	loop := flag.Bool("loop", false, "keep claiming work until interrupted")
-	repo := flag.String("repo", "", "worker repository filter")
+	repo := flag.String("repo", "", "worker repository filter or exact agent workflow key")
+	harness := flag.String("harness", "", "agent client: claude or grok")
+	checkout := flag.String("checkout", "", "agent checkout root (factory itself or sibling)")
+	session := flag.String("session", "", "native agent session ID for bind-agent")
 	station := flag.String("station", "", "worker station filter")
 	goal := flag.String("goal", "", "offer the current actor for automatic shared delivery of this goal")
 	stage := flag.String("stage", "", "destination directory for staged adoption")
@@ -74,6 +77,8 @@ func run(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, `Usage: satelle [flags] command
   init                                 Initialise a blank .satelle project or explicit -dir
   install-hook | hook                  Install local pre-action launcher or check one action
+  agent-hooks | check-agent            Print or verify project hooks (-repo -checkout -harness)
+  bind-agent                           Host binds a session to a lease (JSON on stdin)
   commission | diagnose | configure     Load or inspect declared substrate
   example | commission-example         Print or opt into disposable delivery example
   do [file]                            Submit a JSON command (default stdin)
@@ -93,6 +98,17 @@ func run(ctx context.Context) error {
 	}
 	if *server == "" && *token != "" {
 		return errors.New("-token-file requires -server")
+	}
+	switch op {
+	case "agent-hooks", "check-agent", "bind-agent":
+		if *server != "" || *dir != "" || *auth != "" || *config != "" {
+			return errors.New("project agent commands use the local commissioned project only")
+		}
+		return agentCommand(op, *harness, *checkout, *repo, *actor, *session)
+	default:
+		if *harness != "" || *checkout != "" || *session != "" {
+			return errors.New("-harness, -checkout and -session require a project agent command")
+		}
 	}
 	if (op == "do" || op == "configure" || op == "work" || op == "hook") && *actor == "" {
 		return errors.New("-actor required")
@@ -303,6 +319,9 @@ func main() {
 	defer cancel()
 	if err := run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", err)
+		if errors.Is(err, errAgentStopped) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
