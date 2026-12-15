@@ -89,6 +89,7 @@ func TestALingeringSessionBlocksOnlyTheReuseOfItsTree(t *testing.T) {
 	for _, manager := range []bool{false, true} {
 		t.Run(map[bool]string{false: "headless", true: "manager"}[manager], func(t *testing.T) {
 			x := driverRepo(t, manager)
+			x.setParallel(t, 1) // round 3: the lingering session holds the only slot
 			id := x.story(t, "lingers", "linger-broken")
 			p := x.inProcess(t, nil)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -192,7 +193,9 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := restarted.f.Snapshot()
-	if it := s.Items[unknownID]; it.Run == nil || it.Run.State != factory.RunUnknown || it.CheckWait == nil || !strings.Contains(it.CheckWait.Cause, "unknown") {
+	// Round 3: a start that may still be in flight stays starting (it is
+	// never recorded unknown, so no later probe can call it stopped).
+	if it := s.Items[unknownID]; it.Run == nil || it.Run.State != factory.RunStarting || it.CheckWait == nil || !strings.Contains(it.CheckWait.Cause, "may still be starting") {
 		t.Fatalf("unregistered with a live driver: %+v %+v\n%s", it.Run, it.CheckWait, restarted.log.String())
 	}
 	if it := s.Items[goneID]; seqOf(s, goneID, factory.OpRunState, stoppedRun(1)) == 0 || claimsOf(s, goneID) != 2 {

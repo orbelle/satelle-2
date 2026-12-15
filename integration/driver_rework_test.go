@@ -50,6 +50,20 @@ func (x *driverFixture) reapply(t *testing.T, edit func(string) string) {
 	x.c.expect(0, x.repo, "policy", "apply", "main")
 }
 
+// setParallel applies a driver concurrency limit of n (before any story is
+// in flight).
+func (x *driverFixture) setParallel(t *testing.T, n int) {
+	t.Helper()
+	path := filepath.Join(x.project, "satelle.toml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, strings.Replace(string(b), "max_parallel = 2", fmt.Sprintf("max_parallel = %d", n), 1))
+	commit(t, x.repo, "driver limit")
+	x.c.expect(0, x.repo, "policy", "apply", "main")
+}
+
 const backlogLine = "backlog = { gates = [\"story-shape\"], next = \"code\" }"
 
 // inProcess is a driver over the fixture's ledger whose clock the test

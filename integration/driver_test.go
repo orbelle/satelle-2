@@ -74,7 +74,7 @@ git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
 "$SATELLE_BIN" done
-if [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+if [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600
 fi
@@ -83,11 +83,19 @@ fi
 // fakeManager is a terminal manager: it starts the launch command in the
 // background and returns at once (or, when manager-exit exists, fails with
 // that status after starting it); the session lives while its pid does.
+//
+// While manager-block exists it has not started the session yet (a start
+// in flight); manager-delay holds its acknowledgement that many seconds
+// after the session started. The session marks itself with .running-NAME
+// in its directory, which the probe reads relative to where it runs.
 const fakeManager = `#!/bin/sh
 name=$1
 shift
+while [ -f %[1]s/manager-block ]; do sleep 0.05; done
+touch ".running-$name"
 "$@" > %[1]s/$name.out 2>&1 &
 echo $! > %[1]s/$name.pid
+if [ -f %[1]s/manager-delay ]; then sleep "$(cat %[1]s/manager-delay)"; fi
 if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 `
 
@@ -127,7 +135,8 @@ kill "$(cat %s/$1.pid)" 2>/dev/null
 exit 0
 `
 
-// fakeProbe is the manager's alive probe: 0 while the session's pid runs,
+// fakeProbe is the manager's alive probe, run in the session's directory:
+// 0 while the session's marker is there and its pid runs,
 // 1 once it is gone; while probe-fail holds a count above zero it fails
 // (exit 2, the state unknown) and counts down.
 const fakeProbe = `#!/bin/sh
@@ -136,6 +145,7 @@ if [ -f "$dir/probe-fail" ]; then
 	n=$(cat "$dir/probe-fail")
 	if [ "$n" -gt 0 ]; then echo $((n-1)) > "$dir/probe-fail"; exit 2; fi
 fi
+[ -e ".running-$1" ] || exit 1
 [ -f "$dir/$1.pid" ] || exit 1
 kill -0 "$(cat "$dir/$1.pid")" 2>/dev/null || exit 1
 `
@@ -181,6 +191,7 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 		t.Fatal(err)
 	}
 	git(t, x.repo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(x.repo, ".git", "info", "exclude"), ".running-*\n")
 	c.expect(0, x.repo, "init")
 	writeFile(t, filepath.Join(x.project, "satelle.toml"), fmt.Sprintf(`name = "app"
 mode = "observe"

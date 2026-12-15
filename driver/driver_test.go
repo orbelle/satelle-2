@@ -256,3 +256,45 @@ func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 		t.Fatalf("the group was not stopped: %v", st)
 	}
 }
+
+// S10 rework round 3 item 1: a recorded session is probed in the directory
+// it was launched in, and a directory that is gone leaves it unknown.
+func TestARecordedSessionIsProbedWhereItWasLaunched(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".running"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &Driver{Control: t.TempDir()}
+	r := &factory.Run{State: factory.RunLive, Alive: []string{"test", "-e", ".running"}, Dir: dir}
+	if st := d.probeRun(context.Background(), r); st != live {
+		t.Fatalf("probed elsewhere: %v", st)
+	}
+	for _, gone := range []string{filepath.Join(dir, "gone"), ""} {
+		r.Dir = gone
+		if st := d.probeRun(context.Background(), r); st != unknown {
+			t.Fatalf("dir %q: %v", gone, st)
+		}
+	}
+}
+
+// S10 rework round 3 hardening: a sweep reads the session it supervises
+// while the session's start publishes its process (run under -race).
+func TestOwnedSessionsAreCopiedUnderTheLock(t *testing.T) {
+	o := &owned{epoch: 1}
+	d := &Driver{own: map[string]*owned{"x": o}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 5000 {
+			d.publish(o, &process{})
+		}
+	}()
+	for range 5000 {
+		if c, ok := d.owned("x"); !ok || c.epoch != 1 {
+			t.Fatal("lost the owned session")
+		} else {
+			_ = c.proc
+		}
+	}
+	<-done
+}
