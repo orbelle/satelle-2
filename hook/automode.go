@@ -1,9 +1,7 @@
 package hook
 
 import (
-	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -15,8 +13,8 @@ import (
 // Bounds from SPEC 9.6: a generated rule set that exceeds them fails, naming
 // the station that overflowed it, rather than being silently truncated.
 const (
-	MaxAllow     = 40
-	MaxProseByte = 8 << 10
+	MaxAllow     = kernel.MaxAllow
+	MaxProseByte = kernel.MaxProseByte
 )
 
 // Entry is one generated permissions.allow rule and where it came from
@@ -49,24 +47,7 @@ type Rules struct {
 // NeverDeny is the fixed never-list as permission rules (SPEC 9.6). It is not
 // derived from policy. Rules are Claude Code permission syntax, where a rule
 // with a trailing wildcard matches any continuation and deny wins over allow.
-var NeverDeny = []string{
-	// force push
-	"Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git push * -f)", "Bash(git push * -f *)",
-	"Bash(git push --mirror*)", "Bash(git push * --mirror*)",
-	// force push by +refspec
-	"Bash(git push +*)", "Bash(git push * +*)",
-	// pushing main outside a landing station (landing merges a pull request; it never pushes main)
-	"Bash(git push * main)", "Bash(git push * master)", "Bash(git push * HEAD:main)", "Bash(git push * HEAD:master)",
-	"Bash(git push * refs/heads/main)", "Bash(git push * refs/heads/master)",
-	"Bash(git push * *:refs/heads/main)", "Bash(git push * *:refs/heads/master)",
-	// deleting remote branches, repositories and cloud resources
-	"Bash(git push --delete*)", "Bash(git push * --delete*)", "Bash(gh repo delete*)",
-	"Bash(az group delete*)", "Bash(az resource delete*)", "Bash(az devops project delete*)", "Bash(az repos delete*)",
-	// bypassing branch protection
-	"Bash(gh pr merge --admin*)", "Bash(gh pr merge * --admin*)",
-	// secrets
-	"Read(./.env)", "Read(./.env.*)",
-}
+var NeverDeny = kernel.NeverDeny
 
 // neverProse are the never-list entries a permission rule cannot express.
 var neverProse = []string{
@@ -78,24 +59,12 @@ var neverProse = []string{
 	"Never approve as a person: do not approve, accept or answer on behalf of the operator or any person.",
 }
 
-var (
-	placeholder = regexp.MustCompile(`\{[^{}]*\}|<[^<>\s]+>|\$\{[^{}]*\}`)
-	compound    = regexp.MustCompile("[;&|\n`]|\\$\\(")
-)
-
 // Pattern turns a named command's argv template into the argument part of a
 // Bash permission rule: placeholders such as {pr}, <n> or ${sha} become *,
 // everything else is kept exactly. A template that chains commands cannot be
 // one rule and is refused.
 func Pattern(template string) (string, error) {
-	t := strings.Join(strings.Fields(template), " ")
-	if t == "" {
-		return "", errors.New("empty command")
-	}
-	if compound.MatchString(t) {
-		return "", fmt.Errorf("command %q chains or substitutes commands; a rule matches one argv shape (name a script instead)", t)
-	}
-	return placeholder.ReplaceAllString(t, "*"), nil
+	return kernel.CommandPattern(template)
 }
 
 // Templates lists every distinct template of command among the members that
@@ -219,30 +188,5 @@ func short(rev string) string {
 // denyMatches reports whether a deny rule (Tool(glob)) matches the sample
 // argv of an allow pattern, treating the allow pattern's * as one word.
 func denyMatches(deny, pattern string) bool {
-	inner, ok := strings.CutPrefix(deny, "Bash(")
-	if !ok {
-		return false
-	}
-	inner = strings.TrimSuffix(inner, ")")
-	return globMatch(inner, strings.ReplaceAll(pattern, "*", "x"))
-}
-
-// globMatch matches s against p, where * matches any run of characters.
-func globMatch(p, s string) bool {
-	parts := strings.Split(p, "*")
-	if len(parts) == 1 {
-		return p == s
-	}
-	if !strings.HasPrefix(s, parts[0]) {
-		return false
-	}
-	s = s[len(parts[0]):]
-	for _, mid := range parts[1 : len(parts)-1] {
-		i := strings.Index(s, mid)
-		if i < 0 {
-			return false
-		}
-		s = s[i+len(mid):]
-	}
-	return strings.HasSuffix(s, parts[len(parts)-1])
+	return kernel.DenyMatches(deny, pattern)
 }

@@ -21,6 +21,8 @@ import (
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 // S10 rework round 1: the review's must-fix items, each through the
@@ -365,13 +367,53 @@ func TestTheJudgeSeamCannotPassAStation(t *testing.T) {
 	}
 }
 
-// Item 5: a station that declares outputs waits until attachments exist:
-// a fields station (which intake leaves to the driver) is not checked and
-// advanced, and a worktree station's presentation is not checked and
-// advanced without its report.
+// Item 5: a station that declares outputs is rejected by validate/apply (D2),
+// and on an already-applied legacy policy the driver and satelle done still
+// refuse to advance without attachments.
 func TestStationsWithOutputsWait(t *testing.T) {
+	applyLegacy := func(t *testing.T, x *driverFixture, edit func(string) string) {
+		t.Helper()
+		path := filepath.Join(x.project, "workflows", "delivery.toml")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := edit(strings.Replace(string(b), "version = 1", "version = 2", 1))
+		writeFile(t, path, text)
+		rev := commit(t, x.repo, "outputs policy")
+		// D2: validate and policy apply now refuse stations declaring outputs.
+		if out := x.c.expect(2, x.repo, "policy", "apply", "main"); !strings.Contains(out, "satelle attach") {
+			t.Fatalf("policy apply accepted outputs: %s", out)
+		}
+		// Apply directly via PolicySource without Diagnose to verify the runtime
+		// defense-in-depth for ledgers applied before D2.
+		f, err := factory.Open(filepath.Join(x.project, "runtime"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var owner string
+		for name, p := range s.Authority {
+			if p.Person {
+				owner = name
+				break
+			}
+		}
+		if _, err := f.ApplyPolicy(owner, "", func(kernel.Authority, string) (kernel.Process, string, error) {
+			p, err := policy.Load(x.repo, rev)
+			if err != nil {
+				return kernel.Process{}, "", err
+			}
+			return p.Process, p.Revision, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	x := driverRepo(t, false)
-	x.reapply(t, func(wf string) string {
+	applyLegacy(t, x, func(wf string) string {
 		return strings.Replace(wf, backlogLine, "backlog = { gates = [\"story-shape\"], outputs = [\"brief\"], next = \"code\" }", 1)
 	})
 	fields := x.story(t, "needs a brief", "")
@@ -383,7 +425,7 @@ func TestStationsWithOutputsWait(t *testing.T) {
 
 	// The worktree station: an operator presents without the report.
 	x = driverRepo(t, false)
-	x.reapply(t, func(wf string) string {
+	applyLegacy(t, x, func(wf string) string {
 		return strings.Replace(wf, "commands = [\"unit\"]\n", "commands = [\"unit\"]\noutputs = [\"report\"]\n", 1)
 	})
 	tree := x.story(t, "needs a report", "")

@@ -90,13 +90,14 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 			Rosters: map[string][]string{"review": {"clone"}},
 		},
 		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"scope":   {Kind: "check", Builtin: "scope"},
 			"review":  {Kind: "judge", Roster: "review", Skill: "review"},
 			"approve": {Kind: "approval", Role: "reviewer"},
 		}},
 		Workflows: map[string]Flow{"draft": {
 			Name: "draft", Kind: "draft", Prefix: "drf", Version: 1, Start: "edit",
 			Stations: map[string]Station{
-				"edit":   {Agent: "author", Role: "editor", Next: "review"},
+				"edit":   {Agent: "author", Role: "editor", Worktree: true, Scope: Scope{Write: []string{"**"}}, Gates: []string{"scope"}, Failure: "edit", Rounds: 2, Next: "review"},
 				"review": {Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2},
 			},
 		}},
@@ -263,7 +264,187 @@ func TestReferencesAcrossDeclarations(t *testing.T) {
 	stations := p.Workflows["issue"].Stations
 	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}
 	stations["test"] = Station{Action: "isolate", Extract: "draft"}
-	if errs := p.Diagnose(nil).Errors(); len(errs) > 0 {
-		t.Fatal(errs)
+	// Reference errors are resolved; only the unbuilt-action errors (D2) remain.
+	errs := p.Diagnose(nil).Errors()
+	if len(errs) != 2 || !strings.Contains(errs.Error(), `action "select" is not implemented`) || !strings.Contains(errs.Error(), `action "isolate" is not implemented`) {
+		t.Fatalf("expected only unbuilt select/isolate errors: %v", errs)
+	}
+}
+
+func TestValidateRejectsUnbuiltStations(t *testing.T) {
+	base := func(stations map[string]Station) Process {
+		return Process{
+			Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{"test": "go test ./...", "pr": "sh pr.sh"}}}},
+			AgentDeclarations: AgentDeclarations{
+				Agents: map[string]Agent{
+					"claude": {Harness: "claude", Family: "anthropic", Launch: []string{"claude", "-p", "{prompt}"}},
+				},
+			},
+			GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+				"scope": {Kind: "check", Builtin: "scope"},
+			}},
+			Workflows: map[string]Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "s", Stations: stations}},
+		}
+	}
+	// Declared outputs needing satelle attach -> error.
+	p := base(map[string]Station{
+		"s":    {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Gates: []string{"scope"}, Failure: "s", Rounds: 2, Next: "done"},
+		"done": {Terminal: true},
+	})
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares outputs (plan)`, "satelle attach")
+
+	// Tree-less agent station -> error.
+	p = base(map[string]Station{
+		"s":    {Agent: "claude", Role: "dev", Next: "done"},
+		"done": {Terminal: true},
+	})
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares no worktree`, "satelle attach")
+
+	// Unbuilt actions (rebase, select, merge, isolate, land, unknown) -> error naming what builds them.
+	for action, wantStage := range map[string]string{
+		"rebase":  "stage 7",
+		"select":  "stage 14",
+		"merge":   "stage 14",
+		"isolate": "stage 14",
+		"land":    "stage 14",
+		"bogus":   "supported in this build: apply",
+	} {
+		st := Station{Action: action, Next: "done"}
+		if action == "select" {
+			st.Select = Selection{Kind: "story", Station: "done"}
+		}
+		p = base(map[string]Station{"s": st, "done": {Terminal: true}})
+		requireDiagnostics(t, p.Diagnose(nil).Errors(), `action "`+action+`" is not implemented`, wantStage)
+	}
+}
+
+func TestValidateRejectsHarnessRuleFailures(t *testing.T) {
+	makeProc := func(cmd string) Process {
+		return Process{
+			Repository: Repository{Name: "demo", Members: map[string]Member{
+				"self": {Commands: map[string]string{"test": cmd}},
+			}},
+			AgentDeclarations: AgentDeclarations{Agents: map[string]Agent{
+				"claude": {Harness: "claude", Family: "anthropic", Launch: []string{"claude", "-p", "{prompt}"}},
+			}},
+			GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+				"scope": {Kind: "check", Builtin: "scope"},
+				"unit":  {Kind: "check", Command: "test"},
+			}},
+			Workflows: map[string]Flow{"delivery": {
+				Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+				Stations: map[string]Station{
+					"code": {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Commands: []string{"test"}, Gates: []string{"scope"}, Failure: "code", Rounds: 2, Next: "unit"},
+					"unit": {Gates: []string{"unit"}, Failure: "code", Rounds: 2, Next: "done"},
+					"done": {Terminal: true},
+				},
+			}},
+		}
+	}
+	// D5: command substitution / chaining rejected on station commands.
+	for _, bad := range []string{
+		"XDG_CACHE_HOME=$(mktemp -d) go test ./...",
+		"go vet ./... && go test ./...",
+		"git push --force origin main",
+	} {
+		p := makeProc(bad)
+		errs := p.Diagnose(nil).Errors()
+		if len(errs) == 0 {
+			t.Fatalf("accepted rejected station command %q", bad)
+		}
+		requireDiagnostics(t, errs, "members.self.commands.test")
+	}
+	// Clean single-argv template passes.
+	if errs := makeProc("env XDG_CACHE_HOME=/var/tmp/xdg go test ./...").Diagnose(nil).Errors(); len(errs) != 0 {
+		t.Fatalf("rejected valid command: %v", errs)
+	}
+}
+
+func TestValidateRejectsUnexpandedLaunchPlaceholders(t *testing.T) {
+	base := func(devLaunch, revLaunch []string) Process {
+		return Process{
+			Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{"test": "go test ./..."}}}},
+			AgentDeclarations: AgentDeclarations{
+				Agents: map[string]Agent{
+					"claude": {Harness: "claude", Family: "anthropic", Model: "opus", Launch: devLaunch},
+					"gemini": {Harness: "agy", Family: "google", Model: "pro", ReadOnly: true, Launch: revLaunch},
+				},
+				Rosters: map[string][]string{"review": {"gemini"}},
+			},
+			GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+				"scope":  {Kind: "check", Builtin: "scope"},
+				"review": {Kind: "judge", Skill: "code-review", Roster: "review", Panel: 1, Combine: "all"},
+			}},
+			Workflows: map[string]Flow{"delivery": {
+				Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+				Stations: map[string]Station{
+					"code":   {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Gates: []string{"scope"}, Failure: "code", Rounds: 2, Next: "review"},
+					"review": {Gates: []string{"review"}, Failure: "code", Rounds: 2, Next: "done"},
+					"done":   {Terminal: true},
+				},
+			}},
+		}
+	}
+	// Performer {model} is expanded; reviewer {prompt}/{session}/{settings} are expanded.
+	p := base([]string{"claude", "-p", "{prompt}", "--model", "{model}", "--settings", "{settings}"}, []string{"agy", "-p", "{prompt}", "--session", "{session}"})
+	if errs := p.Diagnose(nil).Errors(); len(errs) != 0 {
+		t.Fatalf("valid placeholders rejected: %v", errs)
+	}
+	// D11: {model} in reviewer launch is NOT expanded by judge launcher -> error.
+	p = base([]string{"claude", "-p", "{prompt}"}, []string{"agy", "--model", "{model}", "-p", "{prompt}"})
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "agents.gemini.launch", "{model}", "judge launcher does not expand")
+
+	// Unknown placeholder in performer launch -> error.
+	p = base([]string{"claude", "-p", "{prompt}", "--flag", "{bogus}"}, []string{"agy", "-p", "{prompt}"})
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "agents.claude.launch", "{bogus}")
+
+	// Unknown placeholder in declared launcher -> error.
+	p = base([]string{"claude", "-p", "{prompt}"}, []string{"agy", "-p", "{prompt}"})
+	p.Launchers = map[string]any{"hc": []any{"hc", "run", "--name", "{unknown}", "{launch}"}}
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "launchers.hc.start", "{unknown}")
+}
+
+func TestApprovalWithoutIndependentReviewerAgentIsError(t *testing.T) {
+	// D12: when a person holds the approval role (so hasApprover is true) but no
+	// independent reviewer agent in the roster holds it, the consequence is
+	// "the approval cannot run" — that must be a SeverityError, never an advisory
+	// that can be accepted away.
+	p := Process{
+		Repository: Repository{Name: "demo"},
+		AgentDeclarations: AgentDeclarations{
+			Agents: map[string]Agent{
+				"claude": {Harness: "claude", Family: "anthropic", Launch: []string{"claude", "-p", "{prompt}"}},
+				"gemini": {Harness: "agy", Family: "google", ReadOnly: true, Launch: []string{"agy", "-p", "{prompt}"}},
+			},
+			Rosters: map[string][]string{"review": {"gemini"}},
+		},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"scope":   {Kind: "check", Builtin: "scope"},
+			"review":  {Kind: "judge", Roster: "review", Skill: "code-review"},
+			"approve": {Kind: "approval", Role: "reviewer"},
+		}},
+		Workflows: map[string]Flow{"delivery": {
+			Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+			Stations: map[string]Station{
+				"code":   {Agent: "claude", Role: "developer", Worktree: true, Scope: Scope{Write: []string{"**"}}, Gates: []string{"scope"}, Failure: "code", Rounds: 2, Next: "review"},
+				"review": {Gates: []string{"review", "approve"}, Failure: "code", Rounds: 2, Next: "done"},
+				"done":   {Terminal: true},
+			},
+		}},
+	}
+	// Person holds reviewer, gemini does not -> hasApprover is true, but no independent reviewer agent.
+	auth := Authority{
+		"claude": {Roles: []string{"developer"}},
+		"owner":  {Person: true, Roles: []string{"owner", "reviewer"}},
+	}
+	ds := p.Diagnose(auth)
+	requireDiagnostics(t, ds.Errors(), "approval lacks an independent reviewer agent", "the approval cannot run")
+	if strings.Contains(ds.Warnings().Error(), "the approval cannot run") {
+		t.Fatalf("reported as warning instead of error: %v", ds.Warnings())
+	}
+	// Accepting every key still leaves the error unaccepted.
+	rest, _ := ds.Unaccepted(func(string) bool { return true })
+	if !rest.HasErrors() || !strings.Contains(rest.Errors().Error(), "the approval cannot run") {
+		t.Fatalf("error was accepted away: %v", rest)
 	}
 }

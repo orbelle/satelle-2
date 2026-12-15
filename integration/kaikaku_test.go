@@ -33,6 +33,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
 	copyPack(t, "jidoka-delivery", project)
+	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	commit(t, repo, "delivery")
@@ -40,29 +41,29 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 
 	first := raise(t, c, repo, "Show the holder", "")
 	second := raise(t, c, repo, "Show the station", "")
-	if st := station(t, c, repo, first); st != "plan" {
-		t.Fatalf("intake left %s at %s, not plan", first, st)
+	if st := station(t, c, repo, first); st != "code" {
+		t.Fatalf("intake left %s at %s, not code", first, st)
 	}
 
 	flow := filepath.Join(project, "workflows", "delivery.toml")
 	text := read(t, flow)
 	text = strings.Replace(text, "version = 1", "version = 2", 1)
-	text = strings.Replace(text, `next = "plan"`, `next = "design"`, 1)
-	text = strings.Replace(text, "plan = {", "design = {", 1)
+	text = strings.ReplaceAll(text, `"code"`, `"implement"`)
+	text = strings.Replace(text, "[stations.code]", "[stations.implement]", 1)
 	writeFile(t, flow, text)
-	commit(t, repo, "rename plan without a map")
+	commit(t, repo, "rename code without a map")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "migration") {
 		t.Fatal(out)
 	}
-	if station(t, c, repo, first) != "plan" {
+	if station(t, c, repo, first) != "code" {
 		t.Fatal("a refused apply moved the story")
 	}
-	writeFile(t, flow, text+"\n[migrate.from.1]\nstations = { plan = \"design\" }\n")
-	commit(t, repo, "map plan to design")
-	if out := c.expect(0, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "migrated "+first+" delivery/plan -> design") || !strings.Contains(out, "migrated "+second) {
+	writeFile(t, flow, text+"\n[migrate.from.1]\nstations = { code = \"implement\" }\n")
+	commit(t, repo, "map code to implement")
+	if out := c.expect(0, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "migrated "+first+" delivery/code -> implement") || !strings.Contains(out, "migrated "+second) {
 		t.Fatal(out)
 	}
-	if station(t, c, repo, first) != "design" || station(t, c, repo, second) != "design" {
+	if station(t, c, repo, first) != "implement" || station(t, c, repo, second) != "implement" {
 		t.Fatalf("stations %s %s", station(t, c, repo, first), station(t, c, repo, second))
 	}
 
