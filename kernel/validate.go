@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Validate rejects blocking contradictions in a workflow declaration.
@@ -103,8 +104,12 @@ func diagnoseChecks(file, base string, checks []Check) Diagnostics {
 			if _, err := regexp.Compile(check.Value); err != nil {
 				out = append(out, diagnostic(file, location+".value", fmt.Sprintf("matches check has invalid regular expression: %v", err), "the obligation cannot be evaluated", "replace value with a valid Go regular expression"))
 			}
+		case "in":
+			if strings.Trim(check.Value, ", ") == "" {
+				out = append(out, diagnostic(file, location+".value", "in check lists no values", "every value would be refused", "list the allowed values, comma-separated"))
+			}
 		default:
-			out = append(out, diagnostic(file, location+".op", fmt.Sprintf("unknown check operator %q", check.Op), "the obligation cannot be evaluated", "use one of: present, equal, matches"))
+			out = append(out, diagnostic(file, location+".op", fmt.Sprintf("unknown check operator %q", check.Op), "the obligation cannot be evaluated", "use one of: present, equal, matches, in"))
 		}
 	}
 	return out
