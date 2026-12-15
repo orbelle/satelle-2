@@ -82,34 +82,18 @@ func ParseStory(data []byte) (StoryFile, error) {
 		}
 		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
-	st.Title = strings.TrimSpace(st.Title)
-	if st.Title == "" {
-		return StoryFile{}, errors.New("story front matter: title is required")
+	var keys map[string]any
+	if err := toml.Unmarshal([]byte(front), &keys); err == nil {
+		if id, ok := keys["id"]; ok && id == "" {
+			return StoryFile{}, errors.New("story front matter: id is empty; remove the key (story new writes it) or give the raised ID")
+		}
 	}
+	st.Title = strings.TrimSpace(st.Title)
 	if st.Member == "" {
 		st.Member = "self"
 	}
-	for key, v := range map[string]string{"member": st.Member, "workflow": st.Workflow, "origin": st.Origin} {
-		if v != "" && !nameShape.MatchString(v) {
-			return StoryFile{}, fmt.Errorf("story front matter: %s %q must be a plain name", key, v)
-		}
-	}
-	if st.ID != "" {
-		if _, ok := ledger.ParseID(st.ID); !ok {
-			return StoryFile{}, fmt.Errorf("story front matter: id %q is not <prefix>_<8 hex>", st.ID)
-		}
-	}
-	switch {
-	case st.State != "" && st.State != StateDone:
-		return StoryFile{}, fmt.Errorf("story front matter: state %q: only \"done\" may be given, for a bootstrap story", st.State)
-	case st.State == StateDone && st.Origin != OriginBootstrap:
-		return StoryFile{}, errors.New("story front matter: state = \"done\" is only for origin = \"bootstrap\" (work that landed before Satelle recorded it)")
-	case st.State == StateDone && st.Revision == "":
-		return StoryFile{}, errors.New("story front matter: state = \"done\" needs revision, the landed commit")
-	case st.Revision != "" && st.State != StateDone:
-		return StoryFile{}, errors.New("story front matter: revision is only given with state = \"done\"")
-	case st.Revision != "" && !revisionShape.MatchString(st.Revision):
-		return StoryFile{}, fmt.Errorf("story front matter: revision %q must be a hex commit ID", st.Revision)
+	if err := st.check(); err != nil {
+		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
 	st.Body = strings.TrimSpace(body)
 	sections := map[string]*strings.Builder{}
@@ -138,6 +122,38 @@ func ParseStory(data []byte) (StoryFile, error) {
 		st.Acceptance = strings.TrimSpace(b.String())
 	}
 	return st, nil
+}
+
+// check is what every story must satisfy, from a file or from a caller of
+// NewStory: a title, plain names, a well-formed id, and state = "done" only
+// for a bootstrap story with its landed revision.
+func (st StoryFile) check() error {
+	if strings.TrimSpace(st.Title) == "" {
+		return errors.New("title is required")
+	}
+	for key, v := range map[string]string{"member": st.Member, "workflow": st.Workflow, "origin": st.Origin} {
+		if v != "" && !nameShape.MatchString(v) {
+			return fmt.Errorf("%s %q must be a plain name", key, v)
+		}
+	}
+	if st.ID != "" {
+		if _, ok := ledger.ParseID(st.ID); !ok {
+			return fmt.Errorf("id %q is not <prefix>_<8 hex>", st.ID)
+		}
+	}
+	switch {
+	case st.State != "" && st.State != StateDone:
+		return fmt.Errorf("state %q: only \"done\" may be given, for a bootstrap story", st.State)
+	case st.State == StateDone && st.Origin != OriginBootstrap:
+		return errors.New("state = \"done\" is only for origin = \"bootstrap\" (work that landed before Satelle recorded it)")
+	case st.State == StateDone && st.Revision == "":
+		return errors.New("state = \"done\" needs revision, the landed commit")
+	case st.Revision != "" && st.State != StateDone:
+		return errors.New("revision is only given with state = \"done\"")
+	case st.Revision != "" && !revisionShape.MatchString(st.Revision):
+		return fmt.Errorf("revision %q must be a hex commit ID", st.Revision)
+	}
+	return nil
 }
 
 // Fields are the item fields a story carries; field gates check them.
@@ -233,11 +249,11 @@ func requirePerson(auth kernel.Authority, actor, role, act string) error {
 // with state = "done" is recorded as landed by the owner and never placed.
 // Acceptance is frozen from here (SPEC 11).
 func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
-	if strings.TrimSpace(st.Title) == "" {
-		return Result{}, errors.New("story title is required")
-	}
 	if st.Member == "" {
 		st.Member = "self"
+	}
+	if err := st.check(); err != nil {
+		return Result{}, fmt.Errorf("story: %w", err)
 	}
 	var r Result
 	err := f.update(func(s *State) error {
@@ -264,7 +280,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return fmt.Errorf("the same story was already raised as %s", id)
 			}
 		}
-		if p := s.Policy; p != nil && len(p.Members) != 0 {
+		if p := s.Policy; p != nil {
 			if _, ok := p.Members[st.Member]; !ok {
 				return fmt.Errorf("member %q is not declared in the applied policy %s (members: %s)",
 					st.Member, short(p.Revision), strings.Join(slices.Sorted(maps.Keys(p.Members)), ", "))

@@ -80,8 +80,14 @@ func Build(s *factory.State, set Settings) Frame {
 	if set.Mode == "" {
 		set.Mode = "observe"
 	}
-	if set.Policy == "" && s.Policy != nil {
+	if s.Policy != nil { // the applied revision's name and mode, never the working tree's
 		set.Policy = s.Policy.Revision
+		if s.Policy.Name != "" {
+			set.Factory = s.Policy.Name
+		}
+		if s.Policy.Mode != "" {
+			set.Mode = s.Policy.Mode
+		}
 	}
 	if set.Now.IsZero() {
 		set.Now = time.Now()

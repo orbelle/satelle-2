@@ -63,7 +63,12 @@ func (s *State) actorKind(actor string) string {
 }
 
 func (s *State) record(actor, op, subject, station, evidence string) {
-	e := Event{Actor: actor, ActorKind: s.actorKind(actor), Session: s.origin.Session, Host: s.origin.Host,
+	s.recordAs(actor, s.actorKind(actor), op, subject, station, evidence)
+}
+
+// recordAs records with an actor kind taken before the transaction changed it.
+func (s *State) recordAs(actor, kind, op, subject, station, evidence string) {
+	e := Event{Actor: actor, ActorKind: kind, Session: s.origin.Session, Host: s.origin.Host,
 		At: time.Now().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
 	if e.Host == "" {
 		e.Host = hostname()
@@ -137,6 +142,10 @@ func InitOwned(dir, factoryName string, owner Owner) (*Factory, error) {
 	if strings.TrimSpace(owner.Name) == "" {
 		return nil, errors.New("init needs the name of the person running it")
 	}
+	if slices.Contains(ReservedActors, owner.Name) {
+		return nil, fmt.Errorf("the OS user %q is a name Satelle records itself under (%s); run init as another user",
+			owner.Name, strings.Join(ReservedActors, ", "))
+	}
 	s := blankState()
 	hub, err := ledger.NewHubID()
 	if err != nil {
@@ -162,6 +171,9 @@ func provision(s *State, cfg Config, auth kernel.Authority) error {
 	}
 	if len(s.Items) != 0 {
 		return errors.New("blank installation already holds items; the v2 substrate cannot adopt them")
+	}
+	if s.Policy != nil {
+		return fmt.Errorf("policy %s is applied; a kernel ledger cannot be commissioned with the v2 substrate", short(s.Policy.Revision))
 	}
 	// Principals recorded at init stay; the supplied map wins on a name clash.
 	if len(auth) != 0 && len(s.Authority) != 0 {
@@ -323,6 +335,9 @@ func validateState(s *State) error {
 			}
 		}
 		return nil
+	}
+	if s.Policy != nil {
+		return errors.New("state.json: a v2 compiled ledger cannot hold an applied policy")
 	}
 	if strings.TrimSpace(s.Config.Name) == "" || len(s.Authority) == 0 {
 		return errors.New("name and independent authority required")

@@ -2,6 +2,8 @@ package factory
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,8 +130,111 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", source(moved, revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("station removed under items: %v", err)
 	}
+	// Keeping the station but changing the route is a change: it needs a
+	// higher version, and until migration exists, no items in flight.
+	rerouted := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"))
+	st = rerouted.Workflows["delivery"]
+	st.Stations = map[string]kernel.Station{"backlog": {Next: "review"}, "review": {Next: "done"}, "done": {Terminal: true}}
+	rerouted.Workflows["delivery"] = st
+	unchanged := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "without a version increase") {
+		t.Fatalf("changed next at the same version: %v", err)
+	}
+	st.Version = 2
+	rerouted.Workflows["delivery"] = st
+	if _, err := f.ApplyPolicy("bob", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
+		t.Fatalf("changed workflow under items in flight: %v", err)
+	}
+	if ledgerBytes(t, f) != unchanged {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	// A changed workflow with no items in flight applies at a higher version.
+	docs := rerouted.Workflows["docs"]
+	docs.Version, docs.Stations = 2, map[string]kernel.Station{"backlog": {Next: "done", Gates: nil}, "done": {Terminal: true}, "spare": {Terminal: true}}
+	widened := process(storyFlow("delivery", "sto"), docs)
+	if _, err := f.ApplyPolicy("bob", source(widened, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
+		t.Fatalf("docs has an item in flight: %v", err)
+	}
 	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "tsk"), storyFlow("docs", "tsk")), revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("prefix changed under items: %v", err)
+	}
+}
+
+func ledgerBytes(t *testing.T, f *Factory) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.Dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.NewStory("bob", StoryFile{Title: "on satelle-2", Member: "satelle-2"}); err != nil {
+		t.Fatal(err)
+	}
+	onlySelf := process(storyFlow("delivery", "sto"))
+	delete(onlySelf.Members, "satelle-2")
+	before := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", source(onlySelf, revB, nil)); err == nil || !strings.Contains(err.Error(), "no longer declares the member") {
+		t.Fatalf("member removed under work in flight: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	// A policy with no members declares none: intake is refused.
+	none := process(storyFlow("delivery", "sto"))
+	none.Members = nil
+	g := ownedLedger(t)
+	waiting, err := g.NewStory("bob", StoryFile{Title: "waiting"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := g.ApplyPolicy("bob", source(none, revA, nil))
+	if err != nil || len(rep.Placed) != 0 || len(rep.Unplaced) != 1 || rep.Unplaced[0].Item != waiting.ID {
+		t.Fatalf("waiting story of an undeclared member: %+v %v", rep, err)
+	}
+	if _, err := g.NewStory("bob", StoryFile{Title: "new"}); err == nil || !strings.Contains(err.Error(), "not declared") {
+		t.Fatalf("story for an undeclared member: %v", err)
+	}
+}
+
+func TestPlacementPrefersMemberDefaultThenNamedWorkflow(t *testing.T) {
+	f := ownedLedger(t)
+	p := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"))
+	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "docs"}
+	if _, err := f.ApplyPolicy("bob", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ member, named, want string }{
+		{"satelle-2", "", "docs"}, {"satelle-2", "delivery", "delivery"}, {"self", "docs", "docs"},
+	} {
+		r, err := f.NewStory("bob", StoryFile{Title: c.member + c.named, Member: c.member, Workflow: c.named})
+		if err != nil || r.Item.Workflow != c.want || r.Item.Station != "backlog" {
+			t.Fatalf("%+v: %+v %v", c, r.Item, err)
+		}
+	}
+}
+
+func TestCommissionRefusedAfterApply(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", source(process(), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	before := ledgerBytes(t, f)
+	if err := f.Commission(DefaultConfig("late", testutil.TempDir(t)), DefaultAuthority()); err == nil || !strings.Contains(err.Error(), "is applied") {
+		t.Fatalf("commissioned an applied kernel ledger: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused commission changed the ledger")
+	}
+	s := &State{Policy: &AppliedPolicy{Revision: revA}}
+	if err := validateState(s); err == nil {
+		t.Fatal("accepted a v2 snapshot with an applied policy")
 	}
 }
 
@@ -153,6 +258,8 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 		"two prefixes":  process(storyFlow("delivery", "sto"), storyFlow("docs", "doc")),
 		"shared prefix": process(storyFlow("delivery", "sto"), kernel.Flow{Name: "goal", Kind: "goal", Prefix: "sto", Version: 1}),
 		"request":       process(kernel.Flow{Name: "ask", Kind: "request", Prefix: "ask", Version: 1}),
+		"story req":     process(storyFlow("delivery", "req")),
+		"task sto":      process(kernel.Flow{Name: "task", Kind: "task", Prefix: "sto", Version: 1}),
 	} {
 		if _, err := f.ApplyPolicy("bob", source(p, revA, nil)); err == nil {
 			t.Errorf("%s: applied", name)
@@ -174,6 +281,22 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 	r, err := f.NewStory("claude", StoryFile{Title: "agent intake"})
 	if err != nil || !strings.HasPrefix(r.ID, "usr_") {
 		t.Fatalf("policy prefix: %q %v", r.ID, err)
+	}
+	// Dropping the story workflow would move story back to sto_ under usr_ items.
+	task := process(kernel.Flow{Name: "task", Kind: "task", Prefix: "usr", Version: 1})
+	if _, err := f.ApplyPolicy("bob", source(task, revB, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("story prefix changed under items: %v", err)
+	}
+	// No kind may take a prefix that items of an undeclared kind carry.
+	if err := f.update(func(s *State) error {
+		s.Items["gol_00000001"] = &Item{ID: "gol_00000001", Kind: "goal", Fields: map[string]string{}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	objective := process(storyFlow("delivery", "usr"), kernel.Flow{Name: "objective", Kind: "objective", Prefix: "gol", Version: 1})
+	if _, err := f.ApplyPolicy("bob", source(objective, revB, nil)); err == nil || !strings.Contains(err.Error(), "carries") {
+		t.Fatalf("a new kind took a prefix items carry: %v", err)
 	}
 }
 
@@ -205,6 +328,16 @@ func TestAddPrincipal(t *testing.T) {
 	if err := f.AddPrincipal("bob", "alice", kernel.Principal{Person: true, Roles: []string{"owner"}}); err != nil {
 		t.Fatal(err)
 	}
+	// An owner turning their own grant into an agent's acted as a person.
+	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{"owner"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("carol", "carol", kernel.Principal{Roles: []string{"owner"}}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.Snapshot(); s.Events[len(s.Events)-1].ActorKind != ledger.KindPerson {
+		t.Fatalf("self grant attributed to the new kind: %+v", s.Events[len(s.Events)-1])
+	}
 	if err := f.AddPrincipal("bob", "bob", kernel.Principal{Person: true, Roles: []string{"operator"}, OSUser: "bob"}); err != nil {
 		t.Fatalf("an owner left while another remains: %v", err)
 	}
@@ -228,6 +361,37 @@ func TestReservedActorsAreSatelle(t *testing.T) {
 	}
 	if s.actorKind("bob") != ledger.KindPerson {
 		t.Fatal("bob is a person")
+	}
+}
+
+func TestInitRefusesAReservedOwnerName(t *testing.T) {
+	for _, name := range ReservedActors {
+		if _, err := InitOwned(testutil.TempDir(t), "x", Owner{Name: name, OSUser: name}); err == nil {
+			t.Errorf("init as %s", name)
+		}
+	}
+}
+
+func TestNewStoryChecksLikeAFile(t *testing.T) {
+	f := ownedLedger(t)
+	before := ledgerBytes(t, f)
+	for name, st := range map[string]StoryFile{
+		"done, no origin":   {Title: "x", State: StateDone, Revision: "abc1234"},
+		"done, no revision": {Title: "x", State: StateDone, Origin: OriginBootstrap},
+		"other state":       {Title: "x", State: "running"},
+		"bad id":            {Title: "x", ID: "sto-1"},
+		"bad member":        {Title: "x", Member: "../x"},
+		"no title":          {Title: " "},
+	} {
+		if _, err := f.NewStory("bob", st); err == nil {
+			t.Errorf("%s: raised", name)
+		}
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused story changed the ledger")
+	}
+	if _, err := ParseStory([]byte("+++\nid = \"\"\ntitle = \"x\"\n+++\n")); err == nil || !strings.Contains(err.Error(), "id is empty") {
+		t.Fatalf("empty id: %v", err)
 	}
 }
 

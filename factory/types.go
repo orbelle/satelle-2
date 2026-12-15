@@ -40,6 +40,9 @@ type Policy struct {
 // The files stay in Git; the revision is the authority (git show).
 type AppliedPolicy struct {
 	Revision string
+	// Name and Mode are the factory name and mode of the applied
+	// satelle.toml; the working tree's never stand in for them.
+	Name, Mode string
 	// Kinds maps each item kind a workflow declares to its ID prefix. Kinds
 	// it does not declare fall back to ledger.Prefixes.
 	Kinds map[string]string

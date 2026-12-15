@@ -123,42 +123,76 @@ func (s *State) place(actor string, it *Item, workflow string) {
 		"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}))
 }
 
-// declaredKinds collects the item kinds the workflows declare with their ID
-// prefixes. A kind's prefix cannot change while items of it exist: that is a
-// migration (SPEC 13), not an apply.
-func declaredKinds(flows map[string]kernel.Flow, items map[string]*Item) (map[string]string, error) {
-	kinds := map[string]string{}
-	for _, name := range slices.Sorted(maps.Keys(flows)) {
-		f := flows[name]
-		if !ledger.ValidPrefix(f.Prefix) {
-			return nil, fmt.Errorf("workflows/%s.toml: prefix %q must be three lowercase letters (IDs are <prefix>_<8 hex>)", name, f.Prefix)
-		}
-		if prev, ok := kinds[f.Kind]; ok && prev != f.Prefix {
-			return nil, fmt.Errorf("workflows/%s.toml: kind %q takes prefix %q here and %q in another workflow", name, f.Kind, f.Prefix, prev)
-		}
-		kinds[f.Kind] = f.Prefix
+// declaredKinds returns the effective ID prefix of every kind (the policy's
+// declarations plus the kernel's intake kinds, kernel.Process.Kinds) and
+// checks them against the items the ledger holds: an item keeps the prefix
+// its ID has, so a kind cannot change prefix under its items, and no other
+// kind may take a prefix items already carry. Both are migrations (SPEC 13).
+func declaredKinds(proc kernel.Process, items map[string]*Item) (map[string]string, error) {
+	kinds, ds := proc.Kinds()
+	if ds.HasErrors() {
+		return nil, ds.Errors()
 	}
-	if p, ok := kinds["request"]; ok && p != ledger.Prefixes["request"] {
-		return nil, fmt.Errorf("kind request is the kernel's own and takes prefix req, not %q", p)
-	}
-	byPrefix := map[string]string{}
-	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
-		if other, ok := byPrefix[kinds[kind]]; ok {
-			return nil, fmt.Errorf("kinds %q and %q both take prefix %q", other, kind, kinds[kind])
-		}
-		byPrefix[kinds[kind]] = kind
+	owner := map[string]string{}
+	for kind, prefix := range kinds {
+		owner[prefix] = kind
 	}
 	for _, id := range slices.Sorted(maps.Keys(items)) {
 		it := items[id]
-		want, ok := kinds[it.Kind]
-		if it.Kind == "" || !ok {
+		prefix, _ := ledger.ParseID(id)
+		if it.Kind == "" {
 			continue
 		}
-		if err := ledger.CheckPrefix(it.Kind, want, id); err != nil {
-			return nil, fmt.Errorf("%w; changing the prefix of a kind with items needs a migration", err)
+		if want, ok := kinds[it.Kind]; ok && want != prefix {
+			return nil, fmt.Errorf("item %s: kind %s would take prefix %s_; changing the prefix of a kind with items needs a migration", id, it.Kind, want)
+		}
+		if other, ok := owner[prefix]; ok && other != it.Kind {
+			return nil, fmt.Errorf("kind %q would take prefix %s_, which %s (kind %s) carries; choose another prefix", other, prefix, id, it.Kind)
 		}
 	}
 	return kinds, nil
+}
+
+// active reports whether an item is in flight: placed on a station and not done.
+func active(it *Item) bool { return it.Station != "" && !it.Done && !it.Cancelled }
+
+// checkReapply refuses a new policy that would change the meaning of work in
+// flight: a removed member, workflow or station under an active item, a
+// changed workflow without a higher version, and, until migration exists
+// (stage 10), any change to a workflow that has active items.
+func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item, rev string) error {
+	inflight := map[string][]string{}
+	for _, id := range slices.Sorted(maps.Keys(items)) {
+		it := items[id]
+		if !active(it) {
+			continue
+		}
+		if _, ok := proc.Members[it.Member]; !ok {
+			return fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, short(rev))
+		}
+		flow, ok := proc.Workflows[it.Workflow]
+		if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
+			return fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, short(rev))
+		}
+		inflight[it.Workflow] = append(inflight[it.Workflow], id)
+	}
+	if old == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(old.Workflows)) {
+		was, now := old.Workflows[name], proc.Workflows[name]
+		if _, ok := proc.Workflows[name]; !ok || digest(was) == digest(now) {
+			continue
+		}
+		if now.Version <= was.Version {
+			return fmt.Errorf("workflow %s changed without a version increase (version %d); a changed workflow takes a higher version", name, now.Version)
+		}
+		if ids := inflight[name]; len(ids) != 0 {
+			return fmt.Errorf("workflow %s changes from version %d to %d with items in flight (%s); migrating them needs a migration (stage 10), so finish them first",
+				name, was.Version, now.Version, strings.Join(ids, ", "))
+		}
+	}
+	return nil
 }
 
 // ApplyPolicy records a policy revision as the applied policy (SPEC 13) and
@@ -166,7 +200,8 @@ func declaredKinds(flows map[string]kernel.Flow, items map[string]*Item) (map[st
 // station, in one transaction. Only a person with role owner applies, and
 // only until the applied policy has a substrate workflow (ErrPolicyWriter).
 // load runs inside the transaction against the ledger's authority, never a
-// nil map, so an empty hub cannot pass as a file-only preview.
+// nil map, so an empty hub cannot pass as a file-only preview; it must also
+// refuse a revision that has not landed (the CLI requires the main tip).
 func (f *Factory) ApplyPolicy(actor string, load PolicySource) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
@@ -198,26 +233,19 @@ func (f *Factory) ApplyPolicy(actor string, load PolicySource) (ApplyReport, err
 		if s.Policy != nil && s.Policy.Revision == rev {
 			return ErrPolicyUnchanged
 		}
-		kinds, err := declaredKinds(proc.Workflows, s.Items)
+		kinds, err := declaredKinds(proc, s.Items)
 		if err != nil {
 			return err
 		}
-		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
-			it := s.Items[id]
-			if it.Station == "" {
-				continue
-			}
-			flow, ok := proc.Workflows[it.Workflow]
-			if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
-				return fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)",
-					id, it.Workflow, it.Station, short(rev))
-			}
+		if err := checkReapply(s.Policy, proc, s.Items, rev); err != nil {
+			return err
 		}
 		members := map[string]string{}
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
 		}
-		s.Policy = &AppliedPolicy{Revision: rev, Kinds: kinds, Members: members, Workflows: proc.Workflows}
+		s.Policy = &AppliedPolicy{Revision: rev, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
+			Kinds: kinds, Members: members, Workflows: proc.Workflows}
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version
@@ -229,7 +257,7 @@ func (f *Factory) ApplyPolicy(actor string, load PolicySource) (ApplyReport, err
 			if it.Kind == "" || it.Station != "" || it.Done || it.Cancelled {
 				continue
 			}
-			if _, ok := members[it.Member]; !ok && len(members) != 0 {
+			if _, ok := members[it.Member]; !ok {
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
 				continue
 			}
@@ -289,6 +317,7 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			return fmt.Errorf("%q is the last owner; another person must hold role owner first", name)
 		}
 		_, replaced := s.Authority[name]
+		acting := s.actorKind(actor) // before the grant can change the actor's own kind
 		if s.Authority == nil {
 			s.Authority = kernel.Authority{}
 		}
@@ -297,7 +326,7 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 		if p.Person {
 			kind = ledger.KindPerson
 		}
-		s.record(actor, "principal.add", name, "", mustJSON(map[string]any{
+		s.recordAs(actor, acting, "principal.add", name, "", mustJSON(map[string]any{
 			"kind": kind, "roles": p.Roles, "os_user": p.OSUser, "replaced": replaced}))
 		return nil
 	})

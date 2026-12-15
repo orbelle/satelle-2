@@ -65,7 +65,10 @@ func TestPlacedAndDoneStories(t *testing.T) {
 		"backlog": {Next: "code"}, "code": {Next: "done"}, "done": {Terminal: true}}}
 	rev := strings.Repeat("c0", 20)
 	if _, err := f.ApplyPolicy("bob", func(kernel.Authority) (kernel.Process, string, error) {
-		return kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}, rev, nil
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
+		p.Name, p.Mode = "app", kernel.Observe
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, rev, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,8 +80,8 @@ func TestPlacedAndDoneStories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr := Build(s, Settings{})
-	if fr.Policy != rev || len(fr.Stories) != 2 {
+	fr := Build(s, Settings{Factory: "unapplied-name", Mode: "enforce"})
+	if fr.Policy != rev || fr.Factory != "app" || fr.Mode != "observe" || len(fr.Stories) != 2 {
 		t.Fatalf("frame: %+v", fr)
 	}
 	if got := fr.Stories[0]; got.ID != done.ID || got.State != "done" || got.Progress != 1 {
