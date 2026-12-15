@@ -31,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -101,8 +100,15 @@ func recoverInput(b []byte) (Input, bool) {
 // Env is what the binary supplies. Everything is a field so tests need no
 // harness, home directory or network.
 type Env struct {
-	Root    string // repository top level (physical path)
-	Project string // Root/.satelle
+	Root string // the session's checkout: its top level (physical path)
+	// Project is the control repository's .satelle directory, whose runtime/
+	// holds the ledger and the lease files. For a session in the control
+	// checkout it is Root/.satelle; for a story worktree, the factory the
+	// worktree's pointer names (package worktree).
+	Project string
+	// Control is the control repository's checkout, where the applied policy
+	// is read with git show; "" means Root.
+	Control string
 	// Applied returns the applied policy revision, "" for a blank install:
 	// cmd/satelle reads the revision policy apply recorded in the ledger.
 	Applied func() (string, error)
@@ -113,6 +119,13 @@ type Env struct {
 }
 
 func (e Env) runtime() string { return filepath.Join(e.Project, "runtime") }
+
+func (e Env) control() string {
+	if e.Control != "" {
+		return e.Control
+	}
+	return e.Root
+}
 
 // gapAfter is how long a session with no end event may be silent before the
 // next SessionStart records it as a gap.
@@ -143,10 +156,12 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
+	f.Clock = e.Now
 	h := &handler{Env: e, in: in, f: f}
 	h.recordGaps()
+	h.bind()
 	switch event {
-	case "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd":
+	case "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse":
 		// The session record is load/modify/save; parallel Stop and SessionEnd
 		// must not lose each other's update (a cleared Recorded flag).
 		unlock, err := h.lockSessions()
@@ -167,8 +182,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	case "SessionEnd":
 		return nil, h.finish("session-end")
 	case "PostToolUse":
-		// The tripwire runs here from stage 4; observe mode has nothing to do.
-		return nil, nil
+		return nil, h.postToolUse()
 	}
 	return nil, fmt.Errorf("unknown event %q", event)
 }
@@ -177,6 +191,7 @@ type handler struct {
 	Env
 	in Input
 	f  *factory.Factory
+	b  Bound
 }
 
 func output(event, context string) ([]byte, error) {
@@ -486,7 +501,7 @@ func (h *handler) policy() applied {
 	if err != nil || rev == "" {
 		return applied{err: err}
 	}
-	p, err := policy.Load(h.Root, rev)
+	p, err := policy.Load(h.control(), rev)
 	return applied{rev: rev, p: p, err: err}
 }
 
@@ -513,10 +528,8 @@ func (h *handler) prompt() ([]byte, error) {
 	}
 	s.LastEvent = h.stamp()
 	story := ""
-	if st, _ := h.f.Snapshot(); st != nil {
-		if it := st.BoundStory(h.in.SessionID); it != nil {
-			story = it.ID
-		}
+	if h.b.Item != nil {
+		story = h.b.Item.ID
 	}
 	var text string
 	switch {
@@ -591,10 +604,17 @@ func (h *handler) context(full bool) string {
 			}
 		}
 		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
-		if it := state.BoundStory(h.in.SessionID); it != nil {
-			line("This session is bound to story %s: %s%s.", it.ID, it.Fields["title"], h.where(pol.p, it))
-		} else {
-			line("This session is bound to no story.")
+		switch b := h.b; {
+		case b.Item != nil:
+			line("This session is bound to story %s: %s%s, lease epoch %d until %s, branch %s.", b.Item.ID, b.Item.Fields["title"], h.where(pol.p, b.Item),
+				b.Item.Lease.Epoch, time.UnixMilli(b.Item.Lease.Until).UTC().Format(time.RFC3339), b.Item.Git.Branch)
+			line("Commit with satelle commit -m MSG, push with satelle push, present with satelle done (gates run after done, not in this session).")
+		case b.Other != "":
+			line("This worktree's lease (story %s) is bound to another session (%s); this session should not write here.", b.Leased, b.Other)
+		case b.Lapsed:
+			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
+		default:
+			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
 		}
 	}
 	if full {
@@ -637,21 +657,16 @@ func (h *handler) preToolUse() ([]byte, error) {
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
 		return nil, err
 	}
-	state, err := h.f.Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	var it *factory.Item
-	if state != nil {
-		it = state.BoundStory(h.in.SessionID)
-	}
-	r := Decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), it, pol.p)
+	r := Decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), h.b, pol.p)
 	if r == nil {
 		return nil, nil
 	}
 	subject := h.in.SessionID
-	if it != nil {
-		subject = it.ID
+	switch {
+	case h.b.Item != nil:
+		subject = h.b.Item.ID
+	case h.b.Leased != "":
+		subject = h.b.Leased
 	}
 	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]string{
 		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason,
@@ -680,12 +695,28 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
-// Decide is the file-tool refusal rule set of SPEC 9.1, in order: outside the
-// checkout, into Satelle's own files, outside the bound station's scope (when
-// a story is bound). "Unbound session", "no lease" and "fenced" join it with
-// leases (stage 4).
+// Bound is a session's standing in its checkout, from the ledger and the
+// lease files (SPEC 8.2): bound to the live lease of the worktree it works in,
+// or not.
+type Bound struct {
+	// Item is the story whose live lease this session is bound to.
+	Item *factory.Item
+	// Leased names the story whose lease file covers the checkout ("" none).
+	Leased string
+	// Other is the session the checkout's live lease is bound to instead.
+	Other string
+	// Lapsed is set when the checkout's lease is no longer live (expired or
+	// fenced by a later epoch).
+	Lapsed bool
+}
+
+// Decide is the file-tool refusal rule set of SPEC 9.1, in order: outside
+// the session's checkout, into Satelle's own files, then by lease: a write
+// from a session other than the one bound to the worktree's lease
+// (unbound-session), a write no live lease covers (no-lease), and a bound
+// session's write outside its station's scope (outside-scope).
 // A nil result means no rule would refuse.
-func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Refusal {
+func Decide(root, cwd, target string, b Bound, p *policy.Policy) *Refusal {
 	if target == "" {
 		return nil
 	}
@@ -704,26 +735,18 @@ func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Re
 	case rel == ".claude/settings.json":
 		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy; change it through a process item.", rel}
 	}
-	if bound == nil {
-		// No session can be bound before leases (stage 4: the leased worktree's
-		// first hook event binds). Recording unbound-session now would flag
-		// every ordinary edit, so the rule waits for binding to exist.
-		return nil
+	switch {
+	case b.Item == nil && b.Other != "":
+		return &Refusal{"unbound-session", fmt.Sprintf("This worktree's lease (story %s) is bound to another session (%s); only that session writes here.", b.Leased, b.Other), rel}
+	case b.Item == nil && b.Lapsed:
+		return &Refusal{"no-lease", fmt.Sprintf("The lease on this worktree (story %s) has lapsed or was fenced; claim the story again before writing.", b.Leased), rel}
+	case b.Item == nil:
+		return &Refusal{"no-lease", "No live lease covers this checkout; file-tool writes belong in a leased story worktree (satelle open ITEM).", rel}
 	}
+	bound := b.Item
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
-		for _, g := range st.Scope.Deny {
-			if matchScope(g, rel) {
-				return &Refusal{"outside-scope", fmt.Sprintf("Station %s denies writes to %s (scope.deny %s).", bound.Station, rel, g), rel}
-			}
-		}
-		if len(st.Scope.Write) > 0 {
-			ok := false
-			for _, g := range st.Scope.Write {
-				ok = ok || matchScope(g, rel)
-			}
-			if !ok {
-				return &Refusal{"outside-scope", fmt.Sprintf("Station %s allows writes only to %s; %s is outside it.", bound.Station, strings.Join(st.Scope.Write, ", "), rel), rel}
-			}
+		if why := st.Scope.Outside(bound.Station, rel); why != "" {
+			return &Refusal{"outside-scope", why, rel}
 		}
 	}
 	return nil
@@ -766,33 +789,4 @@ func resolveExisting(p string) string {
 		cur = next
 	}
 	return cur
-}
-
-// matchScope matches a scope glob: ** crosses directories, * and ? do not,
-// and a trailing / means everything beneath that directory.
-func matchScope(glob, rel string) bool {
-	if strings.HasSuffix(glob, "/") {
-		glob += "**"
-	}
-	var re strings.Builder
-	re.WriteString("^")
-	for i := 0; i < len(glob); i++ {
-		switch c := glob[i]; {
-		case strings.HasPrefix(glob[i:], "**/"):
-			re.WriteString("(.*/)?")
-			i += 2
-		case strings.HasPrefix(glob[i:], "**"):
-			re.WriteString(".*")
-			i++
-		case c == '*':
-			re.WriteString("[^/]*")
-		case c == '?':
-			re.WriteString("[^/]")
-		default:
-			re.WriteString(regexp.QuoteMeta(string(c)))
-		}
-	}
-	re.WriteString("$")
-	ok, _ := regexp.MatchString(re.String(), path.Clean(rel))
-	return ok
 }
