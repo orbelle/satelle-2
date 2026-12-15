@@ -36,9 +36,19 @@ func NewClientCA(endpoint, token, ca string) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("hub token required")
 	}
+	client, err := httpClient(u.Scheme, ca)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
+}
+
+// httpClient follows no redirects and, with ca, trusts only that PEM CA
+// (HTTPS only).
+func httpClient(scheme, ca string) (*http.Client, error) {
 	client := &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if ca != "" {
-		if u.Scheme != "https" {
+		if scheme != "https" {
 			return nil, errors.New("--ca requires HTTPS")
 		}
 		data, err := os.ReadFile(ca)
@@ -53,7 +63,7 @@ func NewClientCA(endpoint, token, ca string) (*Client, error) {
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 		client.Transport = transport
 	}
-	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
+	return client, nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {

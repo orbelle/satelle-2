@@ -1,0 +1,328 @@
+package hub
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The CLI side of sign-in (SPEC 17.3): RFC 9728 discovery from the hub URL,
+// RFC 8414 metadata of the authorization server it names, PKCE S256 with a
+// loopback callback on 127.0.0.1, and the code exchange. The result is a
+// hubs.toml entry; the bearer never goes to a file under .satelle/.
+
+// CheckLoginURL refuses a hub URL that is not HTTPS, except plain HTTP to a
+// loopback host.
+func CheckLoginURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(HubURL(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return nil, fmt.Errorf("%q is not a hub URL (scheme, host, optional port and path)", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return u, nil
+	case "http":
+		if loopbackHost(u.Hostname()) {
+			return u, nil
+		}
+	}
+	return nil, fmt.Errorf("satelle login requires HTTPS: %s (plain http only to a loopback host)", raw)
+}
+
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// WellKnown inserts the well-known path between the origin of raw and its
+// path (RFC 9728 section 3.1, RFC 8414 section 3.1).
+func WellKnown(raw, name string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("%q is not a URL", raw)
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	return u.Scheme + "://" + u.Host + "/.well-known/" + name + path, nil
+}
+
+// Discovery is what the CLI learns before it signs in.
+type Discovery struct {
+	Resource              string
+	ClientID              string
+	Issuer                string
+	AuthorizationEndpoint string
+	TokenEndpoint         string
+}
+
+func getJSON(ctx context.Context, c *http.Client, endpoint string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return fmt.Errorf("hub unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", endpoint, resp.Status)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
+}
+
+// Discover reads the hub's protected-resource metadata and the metadata of
+// the authorization server it names.
+func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, error) {
+	d := Discovery{Resource: ResourceOf(hubURL)}
+	prURL, err := WellKnown(d.Resource, "oauth-protected-resource")
+	if err != nil {
+		return d, err
+	}
+	var pr struct {
+		Resource             string   `json:"resource"`
+		AuthorizationServers []string `json:"authorization_servers"`
+		ClientID             string   `json:"satelle_client_id"`
+	}
+	if err := getJSON(ctx, c, prURL, &pr); err != nil {
+		return d, fmt.Errorf("sign-in discovery: %w (does this hub offer sign-in?)", err)
+	}
+	if pr.Resource != d.Resource {
+		return d, fmt.Errorf("sign-in discovery: the hub names resource %q, want %q", pr.Resource, d.Resource)
+	}
+	if len(pr.AuthorizationServers) == 0 || pr.ClientID == "" {
+		return d, errors.New("sign-in discovery: the hub names no authorization server or client id")
+	}
+	d.ClientID, d.Issuer = pr.ClientID, pr.AuthorizationServers[0]
+	if _, err := CheckLoginURL(d.Issuer); err != nil {
+		return d, fmt.Errorf("authorization server: %w", err)
+	}
+	asURL, err := WellKnown(d.Issuer, "oauth-authorization-server")
+	if err != nil {
+		return d, err
+	}
+	var as struct {
+		Issuer                string   `json:"issuer"`
+		AuthorizationEndpoint string   `json:"authorization_endpoint"`
+		TokenEndpoint         string   `json:"token_endpoint"`
+		Methods               []string `json:"code_challenge_methods_supported"`
+	}
+	if err := getJSON(ctx, c, asURL, &as); err != nil {
+		return d, fmt.Errorf("authorization server metadata: %w", err)
+	}
+	if as.Issuer != d.Issuer {
+		return d, fmt.Errorf("authorization server metadata names issuer %q, want %q", as.Issuer, d.Issuer)
+	}
+	if !slices.Contains(as.Methods, "S256") {
+		return d, errors.New("the authorization server does not support PKCE S256")
+	}
+	for _, e := range []string{as.AuthorizationEndpoint, as.TokenEndpoint} {
+		if _, err := CheckLoginURL(e); err != nil {
+			return d, fmt.Errorf("authorization server endpoint: %w", err)
+		}
+	}
+	d.AuthorizationEndpoint, d.TokenEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint
+	return d, nil
+}
+
+// Login is one sign-in to a hub.
+type Login struct {
+	Hub string // the hub URL; its resource is Hub/v1
+	CA  string // a private CA's PEM certificate, as hub join takes
+	// Open shows the authorization URL: it opens a browser, or prints it for
+	// a person to open (--no-browser). It must not block until sign-in ends.
+	Open func(authorizeURL string) error
+	// Timeout bounds the wait for the browser; 5 minutes when zero.
+	Timeout time.Duration
+}
+
+func randomString() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// callback is the loopback listener's handler. It accepts one callback
+// whose state equals the one sent; any other is answered 400 and ignored,
+// so it never leads to a token request.
+type callback struct {
+	state string
+	once  sync.Once
+	done  chan callbackResult
+}
+
+type callbackResult struct {
+	code string
+	err  error
+}
+
+func (cb *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path != "/callback" || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	if len(q["state"]) != 1 || subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(cb.state)) != 1 {
+		http.Error(w, "sign-in refused: the state is missing or differs from the one sent", http.StatusBadRequest)
+		return
+	}
+	res := callbackResult{code: q.Get("code")}
+	if e := q.Get("error"); e != "" {
+		if len(e) > 64 {
+			e = e[:64]
+		}
+		res = callbackResult{err: fmt.Errorf("sign-in failed: %s", strings.ToValidUTF8(e, "?"))}
+	} else if res.code == "" || len(q["code"]) != 1 {
+		res = callbackResult{err: errors.New("sign-in failed: no authorization code")}
+	}
+	delivered := false
+	cb.once.Do(func() { cb.done <- res; delivered = true })
+	if !delivered {
+		http.Error(w, "sign-in already completed", http.StatusBadRequest)
+		return
+	}
+	if res.err != nil {
+		http.Error(w, res.err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintln(w, "Signed in. You can close this window and return to the terminal.")
+}
+
+// Run discovers the authorization server, runs PKCE S256 with a loopback
+// callback on 127.0.0.1, exchanges the code and returns the hubs.toml entry
+// for the principal the token response names. It refuses an account bound
+// to no principal of the factory.
+func (l Login) Run(ctx context.Context) (Credential, error) {
+	u, err := CheckLoginURL(l.Hub)
+	if err != nil {
+		return Credential{}, err
+	}
+	c, err := httpClient(u.Scheme, l.CA)
+	if err != nil {
+		return Credential{}, err
+	}
+	d, err := Discover(ctx, c, l.Hub)
+	if err != nil {
+		return Credential{}, err
+	}
+	verifier, err := randomString()
+	if err != nil {
+		return Credential{}, err
+	}
+	state, err := randomString()
+	if err != nil {
+		return Credential{}, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return Credential{}, fmt.Errorf("loopback callback: %w", err)
+	}
+	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
+	cb := &callback{state: state, done: make(chan callbackResult, 1)}
+	srv := &http.Server{Handler: cb, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	sum := sha256.Sum256([]byte(verifier))
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {d.ClientID},
+		"redirect_uri":          {redirect},
+		"state":                 {state},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+		"resource":              {d.Resource},
+	}
+	sep := "?"
+	if strings.Contains(d.AuthorizationEndpoint, "?") {
+		sep = "&"
+	}
+	if l.Open == nil {
+		return Credential{}, errors.New("no way to show the sign-in URL")
+	}
+	if err := l.Open(d.AuthorizationEndpoint + sep + q.Encode()); err != nil {
+		return Credential{}, err
+	}
+	timeout := l.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var res callbackResult
+	select {
+	case res = <-cb.done:
+	case <-wait.Done():
+		return Credential{}, fmt.Errorf("sign-in not completed: %w", wait.Err())
+	}
+	if res.err != nil {
+		return Credential{}, res.err
+	}
+	return exchange(ctx, c, d, res.code, verifier, redirect)
+}
+
+func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect string) (Credential, error) {
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {redirect},
+		"client_id":     {d.ClientID},
+		"resource":      {d.Resource},
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", d.TokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return Credential{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return Credential{}, fmt.Errorf("token request: %w", err)
+	}
+	defer resp.Body.Close()
+	var tr struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+		ExpiresIn   int64  `json:"expires_in"`
+		Principal   string `json:"principal"`
+		Error       string `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tr); err != nil {
+		return Credential{}, fmt.Errorf("token request: %s: invalid reply", resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK || tr.Error != "" {
+		return Credential{}, fmt.Errorf("token request refused: %s %s", resp.Status, tr.Error)
+	}
+	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
+		return Credential{}, errors.New("token request: no bearer token in the reply")
+	}
+	if tr.Principal == "" {
+		return Credential{}, errors.New("signed in, but this account is " + ErrNotMember.Error())
+	}
+	cred := Credential{Resource: d.Resource, Principal: tr.Principal, Kind: KindPerson, AccessToken: tr.AccessToken}
+	if tr.ExpiresIn > 0 {
+		cred.Expires = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
+	}
+	return cred, nil
+}

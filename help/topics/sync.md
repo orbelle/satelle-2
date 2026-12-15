@@ -14,6 +14,8 @@ FORMAT
     satelle hub token add PRINCIPAL | rm ID | ls   # person owner, one per machine
     satelle hub seed URL --token-file FILE [--ca FILE]  # deployment secret; retires the local writer
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
+    satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
+    satelle logout [URL] [--as PRINCIPAL]          # delete that hubs.toml entry
     satelle sync                               # pull now, replay pending observations
     satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
 
@@ -22,6 +24,11 @@ EXAMPLE
     satelle hub join https://factory-host.lan:7443 --token-file /private/owner.token
     satelle sync
     satelle story list
+
+A hosted hub (satelle-dev) takes sign-in instead of token files: satelle login URL opens the browser, stores
+the credential in $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600) and, in a control checkout not yet joined,
+joins it with auth = "login" in hub.local.toml and no token file. The bearer is, in order: SATELLE_TOKEN_FILE,
+the sign-in credential, then hub.local.toml's token file.
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive

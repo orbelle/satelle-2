@@ -1,6 +1,7 @@
 // Package server assembles satelle-dev (SPEC 17.1, 17.3): the landing page,
-// /healthz, the upstream OIDC sign-in and the /v1 hub of one factory, whose
-// bearers are sign-in tokens and, with TokenFiles, today's token files.
+// /healthz, the upstream OIDC sign-in, the CLI's OAuth authorization server
+// (metadata, /oauth/authorize, /oauth/token) and the /v1 hub of one factory,
+// whose bearers are sign-in tokens and, with TokenFiles, today's token files.
 // It imports no driver, gate, hook, gitx or tui package.
 package server
 
@@ -196,6 +197,10 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("/{$}", web.Landing(auth.LoginPath, signIn.Principal))
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
+	mux.HandleFunc("GET "+auth.ProtectedResourcePath, signIn.ProtectedResource)
+	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
+	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
+	mux.HandleFunc(auth.TokenPath, signIn.Token)
 	mux.Handle("/v1/", h)
 	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn}, nil
 }

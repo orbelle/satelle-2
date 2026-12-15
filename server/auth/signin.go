@@ -48,6 +48,7 @@ type SignIn struct {
 type flow struct {
 	verifier, nonce  string
 	started, expires time.Time
+	cli              *cliRequest // a CLI /oauth/authorize flow, or nil for the browser
 }
 
 func (s *SignIn) now() time.Time {
@@ -94,15 +95,21 @@ func stateKey(state string) string {
 
 func (s *SignIn) redirectURI() string { return s.Base + CallbackPath }
 
-// Login starts an upstream sign-in: a fresh single-use state (10 minutes),
-// a PKCE verifier and a nonce, the flow cookie, and a redirect to the
-// provider with max_age=0.
+// Login starts a browser sign-in (GET /auth/login).
 func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	s.start(w, r, nil)
+}
+
+// start begins an upstream sign-in: a fresh single-use state (10 minutes),
+// a PKCE verifier and a nonce, the flow cookie, and a redirect to the
+// provider with max_age=0. cli, when set, is the CLI authorization request
+// the callback answers with a code instead of a browser session.
+func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) {
 	p, err := s.RP.Discover(r.Context())
 	if err != nil {
 		s.logf("sign-in unavailable: %v", err)
@@ -127,7 +134,7 @@ func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 			delete(s.flows, k)
 		}
 	}
-	s.flows[stateKey(state)] = flow{verifier: verifier, nonce: nonce, started: now, expires: now.Add(FlowTTL)}
+	s.flows[stateKey(state)] = flow{verifier: verifier, nonce: nonce, started: now, expires: now.Add(FlowTTL), cli: cli}
 	s.mu.Unlock()
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
@@ -165,8 +172,9 @@ func (s *SignIn) take(state string) (flow, bool) {
 // Callback finishes an upstream sign-in. It refuses a missing, mismatched,
 // expired or replayed state before it exchanges the code, then verifies the
 // ID token, records the account, binds the owner when the settings allow,
-// and starts a browser session. Any failure creates no session and no
-// binding.
+// and starts a browser session, or for a CLI flow issues an authorization
+// code to its loopback redirect. Any failure creates no session, no code and
+// no binding.
 func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// The flow cookie is spent whatever happens.
@@ -239,6 +247,10 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 	if err := s.bindOwner(acct); err != nil {
 		s.logf("sign-in failed: owner binding: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	if f.cli != nil {
+		s.finishCLI(w, r, acct, f.cli)
 		return
 	}
 	session, err := s.Store.StartSession(acct.Key())
