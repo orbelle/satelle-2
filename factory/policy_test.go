@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -15,6 +16,7 @@ import (
 const revA = "1111111111111111111111111111111111111111"
 const revB = "2222222222222222222222222222222222222222"
 const revC = "3333333333333333333333333333333333333333"
+const revD = "4444444444444444444444444444444444444444"
 
 func storyFlow(name, prefix string) kernel.Flow {
 	return kernel.Flow{Name: name, Kind: "story", Prefix: prefix, Version: 1, Start: "backlog",
@@ -130,8 +132,9 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(moved, revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("station removed under items: %v", err)
 	}
-	// Keeping the station but changing the route is a change: it needs a
-	// higher version, and until migration exists, no items in flight.
+	// Keeping the station but changing the route still needs a higher version.
+	// A version increase applies while items stand on stations that still
+	// exist. Removing a station is the case that needs a migration map.
 	rerouted := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"))
 	st = rerouted.Workflows["delivery"]
 	st.Stations = map[string]kernel.Station{"backlog": {Next: "review"}, "review": {Next: "done"}, "done": {Terminal: true}}
@@ -140,20 +143,20 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "without a version increase") {
 		t.Fatalf("changed next at the same version: %v", err)
 	}
-	st.Version = 2
-	rerouted.Workflows["delivery"] = st
-	if _, err := f.ApplyPolicy("bob", "", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
-		t.Fatalf("changed workflow under items in flight: %v", err)
-	}
 	if ledgerBytes(t, f) != unchanged {
 		t.Fatal("a refused apply changed the ledger")
 	}
-	// A changed workflow with no items in flight applies at a higher version.
+	st.Version = 2
+	rerouted.Workflows["delivery"] = st
+	if _, err := f.ApplyPolicy("bob", "", source(rerouted, revC, nil)); err != nil {
+		t.Fatalf("a higher version may change a workflow whose in-flight stations still exist: %v", err)
+	}
+	// The docs item is in flight on backlog, which this candidate keeps.
 	docs := rerouted.Workflows["docs"]
 	docs.Version, docs.Stations = 2, map[string]kernel.Station{"backlog": {Next: "done", Gates: nil}, "done": {Terminal: true}, "spare": {Terminal: true}}
-	widened := process(storyFlow("delivery", "sto"), docs)
-	if _, err := f.ApplyPolicy("bob", "", source(widened, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
-		t.Fatalf("docs has an item in flight: %v", err)
+	widened := process(st, docs)
+	if _, err := f.ApplyPolicy("bob", "", source(widened, revD, nil)); err != nil {
+		t.Fatalf("docs stations still exist under the item in flight: %v", err)
 	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "tsk"), storyFlow("docs", "tsk")), revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("prefix changed under items: %v", err)
@@ -643,5 +646,172 @@ func TestBootstrapDoneIsTheOwners(t *testing.T) {
 		if _, err := ParseStory([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+func deliveryLine(version int, side bool) kernel.Flow {
+	stations := map[string]kernel.Station{
+		"backlog": {Next: "done"},
+		"done":    {Terminal: true},
+	}
+	if side {
+		stations["backlog"] = kernel.Station{Next: "side"}
+		stations["side"] = kernel.Station{Next: "done"}
+		stations["other"] = kernel.Station{Next: "done"}
+	}
+	return kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: version, Start: "backlog", Stations: stations}
+}
+
+func mapSide(flow kernel.Flow, from, old, next string) kernel.Flow {
+	flow.Migrate.From = map[string]struct{ Stations map[string]string }{
+		from: {Stations: map[string]string{old: next}},
+	}
+	return flow
+}
+
+// A removed station with in-flight work stays refused without a migration map
+// and moves, fencing the lease, when the candidate maps it. The move is one
+// transaction with the policy: one unmapped station refuses the whole apply.
+func TestMigrationMapMovesStationsAtomically(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", "", source(process(deliveryLine(1, true)), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	stay, err := f.NewStory("bob", StoryFile{Title: "stays on backlog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	move, err := f.NewStory("bob", StoryFile{Title: "leaves side"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.NewStory("bob", StoryFile{Title: "leaves other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.update(func(s *State) error {
+		// A lease and a hold cannot share an item (validateState). The lease
+		// proves fencing; the hold, on the other moved item, proves it stays.
+		s.Items[move.ID].Station = "side"
+		s.Items[move.ID].Epoch = 4
+		s.Items[move.ID].Lease = &Lease{Owner: "claude", Epoch: 4, Until: time.Now().Add(time.Hour).UnixMilli()}
+		s.Items[other.ID].Station = "other"
+		s.Items[other.ID].Hold = &Hold{Station: "other", Obligation: "keep"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// side is gone; other remains, so the only in-flight removal is side.
+	noSide := deliveryLine(2, true)
+	delete(noSide.Stations, "side")
+	noSide.Stations["backlog"] = kernel.Station{Next: "other"}
+	before := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", "", source(process(noSide), revB, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("removed a station with no map: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	mapped := mapSide(noSide, "1", "side", "backlog")
+	mapped.Version = 1
+	if _, err := f.ApplyPolicy("bob", "", source(process(mapped), revB, nil)); err == nil || !strings.Contains(err.Error(), "version") {
+		t.Fatalf("changed workflow without a version increase: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	// other is removed too and has no map: nothing moves, including side.
+	partial := mapSide(deliveryLine(2, false), "1", "side", "backlog")
+	if _, err := f.ApplyPolicy("bob", "", source(process(partial), revB, nil)); err == nil || !strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("one unmapped station: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a partial map changed the ledger")
+	}
+	both := mapSide(deliveryLine(2, false), "1", "side", "backlog")
+	both.Migrate.From["1"].Stations["other"] = "backlog"
+	rep, err := f.ApplyPolicy("bob", "", source(process(both), revB, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Migrated) != 2 {
+		t.Fatalf("migrated: %+v", rep.Migrated)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Items[stay.ID].Station != "backlog" || s.Items[stay.ID].Lease != nil {
+		t.Fatalf("story on a station that still exists: %+v", s.Items[stay.ID])
+	}
+	moved := s.Items[move.ID]
+	if moved.Station != "backlog" || moved.Lease != nil || moved.Epoch != 5 || moved.Hold != nil {
+		t.Fatalf("migrated item: %+v", moved)
+	}
+	held := s.Items[other.ID]
+	if held.Station != "backlog" || held.Hold == nil || held.Hold.Obligation != "keep" {
+		t.Fatalf("other item: %+v", held)
+	}
+	var mig *Event
+	for i := range s.Events {
+		if s.Events[i].Operation == "item.migrate" && s.Events[i].Subject == move.ID {
+			mig = &s.Events[i]
+		}
+	}
+	if mig == nil || mig.Epoch != 4 || !strings.Contains(mig.Evidence, `"from":"side"`) || !strings.Contains(mig.Evidence, `"fenced_epoch":4`) {
+		t.Fatalf("migrate event: %+v", mig)
+	}
+}
+
+// Once a workflow has an apply station, a person cannot apply. An item
+// standing at that station can, and the event names the item.
+func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
+	f := ownedLedger(t)
+	ship := kernel.Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "apply",
+		Stations: map[string]kernel.Station{"apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto"), ship), revB, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("bob", StoryFile{Title: "process change", Workflow: "substrate"})
+	if err != nil || r.Item.Station != "apply" {
+		t.Fatalf("placed: %+v %v", r.Item, err)
+	}
+	plain, err := f.NewStory("bob", StoryFile{Title: "ordinary", Workflow: "delivery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ship.Version = 2
+	before := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto"), ship), revC, nil)); !errors.Is(err, ErrPolicyWriter) {
+		t.Fatalf("a person applied after the substrate workflow: %v", err)
+	}
+	if _, err := f.ApplyFromStation("claude", plain.ID, "", source(process(storyFlow("delivery", "sto"), ship), revC, nil)); err == nil || !strings.Contains(err.Error(), "apply") {
+		t.Fatalf("apply from a delivery station: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	rep, err := f.ApplyFromStation("claude", r.ID, "", source(process(storyFlow("delivery", "sto"), ship), revC, nil))
+	if err != nil || rep.Via != r.ID || rep.Revision != revC {
+		t.Fatalf("apply from the station: %+v %v", rep, err)
+	}
+	s, err := f.Snapshot()
+	if err != nil || s.Policy.Revision != revC || s.Items[r.ID].Station != "apply" {
+		t.Fatalf("after apply: %+v %v", s.Policy, err)
+	}
+	found := false
+	for _, e := range s.Events {
+		if e.Operation == "policy.apply" && e.Subject == revC && strings.Contains(e.Evidence, `"via":"`+r.ID+`"`) && e.Actor == "claude" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("policy.apply did not name the item")
 	}
 }

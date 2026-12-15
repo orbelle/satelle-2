@@ -61,6 +61,13 @@ type AppliedPolicy struct {
 	// Shapes are the item kinds' declared shapes (kinds/): placement numbers
 	// a story's acceptance criteria from them.
 	Shapes map[string]kernel.Shape `json:",omitempty"`
+	// Jidoka is the applied repeat-fault limit. Zero Repeat opens nothing.
+	Jidoka struct {
+		Repeat             int
+		Window, Correction string
+	} `json:",omitempty"`
+	// Requests are the applied Andon policies. Empty means agents cannot ask.
+	Requests kernel.RequestDeclarations `json:",omitempty"`
 }
 
 type State struct {
@@ -137,6 +144,28 @@ type Item struct {
 	WorkflowScope, UnitRevision, UnitEvidence     string
 	// Git is a kernel item's story branch as the hub recorded it (stage 4).
 	Git *StoryGit `json:",omitempty"`
+	// Andon is set on a request item (kind request): the question, its
+	// policy and, once a person answers, the answer.
+	Andon *Andon `json:",omitempty"`
+}
+
+// Andon is one request raised by an agent or a gate. Status is forwarded
+// (a person may answer), delegated (the policy settles it), or answered.
+type Andon struct {
+	Policy, Mode, Role, Kind, Question, Why string
+	Options                                 []AndonOption
+	Item                                    string
+	Status                                  string
+	Answer, AnsweredBy, Receipt             string
+	Verdict, Screener, Family               string
+	Unscreened                              bool
+}
+
+// AndonOption is one answer a decision request accepts.
+type AndonOption struct {
+	ID          string `toml:"id"`
+	Label       string `toml:"label"`
+	Consequence string `toml:"consequence"`
 }
 
 // Criterion is one acceptance criterion: its ledger address and text.
