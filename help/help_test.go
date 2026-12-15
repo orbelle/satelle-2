@@ -168,6 +168,31 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 	}
 }
 
+// AC6 (x02 B7): help stories and help commands document story close and
+// story cancel, and cancel is no longer listed as a later stage.
+func TestHelpDocumentsCloseAndCancel(t *testing.T) {
+	for _, name := range []string{"stories", "commands"} {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("missing topic %s", name)
+		}
+		for _, want := range []string{"satelle story close ID --landed REV --why REASON", "satelle story cancel ID --why REASON [--superseded-by OTHER]"} {
+			if !strings.Contains(topic.Body, want) {
+				t.Errorf("help %s lacks %q", name, want)
+			}
+		}
+	}
+	commands, _ := Lookup("commands")
+	_, later, ok := strings.Cut(commands.Body, "Later stages:")
+	if !ok {
+		t.Fatal("help commands lists no later stages")
+	}
+	later, _, _ = strings.Cut(later, "\n\n")
+	if strings.Contains(later, "cancel") {
+		t.Fatalf("help commands still lists cancel as a later stage: %s", later)
+	}
+}
+
 // AC4: help release and help workflows document the [driver] Git identity,
 // the forge marking a pull request merged under the pushing credential when
 // the land push brings its head to main, the driver/bot credential needed for
