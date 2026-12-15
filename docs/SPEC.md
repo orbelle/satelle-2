@@ -102,7 +102,7 @@ authority.local.toml, found from any worktree via git rev-parse --git-common-dir
     [members.self]
     origin = "git@github.com:orbelle/satelle-2-factory.git"
     [members.satelle-2]
-    origin = "git@github.com:orbelle/satelle.git"
+    origin = "git@github.com:orbelle/satelle-2.git"
     main = "main"
     default_workflow = "delivery"
     [members.satelle-2.commands]          # named commands, run with sh -c in a worktree
