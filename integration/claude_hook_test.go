@@ -1,0 +1,284 @@
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+// Recorded Claude Code hook inputs (testdata/claude) are run through the
+// command the installed settings.json registers, so the shim, the binary and
+// the ledger are exercised together.
+type claudeRepo struct {
+	t    *testing.T
+	bin  string
+	root string
+	cfg  map[string]any
+}
+
+func newClaudeRepo(t *testing.T) *claudeRepo {
+	t.Helper()
+	dir := testutil.TempDir(t)
+	bin := testutil.Executable(dir, "satelle")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	root := filepath.Join(dir, "repo")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &claudeRepo{t: t, bin: bin, root: root}
+	c.git("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.satelle(nil, "init")
+	c.git("add", ".")
+	c.git("commit", "-q", "-m", "init")
+	return c
+}
+
+func (c *claudeRepo) git(args ...string) string {
+	c.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = c.root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		c.t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (c *claudeRepo) satelle(stdin []byte, args ...string) string {
+	c.t.Helper()
+	cmd := exec.Command(c.bin, args...)
+	cmd.Dir, cmd.Stdin = c.root, bytes.NewReader(stdin)
+	cmd.Env = append(os.Environ(), "HOME="+filepath.Dir(c.root))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		c.t.Fatalf("satelle %v: %v %s", args, err, out)
+	}
+	return string(out)
+}
+
+// shim runs the command settings.json registers for event, with a fixture on
+// stdin, as Claude Code does: a shell, CLAUDE_PROJECT_DIR set. It returns stdout
+// and fails the test unless the exit status is 0.
+func (c *claudeRepo) shim(event, fixture string, env ...string) string {
+	c.t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "claude", fixture))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	in := strings.ReplaceAll(string(b), "__CWD__", jsonEscaped(c.root))
+	cfg := map[string]any{}
+	data, err := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	json.Unmarshal(data, &cfg)
+	command := cfg["hooks"].(map[string]any)[event].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir, cmd.Stdin = c.root, strings.NewReader(in)
+	cmd.Env = append(os.Environ(), append([]string{"CLAUDE_PROJECT_DIR=" + c.root, "SATELLE_BIN=" + c.bin}, env...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		c.t.Fatalf("%s hook must exit 0, got %v (stderr %s)", event, err, stderr.String())
+	}
+	return stdout.String()
+}
+
+// jsonEscaped returns s as it must appear inside a JSON string literal, so a
+// Windows path with backslashes is valid in a fixture.
+func jsonEscaped(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
+}
+
+func (c *claudeRepo) events(op string) []factory.Event {
+	c.t.Helper()
+	s, err := factory.ReadSnapshot(filepath.Join(c.root, ".satelle", "runtime"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var out []factory.Event
+	for _, e := range s.Events {
+		if e.Operation == op {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
+	c := newClaudeRepo(t)
+	out := c.satelle(nil, "install", "--harness", "claude")
+	if !strings.Contains(out, "Blank install") {
+		t.Fatalf("install output: %s", out)
+	}
+	ctx := c.shim("SessionStart", "session_start.json")
+	var v struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	if err := json.Unmarshal([]byte(ctx), &v); err != nil || v.HookSpecificOutput.HookEventName != "SessionStart" ||
+		!strings.Contains(v.HookSpecificOutput.AdditionalContext, "no workflow yet") {
+		t.Fatalf("SessionStart output: %q %v", ctx, err)
+	}
+	// File tool, Bash and Claude Code Mode (REPL): all allowed, with no decision printed.
+	for _, f := range []string{"pre_write.json", "pre_edit_satelle.json", "pre_bash.json", "pre_repl.json"} {
+		if out := c.shim("PreToolUse", f); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: blank install must print nothing, got %q", f, out)
+		}
+	}
+	if out := c.shim("UserPromptSubmit", "user_prompt_submit.json"); strings.TrimSpace(out) != "" {
+		t.Errorf("context was already delivered: %q", out)
+	}
+	if err := os.WriteFile(filepath.Join(c.root, "notes.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.git("add", "notes.txt")
+	c.git("commit", "-q", "-m", "notes")
+	c.shim("Stop", "stop.json")
+	c.shim("SessionEnd", "session_end.json")
+	seen := c.events("session.seen")
+	if len(seen) != 1 || !strings.Contains(seen[0].Evidence, `"commits":1`) || !strings.Contains(seen[0].Evidence, "notes.txt") || seen[0].Session != "sess-fixture-1" {
+		t.Fatalf("session.seen: %+v", seen)
+	}
+	if n := len(c.events("would_refuse")); n != 0 {
+		t.Fatalf("blank install: %d would_refuse", n)
+	}
+	if st := c.satelle(nil, "status"); !strings.Contains(st, "session.seen") {
+		t.Fatal("status does not show the recorded session")
+	}
+	// uninstall leaves the repository as it was
+	c.satelle(nil, "uninstall", "--harness", "claude")
+	if _, err := os.Stat(filepath.Join(c.root, ".claude", "settings.json")); !os.IsNotExist(err) {
+		t.Fatal("settings.json created by install must be removed by uninstall")
+	}
+}
+
+func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
+	c := newClaudeRepo(t)
+	c.satelle(nil, "install", "--harness", "claude")
+	runtime := filepath.Join(c.root, ".satelle", "runtime")
+	// 1. The binary cannot be found: allow, and leave a line for the next run.
+	if out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN=/nonexistent/satelle"); strings.TrimSpace(out) != "" {
+		t.Fatalf("missing binary must print nothing: %q", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(runtime, "hook-gaps.log")); !strings.Contains(string(b), "binary not found") {
+		t.Fatalf("gap not left: %q", b)
+	}
+	// 2. The ledger is unreadable: the hook still exits 0, prints nothing, and notes the gap.
+	state := filepath.Join(runtime, "state.json")
+	good, _ := os.ReadFile(state)
+	if err := os.WriteFile(state, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := c.shim("SessionStart", "session_start.json"); strings.TrimSpace(out) != "" {
+		t.Fatalf("a crashed hook prints nothing: %q", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(runtime, "hook-gaps.log")); !strings.Contains(string(b), "SessionStart") {
+		t.Fatalf("crash not noted: %q", b)
+	}
+	// 3. Garbage on stdin.
+	cmd := exec.Command(c.bin, "hook", "claude", "PreToolUse")
+	cmd.Dir, cmd.Stdin = c.root, strings.NewReader("}{")
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+c.root)
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("garbage input: %v %q", err, out)
+	}
+	// 4. The next healthy run records every gap.
+	if err := os.WriteFile(state, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.shim("SessionStart", "session_start.json")
+	if n := len(c.events("hook.gap")); n != 3 {
+		t.Fatalf("want 3 hook.gap events, got %d", n)
+	}
+	// 5. Outside any Satelle repository the hook is silent and succeeds.
+	cmd = exec.Command(c.bin, "hook", "claude", "SessionStart")
+	cmd.Dir, cmd.Stdin = testutil.TempDir(t), strings.NewReader("{}")
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR=")
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("no project: %v %q", err, out)
+	}
+}
+
+func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
+	c := newClaudeRepo(t)
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("commit", "-q", "-m", "policy")
+	rev := c.git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(c.root, ".satelle", "runtime", "applied-policy"), []byte(rev+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := c.satelle(nil, "install", "--harness", "claude")
+	if !strings.Contains(out, "claude --settings ") {
+		t.Fatalf("install must print the --settings path: %s", out)
+	}
+	cfg := map[string]any{}
+	data, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
+	json.Unmarshal(data, &cfg)
+	perms := cfg["permissions"].(map[string]any)
+	if got := perms["allow"].([]any); len(got) != 1 || got[0] != "Bash(go test ./...)" {
+		t.Fatalf("allow derives only from the stations' named commands: %v", got)
+	}
+	if !strings.Contains(c.shim("SessionStart", "session_start.json"), rev[:12]) {
+		t.Fatal("context must name the applied revision")
+	}
+	// Observe mode: every one of these is allowed (nothing printed).
+	for _, f := range []string{"pre_write.json", "pre_edit_satelle.json", "pre_bash.json", "pre_repl.json"} {
+		if out := c.shim("PreToolUse", f); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: observe mode must not emit a decision: %q", f, out)
+		}
+	}
+	refuse := c.events("would_refuse")
+	if len(refuse) != 1 || !strings.Contains(refuse[0].Evidence, "protected-path") {
+		t.Fatalf("would_refuse (file tools only; Bash and REPL are not judged): %+v", refuse)
+	}
+}
+
+// A Write whose body exceeds the old 4 MiB read limit is judged on its path.
+func TestClaudeHookJudgesLargeWrite(t *testing.T) {
+	c := newClaudeRepo(t)
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n"
+	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\nnext = \"done\"\n[stations.done]\nterminal = true\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
+		os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("commit", "-q", "-m", "policy")
+	os.WriteFile(filepath.Join(c.root, ".satelle", "runtime", "applied-policy"), []byte(c.git("rev-parse", "HEAD")+"\n"), 0o600)
+	payload, _ := json.Marshal(map[string]any{"session_id": "big", "cwd": c.root, "hook_event_name": "PreToolUse", "tool_name": "Write",
+		"tool_input": map[string]any{"file_path": filepath.Join(c.root, ".satelle", "satelle.toml"), "content": strings.Repeat("x", 5<<20)}})
+	if out := c.satelle(payload, "hook", "claude", "PreToolUse"); strings.TrimSpace(out) != "" {
+		t.Fatalf("observe mode prints no decision: %q", out)
+	}
+	if ev := c.events("would_refuse"); len(ev) != 1 || !strings.Contains(ev[0].Evidence, "protected-path") {
+		t.Fatalf("a large write must be judged, not a gap: %+v", ev)
+	}
+	if gaps := c.events("hook.gap"); len(gaps) != 0 {
+		t.Fatalf("unexpected gaps: %+v", gaps)
+	}
+}

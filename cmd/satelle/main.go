@@ -49,13 +49,6 @@ func readJSON(path string, out any) error {
 func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
 func run(ctx context.Context) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if filepath.Base(exe) == hookName() {
-		return runHook(exe)
-	}
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
 	server := flag.String("server", "", "remote authority URL (instead of -dir)")
 	token := flag.String("token-file", "", "file containing this actor's token")
@@ -63,14 +56,12 @@ func run(ctx context.Context) error {
 	forge := flag.String("forge", "", "existing disposable forge directory for the delivery example")
 	config := flag.String("config", "", "factory JSON for commission, diagnose or configure (project default: .satelle/factory.json)")
 	auth := flag.String("authority", "", "independent principal map for commission")
-	actor := flag.String("actor", "", "principal for do, hook, configure or work")
+	actor := flag.String("actor", "", "principal for do, configure or work")
 	runner := flag.String("runner", "", "local integration and outcome adapter (absolute executable)")
 	adapter := flag.String("adapter", "", "worker station adapter (absolute executable)")
 	loop := flag.Bool("loop", false, "keep claiming work until interrupted")
 	repo := flag.String("repo", "", "worker repository filter or exact agent workflow key")
-	harness := flag.String("harness", "", "agent client: claude or grok")
-	checkout := flag.String("checkout", "", "agent checkout root (factory itself or sibling)")
-	session := flag.String("session", "", "native agent session ID for bind-agent")
+	harness := flag.String("harness", "", "agent client for install/uninstall: claude")
 	station := flag.String("station", "", "worker station filter")
 	goal := flag.String("goal", "", "offer the current actor for automatic shared delivery of this goal")
 	stage := flag.String("stage", "", "destination directory for staged adoption")
@@ -80,9 +71,8 @@ func run(ctx context.Context) error {
                                        recording you as owner (or a bare -dir ledger)
   story new FILE                       Raise a story from a story file (- for stdin)
   status [--json]                      Full ledger state, or the monitor frame (--json)
-  install-hook | hook                  Install local pre-action launcher or check one action
-  agent-hooks | check-agent            Print or verify project hooks (-repo -checkout -harness)
-  bind-agent                           Host binds a session to a lease (JSON on stdin)
+  install | uninstall --harness LIST   Register or remove the repository's harness hooks (claude)
+  hook claude EVENT                    Hook shim target: reads the harness JSON on stdin, never fails
   commission | diagnose | configure     Load or inspect declared substrate
   example | commission-example         Print or opt into disposable delivery example
   do [file]                            Submit a JSON command (default stdin)
@@ -95,6 +85,16 @@ func run(ctx context.Context) error {
 	op := flag.Arg(0)
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
+	}
+	if op == "hook" {
+		return hookCommand(flag.Args()[1:])
+	}
+	if op == "install" || op == "uninstall" {
+		args := flag.Args()[1:]
+		if *harness != "" { // -harness given before the command
+			args = append([]string{"--harness", *harness}, args...)
+		}
+		return harnessCommand(op, args)
 	}
 	rest := flag.Args()
 	if len(rest) > 0 {
@@ -122,18 +122,10 @@ func run(ctx context.Context) error {
 	if *server == "" && *token != "" {
 		return errors.New("-token-file requires -server")
 	}
-	switch op {
-	case "agent-hooks", "check-agent", "bind-agent":
-		if *server != "" || *dir != "" || *auth != "" || *config != "" {
-			return errors.New("project agent commands use the local commissioned project only")
-		}
-		return agentCommand(op, *harness, *checkout, *repo, *actor, *session)
-	default:
-		if *harness != "" || *checkout != "" || *session != "" {
-			return errors.New("-harness, -checkout and -session require a project agent command")
-		}
+	if *harness != "" {
+		return errors.New("-harness is only for install and uninstall")
 	}
-	if (op == "do" || op == "configure" || op == "work" || op == "hook") && *actor == "" {
+	if (op == "do" || op == "configure" || op == "work") && *actor == "" {
 		return errors.New("-actor required")
 	}
 	if op == "init" {
@@ -173,11 +165,6 @@ func run(ctx context.Context) error {
 			}
 		}
 		switch op {
-		case "install-hook":
-			if _, err := factory.Open(*dir); err != nil {
-				return err
-			}
-			return installHook(*dir)
 		case "preview", "stage":
 			if *stage == "" {
 				return errors.New("-stage required")
@@ -279,8 +266,6 @@ func run(ctx context.Context) error {
 		a = f
 	}
 	switch op {
-	case "hook":
-		return checkHook(a, *actor)
 	case "do":
 		path := flag.Arg(1)
 		if path == "" {

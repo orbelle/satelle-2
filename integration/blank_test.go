@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -50,11 +49,6 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 		t.Fatalf("unexpected installation files: %v %v", entries, err)
 	}
 	call(false, `{"Op":"submit","ID":"job"}`, "-actor", "worker", "do")
-	call(true, "", "install-hook")
-	call(false, "", "install-hook")
-	hook := testutil.Executable(dir, "pre-action")
-	event := `{"ID":"job","Repo":"notes","Station":"draft","Epoch":1,"Tool":"write"}`
-	run(false, event, hook)
 	cfg, auth := filepath.Join(root, "flows.json"), filepath.Join(root, "authority.json")
 	if err := os.WriteFile(cfg, []byte(`{"Name":"press","Substrate":"workflows","Workflows":{
 		"notes":{"Start":"draft","Stations":{"draft":{"Role":"writer","Next":"ready","Tools":["write"]},"ready":{}}}
@@ -69,24 +63,8 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	call(false, "", "-config", cfg, "-authority", auth, "commission")
 	call(false, `{"Op":"submit","ID":"job","Repo":"notes"}`, "-actor", "worker", "do")
 	call(true, `{"Op":"submit","ID":"job","Repo":"notes"}`, "-actor", "machine", "do")
-	run(false, event, hook)
 	call(true, `{"Op":"claim","ID":"job"}`, "-actor", "machine", "do")
-	before := call(true, "", "status")
-	run(true, event, hook)
-	for _, bad := range []string{
-		strings.Replace(event, "write", "publish", 1),
-		strings.Replace(event, "notes", "other", 1),
-		strings.Replace(event, "draft", "ready", 1),
-		strings.Replace(event, ":1", ":2", 1),
-		`{"Op":"advance"}`, event + event,
-	} {
-		run(false, bad, hook)
-	}
-	if !bytes.Equal(before, call(true, "", "status")) {
-		t.Fatal("hook unexpectedly changed workflow or ledger")
-	}
 	call(false, `{"Op":"fault","ID":"job","Epoch":1,"Evidence":"missing input"}`, "-actor", "machine", "do")
-	run(false, event, hook)
 	if entries, err := os.ReadDir(repo); err != nil || len(entries) != 0 {
 		t.Fatalf("touched agent home or repository: %v %v", entries, err)
 	}

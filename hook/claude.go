@@ -1,0 +1,725 @@
+// Package hook implements the Claude Code hook protocol in observe mode
+// (SPEC 9, appendix E), the per-repository registration and the auto-mode
+// generation. It decides nothing from files in the worktree: the policy is read
+// at the applied revision through git, and the ledger through package factory.
+//
+// What a Claude Code PreToolUse hook sees, verified against the Claude Code
+// hooks documentation (v2.1.347 era), and therefore what this package can and
+// cannot do:
+//
+//   - File tools (Write, Edit, MultiEdit, NotebookEdit): tool_input.file_path
+//     (notebook_path for NotebookEdit). The path is seen, never the bytes written.
+//     These are the only calls pre-action refusal covers.
+//   - Bash: tool_input.command, the shell text. Satelle does not parse shell for
+//     meaning (SPEC 9.1), so every path a command writes is invisible here; shell
+//     writes are caught by the after-action tripwire (stage 4) or not at all.
+//   - Claude Code Mode: the only model-facing tool is REPL and its input is one
+//     JavaScript source string in tool_input.code. The source is seen as text;
+//     the paths it writes are not. Per the Code Mode documentation, tool calls the
+//     script makes through the harness (Write, Bash, MCP tools) reach hooks again
+//     under their usual tool names, so file-tool and Bash calls made from a
+//     script are still seen individually; direct filesystem writes from the
+//     script (node fs, child processes it spawns itself) are not. doctor --live
+//     must confirm the REPL input field per Claude Code version (appendix E).
+//   - Nothing seen here can be refused in observe mode, and in observe mode this
+//     package never emits a decision: emitting permissionDecision "allow" would
+//     skip the user's own permission prompts, which Satelle must not do.
+package hook
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// Input is the part of Claude Code's hook stdin Satelle reads (fields are the
+// documented ones: session_id, cwd, hook_event_name, source, prompt, tool_name,
+// tool_input). Unknown fields are ignored: the harness adds fields over time.
+type Input struct {
+	SessionID string          `json:"session_id"`
+	Cwd       string          `json:"cwd"`
+	Event     string          `json:"hook_event_name"`
+	Source    string          `json:"source"`
+	Reason    string          `json:"reason"`
+	ToolName  string          `json:"tool_name"`
+	ToolInput json.RawMessage `json:"tool_input"`
+}
+
+type toolInput struct {
+	FilePath     string `json:"file_path"`
+	NotebookPath string `json:"notebook_path"`
+	Command      string `json:"command"`
+	Code         string `json:"code"`
+}
+
+var (
+	reString = func(key string) *regexp.Regexp {
+		return regexp.MustCompile(`"` + key + `"\s*:\s*("(?:[^"\\]|\\.)*")`)
+	}
+	reSession, reCwd, reEvent, reTool = reString("session_id"), reString("cwd"), reString("hook_event_name"), reString("tool_name")
+	reFile, reNotebook                = reString("file_path"), reString("notebook_path")
+)
+
+// recoverInput salvages a PreToolUse payload that is not valid JSON, typically
+// a Write or Edit whose body was cut off by a size limit. The path of a file
+// tool is in the first bytes, so a large write is still judged on its path
+// instead of failing open as a gap. Only a payload that names a session, a file
+// tool and a path is recovered.
+func recoverInput(b []byte) (Input, bool) {
+	str := func(re *regexp.Regexp) string {
+		m := re.FindSubmatch(b)
+		if m == nil {
+			return ""
+		}
+		var s string
+		if json.Unmarshal(m[1], &s) != nil {
+			return ""
+		}
+		return s
+	}
+	in := Input{SessionID: str(reSession), Cwd: str(reCwd), Event: str(reEvent), ToolName: str(reTool)}
+	ti := toolInput{FilePath: str(reFile), NotebookPath: str(reNotebook)}
+	if in.SessionID == "" || !fileWriteTools[in.ToolName] || firstNonEmpty(ti.FilePath, ti.NotebookPath) == "" {
+		return Input{}, false
+	}
+	in.ToolInput, _ = json.Marshal(ti)
+	return in, true
+}
+
+// Env is what the binary supplies. Everything is a field so tests need no
+// harness, home directory or network.
+type Env struct {
+	Root    string // repository top level (physical path)
+	Project string // Root/.satelle
+	// Applied returns the applied policy revision, "" for a blank install. It
+	// is the single seam to the policy-apply work: until apply records a
+	// revision in the ledger, cmd/satelle reads runtime/applied-policy.
+	Applied func() (string, error)
+	Host    string
+	Now     func() time.Time
+	// Mode is observe or enforce. The binary passes observe: stage 3 refuses nothing.
+	Mode kernel.Mode
+}
+
+func (e Env) runtime() string { return filepath.Join(e.Project, "runtime") }
+
+// gapAfter is how long a session with no end event may be silent before the
+// next SessionStart records it as a gap.
+const gapAfter = 6 * time.Hour
+
+// Handle runs one hook event and returns what to print on stdout. An error is
+// not a refusal: the caller allows the action, records the gap and exits 0.
+func Handle(e Env, event string, stdin []byte) ([]byte, error) {
+	var in Input
+	if err := json.Unmarshal(stdin, &in); err != nil {
+		rec, ok := recoverInput(stdin)
+		if !ok {
+			return nil, fmt.Errorf("unreadable %s input: %w", event, err)
+		}
+		in = rec
+	}
+	if in.Event != "" && in.Event != event {
+		return nil, fmt.Errorf("event %s delivered to the %s handler", in.Event, event)
+	}
+	if in.SessionID == "" {
+		return nil, errors.New("hook input has no session_id")
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	f, err := factory.Open(e.runtime())
+	if err != nil {
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
+	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
+	h := &handler{Env: e, in: in, f: f}
+	h.recordGaps()
+	switch event {
+	case "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd":
+		// The session record is load/modify/save; parallel Stop and SessionEnd
+		// must not lose each other's update (a cleared Recorded flag).
+		unlock, err := h.lockSessions()
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	switch event {
+	case "SessionStart":
+		return h.sessionStart()
+	case "UserPromptSubmit":
+		return h.prompt()
+	case "PreToolUse":
+		return h.preToolUse()
+	case "Stop":
+		return nil, h.snapshot(false)
+	case "SessionEnd":
+		return nil, h.finish("session-end")
+	case "PostToolUse":
+		// The tripwire runs here from stage 4; observe mode has nothing to do.
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unknown event %q", event)
+}
+
+type handler struct {
+	Env
+	in Input
+	f  *factory.Factory
+}
+
+func output(event, context string) ([]byte, error) {
+	return json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": event, "additionalContext": context}})
+}
+
+// Deny is the only way Claude Code is told to refuse: exit 0 with this JSON,
+// never exit 2 (SPEC 9.3). Observe mode never calls it.
+func Deny(reason string) []byte {
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
+	return b
+}
+
+// ---- sessions ---------------------------------------------------------
+
+type session struct {
+	Harness, Session, Host, Cwd string
+	Source                      string
+	Start, StartHEAD            string
+	LastEvent                   string
+	End, EndHEAD                string
+	Commits, FilesChanged       int
+	Files                       []string
+	ContextSent                 bool
+	LastStory                   string
+	Recorded                    bool
+	Gap                         string `json:",omitempty"`
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+func (h *handler) sessionPath(id string) string {
+	return filepath.Join(h.runtime(), "hook", "sessions", unsafeName.ReplaceAllString(id, "_")+".json")
+}
+
+func (h *handler) load(id string) (*session, error) {
+	b, err := os.ReadFile(h.sessionPath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s session
+	return &s, json.Unmarshal(b, &s)
+}
+
+func (h *handler) save(s *session) error {
+	p := h.sessionPath(s.Session)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(s)
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// lockSessions serialises session-record updates across hook processes.
+func (h *handler) lockSessions() (func(), error) {
+	dir := filepath.Join(h.runtime(), "hook")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "sessions.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := hostfs.Lock(lock); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
+}
+
+func (h *handler) stamp() string { return h.Now().UTC().Format(time.RFC3339) }
+
+func (h *handler) git(args ...string) string {
+	return gitOut(h.Root, args...)
+}
+
+// open returns this session's record, creating it (start HEAD) on first sight.
+func (h *handler) open() (*session, error) {
+	s, err := h.load(h.in.SessionID)
+	if err != nil || s != nil {
+		return s, err
+	}
+	s = &session{Harness: "claude", Session: h.in.SessionID, Host: h.Host, Cwd: h.in.Cwd, Source: h.in.Source,
+		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp()}
+	return s, nil
+}
+
+// snapshot refreshes the end state: end HEAD, commits since start and files
+// changed (committed since start plus uncommitted). Stop fires every turn, so
+// this only updates the local record; the ledger record is written once.
+func (h *handler) snapshot(final bool) error {
+	s, err := h.open()
+	if err != nil {
+		return err
+	}
+	s.LastEvent, s.End = h.stamp(), h.stamp()
+	s.EndHEAD = h.git("rev-parse", "HEAD")
+	files := map[string]bool{}
+	if s.StartHEAD != "" && s.EndHEAD != "" {
+		fmt.Sscan(h.git("rev-list", "--count", s.StartHEAD+".."+s.EndHEAD), &s.Commits)
+		for _, p := range strings.Split(h.git("diff", "--name-only", s.StartHEAD, s.EndHEAD), "\n") {
+			if p != "" {
+				files[p] = true
+			}
+		}
+	}
+	for _, l := range strings.Split(h.git("status", "--porcelain", "--untracked-files=all"), "\n") {
+		if len(l) > 3 {
+			files[strings.Trim(l[3:], "\"")] = true
+		}
+	}
+	s.Files = []string{}
+	for p := range files {
+		s.Files = append(s.Files, p)
+	}
+	sort.Strings(s.Files)
+	s.FilesChanged = len(s.Files)
+	if len(s.Files) > 100 {
+		s.Files = s.Files[:100]
+	}
+	return h.save(s)
+}
+
+// finish writes the one session.seen record. A second call is a no-op, both
+// through the local flag and the ledger's once rule.
+func (h *handler) finish(how string) error {
+	if err := h.snapshot(true); err != nil {
+		return err
+	}
+	s, err := h.load(h.in.SessionID)
+	if err != nil || s == nil {
+		return err
+	}
+	return h.record(s, how)
+}
+
+func (h *handler) record(s *session, how string) error {
+	if s.Recorded {
+		return nil
+	}
+	f := *h.f
+	f.Origin = factory.Origin{Host: s.Host, Session: s.Session}
+	_, err := f.Observe(factory.OpSessionSeen, s.Session, map[string]any{
+		"harness": s.Harness, "session": s.Session, "host": s.Host, "cwd": s.Cwd,
+		"start": s.Start, "end": s.End, "start_head": s.StartHEAD, "end_head": s.EndHEAD,
+		"commits": s.Commits, "files_changed": s.FilesChanged, "files": s.Files, "ended": how, "gap": s.Gap}, true)
+	if err != nil {
+		return err
+	}
+	s.Recorded = true
+	return h.save(s)
+}
+
+// sweep records sessions that never reported an end (a crashed client, a
+// killed terminal), marked as gaps, so each session still appears once.
+func (h *handler) sweep() {
+	entries, _ := os.ReadDir(filepath.Dir(h.sessionPath("x")))
+	for _, en := range entries {
+		if !strings.HasSuffix(en.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(h.sessionPath("x")), en.Name()))
+		var s session
+		if err != nil || json.Unmarshal(b, &s) != nil || s.Recorded || s.Session == h.in.SessionID {
+			continue
+		}
+		if last, err := time.Parse(time.RFC3339, s.LastEvent); err == nil && h.Now().Sub(last) > gapAfter {
+			s.Gap = "no session end seen"
+			if s.End == "" {
+				s.End = s.LastEvent
+			}
+			h.record(&s, "swept")
+		}
+	}
+}
+
+// recordGaps turns lines the shim appended when it could not run the binary,
+// and lines runHook appended when the handler failed, into hook.gap events.
+// Nothing is deleted before it is recorded: leftovers of a run that died
+// mid-drain are drained first, the live log is claimed under a unique name, and
+// on the first ledger error the unprocessed tail goes back to the live log.
+func (h *handler) recordGaps() {
+	dir := h.runtime()
+	live := filepath.Join(dir, "hook-gaps.log")
+	left, _ := filepath.Glob(live + "*.taking")
+	sort.Strings(left)
+	pid := os.Getpid()
+	var claimed []string
+	for i, p := range append(left, live) {
+		mine := fmt.Sprintf("%s.%d.%d.taking", live, pid, i)
+		if os.Rename(p, mine) == nil { // rename claims the file atomically
+			claimed = append(claimed, mine)
+		}
+	}
+	for n, p := range claimed {
+		b, _ := os.ReadFile(p)
+		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		for i, line := range lines {
+			if line == "" {
+				continue
+			}
+			when, what, _ := strings.Cut(line, "\t")
+			if _, err := h.f.Observe(factory.OpHookGap, "hook", map[string]string{"at": when, "what": what, "harness": "claude"}, false); err != nil {
+				// Put back this file's tail and every file not yet read.
+				rest := strings.Join(lines[i:], "\n") + "\n"
+				for _, q := range claimed[n+1:] {
+					more, _ := os.ReadFile(q)
+					rest += string(more)
+					os.Remove(q)
+				}
+				if f, oerr := os.OpenFile(live, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); oerr == nil {
+					f.WriteString(rest)
+					f.Close()
+					os.Remove(p)
+				}
+				return
+			}
+		}
+		os.Remove(p)
+	}
+}
+
+// AppendGap is how a failing hook run leaves a line for the next run. It is
+// best effort: with no runtime directory there is no ledger to record into.
+func AppendGap(runtimeDir, event string, cause error) {
+	if info, err := os.Stat(runtimeDir); err != nil || !info.IsDir() {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(runtimeDir, "hook-gaps.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	msg := strings.NewReplacer("\n", " ", "\t", " ").Replace(fmt.Sprintf("%s: %v", event, cause))
+	fmt.Fprintf(f, "%s\t%s\n", time.Now().UTC().Format(time.RFC3339), msg)
+}
+
+// ---- context ----------------------------------------------------------
+
+type applied struct {
+	rev string
+	p   *policy.Policy
+	err error
+}
+
+func (h *handler) policy() applied {
+	rev, err := h.Applied()
+	if err != nil || rev == "" {
+		return applied{err: err}
+	}
+	p, err := policy.Load(h.Root, rev)
+	return applied{rev: rev, p: p, err: err}
+}
+
+func (h *handler) sessionStart() ([]byte, error) {
+	s, err := h.open()
+	if err != nil {
+		return nil, err
+	}
+	h.sweep()
+	text := h.context(true)
+	s.ContextSent, s.LastEvent = true, h.stamp()
+	if err := h.save(s); err != nil {
+		return nil, err
+	}
+	return output("SessionStart", text)
+}
+
+// prompt re-sends full context only when SessionStart never delivered it; else
+// it speaks only when the bound story changed.
+func (h *handler) prompt() ([]byte, error) {
+	s, err := h.open()
+	if err != nil {
+		return nil, err
+	}
+	s.LastEvent = h.stamp()
+	story := ""
+	if st, _ := h.f.Snapshot(); st != nil {
+		if it := st.BoundStory(h.in.SessionID); it != nil {
+			story = it.ID
+		}
+	}
+	var text string
+	switch {
+	case !s.ContextSent:
+		text, s.ContextSent = h.context(true), true
+	case story != s.LastStory:
+		text = h.context(false)
+	}
+	s.LastStory = story
+	if err := h.save(s); err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, nil
+	}
+	return output("UserPromptSubmit", text)
+}
+
+// context is the agent-facing text (SPEC 4.1: about 20 lines). full adds what
+// Satelle is; the short form is the repository and story state.
+func (h *handler) context(full bool) string {
+	var b strings.Builder
+	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	pol := h.policy()
+	state, _ := h.f.Snapshot()
+	name := filepath.Base(h.Root)
+	if pol.p != nil && pol.p.Name != "" {
+		name = pol.p.Name
+	}
+	if full {
+		if pol.p == nil {
+			line("Satelle is installed in this repository (%s) with no workflow yet. It is in observe mode: it records what happens and refuses nothing.", name)
+		} else {
+			line("Satelle governs this repository (%s) under applied policy revision %s, in observe mode: hooks record what they would refuse (would_refuse events) and refuse nothing yet.", name, short(pol.rev))
+		}
+		line("Jidoka: stop abnormal work at its source; a gate failure or scope breach holds only the affected item, with evidence.")
+		line("Kaikaku: change the process itself as governed work; workflows, gates and skills change through an item judged by the policy in force.")
+	}
+	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
+	changed := 0
+	for _, l := range strings.Split(h.git("status", "--porcelain"), "\n") {
+		if l != "" {
+			changed++
+		}
+	}
+	if head == "" {
+		line("Repository: not a git work tree, or no commits yet.")
+	} else {
+		line("Repository: branch %s at %s, %d changed files.", branch, head, changed)
+	}
+	switch {
+	case pol.err != nil:
+		line("Policy: revision %s could not be read (%v). Satelle allows everything and records this gap.", short(pol.rev), pol.err)
+	case pol.p == nil:
+		line("Policy: blank install, no applied policy; no workflow, gate or agent is declared.")
+	default:
+		var wf []string
+		for n, f := range pol.p.Workflows {
+			wf = append(wf, fmt.Sprintf("%s (%d stations)", n, len(f.Stations)))
+		}
+		sort.Strings(wf)
+		if len(wf) == 0 {
+			wf = []string{"none"}
+		}
+		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), kernel.EffectiveMode(pol.p.Mode, pol.p.Hooks["claude"].Mode), strings.Join(wf, ", "))
+	}
+	if state != nil {
+		seen := 0
+		for _, e := range state.Events {
+			if e.Operation == factory.OpSessionSeen {
+				seen++
+			}
+		}
+		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
+		if it := state.BoundStory(h.in.SessionID); it != nil {
+			line("This session is bound to story %s: %s%s.", it.ID, it.Fields["title"], h.where(pol.p, it))
+		} else {
+			line("This session is bound to no story.")
+		}
+	}
+	if full {
+		line("Start with: satelle help, satelle pack list, satelle validate. Satelle never edits user-level settings.")
+	}
+	return b.String()
+}
+
+func (h *handler) where(p *policy.Policy, it *factory.Item) string {
+	if p == nil || it.Workflow == "" {
+		return ""
+	}
+	if it.Station == "" {
+		return fmt.Sprintf(" (workflow %s, not yet placed at a station)", it.Workflow)
+	}
+	st := p.Workflows[it.Workflow].Stations[it.Station]
+	return fmt.Sprintf(" (workflow %s, station %s, commands: %s)", it.Workflow, it.Station, strings.Join(st.Commands, ", "))
+}
+
+// ---- PreToolUse -------------------------------------------------------
+
+// Refusal is what enforce mode would refuse and observe mode records.
+type Refusal struct{ Rule, Reason, Path string }
+
+var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
+
+func (h *handler) preToolUse() ([]byte, error) {
+	if !fileWriteTools[h.in.ToolName] {
+		// Bash and REPL (Code Mode) inputs are shell text and JavaScript source.
+		// Neither names the paths it writes, and Satelle does not parse either
+		// (SPEC 9.1), so there is nothing to decide here. Reads, searches and
+		// MCP tools are not refused by any rule.
+		return nil, nil
+	}
+	pol := h.policy()
+	if pol.p == nil {
+		return nil, pol.err // blank install: Satelle refuses nothing
+	}
+	var ti toolInput
+	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
+		return nil, err
+	}
+	state, err := h.f.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	var it *factory.Item
+	if state != nil {
+		it = state.BoundStory(h.in.SessionID)
+	}
+	r := Decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), it, pol.p)
+	if r == nil {
+		return nil, nil
+	}
+	subject := h.in.SessionID
+	if it != nil {
+		subject = it.ID
+	}
+	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]string{
+		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason,
+		"policy": pol.rev, "mode": string(h.mode()), "sees": "file path, not bytes"}, false); err != nil {
+		return nil, err
+	}
+	if h.Mode == kernel.Enforce {
+		return Deny(r.Reason + " " + r.Rule), nil
+	}
+	return nil, nil
+}
+
+func (h *handler) mode() kernel.Mode {
+	if h.Mode == "" {
+		return kernel.Observe
+	}
+	return h.Mode
+}
+
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// Decide is the file-tool refusal rule set of SPEC 9.1, in order: outside the
+// checkout, into Satelle's own files, outside the bound station's scope (when
+// a story is bound). "Unbound session", "no lease" and "fenced" join it with
+// leases (stage 4).
+// A nil result means no rule would refuse.
+func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Refusal {
+	if target == "" {
+		return nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(cwd, target)
+	}
+	target = resolveExisting(filepath.Clean(target))
+	rel, err := filepath.Rel(root, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return &Refusal{"outside-checkout", "The write is outside this repository's checkout; a session writes only inside the checkout it is bound to.", target}
+	}
+	rel = filepath.ToSlash(rel)
+	switch first, _, _ := strings.Cut(rel, "/"); {
+	case first == ".satelle" || first == ".git":
+		return &Refusal{"protected-path", "Satelle's process files, ledger and git metadata change only through governed items and Satelle commands, not file tools. Use the satelle CLI or a process item.", rel}
+	case rel == ".claude/settings.json":
+		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy; change it through a process item.", rel}
+	}
+	if bound == nil {
+		// No session can be bound before leases (stage 4: the leased worktree's
+		// first hook event binds). Recording unbound-session now would flag
+		// every ordinary edit, so the rule waits for binding to exist.
+		return nil
+	}
+	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
+		for _, g := range st.Scope.Deny {
+			if matchScope(g, rel) {
+				return &Refusal{"outside-scope", fmt.Sprintf("Station %s denies writes to %s (scope.deny %s).", bound.Station, rel, g), rel}
+			}
+		}
+		if len(st.Scope.Write) > 0 {
+			ok := false
+			for _, g := range st.Scope.Write {
+				ok = ok || matchScope(g, rel)
+			}
+			if !ok {
+				return &Refusal{"outside-scope", fmt.Sprintf("Station %s allows writes only to %s; %s is outside it.", bound.Station, strings.Join(st.Scope.Write, ", "), rel), rel}
+			}
+		}
+	}
+	return nil
+}
+
+// resolveExisting resolves links in the longest existing prefix, so a link
+// inside the checkout that points outside it is seen for what it is.
+func resolveExisting(p string) string {
+	rest := ""
+	for cur := p; ; cur = filepath.Dir(cur) {
+		if phys, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(phys, rest)
+		}
+		if cur == filepath.Dir(cur) {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
+}
+
+// matchScope matches a scope glob: ** crosses directories, * and ? do not,
+// and a trailing / means everything beneath that directory.
+func matchScope(glob, rel string) bool {
+	if strings.HasSuffix(glob, "/") {
+		glob += "**"
+	}
+	var re strings.Builder
+	re.WriteString("^")
+	for i := 0; i < len(glob); i++ {
+		switch c := glob[i]; {
+		case strings.HasPrefix(glob[i:], "**/"):
+			re.WriteString("(.*/)?")
+			i += 2
+		case strings.HasPrefix(glob[i:], "**"):
+			re.WriteString(".*")
+			i++
+		case c == '*':
+			re.WriteString("[^/]*")
+		case c == '?':
+			re.WriteString("[^/]")
+		default:
+			re.WriteString(regexp.QuoteMeta(string(c)))
+		}
+	}
+	re.WriteString("$")
+	ok, _ := regexp.MatchString(re.String(), path.Clean(rel))
+	return ok
+}
