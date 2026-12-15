@@ -67,6 +67,7 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	requireDiagnostics(t, ds.Errors(), `lacks role "editor"`, "outside performer families", "non-performing approver")
 	requireDiagnostics(t, ds.Warnings(), "no-independent-check")
 	p.Rosters["review"] = append(p.Rosters["review"], "other")
+	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check")
 	auth["agent:author"] = Principal{Roles: []string{"editor"}}
 	auth["other"] = Principal{Roles: []string{"reviewer"}}
 	if errs := p.Diagnose(auth).Errors(); len(errs) != 0 {
@@ -104,6 +105,37 @@ func TestChecksOnNormalPath(t *testing.T) {
 	if got := p.Diagnose(nil); len(got) != 1 || !strings.Contains(got[0].Message, "no-andon") {
 		t.Fatal(got)
 	}
+	stations["write"] = Station{Worktree: true, Scope: Scope{Write: []string{"**"}, Deny: []string{".satelle/**"}}, Next: "check"}
+	requireDiagnostics(t, p.Diagnose(nil).Warnings(), "no-process-route")
 	stations["check"] = Station{Next: "check"}
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), "scope gate")
+}
+
+func TestReferencesAcrossDeclarations(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{
+			"docs":  {DefaultWorkflow: "edit"},
+			"other": {Commands: map[string]string{"proofread": "check"}},
+		}},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"check": {Kind: "check", Command: "proofread"},
+		}},
+		Workflows: map[string]Flow{
+			"edit": {Name: "edit", Kind: "article", Prefix: "art", Version: 1, Start: "draft",
+				Stations: map[string]Station{"draft": {Gates: []string{"check"}, Next: "ready"}, "ready": {Terminal: true}}},
+			"issue": {Name: "issue", Kind: "batch", Prefix: "iss", Version: 1, Start: "choose",
+				Stations: map[string]Station{
+					"choose": {Action: "select", Select: Selection{Kind: "article", Station: "published"}, Next: "test"},
+					"test":   {Action: "isolate", Extract: "wrong"},
+				}},
+		},
+	}
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "members.docs.commands", ".select.station", ".extract")
+	p.Members["docs"] = Member{DefaultWorkflow: "edit", Commands: map[string]string{"proofread": "lint"}}
+	stations := p.Workflows["issue"].Stations
+	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}
+	stations["test"] = Station{Action: "isolate", Extract: "draft"}
+	if errs := p.Diagnose(nil).Errors(); len(errs) > 0 {
+		t.Fatal(errs)
+	}
 }

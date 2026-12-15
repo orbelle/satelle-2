@@ -40,7 +40,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			families[p.Agents[st.Agent].Family] = true
 		}
 	}
-	independent := false
+	independent, blockedApproval := false, false
 	for _, name := range stationNames(f.Stations) {
 		st := f.Stations[name]
 		loc := stationLocation(name)
@@ -60,6 +60,9 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 		}
 		if st.Worktree {
 			out = append(out, p.diagnoseOutput(file, f, name)...)
+		}
+		if st.Action == "select" || st.Extract != "" {
+			out = append(out, p.diagnoseSelection(file, loc, f, st)...)
 		}
 		for i, gate := range st.Gates {
 			at := fmt.Sprintf("%s.gates[%d]", loc, i)
@@ -83,16 +86,49 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 				}
 			case "approval":
 				if auth != nil && !hasApprover(auth, performers, g.Role) {
-					d := diagnostic(file, at, fmt.Sprintf("no-independent-check: role %q has no non-performing approver", g.Role), "no independent principal can approve this revision", "have a person grant the role to a distinct reviewer at the hub")
-					out = append(out, d)
+					blockedApproval = true
+					out = append(out, diagnostic(file, at, fmt.Sprintf("role %q has no non-performing approver", g.Role), "no independent principal can approve this revision", "have a person grant the role to a distinct reviewer at the hub"))
 				}
 			}
 		}
 	}
-	if len(performers) > 0 && !independent {
+	if blockedApproval {
+		out = append(out, warning(file, "stations", "no-independent-check: approval lacks a distinct reviewer", "approval cannot provide independent scrutiny", "separate performer and reviewer grants at the hub"))
+	} else if len(performers) > 0 && !independent {
 		out = append(out, warning(file, "stations", "no-independent-check: no independent judge", "performers' work lacks review by another family", "add a judge gate with a roster outside all performer families"))
 	}
 	return out
+}
+
+// Selection and extraction refer to the selected kind, not to the candidate
+// graph. A standalone pack may not include the supplying workflow yet.
+func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnostics {
+	field, target, kind := ".select.station", st.Select.Station, st.Select.Kind
+	if st.Extract != "" {
+		field, target = ".extract", st.Extract
+		for step := range normalPath(f, f.Start) {
+			if step.Action == "select" {
+				kind = step.Select.Kind
+				break
+			}
+		}
+	}
+	if kind == "" || target == "" {
+		return Diagnostics{diagnostic(file, loc+field, "missing selection kind or station", "the selected items cannot be routed", "declare a select action with kind and station")}
+	}
+	declared := false
+	for _, source := range p.Workflows {
+		if source.Kind == kind {
+			declared = true
+			if _, ok := source.Stations[target]; ok {
+				return nil
+			}
+		}
+	}
+	if declared {
+		return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("undeclared %s station %q", kind, target), "the candidate cannot select or return the item", "name a station on the selected workflow")}
+	}
+	return nil
 }
 
 func agentHasRole(auth Authority, agent, role string) bool {
@@ -162,7 +198,7 @@ func (p Process) processRoute(f Flow) bool {
 	wrote, validated := false, false
 	for st := range normalPath(f, f.Start) {
 		if st.Worktree {
-			wrote, validated = st.Scope.allows(".satelle/satelle.toml"), false
+			wrote, validated = p.writesProcess(st.Scope), false
 		}
 		for _, key := range st.Gates {
 			g := p.Gates[key]
@@ -177,14 +213,25 @@ func (p Process) processRoute(f Flow) bool {
 	return false
 }
 
-func (s Scope) allows(file string) bool {
-	for _, glob := range s.Deny {
-		if matches, _ := path.Match(glob, file); matches {
-			return false
+func (p Process) writesProcess(scope Scope) bool {
+	files := []string{repoFile, agentFile, gateFile, requestFile}
+	for name := range p.Workflows {
+		files = append(files, ".satelle/workflows/"+name+".toml")
+	}
+	for _, file := range files {
+		if matchesAny(scope.Write, file) && !matchesAny(scope.Deny, file) {
+			return true
 		}
 	}
-	for _, glob := range s.Write {
-		if matches, _ := path.Match(glob, file); glob == "**" || matches {
+	return false
+}
+
+func matchesAny(globs []string, file string) bool {
+	for _, glob := range globs {
+		if glob == "**" || strings.HasSuffix(glob, "/**") && strings.HasPrefix(file, strings.TrimSuffix(glob, "**")) {
+			return true
+		}
+		if matches, _ := path.Match(glob, file); matches {
 			return true
 		}
 	}

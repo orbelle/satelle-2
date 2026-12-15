@@ -34,8 +34,18 @@ func (p Process) declarations() Diagnostics {
 	}
 	for _, name := range names(p.Members) {
 		m := p.Members[name]
-		if _, ok := p.Workflows[m.DefaultWorkflow]; !ok && m.DefaultWorkflow != "" {
+		if m.DefaultWorkflow == "" {
+			continue
+		}
+		f, ok := p.Workflows[m.DefaultWorkflow]
+		if !ok {
 			out = append(out, diagnostic(repoFile, "members."+name+".default_workflow", fmt.Sprintf("undeclared workflow %q", m.DefaultWorkflow), "new items have no workflow", "choose a declared workflow"))
+			continue
+		}
+		for _, cmd := range p.workflowCommands(f) {
+			if strings.TrimSpace(m.Commands[cmd]) == "" {
+				out = append(out, diagnostic(repoFile, "members."+name+".commands", fmt.Sprintf("workflow %q requires undeclared command %q", f.Name, cmd), "this member cannot run its default workflow", "declare the command on this member"))
+			}
 		}
 	}
 	for _, name := range names(p.Agents) {
@@ -74,6 +84,21 @@ func (p Process) declarations() Diagnostics {
 	return out
 }
 
+func (p Process) workflowCommands(f Flow) []string {
+	commands := map[string]bool{}
+	for _, st := range f.Stations {
+		commands[st.Command] = true
+		for _, cmd := range st.Commands {
+			commands[cmd] = true
+		}
+		for _, gate := range st.Gates {
+			commands[p.Gates[gate].Command] = true
+		}
+	}
+	delete(commands, "")
+	return names(commands)
+}
+
 func (p Process) command(file, loc, command string) Diagnostics {
 	for _, member := range p.Members {
 		if strings.TrimSpace(member.Commands[command]) != "" {
@@ -92,6 +117,9 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	}
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
+	}
+	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && len(g.Fields) != 0 {
+		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
 	switch g.Kind {
 	case "check":
