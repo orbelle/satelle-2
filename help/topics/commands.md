@@ -35,8 +35,10 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    each ready agent station, claims it, prepares the worktree and
                                                    launches the session through agents.toml's launchers (the
                                                    prompt is recorded); runs presented stations' check gates and
-                                                   advances or returns the story; holds a story whose sessions
-                                                   lapse twice; --once is one sweep that waits for its sessions
+                                                   judge and approval stations (the judge runner, cold reviewer
+                                                   sessions) and advances or returns the story; holds a story whose
+                                                   sessions lapse twice; stops a session whose lease is gone before
+                                                   dispatching again; --once is one sweep that waits for its work
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree

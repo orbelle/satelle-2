@@ -45,7 +45,8 @@ type Driver struct {
 	// Control is the control repository's root (its .satelle/ holds the
 	// policy and runtime/).
 	Control string
-	// Judge decides judge and approval stations (NotBuilt until stage 8).
+	// Judge, when set, replaces the judge runner at judge and approval
+	// stations (see Judge); nil runs judge.Runner off the sweep.
 	Judge Judge
 	// Bin is the satelle binary sessions run (SATELLE_BIN).
 	Bin string
@@ -64,11 +65,12 @@ type Driver struct {
 	// runs again (default one minute).
 	RetryWait time.Duration
 
-	mu      sync.Mutex
-	running map[string]uint64 // item -> epoch of a session this driver supervises
-	ended   map[string]bool   // sessions known to have ended
-	tried   map[string]time.Time
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	running   map[string]uint64 // item -> epoch of a session this driver supervises
+	ended     map[string]bool   // sessions known to have ended
+	reviewing map[string]bool   // items whose judge station is being reviewed
+	tried     map[string]time.Time
+	wg        sync.WaitGroup
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -138,6 +140,18 @@ func (d *Driver) supervising(id string) bool {
 	return ok
 }
 
+func (d *Driver) reviewingNow(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.reviewing[id]
+}
+
+func (d *Driver) reviews() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.reviewing)
+}
+
 func (d *Driver) sessionEnded(name string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -192,7 +206,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	}
 	limit := max(pol.Driver.MaxParallel, 1)
 	running := map[string]int{}
-	live := 0
+	live := d.reviews()
 	for _, it := range s.Items {
 		if it.Lease != nil && !it.Lease.Interactive && (it.Lease.Until > now || d.supervising(it.ID)) {
 			running[strings.TrimPrefix(it.Lease.Owner, "agent:")]++
@@ -204,7 +218,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || d.supervising(it.ID) {
+		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || d.supervising(it.ID) || d.reviewingNow(it.ID) {
 			continue
 		}
 		flow, ok := pol.Workflows[it.Workflow]
@@ -220,6 +234,18 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			// exists nothing may present or advance here.
 			d.wait(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
+			if d.Judge == nil {
+				if live >= limit {
+					continue // queued: reviewers are sessions too
+				}
+				if !d.reviewingNow(it.ID) {
+					d.review(ctx, s, pol, it)
+					if d.reviewingNow(it.ID) {
+						live++
+					}
+				}
+				continue
+			}
 			d.judge(ctx, &pol.Process, it, st)
 		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
 			d.checks(ctx, s, it, st)
@@ -333,6 +359,9 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 	if err != nil {
 		d.logf("%s: judge at %s: %v", it.ID, it.Station, err)
 		return
+	}
+	if v.Result == "" {
+		return // the judge recorded its own guarded results
 	}
 	var judges []string
 	for _, g := range st.Gates {

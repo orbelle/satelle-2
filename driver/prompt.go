@@ -277,7 +277,14 @@ func (b Brief) Prompt() string {
 		line("Your last presentation was returned. Fix these, then present again:")
 		for _, f := range b.Findings {
 			for _, fd := range f.Findings {
-				line("- %s: %s: %s", f.Gate, fd.ID, fd.Text)
+				where := ""
+				if fd.Location != "" {
+					where = " (" + fd.Location + ")"
+				}
+				if len(fd.Criteria) > 0 {
+					where += " [" + strings.Join(fd.Criteria, ",") + "]"
+				}
+				line("- %s: %s%s: %s", f.Gate, fd.ID, where, fd.Text)
 			}
 			if len(f.Findings) == 0 {
 				line("- %s failed", f.Gate)

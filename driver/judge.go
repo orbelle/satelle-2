@@ -6,26 +6,24 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 )
 
-// Judge decides a station whose gates include a judge or an approval
-// (SPEC 12.1). The driver calls it for an item standing at such a station,
-// with no lease and not held, on every sweep until the item moves: the
-// verdict covers the whole station. It records the result with
-// factory.RecordVerdict and moves the item: pass advances; reject returns
-// it within rounds (enforce) or is recorded as would_refuse (observe); a
-// wait keeps it there and is recorded once per cause.
+// Judge, when set on the Driver, replaces the built-in judge runner at
+// judge and approval stations (tests and stand-ins). The driver calls it
+// for an item standing at such a station, with no lease and not held, on
+// every sweep until the item moves; it must not block a sweep.
 //
-// Judge must not block a sweep: a judge that launches a reviewer session
-// returns a wait (for example cause "judging") while the session runs and
-// the verdict on a later call. The verdict's Gate names the gate it is for
-// (the station's first judge or approval gate when empty), Findings carry
-// rubric IDs, and Evidence is a blob digest of the exact prompt, context
-// and output (appendix A.5). An error is logged and retried next sweep.
+// Only a wait is recorded through this seam (factory.RecordVerdict
+// refuses a pass or a rejection: they carry neither the reviewed
+// presentation nor a result for every obligation). A Judge that records
+// its own guarded per-gate results (judge.Runner does, with
+// factory.RecordReviews) returns a Verdict with an empty Result: the
+// driver then records nothing. A wait names its gate (the station's first
+// judge or approval gate when empty), its cause and, when known, the reset
+// time. An error is logged and retried next sweep.
 type Judge interface {
 	Judge(ctx context.Context, id string) (factory.Verdict, error)
 }
 
-// NotBuilt is the judge until stage 8 builds judge and approval gates: it
-// waits, so an item reaches its first judge station and stays there.
+// NotBuilt is a stand-in judge that always waits.
 type NotBuilt struct{}
 
 // NotBuiltCause is the wait cause NotBuilt reports.

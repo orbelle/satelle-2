@@ -46,7 +46,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	d := &driver.Driver{Factory: f, Control: control, Judge: driver.NotBuilt{}, Bin: bin, Origin: gitOrigin(control),
+	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick}
 	if *once {
 		err := d.Sweep(ctx)
