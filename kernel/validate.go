@@ -64,8 +64,19 @@ func diagnoseStation(file, name string, station Station, stations map[string]Sta
 		out = append(out, diagnostic(file, `flow.stations[""]`, "station name is empty", "routes cannot refer to this station unambiguously", "use a non-empty station name"))
 	}
 	out = append(out, diagnoseRoute(file, name, "next", station.Next, stations)...)
-	out = append(out, diagnoseRoute(file, name, "failure", station.Failure, stations)...)
+	out = append(out, diagnoseRoute(file, name, "return", station.Failure, stations)...)
 	out = append(out, diagnoseChecks(file, fmt.Sprintf("%s.checks", stationLocation(name)), station.Checks)...)
+	loc := stationLocation(name)
+	if station.Terminal && (station.Next != "" || station.Failure != "") {
+		out = append(out, diagnostic(file, loc+".terminal", "terminal station has an outgoing route", "work cannot both end and continue", "remove the routes or set terminal = false"))
+	}
+	if station.Rounds < 0 || len(station.Gates) > 0 && station.Failure != "" && station.Rounds == 0 {
+		out = append(out, diagnostic(file, loc+".rounds", "a gated return needs positive rounds", "rejections can repeat without raising a fault", "set rounds to a positive rejection limit"))
+	}
+	if len(station.Gates) > 0 && station.Failure == "" {
+		out = append(out, warning(file, loc+".return", "no-return-path: gated station has no return", "a rejection can only hold the item", "declare a return station and rounds, or accept a hold here"))
+	}
+	out = append(out, diagnoseMode(file, loc+".mode", station.Mode)...)
 	return out
 }
 

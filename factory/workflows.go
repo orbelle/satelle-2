@@ -42,12 +42,6 @@ func validateWorkflows(s *State) error {
 			if st.Next != "" && strings.TrimSpace(st.Role) == "" {
 				return fmt.Errorf("%s.Stations[%q]: declare who may perform this step", file, name)
 			}
-			if st.Failure != "" {
-				stop := flow.Stations[st.Failure]
-				if stop.Next != "" || stop.Failure != "" || len(stop.Checks) != 0 || stop.Role != "" || len(stop.Tools) != 0 {
-					return fmt.Errorf("%s.Stations[%q]: failure must lead to a passive stop, not executable work", file, name)
-				}
-			}
 		}
 	}
 	for id, it := range s.Items {
