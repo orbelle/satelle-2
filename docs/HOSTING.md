@@ -29,7 +29,14 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
   satelle-dev accepts it only with `--token-files` while an existing volume
   moves to sign-in.
 
-Until the first sign-in story lands, only token-file mode exists.
+Sign-in mode is delivered in steps. Its first step (story 01a) is the
+`satelle-dev` binary and image: the landing page, `/healthz`, browser sign-in
+at `/auth/login` (the owner binding by `SATELLE_DEV_OWNER_EMAIL` and
+`SATELLE_DEV_OWNER_PRINCIPAL`, kept under `/data/auth/`) and `/v1` for sign-in
+tokens and, with `--token-files`, existing token files. It serves an existing
+ledger only: it refuses an empty volume until claiming by sign-in (story 04)
+lands, and `satelle login` arrives with story 01b. Until then machines reach
+the hub with token files.
 
 ## Image contract (consumed by infrastructure)
 

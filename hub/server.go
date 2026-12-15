@@ -27,6 +27,16 @@ type Server struct {
 	Factory  *factory.Factory
 	// Intake runs fields-only checks.
 	Intake func(context.Context, *factory.Factory, string) error
+	// Auth maps a bearer to a principal; nil means the token files of
+	// Factory.Dir, as satelle hub serve has always done.
+	Auth Authenticator
+}
+
+func (h Server) authenticator() Authenticator {
+	if h.Auth != nil {
+		return h.Auth
+	}
+	return TokenFiles{Dir: h.Factory.Dir}
 }
 
 func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
@@ -44,20 +54,24 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(rep)
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || len(token) != 64 || len(r.Header.Values("Authorization")) != 1 {
-		respond(401, "invalid hub token")
+	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 {
+		respond(401, ErrUnauthenticated.Error())
 		return
 	}
-	principal, err := os.ReadFile(tokenPath(h.Factory.Dir, token))
-	if err != nil {
-		respond(401, "invalid hub token")
+	auth := h.authenticator()
+	actor, err := auth.Authenticate(token)
+	if errors.Is(err, ErrNotMember) {
+		respond(403, ErrNotMember.Error())
+		return
+	}
+	if err != nil || actor == "" {
+		respond(401, ErrUnauthenticated.Error())
 		return
 	}
 	if target, err := h.Factory.RetiredTo(); err != nil || target != "" {
 		respond(503, "local writer retired or unavailable")
 		return
 	}
-	actor := string(principal)
 	s, err := h.Factory.Snapshot()
 	if err != nil {
 		respond(503, err.Error())
@@ -145,8 +159,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
-			currentToken, err := os.ReadFile(tokenPath(f.Dir, token))
-			if err != nil || string(currentToken) != actor {
+			if current, err := auth.Authenticate(token); err != nil || current != actor {
 				return errors.New("hub token revoked")
 			}
 			if c.Op == "token.rm" && c.Item == filepath.Base(tokenPath(f.Dir, token)) {

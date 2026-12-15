@@ -1,0 +1,20 @@
+# satelle-dev image (SPEC 17.3): the satelle.dev server with sign-in, built
+# into ghcr.io/orbelle/satelle-dev. The root Dockerfile (satelle-hub) is
+# separate and unchanged.
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN v="$(sed -n 's/^satelle-dev\.version:[[:space:]]*//p' .version)" && \
+    test -n "$v" && \
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=${v}" -o /satelle-dev ./cmd/satelle-dev
+
+FROM scratch
+# CA roots for outbound HTTPS to the OpenID Connect provider.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /satelle-dev /satelle-dev
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["/satelle-dev", "serve"]
+CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]
