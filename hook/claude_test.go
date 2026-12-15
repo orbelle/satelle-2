@@ -6,12 +6,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 type repo struct {
@@ -302,9 +304,11 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 		input      map[string]any
 		rule       string
 	}{
-		{"unbound write", "Write", map[string]any{"file_path": filepath.Join(r.root, "src", "a.go")}, "unbound-session"},
-		{"relative path", "Edit", map[string]any{"file_path": "src/a.go"}, "unbound-session"},
-		{"notebook", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(r.root, "n.ipynb")}, "unbound-session"},
+		// No story is bound to the session: an ordinary edit records nothing
+		// (unbound-session waits for leases, stage 4).
+		{"unbound write", "Write", map[string]any{"file_path": filepath.Join(r.root, "src", "a.go")}, ""},
+		{"relative path", "Edit", map[string]any{"file_path": "src/a.go"}, ""},
+		{"notebook", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(r.root, "n.ipynb")}, ""},
 		{"process file", "Edit", map[string]any{"file_path": filepath.Join(r.root, ".satelle", "satelle.toml")}, "protected-path"},
 		{"wiring", "Write", map[string]any{"file_path": filepath.Join(r.root, ".claude", "settings.json")}, "protected-path"},
 		{"git metadata", "Write", map[string]any{"file_path": filepath.Join(r.root, ".git", "config")}, "protected-path"},
@@ -318,12 +322,18 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 		}
 	}
 	ev := r.events(factory.OpWouldRefuse)
-	if len(ev) != len(cases) {
-		t.Fatalf("want %d would_refuse events, got %d", len(cases), len(ev))
+	var want []struct{ name, rule string }
+	for _, tc := range cases {
+		if tc.rule != "" {
+			want = append(want, struct{ name, rule string }{tc.name, tc.rule})
+		}
 	}
-	for i, tc := range cases {
-		if !strings.Contains(ev[i].Evidence, `"rule":"`+tc.rule+`"`) || !strings.Contains(ev[i].Evidence, `"mode":"observe"`) || ev[i].Actor != "satelle" {
-			t.Errorf("%s: evidence %s", tc.name, ev[i].Evidence)
+	if len(ev) != len(want) {
+		t.Fatalf("want %d would_refuse events, got %d: %+v", len(want), len(ev), ev)
+	}
+	for i, w := range want {
+		if !strings.Contains(ev[i].Evidence, `"rule":"`+w.rule+`"`) || !strings.Contains(ev[i].Evidence, `"mode":"observe"`) || ev[i].Actor != "satelle" {
+			t.Errorf("%s: evidence %s", w.name, ev[i].Evidence)
 		}
 	}
 	// Bash and Code Mode inputs carry no decidable path: nothing is recorded.
@@ -379,13 +389,16 @@ func TestEnforceModeRendersDenyWithExitZeroJSON(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
 	r.env.Mode = kernel.Enforce
-	out := r.run("PreToolUse", "s1", map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(r.root, "a.go")}})
+	out := r.run("PreToolUse", "s1", map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(r.root, ".satelle", "satelle.toml")}})
 	var v struct {
 		HookSpecificOutput struct{ HookEventName, PermissionDecision, PermissionDecisionReason string }
 	}
 	if err := json.Unmarshal(out, &v); err != nil || v.HookSpecificOutput.PermissionDecision != "deny" ||
-		v.HookSpecificOutput.HookEventName != "PreToolUse" || !strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "unbound-session") {
+		v.HookSpecificOutput.HookEventName != "PreToolUse" || !strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "protected-path") {
 		t.Fatalf("deny shape: %s", out)
+	}
+	if ev := r.events(factory.OpWouldRefuse); len(ev) != 1 || !strings.Contains(ev[0].Evidence, `"mode":"enforce"`) {
+		t.Fatalf("evidence must record the actual mode: %+v", ev)
 	}
 }
 
@@ -414,5 +427,119 @@ func TestMatchScope(t *testing.T) {
 		if got := matchScope(tc.glob, tc.path); got != tc.want {
 			t.Errorf("matchScope(%q, %q) = %v", tc.glob, tc.path, got)
 		}
+	}
+}
+
+func TestLeftoverGapLogIsDrainedFirst(t *testing.T) {
+	r := newRepo(t)
+	rt := filepath.Join(r.project, "runtime")
+	write(t, filepath.Join(rt, "hook-gaps.log.taking"), "2026-12-15T08:00:00Z\told one\n2026-12-15T08:01:00Z\told two\n")
+	write(t, filepath.Join(rt, "hook-gaps.log"), "2026-12-15T09:00:00Z\tnew one\n")
+	r.run("SessionStart", "s1", nil)
+	ev := r.events(factory.OpHookGap)
+	if len(ev) != 3 || !strings.Contains(ev[0].Evidence, "old one") || !strings.Contains(ev[1].Evidence, "old two") || !strings.Contains(ev[2].Evidence, "new one") {
+		t.Fatalf("leftover lines must be recorded as hook.gap, oldest first: %+v", ev)
+	}
+	if left, _ := filepath.Glob(filepath.Join(rt, "hook-gaps.log*")); len(left) != 0 {
+		t.Fatalf("drained files remain: %v", left)
+	}
+}
+
+func TestGapLinesSurviveALedgerFailure(t *testing.T) {
+	r := newRepo(t)
+	rt := filepath.Join(r.project, "runtime")
+	write(t, filepath.Join(rt, "hook-gaps.log"), "2026-12-15T09:00:00Z\tone\n2026-12-15T09:01:00Z\ttwo\n")
+	f, err := factory.Open(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(rt, "state.json"), []byte("{broken"), 0o600)
+	h := &handler{Env: r.env, in: Input{SessionID: "s"}, f: f}
+	h.recordGaps()
+	if got := mustRead(t, filepath.Join(rt, "hook-gaps.log")); !strings.Contains(got, "one") || !strings.Contains(got, "two") {
+		t.Fatalf("unrecorded lines must go back to the live log, got %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(rt, "hook-gaps.log.*")); len(left) != 0 {
+		t.Fatalf("claimed files remain: %v", left)
+	}
+}
+
+func TestLargeWriteIsJudgedOnItsPath(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	path := filepath.Join(r.root, ".satelle", "satelle.toml")
+	whole := r.in("PreToolUse", "s1", map[string]any{"tool_name": "Write",
+		"tool_input": map[string]any{"file_path": path, "content": strings.Repeat("x", 6<<20)}})
+	// A payload cut off by a size limit is not valid JSON; the path is in its head.
+	// Claude lists file_path before the body; build that order by hand.
+	head := `{"session_id":"s1","cwd":"` + r.root + `","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"` + path + `","content":"`
+	truncated := []byte(head + strings.Repeat("x", 4<<20))
+	for name, payload := range map[string][]byte{"whole": whole, "truncated": truncated} {
+		before := len(r.events(factory.OpWouldRefuse))
+		out, err := Handle(r.env, "PreToolUse", payload)
+		if err != nil || len(out) != 0 {
+			t.Fatalf("%s: observe mode records and prints no decision: %s %v", name, out, err)
+		}
+		ev := r.events(factory.OpWouldRefuse)
+		if len(ev) != before+1 || !strings.Contains(ev[len(ev)-1].Evidence, "protected-path") {
+			t.Fatalf("%s: want a protected-path would_refuse, got %+v", name, ev)
+		}
+	}
+	// Garbage, and a truncated payload for a tool that is not judged, stay gaps.
+	if _, err := Handle(r.env, "PreToolUse", []byte(`{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"xxxx`)); err == nil {
+		t.Fatal("an unreadable Bash payload is a gap")
+	}
+}
+
+func TestSymlinkInsideCheckoutPointingOutsideIsOutsideCheckout(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	elsewhere := testutil.TempDir(t)
+	if err := os.Symlink(elsewhere, filepath.Join(r.root, "link")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	for _, p := range []string{filepath.Join(r.root, "link", "new.txt"), filepath.Join(r.root, "link", "sub", "deep.txt")} {
+		got := Decide(r.root, r.root, p, nil, r.policyOrFail())
+		if got == nil || got.Rule != "outside-checkout" {
+			t.Errorf("%s: got %+v, want outside-checkout", p, got)
+		}
+	}
+	if got := Decide(r.root, r.root, filepath.Join(r.root, "real", "x.txt"), nil, r.policyOrFail()); got != nil {
+		t.Errorf("an ordinary path must not be refused: %+v", got)
+	}
+}
+
+func (r *repo) policyOrFail() *policy.Policy {
+	p := (&handler{Env: r.env}).policy().p
+	if p == nil {
+		r.t.Fatal("no applied policy")
+	}
+	return p
+}
+
+func TestParallelStopAndSessionEndKeepOneRecord(t *testing.T) {
+	r := newRepo(t)
+	r.run("SessionStart", "s1", nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		ev := "Stop"
+		if i%2 == 1 {
+			ev = "SessionEnd"
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := Handle(r.env, ev, r.in(ev, "s1", nil)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := len(r.events(factory.OpSessionSeen)); n != 1 {
+		t.Fatalf("want one session.seen, got %d", n)
+	}
+	var s session
+	if err := json.Unmarshal([]byte(mustRead(t, (&handler{Env: r.env}).sessionPath("s1"))), &s); err != nil || !s.Recorded {
+		t.Fatalf("Recorded flag lost: %+v %v", s, err)
 	}
 }

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -61,6 +62,40 @@ type toolInput struct {
 	NotebookPath string `json:"notebook_path"`
 	Command      string `json:"command"`
 	Code         string `json:"code"`
+}
+
+var (
+	reString = func(key string) *regexp.Regexp {
+		return regexp.MustCompile(`"` + key + `"\s*:\s*("(?:[^"\\]|\\.)*")`)
+	}
+	reSession, reCwd, reEvent, reTool = reString("session_id"), reString("cwd"), reString("hook_event_name"), reString("tool_name")
+	reFile, reNotebook                = reString("file_path"), reString("notebook_path")
+)
+
+// recoverInput salvages a PreToolUse payload that is not valid JSON, typically
+// a Write or Edit whose body was cut off by a size limit. The path of a file
+// tool is in the first bytes, so a large write is still judged on its path
+// instead of failing open as a gap. Only a payload that names a session, a file
+// tool and a path is recovered.
+func recoverInput(b []byte) (Input, bool) {
+	str := func(re *regexp.Regexp) string {
+		m := re.FindSubmatch(b)
+		if m == nil {
+			return ""
+		}
+		var s string
+		if json.Unmarshal(m[1], &s) != nil {
+			return ""
+		}
+		return s
+	}
+	in := Input{SessionID: str(reSession), Cwd: str(reCwd), Event: str(reEvent), ToolName: str(reTool)}
+	ti := toolInput{FilePath: str(reFile), NotebookPath: str(reNotebook)}
+	if in.SessionID == "" || !fileWriteTools[in.ToolName] || firstNonEmpty(ti.FilePath, ti.NotebookPath) == "" {
+		return Input{}, false
+	}
+	in.ToolInput, _ = json.Marshal(ti)
+	return in, true
 }
 
 // Env is what the binary supplies. Everything is a field so tests need no
@@ -89,7 +124,11 @@ const gapAfter = 6 * time.Hour
 func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	var in Input
 	if err := json.Unmarshal(stdin, &in); err != nil {
-		return nil, fmt.Errorf("unreadable %s input: %w", event, err)
+		rec, ok := recoverInput(stdin)
+		if !ok {
+			return nil, fmt.Errorf("unreadable %s input: %w", event, err)
+		}
+		in = rec
 	}
 	if in.Event != "" && in.Event != event {
 		return nil, fmt.Errorf("event %s delivered to the %s handler", in.Event, event)
@@ -107,6 +146,16 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	h := &handler{Env: e, in: in, f: f}
 	h.recordGaps()
+	switch event {
+	case "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd":
+		// The session record is load/modify/save; parallel Stop and SessionEnd
+		// must not lose each other's update (a cleared Recorded flag).
+		unlock, err := h.lockSessions()
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
 	switch event {
 	case "SessionStart":
 		return h.sessionStart()
@@ -189,6 +238,23 @@ func (h *handler) save(s *session) error {
 		return err
 	}
 	return os.Rename(tmp, p)
+}
+
+// lockSessions serialises session-record updates across hook processes.
+func (h *handler) lockSessions() (func(), error) {
+	dir := filepath.Join(h.runtime(), "hook")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "sessions.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := hostfs.Lock(lock); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
 }
 
 func (h *handler) stamp() string { return h.Now().UTC().Format(time.RFC3339) }
@@ -299,21 +365,48 @@ func (h *handler) sweep() {
 
 // recordGaps turns lines the shim appended when it could not run the binary,
 // and lines runHook appended when the handler failed, into hook.gap events.
+// Nothing is deleted before it is recorded: leftovers of a run that died
+// mid-drain are drained first, the live log is claimed under a unique name, and
+// on the first ledger error the unprocessed tail goes back to the live log.
 func (h *handler) recordGaps() {
-	log := filepath.Join(h.runtime(), "hook-gaps.log")
-	taken := log + ".taking"
-	if os.Rename(log, taken) != nil {
-		return
-	}
-	b, _ := os.ReadFile(taken)
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if line == "" {
-			continue
+	dir := h.runtime()
+	live := filepath.Join(dir, "hook-gaps.log")
+	left, _ := filepath.Glob(live + "*.taking")
+	sort.Strings(left)
+	pid := os.Getpid()
+	var claimed []string
+	for i, p := range append(left, live) {
+		mine := fmt.Sprintf("%s.%d.%d.taking", live, pid, i)
+		if os.Rename(p, mine) == nil { // rename claims the file atomically
+			claimed = append(claimed, mine)
 		}
-		when, what, _ := strings.Cut(line, "\t")
-		h.f.Observe(factory.OpHookGap, "hook", map[string]string{"at": when, "what": what, "harness": "claude"}, false)
 	}
-	os.Remove(taken)
+	for n, p := range claimed {
+		b, _ := os.ReadFile(p)
+		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		for i, line := range lines {
+			if line == "" {
+				continue
+			}
+			when, what, _ := strings.Cut(line, "\t")
+			if _, err := h.f.Observe(factory.OpHookGap, "hook", map[string]string{"at": when, "what": what, "harness": "claude"}, false); err != nil {
+				// Put back this file's tail and every file not yet read.
+				rest := strings.Join(lines[i:], "\n") + "\n"
+				for _, q := range claimed[n+1:] {
+					more, _ := os.ReadFile(q)
+					rest += string(more)
+					os.Remove(q)
+				}
+				if f, oerr := os.OpenFile(live, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); oerr == nil {
+					f.WriteString(rest)
+					f.Close()
+					os.Remove(p)
+				}
+				return
+			}
+		}
+		os.Remove(p)
+	}
 }
 
 // AppendGap is how a failing hook run leaves a line for the next run. It is
@@ -513,13 +606,20 @@ func (h *handler) preToolUse() ([]byte, error) {
 	}
 	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]string{
 		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason,
-		"policy": pol.rev, "mode": string(kernel.Observe), "sees": "file path, not bytes"}, false); err != nil {
+		"policy": pol.rev, "mode": string(h.mode()), "sees": "file path, not bytes"}, false); err != nil {
 		return nil, err
 	}
 	if h.Mode == kernel.Enforce {
 		return Deny(r.Reason + " " + r.Rule), nil
 	}
 	return nil, nil
+}
+
+func (h *handler) mode() kernel.Mode {
+	if h.Mode == "" {
+		return kernel.Observe
+	}
+	return h.Mode
 }
 
 func firstNonEmpty(s ...string) string {
@@ -532,8 +632,9 @@ func firstNonEmpty(s ...string) string {
 }
 
 // Decide is the file-tool refusal rule set of SPEC 9.1, in order: outside the
-// checkout, into Satelle's own files, from an unbound session, outside the
-// bound station's scope. "No lease" and "fenced" join it with leases (stage 4).
+// checkout, into Satelle's own files, outside the bound station's scope (when
+// a story is bound). "Unbound session", "no lease" and "fenced" join it with
+// leases (stage 4).
 // A nil result means no rule would refuse.
 func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Refusal {
 	if target == "" {
@@ -555,7 +656,10 @@ func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Re
 		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy; change it through a process item.", rel}
 	}
 	if bound == nil {
-		return &Refusal{"unbound-session", "This session is bound to no story, so it holds no lease to write. Raise or bind a story (satelle story new) first.", rel}
+		// No session can be bound before leases (stage 4: the leased worktree's
+		// first hook event binds). Recording unbound-session now would flag
+		// every ordinary edit, so the rule waits for binding to exist.
+		return nil
 	}
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
 		for _, g := range st.Scope.Deny {

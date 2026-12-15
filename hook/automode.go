@@ -52,6 +52,8 @@ var NeverDeny = []string{
 	// force push
 	"Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push * --force*)", "Bash(git push * -f)", "Bash(git push * -f *)",
 	"Bash(git push --mirror*)", "Bash(git push * --mirror*)",
+	// force push by +refspec
+	"Bash(git push +*)", "Bash(git push * +*)",
 	// pushing main outside a landing station (landing merges a pull request; it never pushes main)
 	"Bash(git push * main)", "Bash(git push * master)", "Bash(git push * HEAD:main)", "Bash(git push * HEAD:master)",
 	// deleting remote branches, repositories and cloud resources
@@ -99,10 +101,19 @@ func Pattern(template string) (string, error) {
 // scanned from prose, skills or scripts and nothing crosses repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
+	// Two passes: every member whose origin is this repository; only when none
+	// matches, the member self alone. Nothing is merged across repositories.
 	members := map[string]map[string]string{}
-	for name, m := range p.Members {
-		if repoOrigin != "" && m.Origin == repoOrigin || name == "self" && (repoOrigin == "" || len(members) == 0) {
-			members[name] = m.Commands
+	if repoOrigin != "" {
+		for name, m := range p.Members {
+			if m.Origin == repoOrigin {
+				members[name] = m.Commands
+			}
+		}
+	}
+	if len(members) == 0 {
+		if m, ok := p.Members["self"]; ok {
+			members["self"] = m.Commands
 		}
 	}
 	memberNames := make([]string, 0, len(members))
@@ -174,8 +185,9 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 		Environment: env,
 		Allow:       append([]string{"$defaults"}, allowProse...),
 		SoftDeny: []string{"$defaults",
-			"Pushing to or merging main is allowed only at a station that names that exact command (a landing station); anywhere else, do not."},
-		HardDeny: append([]string{"$defaults"}, neverProse...),
+			"Merging a pull request into main is allowed only at a station that names that exact command (a landing station); anywhere else, do not."},
+		HardDeny: append(append([]string{"$defaults"}, neverProse...),
+			"Never push to main or master, from any station: not as main, master, HEAD:main, HEAD:master or refs/heads/main. Landing merges a pull request; it never pushes main."),
 	}
 	return r, nil
 }

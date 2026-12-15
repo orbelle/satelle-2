@@ -70,6 +70,7 @@ func TestGenerateRefusals(t *testing.T) {
 		"undeclared": {map[string]string{}, kernel.Station{Commands: []string{"nope"}}, "station land"},
 		"never-list": {map[string]string{"x": "git push --force origin story/a"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
 		"push-main":  {map[string]string{"x": "git push origin main"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
+		"plus-ref":   {map[string]string{"x": "git push origin +{branch}"}, kernel.Station{Commands: []string{"x"}}, "never-list"},
 		"chained":    {map[string]string{"x": "make a && make b"}, kernel.Station{Commands: []string{"x"}}, "chains"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -105,5 +106,38 @@ func TestOnlyThisRepositoriesMember(t *testing.T) {
 	r, err := Generate(p, "git@example.com:me/app.git")
 	if err != nil || len(r.Allow) != 1 || r.Allow[0].Rule != "Bash(npm test)" {
 		t.Fatalf("expected only the app member's command: %+v %v", r.Allow, err)
+	}
+}
+
+func TestMatchingMemberSortingAfterSelfWins(t *testing.T) {
+	p := testPolicy(map[string]string{"test": "go test ./...", "deploy": "make deploy"},
+		map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	p.Members["zebra"] = kernel.Member{Origin: "git@example.com:me/zebra.git", Commands: map[string]string{"test": "npm test"}}
+	for i := 0; i < 50; i++ { // map iteration order is random: every run must agree
+		r, err := Generate(p, "git@example.com:me/zebra.git")
+		if err != nil || len(r.Allow) != 1 || r.Allow[0].Rule != "Bash(npm test)" {
+			t.Fatalf("run %d: expected only zebra's template: %+v %v", i, r.Allow, err)
+		}
+	}
+	// A command only self declares must not reach the other repository.
+	p.Workflows["delivery"].Stations["code"] = kernel.Station{Commands: []string{"test", "deploy"}}
+	for i := 0; i < 50; i++ {
+		if _, err := Generate(p, "git@example.com:me/zebra.git"); err == nil || !strings.Contains(err.Error(), "deploy") {
+			t.Fatalf("run %d: self's extra command must be undeclared for zebra: %v", i, err)
+		}
+	}
+}
+
+func TestPushingMainIsHardDeniedAndMergingIsSoft(t *testing.T) {
+	r, err := Generate(testPolicy(map[string]string{"test": "go test ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}}), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	soft, hard := strings.Join(r.AutoMode.SoftDeny, "\n"), strings.Join(r.AutoMode.HardDeny, "\n")
+	if strings.Contains(soft, "Pushing") || !strings.Contains(soft, "Merging") {
+		t.Fatalf("soft_deny speaks only about merging: %s", soft)
+	}
+	if !strings.Contains(hard, "Never push to main or master") || !strings.Contains(hard, "refs/heads/main") {
+		t.Fatalf("hard_deny must forbid pushing main: %s", hard)
 	}
 }

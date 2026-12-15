@@ -244,7 +244,34 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 		}
 	}
 	refuse := c.events("would_refuse")
-	if len(refuse) != 2 || !strings.Contains(refuse[0].Evidence, "unbound-session") || !strings.Contains(refuse[1].Evidence, "protected-path") {
+	if len(refuse) != 1 || !strings.Contains(refuse[0].Evidence, "protected-path") {
 		t.Fatalf("would_refuse (file tools only; Bash and REPL are not judged): %+v", refuse)
+	}
+}
+
+// A Write whose body exceeds the old 4 MiB read limit is judged on its path.
+func TestClaudeHookJudgesLargeWrite(t *testing.T) {
+	c := newClaudeRepo(t)
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n"
+	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\nnext = \"done\"\n[stations.done]\nterminal = true\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
+		os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("commit", "-q", "-m", "policy")
+	os.WriteFile(filepath.Join(c.root, ".satelle", "runtime", "applied-policy"), []byte(c.git("rev-parse", "HEAD")+"\n"), 0o600)
+	payload, _ := json.Marshal(map[string]any{"session_id": "big", "cwd": c.root, "hook_event_name": "PreToolUse", "tool_name": "Write",
+		"tool_input": map[string]any{"file_path": filepath.Join(c.root, ".satelle", "satelle.toml"), "content": strings.Repeat("x", 5<<20)}})
+	if out := c.satelle(payload, "hook", "claude", "PreToolUse"); strings.TrimSpace(out) != "" {
+		t.Fatalf("observe mode prints no decision: %q", out)
+	}
+	if ev := c.events("would_refuse"); len(ev) != 1 || !strings.Contains(ev[0].Evidence, "protected-path") {
+		t.Fatalf("a large write must be judged, not a gap: %+v", ev)
+	}
+	if gaps := c.events("hook.gap"); len(gaps) != 0 {
+		t.Fatalf("unexpected gaps: %+v", gaps)
 	}
 }

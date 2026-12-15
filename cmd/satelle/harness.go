@@ -36,6 +36,11 @@ func appliedRevision(root string) (string, error) {
 	return strings.TrimSpace(rev), nil
 }
 
+// maxHookInput bounds stdin only against a runaway sender. Write and Edit
+// payloads carry the whole file body, so it is far above any real edit; a
+// payload cut off by it is still judged on the path recovered from its head.
+const maxHookInput = 256 << 20
+
 // hookCommand is `satelle hook HARNESS EVENT`, run by the repository shim with
 // the harness's JSON on stdin. It never fails the harness (SPEC 9.3): a
 // crash, a panic, unreadable input, a missing ledger or an unreadable policy
@@ -65,7 +70,7 @@ func hookCommand(args []string) (err error) {
 	}
 	root := filepath.Dir(project)
 	runtime = filepath.Join(project, "runtime")
-	stdin, rerr := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
+	stdin, rerr := io.ReadAll(io.LimitReader(os.Stdin, maxHookInput))
 	if rerr != nil {
 		hook.AppendGap(runtime, event, rerr)
 		return nil
