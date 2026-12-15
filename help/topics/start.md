@@ -24,7 +24,8 @@ MECHANISM
 4. satelle validate --rev HEAD --plan checks the committed files exactly as they would apply, against the hub's
    grants. Fix every error. Read every advisory: each names a missing Jidoka or Kaikaku property (DIAGNOSTICS).
 5. The person merges the branch into main and runs satelle policy apply main. Until landing is automated, only
-   the tip of main (local or origin) is accepted. Apply records the policy revision in the ledger and places
+   the tip of the control branch (local or origin) is accepted: main, or the branch the owner names with --branch
+   at the first apply; later applies keep the recorded branch. Apply records the policy revision in the ledger and places
    waiting stories at their workflow's start station.
 6. Stories are raised with satelle story new FILE (satelle help stories).
 
@@ -96,12 +97,13 @@ next = "review"
 EXAMPLE SESSION
 
     satelle help workflows                 # the station keys
-    satelle validate --plan                # the working tree
-    git switch -c satelle/setup && git add .satelle && git commit -m "Add delivery policy"
-    # the owner grants the role the code station needs (an agent cannot grant roles):
+    # the owner grants the role the code station needs first (an agent cannot grant roles):
     satelle principal add claude --kind agent --roles developer
-    satelle validate --rev HEAD --plan     # exactly what apply would read, with the hub's grants
-    # the person: merge satelle/setup into main, then
+    satelle validate --plan                # the working tree, with the hub's grants
+    git switch -c satelle/setup && git add .satelle && git commit -m "Add delivery policy"
+    satelle validate --rev HEAD --plan     # exactly what apply would read
+    # the person merges satelle/setup into main (here by hand), then applies it:
+    git switch main && git merge --ff-only satelle/setup
     satelle policy apply main
 
 DIAGNOSTICS

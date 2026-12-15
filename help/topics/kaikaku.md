@@ -7,8 +7,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
 
 - First apply: a person with role owner runs satelle policy apply REV. Satelle resolves REV to a commit,
   validates that commit against the hub's principal grants (never as a file-only preview), records policy.apply
-  and places waiting stories. Until landing is automated, REV must be the tip of the control repository's main
-  (members.self.main, default main; local or origin): merge the branch first, then apply main.
+  and places waiting stories. Until landing is automated, REV must be the tip of the control branch (local or
+  origin): merge the branch first, then apply main. The owner names the control branch at the first apply
+  (--branch, default main); the ledger keeps it, and a candidate cannot move it with members.self.main.
 - A changed workflow takes a higher version. Until migration is built, a workflow with items in flight cannot
   change, and a member with items in flight cannot be removed: finish those items first.
 - From then on, until the applied policy has a substrate workflow (one with an apply station), policy apply stays

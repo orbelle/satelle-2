@@ -164,8 +164,10 @@ Appendix G gives a full transcript. In outline, for "make changes here planned, 
    pull request merge) and records the policy revision. It stays the policy writer until the applied policy has a
    workflow with an apply station (kaikaku's); then it is refused and only that workflow applies process changes.
    Until landing is automated (stages 11, 14), apply lands nothing: the person merges the branch and apply accepts
-   only the tip of the control repository's main (members.self.main; local or origin), so an unmerged branch never
-   becomes the applied policy.
+   only the tip of the control branch (local or origin), so an unmerged branch never becomes the applied policy.
+   The control branch is never the candidate's to decide: the owner names it at the first apply (--branch, default
+   main), the ledger records it, and every later apply uses the recorded one. A candidate whose members.self.main
+   differs is refused (moving the control branch is a migration, not built).
 5. The person starts satelle serve. The agent, whose principal holds role intake, raises the first story with
    satelle story new. Everything runs in observe until a process story promotes a gate (10.2).
 
@@ -509,7 +511,10 @@ mode, from the applied revision, never from the working tree.
 
 **Migration.** A changed workflow increments version (apply refuses a changed workflow at the same version) and may
 map stations ([migrate.from.1] stations = {test = "code"}). Until migration is built (stage 10), apply refuses any
-change to a workflow with items in flight and the removal of a member with items in flight. For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
+change to a workflow with items in flight, the removal of a member with items in flight, and dropping a command an
+in-flight item's workflow needs from its member. Placement (named, member default or sole workflow) never puts a
+member on a workflow whose commands, station or gate, it does not declare; such a waiting story stays unplaced. A
+finished item keeps its last placement as history and is not read against later workflow versions. For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
 map); fence its lease; carry evidence whose gate digests are unchanged; run new or changed gates; keep holds.
 
 ## 14. Shared delivery and goals on Git
