@@ -275,8 +275,9 @@ No seed token is generated.
    `profile`. Copies the **Client Secret** from the dialog; Clerk shows it once.
 4. On the application's page: copies the **Client ID**; adds the redirect URI
    `https://<host>/auth/callback` exactly; leaves **Public** off (a
-   confidential client); keeps **Require PKCE** on. The consent screen may stay
-   on.
+   confidential client); makes sure **Require PKCE** is on (Clerk turns it on by
+   default for newly created instances; check it on an older one). The consent
+   screen may stay on.
 5. Opens `<issuer>/.well-known/openid-configuration` and copies its `issuer`
    value exactly (Clerk's has no trailing slash).
 

@@ -704,7 +704,7 @@ holding the provider's public keys but is bound to satelle.dev's audience.
 
 | Shape | What it needs in the live 1.x server | Verdict |
 |---|---|---|
-| A. satelle-dev is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of the same upstream provider, with its own client registration there | Nothing | **Chosen** |
+| A. satelle-dev is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of an upstream OpenID Connect provider (Clerk for the hosted deployment), with its own client registration there | Nothing | **Chosen** |
 | B. The hub stays private; satelle.dev authenticates and routes to it | New proxy routes, a principal-forwarding contract, a trust channel between the two servers, and per-factory membership in 1.x | Rejected: changes production, couples the hub's availability to 1.x, and is discarded when 1.x is replaced |
 | C. The hub is a protected resource naming satelle.dev as authorization server | satelle.dev would have to become an authorization server (authorize, token, metadata, client registration, published keys or introspection) | Rejected: the largest change to production |
 | C'. The hub is a protected resource naming WorkOS directly, as satelle.dev does | Nothing in 1.x; WorkOS must mint access tokens whose aud is the hub's resource, which the code cannot show | Rejected as the base: an external unknown on the critical path, no immediate revocation, and device, lease and invitation credentials need hub-minted tokens anyway |
@@ -725,7 +725,9 @@ Freshness is auth_time not before the sign-in started; for a provider whose ID t
 does not, story 01c sets the rule. Every upstream sign-in carries a fresh random state that is single-use on the
 server (10-minute expiry) and bound to the browser by a flow cookie (HttpOnly, Secure, SameSite=Lax,
 Path=/auth/callback) holding the state and PKCE verifier; the callback refuses a missing, mismatched, expired or
-replayed state before it exchanges the code, as 1.x does (browser.go:126-151, internal/web/signin.go:53-82). The
+replayed state before it exchanges the code, as 1.x does (browser.go:126-151, internal/web/signin.go:53-82), and
+refuses a callback iss other than the issuer, or a missing one when discovery advertises
+authorization_response_iss_parameter_supported (RFC 9207 section 2.4; story 01c). The
 browser session that sign-in starts is a cookie (HttpOnly, Secure, SameSite=Lax). Browser pages that change state
 (invitation redemption, device approval and denial) act only on POST with a CSRF token tied to that session and an
 Origin header equal to <base>; a GET never binds, approves, denies or spends.
@@ -754,7 +756,7 @@ about the provider is assumed, so the provider can change again without a redesi
 3. The scopes openid, email and profile, with an ID token in the token response; satelle-dev calls no userinfo
    endpoint and keeps no provider access or refresh token.
 4. ID tokens signed RS256 (an RSA key of 2048 bits or more) or ES256 (P-256), whose kid names a key at jwks_uri,
-   carrying iss, aud (containing the client id; azp equal to it when aud has several), exp, the nonce sent, a stable
+   carrying iss, aud (containing the client id; azp equal to it when aud has several), exp, iat, the nonce sent, a stable
    sub that is never reassigned, email and email_verified (true or "true"). Without a verified email nobody can be
    bound as owner.
 5. A fresh authentication on every sign-in: the provider honours max_age=0 or prompt=login. auth_time is checked when
