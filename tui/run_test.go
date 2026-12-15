@@ -68,3 +68,23 @@ func TestSelectionFollowsStoryAcrossRefresh(t *testing.T) {
 		t.Fatal("switched detail to a different story")
 	}
 }
+
+// The activity view selects stories and approvals alike; a selected
+// approval keeps its detail when the rows above it change.
+func TestSelectionFollowsApprovalInActivity(t *testing.T) {
+	f := fixture()
+	v := View{}
+	for range 3 {
+		v.key(f, down)
+	}
+	v.key(f, '\r')
+	if got := strings.Join(Render(f, v, 80, 24), "\n"); !strings.Contains(got, "satelle answer req_12345678 ANSWER") {
+		t.Fatalf("approval detail:\n%s", got)
+	}
+	next := fixture()
+	next.Stories[0].State = "done"
+	v.reselect(f, next)
+	if v.Selected != 2 || !v.Detail || !strings.Contains(strings.Join(Render(next, v, 80, 24), "\n"), "Which plan?") {
+		t.Fatalf("lost approval selection: %+v", v)
+	}
+}
