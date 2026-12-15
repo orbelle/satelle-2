@@ -10,10 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -71,8 +73,38 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 // hook-v2 invocation per hook.
 var Version = "2.0.0-dev"
 
+// Commit is the Git commit the binary was built from, stamped at build time
+// (-ldflags -X main.Commit=...); unstamped, the Go build's vcs.revision
+// stands in (a go build inside the repository records it).
+var Commit = ""
+
+// buildInfo is the build this binary runs: its version and commit.
+func buildInfo() driver.Build {
+	b := driver.Build{Version: Version, Commit: Commit}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if b.Commit == "" {
+					b.Commit = s.Value
+				}
+			case "vcs.modified":
+				b.Modified = b.Modified || s.Value == "true" && Commit == ""
+			}
+		}
+	}
+	return b
+}
+
 func versionCommand([]string, globals) error {
-	fmt.Printf("satelle %s (schema 3)\n", Version)
+	line := fmt.Sprintf("satelle %s (schema 3)", Version)
+	if b := buildInfo(); b.Commit != "" {
+		line += " commit " + b.Commit
+		if b.Modified {
+			line += " (modified)"
+		}
+	}
+	fmt.Println(line)
 	return nil
 }
 

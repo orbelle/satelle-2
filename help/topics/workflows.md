@@ -65,7 +65,10 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
-      default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
+      default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
+      reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: never), restart = "2026-12-16"
+      (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
+      (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
@@ -152,6 +155,28 @@ GRANTS: the owner gives the writer agent its role before validating against the 
 
     satelle principal add writer --kind agent --roles writer
 
+DRIVER SELF-RELOAD
+
+satelle serve can re-execute itself in place so a rebuilt binary (a release train's post-land command, satelle help
+release, POST-LAND COMMANDS) takes effect without a person restarting it. The applied policy's [driver] decides:
+
+    [driver]
+    reload = ["binary", "policy"]   # binary: its executable file's content changed; policy: restart changed
+    restart = "2026-12-16"          # change it (with "policy" in reload) to ask serve to re-execute
+    member = "app"                  # optional: whose main satelle status compares with the running build
+
+Unset reload never re-executes (the default). The check runs strictly between sweeps, never during a sweep or a
+train step. The executable is the file serve was started from, compared by its content digest; nothing names a
+repository, member, station or build command. Before re-executing, serve verifies the replacement: a regular,
+executable, non-empty file whose "satelle version" answers as Satelle 2. A missing, non-executable, truncated or
+failing replacement is logged once, serve keeps running its current build, and that same file content is not tried
+again until the file on disk changes. A verified replacement: serve stops sweeping, waits for the in-flight train
+pass, local reviews and session starts to settle (live performer sessions keep running, none is stopped), renews
+the leases of the sessions it supervises, writes them to .satelle/runtime/driver-handover.json, logs the reload and
+calls exec with its original argv and environment. The process ID stays the same, so the sessions remain its
+children: the new build adopts each handed-over session (renews its lease, supervises and reaps it), records itself
+in .satelle/runtime/driver.json and resumes sweeping. If exec fails, serve logs it and keeps supervising them.
+
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
@@ -160,10 +185,11 @@ required station unreachable from start; a terminal with routes; a tree-writing 
 before the next writer or review; a station with gates and a return but no positive rounds (every gated return,
 approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
 harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
-launcher does not expand; any station type this build cannot perform (below). With hub grants: an agent station
+launcher does not expand; any station type this build cannot perform (below); a [driver] reload trigger other
+than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon; an unreachable station.
+no-process-route, no-andon; an unreachable station; [driver] restart set without "policy" in reload.
 
 STATUS IN THIS BUILD (station types not built yet)
 
@@ -174,8 +200,8 @@ STATUS IN THIS BUILD (station types not built yet)
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
   release train's select station takes the items waiting at the station it names.
 
-Built: action = "select", "merge", "isolate" and "land" (release-train candidate stations), performed by satelle
-serve; see satelle help release.
+Built: action = "select", "merge", "isolate", "land" and "run" (release-train candidate stations; run is a
+post-land command station after land), performed by satelle serve; see satelle help release.
 
 Built: action = "rebase", performed by satelle serve: before review, the driver brings the story branch up to
 date with the member's main by merging it (a merge, never a history rewrite):
