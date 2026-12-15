@@ -201,9 +201,10 @@ func RemoteTip(dir, remote, branch string) (string, error) {
 
 // PushWithLease pushes the local commit to as remote branch, only if the
 // remote branch is at from ("" means: only if it does not exist yet). It
-// never pushes anything but that one branch.
+// never pushes anything but that one branch: no tags follow it, whatever
+// push.followTags says (SPEC 8.3).
 func PushWithLease(dir, remote, branch, from, to string) error {
-	_, err := Run(dir, "push", "--porcelain", "--force-with-lease=refs/heads/"+branch+":"+from, remote, to+":refs/heads/"+branch)
+	_, err := Run(dir, "push", "--porcelain", "--no-follow-tags", "--force-with-lease=refs/heads/"+branch+":"+from, remote, to+":refs/heads/"+branch)
 	return err
 }
 
