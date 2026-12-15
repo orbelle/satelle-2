@@ -126,6 +126,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing observation")
 		}
 		err = f.RecordLate(actor, *c.Observation)
+	case "lease.orphan":
+		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
 	case "replica.diverged":
 		err = f.RecordDivergence(actor, c.Evidence)
 	default:

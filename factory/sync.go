@@ -79,6 +79,33 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 	})
 }
 
+// RecordOrphan is evidence only. It cannot change the recorded branch tip.
+func (f *Factory) RecordOrphan(actor, id string, epoch uint64, rev, branch string) error {
+	return f.update(func(s *State) error {
+		if !revisionShape.MatchString(rev) || epoch == 0 {
+			return errors.New("invalid orphan revision or epoch")
+		}
+		if _, err := s.held(actor, id, epoch, f.now().UnixMilli()); err == nil {
+			return errors.New("lease is still live")
+		}
+		evidence := mustJSON(map[string]string{"revision": rev, "branch": branch})
+		for i := len(s.Events) - 1; i >= 0; i-- {
+			e := s.Events[i]
+			if e.Subject != id || e.Actor != actor || e.Epoch != epoch {
+				continue
+			}
+			if e.Operation == "lease.orphan" && e.Evidence == evidence {
+				return nil
+			}
+			if e.Operation == OpClaim {
+				s.recordEpoch(actor, "lease.orphan", id, "", epoch, evidence)
+				return nil
+			}
+		}
+		return errors.New("no such prior lease")
+	})
+}
+
 func (f *Factory) RecordDivergence(actor, evidence string) error {
 	return f.update(func(s *State) error {
 		if !s.Authority[actor].Person {

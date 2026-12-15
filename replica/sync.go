@@ -1,0 +1,259 @@
+package replica
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/pelletier/go-toml/v2"
+)
+
+func (r *remote) client() (*hub.Client, error) {
+	token, err := os.ReadFile(r.tokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("hub token: %w", err)
+	}
+	return hub.NewClient(r.url, strings.TrimSpace(string(token)))
+}
+func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
+	rep, err := c.Snapshot(ctx)
+	if err != nil {
+		return view{}, err
+	}
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return view{}, err
+	}
+	if hub.At(rep.State) != rep.Position || rep.Principal == "" {
+		return view{}, hub.ErrDiverged
+	}
+	if _, ok := rep.State.Authority[rep.Principal]; !ok {
+		return view{}, errors.New("unknown hub principal")
+	}
+	return view{metadata{rep.Position, url, rep.Principal, time.Now()}, rep.State}, nil
+}
+
+// Join pins the URL alongside the credential. Never send a stored bearer to
+// a URL taken from a newly checked-out branch.
+func Join(ctx context.Context, dir, url, token string) error {
+	c, err := hub.NewClient(url, token)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	r := remote{dir, url, filepath.Join(dir, "hub.token")}
+	return lock(r.path("sync.lock"), func() error {
+		config := filepath.Join(filepath.Dir(dir), "hub.local.toml")
+		for _, name := range []string{config, r.path("replica"), r.path("outbox.jsonl")} {
+			if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("%s already exists; use satelle sync", name)
+			}
+		}
+		if local, err := factory.Open(dir); err == nil {
+			s, err := local.Snapshot()
+			if err != nil {
+				return err
+			}
+			if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
+				return errors.New("cannot join over an active local ledger; use a fresh checkout")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		v, err := initial(ctx, c, url)
+		if err != nil {
+			return err
+		}
+		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile})
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic(r.tokenFile, []byte(token+"\n")); err != nil {
+			return err
+		}
+		if err := r.publish(v); err != nil {
+			return err
+		}
+		return writeAtomic(config, cfg)
+	})
+}
+
+// pull checks the boundary even on an empty page (or a restored backup).
+// Each page must continue the preceding page and reach its announced head.
+func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.Position) error {
+	events := v.state.Events
+	pos := v.Position
+	var advertised []hub.Position
+	if target != nil {
+		advertised = append(advertised, *target)
+	}
+	for {
+		rep, err := c.Events(ctx, pos.Head.Seq, 0)
+		bad := func(err error) error { return r.quarantine(*v, rep.Position, err) }
+		if errors.Is(err, hub.ErrDiverged) {
+			return bad(err)
+		}
+		if err != nil {
+			return err
+		}
+		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
+			return bad(hub.ErrDiverged)
+		}
+		if rep.Principal != v.Principal {
+			return errors.New("hub token belongs to another principal")
+		}
+		advertised = append(advertised, rep.Position)
+		for _, wire := range rep.Events {
+			e := wire.Event(wire.Hash)
+			if e.Sequence != pos.Head.Seq+1 || e.Prev != pos.Head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
+				return bad(fmt.Errorf("invalid hash chain at event %d", e.Sequence))
+			}
+			events = append(events, e)
+			pos.Head = hub.Head{Seq: e.Sequence, Hash: e.Hash}
+		}
+		if pos.Head.Seq < rep.Head.Seq && len(rep.Events) > 0 {
+			continue
+		}
+		if pos != rep.Position {
+			return bad(hub.ErrDiverged)
+		}
+		s := v.state
+		if pos != v.Position {
+			if rep.State == nil || len(rep.State.Events) != 0 {
+				return bad(errors.New("missing or inconsistent hub fold"))
+			}
+			s = rep.State
+			s.Events = events
+			if err := factory.VerifyReplica(s); err != nil {
+				return bad(err)
+			}
+		}
+		for _, p := range advertised {
+			if err := p.Check(s); err != nil {
+				return bad(err)
+			}
+		}
+		changed := pos != v.Position
+		v.Position, v.Checked, v.state = pos, time.Now(), s
+		if !changed {
+			return put(r.path("replica/hub.json"), v.metadata)
+		}
+		return r.publish(*v)
+	}
+}
+
+func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Command) (hub.Reply, error) {
+	cmd.Base = &v.Position
+	cmd.Expected = v.Principal
+	rep, err := c.Command(ctx, cmd)
+	if errors.Is(err, hub.ErrDiverged) {
+		return rep, r.quarantine(v, rep.Position, err)
+	}
+	if err == nil && (rep.Hub != v.Hub || rep.Principal != v.Principal || rep.Result == nil) {
+		return rep, r.quarantine(v, rep.Position, hub.ErrDiverged)
+	}
+	return rep, err
+}
+
+func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, err error) {
+	err = lock(r.path("sync.lock"), func() error {
+		if r.quarantined() {
+			return ErrQuarantined
+		}
+		v, err := r.load()
+		if err != nil {
+			return r.quarantine(v, hub.Position{}, err)
+		}
+		c, err := r.client()
+		if err != nil {
+			return err
+		}
+		// Pull before replay, then pin every command to the verified prefix too:
+		// the hub may have been replaced between the GET and POST.
+		if cmd == nil || r.hasOutbox() {
+			if err := r.pull(ctx, c, &v, nil); err != nil {
+				return err
+			}
+		}
+		if r.hasOutbox() {
+			if err := r.flush(ctx, c, &v); err != nil {
+				return err
+			}
+		}
+		if cmd == nil {
+			return r.preserve(ctx, c, &v)
+		}
+		if cmd.Expected != "" && cmd.Expected != v.Principal {
+			return errors.New("actor does not match hub token")
+		}
+		if cmd.Op == factory.OpClaim && v.state.Policy != nil {
+			cmd.Policy = v.state.Policy.Revision
+		}
+		rep, err := r.send(ctx, c, v, *cmd)
+		if err != nil {
+			return err
+		}
+		res = *rep.Result
+		if err := r.pull(ctx, c, &v, &rep.Position); err != nil {
+			return fmt.Errorf("hub accepted %s at %d; local refresh failed, run satelle sync: %w", cmd.Op, rep.Head.Seq, err)
+		}
+		return nil
+	})
+	return
+}
+
+// Reset archives observations as evidence, never as commands in the new history.
+func (r *remote) reset(ctx context.Context) error {
+	return lock(r.path("sync.lock"), func() error {
+		if !r.quarantined() {
+			return errors.New("replica is not quarantined")
+		}
+		c, err := r.client()
+		if err != nil {
+			return err
+		}
+		fresh, err := initial(ctx, c, r.url)
+		if err != nil {
+			return err
+		}
+		if !fresh.state.Authority[fresh.Principal].Person {
+			return errors.New("pull --reset requires a person")
+		}
+		archive, err := os.MkdirTemp(r.dir, "replica-"+time.Now().UTC().Format("20060102T150405")+"-")
+		if err != nil {
+			return err
+		}
+		return lock(r.path("outbox.lock"), func() error {
+			old, _ := r.load()
+			if err := os.CopyFS(filepath.Join(archive, "replica"), os.DirFS(r.path("replica"))); err != nil {
+				return err
+			}
+			b, err := r.outbox()
+			if err != nil {
+				return err
+			}
+			if err := writeAtomic(filepath.Join(archive, "outbox.jsonl"), b); err != nil {
+				return err
+			}
+			evidence, _ := json.Marshal(map[string]any{"local": old.Position, "remote": fresh.Position, "archive": archive, "outbox": factory.BlobDigest(b)})
+			rep, err := r.send(ctx, c, fresh, hub.Command{Op: "replica.diverged", Evidence: string(evidence)})
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(r.path("outbox.jsonl")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return r.pull(ctx, c, &fresh, &rep.Position)
+		})
+	})
+}

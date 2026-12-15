@@ -1,0 +1,212 @@
+package replica
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Store routes existing CLI and hook operations. A joined machine has no
+// local writer, even if its network or credential becomes unavailable.
+type Store struct {
+	Local     *factory.Factory
+	remote    *remote
+	Principal string
+	Origin    factory.Origin
+	Epoch     uint64
+	Clock     func() time.Time
+	Timeout   time.Duration
+}
+
+func Open(dir string) (*Store, error) { return open(dir, false) }
+
+// Reset must also work when corruption prevents opening the old snapshot.
+func Reset(ctx context.Context, dir string) error {
+	s, err := open(dir, true)
+	if err != nil {
+		return err
+	}
+	return s.Sync(ctx, true)
+}
+func open(dir string, reset bool) (*Store, error) {
+	project := filepath.Dir(dir)
+	var cfg policy.HubSettings
+	b, err := os.ReadFile(filepath.Join(project, "hub.local.toml"))
+	if err == nil {
+		if err := toml.Unmarshal(b, &cfg); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if cfg.Hub == "" {
+		if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("replica without pinned hub.local.toml; restore machine settings")
+		}
+		f, err := factory.Open(dir)
+		if err != nil {
+			return nil, err
+		}
+		return &Store{Local: f}, nil
+	}
+	if p := os.Getenv("SATELLE_TOKEN_FILE"); p != "" {
+		cfg.TokenFile = p
+	}
+	r := &remote{dir, cfg.Hub, cfg.TokenFile}
+	if reset {
+		return &Store{remote: r}, nil
+	}
+	v, err := r.load()
+	if err != nil {
+		return nil, r.quarantine(v, hub.Position{}, err)
+	}
+	return &Store{remote: r, Principal: v.Principal, Timeout: 10 * time.Second}, nil
+}
+func (s *Store) local() *factory.Factory {
+	f := *s.Local
+	f.Origin = s.Origin
+	f.Clock = s.Clock
+	return &f
+}
+func (s *Store) Snapshot() (*factory.State, error) {
+	if s.Local != nil {
+		return s.Local.Snapshot()
+	}
+	v, err := s.remote.load()
+	return v.state, err
+}
+func Snapshot(dir string) (*factory.State, error) {
+	s, err := Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return s.Snapshot()
+}
+func (s *Store) Sync(ctx context.Context, reset bool) error {
+	if s.remote == nil {
+		return errors.New("no remote hub; use satelle hub join URL --token TOKEN")
+	}
+	if reset {
+		return s.remote.reset(ctx)
+	}
+	_, err := s.remote.sync(ctx, nil)
+	return err
+}
+func (s *Store) Age() (time.Duration, bool) {
+	if s.remote == nil {
+		return 0, true
+	}
+	var m metadata
+	err := s.remote.disk(func() error { return get(s.remote.path("replica/hub.json"), &m) })
+	return max(0, time.Since(m.Checked)), err == nil && !s.remote.quarantined()
+}
+func (s *Store) Refresh(budget time.Duration, force bool) error {
+	if s.remote == nil {
+		return nil
+	}
+	age, ok := s.Age()
+	if !ok {
+		return ErrQuarantined
+	}
+	if !force && age < 2*time.Second && !s.remote.hasOutbox() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	return s.Sync(ctx, false)
+}
+func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
+	c.Origin = s.Origin
+	if s.Local != nil {
+		return c.Apply(*s.local(), actor)
+	}
+	if actor != "" && actor != s.Principal {
+		return hub.Result{}, errors.New("actor does not match hub token")
+	}
+	c.Expected = s.Principal
+	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+	defer cancel()
+	res, err := s.remote.sync(ctx, &c)
+	if res.Warning != "" {
+		fmt.Fprintln(os.Stderr, "intake checks pending:", res.Warning)
+	}
+	return res, err
+}
+func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: "story.new", Story: &st})
+	return r.Result, err
+}
+func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+	return r.Item, err
+}
+func (s *Store) Present(actor, id string, n uint64, rev string) (factory.Presentation, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpPresent, Item: id, Epoch: n, Revision: rev})
+	if err != nil {
+		return factory.Presentation{}, err
+	}
+	if r.Presented == nil {
+		return factory.Presentation{}, errors.New("missing presentation")
+	}
+	return *r.Presented, nil
+}
+func (s *Store) Bind(id string, n uint64, session string) (*factory.Item, error) {
+	s2 := *s
+	s2.Origin.Session = session
+	r, err := s2.run("", hub.Command{Op: factory.OpBind, Item: id, Epoch: n})
+	return r.Item, err
+}
+func (s *Store) RenewBound(id string, n uint64, session string) (*factory.Item, error) {
+	s2 := *s
+	s2.Origin.Session = session
+	r, err := s2.run("", hub.Command{Op: "renew.bound", Item: id, Epoch: n})
+	return r.Item, err
+}
+func (s *Store) RecordDone(actor, id, rev string) error {
+	_, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
+	return err
+}
+func (s *Store) Classify(actor string, seq uint64, class string) error {
+	_, err := s.run(actor, hub.Command{Op: "classify", Event: seq, Evidence: class})
+	return err
+}
+func (s *Store) AcceptAdvisory(actor, key, why string) error {
+	_, err := s.run(actor, hub.Command{Op: "advisory.accept", Item: key, Evidence: why})
+	return err
+}
+func (s *Store) Renew(actor, id string, n uint64) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: "renew", Item: id, Epoch: n})
+	return r.Item, err
+}
+func (s *Store) Release(actor, id string, n uint64) error {
+	_, err := s.run(actor, hub.Command{Op: "release", Item: id, Epoch: n})
+	return err
+}
+func (s *Store) CheckLease(actor, id string, n uint64) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: "lease.check", Item: id, Epoch: n})
+	return r.Item, err
+}
+func (s *Store) RecordWorktree(actor, id string, n uint64, branch, base string) error {
+	_, err := s.run(actor, hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
+	return err
+}
+func (s *Store) Push(actor, id string, n uint64, from, to string) error {
+	_, err := s.run(actor, hub.Command{Op: "push", Item: id, Epoch: n, From: from, To: to})
+	return err
+}
+func (s *Store) PushConfirmed(actor, id string, n uint64, to string) error {
+	_, err := s.run(actor, hub.Command{Op: "push.confirm", Item: id, Epoch: n, To: to})
+	return err
+}
+func (s *Store) PushDiverged(actor, id string, n uint64, tip, orphan string) error {
+	_, err := s.run(actor, hub.Command{Op: "push.diverged", Item: id, Epoch: n, To: tip, Branch: orphan})
+	return err
+}
