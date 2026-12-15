@@ -72,15 +72,22 @@ type Driver struct {
 	// sweep: it runs in the background, one pass at a time, so a long
 	// integration run never holds up dispatch.
 	Train *Train
+	// Reload, when set, re-executes satelle serve in place between sweeps
+	// when the applied [driver] reload asks (reload.go).
+	Reload *Reloader
+	// Build is the build this process runs, recorded for satelle status.
+	Build Build
 
-	mu        sync.Mutex
-	own       map[string]*owned // item -> the session this driver supervises
-	reviewing map[string]bool   // items whose judge station is being reviewed
-	sessions  judge.Sessions    // the reviewer sessions of every review, under max_reviewers
-	tried     map[string]time.Time
-	training  bool
-	token     string
-	wg        sync.WaitGroup
+	mu            sync.Mutex
+	settings      kernel.Driver // the [driver] table the last sweep applied
+	settingsKnown bool
+	own           map[string]*owned // item -> the session this driver supervises
+	reviewing     map[string]bool   // items whose judge station is being reviewed
+	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
+	tried         map[string]time.Time
+	training      bool
+	token         string
+	wg            sync.WaitGroup
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -109,10 +116,43 @@ func (d *Driver) pidfile(session string) string {
 // Serve sweeps every interval until ctx ends. Sessions it started keep
 // running when it stops; their leases lapse unrenewed and the next driver
 // reconciles them (stops a session still running) before dispatching again.
+// Between sweeps, and only there, it re-executes itself when the applied
+// [driver] reload asks (Reload, reload.go); a process that is such a
+// re-execution first adopts the sessions its earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	base, end := context.WithCancel(ctx)
+	defer end()
+	run, stop := sweepContext(base)
+	adopted, err := d.adoptHandover(run, nil)
+	if err != nil {
+		d.logf("reload: %v", err)
+	}
+	d.recordRuntime(adopted)
 	for {
-		if err := d.Sweep(ctx); err != nil && ctx.Err() == nil {
+		if err := d.Sweep(run); err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
+		}
+		if d.Reload != nil && ctx.Err() == nil {
+			if settings, ok := d.driverSettings(); ok {
+				if rl := d.Reload.due(settings, d.logf); rl != nil {
+					sessions, procs, err := d.reexec(ctx, rl, stop)
+					if err == nil {
+						return nil // replaced (only a test's Exec returns)
+					}
+					if ctx.Err() != nil {
+						return nil
+					}
+					d.logf("reload: %v; serve keeps running its current build", err)
+					if run.Err() != nil {
+						// The sweep context was ended for the handover:
+						// supervise the sessions again in this process.
+						run, stop = sweepContext(base)
+						for _, h := range sessions {
+							d.adopt(run, h, procs[h.Item])
+						}
+					}
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -120,6 +160,12 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		case <-time.After(every):
 		}
 	}
+}
+
+// sweepContext is the context sweeps and the sessions they start run under:
+// ended (by its stop) for a re-execution's handover, or with its parent.
+func sweepContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(parent)
 }
 
 // Wait blocks until every session this driver started has ended and been
@@ -143,9 +189,12 @@ func items(s *factory.State) []*factory.Item {
 // owned is a session this driver started and supervises, from its claim
 // until its process is confirmed stopped (or the driver stops).
 type owned struct {
-	epoch uint64
-	agent string
-	proc  *process // nil until started
+	epoch      uint64
+	agent      string
+	principal  string   // the agent principal holding the lease
+	session    string   // the session name, once launched
+	redispatch int      // the [driver] redispatch it was dispatched under
+	proc       *process // nil until started
 }
 
 // supervising reports whether this driver supervises a session of the
@@ -183,10 +232,10 @@ func (d *Driver) reviews() int {
 
 // publish records the started session's process, under the lock that
 // owned copies under.
-func (d *Driver) publish(o *owned, proc *process) {
+func (d *Driver) publish(o *owned, proc *process, session string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	o.proc = proc
+	o.proc, o.session = proc, session
 }
 
 // id names this driver process in the sessions it starts.
@@ -217,6 +266,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
+	d.setSettings(pol.Driver)
 	defer d.train(ctx)
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
@@ -718,7 +768,7 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 		return false
 	}
 	epoch := claimed.Lease.Epoch
-	o := &owned{epoch: epoch, agent: sel.Chosen}
+	o := &owned{epoch: epoch, agent: sel.Chosen, principal: sel.Principal, redispatch: cmp.Or(pol.Driver.Redispatch, 1)}
 	d.mu.Lock()
 	if d.own == nil {
 		d.own = map[string]*owned{}
@@ -829,23 +879,7 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, before *factory.State, it *factory.Item, st kernel.Station, sel Selection, k *keeper, o *owned) {
 	f, id, epoch := d.Factory, it.ID, it.Lease.Epoch
 	agentName, principal := sel.Chosen, sel.Principal
-	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
-	abandon := func(cause, why string, extra map[string]any) {
-		_ = worktree.Remove(d.runtime(), id, epoch)
-		if extra == nil {
-			extra = map[string]any{}
-		}
-		extra["reason"] = why
-		held, err := f.Lapse(id, epoch, cause, redispatch, extra)
-		switch {
-		case err != nil:
-			d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
-		case held:
-			d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
-		default:
-			d.logf("%s: epoch %d: %s; dispatching again", id, epoch, why)
-		}
-	}
+	abandon := d.abandoner(id, epoch, cmp.Or(pol.Driver.Redispatch, 1))
 	fail := func(why string) { abandon(factory.LapseEnded, why, nil) }
 	agent := pol.Agents[agentName]
 	checkout, root, err := d.memberPlace(it.Member)
@@ -991,7 +1025,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		d.logf("%s: launched %s via %s as %s (%s; log %s)", id, agentName, plan.Launcher, name, brief.Situation, logPath)
 	}
-	d.publish(o, proc)
+	d.publish(o, proc, name)
 	d.supervise(ctx, proc, k, lf, name, abandon)
 }
 

@@ -102,7 +102,11 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header, tabs, counts(c)}
+	lines := []string{header}
+	if f.Driver != nil {
+		lines = append(lines, driverLine(*f.Driver))
+	}
+	lines = append(lines, tabs, counts(c))
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
@@ -178,6 +182,34 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines[i] = strings.TrimRight(clip(line, width), " ")
 	}
 	return lines, v.Scroll
+}
+
+// driverLine is the header line of the build satelle serve runs: its
+// version and commit, whether it runs, and whether the compared member's
+// main is ahead of it (landed changes it does not run yet).
+func driverLine(d frame.Driver) string {
+	commit := "no commit"
+	if d.Commit != "" {
+		commit = fmt.Sprintf("%.7s", d.Commit)
+		if d.Modified {
+			commit += "+modified"
+		}
+	}
+	running := "running"
+	if !d.Running {
+		running = "not running"
+	}
+	line := fmt.Sprintf("driver %s %s (%s)", cmp.Or(d.Version, "?"), commit, running)
+	member := cmp.Or(d.Member, "member")
+	switch d.State {
+	case frame.DriverCurrent:
+		line += fmt.Sprintf("  %s main current", member)
+	case frame.DriverBehind:
+		line += fmt.Sprintf("  %s main %.7s is %d ahead", member, d.Main, d.Ahead)
+	default:
+		line += "  main ? (" + cmp.Or(d.Why, "unknown") + ")"
+	}
+	return line
 }
 
 // counts is the summary line: active work first, then the totals that stand
