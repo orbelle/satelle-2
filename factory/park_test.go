@@ -67,6 +67,33 @@ func TestParkUnparkAndFirstEnable(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A launch hold is recorded once, released once by the driver and
+	// again by a person.
+	r, _ = f.NewStory("bob", StoryFile{Title: "unlaunchable", Body: "## Intent\nul\n"})
+	detail := map[string]any{"agents": []string{"gemini"}, "depends": "policy x"}
+	if wrote, err := f.LaunchHold(r.ID, "code", "argument list too long", detail); !wrote || err != nil {
+		t.Fatalf("launch hold: %v %v", wrote, err)
+	}
+	if wrote, err := f.LaunchHold(r.ID, "code", "argument list too long", detail); wrote || err != nil {
+		t.Fatalf("second launch hold: %v %v", wrote, err)
+	}
+	s, _ = f.Snapshot()
+	if h := s.Items[r.ID].Hold; h == nil || h.Obligation != LaunchFailed || h.Station != "code" {
+		t.Fatalf("launch hold: %+v", h)
+	}
+	if wrote, err := f.ReleaseLaunchHold(r.ID, "installed"); !wrote || err != nil {
+		t.Fatalf("release: %v %v", wrote, err)
+	}
+	if wrote, err := f.ReleaseLaunchHold(r.ID, "installed"); wrote || err != nil {
+		t.Fatalf("second release: %v %v", wrote, err)
+	}
+	if _, err := f.LaunchHold(r.ID, "code", "not found", detail); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Unpark("bob", r.ID, "fixed"); err != nil {
+		t.Fatal(err)
+	}
+
 	// A ledger already driven is adopted as it is.
 	g, _ := trainLedger(t)
 	r, _ = g.NewStory("bob", StoryFile{Title: "driven", Body: "## Intent\nd\n"})

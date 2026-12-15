@@ -3,7 +3,10 @@ package driver
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +49,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	go func() {
 		defer d.wg.Done()
 		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}}.Run(ctx, d.Factory, d.Control, it.ID)
+		if err == nil {
+			d.holdUnlaunchable(pol, it, res)
+		}
 		d.mu.Lock()
 		delete(d.reviewing, it.ID)
 		if d.tried == nil {
@@ -59,10 +65,112 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		}
 		var gates []string
 		for _, r := range res.Gates {
-			gates = append(gates, r.Gate+"="+r.Result)
+			g := r.Gate + "=" + r.Result
+			if r.Result == "wait" {
+				// An unavailable judge's log line says why, not only "wait".
+				g += fmt.Sprintf("[%s: %s]", r.Cause, d.reason(r.Output))
+			}
+			gates = append(gates, g)
 		}
 		d.logf("%s: reviewed at %s: %s (%s)", it.ID, it.Station, res.Result, strings.Join(gates, " "))
 	}()
+}
+
+// reason is the text of a result's output blob on one line, clipped.
+func (d *Driver) reason(digest string) string {
+	b, err := d.Factory.Blob(digest)
+	if err != nil {
+		return "output " + digest
+	}
+	text := strings.Join(strings.Fields(string(b)), " ")
+	if len(text) > 300 {
+		text = text[:300] + "…"
+	}
+	return cmp.Or(text, "no output")
+}
+
+// holdUnlaunchable holds an item whose review gate waits only because its
+// reviewers cannot be executed for a reason a retry will not change
+// (judge.CauseExec): once, with the reason, instead of retrying every
+// sweep. The hold records what the launch depends on (launchDepends), so
+// releaseLaunchHold resumes the item when that changes.
+func (d *Driver) holdUnlaunchable(pol *policy.Policy, it *factory.Item, res judge.Result) {
+	for _, r := range res.Gates {
+		if r.Result != "wait" || r.Cause != judge.CauseExec {
+			continue
+		}
+		var agents []string
+		for _, a := range r.Reviews {
+			if a.Cause == judge.CauseExec && !a.Reused && !slices.Contains(agents, a.Agent) {
+				agents = append(agents, a.Agent)
+			}
+		}
+		slices.Sort(agents)
+		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), d.reason(r.Output))
+		wrote, err := d.Factory.LaunchHold(it.ID, it.Station, why, map[string]any{
+			"gate": r.Gate, "agents": agents, "depends": d.launchDepends(pol, agents)})
+		switch {
+		case err != nil:
+			d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+		case wrote:
+			d.logf("%s: held at %s: %s", it.ID, it.Station, why)
+		}
+		return
+	}
+}
+
+// launchDepends names what a launch hold depends on: the applied policy,
+// the satelle binary and each failed agent's executable (path, size and
+// modification time, or absent).
+func (d *Driver) launchDepends(pol *policy.Policy, agents []string) string {
+	parts := []string{"policy " + pol.Revision}
+	if exe, err := os.Executable(); err == nil {
+		parts = append(parts, "satelle "+stamp(exe))
+	}
+	for _, a := range agents {
+		prog := ""
+		if launch := pol.Agents[a].Launch; len(launch) > 0 {
+			prog = launch[0]
+		}
+		parts = append(parts, a+" "+stamp(prog))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func stamp(prog string) string {
+	path, err := exec.LookPath(prog)
+	if err != nil {
+		return cmp.Or(prog, "?") + " absent"
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return path + " absent"
+	}
+	return fmt.Sprintf("%s %d %s", path, fi.Size(), fi.ModTime().UTC().Format(time.RFC3339Nano))
+}
+
+// releaseLaunchHold resumes an item held because its reviewers could not
+// be launched once what the launch depended on changed: the applied
+// policy, the satelle binary or an agent's executable.
+func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
+	var ev struct {
+		Agents  []string
+		Depends string
+	}
+	if json.Unmarshal([]byte(it.Hold.Evidence), &ev) != nil || ev.Depends == "" {
+		return
+	}
+	now := d.launchDepends(pol, ev.Agents)
+	if now == ev.Depends {
+		return
+	}
+	wrote, err := d.Factory.ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
+	switch {
+	case err != nil:
+		d.logf("%s: release at %s: %v", it.ID, it.Hold.Station, err)
+	case wrote:
+		d.logf("%s: launch hold at %s released: what it depended on changed (%s)", it.ID, it.Hold.Station, now)
+	}
 }
 
 // revisit is when a judge station's wait is looked at again: at its reset
