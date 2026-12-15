@@ -30,7 +30,7 @@ func ValidKind(k string) bool {
 
 // Event is one ledger entry. The stored form keeps the schema 2 field names
 // so that a schema 2 snapshot still decodes; the hash is defined over the
-// canonical form (Canonical), which is also the /v1 wire form (appendix D).
+// canonical form (Canonical), which appendix D also uses as the /v1 event.
 type Event struct {
 	Sequence  uint64
 	Prev      string `json:",omitempty"`
@@ -62,8 +62,11 @@ type canonical struct {
 	Evidence  string `json:"evidence"`
 }
 
-// Canonical is the event without its hash: fixed key order, no HTML
-// escaping, no trailing newline.
+// Canonical is the event without its hash, the form appendix D fixes: keys in
+// the order seq, prev, at, actor, actor_kind, session, host, op, item,
+// station, epoch, evidence, every key present (empty strings and zero
+// included), no HTML escaping and no trailing newline. actor is the principal
+// name; actor_kind carries its kind.
 func (e Event) Canonical() []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -137,6 +140,11 @@ func Verify(events []Event) error {
 // here so that intake works before any policy is applied (SPEC 3.3).
 var Prefixes = map[string]string{"request": "req", "story": "sto", "goal": "gol", "candidate": "cnd"}
 
+// IntakeKinds are the kinds the kernel mints without a policy declaring
+// them: requests (the Andon cord) and stories (satelle story new). Their
+// built-in prefixes stay taken unless a policy redeclares the kind.
+var IntakeKinds = []string{"request", "story"}
+
 var idPattern = regexp.MustCompile(`^([a-z]{3})_[0-9a-f]{8}$`)
 
 // ParseID returns the prefix of a well-formed item ID such as sto_1a2b3c4d.
@@ -148,21 +156,34 @@ func ParseID(id string) (string, bool) {
 	return m[1], true
 }
 
-// CheckID verifies that id is well formed and carries kind's prefix.
+// CheckID verifies that id is well formed and carries kind's prefix from the
+// built-in map (Prefixes). A ledger with an applied policy uses CheckPrefix
+// with the prefix the policy declares for the kind.
 func CheckID(kind, id string) error {
+	return CheckPrefix(kind, Prefixes[kind], id)
+}
+
+// CheckPrefix verifies that id is well formed and, when want is not empty,
+// carries the prefix want declared for kind.
+func CheckPrefix(kind, want, id string) error {
 	prefix, ok := ParseID(id)
 	if !ok {
 		return fmt.Errorf("item ID %q is not <prefix>_<8 hex>", id)
 	}
-	if want, known := Prefixes[kind]; known && prefix != want {
+	if want != "" && prefix != want {
 		return fmt.Errorf("item %s: kind %s takes prefix %s_", id, kind, want)
 	}
 	return nil
 }
 
+var prefixShape = regexp.MustCompile(`^[a-z]{3}$`)
+
+// ValidPrefix reports whether prefix can prefix item IDs: three lowercase letters.
+func ValidPrefix(prefix string) bool { return prefixShape.MatchString(prefix) }
+
 // NewID mints prefix_<8 random hex>, retrying while taken reports a clash.
 func NewID(prefix string, taken func(string) bool) (string, error) {
-	if !regexp.MustCompile(`^[a-z]{3}$`).MatchString(prefix) {
+	if !ValidPrefix(prefix) {
 		return "", fmt.Errorf("prefix %q must be three lowercase letters", prefix)
 	}
 	for range 64 {

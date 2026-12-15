@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -19,21 +20,22 @@ import (
 var errAgentStopped = errors.New("agent stopped; report to the host")
 
 // appliedRevision is the single seam to the applied policy (SPEC 9.2): the
-// commit whose .satelle/ governs, "" for a blank install. Until `policy apply`
-// records the revision in the ledger it is the first line of
-// .satelle/runtime/applied-policy, a local file that only that command may
-// write. When apply lands, replace this body (and nothing else) to read the
-// ledger; hook, install and doctor all call it.
+// commit whose .satelle/ governs, "" for a blank install. It is the revision
+// satelle policy apply recorded in the ledger, read from a validated snapshot
+// (hash chain and state checked; read-only, never upgraded on disk). No local
+// file can name it. hook, install and doctor all call it.
 func appliedRevision(root string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(root, ".satelle", "runtime", "applied-policy"))
+	s, err := (&factory.Factory{Dir: filepath.Join(root, ".satelle", "runtime")}).Snapshot()
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return "", nil // no ledger here yet: nothing is applied
 	}
 	if err != nil {
 		return "", err
 	}
-	rev, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-	return strings.TrimSpace(rev), nil
+	if s.Policy == nil {
+		return "", nil
+	}
+	return s.Policy.Revision, nil
 }
 
 // maxHookInput bounds stdin only against a runaway sender. Write and Edit
@@ -122,25 +124,14 @@ func harnessCommand(op string, args []string) error {
 		return errors.New("no .satelle project found; run satelle init first")
 	}
 	root := filepath.Dir(project)
-	home, _ := os.UserHomeDir()
-	opts := hook.InstallOptions{Root: root, Home: home, Origin: gitOrigin(root)}
 	if op == "uninstall" {
-		if err := hook.Uninstall(opts); err != nil {
+		if err := hook.Uninstall(installOptions(root)); err != nil {
 			return err
 		}
 		fmt.Println("Removed Satelle's claude registration (only the entries its manifest lists).")
 		return nil
 	}
-	rev, err := appliedRevision(root)
-	if err != nil {
-		return err
-	}
-	if rev != "" {
-		if opts.Policy, err = policy.Load(root, rev); err != nil {
-			return fmt.Errorf("applied policy %s: %w", rev, err)
-		}
-	}
-	res, err := hook.Install(opts)
+	res, opts, rev, err := installHarness(root)
 	if err != nil {
 		return err
 	}
@@ -152,4 +143,46 @@ func harnessCommand(op string, args []string) error {
 	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
 	fmt.Println("A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
 	return nil
+}
+
+func installOptions(root string) hook.InstallOptions {
+	home, _ := os.UserHomeDir()
+	return hook.InstallOptions{Root: root, Home: home, Origin: gitOrigin(root)}
+}
+
+// installHarness registers the claude hooks and generates their rules from the
+// applied revision (none for a blank install).
+func installHarness(root string) (hook.InstallResult, hook.InstallOptions, string, error) {
+	opts := installOptions(root)
+	rev, err := appliedRevision(root)
+	if err != nil {
+		return hook.InstallResult{}, opts, "", err
+	}
+	if rev != "" {
+		if opts.Policy, err = policy.Load(root, rev); err != nil {
+			return hook.InstallResult{}, opts, rev, fmt.Errorf("applied policy %s: %w", rev, err)
+		}
+	}
+	res, err := hook.Install(opts)
+	return res, opts, rev, err
+}
+
+// regenerateHarness runs after a successful policy apply: where the claude
+// harness is already installed, its rules are regenerated from the newly
+// applied revision. It never fails the apply; a problem is reported with the
+// command that retries it.
+func regenerateHarness(root string, w io.Writer) {
+	installed, err := hook.Installed(root)
+	if err != nil {
+		fmt.Fprintf(w, "warning: claude harness: %v; run satelle install --harness claude to regenerate its rules\n", err)
+		return
+	}
+	if !installed {
+		return
+	}
+	if _, _, rev, err := installHarness(root); err != nil {
+		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install --harness claude\n", err)
+	} else {
+		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
+	}
 }

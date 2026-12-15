@@ -31,7 +31,7 @@ func TestInitRecordsOwnerAndHubOnly(t *testing.T) {
 		t.Fatalf("not a blank schema 3 ledger: %+v", s)
 	}
 	owner, ok := s.Authority["bob"]
-	if !ok || !owner.Person || owner.OSUser != "bob" || strings.Join(owner.Roles, ",") != "owner,operator" || len(s.Authority) != 1 {
+	if !ok || !owner.Person || owner.OSUser != "bob" || strings.Join(owner.Roles, ",") != "owner,operator,intake" || len(s.Authority) != 1 {
 		t.Fatalf("owner principal: %+v", s.Authority)
 	}
 	if len(s.Items)+len(s.Requests)+len(s.Candidates)+len(s.Goals) != 0 || len(s.Config.Flow.Stations)+len(s.Config.Workflows) != 0 {

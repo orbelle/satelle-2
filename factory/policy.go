@@ -1,0 +1,397 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+// ErrPolicyWriter refuses satelle policy apply once the applied policy has a
+// substrate workflow: from then on only that workflow changes process (SPEC 4.4, 13).
+var ErrPolicyWriter = errors.New("policy apply is refused")
+
+// ErrPolicyUnchanged reports that the revision is already the applied policy.
+var ErrPolicyUnchanged = errors.New("policy already applied")
+
+// PolicySource validates the policy to apply against the hub's authority,
+// which is never nil (an empty hub checks grants and finds none), and returns
+// the process with the resolved commit it was read from. branch is the
+// control branch the commit must have landed on: decided by the ledger (the
+// branch recorded at first apply) or by the owner at first apply, never by
+// the candidate revision itself.
+type PolicySource func(auth kernel.Authority, branch string) (kernel.Process, string, error)
+
+// DefaultBranch is the control branch of a first apply when the owner names none.
+const DefaultBranch = "main"
+
+// Placement is an item placed at a workflow's start station.
+type Placement struct{ Item, Workflow, Station string }
+
+// Unplaced is an item an apply could not place, and why.
+type Unplaced struct{ Item, Reason string }
+
+// ApplyReport is what satelle policy apply changed.
+type ApplyReport struct {
+	Revision, Previous, Branch string
+	Placed                     []Placement
+	Unplaced                   []Unplaced
+}
+
+func short(rev string) string {
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+// Workflow returns an applied workflow; a nil policy has none.
+func (p *AppliedPolicy) Workflow(name string) (kernel.Flow, bool) {
+	if p == nil {
+		return kernel.Flow{}, false
+	}
+	f, ok := p.Workflows[name]
+	return f, ok
+}
+
+// Prefix is the ID prefix of kind: the applied policy's declaration, else
+// the built-in map (ledger.Prefixes), else "".
+func (s *State) Prefix(kind string) string {
+	if s.Policy != nil {
+		if p, ok := s.Policy.Kinds[kind]; ok {
+			return p
+		}
+	}
+	return ledger.Prefixes[kind]
+}
+
+// SubstrateWorkflow names a workflow with an apply station (the kaikaku
+// pack's), or "" for none. Once the applied policy has one, it is the only
+// writer of process changes.
+func SubstrateWorkflow(flows map[string]kernel.Flow) string {
+	for _, name := range slices.Sorted(maps.Keys(flows)) {
+		for _, st := range flows[name].Stations {
+			if st.Action == "apply" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// workflowFor chooses the workflow an item of kind raised for member goes
+// on: the one it names, else the member's default workflow of that kind,
+// else the only workflow of that kind. "" means the policy (or no policy)
+// has no workflow for the kind, and the item stays unplaced.
+func (p *AppliedPolicy) workflowFor(kind, member, named string) (string, error) {
+	if p == nil {
+		return "", nil
+	}
+	if named != "" {
+		f, ok := p.Workflows[named]
+		switch {
+		case !ok:
+			return "", fmt.Errorf("workflow %q is not declared in the applied policy %s", named, short(p.Revision))
+		case f.Kind != kind:
+			return "", fmt.Errorf("workflow %q carries kind %q, not %q", named, f.Kind, kind)
+		}
+		return named, p.runnable(member, named)
+	}
+	if d := p.Members[member]; d != "" && p.Workflows[d].Kind == kind {
+		return d, p.runnable(member, d)
+	}
+	var of []string
+	for _, name := range slices.Sorted(maps.Keys(p.Workflows)) {
+		if p.Workflows[name].Kind == kind {
+			of = append(of, name)
+		}
+	}
+	switch len(of) {
+	case 0:
+		return "", nil
+	case 1:
+		return of[0], p.runnable(member, of[0])
+	}
+	return "", fmt.Errorf("several workflows carry kind %q (%s); name one with workflow = \"...\" or set members.%s.default_workflow",
+		kind, strings.Join(of, ", "), member)
+}
+
+// Route lists a workflow's stations from its start along next.
+func Route(flow kernel.Flow) []string {
+	out := []string{}
+	for at, seen := flow.Start, map[string]bool{}; at != "" && !seen[at]; at = flow.Stations[at].Next {
+		seen[at] = true
+		out = append(out, at)
+	}
+	return out
+}
+
+// runnable refuses a workflow whose named commands member does not declare
+// (kernel.Process.MissingCommands, kept in the applied policy).
+func (p *AppliedPolicy) runnable(member, workflow string) error {
+	if missing := p.Missing[member][workflow]; len(missing) != 0 {
+		return fmt.Errorf("member %q cannot run workflow %q: it declares no command %s (members.%s.commands)",
+			member, workflow, strings.Join(missing, ", "), member)
+	}
+	return nil
+}
+
+// place puts an item on the start station of workflow in the applied policy.
+func (s *State) place(actor string, it *Item, workflow string) {
+	flow := s.Policy.Workflows[workflow]
+	it.Workflow, it.Station = workflow, flow.Start
+	s.record(actor, "item.place", it.ID, flow.Start, mustJSON(map[string]any{
+		"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}))
+}
+
+// declaredKinds returns the effective ID prefix of every kind (the policy's
+// declarations plus the kernel's intake kinds, kernel.Process.Kinds) and
+// checks them against the items the ledger holds: an item keeps the prefix
+// its ID has, so a kind cannot change prefix under its items, and no other
+// kind may take a prefix items already carry. Both are migrations (SPEC 13).
+func declaredKinds(proc kernel.Process, items map[string]*Item) (map[string]string, error) {
+	kinds, ds := proc.Kinds()
+	if ds.HasErrors() {
+		return nil, ds.Errors()
+	}
+	owner := map[string]string{}
+	for kind, prefix := range kinds {
+		owner[prefix] = kind
+	}
+	for _, id := range slices.Sorted(maps.Keys(items)) {
+		it := items[id]
+		prefix, _ := ledger.ParseID(id)
+		if it.Kind == "" {
+			continue
+		}
+		if want, ok := kinds[it.Kind]; ok && want != prefix {
+			return nil, fmt.Errorf("item %s: kind %s would take prefix %s_; changing the prefix of a kind with items needs a migration", id, it.Kind, want)
+		}
+		if other, ok := owner[prefix]; ok && other != it.Kind {
+			return nil, fmt.Errorf("kind %q would take prefix %s_, which %s (kind %s) carries; choose another prefix", other, prefix, id, it.Kind)
+		}
+	}
+	return kinds, nil
+}
+
+// active reports whether an item is in flight: placed on a station and not done.
+func active(it *Item) bool { return it.Station != "" && !it.Done && !it.Cancelled }
+
+// checkReapply refuses a new policy that would change the meaning of work in
+// flight: a removed member, workflow or station under an active item, a
+// changed workflow without a higher version, and, until migration exists
+// (stage 10), any change to a workflow that has active items.
+func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item, rev string) error {
+	inflight := map[string][]string{}
+	for _, id := range slices.Sorted(maps.Keys(items)) {
+		it := items[id]
+		if !active(it) {
+			continue
+		}
+		if _, ok := proc.Members[it.Member]; !ok {
+			return fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, short(rev))
+		}
+		flow, ok := proc.Workflows[it.Workflow]
+		if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
+			return fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, short(rev))
+		}
+		if missing := proc.MissingCommands(it.Member, flow); len(missing) != 0 {
+			return fmt.Errorf("%s (member %q) is in flight on %s, and %s drops the command %s it needs", id, it.Member, it.Workflow, short(rev), strings.Join(missing, ", "))
+		}
+		inflight[it.Workflow] = append(inflight[it.Workflow], id)
+	}
+	if old == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(old.Workflows)) {
+		was, now := old.Workflows[name], proc.Workflows[name]
+		if _, ok := proc.Workflows[name]; !ok || digest(was) == digest(now) {
+			continue
+		}
+		if now.Version <= was.Version {
+			return fmt.Errorf("workflow %s changed without a version increase (version %d); a changed workflow takes a higher version", name, now.Version)
+		}
+		if ids := inflight[name]; len(ids) != 0 {
+			return fmt.Errorf("workflow %s changes from version %d to %d with items in flight (%s); migrating them needs a migration (stage 10), so finish them first",
+				name, was.Version, now.Version, strings.Join(ids, ", "))
+		}
+	}
+	return nil
+}
+
+// ApplyPolicy records a policy revision as the applied policy (SPEC 13) and
+// places every unplaced item it has a workflow for at that workflow's start
+// station, in one transaction. Only a person with role owner applies, and
+// only until the applied policy has a substrate workflow (ErrPolicyWriter).
+// load runs inside the transaction against the ledger's authority, never a
+// nil map, so an empty hub cannot pass as a file-only preview; it must also
+// refuse a revision that has not landed (the CLI requires the main tip).
+//
+// branch is the owner's control branch for a first apply ("" for
+// DefaultBranch). Later applies use the branch recorded at the first; a
+// different branch is refused.
+func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
+	var rep ApplyReport
+	err := f.update(func(s *State) error {
+		if !s.Blank {
+			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
+		}
+		if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
+			return err
+		}
+		if s.Policy != nil {
+			rep.Previous = s.Policy.Revision
+			if name := SubstrateWorkflow(s.Policy.Workflows); name != "" {
+				return fmt.Errorf("%w: the applied policy %s has workflow %q with an apply station, so process changes are its items now (SPEC 13); raise one instead",
+					ErrPolicyWriter, short(s.Policy.Revision), name)
+			}
+		}
+		control := branch
+		if s.Policy != nil {
+			recorded := s.Policy.Branch
+			if recorded == "" {
+				recorded = DefaultBranch
+			}
+			if branch != "" && branch != recorded {
+				return fmt.Errorf("the control branch is %s, recorded at the first apply; a candidate revision or a later apply cannot change it", recorded)
+			}
+			control = recorded
+		}
+		if control == "" {
+			control = DefaultBranch
+		}
+		if !branchShape.MatchString(control) {
+			return fmt.Errorf("control branch %q is not a plain branch name", control)
+		}
+		rep.Branch = control
+		auth := s.Authority
+		if auth == nil {
+			auth = kernel.Authority{}
+		}
+		proc, rev, err := load(auth, control)
+		if err != nil {
+			return err
+		}
+		if !regexp.MustCompile(`^[0-9a-f]{40,64}$`).MatchString(rev) {
+			return fmt.Errorf("policy apply needs a resolved commit ID, got %q", rev)
+		}
+		rep.Revision = rev
+		if s.Policy != nil && s.Policy.Revision == rev {
+			return ErrPolicyUnchanged
+		}
+		kinds, err := declaredKinds(proc, s.Items)
+		if err != nil {
+			return err
+		}
+		if err := checkReapply(s.Policy, proc, s.Items, rev); err != nil {
+			return err
+		}
+		members := map[string]string{}
+		for name, m := range proc.Members {
+			members[name] = m.DefaultWorkflow
+		}
+		missing := map[string]map[string][]string{}
+		for member := range proc.Members {
+			for name, flow := range proc.Workflows {
+				if cmds := proc.MissingCommands(member, flow); len(cmds) != 0 {
+					if missing[member] == nil {
+						missing[member] = map[string][]string{}
+					}
+					missing[member][name] = cmds
+				}
+			}
+		}
+		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
+			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows}
+		versions := map[string]int{}
+		for name, flow := range proc.Workflows {
+			versions[name] = flow.Version
+		}
+		s.record(actor, "policy.apply", rev, "", mustJSON(map[string]any{
+			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}))
+		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+			it := s.Items[id]
+			if it.Kind == "" || it.Station != "" || it.Done || it.Cancelled {
+				continue
+			}
+			if _, ok := members[it.Member]; !ok {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
+				continue
+			}
+			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Workflow)
+			switch {
+			case err != nil:
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
+			case workflow == "":
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
+			default:
+				s.place(actor, it, workflow)
+				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})
+			}
+		}
+		return nil
+	})
+	return rep, err
+}
+
+var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// AddPrincipal grants a principal its kind and roles at the hub, replacing
+// an earlier grant of the same name (SPEC 3.2: trust, set by a person). Only
+// a person with role owner may, and the last owner cannot drop the role.
+func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
+	if !principalShape.MatchString(name) || slices.Contains(ReservedActors, strings.TrimPrefix(name, "agent:")) {
+		return fmt.Errorf("principal name %q must be a plain name and not one of %s", name, strings.Join(ReservedActors, ", "))
+	}
+	if len(p.Roles) == 0 {
+		return errors.New("a principal needs at least one role")
+	}
+	for _, role := range p.Roles {
+		if !nameShape.MatchString(role) {
+			return fmt.Errorf("role %q must be a plain name", role)
+		}
+	}
+	if !p.Person && p.OSUser != "" {
+		return errors.New("only a person principal maps an OS user (SPEC 15.4)")
+	}
+	return f.update(func(s *State) error {
+		if !s.Blank {
+			return errors.New("this ledger runs the v2 compiled substrate; its authority is set at commission")
+		}
+		if err := requirePerson(s.Authority, actor, "owner", "principal add"); err != nil {
+			return err
+		}
+		owners := 0
+		for other, q := range s.Authority {
+			if other != name && q.Person && slices.Contains(q.Roles, "owner") {
+				owners++
+			}
+			if other != name && p.OSUser != "" && q.OSUser == p.OSUser {
+				return fmt.Errorf("OS user %q already maps to principal %q", p.OSUser, other)
+			}
+		}
+		if owners == 0 && !(p.Person && slices.Contains(p.Roles, "owner")) {
+			return fmt.Errorf("%q is the last owner; another person must hold role owner first", name)
+		}
+		_, replaced := s.Authority[name]
+		acting := s.actorKind(actor) // before the grant can change the actor's own kind
+		if s.Authority == nil {
+			s.Authority = kernel.Authority{}
+		}
+		s.Authority[name] = p
+		kind := ledger.KindAgent
+		if p.Person {
+			kind = ledger.KindPerson
+		}
+		s.recordAs(actor, acting, "principal.add", name, "", mustJSON(map[string]any{
+			"kind": kind, "roles": p.Roles, "os_user": p.OSUser, "replaced": replaced}))
+		return nil
+	})
+}

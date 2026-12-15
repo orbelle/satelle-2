@@ -65,24 +65,13 @@ func run(ctx context.Context) error {
 	station := flag.String("station", "", "worker station filter")
 	goal := flag.String("goal", "", "offer the current actor for automatic shared delivery of this goal")
 	stage := flag.String("stage", "", "destination directory for staged adoption")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, `Usage: satelle [flags] command
-  init                                 Blank install: .satelle/satelle.toml and a ledger
-                                       recording you as owner (or a bare -dir ledger)
-  story new FILE                       Raise a story from a story file (- for stdin)
-  status [--json]                      Full ledger state, or the monitor frame (--json)
-  install | uninstall --harness LIST   Register or remove the repository's harness hooks (claude)
-  hook claude EVENT                    Hook shim target: reads the harness JSON on stdin, never fails
-  commission | diagnose | configure     Load or inspect declared substrate
-  example | commission-example         Print or opt into disposable delivery example
-  do [file]                            Submit a JSON command (default stdin)
-  status | report                      Read full state or concise story/goal view
-  work                                 Run a single leased station (-loop for a pool)
-  preview | stage | rollback           Manage an offline adoption`)
-		flag.PrintDefaults()
-	}
+	flag.Usage = func() { usage(os.Stderr) }
 	flag.Parse()
 	op := flag.Arg(0)
+	if op == "" { // no command: the overview, for a person or an agent
+		usage(os.Stdout)
+		return nil
+	}
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}
@@ -96,6 +85,9 @@ func run(ctx context.Context) error {
 		}
 		return harnessCommand(op, args)
 	}
+	if handled, err := kernelCommand(op, flag.Args()[1:], globals{dir: *dir, actor: *actor}); handled {
+		return err
+	}
 	rest := flag.Args()
 	if len(rest) > 0 {
 		rest = rest[1:]
@@ -105,8 +97,6 @@ func run(ctx context.Context) error {
 	switch op {
 	case "do":
 		argsOK = len(rest) <= 1
-	case "story":
-		argsOK = len(rest) == 2 && rest[0] == "new"
 	case "status":
 		sub := flag.NewFlagSet("status", flag.ContinueOnError)
 		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame")
@@ -144,9 +134,6 @@ func run(ctx context.Context) error {
 	}
 	if *auth != "" && op != "commission" {
 		return errors.New("-authority is only valid for commission")
-	}
-	if op == "story" && *server != "" {
-		return errors.New("story new is local until the hub protocol carries it (stage 6)")
 	}
 	project := ""
 	if *server == "" {
@@ -244,9 +231,6 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
-	if op == "story" {
-		return storyNew(*dir, project, *actor, rest[1])
-	}
 	var a authority
 	if *server != "" {
 		client, err := remote(*server, *actor, *token)
@@ -290,7 +274,7 @@ func run(ctx context.Context) error {
 		}
 		if statusJSON {
 			set := frame.Settings{}
-			if project != "" {
+			if project != "" && s.Policy == nil { // once applied, the frame uses the applied revision
 				cfg, err := readSettings(project)
 				if err != nil {
 					return err
@@ -348,7 +332,7 @@ func main() {
 	defer cancel()
 	if err := run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", err)
-		if errors.Is(err, errAgentStopped) {
+		if errors.Is(err, errAgentStopped) || errors.Is(err, errRefused) {
 			os.Exit(2)
 		}
 		os.Exit(1)

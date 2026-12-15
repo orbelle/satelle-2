@@ -1,0 +1,48 @@
+The Andon cord: requests to the operator, screened so that only real decisions reach a person.
+
+MECHANISM
+
+An agent that needs a decision with a price (spend, security, an outward-facing or irreversible act, a change to
+frozen acceptance), reserved authority, or a person-only action raises a request with satelle ask --file F. Only
+that item waits; everything else moves. A screener agent of another family checks first: already settled?
+settleable by a workflow route or delegated remedy? a waiver of a gate (refused: that is a process item)? a
+duplicate? an approval in disguise? Only forwarded requests reach the operator. Quota and lock errors are waits,
+never requests.
+
+FORMAT (.satelle/requests.toml; the screener roster lives in agents.toml)
+
+~~~toml
+# .satelle/requests.toml
+[policies]
+paid-service = { mode = "decision", role = "operator", version = 1 }
+rotate-credential = { mode = "person", role = "operator", version = 1 }
+scope-extension = { mode = "delegated", role = "reviewer", version = 1 }
+
+[screening]
+roster = "screener"
+forward = ["price", "authority", "person"]
+open_cap = 3
+rounds = 2
+~~~
+
+~~~toml
+# .satelle/agents.toml
+[agents.grok]
+harness = "grok"
+family = "xai"
+launch = ["grok", "-p", "{prompt}"]
+read_only = true
+
+[rosters]
+screener = ["grok"]
+~~~
+
+A request file: kind (decision | approval | action), policy, question, why_unsettled, checked, evidence and, for a
+decision, two or more [[options]] with id, label and consequence.
+
+DIAGNOSTICS
+
+Advisory no-andon: no request policy, so agents cannot ask and will guess. Errors: a policy with an unknown mode,
+no role or no version; a screening roster that is unknown or empty; screening without positive rounds.
+
+STATUS IN THIS BUILD: declarations are validated; satelle ask and screening arrive in a later stage.

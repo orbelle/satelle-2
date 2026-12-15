@@ -42,10 +42,8 @@ func (p Process) declarations() Diagnostics {
 			out = append(out, diagnostic(repoFile, "members."+name+".default_workflow", fmt.Sprintf("undeclared workflow %q", m.DefaultWorkflow), "new items have no workflow", "choose a declared workflow"))
 			continue
 		}
-		for _, cmd := range p.workflowCommands(f) {
-			if strings.TrimSpace(m.Commands[cmd]) == "" {
-				out = append(out, diagnostic(repoFile, "members."+name+".commands", fmt.Sprintf("workflow %q requires undeclared command %q", f.Name, cmd), "this member cannot run its default workflow", "declare the command on this member"))
-			}
+		for _, cmd := range p.MissingCommands(name, f) {
+			out = append(out, diagnostic(repoFile, "members."+name+".commands", fmt.Sprintf("workflow %q requires undeclared command %q", f.Name, cmd), "this member cannot run its default workflow", "declare the command on this member"))
 		}
 	}
 	for _, name := range names(p.Agents) {
@@ -82,6 +80,19 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	return out
+}
+
+// MissingCommands lists the named commands workflow f needs (station
+// commands, station action commands and gate commands) that member does not
+// declare: an item of that member cannot run on f.
+func (p Process) MissingCommands(member string, f Flow) []string {
+	var missing []string
+	for _, cmd := range p.workflowCommands(f) {
+		if strings.TrimSpace(p.Members[member].Commands[cmd]) == "" {
+			missing = append(missing, cmd)
+		}
+	}
+	return missing
 }
 
 func (p Process) workflowCommands(f Flow) []string {

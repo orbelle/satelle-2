@@ -56,6 +56,8 @@ var NeverDeny = []string{
 	"Bash(git push +*)", "Bash(git push * +*)",
 	// pushing main outside a landing station (landing merges a pull request; it never pushes main)
 	"Bash(git push * main)", "Bash(git push * master)", "Bash(git push * HEAD:main)", "Bash(git push * HEAD:master)",
+	"Bash(git push * refs/heads/main)", "Bash(git push * refs/heads/master)",
+	"Bash(git push * *:refs/heads/main)", "Bash(git push * *:refs/heads/master)",
 	// deleting remote branches, repositories and cloud resources
 	"Bash(git push --delete*)", "Bash(git push * --delete*)", "Bash(gh repo delete*)",
 	"Bash(az group delete*)", "Bash(az resource delete*)", "Bash(az devops project delete*)", "Bash(az repos delete*)",

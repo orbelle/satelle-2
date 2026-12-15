@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -17,25 +18,45 @@ import (
 // StoryKind is the item kind raised by satelle story new.
 const StoryKind = "story"
 
-// IntakeRoles may raise stories: owner implies intake, so the person a blank
-// install records (owner and operator, SPEC 4.1) can raise the first stories.
-var IntakeRoles = []string{"intake", "owner"}
+// IntakeRole may raise stories (SPEC 18). init grants it to the owner.
+const IntakeRole = "intake"
+
+// Origin and state values a story file may carry.
+const (
+	OriginBootstrap = "bootstrap"
+	StateDone       = "done"
+)
 
 // StoryFile is a story file (appendix A.2): TOML front matter between +++
 // lines, then Markdown whose ## Intent and ## Acceptance sections are fields.
 type StoryFile struct {
+	// ID is written back into the file by story new once the story is
+	// raised. A file carrying an ID that the ledger holds is a duplicate; on
+	// a ledger that lacks it, the story is raised under that ID.
+	ID       string `toml:"id"`
 	Title    string `toml:"title"`
 	Member   string `toml:"member"`
 	Workflow string `toml:"workflow"`
 	// Origin marks where the story came from, e.g. "bootstrap" (SPEC 20).
 	Origin string `toml:"origin"`
+	// State and Revision let the owner record a bootstrap story for work
+	// that already landed: state = "done" and the landed commit.
+	State    string `toml:"state"`
+	Revision string `toml:"revision"`
 
+	// Source is where the file was read from: a repository-relative path,
+	// an absolute path outside the repository, or "-" for stdin.
+	Source                   string `toml:"-"`
 	Intent, Acceptance, Body string `toml:"-"`
 }
 
+// StoryKeys are the front-matter keys a story file may use.
+const StoryKeys = "id, title, member, workflow, origin, state, revision"
+
 var (
-	nameShape    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	headingShape = regexp.MustCompile(`^##[ \t]+(.+?)[ \t#]*$`)
+	nameShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	headingShape  = regexp.MustCompile(`^##[ \t]+(.+?)[ \t#]*$`)
+	revisionShape = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 )
 
 // ParseStory reads a story file. Unknown front-matter keys are refused so a
@@ -57,22 +78,22 @@ func ParseStory(data []byte) (StoryFile, error) {
 	if err := toml.NewDecoder(strings.NewReader(front)).DisallowUnknownFields().Decode(&st); err != nil {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
-			return StoryFile{}, fmt.Errorf("story front matter: unknown keys (known: title, member, workflow, origin): %s",
-				strict.String())
+			return StoryFile{}, fmt.Errorf("story front matter: unknown keys (known: %s): %s", StoryKeys, strict.String())
 		}
 		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
-	st.Title = strings.TrimSpace(st.Title)
-	if st.Title == "" {
-		return StoryFile{}, errors.New("story front matter: title is required")
+	var keys map[string]any
+	if err := toml.Unmarshal([]byte(front), &keys); err == nil {
+		if id, ok := keys["id"]; ok && id == "" {
+			return StoryFile{}, errors.New("story front matter: id is empty; remove the key (story new writes it) or give the raised ID")
+		}
 	}
+	st.Title = strings.TrimSpace(st.Title)
 	if st.Member == "" {
 		st.Member = "self"
 	}
-	for key, v := range map[string]string{"member": st.Member, "workflow": st.Workflow, "origin": st.Origin} {
-		if v != "" && !nameShape.MatchString(v) {
-			return StoryFile{}, fmt.Errorf("story front matter: %s %q must be a plain name", key, v)
-		}
+	if err := st.check(); err != nil {
+		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
 	st.Body = strings.TrimSpace(body)
 	sections := map[string]*strings.Builder{}
@@ -103,6 +124,38 @@ func ParseStory(data []byte) (StoryFile, error) {
 	return st, nil
 }
 
+// check is what every story must satisfy, from a file or from a caller of
+// NewStory: a title, plain names, a well-formed id, and state = "done" only
+// for a bootstrap story with its landed revision.
+func (st StoryFile) check() error {
+	if strings.TrimSpace(st.Title) == "" {
+		return errors.New("title is required")
+	}
+	for key, v := range map[string]string{"member": st.Member, "workflow": st.Workflow, "origin": st.Origin} {
+		if v != "" && !nameShape.MatchString(v) {
+			return fmt.Errorf("%s %q must be a plain name", key, v)
+		}
+	}
+	if st.ID != "" {
+		if _, ok := ledger.ParseID(st.ID); !ok {
+			return fmt.Errorf("id %q is not <prefix>_<8 hex>", st.ID)
+		}
+	}
+	switch {
+	case st.State != "" && st.State != StateDone:
+		return fmt.Errorf("state %q: only \"done\" may be given, for a bootstrap story", st.State)
+	case st.State == StateDone && st.Origin != OriginBootstrap:
+		return errors.New("state = \"done\" is only for origin = \"bootstrap\" (work that landed before Satelle recorded it)")
+	case st.State == StateDone && st.Revision == "":
+		return errors.New("state = \"done\" needs revision, the landed commit")
+	case st.Revision != "" && st.State != StateDone:
+		return errors.New("revision is only given with state = \"done\"")
+	case st.Revision != "" && !revisionShape.MatchString(st.Revision):
+		return fmt.Errorf("revision %q must be a hex commit ID", st.Revision)
+	}
+	return nil
+}
+
 // Fields are the item fields a story carries; field gates check them.
 func (st StoryFile) Fields() map[string]string {
 	fields := map[string]string{"title": st.Title}
@@ -114,16 +167,29 @@ func (st StoryFile) Fields() map[string]string {
 	return fields
 }
 
+// Digest identifies the story's content: everything but the written-back ID
+// and where it was read from, so the same story is not raised twice.
+func (st StoryFile) Digest() string {
+	if st.Member == "" {
+		st.Member = "self"
+	}
+	st.ID, st.Source = "", ""
+	return digest(st)
+}
+
 // Render writes the story back as a story file (used by tests and tools).
 func (st StoryFile) Render() []byte {
 	var b bytes.Buffer
 	b.WriteString("+++\n")
 	if err := toml.NewEncoder(&b).Encode(struct {
+		ID       string `toml:"id,omitempty"`
 		Title    string `toml:"title"`
 		Member   string `toml:"member,omitempty"`
 		Workflow string `toml:"workflow,omitempty"`
 		Origin   string `toml:"origin,omitempty"`
-	}{st.Title, st.Member, st.Workflow, st.Origin}); err != nil {
+		State    string `toml:"state,omitempty"`
+		Revision string `toml:"revision,omitempty"`
+	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision}); err != nil {
 		panic(err) // strings only
 	}
 	b.WriteString("+++\n")
@@ -132,29 +198,62 @@ func (st StoryFile) Render() []byte {
 	return b.Bytes()
 }
 
+// WithID writes id into a story file's front matter as its first key, keeping
+// the rest of the file byte for byte. story new uses it after raising.
+func WithID(data []byte, id string) ([]byte, error) {
+	if _, ok := ledger.ParseID(id); !ok {
+		return nil, fmt.Errorf("id %q is not <prefix>_<8 hex>", id)
+	}
+	text := string(data)
+	nl := "\n"
+	if strings.HasPrefix(text, "+++\r\n") {
+		nl = "\r\n"
+	} else if !strings.HasPrefix(text, "+++\n") {
+		return nil, errors.New("story file must start with a +++ line opening its TOML front matter")
+	}
+	return []byte("+++" + nl + "id = \"" + id + "\"" + nl + text[len("+++"+nl):]), nil
+}
+
 func requireIntake(auth kernel.Authority, actor string) error {
 	p, ok := auth[actor]
 	if actor == "" || !ok {
 		return fmt.Errorf("principal %q is not declared; a person adds principals at the hub", actor)
 	}
-	for _, role := range IntakeRoles {
-		if slices.Contains(p.Roles, role) {
-			return nil
-		}
+	if !slices.Contains(p.Roles, IntakeRole) {
+		return fmt.Errorf("principal %q lacks role intake, which story new needs; the owner grants it with satelle principal add %s --kind %s --roles %s",
+			actor, actor, map[bool]string{true: "person", false: "agent"}[p.Person], strings.Join(append(slices.Clone(p.Roles), IntakeRole), ","))
 	}
-	return fmt.Errorf("principal %q holds neither intake nor owner; story new needs role intake", actor)
+	return nil
 }
 
-// NewStory raises a story: it mints sto_<8 hex> and records story.new with
-// the raiser's actor kind, session and host. With no applied policy the
-// story waits unplaced (no workflow station) until a policy places it; its
-// acceptance is frozen from here (SPEC 11).
-func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
-	if strings.TrimSpace(st.Title) == "" {
-		return Result{}, errors.New("story title is required")
+// requirePerson checks that actor is a person principal holding role.
+func requirePerson(auth kernel.Authority, actor, role, act string) error {
+	p, ok := auth[actor]
+	switch {
+	case actor == "" || !ok:
+		return fmt.Errorf("principal %q is not declared; %s needs a person with role %s", actor, act, role)
+	case !p.Person:
+		return fmt.Errorf("principal %q is an agent; %s is a person's act (role %s)", actor, act, role)
+	case !slices.Contains(p.Roles, role):
+		return fmt.Errorf("principal %q lacks role %s, which %s needs", actor, role, act)
 	}
+	return nil
+}
+
+// NewStory raises a story: it mints sto_<8 hex> (or the prefix the applied
+// policy declares for kind story) and records story.new with the raiser's
+// actor kind, session and host and the story file's source and digest. A
+// file already raised (same ID, path or content) is refused. With no applied
+// policy, or none with a workflow for stories, the story waits unplaced;
+// otherwise it is placed at its workflow's start station. A bootstrap story
+// with state = "done" is recorded as landed by the owner and never placed.
+// Acceptance is frozen from here (SPEC 11).
+func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	if st.Member == "" {
 		st.Member = "self"
+	}
+	if err := st.check(); err != nil {
+		return Result{}, fmt.Errorf("story: %w", err)
 	}
 	var r Result
 	err := f.update(func(s *State) error {
@@ -164,18 +263,96 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		if err := requireIntake(s.Authority, actor); err != nil {
 			return err
 		}
-		id, err := ledger.NewID(ledger.Prefixes[StoryKind], func(id string) bool { return s.Items[id] != nil })
-		if err != nil {
+		if st.State == StateDone {
+			if err := requirePerson(s.Authority, actor, "owner", "recording a bootstrap story as done"); err != nil {
+				return err
+			}
+		}
+		sum := st.Digest()
+		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+			other := s.Items[id]
+			switch {
+			case st.ID != "" && id == st.ID:
+				return fmt.Errorf("story %s is already raised; the file carries its id", id)
+			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
+				return fmt.Errorf("%s was already raised as %s; write a new file for a new story", st.Source, id)
+			case other.SourceDigest == sum:
+				return fmt.Errorf("the same story was already raised as %s", id)
+			}
+		}
+		if p := s.Policy; p != nil {
+			if _, ok := p.Members[st.Member]; !ok {
+				return fmt.Errorf("member %q is not declared in the applied policy %s (members: %s)",
+					st.Member, short(p.Revision), strings.Join(slices.Sorted(maps.Keys(p.Members)), ", "))
+			}
+		}
+		workflow := ""
+		if st.State != StateDone {
+			var err error
+			if workflow, err = s.Policy.workflowFor(StoryKind, st.Member, st.Workflow); err != nil {
+				return err
+			}
+		}
+		id := st.ID
+		if id == "" {
+			var err error
+			if id, err = ledger.NewID(s.Prefix(StoryKind), func(id string) bool { return s.Items[id] != nil }); err != nil {
+				return err
+			}
+		} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
 			return err
 		}
-		it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields()}
+		it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
+			Source: st.Source, SourceDigest: sum}
 		s.Items[id] = it
 		s.record(actor, "story.new", id, "", mustJSON(map[string]string{
-			"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields)}))
+			"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
+			"source": st.Source, "sha256": sum}))
+		switch {
+		case st.State == StateDone:
+			markDone(s, actor, it, st.Revision)
+		case workflow != "":
+			s.place(actor, it, workflow)
+		}
 		r = Result{ID: id, Item: it}
 		return nil
 	})
 	return r, err
+}
+
+// RecordDone records a bootstrap story that was raised before its work was
+// known to have landed as done at revision. Only the owner (a person) may.
+func (f *Factory) RecordDone(actor, id, revision string) error {
+	if !revisionShape.MatchString(revision) {
+		return fmt.Errorf("revision %q must be a hex commit ID", revision)
+	}
+	return f.update(func(s *State) error {
+		if err := requirePerson(s.Authority, actor, "owner", "recording a bootstrap story as done"); err != nil {
+			return err
+		}
+		it := s.Items[id]
+		switch {
+		case it == nil || it.Kind == "":
+			return fmt.Errorf("no kernel item %s", id)
+		case it.Fields["origin"] != OriginBootstrap:
+			return fmt.Errorf("%s is not a bootstrap story; only work that landed before Satelle recorded it is closed this way", id)
+		case it.Done:
+			return fmt.Errorf("%s is already done at %s", id, it.Revision)
+		case it.Lease != nil:
+			return fmt.Errorf("%s is leased", id)
+		}
+		markDone(s, actor, it, revision)
+		return nil
+	})
+}
+
+func markDone(s *State, actor string, it *Item, revision string) {
+	it.Done, it.Revision = true, revision
+	if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
+		it.Route = Route(flow)
+	}
+	s.record(actor, "story.done", it.ID, it.Station, mustJSON(map[string]string{
+		"origin": OriginBootstrap, "revision": revision, "recorded_by": "owner"}))
 }
 
 // Stories lists the kernel stories in the order they were raised.

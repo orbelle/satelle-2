@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -79,6 +80,15 @@ func Build(s *factory.State, set Settings) Frame {
 	if set.Mode == "" {
 		set.Mode = "observe"
 	}
+	if s.Policy != nil { // the applied revision's name and mode, never the working tree's
+		set.Policy = s.Policy.Revision
+		if s.Policy.Name != "" {
+			set.Factory = s.Policy.Name
+		}
+		if s.Policy.Mode != "" {
+			set.Mode = s.Policy.Mode
+		}
+	}
 	if set.Now.IsZero() {
 		set.Now = time.Now()
 	}
@@ -111,8 +121,31 @@ func Build(s *factory.State, set Settings) Frame {
 	return f
 }
 
+// route is the normal route through flow and the share of it before station.
+func route(flow kernel.Flow, station string) ([]string, float64) {
+	out := factory.Route(flow)
+	progress := 0.0
+	for i, name := range out {
+		if name == station {
+			progress = float64(i) / float64(len(out))
+		}
+	}
+	return out, progress
+}
+
 func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
 	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued"}
+	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
+		switch flow, ok := s.Policy.Workflow(it.Workflow); {
+		case it.Done: // its route as it finished, never a later version's
+			st.State, st.Progress = "done", 1
+			if it.Route != nil {
+				st.Route = it.Route
+			}
+		case ok && it.Station != "":
+			st.Route, st.Progress = route(flow, it.Station)
+		}
+	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo
 		if st.Title == "" {
@@ -122,15 +155,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 		if s.Config.Substrate == factory.Workflows {
 			flow = s.Config.Workflows[it.Repo]
 		}
-		for at, seen := flow.Start, map[string]bool{}; at != "" && !seen[at]; at = flow.Stations[at].Next {
-			seen[at] = true
-			st.Route = append(st.Route, at)
-		}
-		for i, name := range st.Route {
-			if name == it.Station {
-				st.Progress = float64(i) / float64(len(st.Route))
-			}
-		}
+		st.Route, st.Progress = route(flow, it.Station)
 		station, declared := flow.Stations[it.Station]
 		switch {
 		case it.Cancelled:

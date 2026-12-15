@@ -70,7 +70,7 @@ func initProject(root string) error {
 		return err
 	}
 	if existing != "" {
-		return fmt.Errorf("%s already exists; no changes made; use -server for a shared authority or -dir for an explicit local installation", existing)
+		return initBlocked(root, existing)
 	}
 	owner, err := localOwner()
 	if err != nil {
@@ -102,6 +102,49 @@ func initProject(root string) error {
 	fmt.Printf("  runtime/      ledger schema %d, hub %s, owner %s (person: %s)\n", s.Schema, s.HubID, owner.Name, strings.Join(factory.OwnerRoles, ", "))
 	fmt.Println("Next: satelle story new FILE, satelle status --json")
 	return nil
+}
+
+// initBlocked explains why init refused: what the existing .satelle/ holds
+// and what to do about it. init never writes into an existing .satelle/.
+func initBlocked(root, project string) error {
+	where := project
+	if filepath.Dir(project) != root {
+		where = project + " (above this directory)"
+	}
+	settings := false
+	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err == nil {
+		settings = true
+	}
+	state, stateErr := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if settings && stateErr == nil && state.Schema == factory.Schema {
+		return fmt.Errorf("%s is already initialised (ledger schema %d, hub %s); nothing to do: try satelle status --json or satelle help start", where, state.Schema, state.HubID)
+	}
+	var held []string
+	if entries, err := os.ReadDir(project); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() {
+				name += "/"
+			}
+			held = append(held, name)
+		}
+	}
+	ledger := ""
+	switch {
+	case stateErr == nil:
+		ledger = fmt.Sprintf(" runtime/ holds a schema %d ledger; it stays readable with satelle -dir %s status.", state.Schema, filepath.Join(project, "runtime"))
+	case !errors.Is(stateErr, os.ErrNotExist):
+		ledger = fmt.Sprintf(" runtime/state.json is unreadable: %v.", stateErr)
+	}
+	if !settings {
+		ledger += " There is no satelle.toml, so this is not a schema 3 install."
+	}
+	return fmt.Errorf(`%s already exists, so init made no changes. It holds: %s.%s
+init only creates a new .satelle/. To start a schema 3 install here:
+  1. move the old directory aside: mv %s %s.old   (if it is tracked, also: git rm -r --cached %s)
+  2. run satelle init
+  3. copy back what you keep (stories, notes); process files are rewritten as policy (satelle help start)`,
+		where, strings.Join(held, ", "), ledger, project, project, project)
 }
 
 // blankSettings is satelle.toml after a blank init (appendix A.1).

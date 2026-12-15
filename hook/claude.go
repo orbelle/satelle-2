@@ -103,9 +103,8 @@ func recoverInput(b []byte) (Input, bool) {
 type Env struct {
 	Root    string // repository top level (physical path)
 	Project string // Root/.satelle
-	// Applied returns the applied policy revision, "" for a blank install. It
-	// is the single seam to the policy-apply work: until apply records a
-	// revision in the ledger, cmd/satelle reads runtime/applied-policy.
+	// Applied returns the applied policy revision, "" for a blank install:
+	// cmd/satelle reads the revision policy apply recorded in the ledger.
 	Applied func() (string, error)
 	Host    string
 	Now     func() time.Time
@@ -365,24 +364,40 @@ func (h *handler) sweep() {
 
 // recordGaps turns lines the shim appended when it could not run the binary,
 // and lines runHook appended when the handler failed, into hook.gap events.
-// Nothing is deleted before it is recorded: leftovers of a run that died
-// mid-drain are drained first, the live log is claimed under a unique name, and
-// on the first ledger error the unprocessed tail goes back to the live log.
+// One lock (runtime/hook-gaps.lock) is held across the whole drain, so no two
+// drains overlap. The shim appends without a lock, so the live log is still
+// claimed by an atomic rename, under a fresh name that exists nowhere (never
+// over another file). Under the lock any claim file already present belongs to
+// a drain that died (its lock went with it), so it is drained in place, oldest
+// first, and the live log last. Nothing is deleted before it is recorded: on
+// the first ledger error the unrecorded tail of the current file and every
+// unread file are appended back to the live log, and only once that write has
+// succeeded are those sources removed.
 func (h *handler) recordGaps() {
 	dir := h.runtime()
 	live := filepath.Join(dir, "hook-gaps.log")
-	left, _ := filepath.Glob(live + "*.taking")
-	sort.Strings(left)
-	pid := os.Getpid()
-	var claimed []string
-	for i, p := range append(left, live) {
-		mine := fmt.Sprintf("%s.%d.%d.taking", live, pid, i)
-		if os.Rename(p, mine) == nil { // rename claims the file atomically
-			claimed = append(claimed, mine)
+	lock, err := os.OpenFile(filepath.Join(dir, "hook-gaps.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if hostfs.Lock(lock) != nil {
+		return
+	}
+	legacy, _ := filepath.Glob(live + "*.taking") // claims of earlier builds
+	dead, _ := filepath.Glob(live + ".*" + claimSuffix)
+	sources := append(legacy, dead...)
+	sort.Strings(sources)
+	if _, err := os.Lstat(live); err == nil {
+		if mine, ok := freshClaim(live); ok && os.Rename(live, mine) == nil {
+			sources = append(sources, mine)
 		}
 	}
-	for n, p := range claimed {
-		b, _ := os.ReadFile(p)
+	for n, p := range sources {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return // left in place: the next drain retries it
+		}
 		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 		for i, line := range lines {
 			if line == "" {
@@ -390,22 +405,56 @@ func (h *handler) recordGaps() {
 			}
 			when, what, _ := strings.Cut(line, "\t")
 			if _, err := h.f.Observe(factory.OpHookGap, "hook", map[string]string{"at": when, "what": what, "harness": "claude"}, false); err != nil {
-				// Put back this file's tail and every file not yet read.
-				rest := strings.Join(lines[i:], "\n") + "\n"
-				for _, q := range claimed[n+1:] {
-					more, _ := os.ReadFile(q)
-					rest += string(more)
-					os.Remove(q)
-				}
-				if f, oerr := os.OpenFile(live, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); oerr == nil {
-					f.WriteString(rest)
-					f.Close()
-					os.Remove(p)
-				}
+				putBack(live, strings.Join(lines[i:], "\n")+"\n", sources[n:])
 				return
 			}
 		}
 		os.Remove(p)
+	}
+}
+
+// claimSuffix names a drain's claim of the live log.
+const claimSuffix = ".draining"
+
+// freshClaim returns a claim name no file has; the caller holds the drain lock.
+func freshClaim(live string) (string, bool) {
+	for i := 0; i < 1000; i++ {
+		name := fmt.Sprintf("%s.%d.%d%s", live, os.Getpid(), i, claimSuffix)
+		if _, err := os.Lstat(name); errors.Is(err, os.ErrNotExist) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// putBack appends tail (the unrecorded rest of files[0]) and the whole of
+// files[1:] to the live log, then removes files only if that write succeeded;
+// otherwise they stay for the next drain.
+func putBack(live, tail string, files []string) {
+	rest := tail
+	for _, q := range files[1:] {
+		more, err := os.ReadFile(q)
+		if err != nil {
+			return
+		}
+		rest += string(more)
+	}
+	f, err := os.OpenFile(live, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, err = f.WriteString(rest)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return
+	}
+	for _, q := range files {
+		os.Remove(q)
 	}
 }
 
@@ -643,7 +692,7 @@ func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Re
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(cwd, target)
 	}
-	target = resolveExisting(filepath.Clean(target))
+	target = resolveExisting(target)
 	rel, err := filepath.Rel(root, target)
 	if err != nil || !filepath.IsLocal(rel) {
 		return &Refusal{"outside-checkout", "The write is outside this repository's checkout; a session writes only inside the checkout it is bound to.", target}
@@ -680,19 +729,43 @@ func Decide(root, cwd, target string, bound *factory.Item, p *policy.Policy) *Re
 	return nil
 }
 
-// resolveExisting resolves links in the longest existing prefix, so a link
-// inside the checkout that points outside it is seen for what it is.
+// resolveExisting resolves p one component at a time, as the OS would:
+// each existing component's links are resolved before the next is applied,
+// and ".." steps up from the physical directory reached so far, never
+// lexically. So sub/link/../secret.txt, with link pointing outside the
+// checkout, lands outside it, and a link inside the checkout that points
+// outside it is seen for what it is. Components below one that does not exist
+// cannot be links and are joined as written.
 func resolveExisting(p string) string {
-	rest := ""
-	for cur := p; ; cur = filepath.Dir(cur) {
-		if phys, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(phys, rest)
-		}
-		if cur == filepath.Dir(cur) {
-			return p
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
+	vol := filepath.VolumeName(p)
+	cur := vol + string(filepath.Separator)
+	if phys, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = phys
 	}
+	exists := true
+	for _, part := range strings.FieldsFunc(p[len(vol):], func(r rune) bool { return os.IsPathSeparator(uint8(r)) }) {
+		switch part {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			if !exists {
+				_, err := os.Lstat(cur)
+				exists = err == nil
+			}
+			continue
+		}
+		next := filepath.Join(cur, part)
+		if exists {
+			if phys, err := filepath.EvalSymlinks(next); err == nil {
+				cur = phys
+				continue
+			}
+			exists = false
+		}
+		cur = next
+	}
+	return cur
 }
 
 // matchScope matches a scope glob: ** crosses directories, * and ? do not,

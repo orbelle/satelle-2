@@ -1,24 +1,33 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
-// storyNew raises a story from FILE ("-" for stdin) and prints its ID. The
-// actor is -actor when given, else the principal mapped to this OS user.
+// storyNew raises a story from FILE ("-" for stdin), prints its ID and
+// writes the ID back into FILE's front matter. The actor is -actor when
+// given, else the principal mapped to this OS user. project is the .satelle
+// directory whose satelle.toml declares the members ("" for a bare ledger).
 func storyNew(dir, project, actor, path string) error {
 	var data []byte
+	var info os.FileInfo
 	var err error
 	if path == "-" {
 		data, err = io.ReadAll(os.Stdin)
-	} else {
+	} else if info, err = os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file (a symlink, directory or device); give the story file itself", path)
+		}
 		data, err = os.ReadFile(path)
 	}
 	if err != nil {
@@ -26,9 +35,21 @@ func storyNew(dir, project, actor, path string) error {
 	}
 	st, err := factory.ParseStory(data)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
-	if project != "" {
+	st.Source = storySource(project, path)
+	f, actor, err := openLedger(dir, actor)
+	if err != nil {
+		return err
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return err
+	}
+	// Before the first apply the working tree's satelle.toml names the
+	// members; afterwards only the applied policy does, checked in the
+	// ledger transaction (SPEC 13: editing .satelle/ changes nothing live).
+	if project != "" && s.Policy == nil {
 		cfg, err := readSettings(project)
 		if err != nil {
 			return err
@@ -40,27 +61,100 @@ func storyNew(dir, project, actor, path string) error {
 					known = append(known, name)
 				}
 				sort.Strings(known)
-				return fmt.Errorf("%s: member %q is not declared in satelle.toml (members: %s)", path, st.Member, strings.Join(known, ", "))
+				return refused(fmt.Errorf("%s: member %q is not declared in satelle.toml (members: %s)", path, st.Member, strings.Join(known, ", ")))
 			}
-		}
-	}
-	f, err := factory.Open(dir)
-	if err != nil {
-		return err
-	}
-	f.Origin = localOrigin()
-	if actor == "" {
-		if actor, err = principalForOSUser(f); err != nil {
-			return err
 		}
 	}
 	r, err := f.NewStory(actor, st)
 	if err != nil {
-		return err
+		return refused(err)
 	}
 	fmt.Println(r.ID)
+	if path == "-" || st.ID != "" {
+		return nil
+	}
+	if err := writeBackID(path, info, data, r.ID); err != nil {
+		return fmt.Errorf("raised %s but could not write its id into %s: %w; add id = %q to the front matter by hand", r.ID, path, err, r.ID)
+	}
 	return nil
 }
+
+// storySource is the story file as the ledger records it: its path relative
+// to the repository when inside it, else its absolute path, "-" for stdin.
+func storySource(project, path string) string {
+	if path == "-" {
+		return "-"
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	if project != "" {
+		// -dir may be relative (.satelle/runtime): compare absolute paths.
+		repo, err := filepath.Abs(filepath.Dir(project))
+		if err != nil {
+			return filepath.ToSlash(abs)
+		}
+		if real, err := filepath.EvalSymlinks(repo); err == nil {
+			repo = real
+		}
+		if rel, err := filepath.Rel(repo, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(abs)
+}
+
+// writeBackID replaces FILE with what was read from it (data, from the
+// regular file read) plus id = "ID" in the front matter, atomically and
+// keeping its mode. The replacement is written and closed first; only then is
+// the path checked (the same regular file, holding exactly data) and renamed
+// at once, so an edit made at any point before the check is kept: the
+// window left is the check-to-rename gap, not a file write.
+func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
+	updated, err := factory.WithID(data, id)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(updated)
+	if err == nil {
+		err = tmp.Chmod(read.Mode().Perm())
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	writeBackPrepared()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(read, info) {
+		return errors.New("the path is no longer the file that was read")
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
+		return errors.New("the file changed while the story was raised; its edits are kept")
+	}
+	// Same-directory replacement, write-through on Windows (docs/PLATFORMS.md).
+	return hostfs.Replace(tmp.Name(), path)
+}
+
+// writeBackPrepared runs between preparing the replacement and checking the
+// path; tests use it to edit the file at that point.
+var writeBackPrepared = func() {}
 
 // principalForOSUser maps the OS user to the one principal declaring it.
 // Locally this is attribution, not authentication (SPEC 15.4).

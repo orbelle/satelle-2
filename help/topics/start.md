@@ -1,0 +1,119 @@
+Turn a blank install into a working, governed repository.
+
+Satelle is a kernel for running coding agents in Git under two ideas:
+
+- Jidoka: stop abnormal work at its source. A failed gate, a scope breach or a fault holds only the item it
+  concerns, with evidence; a fault that repeats opens a correction to the process.
+- Kaikaku: change the process as governed work. Workflows, gates and skills are tracked files under .satelle/,
+  and they change only by applying a reviewed revision, never by editing them in place.
+
+The binary ships no process. Everything that names one (workflows, stations, gates, skills, agents, rosters,
+request policies) is substrate you write under .satelle/ and own.
+
+MECHANISM
+
+1. satelle init (done once by a person) writes .satelle/satelle.toml, .satelle/.gitignore and this machine's
+   ledger under .satelle/runtime/, recording the person as principal with roles owner, operator and intake.
+   Mode is observe: Satelle records what it would refuse and refuses nothing.
+2. You (the agent) write the process files on a branch: satelle.toml members and commands, agents.toml,
+   gates.toml, requests.toml and workflows/<name>.toml. Prefer the reference shape below: a delivery
+   workflow whose writing station is followed by a scope check and a named test, then a judge of another
+   model family, with every gated station returning to the writer within rounds.
+3. Principals and roles are trust, held by the hub and granted by the owner, never written in a file: each agent
+   a station names needs its role (here: satelle principal add claude --kind agent --roles developer).
+4. satelle validate --rev HEAD --plan checks the committed files exactly as they would apply, against the hub's
+   grants. Fix every error. Read every advisory: each names a missing Jidoka or Kaikaku property (DIAGNOSTICS).
+5. The person merges the branch into main and runs satelle policy apply main. Until landing is automated, only
+   the tip of the control branch (local or origin) is accepted: main, or the branch the owner names with --branch
+   at the first apply; later applies keep the recorded branch. Apply records the policy revision in the ledger and places
+   waiting stories at their workflow's start station.
+6. Stories are raised with satelle story new FILE (satelle help stories).
+
+FORMAT: the smallest complete policy
+
+~~~toml
+# .satelle/satelle.toml
+name = "my-repo"
+mode = "observe"
+
+[members.self]
+origin = "git@github.com:me/my-repo.git"
+default_workflow = "delivery"
+
+[members.self.commands]
+test = "go test ./..."
+~~~
+
+~~~toml
+# .satelle/agents.toml
+[agents.claude]
+harness = "claude"
+family = "anthropic"
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"]
+
+[agents.grok]
+harness = "grok"
+family = "xai"
+launch = ["grok", "-p", "{prompt}"]
+read_only = true
+
+[rosters]
+code-review = ["grok"]
+~~~
+
+~~~toml
+# .satelle/gates.toml
+[gates]
+scope = { kind = "check", builtin = "scope" }
+unit = { kind = "check", command = "test", timeout = "15m" }
+cold-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
+~~~
+
+~~~toml
+# .satelle/workflows/delivery.toml
+name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "code"
+
+[stations]
+review = { gates = ["unit", "cold-review"], return = "code", rounds = 3, next = "done" }
+done = { terminal = true }
+
+[stations.code]
+role = "developer"
+agent = "claude"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**", ".claude/**"]
+commands = ["test"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "review"
+~~~
+
+EXAMPLE SESSION
+
+    satelle help workflows                 # the station keys
+    # the owner grants the role the code station needs first (an agent cannot grant roles):
+    satelle principal add claude --kind agent --roles developer
+    satelle validate --plan                # the working tree, with the hub's grants
+    git switch -c satelle/setup && git add .satelle && git commit -m "Add delivery policy"
+    satelle validate --rev HEAD --plan     # exactly what apply would read
+    # the person merges satelle/setup into main (here by hand), then applies it:
+    git switch main && git merge --ff-only satelle/setup
+    satelle policy apply main
+
+DIAGNOSTICS
+
+Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets two of them:
+no-process-route (nothing may change .satelle/ through policy-validate and an apply station: add a kaikaku
+substrate workflow, satelle help kaikaku) and no-andon (no request policy: satelle help andon).
+
+STATUS IN THIS BUILD
+
+Built: init, validate, policy apply, story new and story done, principal add, status --json, help.
+Not yet: the driver that claims and runs work (satelle serve), gate execution, harness hooks beyond what
+satelle install offers, pack list/show/add (copy the files above by hand), requests.

@@ -107,7 +107,8 @@ satelle init in any Git repository, empty or existing, writes:
     .satelle/runtime/         local     this machine's ledger (the repo is its own hub until one is named)
     .claude/settings.json etc tracked   satelle install --harness for each harness found on PATH (section 9)
 
-The hub records the person running init as principal owner (person, roles owner and operator). No workflow, gate,
+The hub mints its ID (hub_<16 hex>) and records the person running init as a person principal named after their OS
+user, with roles owner, operator and intake (so the owner can raise the first stories). No workflow, gate,
 skill, agent or request policy is written and none is compiled in. With no applied policy Satelle refuses nothing.
 Its hooks do exactly three things:
 
@@ -162,6 +163,11 @@ Appendix G gives a full transcript. In outline, for "make changes here planned, 
 4. The person runs satelle policy apply BRANCH: the **first apply** lands the branch with the pack's land command (a
    pull request merge) and records the policy revision. It stays the policy writer until the applied policy has a
    workflow with an apply station (kaikaku's); then it is refused and only that workflow applies process changes.
+   Until landing is automated (stages 11, 14), apply lands nothing: the person merges the branch and apply accepts
+   only the tip of the control branch (local or origin), so an unmerged branch never becomes the applied policy.
+   The control branch is never the candidate's to decide: the owner names it at the first apply (--branch, default
+   main), the ledger records it, and every later apply uses the recorded one. A candidate whose members.self.main
+   differs is refused (moving the control branch is a migration, not built).
 5. The person starts satelle serve. The agent, whose principal holds role intake, raises the first story with
    satelle story new. Everything runs in observe until a process story promotes a gate (10.2).
 
@@ -193,7 +199,8 @@ weakening, coverage), a skill and roster for judges, a role for approvals and wo
 satelle validate refuses, with file, location, consequence and repair: undeclared routes, unreachable required
 stations, an agent role no agent principal holds, a judge roster with no entry outside the performer's family, an
 approval role only performers hold, a gate naming an undeclared command, a tree-writing station not followed by a
-scope gate, and **a station with a check or judge gate and a return route but no rounds**. satelle validate --plan
+scope gate, and **a station with gates and a return route but no rounds** (every gated return, approval and word gates
+included; 12.3). satelle validate --plan
 prints, per station, scope, commands, harness permission mode and gates.
 
 ## 7. Machines, the hub and sync
@@ -237,7 +244,7 @@ epoch and are pushed by the next command that reaches the hub; the hub records t
 has been fenced. When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
 reconnection unpushed commits are kept as the branch orphan/<id>-<epoch> and recorded, never merged.
 
-**Divergence is detected, not merged.** The hub has an ID minted at init. A replica whose hub ID differs, or whose
+**Divergence is detected, not merged.** The hub has an ID, hub_<16 hex>, minted at init. A replica whose hub ID differs, or whose
 hash at its own sequence differs from the hub's (a restored backup, a second hub), is quarantined: that machine
 refuses commands and does not flush its outbox until a person runs satelle pull --reset, which archives the old
 replica with its outbox and records replica.diverged at the hub with both heads; archived observations are evidence
@@ -277,7 +284,8 @@ output to runtime/logs/<item>-<epoch>.log. It renews the lease while the child l
 
 Satelle binds the session it started: the first hook event from the lease's worktree during the lease records the
 session ID, and other sessions there are refused writes (observe: recorded). Environment variables are a
-cross-check only. satelle open ITEM starts an interactive harness under a lease for a person to steer.
+cross-check only. satelle open ITEM starts an interactive harness under a lease for a person to steer. Until a
+hook binds the session, a local command records the session named by SATELLE_SESSION in its environment, if any.
 
 The context, also the initial prompt, holds the constitution, principles named by the station or skill, the skill, the
 item (title, intent, acceptance), scope and commands, findings from the last failed presentation, open requests and
@@ -415,7 +423,9 @@ untracked at the next run; escaped and untracked items rerun skipped enforce gat
 
 Using jidoka-delivery (A.3: backlog → plan → code → unit → pr → approval, rework to code): satelle story new
 story.md creates sto_<8 hex> in backlog and runs its story-shape gate at once, so a malformed story is held
-(observe: flagged) before any worktree exists; acceptance is frozen and changing it needs a superseding story. The
+(observe: flagged) before any worktree exists. Before any policy is applied (or when the applied policy has no
+workflow for the item's kind) a story is recorded **unplaced**, with no station, and the next policy apply places it
+at its workflow's start; this includes stories recorded with origin bootstrap (20); acceptance is frozen and changing it needs a superseding story. The
 planner attaches a plan; the developer commits in the story worktree at code and presents; unit runs the named
 checks on the clean revision. **The pr station rebases** the branch onto the member's current main (kernel action
 rebase), records that as the base, reruns the checks on the new revision and opens or updates the story's pull
@@ -496,10 +506,15 @@ round; a policy that moved underneath reruns policy-validate and migration-previ
 command (a pull request merge), then in one transaction migrates in-flight items and records policy = <main sha>. Two
 parallel process items therefore both land, one after the other. If migration fails nothing changes and the item holds
 at apply with the report. Editing or pulling .satelle/ never changes live policy; doctor reports main ahead of the
-applied policy as drift.
+applied policy as drift. Once a policy is applied, intake checks members, and the monitor shows the factory name and
+mode, from the applied revision, never from the working tree.
 
-**Migration.** A changed workflow increments version and may map stations ([migrate.from.1] stations = {test =
-"code"}). For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
+**Migration.** A changed workflow increments version (apply refuses a changed workflow at the same version) and may
+map stations ([migrate.from.1] stations = {test = "code"}). Until migration is built (stage 10), apply refuses any
+change to a workflow with items in flight, the removal of a member with items in flight, and dropping a command an
+in-flight item's workflow needs from its member. Placement (named, member default or sole workflow) never puts a
+member on a workflow whose commands, station or gate, it does not declare; such a waiting story stays unplaced. A
+finished item keeps its last placement as history and is not read against later workflow versions. For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
 map); fence its lease; carry evidence whose gate digests are unchanged; run new or changed gates; keep holds.
 
 ## 14. Shared delivery and goals on Git
@@ -580,7 +595,7 @@ satelle tui, run inside the repository (or with --hub), reads the local replica 
 views (example in A.7):
 
 - **Stories:** one line per story: id, title, state (queued, running, gates, waiting with what, approval, held with
-  the obligation, escaped, done), a progress bar through its workflow (the current station's index on the normal
+  the obligation, escaped, done; cancelled for a cancelled item, and queued for an unplaced one), a progress bar through its workflow (the current station's index on the normal
   route over the route's length; a return moves it back) and who is working it (agent@host and session, or a
   person). Enter shows events, gate results, evidence and the log tail.
 - **Approvals:** forwarded requests oldest first: kind, story, question, options and the screening summary. Enter
@@ -666,8 +681,9 @@ outcomes (stations of 11 and 14); G13, adoption of v2.1 state, a schema that nev
 
 From stage 1, Satelle 2 development is recorded as stories in satelle-2-factory (member satelle-2), all in observe:
 nothing refuses until a process item promotes it, and hooks never fail closed (9.3). Earlier work is recorded as
-stories with origin bootstrap; until the driver exists (stage 7) the orchestrator starts workers in worktrees. satelle
-policy apply is the policy writer from stage 2 until stage 10 applies the kaikaku workflow, each use after a reviewer
+stories with origin bootstrap (unplaced until the first apply places them, 11; work that already landed is recorded
+done with its landed revision, by the owner); until the driver exists (stage 7) the orchestrator starts workers in
+worktrees. satelle policy apply is the policy writer from stage 2 until stage 10 applies the kaikaku workflow, each use after a reviewer
 agent's approval of the policy story; in the bootstrap the orchestrator runs it under the owner's principal, the
 attribution limit of 15.4. From stage 10 the kaikaku workflow is the only writer.
 
@@ -676,7 +692,8 @@ attribution limit of 15.4. From stage 10 the kaikaku workflow is the only writer
 1. [go] Ledger schema 3: prefixed IDs, actor kind, session and host, event hash chain; satelle story new, status
    --json; blank init. [local] init satelle-2-factory; record current work as stories.
 2. [go] Policy at a revision: TOML via git show, validate on kernel.Diagnose with the new errors and advisories,
-   first apply, help topics. [local] apply the factory's first policy (observe).
+   first apply (placing unplaced stories, including origin bootstrap), help topics. [local] apply the factory's
+   first policy (observe).
 3. [go] Claude hook protocol, observe only: context, session.seen, would_refuse decisions, fail-open, install
    shims, --settings from the applied revision (G21 for Claude); auto-mode generation (9.6, A.9). [local] real Claude Code and Code Mode sessions.
 4. [go] Worktrees and leases: worktree creation, satelle open, commit, hub-checked push, done (records only),

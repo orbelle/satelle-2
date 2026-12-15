@@ -106,6 +106,15 @@ forge token live on the serve host and are placed by a person (credentials, SPEC
     ## Acceptance
     - Given a leased story, when I run satelle status, then holder, station and epoch are shown.
 
+Keys: title (required); member (default self; declared in satelle.toml before the first apply, in the applied
+policy after it); workflow (optional: else the member's
+default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (written
+back by story new); state and revision (only state = "done" with the landed commit, only with origin = "bootstrap",
+only by the owner). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
+story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
+or content is already in the ledger, and writes the minted id into the front matter; on a ledger that lacks the
+id a file carries, the story is raised under it.
+
 ### A.3 The jidoka-delivery workflow and gates (sections 6, 11, 12)
 
     # workflows/delivery.toml: Backlog -> Plan -> Code -> Unit tests -> PR -> Approval, rework to Code
@@ -246,12 +255,18 @@ The frame, one per change with satelle tui --json:
 
     {"factory":"satelle-2-factory","policy":"c03e1a","mode":"observe","hub":{"ok":true,"age_ms":400},
      "at":"2026-12-15T12:41:07Z","view":"mine",
+     "ledger":{"schema":3,"hub_id":"hub_9ab978cf3aeb62bb","seq":1042,"head":"sha256:8e1c…"},
      "stories":[{"id":"sto_1a2b3c4d","member":"satelle-2","title":"Report lease holder in status",
        "state":"running","station":"code","round":2,
        "route":["backlog","plan","code","unit","pr","approval","approved","done"],"progress":0.25,
        "who":{"agent":"claude","host":"nuc","session":"7f3a…"},"waiting":null,"would_refuse":1}],
      "approvals":[{"id":"req_5d1e","kind":"approval","item":"sto_9c41a0e2","question":"…","options":[],
        "screening":{"verdict":"forward","screener":"agent:grok","family":"xai"}}]}
+
+ledger is not on the screen: it names the ledger schema, hub ID, sequence and head hash the frame was folded from,
+so a reader can tell which head it saw. policy is the applied revision ("" before the first apply). An unplaced story
+is queued with station "" and route []; a cancelled item has state cancelled; a bootstrap story recorded as landed
+is done. status --json prints one frame; until the mine view is built (stage 9) view is all.
 
 ### A.8 Pack manifest
 
@@ -441,9 +456,21 @@ rules in its settings, manifest or inline block. Uninstall removes only manifest
 | PUT /v1/blobs/sha256:<hex> | Upload a blob (default limit 16 MiB); idempotent; the hub verifies the digest. |
 | GET /v1/blobs/sha256:<hex> | Read a blob (evidence output, attachments, logs). |
 
-**Event.** {"seq":1042,"prev":"sha256:…","at":"…","actor":"agent:claude","actor_kind":"agent","session":"7f3a…",
-"host":"nuc","op":"present","item":"sto_1a2b3c4d","epoch":7,"data":{…}}; hash = sha256(prev || canonical JSON of
-the event without its hash). The hub ID is minted at init and returned with every reply.
+**Event.** {"seq":1042,"prev":"sha256:…","at":"…","actor":"claude","actor_kind":"agent","session":"7f3a…",
+"host":"nuc","op":"present","item":"sto_1a2b3c4d","station":"code","epoch":7,"evidence":"…"}; hash =
+"sha256:" + hex(sha256(prev || canonical JSON of the event without its hash)). The canonical form is fixed: keys in
+the order seq, prev, at, actor, actor_kind, session, host, op, item, station, epoch, evidence, every key present
+(empty strings and zero included), no HTML escaping, no trailing newline; the first event's prev is "". actor is
+the principal name (or satelle, bootstrap or adoption, which are always actor_kind satelle); actor_kind (person,
+agent or satelle) carries the kind, and kind:name is only a display form. evidence is a string (usually a JSON
+document). item holds the event's subject: an item ID, or for ledger-level events the factory name (init), the
+principal (principal.add), the hub ID (ledger.upgrade) or the policy commit (policy.apply). The hub ID, hub_<16 hex>, is minted at init and returned with every reply. Only events are chained: the
+folded item fields in the snapshot are covered by store integrity (SPEC 9.4), not by the chain.
+
+**Schema 2.** A v2.1 (schema 2) ledger stays readable: it is sealed into a chain in memory on read (legacy events
+take their actor kind from the current authority; time, session and host stay empty) and the file is unchanged.
+The first write upgrades the file to schema 3, mints a hub ID and records ledger.upgrade. Schema 1 still needs
+adoption.
 
 **Replica layout** (runtime/, machine-local): replica/hub.json (hub ID, URL), replica/events.jsonl, replica/
 snapshot.json, replica/head; leases/<item>.json (item, epoch, until, base, policy, session); outbox.jsonl;
@@ -708,6 +735,7 @@ Numbers in parentheses are SPEC sections.
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
+               satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)

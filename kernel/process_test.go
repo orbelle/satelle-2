@@ -55,7 +55,7 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 			"approve": {Kind: "approval", Role: "reviewer"},
 		}},
 		Workflows: map[string]Flow{"draft": {
-			Name: "draft", Kind: "draft", Prefix: "dr", Version: 1, Start: "edit",
+			Name: "draft", Kind: "draft", Prefix: "drf", Version: 1, Start: "edit",
 			Stations: map[string]Station{
 				"edit":   {Agent: "author", Role: "editor", Next: "review"},
 				"review": {Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2},
@@ -65,9 +65,21 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	auth := Authority{"agent:author": {Roles: []string{"reviewer"}}, "person": {Person: true, Roles: []string{"editor"}}}
 	ds := p.Diagnose(auth)
 	requireDiagnostics(t, ds.Errors(), `lacks role "editor"`, "outside performer families", "non-performing approver")
-	requireDiagnostics(t, ds.Warnings(), "no-independent-check")
+	// Both causes are errors already; the advisory does not repeat them.
+	if w := ds.Warnings(); strings.Contains(w.Error(), "no-independent-check") {
+		t.Fatalf("advisory repeats an error: %v", w)
+	}
 	p.Rosters["review"] = append(p.Rosters["review"], "other")
-	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check")
+	ds = p.Diagnose(auth)
+	requireDiagnostics(t, ds.Errors(), "non-performing approver")
+	if w := ds.Warnings(); strings.Contains(w.Error(), "no-independent-check") {
+		t.Fatalf("advisory repeats the approval error: %v", w)
+	}
+	// Without a judge gate the advisory stands: no error reports that cause.
+	noJudge := p.Workflows["draft"]
+	noJudge.Stations["review"] = Station{Gates: []string{"approve"}, Failure: "edit", Rounds: 2}
+	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check: no independent judge")
+	noJudge.Stations["review"] = Station{Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2}
 	auth["agent:author"] = Principal{Roles: []string{"editor"}}
 	auth["other"] = Principal{Roles: []string{"reviewer"}}
 	if errs := p.Diagnose(auth).Errors(); len(errs) != 0 {
@@ -75,6 +87,36 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	}
 	if errs := p.Diagnose(nil).Errors(); len(errs) != 0 {
 		t.Fatal(errs)
+	}
+}
+
+func TestKindPrefixes(t *testing.T) {
+	flow := func(name, kind, prefix string) Flow {
+		return Flow{Name: name, Kind: kind, Prefix: prefix, Version: 1, Start: "a", Stations: map[string]Station{"a": {Terminal: true}}}
+	}
+	p := Process{Repository: Repository{Name: "demo"}, Workflows: map[string]Flow{}}
+	for name, flows := range map[string][]Flow{
+		"shape":           {flow("w", "story", "st")},
+		"two prefixes":    {flow("w", "story", "sto"), flow("x", "story", "stx")},
+		"request prefix":  {flow("w", "request", "ask")},
+		"story takes req": {flow("w", "story", "req")},
+		"task takes sto":  {flow("w", "task", "sto")},
+		"shared":          {flow("w", "story", "abc"), flow("x", "task", "abc")},
+	} {
+		clear(p.Workflows)
+		for _, f := range flows {
+			p.Workflows[f.Name] = f
+		}
+		if errs := p.Diagnose(nil).Errors(); !strings.Contains(errs.Error(), "prefix") {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	clear(p.Workflows)
+	p.Workflows["w"] = flow("w", "story", "usr")
+	p.Workflows["x"] = flow("x", "task", "sto") // story was redeclared, so sto is free
+	kinds, ds := p.Kinds()
+	if len(ds) != 0 || kinds["story"] != "usr" || kinds["task"] != "sto" || kinds["request"] != "req" {
+		t.Fatalf("custom prefixes: %v %v", kinds, ds)
 	}
 }
 
@@ -131,6 +173,12 @@ func TestReferencesAcrossDeclarations(t *testing.T) {
 		},
 	}
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), "members.docs.commands", ".select.station", ".extract")
+	if got := p.MissingCommands("docs", p.Workflows["edit"]); len(got) != 1 || got[0] != "proofread" {
+		t.Fatalf("missing commands: %v", got)
+	}
+	if got := p.MissingCommands("other", p.Workflows["edit"]); len(got) != 0 {
+		t.Fatalf("other declares proofread: %v", got)
+	}
 	p.Members["docs"] = Member{DefaultWorkflow: "edit", Commands: map[string]string{"proofread": "lint"}}
 	stations := p.Workflows["issue"].Stations
 	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}

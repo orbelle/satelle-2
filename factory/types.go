@@ -35,9 +35,34 @@ type Policy struct {
 	Field, Value string
 }
 
+// AppliedPolicy is what the ledger keeps of the applied policy revision: the
+// commit, the item kinds it declares and the workflows items are placed on.
+// The files stay in Git; the revision is the authority (git show).
+type AppliedPolicy struct {
+	Revision string
+	// Branch is the control repository's branch a revision must have landed
+	// on, set by the owner at the first apply (default main), never by a
+	// candidate revision.
+	Branch string
+	// Missing maps member -> workflow -> named commands the workflow needs
+	// that the member does not declare: such a pair is never placed.
+	Missing map[string]map[string][]string `json:",omitempty"`
+	// Name and Mode are the factory name and mode of the applied
+	// satelle.toml; the working tree's never stand in for them.
+	Name, Mode string
+	// Kinds maps each item kind a workflow declares to its ID prefix. Kinds
+	// it does not declare fall back to ledger.Prefixes.
+	Kinds map[string]string
+	// Members maps each declared member to its default workflow ("" none).
+	Members   map[string]string
+	Workflows map[string]kernel.Flow
+}
+
 type State struct {
 	Schema int
-	Blank  bool `json:",omitempty"`
+	// Blank marks a kernel ledger (made by init): it runs no v2 compiled
+	// substrate. It may hold an applied policy and the items placed on it.
+	Blank bool `json:",omitempty"`
 	// HubID is minted at init; a replica of another hub is a divergence.
 	HubID      string `json:",omitempty"`
 	Sequence   uint64
@@ -48,6 +73,9 @@ type State struct {
 	Candidates map[string]*Candidate
 	Goals      map[string]*Goal
 	Events     []Event
+	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
+	// until the first satelle policy apply.
+	Policy *AppliedPolicy `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 }
@@ -60,9 +88,20 @@ type Item struct {
 	ID string
 	// Kind is set for schema 3 kernel items (e.g. story), whose ID carries the
 	// kind's prefix. Items of the v2 compiled substrate leave it empty.
-	Kind                     string `json:",omitempty"`
-	Member                   string `json:",omitempty"`
-	Workflow                 string `json:",omitempty"`
+	Kind     string `json:",omitempty"`
+	Member   string `json:",omitempty"`
+	Workflow string `json:",omitempty"`
+	// Source and SourceDigest name the story file an item was raised from
+	// (repository-relative path, "-" for stdin) and the digest of its
+	// content without the written-back id, so a file is raised once.
+	Source       string `json:",omitempty"`
+	SourceDigest string `json:",omitempty"`
+	// Done marks a kernel item finished; for now only a bootstrap story the
+	// owner records as already landed (its Revision is the landed commit).
+	Done bool `json:",omitempty"`
+	// Route is a finished item's route on the workflow version it finished
+	// on, kept so later versions never reinterpret it (SPEC 13).
+	Route                    []string `json:",omitempty"`
 	Repo, Station, Performer string
 	Fields                   map[string]string
 	// Files is a revision's complete change, relative to its repository.

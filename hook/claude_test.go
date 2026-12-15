@@ -2,9 +2,11 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -445,10 +447,43 @@ func TestLeftoverGapLogIsDrainedFirst(t *testing.T) {
 	}
 }
 
+// Under the drain lock, claim files already present are a dead drain's and
+// are drained in place; the live log's claim never takes another file's name
+// (pid reuse once dropped a leftover named like this process's claim).
+func TestGapDrainNeverOverwritesAClaim(t *testing.T) {
+	r := newRepo(t)
+	rt := filepath.Join(r.project, "runtime")
+	live := filepath.Join(rt, "hook-gaps.log")
+	write(t, live+".1.0.taking", "2026-12-15T07:00:00Z\tother pid\n")
+	write(t, fmt.Sprintf("%s.%d.0.taking", live, os.Getpid()), "2026-12-15T08:00:00Z\tthis pid\n")
+	write(t, fmt.Sprintf("%s.%d.0%s", live, os.Getpid(), claimSuffix), "2026-12-15T08:30:00Z\tdead drain\n")
+	write(t, live, "2026-12-15T09:00:00Z\tlive\n")
+	r.run("SessionStart", "s1", nil)
+	var got []string
+	for _, e := range r.events(factory.OpHookGap) {
+		for _, want := range []string{"other pid", "this pid", "dead drain", "live"} {
+			if strings.Contains(e.Evidence, want) {
+				got = append(got, want)
+			}
+		}
+	}
+	if len(got) != 4 || got[3] != "live" {
+		t.Fatalf("each line once, the live log after every leftover: %v", got)
+	}
+	sort.Strings(got[:3])
+	if strings.Join(got[:3], ",") != "dead drain,other pid,this pid" {
+		t.Fatalf("each leftover once: %v", got)
+	}
+	if left, _ := filepath.Glob(live + "*"); len(left) != 0 {
+		t.Fatalf("drained files remain: %v", left)
+	}
+}
+
 func TestGapLinesSurviveALedgerFailure(t *testing.T) {
 	r := newRepo(t)
 	rt := filepath.Join(r.project, "runtime")
 	write(t, filepath.Join(rt, "hook-gaps.log"), "2026-12-15T09:00:00Z\tone\n2026-12-15T09:01:00Z\ttwo\n")
+	write(t, filepath.Join(rt, "hook-gaps.log.7.0.taking"), "2026-12-15T08:00:00Z\tleftover\n")
 	f, err := factory.Open(rt)
 	if err != nil {
 		t.Fatal(err)
@@ -456,7 +491,7 @@ func TestGapLinesSurviveALedgerFailure(t *testing.T) {
 	os.WriteFile(filepath.Join(rt, "state.json"), []byte("{broken"), 0o600)
 	h := &handler{Env: r.env, in: Input{SessionID: "s"}, f: f}
 	h.recordGaps()
-	if got := mustRead(t, filepath.Join(rt, "hook-gaps.log")); !strings.Contains(got, "one") || !strings.Contains(got, "two") {
+	if got := mustRead(t, filepath.Join(rt, "hook-gaps.log")); !strings.Contains(got, "one") || !strings.Contains(got, "two") || !strings.Contains(got, "leftover") {
 		t.Fatalf("unrecorded lines must go back to the live log, got %q", got)
 	}
 	if left, _ := filepath.Glob(filepath.Join(rt, "hook-gaps.log.*")); len(left) != 0 {
@@ -503,14 +538,25 @@ func TestSymlinkInsideCheckoutPointingOutsideIsOutsideCheckout(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(r.root, "link")); err != nil {
 		t.Skip("symlinks unavailable:", err)
 	}
-	for _, p := range []string{filepath.Join(r.root, "link", "new.txt"), filepath.Join(r.root, "link", "sub", "deep.txt")} {
+	if err := os.MkdirAll(filepath.Join(r.root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(r.root, "sub", "link")); err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	// Not cleaned: ".." after the link steps up from where the link points.
+	dotdot := filepath.Join(r.root, "sub", "link") + sep + ".." + sep + "secret.txt"
+	for _, p := range []string{filepath.Join(r.root, "link", "new.txt"), filepath.Join(r.root, "link", "sub", "deep.txt"), dotdot} {
 		got := Decide(r.root, r.root, p, nil, r.policyOrFail())
 		if got == nil || got.Rule != "outside-checkout" {
 			t.Errorf("%s: got %+v, want outside-checkout", p, got)
 		}
 	}
-	if got := Decide(r.root, r.root, filepath.Join(r.root, "real", "x.txt"), nil, r.policyOrFail()); got != nil {
-		t.Errorf("an ordinary path must not be refused: %+v", got)
+	for _, p := range []string{filepath.Join(r.root, "real", "x.txt"), filepath.Join(r.root, "sub") + sep + "missing" + sep + ".." + sep + "x.txt"} {
+		if got := Decide(r.root, r.root, p, nil, r.policyOrFail()); got != nil {
+			t.Errorf("%s: an ordinary path must not be refused: %+v", p, got)
+		}
 	}
 }
 
