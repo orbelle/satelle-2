@@ -39,6 +39,16 @@ Intake
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
+Driver (satelle help workflows: the agent pool and launchers)
+    satelle serve [--once] [--interval 5s] [--tick 100s]
+                                                   the driver: every interval it selects an agent from the pool for
+                                                   each ready agent station, claims it, prepares the worktree and
+                                                   launches the session through agents.toml's launchers (the
+                                                   prompt is recorded); runs presented stations' check gates and
+                                                   judge and approval stations (the judge runner, cold reviewer
+                                                   sessions) and advances or returns the story; holds a story whose
+                                                   sessions lapse twice; stops a session whose lease is gone before
+                                                   dispatching again; --once is one sweep that waits for its work
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
@@ -81,7 +91,7 @@ Read
                                                    m toggles mine/all, q quits. Approvals lists forwarded
                                                    requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, serve, work, pull, resume, cancel, escape,
+Later stages: install for grok, pi and cursor, pack, work, resume, cancel, escape,
 and the agent commands context, run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,

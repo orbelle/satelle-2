@@ -100,6 +100,7 @@ func (p Process) declarations() Diagnostics {
 			out = append(out, diagnostic(agentFile, "agents."+name+".launch", "unsupported {verdict} placeholder", "reviewed code can overwrite a verdict file", "remove {verdict} and return the verdict on stdout"))
 		}
 	}
+	out = append(out, p.diagnosePool()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {

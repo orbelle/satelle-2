@@ -97,9 +97,19 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		}
 		r.FollowUp = child.ID
 	}
-	if judge == nil || r.Result == "wait" {
+	reused := judge != nil
+	for _, a := range r.Reviews {
+		if (a.Result == "pass" || a.Result == "reject") && !a.Reused {
+			reused = false
+		}
+	}
+	switch {
+	case reused && r.Result != "wait":
+		// Every vote was recorded with its verdict on an earlier run (a
+		// sibling gate waited): that event stands; no second verdict.
+	case judge == nil || r.Result == "wait":
 		s.record("satelle", OpGateResult, it.ID, it.Station, mustJSON(r))
-	} else {
+	default:
 		e := s.event(judge.Agent, ledger.KindAgent, OpGateResult, it.ID, it.Station, mustJSON(r))
 		e.Session = judge.Session
 		s.append(e)
@@ -130,27 +140,4 @@ func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
 	return StoryFile{Title: "Follow up " + it.ID + " review: " + r.Gate, Origin: "review",
 		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags,
 		Body: text, Sections: parseSections(text)}
-}
-
-func (s *State) rejectReview(it *Item, flow kernel.Flow, r *CheckResult, round int) error {
-	st := flow.Stations[it.Station]
-	if r.Result == "reject" && st.Failure != "" && round < st.Rounds {
-		next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteFailure)
-		if err != nil {
-			return err
-		}
-		s.record("satelle", "item.return", it.ID, it.Station, mustJSON(map[string]any{
-			"return": next, "gate": r.Gate, "round": round, "revision": r.Revision, "findings": r.Findings}))
-		it.Git.Presented = nil
-		it.Station = next
-		return nil
-	}
-	cause := "rounds"
-	if r.Result == "wait" {
-		cause = "infrastructure"
-	}
-	it.Hold = &Hold{Station: it.Station, Obligation: r.Gate, Evidence: r.Output,
-		Role: st.Role, Recovery: cause}
-	s.record("satelle", "hold", it.ID, it.Station, mustJSON(it.Hold))
-	return nil
 }

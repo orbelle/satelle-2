@@ -51,11 +51,12 @@ With hub grants: an approval role no non-performer holds.
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
 check; put the test check first, so a reviewer is never the first to find a failing test.
 
-STATUS IN THIS BUILD: checks run in observe mode. Validation warns when a check resolves to enforce;
-would_refuse records both the resolved mode and applied_mode. A fields-only start station runs at story new,
+STATUS IN THIS BUILD: satelle serve runs a presented station's checks. In observe mode a failed check is
+recorded as would_refuse (with the resolved mode and applied_mode) and the story follows next; in enforce
+mode it returns along return within rounds, else it is held. A fields-only start station runs at story new,
 without waiting for the host suite slot. Policy apply places existing stories without running gates.
-Run a presented judge or agent approval station with satelle judge ID (satelle help judges).
-Automatic dispatch and word gates come later.
+satelle serve runs judge and approval stations through the judge runner (satelle judge ID runs one by hand;
+satelle help judges). Word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite

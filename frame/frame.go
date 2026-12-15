@@ -156,7 +156,10 @@ func Build(s *factory.State, set Settings) Frame {
 		row.WouldRefuse = refusals[it.ID]
 		row.Round = it.Rejections[it.Station]
 		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-			reason := w.Gate + ": " + w.Cause
+			reason := w.Cause
+			if w.Gate != "" { // a gate's wait; a driver wait names no gate
+				reason = w.Gate + ": " + w.Cause
+			}
 			if w.Reset != "" {
 				reason += " until " + w.Reset
 			}

@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -139,6 +140,22 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing observation")
 		}
 		err = f.RecordLate(actor, *c.Observation)
+	case factory.OpLaunch:
+		var run factory.Run
+		if err := json.Unmarshal([]byte(c.Evidence), &run); err != nil {
+			return r, fmt.Errorf("session.launch: %w", err)
+		}
+		err = f.LaunchInteractive(actor, id, n, run)
+	case factory.OpRunState:
+		var st struct {
+			State string `json:"state"`
+			Pid   int    `json:"pid"`
+			Why   string `json:"why"`
+		}
+		if err := json.Unmarshal([]byte(c.Evidence), &st); err != nil {
+			return r, fmt.Errorf("session.state: %w", err)
+		}
+		_, err = f.SetOwnRunState(actor, id, n, st.State, st.Pid, st.Why)
 	case "lease.orphan":
 		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
 	case "replica.diverged":

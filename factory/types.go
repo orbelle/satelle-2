@@ -144,6 +144,9 @@ type Item struct {
 	WorkflowScope, UnitRevision, UnitEvidence     string
 	// Git is a kernel item's story branch as the hub recorded it (stage 4).
 	Git *StoryGit `json:",omitempty"`
+	// Run is the last session the driver launched for the item and what is
+	// known of its process: the tree is reused only once it is stopped.
+	Run *Run `json:",omitempty"`
 	// Andon is set on a request item (kind request): the question, its
 	// policy and, once a person answers, the answer.
 	Andon *Andon `json:",omitempty"`
@@ -184,6 +187,10 @@ type Lease struct {
 	// Interactive marks a lease taken by satelle open for a person to steer;
 	// its session's hooks renew it.
 	Interactive bool `json:",omitempty"`
+	// Dispatched marks a lease the driver claimed for a session it
+	// launches: once expired it is settled with one lapse (Lapse) before
+	// the item is claimed again.
+	Dispatched bool `json:",omitempty"`
 }
 
 type Hold struct {
