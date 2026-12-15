@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -29,9 +30,12 @@ type globals struct{ dir, actor string }
 
 // kernelCommand runs the schema 3 commands: help, policy, principal and
 // story. It reports false for any other command, which main handles.
-func kernelCommand(op string, args []string, g globals) (bool, error) {
+func kernelCommand(ctx context.Context, op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
-		"help": helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
+		"classify": classifyCommand,
+		"doctor":   doctorCommand,
+		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand,
+		"story": func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil
@@ -127,7 +131,7 @@ func storyUsage() error {
 	return errors.New("usage: satelle story new FILE|- | satelle story done ID --revision SHA")
 }
 
-func storyCommand(args []string, g globals) error {
+func storyCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) == 0 {
 		return storyUsage()
 	}
@@ -140,7 +144,7 @@ func storyCommand(args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		return storyNew(dir, project, g.actor, args[1])
+		return storyNew(ctx, dir, project, g.actor, args[1])
 	case "done":
 		flags := flag.NewFlagSet("story done", flag.ContinueOnError)
 		revision := flags.String("revision", "", "the landed commit")

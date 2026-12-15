@@ -1,0 +1,53 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+func doctorCommand(args []string, g globals) error {
+	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	var probes []string
+	flags.Func("command", "also evaluate this sample argv (repeatable; never executed)", func(s string) error { probes = append(probes, s); return nil })
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("usage: satelle doctor [--command ARGV]...")
+	}
+	dir, project, err := ledgerPaths(g.dir)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("doctor needs a project repository")
+	}
+	repo, err := filepath.Abs(filepath.Dir(project))
+	if err != nil {
+		return err
+	}
+	opts := installOptions(repo)
+	s, err := (&factory.Factory{Dir: dir}).Snapshot()
+	if err != nil {
+		return err
+	}
+	if applied := s.Policy; applied != nil {
+		opts.Policy, err = policy.Load(repo, applied.Revision)
+		if err != nil {
+			return err
+		}
+		for _, tip := range policy.MainTips(repo, applied.Branch) {
+			if tip != applied.Revision {
+				fmt.Printf("drift: %s tip %s differs from applied policy %s\n", applied.Branch, tip, applied.Revision)
+			}
+		}
+	}
+	return hook.Doctor(os.Stdout, opts, probes)
+}
