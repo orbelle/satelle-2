@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,13 +125,14 @@ func TestRunnersCommandsFeedPermissions(t *testing.T) {
 }
 
 // Two members that run the same workflow and define one command differently
-// each get their rule; a member that cannot run it in full gets none.
+// each get their rule; a member whose default is another workflow does not,
+// although its competing template would also run the command.
 func TestEveryRunnersTemplateGetsARule(t *testing.T) {
 	p := testPolicy(map[string]string{}, nil)
 	flowOf(p, "test")
 	p.Members["a"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./..."}}
 	p.Members["b"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "npm test"}}
-	p.Members["c"] = kernel.Member{DefaultWorkflow: "docs", Commands: map[string]string{"lint": "make lint"}}
+	p.Members["c"] = kernel.Member{DefaultWorkflow: "docs", Commands: map[string]string{"test": "make check"}} // runs it, but its default is another workflow
 	r, err := Generate(p, "")
 	var rules []string
 	for _, e := range r.Allow {
@@ -178,17 +180,41 @@ func TestMatchingMemberSortingAfterSelfWins(t *testing.T) {
 			t.Fatalf("run %d: expected only zebra's template: %+v %v", i, r.Allow, err)
 		}
 	}
-	// A member that cannot run the whole workflow contributes nothing (its
-	// template is never mixed into another member's command set): zebra lacks
-	// deploy, so only self, which can run it, supplies rules. Changed in S07
-	// rework 2: the runners of a workflow are the members with its full command
-	// set, so an origin match alone no longer hides a runnable member.
+	// A command only self declares must not reach the other repository: this
+	// checkout is zebra's, which cannot run the whole workflow, so the
+	// refusal stands (an identified non-control member; S07 review round 3).
 	p.Workflows["delivery"].Stations["code"] = kernel.Station{Commands: []string{"test", "deploy"}}
 	for i := 0; i < 50; i++ {
-		r, err := Generate(p, "git@example.com:me/zebra.git")
-		if err != nil || len(r.Allow) != 2 || r.Allow[0].Rule != "Bash(make deploy)" && r.Allow[1].Rule != "Bash(make deploy)" || strings.Contains(r.Allow[0].Rule+r.Allow[1].Rule, "npm") {
-			t.Fatalf("run %d: expected only self's templates: %+v %v", i, r.Allow, err)
+		if _, err := Generate(p, "git@example.com:me/zebra.git"); err == nil || !strings.Contains(err.Error(), "no member of this repository declares") {
+			t.Fatalf("run %d: self's templates must not reach zebra's checkout: %v", i, err)
 		}
+	}
+}
+
+// A runnable self is local when the control checkout has no origin, even when
+// another runner defaults to the flow; an unrelated member with its own origin
+// is not (S07 review round 3).
+func TestRunnableSelfIsLocalWithoutAControlOrigin(t *testing.T) {
+	p := testPolicy(map[string]string{"test": "go test ./..."}, nil)
+	p.Members["self"] = kernel.Member{Commands: map[string]string{"test": "go test ./..."}} // no origin, no default
+	flowOf(p, "test")
+	p.Members["app"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "npm test"}}
+	p.Members["other"] = kernel.Member{Origin: "git@example.com:me/other.git", Commands: map[string]string{"test": "make test"}}
+	r, err := Generate(p, "")
+	var rules []string
+	for _, e := range r.Allow {
+		rules = append(rules, e.Rule)
+	}
+	slices.Sort(rules)
+	if err != nil || strings.Join(rules, ";") != "Bash(go test ./...);Bash(npm test)" {
+		t.Fatalf("rules %v, %v", rules, err)
+	}
+	// An empty control self that matches the origin still lets the runner supply.
+	q := testPolicy(map[string]string{}, nil)
+	flowOf(q, "test")
+	q.Members["app"] = kernel.Member{Origin: "git@example.com:me/app.git", Commands: map[string]string{"test": "go test ./..."}}
+	if r, err := Generate(q, "git@example.com:me/demo.git"); err != nil || len(r.Allow) != 1 {
+		t.Fatalf("empty control self: %+v %v", r.Allow, err)
 	}
 }
 

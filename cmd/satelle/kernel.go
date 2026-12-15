@@ -52,9 +52,10 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	return true, run(args, g)
 }
 
-// Version is stamped at build time (-ldflags -X main.Version=...). The hook
-// shim runs a binary only when "satelle version" starts with "satelle 2."
-// (hook.VersionPrefix), which tells this product from Satelle 1.x.
+// Version is stamped at build time (-ldflags -X main.Version=...). Install
+// (not the hook shim) asks a binary for "satelle version" once, to tell Satelle 2
+// ("satelle 2.", hook.VersionPrefix) from 1.x and say which binary hooks will
+// run; the shim itself makes one hook-v2 invocation per hook.
 var Version = "2.0.0-dev"
 
 func versionCommand([]string, globals) error {

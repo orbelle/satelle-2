@@ -12,8 +12,9 @@ import (
 )
 
 // VersionPrefix is what the version 2 binary's "satelle version" prints first.
-// A Satelle 1.x binary prints "satelle 1.…"; the shim runs a binary only after
-// it printed this (SPEC 9.3: a hook must never run the wrong product).
+// A Satelle 1.x binary prints "satelle 1.…". Install checks it once, at install
+// time, to report and pin the binary; the hook shim does not use it (it makes a
+// single hook-v2 invocation that only Satelle 2 has, see Shim).
 const VersionPrefix = "satelle 2."
 
 // PinFile is the machine-local file naming the binary the shims run, inside

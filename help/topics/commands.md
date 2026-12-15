@@ -14,7 +14,7 @@ Setup
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
     satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
-    satelle version                                "satelle 2.x" (the hook shim checks this to tell Satelle 2 from 1.x)
+    satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
     satelle help [TOPIC] [--json]                  these topics
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions

@@ -100,18 +100,28 @@ func Pattern(template string) (string, error) {
 
 // Templates lists every distinct template of command among the members that
 // run flow here: the runners of the workflow (kernel.Process.Runners, the rule
-// validate uses), narrowed to those whose origin is repoOrigin or whose default
-// workflow it is when there are any, else all runners. Generate and doctor both
-// use it, so validate, install and doctor agree.
+// validate uses) that are local to this checkout, that is whose origin is
+// repoOrigin, whose default workflow it is, or, when the control checkout has no
+// origin, the runnable member self (an ordinary story defaults to self). When
+// none is local, every runner supplies templates, unless repoOrigin identifies
+// a member other than self (a checkout of a member that cannot run the workflow
+// in full): then nothing crosses repositories and there are none. Generate and
+// doctor both use it, so validate, install and doctor agree.
 func Templates(p *policy.Policy, repoOrigin string, flow kernel.Flow, command string) []string {
 	runners := p.Runners(flow)
 	var chosen []string
 	for _, m := range runners {
-		if repoOrigin != "" && p.Members[m].Origin == repoOrigin || p.Members[m].DefaultWorkflow == flow.Name {
+		mem := p.Members[m]
+		if repoOrigin != "" && mem.Origin == repoOrigin || mem.DefaultWorkflow == flow.Name || repoOrigin == "" && m == "self" {
 			chosen = append(chosen, m)
 		}
 	}
 	if len(chosen) == 0 {
+		for name, mem := range p.Members {
+			if repoOrigin != "" && mem.Origin == repoOrigin && name != "self" {
+				return nil // this checkout is another member's, which cannot run the workflow
+			}
+		}
 		chosen = runners
 	}
 	var out []string

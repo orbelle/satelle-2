@@ -496,6 +496,12 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 			"name = \"fac\"\n[members.self]\norigin = \"git@example.com:me/control.git\"\n[members.app]\norigin = \"git@example.com:me/app.git\"\n[members.app.commands]\ntest = \"go test ./...\"\n",
 			map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n")}},
 	}
+	cases = append(cases, struct {
+		name, origin, settings string
+		flows                  map[string]string
+	}{"mixed: runnable self and a default app, no control origin", "",
+		"name = \"fac\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n[members.app]\ndefault_workflow = \"delivery\"\n[members.app.commands]\ntest = \"npm test\"\n[members.other]\norigin = \"git@example.com:me/other.git\"\n[members.other.commands]\ntest = \"make test\"\n",
+		map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n")}})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newClaudeRepo(t)
@@ -516,8 +522,37 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 			if out := c.satelle(nil, "install", "--harness", "claude"); !strings.Contains(out, "Generated permissions") {
 				t.Fatalf("install: %s", out)
 			}
-			if data := mustRead(t, filepath.Join(c.root, ".claude", "settings.json")); !strings.Contains(data, "Bash(go test ./...)") {
+			data := mustRead(t, filepath.Join(c.root, ".claude", "settings.json"))
+			if !strings.Contains(data, "Bash(go test ./...)") {
 				t.Fatalf("no rule from the runnable member: %s", data)
+			}
+			if strings.HasPrefix(tc.name, "mixed") {
+				// An ordinary story defaults to self and is placed on delivery.
+				story := writeTemp(t, "+++\ntitle = \"mixed\"\n+++\n")
+				id := strings.TrimSpace(c.satelle(nil, "story", "new", story))
+				var fr frame.Frame
+				if err := json.Unmarshal([]byte(c.satelle(nil, "status", "--json")), &fr); err != nil {
+					t.Fatal(err)
+				}
+				placed := false
+				for _, s := range fr.Stories {
+					placed = placed || s.ID == id && s.Station == "code"
+				}
+				if !placed {
+					t.Fatalf("the story %s was not placed on delivery: %+v", id, fr.Stories)
+				}
+				if !strings.Contains(data, "Bash(npm test)") || strings.Contains(data, "make test") {
+					t.Fatalf("want both distinct grants and no unrelated one: %s", data)
+				}
+				for _, cmd := range []string{"go test ./...", "npm test"} {
+					out := c.satelle(nil, "doctor", "--command", cmd)
+					if !strings.Contains(out, "argv=\""+cmd+"\" would-allow: Bash("+cmd+")") || strings.Contains(out, "argv=\""+cmd+"\" would-prompt") {
+						t.Fatalf("doctor verdict for %q: %s", cmd, out)
+					}
+				}
+				if out := c.satelle(nil, "doctor", "--command", "make test"); !strings.Contains(out, "argv=\"make test\" would-prompt") {
+					t.Fatalf("the unrelated member's command must prompt: %s", out)
+				}
 			}
 		})
 	}
