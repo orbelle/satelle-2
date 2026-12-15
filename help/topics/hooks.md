@@ -7,8 +7,8 @@ the like), merging into existing settings. The registrations are shims that run 
 every decision is made by the binary from the applied policy revision, never from files in the worktree.
 
 With no applied policy the hooks do three things: context at session start (Satelle is here, no workflow yet,
-see satelle help), one session.seen record per session, and allow every tool call. A missing binary, a crash or a
-timeout also allows (fail open). With a policy, pre-action refusal covers file-tool writes only (no lease, out of
+see satelle help), one session.seen record per session, and print no decision (a printed allow would bypass the harness's own
+permission prompts). A missing binary, a crash or a timeout also prints no decision and appends a gap line. With a policy, pre-action refusal covers file-tool writes only (no lease, out of
 scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
 tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence.
 

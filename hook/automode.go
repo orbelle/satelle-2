@@ -98,36 +98,39 @@ func Pattern(template string) (string, error) {
 	return placeholder.ReplaceAllString(t, "*"), nil
 }
 
+// Templates lists every distinct template of command among the members that
+// run flow here: the runners of the workflow (kernel.Process.Runners, the rule
+// validate uses), narrowed to those whose origin is repoOrigin or whose default
+// workflow it is when there are any, else all runners. Generate and doctor both
+// use it, so validate, install and doctor agree.
+func Templates(p *policy.Policy, repoOrigin string, flow kernel.Flow, command string) []string {
+	runners := p.Runners(flow)
+	var chosen []string
+	for _, m := range runners {
+		if repoOrigin != "" && p.Members[m].Origin == repoOrigin || p.Members[m].DefaultWorkflow == flow.Name {
+			chosen = append(chosen, m)
+		}
+	}
+	if len(chosen) == 0 {
+		chosen = runners
+	}
+	var out []string
+	for _, m := range chosen {
+		if t := strings.TrimSpace(p.Members[m].Commands[command]); t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Generate derives permissions and the autoMode block only from the applied
 // revision's stations and the named commands of the members that run each
-// workflow here: the runners of the workflow (kernel.Process.Runners, the rule
-// validate uses), narrowed to those whose origin is repoOrigin or whose default
-// workflow it is when there are any, else all runners. Every distinct template of
-// a command among them gets its own rule. Nothing is scanned from prose, skills
-// or scripts and nothing crosses repositories.
+// workflow (see Templates). Every distinct template of a command gets its own
+// rule. Nothing is scanned from prose, skills or scripts and nothing crosses
+// repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
-	// templates lists every distinct template of command among the members
-	// that run flow.
-	templates := func(flow kernel.Flow, command string) []string {
-		runners := p.Runners(flow)
-		var chosen []string
-		for _, m := range runners {
-			if repoOrigin != "" && p.Members[m].Origin == repoOrigin || p.Members[m].DefaultWorkflow == flow.Name {
-				chosen = append(chosen, m)
-			}
-		}
-		if len(chosen) == 0 {
-			chosen = runners
-		}
-		var out []string
-		for _, m := range chosen {
-			if t := strings.TrimSpace(p.Members[m].Commands[command]); t != "" && !slices.Contains(out, t) {
-				out = append(out, t)
-			}
-		}
-		return out
-	}
+	templates := func(flow kernel.Flow, command string) []string { return Templates(p, repoOrigin, flow, command) }
 	var flows []string
 	for name := range p.Workflows {
 		flows = append(flows, name)

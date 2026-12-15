@@ -126,6 +126,10 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 				continue
 			}
 			switch g.Kind {
+			case "check":
+				if EffectiveMode(p.Mode, f.Mode, st.Mode, g.Mode) == Enforce {
+					out = append(out, warning(file, at, fmt.Sprintf("check %q resolves to enforce but runs in observe mode", gate), "a rejection is recorded but does not block progress", "do not rely on enforcement until stage 11"))
+				}
 			case "judge":
 				legal := map[string]bool{}
 				for _, agent := range p.Rosters[g.Roster] {
