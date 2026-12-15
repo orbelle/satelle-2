@@ -20,7 +20,7 @@ func (c *cli) exec(dir, input string, env []string, args ...string) (int, string
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = append(append(os.Environ(), c.env...), env...)
+	cmd.Env = cleanEnv(append(append([]string(nil), c.env...), env...)...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

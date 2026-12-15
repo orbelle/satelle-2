@@ -2,15 +2,23 @@ package integration
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// TestMain isolates the integration suite from the user's per-host gate lock
-// (D1) so running the suite while a real gate holds ~/.cache/satelle/gate.lock
-// never deadlocks.
+// TestMain clears inherited SATELLE_* variables (D6: the suite may run inside
+// a driver session) and isolates the integration suite from the user's per-host
+// gate lock (D1).
 func TestMain(m *testing.M) {
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "SATELLE_") {
+			os.Unsetenv(k)
+		}
+	}
 	lockDir, err := os.MkdirTemp("", "satelle-integration-lock-")
 	if err != nil {
 		panic(err)
@@ -19,4 +27,55 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(lockDir)
 	os.Exit(code)
+}
+
+// clearSatelleEnv removes every SATELLE_* variable (except the test's isolated
+// SATELLE_GATE_LOCK) from the test process environment, as gate.Command does,
+// so fixtures succeed even when invoked from inside a driver session.
+func clearSatelleEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "SATELLE_") && k != gate.LockDirEnv {
+			t.Setenv(k, "")
+			os.Unsetenv(k)
+		}
+	}
+}
+
+// cleanEnv returns os.Environ() with SATELLE_* variables stripped (preserving
+// SATELLE_GATE_LOCK for slot isolation), followed by extra.
+func cleanEnv(extra ...string) []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env)+len(extra))
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "SATELLE_") && k != gate.LockDirEnv {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, extra...)
+}
+
+// D6: fixtures clear SATELLE_* from the environment so principal add and other
+// CLI tests pass even when go test runs inside a driver session.
+func TestFixturesClearSatelleEnv(t *testing.T) {
+	for k, v := range map[string]string{
+		"SATELLE_ITEM":    "sto_deadbeef",
+		"SATELLE_EPOCH":   "9",
+		"SATELLE_SESSION": "outer-session",
+		"SATELLE_BIN":     "/nonexistent/satelle",
+	} {
+		t.Setenv(k, v)
+	}
+	c := newCLI(t)
+	repo := filepath.Join(testutil.TempDir(t), "app")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer")
+	if got := os.Getenv("SATELLE_ITEM"); got != "" {
+		t.Fatalf("SATELLE_ITEM leaked into test env: %q", got)
+	}
 }

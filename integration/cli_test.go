@@ -15,6 +15,7 @@ import (
 // Separate processes must agree on both the work and the evidence after every
 // command. Use the same example adapter a new operator can run locally.
 func TestDisposableFactoryCLI(t *testing.T) {
+	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin, adapter := testutil.Executable(root, "satelle"), testutil.Executable(root, "labels")
 	build := exec.Command("go", "build", "-trimpath", "-o", root, "../cmd/satelle", "../examples/labels")

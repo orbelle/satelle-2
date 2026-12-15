@@ -291,7 +291,7 @@ func (c *cli) expectTTY(code int, dir string, args ...string) string {
 	defer slave.Close()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, slave
-	cmd.Env = append(os.Environ(), c.env...)
+	cmd.Env = cleanEnv(c.env...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()

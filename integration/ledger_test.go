@@ -25,6 +25,7 @@ type cli struct {
 
 func newCLI(t *testing.T) *cli {
 	t.Helper()
+	clearSatelleEnv(t)
 	t.Setenv(gate.LockDirEnv, t.TempDir())
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
@@ -37,7 +38,7 @@ func (c *cli) run(dir string, ok bool, input string, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = append(os.Environ(), c.env...)
+	cmd.Env = cleanEnv(c.env...)
 	out, err := cmd.Output()
 	if (err == nil) != ok {
 		stderr := ""
