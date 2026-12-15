@@ -109,7 +109,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] [--tls-cert FILE --tls-key FILE] | hub token add PRINCIPAL [--data DIR] | hub join URL --token TOKEN | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] [--tls-cert FILE --tls-key FILE] | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub join URL --token TOKEN | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -178,30 +178,47 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		}
 		return printSync(abs)
 	case "token":
-		if len(args) < 3 || args[1] != "add" {
+		if len(args) < 2 {
 			return errors.New(hubUsage)
 		}
 		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
-			return refused(errors.New("only the local owner may add tokens"))
+			return refused(errors.New("token administration requires a person with role owner"))
 		}
-		fs := flag.NewFlagSet("hub token add", flag.ContinueOnError)
-		dir := fs.String("data", g.dir, "hub store")
-		if fs.Parse(args[3:]) != nil || fs.NArg() != 0 {
+		target := ""
+		rest := args[2:]
+		switch args[1] {
+		case "add", "rm":
+			if len(rest) == 0 {
+				return errors.New(hubUsage)
+			}
+			target, rest = rest[0], rest[1:]
+		case "ls":
+		default:
 			return errors.New(hubUsage)
 		}
-		f, _, err := hubFactory(*dir)
+		fs := flag.NewFlagSet("hub token", flag.ContinueOnError)
+		data := fs.String("data", g.dir, "hub store")
+		if fs.Parse(rest) != nil || fs.NArg() != 0 {
+			return errors.New(hubUsage)
+		}
+		dir, _, err := ledgerPaths(*data)
 		if err != nil {
 			return err
 		}
-		actor, err := principalForOSUser(f)
+		f, actor, err := openLedger(dir, "")
+		if err != nil {
+			return err
+		}
+		result, err := f.Tokens(actor, args[1], target)
 		if err != nil {
 			return refused(err)
 		}
-		token, err := hub.AddToken(f, actor, args[2])
-		if err != nil {
-			return refused(err)
+		if result.Token != "" {
+			fmt.Println(result.Token)
 		}
-		fmt.Println(token)
+		for _, t := range result.Tokens {
+			fmt.Println(t.ID, t.Principal)
+		}
 		return nil
 	case "serve":
 		return serveHub(ctx, args[1:], g.dir)

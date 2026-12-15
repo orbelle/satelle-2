@@ -148,6 +148,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
+			currentToken, err := os.ReadFile(tokenPath(f.Dir, token))
+			if err != nil || string(currentToken) != actor {
+				return errors.New("hub token revoked")
+			}
+			if c.Op == "token.rm" && c.Item == filepath.Base(tokenPath(f.Dir, token)) {
+				return errors.New("switch to another owner token before revoking this one")
+			}
 			if c.Base != nil {
 				if err := c.Base.Check(current); err != nil {
 					return err

@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -153,6 +154,20 @@ func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 		fmt.Fprintln(os.Stderr, "intake checks pending:", res.Warning)
 	}
 	return res, err
+}
+
+func (s *Store) AddPrincipal(actor, name string, p kernel.Principal) error {
+	_, err := s.run(actor, hub.Command{Op: "principal.add", Item: name, Grant: &p})
+	return err
+}
+
+func (s *Store) Tokens(actor, action, target string) (hub.Result, error) {
+	switch action {
+	case "add", "rm", "ls":
+	default:
+		return hub.Result{}, errors.New("unknown token operation")
+	}
+	return s.run(actor, hub.Command{Op: "token." + action, Item: target})
 }
 
 func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, error) {

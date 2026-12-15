@@ -292,11 +292,10 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	if f.Local == nil {
-		return refused(errors.New("grant principals on the hub host"))
+	if os.Getenv("SATELLE_ITEM") != "" {
+		return refused(errors.New("granting principals requires a person outside an item lease"))
 	}
-	f.Local.Origin = f.Origin
-	if err := f.Local.AddPrincipal(actor, args[1], p); err != nil {
+	if err := f.AddPrincipal(actor, args[1], p); err != nil {
 		return refused(err)
 	}
 	out, _ := json.Marshal(p)

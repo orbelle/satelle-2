@@ -433,6 +433,17 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			return fmt.Errorf("%q is the last owner; another person must hold role owner first", name)
 		}
 		prior, replaced := s.Authority[name]
+		if replaced && prior.Person != p.Person {
+			tokens, err := f.tokens()
+			if err != nil {
+				return err
+			}
+			for _, token := range tokens {
+				if token.Principal == name {
+					return fmt.Errorf("revoke tokens for %s before changing principal kind", name)
+				}
+			}
+		}
 		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
 			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
 		}
