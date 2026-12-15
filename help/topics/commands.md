@@ -2,7 +2,7 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL and -token-file PATH (remote hub, v2.1 commands only)
+    your OS user), -server URL and -token-file PATH (remote hub, tui and v2.1 commands)
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
@@ -45,8 +45,12 @@ Operator
 Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle status --json                          the monitor frame; satelle status prints the full ledger
+    satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
+                                                   --json streams changes; remote: --hub URL --actor NAME --token-file PATH
+                                                   Tab switches views, arrows select, Enter opens/closes details,
+                                                   m toggles mine/all, q quits. Answering is a later stage.
 
-Later stages: install for grok, pi and cursor, pack, serve, work, tui, pull, answer, resume, cancel, escape,
+Later stages: install for grok, pi and cursor, pack, serve, work, pull, answer, resume, cancel, escape,
 and the agent commands context, run, attach, fault and ask.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
