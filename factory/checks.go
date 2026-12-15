@@ -4,12 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const OpGateResult = "gate.result"
+const (
+	OpGateResult = "gate.result"
+	// OpAdvance moves an item along its normal edge, OpReturn along its
+	// return route (rework), and OpHold stops it (SPEC 12.3).
+	OpAdvance = "item.advance"
+	OpReturn  = "item.return"
+	OpHold    = "hold"
+)
 
 // CheckResult is the JSON evidence on a gate.result event. The event envelope
 // supplies item, station and attribution (appendix D); output is a blob ID.
@@ -46,6 +54,9 @@ type CheckWait struct {
 }
 
 // RecordChecks commits one station presentation from the local runner only.
+// A failed obligation in observe mode is recorded as would_refuse and the
+// item takes its normal edge (SPEC 10.1); in enforce mode the item returns
+// to the station's return route within its rounds, else it is held.
 // Never expose this as a Do command: the performer cannot supply a verdict.
 // As in runChecks, the expensive work happens outside the transaction.
 func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) error {
@@ -106,6 +117,7 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			}
 			it.Rejections[it.Station] = round
 		}
+		var enforced []map[string]any // failed obligations whose mode is enforce
 		for _, r := range results {
 			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
 			if pending {
@@ -141,6 +153,12 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				observation["cause"] = "infrastructure"
 				delete(observation, "round")
 			}
+			if r.Mode == kernel.Enforce {
+				// Enforce: the driver returns or holds the item for real below.
+				observation["findings"], observation["applied_mode"] = r.Findings, kernel.Enforce
+				enforced = append(enforced, observation)
+				continue
+			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))
 		}
 		if pending {
@@ -152,18 +170,65 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
+		if len(enforced) > 0 {
+			return s.settleFailure(it, flow, st, rejected, round, first.Revision, first.Policy, enforced)
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
-		next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
+		return s.advance(it, flow, first.Revision, first.Policy)
+	})
+}
+
+// advance moves it along its normal edge (item.advance).
+func (s *State) advance(it *Item, flow kernel.Flow, revision, policy string) error {
+	next, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteNormal)
+	if err != nil {
+		return err
+	}
+	it.CheckWait = nil
+	it.Completed = append(it.Completed, it.Station)
+	it.Station = next
+	if flow.Stations[next].Terminal {
+		it.Done = true
+		it.Route = Route(flow)
+	}
+	s.record("satelle", OpAdvance, it.ID, next, mustJSON(map[string]string{"revision": revision, "policy": policy}))
+	return nil
+}
+
+// settleFailure is an enforced failure of a station's obligations: a
+// rejection within the station's rounds returns the item along its return
+// route with the findings (item.return); a rejection past its rounds, or an
+// infrastructure wait past its bound, holds it (SPEC 12.3). failed lists the
+// failed obligations with their findings and evidence.
+func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rejected bool, round int, revision, policy string, failed []map[string]any) error {
+	from := it.Station
+	it.CheckWait = nil
+	if it.Git != nil {
+		it.Git.Presented = nil
+	}
+	if rejected && st.Failure != "" && round < st.Rounds {
+		target, err := kernel.NextStation(it.Workflow, flow, from, kernel.RouteFailure)
 		if err != nil {
 			return err
 		}
-		it.Completed = append(it.Completed, it.Station)
-		it.Station = next
-		if flow.Stations[next].Terminal {
-			it.Done = true
-			it.Route = Route(flow)
-		}
-		s.record("satelle", "item.advance", id, next, mustJSON(map[string]string{"revision": first.Revision, "policy": first.Policy}))
+		it.Station = target
+		s.record("satelle", OpReturn, it.ID, target, mustJSON(map[string]any{
+			"from": from, "to": target, "round": round, "rounds": st.Rounds,
+			"revision": revision, "policy": policy, "failed": failed}))
 		return nil
-	})
+	}
+	cause := "rounds"
+	if !rejected {
+		cause = "infrastructure"
+	}
+	obligations := make([]string, 0, len(failed))
+	for _, f := range failed {
+		obligations = append(obligations, fmt.Sprint(f["gate"]))
+	}
+	evidence := mustJSON(map[string]any{"cause": cause, "round": round, "rounds": st.Rounds,
+		"revision": revision, "policy": policy, "failed": failed})
+	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role,
+		Recovery: "fix the cause, then resume the story (satelle resume is not built yet)"}
+	s.record("satelle", OpHold, it.ID, from, evidence)
+	return nil
 }

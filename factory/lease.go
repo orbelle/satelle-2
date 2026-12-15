@@ -101,6 +101,9 @@ func (f *Factory) now() time.Time {
 type Claim struct {
 	Item, Member, Station string
 	Interactive           bool
+	// Selection, when set, is the driver's agent.selected evidence (JSON),
+	// recorded in the claim's transaction just before the claim.
+	Selection string
 }
 
 // stationOf returns an item's current station in the applied policy.
@@ -141,7 +144,7 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return fmt.Sprintf("%s is at %s/%s, which the applied policy does not declare", it.ID, it.Workflow, it.Station)
 	case st.Terminal || st.Next == "":
 		return fmt.Sprintf("%s is at terminal station %s", it.ID, it.Station)
-	case st.Agent == "":
+	case !st.Performed():
 		// A station with no agent is the driver's (a role alone names who may
 		// approve or answer there, not who works it).
 		return fmt.Sprintf("station %s has no agent: the driver performs it", it.Station)
@@ -196,6 +199,10 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 				return ErrIdle
 			}
 		}
+		if c.Selection != "" {
+			s.record("satelle", OpSelected, it.ID, it.Station, c.Selection)
+		}
+		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
 		it.Epoch++
 		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive}
 		if it.Git == nil {
