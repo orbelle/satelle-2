@@ -15,9 +15,7 @@ import (
 func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	clearSatelleEnv(t)
 	bin := testutil.TempDir(t)
-	if out, err := exec.Command("go", "build", "-o", testutil.Executable(bin, "satelle"), "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	buildSatelle(t, testutil.Executable(bin, "satelle"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := testutil.TempDir(t)
 	write := func(path, text string) {

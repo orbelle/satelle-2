@@ -1,9 +1,12 @@
 package integration
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/gate"
@@ -24,9 +27,44 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	buildEnv = os.Environ()
+	binDir, err := os.MkdirTemp("", "satelle-integration-bin-")
+	if err != nil {
+		panic(err)
+	}
+	builtSatelle = testutil.Executable(binDir, "satelle")
 	code := m.Run()
 	os.RemoveAll(lockDir)
+	os.RemoveAll(binDir)
 	os.Exit(code)
+}
+
+var (
+	// buildEnv is the environment the suite started with: the one build of
+	// the satelle binary uses it, so a test that points XDG_CACHE_HOME at an
+	// empty directory does not make that build start cold.
+	buildEnv     []string
+	builtSatelle string
+	buildOnce    sync.Once
+	buildErr     error
+)
+
+// buildSatelle puts a satelle binary built from ../cmd/satelle at bin. It is
+// built once per run of the suite and copied to each test's own path, so
+// every test still has its binary in a directory of its own.
+func buildSatelle(t *testing.T, bin string) {
+	t.Helper()
+	buildOnce.Do(func() {
+		cmd := exec.Command("go", "build", "-o", builtSatelle, "../cmd/satelle")
+		cmd.Env = buildEnv
+		if out, err := cmd.CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("%v %s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatalf("build: %v", buildErr)
+	}
+	copyExecutable(t, builtSatelle, bin)
 }
 
 // clearSatelleEnv removes every SATELLE_* variable (except the test's isolated

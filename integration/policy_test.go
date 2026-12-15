@@ -15,9 +15,7 @@ import (
 func TestValidatePolicyAtRevision(t *testing.T) {
 	clearSatelleEnv(t)
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	buildSatelle(t, bin)
 	repo := testutil.TempDir(t)
 	sub := filepath.Join(repo, "src")
 	if err := os.Mkdir(sub, 0700); err != nil {
