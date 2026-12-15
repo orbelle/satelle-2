@@ -1,0 +1,243 @@
+// Package judge runs one presented review station on the serve host. It
+// neither schedules retries nor posts approvals or lands branches.
+package judge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+type Result struct {
+	Result   string                `json:"result"`
+	Findings []factory.Finding     `json:"findings,omitempty"`
+	Gates    []factory.CheckResult `json:"gates"`
+}
+
+func Run(ctx context.Context, f *factory.Factory, controlRoot, storyID string) (Result, error) {
+	return Runner{Headless{}}.Run(ctx, f, controlRoot, storyID)
+}
+
+// Runner lets the driver supply its own cold session launcher.
+type Runner struct{ Launcher Launcher }
+
+type suite struct {
+	Runner
+	f            *factory.Factory
+	control      string
+	p            *policy.Policy
+	state        *factory.State
+	item         *factory.Item
+	presentation factory.Presentation
+	reset        map[string]time.Time
+}
+
+type review struct {
+	def     kernel.Gate
+	roster  []string
+	skill   string
+	rubric  []string
+	timeout time.Duration
+	result  factory.CheckResult
+}
+
+func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id string) (Result, error) {
+	if runner.Launcher == nil {
+		runner.Launcher = Headless{}
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return Result{}, err
+	}
+	it := s.Items[id]
+	pres, ok := s.ReviewPresentation(id)
+	if !ok || it.Kind != factory.StoryKind || it.Lease != nil || it.Hold != nil {
+		return Result{}, fmt.Errorf("%s needs a current, unheld presentation under the applied policy", id)
+	}
+	p, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return Result{}, err
+	}
+	flow := p.Workflows[it.Workflow]
+	st := flow.Stations[it.Station]
+	if p.Revision != pres.Policy || st.Next == "" || st.Wait != "" || st.Action != "" || st.Command != "" {
+		return Result{}, fmt.Errorf("%s needs a review station without a driver action", it.Station)
+	}
+	x := suite{runner, f, control, p, s, it, pres, make(map[string]time.Time)}
+	families, err := x.performers(flow)
+	if err != nil {
+		return Result{}, err
+	}
+	var checks []string
+	var reviews []review
+	for _, name := range st.Gates {
+		g := p.Gates[name]
+		switch g.Kind {
+		case "check":
+			checks = append(checks, name)
+		case "judge", "approval":
+			r, err := x.prepare(name, g, flow, st, families)
+			if err != nil {
+				return Result{}, err
+			}
+			reviews = append(reviews, r)
+		default:
+			return Result{}, fmt.Errorf("cannot judge gate %q of kind %q", name, g.Kind)
+		}
+	}
+	if len(reviews) == 0 {
+		return Result{}, errors.New("station has no judge or approval gate")
+	}
+	checked, err := gate.Evaluate(ctx, f, control, it, p, checks, pres.Base, pres.Revision, false)
+	if err != nil {
+		return Result{}, err
+	}
+	queued := time.Now()
+	slot, queueErr := gate.Acquire(ctx)
+	delay := time.Since(queued).Milliseconds()
+	if slot != nil {
+		defer slot.Close()
+		// Another process may have completed a review while we were queued.
+		// Refresh votes and reset times before spending another session.
+		current, err := f.Snapshot()
+		if err != nil {
+			return Result{}, err
+		}
+		if current.Policy == nil || current.Policy.Revision != p.Revision || current.HubID != s.HubID ||
+			!reflect.DeepEqual(current.Items[id], it) || !reflect.DeepEqual(current.Authority, s.Authority) {
+			return Result{}, errors.New("review inputs changed while queued")
+		}
+		x.state, s = current, current
+		for _, e := range s.Events {
+			if e.Operation == "judge.unavailable" {
+				var a factory.ReviewAttempt
+				if json.Unmarshal([]byte(e.Evidence), &a) == nil {
+					x.noteReset(a)
+				}
+			}
+		}
+	}
+	for i := range reviews {
+		r := &reviews[i]
+		r.result.QueuedMS = delay
+		start := time.Now()
+		if queueErr != nil {
+			err = x.wait(&r.result, "queue", queueErr)
+		} else {
+			err = x.panel(ctx, r, checked)
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		r.result.MS = time.Since(start).Milliseconds()
+	}
+	var results []factory.CheckResult
+	for _, name := range st.Gates {
+		if p.Gates[name].Kind == "check" {
+			results, checked = append(results, checked[0]), checked[1:]
+		} else {
+			results, reviews = append(results, reviews[0].result), reviews[1:]
+		}
+	}
+	if err := f.RecordReviews(s, id, results); err != nil {
+		return Result{}, err
+	}
+	out := Result{Result: "pass", Gates: results}
+	for _, r := range results {
+		if r.Result == "wait" || r.Result == "reject" && out.Result == "pass" {
+			out.Result = r.Result
+		}
+		out.Findings = append(out.Findings, r.Findings...)
+	}
+	return out, nil
+}
+
+// The pinned performer still counts on an interactive lease. Include every
+// actual agent holder as well, even one that did not finish its lease.
+func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
+	families := map[string]bool{}
+	for _, e := range x.state.Events {
+		if e.Subject != x.item.ID || e.Operation != factory.OpClaim {
+			continue
+		}
+		if pinned := flow.Stations[e.Station].Agent; pinned != "" {
+			families[x.p.Agents[pinned].Family] = true
+		}
+		if e.ActorKind == ledger.KindAgent {
+			families[x.p.Agents[strings.TrimPrefix(e.Actor, "agent:")].Family] = true
+		}
+	}
+	if len(families) == 0 || families[""] {
+		return nil, errors.New("cannot establish every performer's family")
+	}
+	return families, nil
+}
+
+func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
+	g, roster := x.p.ReviewRoster(st, g)
+	if g.Skill == "" {
+		g.Skill = st.Skill
+	}
+	r := review{def: g, timeout: 15 * time.Minute}
+	var err error
+	if g.Timeout != "" {
+		if r.timeout, err = time.ParseDuration(g.Timeout); err != nil || r.timeout <= 0 {
+			return r, fmt.Errorf("%s: invalid timeout", name)
+		}
+	}
+	if g.Skill != "" {
+		if r.skill, err = x.p.Skill(x.control, g.Skill); err != nil {
+			return r, err
+		}
+		if r.rubric, err = rubricIDs(r.skill); err != nil {
+			return r, err
+		}
+	}
+	excluded := map[string]string{}
+	for _, agent := range roster {
+		a := x.p.Agents[agent]
+		switch {
+		case a.Family == "" || families[a.Family]:
+			excluded[agent] = "performer or unknown family"
+		case x.state.Authority[agent].Person:
+			excluded[agent] = "person"
+		case g.Kind == "approval" && !x.hasRole(agent, g.Role):
+			excluded[agent] = "missing role " + g.Role
+		case !slices.Contains(r.roster, agent):
+			r.roster = append(r.roster, agent)
+		}
+	}
+	if len(r.roster) < max(1, g.Panel) {
+		return r, fmt.Errorf("%s: roster %q cannot supply independent agents outside performer families with required role %q", name, g.Roster, g.Role)
+	}
+	if g.Combine != "" && g.Combine != "all" {
+		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
+	}
+	b, _ := json.Marshal([]any{name, g, r.skill, roster, x.p.Agents})
+	p := x.presentation
+	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
+		Roster: g.Roster, Candidates: roster, Excluded: excluded,
+		Mode: kernel.EffectiveMode(x.p.Mode, flow.Mode, st.Mode, g.Mode), Policy: p.Policy, Base: p.Base,
+		Revision: p.Revision, Presented: p.Seq, Round: x.item.Rejections[x.item.Station] + 1}
+	return r, nil
+}
+
+func (x *suite) hasRole(name, role string) bool {
+	for _, actor := range []string{name, "agent:" + name} {
+		if !x.state.Authority[actor].Person && kernel.Require(x.state.Authority, actor, role) == nil {
+			return true
+		}
+	}
+	return false
+}

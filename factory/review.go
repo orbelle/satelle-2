@@ -24,6 +24,7 @@ type ReviewAttempt struct {
 	Cause    string    `json:"cause,omitempty"`
 	Reset    string    `json:"reset,omitempty"`
 	Findings []Finding `json:"findings,omitempty"`
+	Reused   bool      `json:"reused,omitempty"`
 }
 
 // ReviewPresentation carries the last presentation through intervening check
@@ -71,6 +72,12 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		if a.Agent == "" || a.Family == "" || a.Session == "" || !blobName.MatchString(a.Prompt) ||
 			!blobName.MatchString(a.Context) || !blobName.MatchString(a.Output) {
 			return errors.New("incomplete review evidence")
+		}
+		if !a.Reused {
+			s.record("satelle", "agent.selected", it.ID, it.Station, mustJSON(map[string]any{
+				"gate": r.Gate, "task": "review", "roster": r.Roster, "candidates": r.Candidates, "excluded": r.Excluded,
+				"agent": a.Agent, "family": a.Family, "session": a.Session, "rule": "first legal roster entry",
+			}))
 		}
 		if a.Result == "wait" {
 			s.record("satelle", "judge.unavailable", it.ID, it.Station, mustJSON(a))

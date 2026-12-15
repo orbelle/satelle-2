@@ -14,28 +14,31 @@ const OpGateResult = "gate.result"
 // CheckResult is the JSON evidence on a gate.result event. The event envelope
 // supplies item, station and attribution (appendix D); output is a blob ID.
 type CheckResult struct {
-	Gate       string          `json:"gate"`
-	Kind       string          `json:"kind"`
-	Mode       kernel.Mode     `json:"mode"` // Resolved policy mode, not enforcement.
-	Result     string          `json:"result"`
-	Findings   []Finding       `json:"findings,omitempty"`
-	Revision   string          `json:"revision"`
-	Base       string          `json:"base"`
-	Policy     string          `json:"policy"`
-	GateDigest string          `json:"gate_digest"`
-	Command    string          `json:"command"`
-	Exit       int             `json:"exit"`
-	Output     string          `json:"output"`
-	QueuedMS   int64           `json:"queued_ms"`
-	MS         int64           `json:"ms"`
-	Cause      string          `json:"cause,omitempty"`
-	Reset      string          `json:"reset,omitempty"`
-	Truncated  bool            `json:"truncated,omitempty"`
-	Presented  uint64          `json:"presented,omitempty"`
-	Round      int             `json:"round,omitempty"`
-	Reviews    []ReviewAttempt `json:"reviews,omitempty"`
-	Deferred   []Finding       `json:"deferred,omitempty"`
-	FollowUp   string          `json:"follow_up,omitempty"`
+	Gate       string            `json:"gate"`
+	Kind       string            `json:"kind"`
+	Mode       kernel.Mode       `json:"mode"` // Resolved policy mode, not enforcement.
+	Result     string            `json:"result"`
+	Findings   []Finding         `json:"findings,omitempty"`
+	Revision   string            `json:"revision"`
+	Base       string            `json:"base"`
+	Policy     string            `json:"policy"`
+	GateDigest string            `json:"gate_digest"`
+	Command    string            `json:"command"`
+	Exit       int               `json:"exit"`
+	Output     string            `json:"output"`
+	QueuedMS   int64             `json:"queued_ms"`
+	MS         int64             `json:"ms"`
+	Cause      string            `json:"cause,omitempty"`
+	Reset      string            `json:"reset,omitempty"`
+	Truncated  bool              `json:"truncated,omitempty"`
+	Presented  uint64            `json:"presented,omitempty"`
+	Round      int               `json:"round,omitempty"`
+	Roster     string            `json:"roster,omitempty"`
+	Candidates []string          `json:"candidates,omitempty"`
+	Excluded   map[string]string `json:"excluded,omitempty"`
+	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
+	Deferred   []Finding         `json:"deferred,omitempty"`
+	FollowUp   string            `json:"follow_up,omitempty"`
 }
 
 type Finding struct {
@@ -95,7 +98,8 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		var blocking *CheckResult
 		rejected := false
 		for i, r := range results {
-			if r.Kind != "check" && (!reviews || (r.Kind != "judge" && r.Kind != "approval")) || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
+			validKind := r.Kind == "check" || reviews && (r.Kind == "judge" || r.Kind == "approval")
+			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
 				return fmt.Errorf("invalid evidence for gate %q", r.Gate)
@@ -123,7 +127,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		expired := wait != nil && !wait.Since.IsZero() && time.Since(wait.Since) >= 6*time.Hour
 		pending := wait != nil && !expired
 		round := it.Rejections[it.Station] + 1
-		if rejected && !pending {
+		if rejected && !pending && !(reviews && expired) {
 			if it.Rejections == nil {
 				it.Rejections = map[string]int{}
 			}

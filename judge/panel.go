@@ -1,0 +1,261 @@
+package judge
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/hook"
+)
+
+func (x *suite) wait(r *factory.CheckResult, cause string, reason error) error {
+	r.Result, r.Cause, r.Exit = "wait", cause, -1
+	var err error
+	r.Output, err = x.f.PutBlob([]byte(reason.Error()))
+	return err
+}
+
+func (x *suite) noteReset(a factory.ReviewAttempt) {
+	if reset, err := time.Parse(time.RFC3339, a.Reset); err == nil && reset.After(x.reset[a.Agent]) {
+		x.reset[a.Agent] = reset
+	}
+}
+
+// Reuse a valid verdict when a sibling or another panel seat waited. A
+// retry is not another opportunity to choose a more favourable verdict.
+func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, votes map[string]factory.ReviewAttempt) {
+	votes = map[string]factory.ReviewAttempt{}
+	for _, e := range x.state.Events {
+		if e.Subject != x.item.ID || e.Station != x.item.Station || e.Operation != factory.OpGateResult {
+			continue
+		}
+		var past factory.CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &past) != nil || past.Gate != r.Gate {
+			continue
+		}
+		if past.Round == r.Round-1 {
+			previous = past
+		}
+		if past.Presented == r.Presented && past.Round == r.Round && past.GateDigest == r.GateDigest {
+			for _, a := range past.Reviews {
+				if a.Result == "pass" || a.Result == "reject" {
+					a.Reused = true
+					votes[a.Agent] = a
+				}
+			}
+		}
+	}
+	return previous, votes
+}
+
+func (x *suite) inputs(ctx context.Context, repo string, r *review, previous factory.CheckResult, checks []factory.CheckResult) (string, error) {
+	item, result := x.item, r.result
+	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
+		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	fmt.Fprintf(&b, "Review skill %s:\n%s\nStory:\n%s\nIntent:\n%s\nAcceptance:\n%s\n",
+		r.def.Skill, r.skill, item.Fields["body"], item.Fields["intent"], item.Fields["acceptance"])
+	for _, c := range checks {
+		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
+	}
+	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
+	if result.Round > 1 {
+		if previous.Revision == "" {
+			return "", errors.New("missing previous review revision")
+		}
+		rework, err := gate.Diff(ctx, repo, previous.Revision, result.Revision)
+		if err != nil {
+			return "", err
+		}
+		earlier, _ := json.Marshal(previous.Findings)
+		fmt.Fprintf(&b, "Earlier findings: %s\nRework diff %s..%s:\n%s\n", earlier, previous.Revision, result.Revision, rework)
+	}
+	return b.String(), nil
+}
+
+func (x *suite) panel(ctx context.Context, review *review, checks []factory.CheckResult) error {
+	r := &review.result
+	previous, votes := x.history(r)
+	repo, err := gate.Checkout(x.control, x.item.Member)
+	if err != nil {
+		return x.wait(r, "launch", err)
+	}
+	input, err := x.inputs(ctx, repo, review, previous, checks)
+	if err != nil {
+		return x.wait(r, "launch", err)
+	}
+	var earliest time.Time
+	var unavailable *factory.ReviewAttempt
+	need := max(1, review.def.Panel)
+	// A previously unavailable higher-ranked agent cannot replace a vote.
+	agents := slices.Clone(review.roster)
+	slices.SortStableFunc(agents, func(a, b string) int {
+		_, votedA := votes[a]
+		_, votedB := votes[b]
+		if votedA == votedB {
+			return 0
+		}
+		if votedA {
+			return -1
+		}
+		return 1
+	})
+	for _, agent := range agents {
+		vote, ok := votes[agent]
+		if !ok {
+			if until := x.reset[agent]; until.After(time.Now()) {
+				if r.Excluded == nil {
+					r.Excluded = map[string]string{}
+				}
+				r.Excluded[agent] = "reset " + until.UTC().Format(time.RFC3339)
+				if earliest.IsZero() || until.Before(earliest) {
+					earliest = until
+				}
+				continue
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				vote, err = x.attempt(ctx, repo, agent, input, review, attempt)
+				if err != nil {
+					return err
+				}
+				r.Reviews = append(r.Reviews, vote)
+				if vote.Cause != "verdict" {
+					break
+				}
+			}
+		} else {
+			r.Reviews = append(r.Reviews, vote)
+		}
+		r.Output, r.Exit, r.Cause = vote.Output, vote.Exit, vote.Cause
+		r.Command = strings.Join(x.p.Agents[agent].Launch, " ")
+		if vote.Result == "wait" {
+			unavailable = &vote
+			x.noteReset(vote)
+			if until := x.reset[agent]; until.After(time.Now()) && (earliest.IsZero() || until.Before(earliest)) {
+				earliest = until
+			}
+			if vote.Cause == "verdict" || ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		blocking, deferred := scopeFindings(r.Round, vote.Findings)
+		r.Findings = append(r.Findings, blocking...)
+		r.Deferred = append(r.Deferred, deferred...)
+		need--
+		if need == 0 {
+			r.Result = "pass"
+			if len(r.Findings) > 0 {
+				r.Result = "reject"
+			}
+			return nil
+		}
+	}
+	r.Result = "wait"
+	if !earliest.IsZero() {
+		r.Reset = earliest.UTC().Format(time.RFC3339)
+	}
+	if unavailable == nil {
+		return x.wait(r, "quota", fmt.Errorf("waiting for roster %q", review.def.Roster))
+	}
+	r.Output, r.Exit, r.Cause = unavailable.Output, unavailable.Exit, unavailable.Cause
+	r.Command = strings.Join(x.p.Agents[unavailable.Agent].Launch, " ")
+	return nil
+}
+
+func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
+	ctx, cancel := context.WithTimeout(parent, r.timeout)
+	defer cancel()
+	a := x.p.Agents[agent]
+	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
+	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
+	prompt := instructions
+	if retry > 0 {
+		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
+	}
+	prompt += contextText
+	var err error
+	if v.Prompt, err = x.f.PutBlob([]byte(prompt)); err != nil {
+		return v, err
+	}
+	if v.Context, err = x.f.PutBlob([]byte(contextText)); err != nil {
+		return v, err
+	}
+	var raw []byte
+	err = gate.Detached(ctx, repo, r.result.Revision, func(dir string) error {
+		defer permissions(dir, true)
+		if err := permissions(dir, false); err != nil {
+			return err
+		}
+		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt, Verdict: filepath.Join(filepath.Dir(dir), "verdict")}
+		if a.Harness == "claude" {
+			settings, err := hook.LaunchSettings(x.control, x.p, x.p.Members["self"].Origin)
+			if err != nil {
+				return err
+			}
+			s.Settings = settings
+			if !slices.Contains(s.Launch, "{settings}") {
+				s.Launch = append(s.Launch, "--settings", settings)
+			}
+		}
+		var launchErr error
+		raw, v.Exit, launchErr = x.Launcher.Launch(ctx, s)
+		if launchErr != nil {
+			return launchErr
+		}
+		return gate.VerifyReadOnly(ctx, dir, r.result.Revision)
+	})
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		v.Cause = "timeout"
+	case v.Exit == 75:
+		v.Cause, v.Reset = quota(raw)
+	case err != nil || v.Exit != 0 || ctx.Err() != nil:
+		v.Cause = "launch"
+	default:
+		findings, parseErr := parseVerdict(raw, r.rubric)
+		if parseErr != nil {
+			v.Cause = "verdict"
+		} else {
+			v.Result, v.Findings = "pass", findings
+			if len(findings) > 0 {
+				v.Result = "reject"
+			}
+		}
+	}
+	if len(raw) == 0 && err != nil {
+		raw = []byte(err.Error())
+	}
+	v.Output, err = x.f.PutBlob(raw)
+	return v, err
+}
+
+func quota(raw []byte) (cause, reset string) {
+	cause = "quota"
+	line, _, _ := bytes.Cut(raw, []byte("\n"))
+	fields := strings.Fields(string(line))
+	if len(fields) >= 2 && fields[0] == "SATELLE-WAIT" {
+		if fields[1] == "busy" {
+			cause = "busy"
+		}
+		if len(fields) == 3 {
+			if t, err := time.Parse(time.RFC3339, fields[2]); err == nil {
+				reset = t.UTC().Format(time.RFC3339)
+			}
+		}
+	}
+	return
+}

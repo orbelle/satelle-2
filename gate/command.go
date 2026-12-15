@@ -47,6 +47,26 @@ func Diff(ctx context.Context, repo, from, to string) ([]byte, error) {
 	return git(ctx, repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", from+".."+to, "--")
 }
 
+// VerifyReadOnly catches a reviewer that changed HEAD or the checkout
+// despite the read-only permissions. A changed tree cannot supply a vote.
+func VerifyReadOnly(ctx context.Context, dir, revision string) error {
+	head, err := git(ctx, dir, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(head)) != revision {
+		return errors.New("review checkout changed revision")
+	}
+	status, err := git(ctx, dir, "--no-optional-locks", "status", "--porcelain", "--ignored")
+	if err != nil {
+		return err
+	}
+	if len(status) != 0 {
+		return errors.New("reviewer changed read-only checkout")
+	}
+	return nil
+}
+
 func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 	cmd := Command(ctx, repo, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.sparseCheckout=false"}, args...)...)
 	var stderr bytes.Buffer
