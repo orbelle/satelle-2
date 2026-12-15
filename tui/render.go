@@ -18,14 +18,68 @@ type View struct {
 	Scroll    int
 }
 
-func active(f frame.Frame) []frame.Story {
-	var rows []frame.Story
-	for _, s := range f.Stories {
-		if s.State != "done" {
-			rows = append(rows, s)
+// Preview is how many queued stories the activity view lists; the rest of
+// the backlog, parked and done stories are counts, never rows.
+const Preview = 5
+
+// Sections of the activity view, in priority order.
+const (
+	inProgress = "Running"
+	attention  = "Held"
+	approvals  = "Approvals"
+	next       = "Next"
+)
+
+// entry is one selectable row of the activity view: a story or a waiting
+// approval.
+type entry struct {
+	section  string
+	story    *frame.Story
+	approval *frame.Approval
+}
+
+func (e entry) id() string {
+	if e.story != nil {
+		return e.story.ID
+	}
+	return e.approval.ID
+}
+
+// activity is the operator's live view in priority order: work in progress
+// (running sessions, gates deciding, waits retrying), held items needing
+// attention, waiting approvals, then the next few queued stories. In-flight
+// queued stories (placed past their first station, or returned after a
+// rejection) come before the backlog. more is the queued stories not shown.
+func activity(f frame.Frame) (rows []entry, more int) {
+	var running, held, queued, later []entry
+	for i := range f.Stories {
+		s := &f.Stories[i]
+		switch s.State {
+		case "running", "gates", "waiting":
+			running = append(running, entry{section: inProgress, story: s})
+		case "held":
+			if s.Hold == nil || !s.Hold.Parked {
+				held = append(held, entry{section: attention, story: s})
+			}
+		case "done", "cancelled":
+		default:
+			if s.Progress > 0 || s.Rejections > 0 {
+				queued = append(queued, entry{section: next, story: s})
+			} else {
+				later = append(later, entry{section: next, story: s})
+			}
 		}
 	}
-	return rows
+	queued = append(queued, later...)
+	if len(queued) > Preview {
+		more = len(queued) - Preview
+		queued = queued[:Preview]
+	}
+	rows = append(running, held...)
+	for i := range f.Approvals {
+		rows = append(rows, entry{section: approvals, approval: &f.Approvals[i]})
+	}
+	return append(rows, queued...), more
 }
 
 // Render returns plain lines. A zero height means the whole list (--once).
@@ -36,28 +90,19 @@ func Render(f frame.Frame, v View, width, height int) []string {
 
 // The interactive view retains the clamped scroll position across resizes.
 func render(f frame.Frame, v View, width, height int) ([]string, int) {
-	rows := active(f)
-	running, held := 0, 0
-	for _, s := range rows {
-		switch s.State {
-		case "running":
-			running++
-		case "held":
-			held++
-		}
-	}
+	rows, more := activity(f)
 	hub := "ok"
 	if !f.Hub.OK {
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")
 	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", clip(f.Factory, 30), policy, f.Mode, hub, f.View)
-	tabs := "[Stories] Approvals"
+	tabs := "[Activity] Approvals"
 	if v.Approvals {
-		tabs = "Stories [Approvals]"
+		tabs = "Activity [Approvals]"
 	}
-	lines := []string{header, fmt.Sprintf("%s  %d running  %d held  %d done  %d approvals",
-		tabs, running, held, len(f.Stories)-len(rows), len(f.Approvals))}
+	c := frame.Count(f.Stories, len(f.Approvals))
+	lines := []string{header, tabs, counts(c)}
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
@@ -68,30 +113,41 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		}
 		if len(body) == 0 {
 			body = append(body, "No pending approvals")
+		} else if v.Detail {
+			body = approvalDetail(f.Approvals[v.Selected], width)
 		} else {
-			a := f.Approvals[v.Selected]
-			extra := []string{"satelle answer " + a.ID + " ANSWER"}
-			if len(a.Options) > 0 {
-				extra = append(extra, "Options: "+strings.Join(a.Options, " | "))
-			}
-			if s := a.Screening; s != nil {
-				extra = append(extra, "Screening: "+s.Verdict+" "+s.Screener+" "+s.Family)
-			}
-			if v.Detail {
-				body = wrap(a.Question, width)
-				for _, line := range extra {
-					body = append(body, wrap(line, width)...)
-				}
-			} else {
-				body = append(window(body, v.Selected, height, len(lines)+1+len(extra)), extra...)
-			}
+			extra := approvalExtra(f.Approvals[v.Selected])
+			body = append(window(body, v.Selected, height, len(lines)+1+len(extra)), extra...)
 		}
 	case v.Detail && v.Selected >= 0 && v.Selected < len(rows):
-		body = detail(rows[v.Selected], width)
+		if e := rows[v.Selected]; e.story != nil {
+			body = detail(*e.story, width)
+		} else {
+			body = approvalDetail(*e.approval, width)
+		}
 	default:
-		lines = append(lines, "  Story        Progress   i/n Station State r:round !:would-refuse Who/Wait")
-		for i, s := range rows {
-			body = append(body, cursor(i == v.Selected)+storyLine(s))
+		lines = append(lines, "  Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait")
+		selected, section := 0, ""
+		for i, e := range rows {
+			if e.section != section {
+				section = e.section
+				body = append(body, heading(section, c, more))
+			}
+			if i == v.Selected {
+				selected = len(body)
+			}
+			if e.approval != nil {
+				a := e.approval
+				body = append(body, cursor(i == v.Selected)+a.ID+" "+a.Kind+" "+a.Item+" "+a.Question)
+				continue
+			}
+			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
+			if h := e.story.Hold; h != nil && h.Reason != "" {
+				body = append(body, "    why: "+h.Reason)
+			}
+		}
+		if more > 0 {
+			body = append(body, fmt.Sprintf("  +%d more queued (satelle story list)", more))
 		}
 		if len(rows) == 0 {
 			body = append(body, "No active stories")
@@ -102,7 +158,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 				body = append(body, "  session "+id)
 			}
 		}
-		body = window(body, v.Selected, height, len(lines)+1)
+		body = window(body, selected, height, len(lines)+1)
 	}
 	if v.Detail {
 		footer = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
@@ -121,6 +177,53 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines[i] = strings.TrimRight(clip(line, width), " ")
 	}
 	return lines, v.Scroll
+}
+
+// counts is the summary line: active work first, then the totals that stand
+// in for rows (parked, queued, done). Gates and waits show when present.
+func counts(c frame.Counts) string {
+	parts := []string{fmt.Sprintf("%d running", c.Running)}
+	if c.Gates > 0 {
+		parts = append(parts, fmt.Sprintf("%d gates", c.Gates))
+	}
+	if c.Waiting > 0 {
+		parts = append(parts, fmt.Sprintf("%d waiting", c.Waiting))
+	}
+	parts = append(parts, fmt.Sprintf("%d held", c.Held), fmt.Sprintf("%d approvals", c.Approvals),
+		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued), fmt.Sprintf("%d done", c.Done))
+	return strings.Join(parts, "  ")
+}
+
+func heading(section string, c frame.Counts, more int) string {
+	switch section {
+	case inProgress:
+		return fmt.Sprintf("In progress (%d)", c.Running+c.Gates+c.Waiting)
+	case attention:
+		return fmt.Sprintf("Held (%d)", c.Held)
+	case approvals:
+		return fmt.Sprintf("Approvals waiting (%d)", c.Approvals)
+	}
+	return fmt.Sprintf("Next (%d of %d queued)", c.Queued-more, c.Queued)
+}
+
+func approvalExtra(a frame.Approval) []string {
+	extra := []string{"satelle answer " + a.ID + " ANSWER"}
+	if len(a.Options) > 0 {
+		extra = append(extra, "Options: "+strings.Join(a.Options, " | "))
+	}
+	if s := a.Screening; s != nil {
+		extra = append(extra, "Screening: "+s.Verdict+" "+s.Screener+" "+s.Family)
+	}
+	return extra
+}
+
+func approvalDetail(a frame.Approval, width int) []string {
+	body := wrap(a.ID+"  "+a.Kind+"  "+a.Item, width)
+	body = append(body, wrap(a.Question, width)...)
+	for _, line := range approvalExtra(a) {
+		body = append(body, wrap(line, width)...)
+	}
+	return body
 }
 
 func cursor(selected bool) string {
@@ -175,13 +278,13 @@ func storyLine(s frame.Story) string {
 	if s.Obligation != "" {
 		info += " " + clip(s.Obligation, 16)
 	}
-	return fmt.Sprintf("%s %s %s %s r%d !%d %s %s", s.ID, progress(s),
-		clip(cmp.Or(s.Station, "unplaced"), 10), s.State, s.Round, s.WouldRefuse, info, s.Title)
+	return fmt.Sprintf("%s %s %s %s r%d/%d !%d %s %s", s.ID, progress(s),
+		clip(cmp.Or(s.Station, "unplaced"), 10), s.State, s.Round, s.Rejections, s.WouldRefuse, info, s.Title)
 }
 
 func detail(s frame.Story, width int) []string {
 	lines := wrap(s.ID+"  "+s.Title, width)
-	lines = append(lines, fmt.Sprintf("%s  %s  round %d  would-refuse %d", s.State, s.Station, s.Round, s.WouldRefuse))
+	lines = append(lines, fmt.Sprintf("%s  %s  round %d  rejections %d  would-refuse %d", s.State, s.Station, s.Round, s.Rejections, s.WouldRefuse))
 	lines = append(lines, wrap("Route: "+cmp.Or(strings.Join(s.Route, " -> "), "unplaced"), width)...)
 	if s.Who != nil {
 		lines = append(lines, wrap("Holder: "+who(s)+" "+s.Who.Session, width)...)
@@ -189,7 +292,17 @@ func detail(s frame.Story, width int) []string {
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)
 	}
-	if s.Obligation != "" {
+	if h := s.Hold; h != nil {
+		kind := "needs attention"
+		if h.Parked {
+			kind = "parked"
+		}
+		lines = append(lines, wrap("Held ("+kind+") at "+cmp.Or(h.Station, "-")+": "+cmp.Or(s.Obligation, "-"), width)...)
+		lines = append(lines, wrap("Reason: "+cmp.Or(h.Reason, "-"), width)...)
+		if h.Recovery != "" {
+			lines = append(lines, wrap("Recovery: "+h.Recovery, width)...)
+		}
+	} else if s.Obligation != "" {
 		lines = append(lines, wrap("Held: "+s.Obligation, width)...)
 	}
 	lines = append(lines, "Last events (newest first)")

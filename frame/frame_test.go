@@ -317,3 +317,96 @@ func TestMonitorDetailsAndMine(t *testing.T) {
 		t.Fatalf("after expiry: %+v", all)
 	}
 }
+
+// AC3, AC4, AC5: a parked hold and a gate hold carry their reasons and are
+// told apart; counts split held from parked; a story rejected at unit and
+// returned to code keeps its rejection total while its round there is 0.
+func TestHoldReasonsCountsAndRejections(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+		"backlog": {Next: "code"}, "code": {Next: "unit"}, "unit": {Next: "done"}, "done": {Terminal: true}}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, strings.Repeat("d0", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, title := range []string{"Parked", "Gate held", "Returned", "Queued"} {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	if _, err := f.NewStory("bob", factory.StoryFile{Title: "Landed", Origin: "bootstrap", State: "done", Revision: "abc1234"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Park("bob", ids[0], "waiting on the vendor API"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Jidoka hold as checks records it: structured evidence whose failed[]
+	// carries outputs that must stay out of the frame.
+	held := s.Items[ids[1]]
+	held.Station = "unit"
+	held.Hold = &factory.Hold{Station: "unit", Obligation: "tests",
+		Evidence: `{"cause":"rounds","round":3,"rounds":3,"failed":[{"gate":"tests","output":"SECRET-OUTPUT"}]}`,
+		Recovery: "fix the cause"}
+	returned := s.Items[ids[2]]
+	returned.Station, returned.Rejections = "code", map[string]int{"unit": 1}
+	fr := Build(s, Settings{})
+	byID := map[string]Story{}
+	for _, st := range fr.Stories {
+		byID[st.ID] = st
+	}
+	if h := byID[ids[0]].Hold; byID[ids[0]].State != "held" || h == nil || !h.Parked || h.Reason != "waiting on the vendor API" ||
+		h.Station != "backlog" || h.Recovery != "satelle unpark "+ids[0] {
+		t.Fatalf("parked hold: %+v", h)
+	}
+	if h := byID[ids[1]].Hold; h == nil || h.Parked || h.Reason != "rounds; failed tests; round 3/3" || h.Station != "unit" {
+		t.Fatalf("gate hold: %+v", h)
+	}
+	if got := byID[ids[2]]; got.State != "queued" || got.Station != "code" || got.Round != 0 || got.Rejections != 1 || got.Hold != nil {
+		t.Fatalf("returned story: %+v", got)
+	}
+	want := Counts{Held: 1, Parked: 1, Queued: 2, Done: 1}
+	if fr.Counts != want {
+		t.Fatalf("counts %+v, want %+v", fr.Counts, want)
+	}
+	data, err := json.Marshal(fr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"counts":{"running":0,"gates":0,"waiting":0,"held":1,"approvals":0,"parked":1,"queued":2,"done":1,"cancelled":0}`,
+		`"hold":{"station":"backlog","reason":"waiting on the vendor API","parked":true`, `"rejections":1`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("frame JSON lacks %s: %s", key, data)
+		}
+	}
+	if strings.Contains(string(data), "SECRET-OUTPUT") {
+		t.Fatalf("frame carries a hold's outputs: %s", data)
+	}
+}
+
+// A person's reason is kept as written, capped; structured evidence is
+// summarised.
+func TestHoldReason(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"  parked by bob ", "parked by bob"},
+		{`{"cause":"abandoned","lapses":3,"last":"exit 1","epoch":4}`, "abandoned; 3 lapses; last exit 1"},
+		{`{"unknown":true}`, `{"unknown":true}`},
+		{strings.Repeat("x", 300), strings.Repeat("x", reasonLimit-1) + "~"},
+	} {
+		if got := reason(tc.in); got != tc.want {
+			t.Fatalf("reason(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

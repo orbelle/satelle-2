@@ -4,6 +4,7 @@ package frame
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -24,8 +25,24 @@ type Frame struct {
 	Ledger      Ledger     `json:"ledger"`
 	Stories     []Story    `json:"stories"`
 	Approvals   []Approval `json:"approvals"`
+	Counts      Counts     `json:"counts"`
 	NoWorkflows bool       `json:"no_workflows,omitempty"`
 	Sessions    []string   `json:"sessions,omitempty"`
+}
+
+// Counts summarises the frame's stories by where they stand, so a monitor
+// can show a large backlog as totals rather than rows. Held excludes parked
+// items: a parked hold is a person's choice, not a call for attention.
+type Counts struct {
+	Running   int `json:"running"`
+	Gates     int `json:"gates"`
+	Waiting   int `json:"waiting"`
+	Held      int `json:"held"`
+	Approvals int `json:"approvals"`
+	Parked    int `json:"parked"`
+	Queued    int `json:"queued"`
+	Done      int `json:"done"`
+	Cancelled int `json:"cancelled"`
 }
 
 type Hub struct {
@@ -41,12 +58,16 @@ type Ledger struct {
 }
 
 type Story struct {
-	ID          string   `json:"id"`
-	Member      string   `json:"member"`
-	Title       string   `json:"title"`
-	State       string   `json:"state"`
-	Station     string   `json:"station"`
+	ID      string `json:"id"`
+	Member  string `json:"member"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Station string `json:"station"`
+	// Round is the rejections at the current station; Rejections counts
+	// them across every station, so a story returned to an earlier station
+	// still shows the rounds it spent.
 	Round       int      `json:"round"`
+	Rejections  int      `json:"rejections"`
 	Route       []string `json:"route"`
 	Progress    float64  `json:"progress"`
 	Who         *Who     `json:"who"`
@@ -58,7 +79,20 @@ type Story struct {
 	Category   string   `json:"category"`
 	Criteria   int      `json:"criteria"`
 	Obligation string   `json:"obligation,omitempty"`
-	Events     []Event  `json:"events,omitempty"`
+	// Hold is set for a held story: why it is held and whether a person
+	// parked it (parked) or it needs an operator's attention.
+	Hold   *Hold   `json:"hold,omitempty"`
+	Events []Event `json:"events,omitempty"`
+}
+
+// Hold is a held story's hold. Reason is the hold's evidence: the text a
+// person gave, or a summary of a structured record (its cause, the failed
+// gates, the round), never its payload of outputs.
+type Hold struct {
+	Station  string `json:"station"`
+	Reason   string `json:"reason"`
+	Parked   bool   `json:"parked"`
+	Recovery string `json:"recovery,omitempty"`
 }
 
 // Event is a recent story event, newest first. Include references, not the
@@ -156,6 +190,9 @@ func Build(s *factory.State, set Settings) Frame {
 		row := story(s, it, claims, set.Now)
 		row.WouldRefuse = refusals[it.ID]
 		row.Round = it.Rejections[it.Station]
+		for _, n := range it.Rejections {
+			row.Rejections += n
+		}
 		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
 			reason := w.Cause
 			if w.Gate != "" { // a gate's wait; a driver wait names no gate
@@ -185,6 +222,7 @@ func Build(s *factory.State, set Settings) Frame {
 		roles := s.Authority[set.Mine].Roles
 		f.Approvals = slices.DeleteFunc(f.Approvals, func(a Approval) bool { return !slices.Contains(roles, a.Role) })
 	}
+	f.Counts = Count(f.Stories, len(f.Approvals))
 	rows := make(map[string]*Story)
 	for i := range f.Stories {
 		row := &f.Stories[i]
@@ -199,6 +237,90 @@ func Build(s *factory.State, set Settings) Frame {
 		}
 	}
 	return f
+}
+
+// Count tallies stories by state; held splits into parked and the rest.
+func Count(stories []Story, approvals int) Counts {
+	c := Counts{Approvals: approvals}
+	for _, st := range stories {
+		switch st.State {
+		case "running":
+			c.Running++
+		case "gates":
+			c.Gates++
+		case "waiting":
+			c.Waiting++
+		case "held":
+			if st.Hold != nil && st.Hold.Parked {
+				c.Parked++
+			} else {
+				c.Held++
+			}
+		case "done":
+			c.Done++
+		case "cancelled":
+			c.Cancelled++
+		default:
+			c.Queued++
+		}
+	}
+	return c
+}
+
+// reasonLimit caps a hold reason taken verbatim from free text.
+const reasonLimit = 240
+
+// reason summarises hold evidence. A person's text is kept (capped); a
+// structured record (a gate hold, an abandoned lease) is reduced to its
+// cause, the gates that failed, its round and the last lapse cause, so
+// outputs and file contents in its failed[] stay out of the frame.
+func reason(evidence string) string {
+	evidence = strings.TrimSpace(evidence)
+	var rec struct {
+		Cause  string `json:"cause"`
+		Last   string `json:"last"`
+		Round  int    `json:"round"`
+		Rounds int    `json:"rounds"`
+		Lapses int    `json:"lapses"`
+		Failed []struct {
+			Gate string `json:"gate"`
+		} `json:"failed"`
+	}
+	if strings.HasPrefix(evidence, "{") && json.Unmarshal([]byte(evidence), &rec) == nil {
+		var parts []string
+		if rec.Cause != "" {
+			parts = append(parts, rec.Cause)
+		}
+		var gates []string
+		for _, g := range rec.Failed {
+			if g.Gate != "" && !slices.Contains(gates, g.Gate) {
+				gates = append(gates, g.Gate)
+			}
+		}
+		if len(gates) > 0 {
+			parts = append(parts, "failed "+strings.Join(gates, ","))
+		}
+		if rec.Rounds > 0 {
+			parts = append(parts, fmt.Sprintf("round %d/%d", rec.Round, rec.Rounds))
+		}
+		if rec.Lapses > 0 {
+			parts = append(parts, fmt.Sprintf("%d lapses", rec.Lapses))
+		}
+		if rec.Last != "" {
+			parts = append(parts, "last "+rec.Last)
+		}
+		if len(parts) > 0 {
+			return clip(strings.Join(parts, "; "))
+		}
+	}
+	return clip(evidence)
+}
+
+func clip(s string) string {
+	if r := []rune(s); len(r) > reasonLimit {
+		return string(r[:reasonLimit-1]) + "~"
+	}
+	return s
 }
 
 // approvals lists forwarded requests in the order they were raised.
@@ -312,6 +434,8 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 		st.State = "cancelled"
 	case it.Hold != nil:
 		st.State, st.Obligation = "held", it.Hold.Obligation
+		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
+			Recovery: it.Hold.Recovery}
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 		st.State = "running"
 		c := claims[it.ID]
