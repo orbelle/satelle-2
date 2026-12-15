@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,8 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 		t.Fatalf("read Dockerfile: %v", err)
 	}
 	for _, want := range []string{
+		"satelle-hub\\.version:",
+		"-X main.Version=",
 		"USER 10001:10001",
 		"EXPOSE 8080",
 		`ENTRYPOINT ["/satelle", "hub", "serve"]`,
@@ -74,6 +77,45 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 	} {
 		if !strings.Contains(string(dockerfile), want) {
 			t.Errorf("Dockerfile missing %q", want)
+		}
+	}
+}
+
+// TestVersionFileContract pins .version as the single version source for the
+// satelle-hub image and build targets (Makefile, Dockerfile).
+func TestVersionFileContract(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, ".version"))
+	if err != nil {
+		t.Fatalf("read .version: %v", err)
+	}
+	re := regexp.MustCompile(`^satelle-hub\.version:[ \t]*(.+)$`)
+	var versions []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if m := re.FindStringSubmatch(line); m != nil {
+			versions = append(versions, strings.TrimSpace(m[1]))
+		}
+	}
+	if len(versions) != 1 {
+		t.Fatalf(".version must contain exactly one satelle-hub.version line, found %d", len(versions))
+	}
+	tagOK := regexp.MustCompile(`^2\.[A-Za-z0-9._-]+$`)
+	if !tagOK.MatchString(versions[0]) {
+		t.Errorf("satelle-hub.version %q must start with 2. and be a valid Docker tag", versions[0])
+	}
+
+	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatalf("read Makefile: %v", err)
+	}
+	for _, want := range []string{
+		"satelle-hub\\.version:",
+		".version",
+		"-X main.Version=",
+	} {
+		if !strings.Contains(string(makefile), want) {
+			t.Errorf("Makefile missing version stamping item %q", want)
 		}
 	}
 }
@@ -110,6 +152,28 @@ func yamlJobSection(wf, name string) (string, bool) {
 	return "", false
 }
 
+// yamlStepSection returns the YAML block of the named step inside a job section.
+func yamlStepSection(job, name string) (string, bool) {
+	lines := strings.Split(job, "\n")
+	needle := "      - name: " + name
+	start := -1
+	for i, line := range lines {
+		if start < 0 {
+			if line == needle {
+				start = i
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "      - ") {
+			return strings.Join(lines[start:i], "\n"), true
+		}
+	}
+	if start >= 0 {
+		return strings.Join(lines[start:], "\n"), true
+	}
+	return "", false
+}
+
 // yamlConcurrencyGroup extracts the concurrency group value from a YAML block.
 func yamlConcurrencyGroup(block string) string {
 	lines := strings.Split(block, "\n")
@@ -134,8 +198,10 @@ func yamlConcurrencyGroup(block string) string {
 
 // TestHubImageWorkflowContract pins .github/workflows/image.yml: main-only,
 // path-filtered, ubuntu-only, per-job concurrency (cancelling for image,
-// non-cancelling for deploy), GHCR publish to github.repository, and an
-// optional Fly image-only immediate swap that never applies config or secrets.
+// non-cancelling for deploy), GHCR publish to satelle-hub with .version tag,
+// hub-production environment on deploy, optional Fly image-only immediate swap
+// that never applies config or secrets, and an unauthenticated /healthz smoke
+// check after the swap.
 func TestHubImageWorkflowContract(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "image.yml"))
@@ -151,14 +217,17 @@ func TestHubImageWorkflowContract(t *testing.T) {
 		"'go.mod'",
 		"'go.sum'",
 		"'Dockerfile'",
+		"'.version'",
 		"'.github/workflows/image.yml'",
 		"runs-on: ubuntu-latest",
-		"ghcr.io/${{ github.repository }}",
+		"ghcr.io/${{ github.repository_owner }}/satelle-hub",
 		"org.opencontainers.image.source=https://github.com/${{ github.repository }}",
 		"org.opencontainers.image.revision=${{ github.sha }}",
 		"${GHCR_IMAGE}:${{ github.sha }}",
+		"${GHCR_IMAGE}:${{ steps.version.outputs.version }}",
 		"${GHCR_IMAGE}:main",
 		"vars.HUB_FLY_APP != ''",
+		"environment: hub-production",
 		"secrets.FLY_API_TOKEN",
 		"registry.fly.io/${{ vars.HUB_FLY_APP }}",
 		"actions/checkout@v6",
@@ -171,7 +240,7 @@ func TestHubImageWorkflowContract(t *testing.T) {
 	}
 
 	for _, banned := range []string{
-		"ghcr.io/orbelle/satelle-2-hub",
+		"ghcr.io/${{ github.repository }}",
 		"pull_request:",
 		"matrix:",
 		"macos-",
@@ -205,8 +274,26 @@ func TestHubImageWorkflowContract(t *testing.T) {
 	if !strings.Contains(imageJob, "cancel-in-progress: true") {
 		t.Error("image job must set cancel-in-progress: true")
 	}
-	if !strings.Contains(imageJob, "GHCR_IMAGE: ghcr.io/${{ github.repository }}") {
-		t.Error("image job must publish to ghcr.io/${{ github.repository }}")
+	if !strings.Contains(imageJob, "GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub") {
+		t.Error("image job must publish to ghcr.io/${{ github.repository_owner }}/satelle-hub")
+	}
+	versionStep, ok := yamlStepSection(imageJob, "Resolve version from .version")
+	if !ok {
+		t.Fatal("image job missing Resolve version from .version step")
+	}
+	for _, want := range []string{
+		"id: version",
+		"satelle-hub\\.version:",
+		".version",
+		"exit 1",
+		"version=$v",
+	} {
+		if !strings.Contains(versionStep, want) {
+			t.Errorf("version step missing %q", want)
+		}
+	}
+	if strings.Count(imageJob, `"${GHCR_IMAGE}:${{ steps.version.outputs.version }}"`) < 2 {
+		t.Error("image job must both tag and push the .version tag to GHCR")
 	}
 
 	deployJob, ok := yamlJobSection(wf, "deploy")
@@ -226,8 +313,11 @@ func TestHubImageWorkflowContract(t *testing.T) {
 	if strings.Contains(deployJob, "cancel-in-progress: true") {
 		t.Error("deploy job must not set cancel-in-progress: true")
 	}
-	if !strings.Contains(deployJob, "GHCR_IMAGE: ghcr.io/${{ github.repository }}") {
-		t.Error("deploy job must pull from ghcr.io/${{ github.repository }}")
+	if !strings.Contains(deployJob, "environment: hub-production") {
+		t.Error("deploy job must run in environment hub-production")
+	}
+	if !strings.Contains(deployJob, "GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub") {
+		t.Error("deploy job must pull from ghcr.io/${{ github.repository_owner }}/satelle-hub")
 	}
 
 	foundDeploy := false
@@ -244,6 +334,36 @@ func TestHubImageWorkflowContract(t *testing.T) {
 	}
 	if !foundDeploy {
 		t.Error("deploy job missing flyctl deploy command")
+	}
+
+	smokeStep, ok := yamlStepSection(deployJob, "Verify /healthz on public URL")
+	if !ok {
+		t.Fatal("deploy job missing Verify /healthz on public URL smoke step")
+	}
+	deployIdx := strings.Index(deployJob, "flyctl deploy")
+	smokeIdx := strings.Index(deployJob, "Verify /healthz on public URL")
+	if smokeIdx <= deployIdx {
+		t.Error("smoke step must run after flyctl deploy")
+	}
+	for _, want := range []string{
+		"if: steps.app.outputs.deployable == 'true'",
+		"https://${FLY_APP}.fly.dev/healthz",
+		`"200"`,
+		"exit 1",
+	} {
+		if !strings.Contains(smokeStep, want) {
+			t.Errorf("smoke step missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		"FLY_API_TOKEN",
+		"secrets.",
+		"Authorization",
+		"Bearer",
+	} {
+		if strings.Contains(smokeStep, banned) {
+			t.Errorf("smoke step must send no credentials (found %q)", banned)
+		}
 	}
 }
 
@@ -280,6 +400,22 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 	}
 }
 
+var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
+
+func assertOnlySatelleHubGHCR(t *testing.T, name, text string) {
+	t.Helper()
+	refs := ghcrImageRef.FindAllString(text, -1)
+	if len(refs) == 0 {
+		t.Errorf("%s missing published image name ghcr.io/orbelle/satelle-hub", name)
+		return
+	}
+	for _, ref := range refs {
+		if ref != "ghcr.io/orbelle/satelle-hub" {
+			t.Errorf("%s references %q; expected only ghcr.io/orbelle/satelle-hub", name, ref)
+		}
+	}
+}
+
 // TestHostingContractHasNoFlyCLI ensures docs/HOSTING.md stays an image
 // contract + operator runbook without Fly provisioning commands, and names the
 // published GHCR repository consistently with README.md.
@@ -292,7 +428,12 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	doc := string(raw)
 
 	for _, want := range []string{
-		"ghcr.io/orbelle/satelle-2",
+		"ghcr.io/orbelle/satelle-hub",
+		"hub-production",
+		"HUB_FLY_APP",
+		".version",
+		"satelle-hub.version",
+		".fly.dev/healthz",
 		"--behind-proxy",
 		"private:8080",
 		"/healthz",
@@ -304,10 +445,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 			t.Errorf("docs/HOSTING.md missing image contract item %q", want)
 		}
 	}
-
-	if strings.Contains(doc, "ghcr.io/orbelle/satelle-2-hub") {
-		t.Error("docs/HOSTING.md must use ghcr.io/orbelle/satelle-2, not ghcr.io/orbelle/satelle-2-hub")
-	}
+	assertOnlySatelleHubGHCR(t, "docs/HOSTING.md", doc)
 
 	for _, banned := range []string{
 		"fly apps ",
@@ -326,10 +464,5 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	if !strings.Contains(string(readme), "ghcr.io/orbelle/satelle-2") {
-		t.Error("README.md missing published image name ghcr.io/orbelle/satelle-2")
-	}
-	if strings.Contains(string(readme), "ghcr.io/orbelle/satelle-2-hub") {
-		t.Error("README.md must not reference ghcr.io/orbelle/satelle-2-hub")
-	}
+	assertOnlySatelleHubGHCR(t, "README.md", string(readme))
 }
