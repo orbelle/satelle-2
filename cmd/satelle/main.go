@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/tui"
 	"github.com/orbelle/satelle/v2/worker"
 )
 
@@ -95,10 +95,13 @@ func run(ctx context.Context) error {
 	}
 	var statusJSON, statusObserve bool
 	var statusID string
+	var monitor tui.Options
 	argsOK := len(rest) == 0
 	switch op {
 	case "do":
 		argsOK = len(rest) <= 1
+	case "tui":
+		argsOK = parseTUI(rest, &monitor, server, actor, token)
 	case "status":
 		sub := flag.NewFlagSet("status", flag.ContinueOnError)
 		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame")
@@ -256,6 +259,8 @@ func run(ctx context.Context) error {
 		a = f
 	}
 	switch op {
+	case "tui":
+		return tuiCommand(ctx, a, project, *actor, monitor)
 	case "do":
 		path := flag.Arg(1)
 		if path == "" {
@@ -282,17 +287,11 @@ func run(ctx context.Context) error {
 			return printObserve(s, statusID, statusJSON)
 		}
 		if statusJSON {
-			set := frame.Settings{}
-			if project != "" && s.Policy == nil { // once applied, the frame uses the applied revision
-				cfg, err := readSettings(project)
-				if err != nil {
-					return err
-				}
-				if cfg != nil {
-					set.Factory, set.Mode = cfg.Name, cfg.Mode
-				}
+			f, err := monitorFrame(s, project, "")
+			if err != nil {
+				return err
 			}
-			return printJSON(frame.Build(s, set))
+			return printJSON(f)
 		}
 		return printJSON(s)
 	case "work":
