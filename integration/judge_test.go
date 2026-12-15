@@ -84,6 +84,13 @@ func reviewRepo(t *testing.T, mixed bool) reviewFixture {
 // reviewRepoWith is reviewRepo with agents.toml passed through edit.
 func reviewRepoWith(t *testing.T, mixed bool, edit func(agents string) string) reviewFixture {
 	t.Helper()
+	return reviewRepoProject(t, mixed, edit, nil)
+}
+
+// reviewRepoProject is reviewRepoWith that also lets project edit the policy
+// directory before it is committed and applied.
+func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string, extra func(project string)) reviewFixture {
+	t.Helper()
 	c := newCLI(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	capture := t.TempDir()
@@ -133,6 +140,9 @@ sections=[
 			flow = strings.Replace(flow, `gates = ["scope"]`, `gates = ["scope","cold"]`, 1)
 		}
 		writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), flow)
+		if extra != nil {
+			extra(project)
+		}
 	})
 	id := strings.TrimSpace(c.run(repo, true, `+++
 title="Review me"

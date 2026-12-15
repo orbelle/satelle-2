@@ -231,31 +231,60 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
 }
 
-// One queue admission covers all tree checks in the presentation. Report
-// that same delay on each, outside its timeout. No slot for field predicates.
+// Only command checks queue, each on its resource's slot (the default host
+// check slot when it names none). Builtin checks (fields, scope) are quick and
+// read-only, so they run without holding any slot. Consecutive command checks
+// on one resource share one admission and report that same delay, outside their
+// timeout; a suite holds at most one slot at a time, so suites taking
+// resources in different orders never deadlock.
 func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
+	type admission struct {
+		err      error
+		queuedMS int64
+	}
 	var slot *os.File
-	var queueErr error
-	var queuedMS int64
+	held, heldMS := "", int64(0)
+	failed := map[string]admission{}
+	defer func() {
+		if slot != nil {
+			slot.Close()
+		}
+	}()
 	results := make([]factory.CheckResult, 0, len(checks))
 	for _, c := range checks {
 		r := seed
 		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
-		fields := c.definition.Builtin == "fields"
-		if !fields {
-			if slot == nil && queueErr == nil {
-				queued := time.Now()
-				slot, queueErr = Acquire(ctx)
-				queuedMS = time.Since(queued).Milliseconds()
+		var queueErr error
+		if c.definition.Builtin == "" {
+			resource := c.definition.Resource
+			if a, ok := failed[resource]; ok {
+				queueErr, r.QueuedMS = a.err, a.queuedMS
+			} else if slot != nil && held == resource {
+				r.QueuedMS = heldMS
+			} else {
 				if slot != nil {
-					defer slot.Close()
+					slot.Close()
+					slot = nil
+				}
+				queued := time.Now()
+				slot, queueErr = AcquireResource(ctx, resource)
+				r.QueuedMS = time.Since(queued).Milliseconds()
+				if queueErr != nil {
+					slot = nil
+					failed[resource] = admission{queueErr, r.QueuedMS}
+				} else {
+					held, heldMS = resource, r.QueuedMS
 				}
 			}
-			r.QueuedMS = queuedMS
+		} else if slot != nil {
+			// A builtin never runs under a slot, not even one a preceding
+			// command check still holds.
+			slot.Close()
+			slot = nil
 		}
 		var output []byte
-		if !fields && queueErr != nil {
+		if queueErr != nil {
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)

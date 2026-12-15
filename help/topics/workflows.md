@@ -47,6 +47,9 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
+      max_reviewers = 2 (judge or approval runs holding a review slot at once on this host; default 2,
+      validate errors on a negative value). A review run never takes the host check slot (gate.lock), so
+      command checks keep running while long reviews are under way (satelle help gates, SLOTS)
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
