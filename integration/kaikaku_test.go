@@ -308,6 +308,9 @@ func (c *cli) expectTTY(code int, dir string, args ...string) string {
 // agent-less stations, the owner lands and applies. The landed tip has to
 // contain the reviewed revision and the same .satelle tree.
 func TestSubstrateStoryLandsAndApplies(t *testing.T) {
+	// The checks it runs in process take the per-user gate queue slot, which
+	// a gate running this test already holds: queue in a cache of its own.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	c := newCLI(t)
 	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	script := filepath.Join(t.TempDir(), "reviewer")
