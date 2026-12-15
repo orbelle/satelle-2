@@ -1,10 +1,9 @@
 name: Native platform checks
-# Each change runs once: pull requests, and pushes to main only (a push to a
-# pull request branch is already covered by its pull_request run).
+# Each change runs once on GitHub: on pull requests (plus manual dispatch),
+# after it has been tested locally. Pushes to main do not re-run the suite.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer run for the same ref cancels the one it supersedes.
