@@ -289,6 +289,11 @@ func (f *Factory) CheckLease(actor, id string, epoch uint64) (*Item, error) {
 		if err != nil {
 			return err
 		}
+		if f.Guard != nil {
+			if err := f.Guard(s); err != nil {
+				return err
+			}
+		}
 		it, err := s.held(actor, id, epoch, f.now().UnixMilli())
 		if err != nil {
 			return err

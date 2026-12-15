@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/replica"
+)
+
+const readBudget = 350 * time.Millisecond
+
+type joinedReader struct {
+	*replica.Store
+	stale    atomic.Bool
+	watching bool
+}
+
+func openReader(dir string) (*joinedReader, error) {
+	s, err := replica.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &joinedReader{Store: s}, nil
+}
+
+func (j *joinedReader) Snapshot() (*factory.State, error) {
+	if j.watching {
+		return j.Store.Snapshot()
+	}
+	err := j.Refresh(readBudget, false)
+	j.stale.Store(err != nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "satelle: reading stale replica:", err)
+	}
+	return j.Store.Snapshot()
+}
+
+func (j *joinedReader) health() frame.Hub {
+	age, ok := j.Age()
+	return frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
+}
+
+func (j *joinedReader) Do(string, factory.Command) (factory.Result, error) {
+	return factory.Result{}, errors.New("read-only view")
+}
+
+// Explicit --hub reads have no durable replica. Check the snapshot before
+// rendering it; --actor can constrain a token, never choose its identity.
+type directReader struct {
+	ctx       context.Context
+	client    *hub.Client
+	principal string
+	first     *factory.State
+}
+
+func directHub(ctx context.Context, url, path, actor string) (*directReader, string, error) {
+	if path == "" {
+		return nil, "", errors.New("--hub requires --token-file")
+	}
+	token, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := hub.NewClient(url, strings.TrimSpace(string(token)))
+	if err != nil {
+		return nil, "", err
+	}
+	d := &directReader{ctx: ctx, client: c, principal: actor}
+	d.first, err = d.Snapshot()
+	return d, d.principal, err
+}
+func (d *directReader) Snapshot() (*factory.State, error) {
+	if d.first != nil {
+		s := d.first
+		d.first = nil
+		return s, nil
+	}
+	rep, err := d.client.Snapshot(d.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return nil, err
+	}
+	if rep.Position != hub.At(rep.State) {
+		return nil, hub.ErrDiverged
+	}
+	if d.principal != "" && d.principal != rep.Principal {
+		return nil, errors.New("actor does not match hub token")
+	}
+	d.principal = rep.Principal
+	return rep.State, nil
+}
+func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
+	return factory.Result{}, errors.New("join a replica for writes")
+}
+
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] [--tls-cert FILE --tls-key FILE] | hub token add PRINCIPAL [--data DIR] | hub join URL --token TOKEN | sync | pull [--reset]"
+
+func hubCommand(ctx context.Context, op string, args []string, g globals) error {
+	if op != "hub" {
+		reset := op == "pull" && len(args) == 1 && args[0] == "--reset"
+		if !reset && len(args) != 0 {
+			return errors.New(hubUsage)
+		}
+		dir, _, err := ledgerPaths(g.dir)
+		if err != nil {
+			return err
+		}
+		if reset {
+			if os.Getenv("SATELLE_ITEM") != "" {
+				return refused(errors.New("pull --reset requires a person"))
+			}
+			err = replica.Reset(ctx, dir)
+		} else {
+			var s *replica.Store
+			s, err = replica.Open(dir)
+			if err == nil {
+				err = s.Sync(ctx, false)
+			}
+		}
+		if err != nil {
+			return refused(err)
+		}
+		return printSync(dir)
+	}
+	if len(args) == 0 {
+		return errors.New(hubUsage)
+	}
+	switch args[0] {
+	case "join":
+		if len(args) < 3 || g.actor != "" {
+			return errors.New(hubUsage)
+		}
+		fs := flag.NewFlagSet("hub join", flag.ContinueOnError)
+		token := fs.String("token", "", "machine bearer")
+		if fs.Parse(args[2:]) != nil || *token == "" || fs.NArg() != 0 {
+			return errors.New(hubUsage)
+		}
+		dir := g.dir
+		if dir == "" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			project, err := findProject(cwd)
+			if err != nil {
+				return err
+			}
+			if project == "" {
+				return errors.New("join in a control checkout with .satelle; run satelle init for a new project")
+			}
+			dir = filepath.Join(project, "runtime")
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		if err := checkJoinPaths(abs); err != nil {
+			return err
+		}
+		if err := replica.Join(ctx, abs, args[1], *token); err != nil {
+			return err
+		}
+		return printSync(abs)
+	case "token":
+		if len(args) < 3 || args[1] != "add" {
+			return errors.New(hubUsage)
+		}
+		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
+			return refused(errors.New("only the local owner may add tokens"))
+		}
+		fs := flag.NewFlagSet("hub token add", flag.ContinueOnError)
+		dir := fs.String("data", g.dir, "hub store")
+		if fs.Parse(args[3:]) != nil || fs.NArg() != 0 {
+			return errors.New(hubUsage)
+		}
+		f, _, err := hubFactory(*dir)
+		if err != nil {
+			return err
+		}
+		actor, err := principalForOSUser(f)
+		if err != nil {
+			return refused(err)
+		}
+		token, err := hub.AddToken(f, actor, args[2])
+		if err != nil {
+			return refused(err)
+		}
+		fmt.Println(token)
+		return nil
+	case "serve":
+		return serveHub(ctx, args[1:], g.dir)
+	default:
+		return errors.New(hubUsage)
+	}
+}
+
+// Never place a machine secret in a tracked path. init and a normal clone
+// already carry these ignores; refuse broken or incomplete installations.
+func checkJoinPaths(dir string) error {
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		return errors.New("runtime must be a real directory")
+	}
+	project := filepath.Dir(dir)
+	for _, p := range []string{filepath.Join(project, "hub.local.toml"), filepath.Join(dir, "hub.token")} {
+		if err := exec.Command("git", "-C", project, "check-ignore", "-q", "--", p).Run(); err != nil {
+			return fmt.Errorf("%s must be Git-ignored before joining; check .satelle/.gitignore", p)
+		}
+	}
+	return nil
+}
+
+func printSync(dir string) error {
+	s, err := replica.Snapshot(dir)
+	if err != nil {
+		return err
+	}
+	p := hub.At(s)
+	fmt.Printf("%s synced at %d %s\n", p.Hub, p.Head.Seq, p.Head.Hash)
+	return nil
+}
+
+func hubFactory(dir string) (*factory.Factory, string, error) {
+	dir, project, err := ledgerPaths(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+		return nil, "", errors.New("a replica cannot serve or issue tokens")
+	}
+	f, err := factory.Open(dir)
+	if err != nil {
+		return nil, "", fmt.Errorf("hub needs an existing satelle init runtime: %w", err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return nil, "", err
+	}
+	if !s.Blank || len(s.Authority) == 0 {
+		return nil, "", errors.New("hub needs a schema 3 ledger with an owner")
+	}
+	return f, project, nil
+}
+
+func serveHub(ctx context.Context, args []string, dir string) error {
+	fs := flag.NewFlagSet("hub serve", flag.ContinueOnError)
+	addr := fs.String("addr", "127.0.0.1:27652", "listen address")
+	fs.StringVar(&dir, "data", dir, "existing hub store directory")
+	cert := fs.String("tls-cert", "", "TLS certificate")
+	key := fs.String("tls-key", "", "TLS private key")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || (*cert == "") != (*key == "") {
+		return errors.New(hubUsage)
+	}
+	if *cert == "" && !hub.PlainHTTPAllowedListen(*addr) {
+		return fmt.Errorf("refusing non-loopback address %q without TLS", *addr)
+	}
+	f, project, err := hubFactory(dir)
+	if err != nil {
+		return err
+	}
+	h := hub.Server{Factory: f}
+	if project != "" {
+		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
+		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
+			return gate.Intake(ctx, f, filepath.Dir(project), id)
+		}
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "hub listening on", ln.Addr())
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	if *cert != "" {
+		err = srv.ServeTLS(ln, *cert, *key)
+	} else {
+		err = srv.Serve(ln)
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

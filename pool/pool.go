@@ -89,16 +89,8 @@ func (h *handler) command(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid actor credentials")
 		return
 	}
-	body := http.MaxBytesReader(w, r.Body, h.cfg.limit)
-	defer body.Close()
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
 	var cmd factory.Command
-	if err := dec.Decode(&cmd); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := requireEOF(dec); err != nil {
+	if err := DecodeCommand(w, r, h.cfg.limit, &cmd); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -157,6 +149,21 @@ func (h *handler) authenticate(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return actor, true
+}
+
+// DecodeCommand applies the same strict framing to both generations of /v1.
+func DecodeCommand(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	body := http.MaxBytesReader(w, r.Body, limit)
+	defer body.Close()
+	dec := json.NewDecoder(body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	return requireEOF(dec)
 }
 
 func requireEOF(dec *json.Decoder) error {
@@ -226,18 +233,9 @@ func WithHTTPClient(client *http.Client) ClientOption {
 // NewClient creates a remote authority client. Plain HTTP is accepted only for
 // local or loopback targets; remote endpoints must use HTTPS.
 func NewClient(endpoint string, opts ...ClientOption) (*Client, error) {
-	parsed, err := url.Parse(endpoint)
+	parsed, err := Endpoint(endpoint)
 	if err != nil {
 		return nil, err
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return nil, fmt.Errorf("unsupported endpoint scheme %q", parsed.Scheme)
-	}
-	if parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, errors.New("expected a server URL without credentials, query or fragment")
-	}
-	if parsed.Scheme == "http" && !plainHTTPAllowed(parsed.Hostname()) {
-		return nil, ErrUnsafeEndpoint
 	}
 	cfg := clientConfig{http: http.DefaultClient}
 	for _, opt := range opts {
@@ -337,6 +335,24 @@ func (e RemoteError) Error() string {
 
 func (e RemoteError) Is(target error) bool {
 	return target != nil && e.Message == target.Error()
+}
+
+// Endpoint checks the transport boundary shared by legacy and bearer clients.
+func Endpoint(endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, fmt.Errorf("unsupported endpoint scheme %q", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
+		return nil, errors.New("expected a server URL without credentials, query or fragment")
+	}
+	if parsed.Scheme == "http" && !plainHTTPAllowed(parsed.Hostname()) {
+		return nil, ErrUnsafeEndpoint
+	}
+	return parsed, nil
 }
 
 func plainHTTPAllowed(host string) bool {

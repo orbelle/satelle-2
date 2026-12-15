@@ -1,0 +1,144 @@
+// Package hub exposes the factory's transactions to authenticated replicas.
+package hub
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const Protocol = 1
+const MaxBlob = 16 << 20
+const PageSize = 1000
+
+var ErrDiverged = errors.New("replica history diverged")
+
+type Head struct {
+	Seq  uint64 `json:"seq"`
+	Hash string `json:"hash"`
+}
+
+type Position struct {
+	Hub  string `json:"hub"`
+	Head Head   `json:"head"`
+}
+
+func At(s *factory.State) Position {
+	seq, hash := ledger.Head(s.Events)
+	return Position{s.HubID, Head{seq, hash}}
+}
+
+func (p Position) Check(s *factory.State) error {
+	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
+		return ErrDiverged
+	}
+	return nil
+}
+
+type Event struct {
+	ledger.Envelope
+	Hash string `json:"hash"`
+}
+
+type Reply struct {
+	Protocol int `json:"protocol"`
+	Position
+	Principal string         `json:"principal"`
+	State     *factory.State `json:"state,omitempty"`
+	Events    []Event        `json:"events,omitempty"`
+	Prev      string         `json:"prev,omitempty"`
+	Result    *Result        `json:"result,omitempty"`
+	Error     string         `json:"error,omitempty"`
+}
+
+type Result struct {
+	Applied *factory.ApplyReport `json:"applied,omitempty"`
+	factory.Result
+	Presented *factory.Presentation `json:"presented,omitempty"`
+	Warning   string                `json:"warning,omitempty"`
+}
+
+type Command struct {
+	Op     string         `json:"op"`
+	Item   string         `json:"item,omitempty"`
+	Epoch  uint64         `json:"epoch,omitempty"`
+	Origin factory.Origin `json:"origin"`
+	Base   *Position      `json:"base,omitempty"`
+	// Expected is a precondition, never the source of identity.
+	Expected    string               `json:"expected,omitempty"`
+	Story       *factory.StoryFile   `json:"story,omitempty"`
+	Member      string               `json:"member,omitempty"`
+	Station     string               `json:"station,omitempty"`
+	Interactive bool                 `json:"interactive,omitempty"`
+	Policy      string               `json:"policy,omitempty"`
+	Branch      string               `json:"branch,omitempty"`
+	Revision    string               `json:"revision,omitempty"`
+	From        string               `json:"from,omitempty"`
+	To          string               `json:"to,omitempty"`
+	Evidence    string               `json:"evidence,omitempty"`
+	Observation *factory.Observation `json:"observation,omitempty"`
+	Event       uint64               `json:"event,omitempty"`
+}
+
+// Apply dispatches to the existing kernel transactions, not the retired
+// compiled delivery commands in Factory.Do. There is no generic event append.
+func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
+	f.Origin = c.Origin
+	id, n := c.Item, c.Epoch
+	switch c.Op {
+	case "story.new":
+		if c.Story == nil {
+			return r, errors.New("missing story")
+		}
+		st := *c.Story
+		r.Result, err = f.NewStory(actor, st)
+	case "story.done":
+		err = f.RecordDone(actor, id, c.Revision)
+	case factory.OpClaim:
+		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+		if err == nil {
+			r.ID = r.Item.ID
+			r.LeaseSeconds = factory.LeaseSeconds
+		}
+	case factory.OpRenew:
+		r.Item, err = f.Renew(actor, id, n)
+	case factory.OpRelease:
+		err = f.Release(actor, id, n)
+	case "lease.check":
+		r.Item, err = f.CheckLease(actor, id, n)
+	case factory.OpWorktree:
+		err = f.RecordWorktree(actor, id, n, c.Branch, c.Revision)
+	case factory.OpBind:
+		r.Item, err = f.Bind(id, n, c.Origin.Session)
+	case "renew.bound":
+		r.Item, err = f.RenewBound(id, n, c.Origin.Session)
+	case factory.OpPush:
+		err = f.Push(actor, id, n, c.From, c.To)
+	case factory.OpPushed:
+		err = f.PushConfirmed(actor, id, n, c.To)
+	case "push.diverged":
+		err = f.PushDiverged(actor, id, n, c.To, c.Branch)
+	case factory.OpPresent:
+		var p factory.Presentation
+		p, err = f.Present(actor, id, n, c.Revision)
+		r.Presented = &p
+	case factory.OpClassify:
+		err = f.Classify(actor, c.Event, c.Evidence)
+	case "advisory.accept":
+		err = f.AcceptAdvisory(actor, id, c.Evidence)
+	case "observe":
+		if c.Observation == nil {
+			return r, errors.New("missing observation")
+		}
+		err = f.RecordLate(actor, *c.Observation)
+	case "lease.orphan":
+		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
+	case "replica.diverged":
+		err = f.RecordDivergence(actor, c.Evidence)
+	default:
+		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
+	}
+	return r, err
+}

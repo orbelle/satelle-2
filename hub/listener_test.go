@@ -1,4 +1,4 @@
-package main
+package hub
 
 import "testing"
 
@@ -8,7 +8,7 @@ func TestRequireTLSOffLoopback(t *testing.T) {
 		":27652": false, "0.0.0.0:27652": false, "[::]:27652": false,
 		"192.0.2.1:27652": false, "factory.example:27652": false,
 	} {
-		if got := plainHTTPAllowedListen(address); got != allowed {
+		if got := PlainHTTPAllowedListen(address); got != allowed {
 			t.Errorf("plaintext on %q: got %t want %t", address, got, allowed)
 		}
 	}

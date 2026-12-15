@@ -22,6 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -115,7 +116,7 @@ func memberCommand(args []string, g globals) error {
 // declaredMembers are the members of the applied policy, or before the first
 // apply those of the working tree's satelle.toml.
 func declaredMembers(dir, project string) ([]string, error) {
-	s, err := (&factory.Factory{Dir: dir}).Snapshot()
+	s, err := replica.Snapshot(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +284,7 @@ func shortRev(rev string) string {
 // launch runs the interactive harness in the worktree, renews the lease at a
 // third of its length while it lives, and releases the lease when it ends
 // without presenting (SPEC 8.2: whatever supervises the session renews).
-func launch(f *factory.Factory, actor string, lf worktree.Lease, command []string) error {
+func launch(f *replica.Store, actor string, lf worktree.Lease, command []string) error {
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = lf.Worktree
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -336,11 +337,17 @@ wait:
 // is still this epoch's (the ledger fences an older one) and removes the
 // lease file only while it is still this epoch's, so a late exit of an old
 // child never touches its successor's lease. It reports whether it released.
-func finishLaunch(f *factory.Factory, actor string, lf worktree.Lease) bool {
+func finishLaunch(f interface {
+	Snapshot() (*factory.State, error)
+	Release(string, string, uint64) error
+}, actor string, lf worktree.Lease) bool {
 	released := false
 	if s, err := f.Snapshot(); err == nil {
 		if it := s.Items[lf.Item]; it != nil && it.Lease != nil && it.Lease.Epoch == lf.Epoch && it.Lease.Owner == actor {
 			released = f.Release(actor, lf.Item, lf.Epoch) == nil
+			if !released {
+				return false
+			} // retain the worktree pointer for offline recovery
 		}
 	}
 	_ = worktree.Remove(filepath.Join(lf.Project, "runtime"), lf.Item, lf.Epoch)
@@ -351,7 +358,7 @@ func finishLaunch(f *factory.Factory, actor string, lf worktree.Lease) bool {
 // directory, its ledger and the item as the hub has it.
 type leased struct {
 	lease   worktree.Lease
-	f       *factory.Factory
+	f       *replica.Store
 	actor   string
 	state   *factory.State
 	item    *factory.Item

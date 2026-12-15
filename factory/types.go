@@ -194,4 +194,6 @@ type Factory struct {
 	Origin Origin
 	// Clock is the hub's clock for kernel leases; nil means time.Now.
 	Clock func() time.Time
+	// Guard checks a remote command against the current history under the store lock.
+	Guard func(*State) error
 }
