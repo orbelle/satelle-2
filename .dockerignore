@@ -1,0 +1,9 @@
+.git
+.satelle
+**/.satelle/runtime
+**/*.local.toml
+**/*.pem
+**/*.key
+**/.env*
+bin
+dist*

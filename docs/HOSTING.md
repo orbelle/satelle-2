@@ -1,51 +1,87 @@
-# Hosted server release handoff
+# One factory, one hub
 
-Target: a **new** `satelle-server-2` app in the
-[satelle-server Fly organisation](https://fly.io/dashboard/satelle-server).
-This is a proposed target, not an allocated app or a cutover. Do not use
-the live `satelle-server` app, its domains, data, credentials or machines.
+The hub is a mode of the **satelle** binary. It serves one existing schema 3
+runtime. It never creates an empty replacement when a mount is missing. Git
+objects move through the Git remote, not the hub. All registered principals
+can see the entire ledger and blobs. Use separate factories for separate
+trust domains.
 
-## Release authority
+## Local setup
 
-| Workflow | Output and permissions |
-|---|---|
-| Open-source Satelle | CLI and optional self-hosted [server](SERVER.md) have distinct archives and checksum manifests. Tests need only read access to source. No Fly, infrastructure or hosted image publishing credentials. |
-| Hosted app | A separately permissioned app repository pins the server source revision and build inputs. Its release produces a tested image by digest. After first deployment its release identity may request an image-only swap for this app, never change infrastructure. |
-| Infrastructure | `satelle-server-infra` owns app creation, `fly.toml`, runtime settings, secret provisioning, storage, ingress, health checks and first deployment of an approved digest. Changes go through its own workflow. |
+In the control checkout, run `satelle init` once if not already initialized.
+The owner grants roles and creates a different bearer for each principal on
+**each** machine, on the hub host:
 
-Separate build targets do **not** isolate permissions. Keep the three
-identities separate. No shared organisation token, inherited deployment
-credentials or automatic deployment on upstream tags. If an app-scoped
-credential permits more than image swaps, keep it behind an infrastructure-
-controlled action accepting only approved digests, not in an agent workspace.
+    satelle principal add builder --kind agent --roles developer,intake
+    satelle hub token add builder
+    satelle hub serve --addr 127.0.0.1:27652 --data .satelle/runtime
 
-## Conditions for the first deployment
+The token command prints the secret once. Transfer it privately. The server
+stores only the principal in `tokens/<sha256 of token>` under the runtime,
+not in the replicated state. Removing that file revokes the token. A person
+needs their own token for interactive open and reset. Local owner identity
+is OS attribution only. Do not run untrusted code as the hub's OS user.
+Use `--tls-cert FILE --tls-key FILE` off loopback; use HTTPS with a trusted
+certificate matching the host name. No redirect is followed.
 
-1. Validate the clean source candidate against the [original goals](GOALS.md),
-   including independent outcome checks and the supported native platforms.
-   Hand the app workflow the exact revision, build inputs, server artifact
-   digest, protocol (`/v1`), ledger schema (2) and test evidence. A CLI
-   release is not approval of a hosted image.
-2. In the app workflow, test the actual image against a disposable commissioned
-   factory. Run two clients, exercise a conflicting claim and an independent
-   claim, replace the server and prove continuity and stale-lease refusal.
-   Test backup and restore. Record the image digest and independent verdict.
-3. Infra must provide **one writer** with durable storage for the authority
-   and every forge. This is not the stateless Postgres service. Do not scale
-   out, clone a live volume or point the app at an existing factory. Keep
-   one trust domain per authority: registered clients see the full snapshot.
-4. Use TLS through to the non-loopback listener, e.g. TCP pass-through to
-   the server with an infra-provisioned certificate. Do not forward plaintext
-   to it. Mount credentials outside the image. Do not run untrusted candidate
-   code alongside authority data or credentials; isolate execution before
-   enabling shared delivery checks.
-5. Infra applies the first configuration with the approved image digest.
-   Verify [service checks](SERVER.md#service-checks-and-replacement) and
-   authenticated worker behaviour on the isolated app. Record the resulting
-   configuration and release identity before opening it to the pool.
+From a fresh clone of the control repository (including its tracked
+`.satelle/.gitignore`), for a local test:
 
-For later releases drain work, preserve matched offline backups, swap only
-the approved image and check for configuration drift. Stop on failed checks.
-Roll back to the previous digest only with compatible state. If the schema
-changed, restore the matched backup before reopening, accounting for any
-new work first. Never fall back to the 1.x service.
+    satelle hub join http://127.0.0.1:27652 --token TOKEN
+    satelle sync
+    satelle story list
+    satelle status --json
+
+Avoid command history and shared process listings when supplying the token.
+Join writes private machine files `.satelle/hub.local.toml` and
+`.satelle/runtime/hub.token`. Neither belongs in Git. The URL is pinned at
+join. Fetch the applied policy commit and set member paths on each worker
+before opening work. Use `satelle push` in a leased story worktree for a
+fenced Git push. Story intake and other writes go directly to the hub. If a
+reply is lost, sync and inspect the result before retrying. Only hook
+observations are queued. Fresh reads use no HTTP; stale reads try a short
+refresh and can use the last verified snapshot offline (see hub.age_ms).
+
+A rollback, fork, wrong hub ID or local corruption quarantines the replica.
+Inspect `runtime/replica/QUARANTINED` and verify which history is correct.
+Do not delete the marker or rejoin. A person can run `satelle pull --reset`
+with a valid person credential for the intended hub. It archives the old
+replica and outbox in `runtime/replica-<time>-...` and records both heads,
+archive path and outbox digest as replica.diverged. It never merges history.
+
+## Wire protocol
+
+Every HTTP request requires `Authorization: Bearer TOKEN`. Protocol version 1
+is carried by Satelle-Protocol and JSON replies. See SPEC-APPENDIX D.
+
+- GET /v1/snapshot: authenticated principal, hub, head and sealed state.
+- GET /v1/events?after=N&wait=25: previous hash at N and up to 1,000 events.
+  With fold=1 the last nonempty page also carries state without its events:
+  story events contain digests, not enough data to reconstruct their fields.
+- POST /v1/command: a typed command. A replica supplies its base hub and
+  head as a precondition. The response names the committed head to pull.
+- PUT or GET /v1/blobs/sha256:<64 lowercase hex>: raw content, verified
+  against its name, maximum upload 16 MiB. PUT is idempotent.
+
+## Proposed Fly.io layout — configuration only
+
+`fly.toml` describes a **new** app, `satelle-2-hub`, in Sydney (syd).
+Infrastructure must provision **exactly one** machine (HA disabled, no
+horizontal scaling) and one hub_data volume at /data. A minimum of one in
+Fly configuration is not a maximum. Use stop-before-start replacement.
+Neither a deployment nor infrastructure credentials are part of this build.
+
+- Seed the stopped volume with a consistent, offline copy of the initialized
+  runtime (state.json, lock, tokens and blobs), writable by UID/GID 10001.
+  Retire the original writer before starting a replacement. Keep matched
+  backups; restore only while stopped. A restored older head requires review
+  on each replica. Never start two writers on copies of the same history.
+- Mount the TLS certificate chain and key as Fly file secrets HUB_TLS_CERT
+  and HUB_TLS_KEY (base64 file contents), readable by the service user.
+  TCP 443 passes through to 8443; the binary terminates TLS. Use a dedicated
+  address appropriate for pass-through. The TCP check is liveness only;
+  verify readiness with an authenticated snapshot and a known head.
+- The minimal image is a ledger endpoint, without Git or a control checkout.
+  Keep policy application and principal grants on the authority host.
+  A checkout-backed hub can run intake fields checks; the data-only image
+  cannot execute gates. Do not place forge credentials in the image.
