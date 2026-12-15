@@ -2,8 +2,10 @@ package judge
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,5 +61,26 @@ func TestHeadlessExpandsPromptFile(t *testing.T) {
 	// The prompt goes to the file only, not to stdin as well.
 	if err != nil || exit != 0 || string(out) != "600\n"+prompt {
 		t.Fatalf("prompt file: %q %d %v", out, exit, err)
+	}
+}
+
+func TestPermanentLaunchFailures(t *testing.T) {
+	long := exec.Command("/bin/true", strings.Repeat("x", 200<<10)).Run()
+	missing := exec.Command("satelle-no-such-reviewer-binary").Run()
+	absent := exec.Command(filepath.Join(t.TempDir(), "agy")).Run()
+	failed := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{long, true}, {fmt.Errorf("launcher hc: %w", long), true}, {missing, true}, {absent, true},
+		{failed, false}, {errors.New("busy"), false}, {nil, false},
+	} {
+		if got := PermanentLaunch(tc.err); got != tc.want {
+			t.Errorf("PermanentLaunch(%v) = %v", tc.err, got)
+		}
+	}
+	if !strings.Contains(long.Error(), "argument list too long") {
+		t.Fatalf("expected E2BIG, got %v", long)
 	}
 }

@@ -226,7 +226,25 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	}
 	r.Output, r.Exit, r.Cause = unavailable.Output, unavailable.Exit, unavailable.Cause
 	r.Command = strings.Join(x.p.Agents[unavailable.Agent].Launch, " ")
+	if r.Cause == CauseExec && !execOnly(r.Reviews, earliest) {
+		r.Cause = "launch" // another entry may yet run: a wait, not a hold
+	}
 	return nil
+}
+
+// execOnly reports whether every reviewer this run tried failed to exec
+// permanently and none waits for a reset: only then is the gate's wait
+// one that retrying will not end.
+func execOnly(reviews []factory.ReviewAttempt, earliest time.Time) bool {
+	if !earliest.IsZero() {
+		return false
+	}
+	for _, a := range reviews {
+		if a.Result == "wait" && !a.Reused && a.Cause != CauseExec {
+			return false
+		}
+	}
+	return true
 }
 
 // verdictContract restates, in a pointer prompt, the output the full
@@ -285,6 +303,8 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		v.Cause = "timeout"
 	case v.Exit == 75:
 		v.Cause, v.Reset = quota(raw)
+	case PermanentLaunch(err):
+		v.Cause = CauseExec
 	case err != nil || v.Exit != 0 || ctx.Err() != nil:
 		v.Cause = "launch"
 	default:

@@ -16,6 +16,12 @@ const (
 	// the item alone; NotBuilt is a station this build cannot perform.
 	Parked   = "parked"
 	NotBuilt = "not-built"
+	// LaunchFailed is a reviewer launch that cannot exec for a reason a
+	// retry will not change (argument list too long, executable not
+	// found); OpHoldReleased records the driver releasing such a hold once
+	// what it depended on changed.
+	LaunchFailed   = "launch"
+	OpHoldReleased = "hold.released"
 )
 
 // Park holds an active item so that satelle serve (agents, checks, judges,
@@ -86,7 +92,7 @@ func (f *Factory) Unpark(actor, id, why string) error {
 			t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
 			it.Train = t
 			it.Rejections = nil
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt:
+		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed:
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))
 		}
@@ -134,6 +140,60 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 			Recovery: "change the workflow through a process item, or satelle unpark " + id + " once the build performs the station"}
 		it.CheckWait, it.Lease = nil, nil // an expired lease ends with the hold
 		s.record("satelle", OpHold, id, station, mustJSON(map[string]string{"cause": NotBuilt, "why": cause}))
+		wrote = true
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return wrote, err
+}
+
+// LaunchHold records once that a station's sessions cannot be launched
+// for a reason retrying will not change (judge.PermanentLaunch): a hold
+// with the reason, instead of a wait the driver retries every sweep. detail
+// (the failed agents, what the hold depends on) joins the evidence. The
+// driver releases it (ReleaseLaunchHold) when what it depends on changes;
+// a person may satelle unpark it. It reports whether it wrote.
+func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bool, error) {
+	wrote := false
+	err := f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
+			return errUnchanged
+		}
+		evidence := map[string]any{}
+		for k, v := range detail {
+			evidence[k] = v
+		}
+		evidence["cause"], evidence["why"] = LaunchFailed, why
+		role := s.Policy.Workflows[it.Workflow].Stations[station].Role
+		it.Hold = &Hold{Station: station, Obligation: LaunchFailed, Evidence: mustJSON(evidence), Role: role,
+			Recovery: "fix the launch (install the agent's executable, or change its launch through a process item); serve resumes " + id +
+				" when the applied policy, the satelle binary or the agent's executable changes, or a person runs satelle unpark " + id}
+		it.CheckWait = nil
+		s.record("satelle", OpHold, id, station, it.Hold.Evidence)
+		wrote = true
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return wrote, err
+}
+
+// ReleaseLaunchHold releases a launch hold (LaunchHold) the driver found
+// no longer current, recording why; the station is worked again.
+func (f *Factory) ReleaseLaunchHold(id, why string) (bool, error) {
+	wrote := false
+	err := f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || !active(it) || it.Hold == nil || it.Hold.Obligation != LaunchFailed {
+			return errUnchanged
+		}
+		station := it.Hold.Station
+		it.Hold, it.CheckWait = nil, nil
+		s.record("satelle", OpHoldReleased, id, station, mustJSON(map[string]string{"cause": LaunchFailed, "why": why}))
 		wrote = true
 		return nil
 	})

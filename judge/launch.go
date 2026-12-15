@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -29,6 +32,26 @@ type Session struct {
 	// Contract restates the output the full prompt asks for, in the
 	// pointer prompt that replaces an oversized {prompt}.
 	Contract string
+}
+
+// CauseExec is the wait cause of a reviewer that could not be executed for
+// a reason retrying will not change (PermanentLaunch): the driver holds
+// the item with the reason instead of retrying every sweep.
+const CauseExec = "exec"
+
+// PermanentLaunch reports whether a launch failed to exec for a reason a
+// retry will not change: the argument list is too long, or the executable
+// is not found, not executable or not a program.
+func PermanentLaunch(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.E2BIG) || errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	var pe *fs.PathError
+	return errors.As(err, &pe) && pe.Op == "fork/exec" &&
+		(errors.Is(pe.Err, syscall.ENOENT) || errors.Is(pe.Err, syscall.EACCES) || errors.Is(pe.Err, syscall.ENOEXEC))
 }
 
 // WritePrompt writes prompt to a new file in dir (the system temporary
