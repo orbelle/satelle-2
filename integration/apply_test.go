@@ -1,0 +1,267 @@
+package integration
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+// exec runs satelle and returns its exit code, stdout and stderr.
+func (c *cli) exec(dir, input string, env []string, args ...string) (int, string, string) {
+	c.t.Helper()
+	cmd := exec.Command(c.bin, args...)
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
+	cmd.Env = append(append(os.Environ(), c.env...), env...)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if _, ok := err.(*exec.ExitError); err != nil && !ok {
+		c.t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
+}
+
+func (c *cli) expect(code int, dir string, args ...string) string {
+	c.t.Helper()
+	got, out, errOut := c.exec(dir, "", nil, args...)
+	if got != code {
+		c.t.Fatalf("satelle %v: exit %d, want %d\n%s%s", args, got, code, out, errOut)
+	}
+	return out + errOut
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commit(t *testing.T, repo, msg string) string {
+	t.Helper()
+	git(t, repo, "add", "-A", ".satelle", "stories")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", msg)
+	return strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
+}
+
+const deliveryPolicy = `name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "code"
+
+[stations]
+review = { gates = ["unit"], return = "code", rounds = 2, next = "done" }
+done = { terminal = true }
+
+[stations.code]
+role = "developer"
+agent = "claude"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "review"
+`
+
+// Stage 2: a person's first apply records the revision, validates it against
+// the hub's grants, places waiting stories, and story new then places at
+// once; once a substrate workflow is applied, apply is refused.
+func TestPolicyApplyPlacesStories(t *testing.T) {
+	c := newCLI(t)
+	repo := filepath.Join(testutil.TempDir(t), "app")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	project := filepath.Join(repo, ".satelle")
+
+	// A story file is raised once, and gets its ID written back.
+	boot := filepath.Join(repo, "stories", "s01.md")
+	writeFile(t, boot, "+++\ntitle = \"S01 ledger\"\norigin = \"bootstrap\"\n+++\n## Intent\nA ledger.\n")
+	first := strings.TrimSpace(c.expect(0, repo, "story", "new", boot))
+	data, _ := os.ReadFile(boot)
+	if !strings.HasPrefix(string(data), "+++\nid = \""+first+"\"\ntitle") {
+		t.Fatalf("id not written back: %s", data)
+	}
+	if out := c.expect(2, repo, "story", "new", boot); !strings.Contains(out, "already raised") {
+		t.Fatal(out)
+	}
+	copyOf := filepath.Join(repo, "stories", "copy.md")
+	writeFile(t, copyOf, "+++\ntitle = \"S01 ledger\"\norigin = \"bootstrap\"\n+++\n## Intent\nA ledger.\n")
+	c.expect(2, repo, "story", "new", copyOf)
+	landed := filepath.Join(repo, "stories", "s00.md")
+	writeFile(t, landed, "+++\ntitle = \"S00 spec\"\norigin = \"bootstrap\"\nstate = \"done\"\nrevision = \"be412ae\"\n+++\n")
+	done := strings.TrimSpace(c.expect(0, repo, "story", "new", landed))
+	if out := c.expect(1, repo, "story"); !strings.Contains(out, "## Acceptance") || !strings.Contains(out, "usage: satelle story new") {
+		t.Fatalf("story usage: %s", out)
+	}
+	// -dir beside satelle.toml still checks the member.
+	c.expect(2, repo, "-dir", filepath.Join(project, "runtime"), "story", "new", writeTemp(t, "+++\ntitle = \"ghost\"\nmember = \"ghost\"\n+++\n"))
+	c.expect(1, repo, "-server", "http://127.0.0.1:1", "story", "new", boot)
+
+	// The policy names agent claude with role developer; the hub grants none yet.
+	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n\n[members.self.commands]\ntest = \"go test ./...\"\n")
+	writeFile(t, filepath.Join(project, "agents.toml"), "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n")
+	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nscope = { kind = \"check\", builtin = \"scope\" }\nunit = { kind = \"check\", command = \"test\" }\n")
+	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), deliveryPolicy)
+	rev1 := commit(t, repo, "delivery policy")
+	if out := c.expect(2, repo, "policy", "apply", "main"); !strings.Contains(out, `agent "claude" lacks role "developer"`) {
+		t.Fatalf("an empty hub passed as a preview: %s", out)
+	}
+	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
+	c.expect(2, repo, "-actor", "claude", "policy", "apply", "main")
+	if code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=sto_00000000"}, "policy", "apply", "main"); code != 2 {
+		t.Fatalf("applied under a lease: %d %s %s", code, out, errOut)
+	}
+	c.expect(1, repo, "policy", "apply", "no-such-branch")
+	out := c.expect(0, repo, "policy", "apply", "main")
+	if !strings.Contains(out, "applied policy "+rev1+" (previous: none)") || !strings.Contains(out, "placed "+first+" at delivery/code") {
+		t.Fatalf("apply: %s", out)
+	}
+	if !strings.Contains(c.expect(0, repo, "policy", "apply", rev1), "already applied") {
+		t.Fatal("re-apply changed something")
+	}
+
+	// story new now places at once; an agent with intake may raise.
+	second := strings.TrimSpace(c.expect(0, repo, "-actor", "claude", "story", "new", writeTemp(t, "+++\ntitle = \"After apply\"\n+++\n")))
+	c.expect(0, repo, "story", "done", first, "--revision", "0b9cc07")
+	var fr frame.Frame
+	if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, s := range fr.Stories {
+		states[s.ID] = s.State + "@" + s.Station + ":" + strings.Join(s.Route, ">")
+	}
+	if fr.Policy != rev1 || states[first] != "done@code:code>review>done" || states[done] != "done@:" || states[second] != "queued@code:code>review>done" {
+		t.Fatalf("frame: policy %s, %v", fr.Policy, states)
+	}
+
+	// An invalid revision is refused with its diagnostics.
+	writeFile(t, filepath.Join(project, "workflows", "broken.toml"), "name = \"broken\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"nowhere\"\n[stations]\nx = { terminal = true }\n")
+	commit(t, repo, "broken")
+	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "workflows/broken.toml") {
+		t.Fatal(out)
+	}
+	// A substrate workflow may be applied once; then apply is refused.
+	if err := os.Remove(filepath.Join(project, "workflows", "broken.toml")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 1\nstart = \"apply\"\n[stations]\napply = { action = \"apply\", next = \"done\" }\ndone = { terminal = true }\n")
+	commit(t, repo, "substrate")
+	c.expect(0, repo, "policy", "apply", "HEAD")
+	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), "name = \"substrate\"\nkind = \"process\"\nprefix = \"prc\"\nversion = 2\nstart = \"apply\"\n[stations]\napply = { action = \"apply\", next = \"done\" }\ndone = { terminal = true }\n")
+	commit(t, repo, "substrate v2")
+	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "apply station") {
+		t.Fatal(out)
+	}
+
+	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []string
+	for _, e := range s.Events {
+		if strings.HasPrefix(e.Operation, "policy.") || e.Operation == "item.place" || e.Operation == "story.done" {
+			ops = append(ops, e.Operation+":"+e.ActorKind)
+		}
+	}
+	if got := strings.Join(ops, ","); got != "story.done:person,policy.apply:person,item.place:person,item.place:agent,story.done:person,policy.apply:person" {
+		t.Fatalf("events: %s", got)
+	}
+}
+
+func writeTemp(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(testutil.TempDir(t), "story.md")
+	writeFile(t, path, content)
+	return path
+}
+
+// init on a stale .satelle/ says what blocks it and what to do.
+func TestInitExplainsAnExistingDirectory(t *testing.T) {
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q")
+	writeFile(t, filepath.Join(repo, ".satelle", "factory.json"), "{}")
+	writeFile(t, filepath.Join(repo, ".satelle", "session.md"), "old")
+	out := c.expect(1, repo, "init")
+	for _, want := range []string{"factory.json", "session.md", "no satelle.toml", "mv ", "git rm -r --cached", "run satelle init"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q: %s", want, out)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(repo, ".satelle")); err != nil {
+		t.Fatal(err)
+	}
+	c.expect(0, repo, "init")
+	if out := c.expect(1, repo, "init"); !strings.Contains(out, "already initialised") {
+		t.Fatal(out)
+	}
+}
+
+// satelle and satelle help lead with the schema 3 commands and the topics.
+func TestHelpIsWrittenForAgents(t *testing.T) {
+	c := newCLI(t)
+	dir := testutil.TempDir(t)
+	out := c.expect(0, dir)
+	for _, want := range []string{"global flags go before the command", "satelle story new", "satelle policy apply REV", "v2.1 commands", "kaikaku"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("overview lacks %q: %s", want, out)
+		}
+	}
+	if strings.Index(out, "satelle init") > strings.Index(out, "v2.1 commands, kept") {
+		t.Fatal("v2.1 commands come first")
+	}
+	if regexp.MustCompile(`(?m)^\s+satelle status`).FindAllStringIndex(out, -1) == nil {
+		t.Fatal("status not listed")
+	}
+	if got := c.expect(0, dir, "help", "kaikaku"); !strings.Contains(got, "apply station") {
+		t.Fatal(got)
+	}
+	var topics []help.Topic
+	if err := json.Unmarshal([]byte(c.expect(0, dir, "help", "--json")), &topics); err != nil || len(topics) != len(help.Order) {
+		t.Fatalf("help --json: %v %d", err, len(topics))
+	}
+	c.expect(1, dir, "help", "nope")
+}
+
+// validate reports a members.local.toml whose checkout is not on this machine.
+func TestValidateReportsMissingLocalCheckout(t *testing.T) {
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q")
+	c.expect(0, repo, "init")
+	local := filepath.Join(repo, ".satelle", "members.local.toml")
+	writeFile(t, local, "[members.self]\ncheckout = \""+filepath.Join(repo, "nowhere")+"\"\nworktrees = \"wt\"\n[members.ghost]\ncheckout = \""+repo+"\"\n")
+	out := c.expect(0, repo, "validate")
+	for _, want := range []string{"members.self.checkout", "does not exist", "members.self.worktrees", "members.ghost: member \"ghost\" is not declared"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q: %s", want, out)
+		}
+	}
+	writeFile(t, local, "[members.self]\ncheckout = \""+repo+"\"\n")
+	if out := c.expect(0, repo, "validate"); strings.Contains(out, "members.local.toml") {
+		t.Fatal(out)
+	}
+	writeFile(t, local, "[members.self]\npath = 1\n")
+	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "members.local.toml") {
+		t.Fatal(out)
+	}
+}

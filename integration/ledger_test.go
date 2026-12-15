@@ -145,7 +145,7 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatalf("blank install gained authority or workflow: %+v", s)
 	}
 	for _, p := range s.Authority {
-		if !p.Person || strings.Join(p.Roles, ",") != "owner,operator" {
+		if !p.Person || strings.Join(p.Roles, ",") != "owner,operator,intake" {
 			t.Fatalf("owner: %+v", p)
 		}
 	}

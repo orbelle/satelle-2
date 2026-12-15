@@ -1,0 +1,245 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// errRefused marks a refusal: the command was understood and Satelle said
+// no (exit 2, SPEC 18).
+var errRefused = errors.New("refused")
+
+func refused(err error) error { return fmt.Errorf("%w: %w", errRefused, err) }
+
+// globals are the global flags the kernel commands read.
+type globals struct{ dir, actor string }
+
+// kernelCommand runs the schema 3 commands: help, policy, principal and
+// story. It reports false for any other command, which main handles.
+func kernelCommand(op string, args []string, g globals) (bool, error) {
+	run := map[string]func([]string, globals) error{
+		"help": helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
+	}[op]
+	if run == nil {
+		return false, nil
+	}
+	var stray []string
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name != "dir" && f.Name != "actor" {
+			stray = append(stray, "-"+f.Name)
+		}
+	})
+	if len(stray) != 0 {
+		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
+	}
+	return true, run(args, g)
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, help.Overview())
+	fmt.Fprintln(w, "\nAll global flags (most serve the v2.1 commands):")
+	flag.CommandLine.SetOutput(w)
+	flag.PrintDefaults()
+}
+
+func helpCommand(args []string, _ globals) error {
+	flags := flag.NewFlagSet("help", flag.ContinueOnError)
+	asJSON := flags.Bool("json", false, "print topics as JSON")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 1 {
+		return errors.New("usage: satelle help [TOPIC] [--json]")
+	}
+	if flags.NArg() == 0 {
+		if *asJSON {
+			return printJSON(help.Topics())
+		}
+		fmt.Print(help.Overview())
+		return nil
+	}
+	topic, ok := help.Lookup(flags.Arg(0))
+	if !ok {
+		return fmt.Errorf("no help topic %q; topics: %s", flags.Arg(0), strings.Join(help.Order, ", "))
+	}
+	if *asJSON {
+		return printJSON(topic)
+	}
+	fmt.Print(topic.Body)
+	return nil
+}
+
+// ledgerPaths resolves the ledger directory and the project (.satelle)
+// directory. With -dir, a satelle.toml beside the ledger directory makes
+// that its project, so -dir does not skip the project's checks.
+func ledgerPaths(dir string) (string, string, error) {
+	if dir == "" {
+		state, _, err := projectPaths("story")
+		if err != nil {
+			return "", "", err
+		}
+		return state, filepath.Dir(state), nil
+	}
+	parent := filepath.Dir(filepath.Clean(dir))
+	if _, err := os.Stat(filepath.Join(parent, "satelle.toml")); err == nil {
+		return dir, parent, nil
+	}
+	return dir, "", nil
+}
+
+func openLedger(dir, actor string) (*factory.Factory, string, error) {
+	f, err := factory.Open(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	f.Origin = localOrigin()
+	if actor == "" {
+		if actor, err = principalForOSUser(f); err != nil {
+			return nil, "", err
+		}
+	}
+	return f, actor, nil
+}
+
+func storyUsage() error {
+	format, _ := help.Lookup("stories")
+	fmt.Fprint(os.Stderr, format.Body)
+	return errors.New("usage: satelle story new FILE|- | satelle story done ID --revision SHA")
+}
+
+func storyCommand(args []string, g globals) error {
+	if len(args) == 0 {
+		return storyUsage()
+	}
+	switch args[0] {
+	case "new":
+		if len(args) != 2 {
+			return storyUsage()
+		}
+		dir, project, err := ledgerPaths(g.dir)
+		if err != nil {
+			return err
+		}
+		return storyNew(dir, project, g.actor, args[1])
+	case "done":
+		flags := flag.NewFlagSet("story done", flag.ContinueOnError)
+		revision := flags.String("revision", "", "the landed commit")
+		if len(args) < 2 || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *revision == "" {
+			return errors.New("usage: satelle story done ID --revision SHA (the owner, for a bootstrap story whose work landed)")
+		}
+		dir, _, err := ledgerPaths(g.dir)
+		if err != nil {
+			return err
+		}
+		f, actor, err := openLedger(dir, g.actor)
+		if err != nil {
+			return err
+		}
+		if err := f.RecordDone(actor, args[1], *revision); err != nil {
+			return refused(err)
+		}
+		fmt.Printf("%s done at %s (recorded by %s)\n", args[1], *revision, actor)
+		return nil
+	}
+	return storyUsage()
+}
+
+func policyCommand(args []string, g globals) error {
+	if len(args) != 2 || args[0] != "apply" || strings.HasPrefix(args[1], "-") {
+		return errors.New("usage: satelle policy apply REV (a commit or branch of this repository)")
+	}
+	rev := args[1]
+	if item := os.Getenv("SATELLE_ITEM"); item != "" {
+		return refused(fmt.Errorf("policy apply is a person's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
+	}
+	dir, project, err := ledgerPaths(g.dir)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
+	}
+	repo := filepath.Dir(project)
+	f, actor, err := openLedger(dir, g.actor)
+	if err != nil {
+		return err
+	}
+	var ds kernel.Diagnostics
+	var loadErr error
+	rep, err := f.ApplyPolicy(actor, func(auth kernel.Authority) (kernel.Process, string, error) {
+		p, d, err := policy.Validate(repo, rev, auth)
+		ds, loadErr = d, err
+		if err != nil {
+			return kernel.Process{}, "", err
+		}
+		return p.Process, p.Revision, nil
+	})
+	for _, d := range ds {
+		fmt.Println(d)
+	}
+	switch {
+	case errors.Is(err, factory.ErrPolicyUnchanged):
+		fmt.Printf("policy %s is already applied; nothing changed\n", rep.Revision)
+		return nil
+	case err != nil && loadErr != nil && len(ds) == 0 && !errors.As(loadErr, new(kernel.Diagnostic)):
+		return err // the revision could not be read
+	case err != nil:
+		return refused(err)
+	}
+	previous := rep.Previous
+	if previous == "" {
+		previous = "none"
+	}
+	fmt.Printf("applied policy %s (previous: %s) by %s\n", rep.Revision, previous, actor)
+	for _, p := range rep.Placed {
+		fmt.Printf("placed %s at %s/%s\n", p.Item, p.Workflow, p.Station)
+	}
+	for _, u := range rep.Unplaced {
+		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
+	}
+	fmt.Printf("%d advisories\n", len(ds.Warnings()))
+	return nil
+}
+
+func principalCommand(args []string, g globals) error {
+	const use = "usage: satelle principal add NAME --kind person|agent --roles R,... [--os-user U]"
+	if len(args) < 2 || args[0] != "add" || strings.HasPrefix(args[1], "-") {
+		return errors.New(use)
+	}
+	flags := flag.NewFlagSet("principal add", flag.ContinueOnError)
+	kind := flags.String("kind", "", "person or agent")
+	roles := flags.String("roles", "", "comma-separated roles")
+	osUser := flags.String("os-user", "", "OS user mapped to a person (attribution, SPEC 15.4)")
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (*kind != "person" && *kind != "agent") {
+		return errors.New(use)
+	}
+	p := kernel.Principal{Person: *kind == "person", OSUser: *osUser}
+	for role := range strings.SplitSeq(*roles, ",") {
+		if role = strings.TrimSpace(role); role != "" && !slices.Contains(p.Roles, role) {
+			p.Roles = append(p.Roles, role)
+		}
+	}
+	dir, _, err := ledgerPaths(g.dir)
+	if err != nil {
+		return err
+	}
+	f, actor, err := openLedger(dir, g.actor)
+	if err != nil {
+		return err
+	}
+	if err := f.AddPrincipal(actor, args[1], p); err != nil {
+		return refused(err)
+	}
+	out, _ := json.Marshal(p)
+	fmt.Printf("principal %s: %s (granted by %s)\n", args[1], out, actor)
+	return nil
+}

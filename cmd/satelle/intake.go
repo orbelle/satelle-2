@@ -5,14 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
 )
 
-// storyNew raises a story from FILE ("-" for stdin) and prints its ID. The
-// actor is -actor when given, else the principal mapped to this OS user.
+// storyNew raises a story from FILE ("-" for stdin), prints its ID and
+// writes the ID back into FILE's front matter. The actor is -actor when
+// given, else the principal mapped to this OS user. project is the .satelle
+// directory whose satelle.toml declares the members ("" for a bare ledger).
 func storyNew(dir, project, actor, path string) error {
 	var data []byte
 	var err error
@@ -26,8 +29,9 @@ func storyNew(dir, project, actor, path string) error {
 	}
 	st, err := factory.ParseStory(data)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
+	st.Source = storySource(project, path)
 	if project != "" {
 		cfg, err := readSettings(project)
 		if err != nil {
@@ -40,26 +44,80 @@ func storyNew(dir, project, actor, path string) error {
 					known = append(known, name)
 				}
 				sort.Strings(known)
-				return fmt.Errorf("%s: member %q is not declared in satelle.toml (members: %s)", path, st.Member, strings.Join(known, ", "))
+				return refused(fmt.Errorf("%s: member %q is not declared in satelle.toml (members: %s)", path, st.Member, strings.Join(known, ", ")))
 			}
 		}
 	}
-	f, err := factory.Open(dir)
+	f, actor, err := openLedger(dir, actor)
 	if err != nil {
 		return err
-	}
-	f.Origin = localOrigin()
-	if actor == "" {
-		if actor, err = principalForOSUser(f); err != nil {
-			return err
-		}
 	}
 	r, err := f.NewStory(actor, st)
 	if err != nil {
-		return err
+		return refused(err)
 	}
 	fmt.Println(r.ID)
+	if path == "-" || st.ID != "" {
+		return nil
+	}
+	if err := writeBackID(path, data, r.ID); err != nil {
+		return fmt.Errorf("raised %s but could not write its id into %s: %w; add id = %q to the front matter by hand", r.ID, path, err, r.ID)
+	}
 	return nil
+}
+
+// storySource is the story file as the ledger records it: its path relative
+// to the repository when inside it, else its absolute path, "-" for stdin.
+func storySource(project, path string) string {
+	if path == "-" {
+		return "-"
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	}
+	if project != "" {
+		repo := filepath.Dir(project)
+		if real, err := filepath.EvalSymlinks(repo); err == nil {
+			repo = real
+		}
+		if rel, err := filepath.Rel(repo, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(abs)
+}
+
+// writeBackID replaces FILE with its content plus id = "ID" in the front
+// matter, atomically and keeping its mode.
+func writeBackID(path string, data []byte, id string) error {
+	updated, err := factory.WithID(data, id)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(updated)
+	if err == nil {
+		err = tmp.Chmod(info.Mode().Perm())
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // principalForOSUser maps the OS user to the one principal declaring it.
