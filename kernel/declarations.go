@@ -160,7 +160,7 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
 	}
-	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && len(g.Fields) != 0 {
+	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
 	switch g.Kind {
@@ -170,8 +170,8 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		}
 		switch g.Builtin {
 		case "fields":
-			if len(g.Fields) == 0 {
-				out = append(out, diagnostic(gateFile, loc+".fields", "empty fields check", "the check would always pass", "declare field predicates"))
+			if len(g.Fields) == 0 && !g.Shape {
+				out = append(out, diagnostic(gateFile, loc+".fields", "empty fields check", "the check would always pass", "declare field predicates, or shape = true to check the item kind's shape (kinds/)"))
 			}
 			out = append(out, diagnoseChecks(gateFile, loc+".fields", g.Fields)...)
 		case "", "scope", "policy-validate", "migration-preview", "weakening", "coverage":

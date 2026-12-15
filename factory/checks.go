@@ -41,9 +41,12 @@ type CheckResult struct {
 	Truncated  bool        `json:"truncated,omitempty"`
 }
 
+// Finding is one reason a gate rejected. Criteria cites the acceptance
+// criteria (AC1, AC2, ...) of the item it concerns, when it names any.
 type Finding struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ID       string   `json:"id"`
+	Text     string   `json:"text"`
+	Criteria []string `json:"criteria,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later

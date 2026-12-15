@@ -568,7 +568,7 @@ func TestStoryFileRaisedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := ParseStory(written)
-	if err != nil || again.ID != r.ID || again.Digest() != st.Digest() || !strings.HasSuffix(string(written), "Not a field.\r\n") {
+	if err != nil || again.ID != r.ID || again.Digest() != st.Digest() || !strings.HasSuffix(string(written), "Every section is a field.\r\n") {
 		t.Fatalf("written back: %+v %v", again, err)
 	}
 	again.Source = "elsewhere.md"

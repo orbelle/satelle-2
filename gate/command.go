@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Don't inherit an index or worktree from a Git hook. Ignore replacement
@@ -155,8 +157,17 @@ func classifyExit(r *factory.CheckResult, exit int, output string) {
 			continue
 		}
 		id, text, _ := strings.Cut(rest, " ")
+		// An optional token of criteria, such as AC2 or AC1,AC3, cites what
+		// the finding concerns: SATELLE-FINDING <id> [AC<n>[,AC<n>]] <text>.
+		var cited []string
+		if first, after, ok := strings.Cut(text, " "); ok && after != "" {
+			ids := strings.Split(first, ",")
+			if !slices.ContainsFunc(ids, func(s string) bool { return !kernel.IsCriterionID(s) }) {
+				cited, text = ids, after
+			}
+		}
 		if id != "" && text != "" {
-			r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text})
+			r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text, Criteria: cited})
 		}
 	}
 	if exit < 0 {

@@ -3,10 +3,13 @@ package kernel
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
-// CheckFields evaluates declared field obligations against supplied work fields.
+// CheckFields evaluates declared field obligations against supplied work
+// fields. Operators: present, equal, matches, and in (every line of the value
+// is one of the comma-separated values).
 func CheckFields(checks []Check, fields map[string]string) error {
 	if fields == nil {
 		fields = map[string]string{}
@@ -39,6 +42,14 @@ func CheckFields(checks []Check, fields map[string]string) error {
 			pattern := regexp.MustCompile(check.Value)
 			if !pattern.MatchString(value) {
 				out = append(out, diagnostic("", location, fmt.Sprintf("field %q must match %q, got %q", check.Field, check.Value, value), "the station obligation is not satisfied", "correct the field value before advancing"))
+			}
+		case "in":
+			// Every line of the value must be one of the comma-separated values.
+			allowed := strings.Split(check.Value, ",")
+			for _, v := range strings.Split(value, "\n") {
+				if v = strings.TrimSpace(v); v != "" && !slices.Contains(allowed, v) {
+					out = append(out, diagnostic("", location, fmt.Sprintf("field %q: %q is not one of %s", check.Field, v, strings.Join(allowed, ", ")), "the station obligation is not satisfied", "use one of the allowed values"))
+				}
 			}
 		}
 	}
