@@ -1,0 +1,208 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+// trainLedger is a ledger with a story workflow (code -> approved, a wait)
+// and a train workflow: select at approved, merge, a gated isolate
+// station, land. Principals: dev (developer), m1 and m2 (driver).
+func trainLedger(t *testing.T) (*Factory, *time.Time) {
+	t.Helper()
+	f := ownedLedger(t)
+	now := time.Now()
+	f.Clock = func() time.Time { return now }
+	for name, roles := range map[string][]string{"dev": {"developer"}, "m1": {DriverRole}, "m2": {DriverRole}} {
+		if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	story := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
+		"code":     {Role: "developer", Task: "code", Worktree: true, Next: "approved"},
+		"approved": {Wait: "candidate", Next: "done"},
+		"done":     {Terminal: true}}}
+	train := kernel.Flow{Name: "ship", Kind: "candidate", Prefix: "cnd", Version: 1, Start: "gather", Stations: map[string]kernel.Station{
+		"gather": {Action: "select", Select: kernel.Selection{Kind: "story", Station: "approved", Max: 2}, Next: "merge"},
+		"merge":  {Action: "merge", Extract: "code", Next: "check"},
+		"check":  {Action: "isolate", Gates: []string{"it"}, Extract: "code", Failure: "merge", Rounds: 2, Next: "land"},
+		"land":   {Action: "land", Command: "land", Failure: "merge", Rounds: 1, Next: "done"},
+		"done":   {Terminal: true}}}
+	p := process(story, train)
+	p.Gates = map[string]kernel.Gate{"it": {Kind: "check", Command: "it", Mode: kernel.Enforce}}
+	p.Members["self"] = kernel.Member{Commands: map[string]string{"it": "true", "land": "true"}}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	return f, &now
+}
+
+var raised int
+
+// approvedStory works a story to approved with recorded revision rev.
+func approvedStory(t *testing.T, f *Factory, rev string) string {
+	t.Helper()
+	raised++
+	r, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Body: "## Intent\ns\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := f.Claim("dev", Claim{Item: r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := it.Lease.Epoch
+	for _, step := range []func() error{
+		func() error { return f.RecordWorktree("dev", r.ID, n, "story/"+r.ID, revB) },
+		func() error { return f.Push("dev", r.ID, n, "", rev) },
+		func() error { return f.PushConfirmed("dev", r.ID, n, rev) },
+		func() error { _, err := f.Present("dev", r.ID, n, rev); return err },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := f.Snapshot()
+	if err := f.AdvanceUngated(s, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
+}
+
+func passing(gate, rev, base string) CheckResult {
+	return CheckResult{Gate: gate, Kind: "check", Mode: kernel.Enforce, Result: "pass", Revision: rev, Base: base, Policy: revA,
+		GateDigest: BlobDigest([]byte("g")), Output: BlobDigest([]byte("o"))}
+}
+
+func TestTrainLockFenceAndLanding(t *testing.T) {
+	f, now := trainLedger(t)
+	a := approvedStory(t, f, revC)
+	b := approvedStory(t, f, revD)
+	sel := TrainStep{Step: StepSelect, Stories: []string{a, b}}
+	if _, err := f.OpenTrain("bob", "ship", "self", sel); err == nil {
+		t.Fatal("a person opened a train")
+	}
+	if _, err := f.OpenTrain("dev", "ship", "self", sel); err == nil {
+		t.Fatal("a principal without role driver opened a train")
+	}
+	if _, err := f.OpenTrain("m1", "delivery", "self", sel); err == nil {
+		t.Fatal("a workflow that does not select opened as a train")
+	}
+	c, err := f.OpenTrain("m1", "ship", "self", sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Station != "merge" || len(c.Train.Stories) != 2 || c.Train.Revisions[a] != revC || c.Train.Branch != "candidate/"+c.ID {
+		t.Fatalf("opened %+v %+v", c, c.Train)
+	}
+	if _, err := f.OpenTrain("m2", "ship", "self", TrainStep{}); !errors.Is(err, ErrTrainLocked) {
+		t.Fatalf("second candidate for the member main: %v", err)
+	}
+	if _, err := f.ClaimTrain("m2", c.ID); !errors.Is(err, ErrLeased) {
+		t.Fatalf("claimed a live train lease: %v", err)
+	}
+	merged := TrainStep{Step: StepMerged, Base: revA, Revision: revB, Stories: []string{a, b}}
+	if err := f.RecordTrain("m2", c.ID, 1, merged); !errors.Is(err, ErrFenced) {
+		t.Fatalf("a non-holder recorded a step: %v", err)
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepLanded, Revision: revB}); err == nil {
+		t.Fatal("landed at the merge station")
+	}
+	// The holder's lease lapses: m2 claims, m1 is fenced.
+	*now = now.Add(LeaseSeconds*time.Second + time.Second)
+	c2, err := f.ClaimTrain("m2", c.ID)
+	if err != nil || c2.Lease.Epoch != 2 {
+		t.Fatalf("claim after expiry: %v", err)
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, merged); !errors.Is(err, ErrFenced) {
+		t.Fatalf("the fenced holder recorded a step: %v", err)
+	}
+	if err := f.RecordTrain("m2", c.ID, 2, merged); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordTrain("m2", c.ID, 2, TrainStep{Step: StepTested, Results: []CheckResult{passing("it", revC, revA)}}); err == nil {
+		t.Fatal("evidence of another revision was accepted")
+	}
+	if err := f.RecordTrain("m2", c.ID, 2, TrainStep{Step: StepTested, Results: []CheckResult{passing("it", revB, revA)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordTrain("m2", c.ID, 2, TrainStep{Step: StepLanded, Revision: revC}); err == nil {
+		t.Fatal("landed a revision other than the tested one")
+	}
+	if err := f.RecordTrain("m2", c.ID, 2, TrainStep{Step: StepLanded, Revision: revB}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	for _, id := range []string{a, b} {
+		if it := s.Items[id]; !it.Done || it.Revision != revB || it.Station != "done" {
+			t.Fatalf("%s after landing: %+v", id, it)
+		}
+	}
+	if it := s.Items[c.ID]; !it.Done || it.Lease != nil || it.Train.Landed != revB {
+		t.Fatalf("candidate after landing: %+v", it)
+	}
+	// The lock is free again.
+	d := approvedStory(t, f, revD)
+	if _, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{d}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrainExtractRebuildAndHold(t *testing.T) {
+	f, _ := trainLedger(t)
+	a := approvedStory(t, f, revC)
+	b := approvedStory(t, f, revD)
+	c, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{a, b}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A conflict at merge: the story returns to code with no round; the
+	// candidate stays at merge without it.
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepExtract, Story: b, Cause: "conflict"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	if s.Items[b].Station != "code" || s.Items[c.ID].Station != "merge" || len(s.Items[c.ID].Train.Stories) != 1 || s.Items[c.ID].Rejections["merge"] != 0 {
+		t.Fatalf("after conflict: %s %+v", s.Items[b].Station, s.Items[c.ID])
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepMerged, Base: revA, Revision: revB, Stories: []string{a}}); err != nil {
+		t.Fatal(err)
+	}
+	failing := passing("it", revB, revA)
+	failing.Result = "reject"
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepTested, Results: []CheckResult{failing}}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if it := s.Items[c.ID]; it.Station != "check" || it.Train.Failed != revB {
+		t.Fatalf("an enforced rejection did not stay for isolation: %+v", it.Train)
+	}
+	// Extracting the last story sends the candidate back to its start.
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepExtract, Story: a, Cause: "integration"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if it := s.Items[c.ID]; it.Station != "gather" || len(it.Train.Stories) != 0 || it.Rejections["check"] != 1 {
+		t.Fatalf("emptied candidate: %+v %+v", it, it.Train)
+	}
+	// A hold releases the lock for a replacement.
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepHold, Cause: "interaction"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if it := s.Items[c.ID]; it.Hold == nil || it.Lease != nil {
+		t.Fatalf("hold: %+v", it)
+	}
+	e := approvedStory(t, f, revD)
+	if _, err := f.OpenTrain("m2", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{e}}); err != nil {
+		t.Fatalf("a held candidate kept the lock: %v", err)
+	}
+	if !strings.Contains(s.Items[c.ID].Hold.Obligation, "interaction") {
+		t.Fatal(s.Items[c.ID].Hold)
+	}
+}
