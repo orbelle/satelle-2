@@ -52,17 +52,25 @@ func TestTimeoutAndQueue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Millisecond)
 	defer cancel()
 	c := check{timeout: 10 * time.Millisecond, definition: kernel.Gate{Builtin: "fields"}}
-	var r factory.CheckResult
-	c.execute(ctx, "", &factory.Item{}, &r)
-	if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS < 50 || r.MS != 0 {
-		t.Fatalf("queue: %+v", r)
+	f := &factory.Factory{Dir: home}
+	results, err := executeSuite(ctx, f, "", &factory.Item{}, []check{{name: "one"}, c, {name: "two"}}, factory.CheckResult{Result: "pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []factory.CheckResult{results[0], results[2]} {
+		if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS < 50 || r.QueuedMS != results[0].QueuedMS || r.MS != 0 {
+			t.Fatalf("queue: %+v", results)
+		}
+	}
+	if results[1].Result != "pass" || results[1].QueuedMS != 0 {
+		t.Fatalf("fields: %+v", results[1])
 	}
 	if err := slot.Close(); err != nil {
 		t.Fatal(err)
 	}
 	c.command = "echo starting; sleep 10; echo too-late"
 	c.timeout = 200 * time.Millisecond
-	r = factory.CheckResult{Gate: "slow"}
+	r := factory.CheckResult{Gate: "slow"}
 	out := c.runCommand(t.Context(), home, &r)
 	if r.Result != "reject" || r.Cause != "timeout" || strings.Contains(string(out), "too-late") {
 		t.Fatalf("timeout: %+v %q", r, out)

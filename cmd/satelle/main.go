@@ -86,7 +86,7 @@ func run(ctx context.Context) error {
 		}
 		return harnessCommand(op, args)
 	}
-	if handled, err := kernelCommand(op, flag.Args()[1:], globals{dir: *dir, actor: *actor}); handled {
+	if handled, err := kernelCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor}); handled {
 		return err
 	}
 	rest := flag.Args()

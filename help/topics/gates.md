@@ -49,8 +49,9 @@ With hub grants: an approval role no non-performer holds.
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
 check; put the test check first, so a reviewer is never the first to find a failing test.
 
-STATUS IN THIS BUILD: checks run in observe mode. A fields-only intake station runs at placement. Other
-presentations use the local runner; automatic dispatch and judge, approval and word gates come later.
+STATUS IN THIS BUILD: checks run in observe mode. A fields-only start station runs at story new,
+without waiting for the host suite slot. Policy apply places existing stories without running gates.
+Other presentations use the local runner; dispatch and judge, approval and word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines. Once the shell starts, nonzero

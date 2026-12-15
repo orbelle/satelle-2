@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -31,11 +30,12 @@ type globals struct{ dir, actor string }
 
 // kernelCommand runs the schema 3 commands: help, policy, principal and
 // story. It reports false for any other command, which main handles.
-func kernelCommand(op string, args []string, g globals) (bool, error) {
+func kernelCommand(ctx context.Context, op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
 		"classify": classifyCommand,
 		"doctor":   doctorCommand,
-		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
+		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand,
+		"story": func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil
@@ -131,7 +131,7 @@ func storyUsage() error {
 	return errors.New("usage: satelle story new FILE|- | satelle story done ID --revision SHA")
 }
 
-func storyCommand(args []string, g globals) error {
+func storyCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) == 0 {
 		return storyUsage()
 	}
@@ -144,7 +144,7 @@ func storyCommand(args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		return storyNew(dir, project, g.actor, args[1])
+		return storyNew(ctx, dir, project, g.actor, args[1])
 	case "done":
 		flags := flag.NewFlagSet("story done", flag.ContinueOnError)
 		revision := flags.String("revision", "", "the landed commit")
@@ -246,7 +246,6 @@ func policyCommand(args []string, g globals) error {
 	fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
 	for _, p := range rep.Placed {
 		fmt.Printf("placed %s at %s/%s\n", p.Item, p.Workflow, p.Station)
-		runIntakeChecks(f, repo, p.Item)
 	}
 	for _, u := range rep.Unplaced {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
@@ -288,10 +287,4 @@ func principalCommand(args []string, g globals) error {
 	out, _ := json.Marshal(p)
 	fmt.Printf("principal %s: %s (granted by %s)\n", args[1], out, actor)
 	return nil
-}
-
-func runIntakeChecks(f *factory.Factory, repo, id string) {
-	if err := gate.Intake(context.Background(), f, repo, id); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", id, err)
-	}
 }

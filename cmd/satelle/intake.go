@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
@@ -18,7 +20,7 @@ import (
 // writes the ID back into FILE's front matter. The actor is -actor when
 // given, else the principal mapped to this OS user. project is the .satelle
 // directory whose satelle.toml declares the members ("" for a bare ledger).
-func storyNew(dir, project, actor, path string) error {
+func storyNew(ctx context.Context, dir, project, actor, path string) error {
 	var data []byte
 	var info os.FileInfo
 	var err error
@@ -71,7 +73,9 @@ func storyNew(dir, project, actor, path string) error {
 	}
 	fmt.Println(r.ID)
 	if project != "" && r.Item.Station != "" {
-		runIntakeChecks(f, filepath.Dir(project), r.ID)
+		if err := gate.Intake(ctx, f, filepath.Dir(project), r.ID); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", r.ID, err)
+		}
 	}
 	if path == "-" || st.ID != "" {
 		return nil

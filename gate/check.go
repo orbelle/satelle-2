@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -27,9 +28,12 @@ func Run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	return run(ctx, f, control, id, base, revision, false)
 }
 
-// Intake presents a fields-only start station at placement (SPEC 11), before
+// Intake presents a fields-only start station at story new (SPEC 11), before
 // a worktree exists. Leave work requiring a performer or action to the driver.
 func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	_, err := run(ctx, f, control, id, "", "", true)
 	return err
 }
@@ -99,18 +103,53 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 		}
 		checks = append(checks, c)
 	}
-	results := make([]factory.CheckResult, 0, len(checks))
-	for _, c := range checks {
-		r := factory.CheckResult{Gate: c.name, Kind: "check", Policy: p.Revision, Revision: revision, Base: base, GateDigest: c.digest(), Command: c.command, Result: "pass"}
-		output := c.execute(ctx, control, it, &r)
-		r.Output, err = f.PutBlob(output)
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, r)
+	if intake && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	results, err := executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
+	if err != nil {
+		return nil, err
 	}
 	if err := f.RecordChecks(s, id, results); err != nil {
 		return nil, err
+	}
+	return results, nil
+}
+
+// One queue admission covers all tree checks in the presentation. Report
+// that same delay on each, outside its timeout. No slot for field predicates.
+func executeSuite(ctx context.Context, f *factory.Factory, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
+	var slot *os.File
+	var queueErr error
+	var queuedMS int64
+	results := make([]factory.CheckResult, 0, len(checks))
+	for _, c := range checks {
+		r := seed
+		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
+		fields := c.definition.Builtin == "fields"
+		if !fields {
+			if slot == nil && queueErr == nil {
+				queued := time.Now()
+				slot, queueErr = acquire(ctx)
+				queuedMS = time.Since(queued).Milliseconds()
+				if slot != nil {
+					defer slot.Close()
+				}
+			}
+			r.QueuedMS = queuedMS
+		}
+		var output []byte
+		if !fields && queueErr != nil {
+			output = unavailable(&r, "queue", queueErr)
+		} else {
+			output = c.execute(ctx, control, it, &r)
+		}
+		sum, err := f.PutBlob(output)
+		if err != nil {
+			return nil, err
+		}
+		r.Output = sum
+		results = append(results, r)
 	}
 	return results, nil
 }
@@ -147,13 +186,6 @@ func (c check) digest() string {
 }
 
 func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
-	queued := time.Now()
-	slot, err := acquire(ctx)
-	r.QueuedMS = time.Since(queued).Milliseconds()
-	if err != nil {
-		return unavailable(r, "queue", err)
-	}
-	defer slot.Close()
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
 	if c.definition.Builtin == "fields" {
