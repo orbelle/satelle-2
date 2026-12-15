@@ -82,8 +82,10 @@ Operator
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
+    satelle status                                 the human monitor frame (same as satelle tui --once)
+    satelle status --json                          the monitor frame as JSON
+    satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle status --json                          the monitor frame; plain status prints the full ledger on the hub
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,

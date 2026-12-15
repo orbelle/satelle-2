@@ -41,6 +41,7 @@ func packRepo(t *testing.T, c *cli) (repo, project string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "planner,developer,intake")
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	return repo, project
@@ -123,7 +124,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 			t.Errorf("finding lacks %q: %s", want, r.Findings[0].Text)
 		}
 	}
-	if r := results[legacy]; r.Result != "reject" || refusals[legacy] != 1 || s.Items[legacy].Station != "plan" || !strings.Contains(r.Findings[0].Text, `"description" is required`) {
+	if r := results[legacy]; r.Result != "reject" || refusals[legacy] != 1 || s.Items[legacy].Station != "code" || !strings.Contains(r.Findings[0].Text, `"description" is required`) {
 		t.Fatalf("legacy story under the pack: %+v (%d would_refuse)", r, refusals[legacy])
 	}
 	if it := s.Items[goodID]; len(it.Criteria) != 2 || it.Criteria[0].ID != "AC1" || !strings.HasPrefix(it.Criteria[0].Text, "Given <a context>") {
@@ -142,8 +143,8 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 	for _, row := range fr.Stories {
 		rows[row.ID] = row
 	}
-	if g, b := rows[goodID], rows[badID]; g.Criteria != 2 || g.Category != "feature" || strings.Join(g.Tags, ",") != "surface:cli" || g.Station != "plan" ||
-		b.Criteria != 3 || b.Station != "plan" || b.WouldRefuse != 1 {
+	if g, b := rows[goodID], rows[badID]; g.Criteria != 2 || g.Category != "feature" || strings.Join(g.Tags, ",") != "surface:cli" || g.Station != "code" ||
+		b.Criteria != 3 || b.Station != "code" || b.WouldRefuse != 1 {
 		t.Fatalf("frame rows: %+v %+v", g, b)
 	}
 

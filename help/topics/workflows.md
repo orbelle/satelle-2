@@ -26,7 +26,9 @@ FORMAT
 
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
-    [agents.<name>] harness, family, model, launch = [argv with {prompt} {settings} {session} {dir} {context}]
+    [agents.<name>] harness, family, model, launch = [argv]
+      performer placeholders: {prompt} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
+      reviewer/judge placeholders: {prompt} {session} {settings} only (validate rejects unexpanded placeholders)
       cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
@@ -117,6 +119,17 @@ DIAGNOSTICS (satelle validate)
 Errors: an undeclared route, gate, agent or command; a required station unreachable from start; a terminal with
 routes; a tree-writing station with no scope builtin before the next writer or review; a station with gates and a
 return but no positive rounds (every gated return, approval included); a workflow whose name, kind, prefix or
-version is missing. With hub grants: an agent station whose agent lacks its role.
+version is missing; a station command rejected by the harness-rule generator (shell chaining/substitution or on
+the never-list); a launch or launcher placeholder that launcher does not expand; any station type this build
+cannot perform (below). With hub grants: an agent station whose agent lacks its role, or an approval gate with
+no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
 no-process-route, no-andon; an unreachable station.
+
+STATUS IN THIS BUILD (station types not built yet)
+
+- Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
+- Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
+- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built (validate errors).
+- action = "select", "merge", "isolate" or "land" (release-train candidate stations): stage 14, not built (validate errors).
+- wait = "..." (e.g. approved = { wait = "candidate" }): driver waits at this station until stage 14 builds the trigger.

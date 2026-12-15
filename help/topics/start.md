@@ -119,7 +119,16 @@ substrate workflow, satelle help kaikaku) and no-andon (no request policy: satel
 
 STATUS IN THIS BUILD
 
-Built: init, validate, policy apply, story new and story done, principal add, advisory accept, version, install,
-status --json, help, check gates, and the driver (satelle serve) that selects, claims, launches and moves work.
-Not yet: judge and approval gates (a judge station waits), harness hooks beyond what satelle install offers,
-pack list/show/add (copy the files above by hand), requests.
+Built: init, validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
+install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
+--observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
+judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, and the driver
+(satelle serve).
+Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
+satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
+Station types not built in this build (validate reports an error for the first four):
+- Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
+- Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
+- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built yet.
+- action = "select", "merge", "isolate" or "land" (release-train candidate stations): stage 14, not built yet.
+- wait = "..." (e.g. approved = { wait = "candidate" }): waits in the driver until its trigger is built.

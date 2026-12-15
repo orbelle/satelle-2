@@ -80,6 +80,13 @@ done={terminal=true}
 		!strings.Contains(plain, id) || !strings.Contains(plain, other) || plain != strings.Join(tui.Render(want, tui.View{}, 80, 0), "\n")+"\n" {
 		t.Fatal(plain)
 	}
+	if statusPlain := c.run(project, true, "", "status"); statusPlain != plain {
+		t.Fatalf("plain status differs from tui --once:\nstatus:\n%s\ntui:\n%s", statusPlain, plain)
+	}
+	var raw factory.State
+	if err := json.Unmarshal([]byte(c.run(project, true, "", "status", "--raw")), &raw); err != nil || raw.Policy == nil || raw.Policy.Revision != rev {
+		t.Fatalf("status --raw: %v %+v", err, raw.Policy)
+	}
 	if mine := c.expect(0, root, "tui", "--mine", "--once"); !strings.Contains(mine, id) || strings.Contains(mine, other) {
 		t.Fatal(mine)
 	}

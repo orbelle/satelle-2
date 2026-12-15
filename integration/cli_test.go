@@ -15,6 +15,7 @@ import (
 // Separate processes must agree on both the work and the evidence after every
 // command. Use the same example adapter a new operator can run locally.
 func TestDisposableFactoryCLI(t *testing.T) {
+	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin, adapter := testutil.Executable(root, "satelle"), testutil.Executable(root, "labels")
 	build := exec.Command("go", "build", "-trimpath", "-o", root, "../cmd/satelle", "../examples/labels")
@@ -54,7 +55,7 @@ func TestDisposableFactoryCLI(t *testing.T) {
 	do("publisher", `{"Op":"release","ID":"both"}`)
 	do("evaluator", `{"Op":"close","ID":"welcome"}`)
 	var state factory.State
-	if err := json.Unmarshal(call("", "status"), &state); err != nil {
+	if err := json.Unmarshal(call("", "status", "--raw"), &state); err != nil {
 		t.Fatal(err)
 	}
 	candidate := state.Candidates["both"]

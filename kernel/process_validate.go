@@ -30,6 +30,8 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 	_, kinds := p.Kinds()
 	out = append(out, kinds...)
 	out = append(out, p.diagnoseShapes()...)
+	out = append(out, p.diagnoseStationCommands()...)
+	out = append(out, p.diagnoseLaunchPlaceholders()...)
 	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
 		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
 	}
@@ -135,6 +137,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 		if st.Worktree {
 			out = append(out, p.diagnoseOutput(file, f, name)...)
 		}
+		out = append(out, diagnoseBuildSupport(file, name, loc, st)...)
 		if st.Action == "select" || st.Extract != "" {
 			out = append(out, p.diagnoseSelection(file, loc, f, st)...)
 		}
@@ -172,7 +175,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 						}
 					}
 					if len(legal) < max(1, g.Panel) {
-						out = append(out, warning(file, at, "no-independent-check: approval lacks an independent reviewer agent", "the approval cannot run", "grant the role to an agent of another family in the roster"))
+						out = append(out, diagnostic(file, at, "no-independent-check: approval lacks an independent reviewer agent", "the approval cannot run", "grant the role to an agent of another family in the roster"))
 					}
 				}
 			}
@@ -182,6 +185,40 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 		out = append(out, warning(file, "stations", "no-independent-check: no independent judge", "performers' work lacks review by another family", "add a judge gate with a roster outside all performer families"))
 	}
 	return out
+}
+
+func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
+	var out Diagnostics
+	if len(st.Outputs) > 0 {
+		out = append(out, diagnostic(file, loc+".outputs",
+			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),
+			"the station can never present and items wait here forever",
+			"remove outputs until satelle attach is built"))
+	}
+	if st.Performed() && !st.Worktree {
+		out = append(out, diagnostic(file, loc+".worktree",
+			fmt.Sprintf("agent station %q declares no worktree; tree-less agent stations need \"satelle attach\" to present (not built in this build; built in a later stage with satelle attach)", name),
+			"the driver cannot present a tree-less agent station and items wait here forever",
+			"set worktree = true (with scope and a scope gate) or remove this station until satelle attach is built"))
+	}
+	if st.Action != "" && st.Action != "apply" {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("action %q is not implemented in this build (built by %s)", st.Action, actionBuilder(st.Action)),
+			"the driver cannot perform this action and items wait here forever",
+			"remove the action or station until that stage is built (only action = \"apply\" is implemented in this build)"))
+	}
+	return out
+}
+
+func actionBuilder(action string) string {
+	switch action {
+	case "rebase":
+		return "driver pr-station / stage 7 (SPEC 11)"
+	case "select", "merge", "isolate", "land":
+		return "stage 14 release-train (SPEC 14)"
+	default:
+		return "no planned stage (supported in this build: apply; planned: rebase in stage 7, select/merge/isolate/land in stage 14)"
+	}
 }
 
 // Selection and extraction refer to the selected kind, not to the candidate

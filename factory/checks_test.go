@@ -138,3 +138,135 @@ func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
 		}
 	}
 }
+
+// D7: an approved item records its approved revision and approver; a rejected
+// approval in observe mode does not, and a new pushed revision invalidates it.
+func TestApprovalRecordsRevisionAndApprover(t *testing.T) {
+	f := ownedLedger(t)
+	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "gemini", kernel.Principal{Roles: []string{"reviewer"}}); err != nil {
+		t.Fatal(err)
+	}
+	flow := kernel.Flow{
+		Name: "delivery", Kind: StoryKind, Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{
+			"code":     {Role: "developer", Agent: "claude", Worktree: true, Scope: kernel.Scope{Write: []string{"**"}}, Next: "approval"},
+			"approval": {Gates: []string{"approve"}, Failure: "code", Rounds: 2, Next: "approved"},
+			"approved": {Wait: "candidate", Next: "done"},
+			"done":     {Terminal: true},
+		},
+	}
+	p := process(flow)
+	p.Gates = map[string]kernel.Gate{"approve": {Kind: "approval", Role: "reviewer"}}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := f.PutBlob([]byte("APPROVED"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := strings.Repeat("1", 40)
+	rev1 := strings.Repeat("2", 40)
+	rev2 := strings.Repeat("3", 40)
+
+	setupAtApproval := func(title string) (string, *State, Presentation) {
+		t.Helper()
+		story, err := f.NewStory("bob", StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := f.Claim("claude", Claim{Item: story.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		epoch := claimed.Lease.Epoch
+		if err := f.RecordWorktree("claude", story.ID, epoch, "story/"+story.ID, base); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Push("claude", story.ID, epoch, "", rev1); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.PushConfirmed("claude", story.ID, epoch, rev1); err != nil {
+			t.Fatal(err)
+		}
+		pres, err := f.Present("claude", story.ID, epoch, rev1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.AdvanceUngated(s, story.ID); err != nil {
+			t.Fatal(err)
+		}
+		s, err = f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return story.ID, s, pres
+	}
+
+	// Passing approval records Revision and ApprovedBy on the item.
+	id, s, pres := setupAtApproval("approved story")
+	passRes := []CheckResult{{
+		Gate: "approve", Kind: "approval", Mode: kernel.Enforce, Result: "pass",
+		Revision: rev1, Base: base, Policy: revA, GateDigest: sum, Output: sum, Presented: pres.Seq,
+		Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Session: "s1", Prompt: sum, Context: sum, Output: sum, Result: "pass"}},
+	}}
+	if err := f.RecordReviews(s, id, passRes); err != nil {
+		t.Fatal(err)
+	}
+	s, err = f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := s.Items[id]; it.Station != "approved" || it.Revision != rev1 || it.ApprovedBy != "gemini" {
+		t.Fatalf("approved item missing revision/approver: %+v", it)
+	}
+
+	// A rejected approval in observe mode advances without marking the item approved.
+	id2, s2, pres2 := setupAtApproval("observe rejected")
+	rejRes := []CheckResult{{
+		Gate: "approve", Kind: "approval", Mode: kernel.Observe, Result: "reject",
+		Revision: rev1, Base: base, Policy: revA, GateDigest: sum, Output: sum, Presented: pres2.Seq,
+		Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Session: "s2", Prompt: sum, Context: sum, Output: sum, Result: "reject"}},
+	}}
+	if err := f.RecordReviews(s2, id2, rejRes); err != nil {
+		t.Fatal(err)
+	}
+	s2, err = f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := s2.Items[id2]; it.Station != "approved" || it.Revision != "" || it.ApprovedBy != "" {
+		t.Fatalf("observe-rejected item falsely marked approved: %+v", it)
+	}
+
+	// A new commit pushed on a reworked story invalidates the recorded approval.
+	if err := f.update(func(st *State) error {
+		st.Items[id].Station = "code"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Push("claude", id, claimed.Lease.Epoch, rev1, rev2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.PushConfirmed("claude", id, claimed.Lease.Epoch, rev2); err != nil {
+		t.Fatal(err)
+	}
+	s, err = f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := s.Items[id]; it.Revision != "" || it.ApprovedBy != "" {
+		t.Fatalf("new commit did not invalidate approval: %+v", it)
+	}
+}

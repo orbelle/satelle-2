@@ -26,6 +26,7 @@ type claudeRepo struct {
 
 func newClaudeRepo(t *testing.T) *claudeRepo {
 	t.Helper()
+	clearSatelleEnv(t)
 	dir := testutil.TempDir(t)
 	bin := testutil.Executable(dir, "satelle")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
@@ -61,7 +62,7 @@ func (c *claudeRepo) satelle(stdin []byte, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = c.root, bytes.NewReader(stdin)
-	cmd.Env = append(os.Environ(), gitEnv(filepath.Dir(c.root))...)
+	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.t.Fatalf("satelle %v: %v %s", args, err, out)
@@ -156,7 +157,7 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 	if n := len(c.events("would_refuse")); n != 0 {
 		t.Fatalf("blank install: %d would_refuse", n)
 	}
-	if st := c.satelle(nil, "status"); !strings.Contains(st, "session.seen") {
+	if st := c.satelle(nil, "status", "--raw"); !strings.Contains(st, "session.seen") {
 		t.Fatal("status does not show the recorded session")
 	}
 	// uninstall leaves the repository as it was
