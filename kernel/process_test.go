@@ -192,6 +192,37 @@ func TestChecksOnNormalPath(t *testing.T) {
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), "scope gate")
 }
 
+func TestValidateCommandIsTheProcessRoute(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{
+			"validate": "satelle validate --rev",
+		}}}},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"scope":    {Kind: "check", Builtin: "scope"},
+			"validate": {Kind: "check", Command: "validate"},
+		}},
+		Workflows: map[string]Flow{
+			"substrate": {Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "propose",
+				Stations: map[string]Station{
+					"propose":  {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "validate"},
+					"validate": {Gates: []string{"scope", "validate"}, Failure: "propose", Rounds: 2, Next: "apply"},
+					"apply":    {Action: "apply", Next: "done"},
+					"done":     {Terminal: true},
+				}},
+			"correction": {Name: "correction", Kind: "story", Prefix: "sto", Version: 1, Start: "done",
+				Stations: map[string]Station{"done": {Terminal: true}}},
+		},
+	}
+	p.Jidoka.Correction = "correction"
+	p.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{"ask": {Mode: "decision", Role: "operator", Version: 1}}
+	if got := p.Diagnose(nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
 func TestReferencesAcrossDeclarations(t *testing.T) {
 	p := Process{
 		Repository: Repository{Name: "demo", Members: map[string]Member{

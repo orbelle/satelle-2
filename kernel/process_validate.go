@@ -259,12 +259,33 @@ func (p Process) processRoute(f Flow) bool {
 			wrote, validated = p.writesProcess(st.Scope), false
 		}
 		for _, key := range st.Gates {
-			g := p.Gates[key]
-			if wrote && g.Kind == "check" && g.Builtin == "policy-validate" {
+			if wrote && p.policyValidate(p.Gates[key]) {
 				validated = true
 			}
 		}
 		if validated && st.Action == "apply" {
+			return true
+		}
+	}
+	return false
+}
+
+// policyValidate is the check that reads a candidate revision: the
+// policy-validate builtin, or a named command that runs satelle validate
+// (the kaikaku pack's "satelle validate --rev"). Advisories from that
+// command are listed; errors fail it.
+func (p Process) policyValidate(g Gate) bool {
+	if g.Kind != "check" {
+		return false
+	}
+	if g.Builtin == "policy-validate" {
+		return true
+	}
+	if g.Command == "" {
+		return false
+	}
+	for _, member := range p.Members {
+		if strings.HasPrefix(strings.TrimSpace(member.Commands[g.Command]), "satelle validate") {
 			return true
 		}
 	}
