@@ -1,51 +1,177 @@
-# One hosted writer, many replicas
+# Hub image contract and hosting runbook
 
-Use one Fly Machine and one encrypted volume per factory. The image has no
-shell, checkout or Git. Git carries code; the hub carries the ledger, grants
-and blobs. **All principals can read all ledger data and blobs.** Keep owner
-credentials off agent accounts. Use the same Satelle build on all machines.
+One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
+ships the container image and performs routine image-only swaps when configured;
+infrastructure (`satelle-server-infra`, or your own host) owns runtime
+configuration, volumes, public addresses, TLS termination, secrets, the first
+deploy, backups, and teardown.
 
-## 1. Create and deploy
+The image has no shell, checkout, or Git. Git carries code; the hub carries the
+ledger, authority grants, token lookup files, and blobs. **All principals can
+read all ledger data and blobs.** Keep owner credentials off agent accounts.
+Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
-For a new app, choose an available region (`fly platform regions`) and set
-`primary_region` in fly.toml accordingly. The checked-in `syd` is for the
-existing trial volume; if unavailable for new volumes try `sin` or `nrt`.
-Use a unique app name. From the source directory, with shell tracing off:
+## Image contract (consumed by infrastructure)
 
-    APP=my-unique-hub
-    REGION=sin
-    URL=https://$APP.fly.dev
-    umask 077
-    KEYS="$HOME/private-$APP"
-    mkdir -m 700 "$KEYS"
-    fly apps create "$APP"
-    fly volumes create hub_data --size 1 --region "$REGION" -a "$APP"
-    openssl rand -hex 32 > "$KEYS/seed"
-    sed 's/^/SATELLE_SEED_TOKEN=/' "$KEYS/seed" | fly secrets import --stage -a "$APP"
-    fly deploy --ha=false --local-only -a "$APP"
-    fly machines list -a "$APP"
-    fly ips list -a "$APP"
-    curl -fsS "$URL/healthz"
+### Image and tags
 
-Keep the private directory outside Git. Use Fly's shared IPv4 (if absent:
-`fly ips allocate-v4 --shared -a "$APP"`), not a dedicated IP. Verify exactly
-one machine with /data mounted writable by UID 10001. Never scale out; use
-immediate replacements. Health is empty HTTP 200 even before seeding.
-Fly terminates HTTPS with its fly.dev certificate and forwards to the guest's
-private IPv4 on 8080. Restrict listener access to the trusted proxy; it must
-overwrite X-Forwarded-Proto with https. The header is not authentication.
+- **Image:** `ghcr.io/orbelle/satelle-2-hub`
+- **Tags:** `:<commit-sha>` (immutable, built from `main`) and `:main` (latest
+  `main` build).
+- **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image built
+  from the root `Dockerfile` by `.github/workflows/image.yml` on pushes to `main`
+  that change image inputs.
+- **Automated image swap:** when repository variable `HUB_FLY_APP` and secret
+  `FLY_API_TOKEN` are set, `.github/workflows/image.yml` also pushes the exact
+  same image to `registry.fly.io/<HUB_FLY_APP>` (tagged `:<commit-sha>` and
+  `:main`) and, once infrastructure has created the single machine, swaps only
+  the image (`--image`, no `--config`). Without `HUB_FLY_APP` the deploy job is
+  skipped.
 
-**Existing hosted volume:** back up first. Skip creation and seeding. Redeploy
-against its app and region; both old flat /data and new /data/authority layouts
-work. For a changed public URL use fresh clones and the existing tokens after
-syncing any pending observations and comparing heads. Do not edit pinned URLs.
+### Process, user, and flags
 
-## 2. Move the local ledger once
+- **User:** non-root UID/GID `10001:10001`.
+- **Entrypoint:** `["/satelle", "hub", "serve"]`
+- **Default command (proxy mode):**
+  `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`
+- **Proxy mode behaviour:**
+  - `--addr private:8080` resolves the container's single private IPv4 interface
+    and refuses wildcard (`0.0.0.0`, `[::]`) and public addresses. If the
+    container has multiple private IPv4 interfaces, pass `--addr <private-ip>:8080`.
+  - Expects a trusted upstream proxy on the private network that terminates
+    HTTPS on port 443 (`force_https`) and overwrites `X-Forwarded-Proto` with
+    `https`. Requests to endpoints other than `/healthz` without a single
+    `X-Forwarded-Proto: https` header are rejected with HTTP `403`. The header
+    is a transport sanity check, not authentication; restrict network access to
+    the private listener to the proxy alone.
+- **Signals and timeouts:** exits cleanly on `SIGINT` or `SIGTERM`. HTTP
+  timeouts are `ReadHeaderTimeout: 5s`, `ReadTimeout: 5m`, `IdleTimeout: 1m`.
+- **Direct-TLS alternative (self-hosted without a proxy):** override `CMD` to
+  `--addr <host>:8443 --data /data --tls-cert <cert> --tls-key <key>`.
+  `--behind-proxy` and `--tls-cert`/`--tls-key` are mutually exclusive.
 
-In the control checkout stop drivers and the old listener, finish live leases,
-back up .satelle/runtime, and note the hub ID and head from `satelle status --json`.
-For a new factory run `satelle init` first and commit the tracked .satelle files
-including .gitignore. As the local owner (replace ME with the principal):
+### Listening port
+
+- **Internal port:** TCP `8080` (`EXPOSE 8080`) on the container's private IPv4
+  address.
+- **Public ingress:** HTTPS on TCP `443` terminated at the upstream proxy,
+  forwarding HTTP to internal port `8080`. A shared IPv4 address (plus IPv6)
+  is sufficient; no dedicated IPv4 is required in proxy mode.
+
+### Health check
+
+- **Path:** `GET /healthz`
+- **Response:** unauthenticated HTTP `200 OK` with an empty body and no
+  `Satelle-Hub` or `Satelle-Protocol` headers.
+- **Pre-seed behaviour:** returns `200 OK` even when `/data` is empty and
+  awaiting its one-time seed, so the first deploy becomes healthy before
+  seeding.
+- **Recommended probe:** `GET /healthz`, interval `15s`, timeout `3s`, grace
+  period `10s`. `/healthz` checks process liveness only; verify ledger
+  continuity with an authenticated `satelle sync` and `satelle status --json`.
+
+### Volume mount and persistence
+
+- **Mount path:** `/data`, encrypted durable POSIX filesystem supporting
+  `flock` and atomic rename, writable by UID/GID `10001:10001`.
+- **What must persist across restarts and upgrades:**
+  - `/data/authority/state.json` — schema 3 hash-chained ledger, folded state,
+    principals, applied policy, and integrity seal (max 32 MiB at seed time).
+  - `/data/authority/lock` — stable inode locked for every write transaction.
+  - `/data/authority/tokens/<sha256>` — per-machine credential lookup files
+    mapping bearer SHA-256 digests to principal names (never replicated).
+  - `/data/authority/blobs/<sha256>` — content-addressed evidence, attachments,
+    and uploaded policy trees (up to 16 MiB per blob).
+- **Compatibility:** pre-existing flat `/data/state.json` volumes are also
+  opened directly without migration.
+- **Pre-seed requirement:** a brand-new volume must be empty (only `lost+found`
+  and transient `.incoming-seed-*` directories are ignored).
+
+### Environment variables and secrets
+
+`satelle hub serve` reads only one environment variable:
+
+| Name | Kind | Required | When it may be removed |
+|---|---|---|---|
+| `SATELLE_SEED_TOKEN` | Secret (64 lowercase hex chars, e.g. `openssl rand -hex 32`) | Only at first boot on an empty `/data` volume; without it, startup fails on an empty volume. | **Immediately after `satelle hub seed` succeeds** and the operator confirms the synced head. Once `/data/authority` (or `/data/state.json`) exists, the image ignores `SATELLE_SEED_TOKEN` and seeding cannot be reopened. |
+
+No other environment variables or secrets are read by the hub image:
+
+- No TLS certificate/key secrets in proxy mode (TLS terminates upstream).
+- No database credentials, forge tokens, or model API keys.
+- Principal bearer tokens are **not** environment variables; they live on
+  `/data/authority/tokens/` and on each client machine.
+
+### Resource needs
+
+- **Compute:** 1 shared vCPU, `256 MB` RAM minimum (`512 MB` if hosting large
+  ledgers or frequent blob/seed transfers; seed archives cap at `1 GiB`,
+  `state.json` at `32 MiB`, blobs at `16 MiB`).
+- **Storage:** `1 GB` encrypted volume at `/data` to start, resized as ledger
+  history and blobs grow.
+- **Availability:** keep the single machine always running (disable auto-stop)
+  so CLI reads (2s refresh budget) and `satelle tui` long-polls (up to 30s) do
+  not stall on cold starts.
+
+### Single-machine, single-writer rule
+
+- Run **exactly one machine and one volume per factory** (no high availability,
+  never scale out).
+- Use an **immediate** replace strategy (stop the running instance before
+  starting the replacement on the same volume), never a rolling or blue-green
+  deploy that runs two writers concurrently.
+- Never revive a retired pre-seed local writer or start a second hub against a
+  volume copy while the live hub is running.
+
+### Upgrade and rollback by image tag
+
+- **Upgrade:** replace the single machine in place with the target immutable
+  `ghcr.io/orbelle/satelle-2-hub:<sha>` (or `registry.fly.io/<app>:<sha>`) tag
+  using an immediate replace strategy. Confirm `GET /healthz` returns `200`,
+  then verify continuity from a joined checkout with `satelle sync` and
+  `satelle status --json`.
+- **Rollback:** redeploy the previous known-good `:<sha>` tag in place
+  (immediate replace). Within the same ledger schema and protocol version
+  (`Satelle-Protocol: 1`), rolling back the binary preserves all committed
+  events on `/data` without data loss. **Do not** roll back the `/data` volume
+  for a binary-only rollback; restoring an older volume snapshot diverges and
+  quarantines every replica.
+
+---
+
+## Operator runbook
+
+Steps below mark whether **Infrastructure** (`satelle-server-infra`) or the
+**Operator** (factory owner) executes each action.
+
+### 1. Provision and first deploy *(Infrastructure)*
+
+Infrastructure provisions the host from the image contract above:
+
+1. Create the single-machine app, public HTTPS endpoint (shared IPv4 + IPv6
+   terminating TLS at the proxy and forwarding to private port `8080`), and an
+   encrypted `/data` volume writable by UID/GID `10001:10001`.
+2. Generate a one-time 64-hex `SATELLE_SEED_TOKEN` (`openssl rand -hex 32`),
+   stage it as a secret on the app, and deliver it privately to the operator.
+3. Run the first deploy with the hub image, immediate replace strategy, no HA
+   (count `1`), and no auto-stop.
+4. Confirm `curl -fsS "$URL/healthz"` returns an empty HTTP `200` and hand the
+   public HTTPS URL to the operator.
+
+**Existing hosted volume:** infrastructure backs up the volume first, skips
+volume creation and `SATELLE_SEED_TOKEN`, and deploys against the existing app
+and volume (both legacy flat `/data` and `/data/authority` layouts work). For a
+changed public URL, operators sync pending observations, compare heads, and
+join fresh clones with their existing tokens — do not edit pinned URLs.
+
+### 2. Seed the local ledger once *(Operator, then Infrastructure)*
+
+**Operator:** in the control checkout stop drivers and any local listener,
+finish live leases, back up `.satelle/runtime`, and note the hub ID and head
+from `satelle status --json`. For a new factory run `satelle init` first and
+commit the tracked `.satelle` files including `.gitignore`. Keep the private
+key directory outside Git with mode `0700` and `umask 077`. As the local owner
+(replace `ME` with the principal):
 
     satelle hub token add ME > "$KEYS/owner"
     satelle status --json
@@ -53,17 +179,20 @@ including .gitignore. As the local owner (replace ME with the principal):
     satelle hub join "$URL" --token-file "$KEYS/owner"
     satelle sync
     satelle status --json
-    fly secrets unset SATELLE_SEED_TOKEN -a "$APP"
 
-Compare the seed result and synced head to the head **after** issuing the token.
-The seed token is a deployment secret, not a login. Discard it after success.
-Seed validates the destination, prepares a locked copy (32 MiB state, 16 MiB
-per blob, 1 GiB archive), then writes RETIRED before uploading. Only a complete
-verified store becomes live. If interrupted, try joining with the owner token:
-it checks the retired prefix. If still empty, retry seed at the **same URL**.
-Never undo retirement or start a second copy after an ambiguous result.
+Compare the seed result and synced head to the head **after** issuing the owner
+token. Seed validates the destination, prepares a locked copy (32 MiB state,
+16 MiB per blob, 1 GiB archive), then writes `RETIRED` before uploading. Only a
+complete verified store becomes live. If interrupted, try joining with the
+owner token (it checks the retired prefix); if the volume is still empty, retry
+`satelle hub seed` at the **same URL**. Never undo retirement or start a second
+copy after an ambiguous result.
 
-## 3. Add machines and administer
+**Infrastructure:** once the operator confirms the synced head, unset
+`SATELLE_SEED_TOKEN` from the hosted app. Both infrastructure and the operator
+discard the seed token (it is a one-time bootstrap secret, not a login).
+
+### 3. Join a machine, add machines, and administer *(Operator)*
 
 From a joined owner checkout, now or later:
 
@@ -71,45 +200,54 @@ From a joined owner checkout, now or later:
     satelle hub token add worker > "$KEYS/worker"
     satelle hub token ls
 
-Transfer the new token privately. In a fresh control clone on that machine:
+Transfer the new token privately. In a fresh control clone on the target
+machine:
 
-    satelle hub join https://my-unique-hub.fly.dev --token-file /private/worker
+    satelle hub join "$URL" --token-file /private/worker
     satelle sync
     satelle story list
     satelle member add self --checkout "$PWD" --worktrees "$PWD-wt"
 
-Join pins the URL, private token path and optional CA path in ignored
-.satelle/hub.local.toml. For self-terminated TLS use `hub serve --addr HOST:PORT
---data DIR --tls-cert CERT --tls-key KEY` and add `--ca /absolute/ca.pem` to
-join and seed for a private CA. Keep that file available. A stale read is
-marked; sync explicitly for the latest state. Only observations queue offline.
+`hub join` pins the URL, private token path, and optional CA path in ignored
+`.satelle/hub.local.toml` and stores the bearer in `.satelle/runtime/hub.token`
+(mode `0600`). For self-hosted hubs using direct TLS with a private CA, pass
+`--ca /absolute/ca.pem` to `hub seed` and `hub join` and keep that CA file
+available. A stale read is marked; run `satelle sync` explicitly for the latest
+state. Only observations queue offline.
 
-- Repeating principal add replaces roles. Revoke all its tokens before changing
-  kind. Interactive open requires a person with operator role.
-- Rotate by noting the old ID (SHA-256 of the bearer without its newline),
-  issuing another token for the same principal, replacing the target's
-  .satelle/runtime/hub.token atomically (mode 0600), testing sync, then running
-  `satelle hub token rm OLD_ID` with the full ID from ls. Never revoke the
-  only usable owner credential. The active caller cannot revoke its own token.
-- After merging and fetching the control branch, run `satelle policy apply main`
-  as owner (use the recorded branch). The client checks the local or origin tip;
-  the hub validates the uploaded TOML declarations and records the commit and
-  manifest hash. It cannot attest Git history. Manual apply stops once an apply
-  workflow governs. Workers must fetch that commit separately. Hosted intake
-  runs fields-only start gates; other stations need a driver, not the hub.
-  Snapshots applied before this feature lack gate definitions. Apply a new
-  merged revision before relying on hosted intake in those factories.
+- **Principals:** repeating `satelle principal add` replaces roles. Revoke all
+  tokens for a principal before changing its kind. Interactive `satelle open`
+  requires a person with role `operator`.
+- **Rotate a token:** note the old token ID from `satelle hub token ls` (the
+  SHA-256 of the bearer without its trailing newline), issue another token for
+  the same principal (`satelle hub token add`), replace the target machine's
+  `.satelle/runtime/hub.token` atomically (mode `0600`), verify `satelle sync`,
+  then revoke the old credential with `satelle hub token rm OLD_ID` using the
+  full ID from `ls`. Never revoke the only usable owner credential; the active
+  caller cannot revoke its own token.
+- **Apply policy:** after merging and fetching the control branch, run
+  `satelle policy apply main` as owner (use the recorded branch). The client
+  checks the local or origin tip; the hub validates the uploaded TOML
+  declarations and records the commit and manifest hash (it cannot attest Git
+  history). Manual apply stops once an apply workflow governs. Workers fetch
+  the applied commit separately. Hosted intake runs fields-only start gates;
+  other stations need a driver, not the hub. Snapshots applied before hosted
+  intake existed lack gate definitions — apply a newly merged revision before
+  relying on hosted intake in those factories.
 
-## 4. Back up, restore, tear down
+### 4. Back up, restore, and tear down *(Operator + Infrastructure)*
 
-Record a synced head. Quiesce writers and snapshot the **whole volume**
-(`fly volumes snapshots create VOLUME_ID -a "$APP"`); verify snapshots and
-retention. Keep an independent copy before destroying an app. A replica lacks
-token records and may lack blobs. Restore only with the original writer stopped.
-An older or different head quarantines replicas: inspect both histories before
-a person runs `satelle pull --reset` on each affected machine. This archives the
-replica and outbox and records divergence; it does not merge lost work.
-
-To retire, stop clients, save and verify the final backup outside the app,
-then `fly apps destroy "$APP"`. Remove local credentials when no longer needed.
-Never revive the pre-seed writer as a current copy.
+- **Back up:** the **Operator** records a synced head and quiesces writers;
+  **Infrastructure** snapshots the whole `/data` volume and verifies snapshot
+  integrity and retention (keeping an independent copy before destroying an
+  app). A client replica lacks token records and may lack blobs.
+- **Restore:** **Infrastructure** stops the live writer first and restores the
+  volume snapshot into a single machine (never run two writers). An older or
+  different head quarantines client replicas: the **Operator** inspects both
+  histories before running `satelle pull --reset` on each affected machine.
+  This archives the replica and outbox and records divergence; it does not
+  merge lost work.
+- **Tear down:** the **Operator** stops all clients; **Infrastructure** saves
+  and verifies a final independent backup outside the app and destroys the app
+  and volume; the **Operator** removes local credentials when no longer needed
+  and never revives the pre-seed writer as a current copy.
