@@ -125,13 +125,13 @@ GRANTS: the owner gives the writer agent its role before validating against the 
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
-undeclared workflow, one not of kind story, one needing a command the member lacks, or an undeclared category; a required station unreachable from start; a terminal with
-routes; a tree-writing station with no scope builtin before the next writer or review; a station with gates and a
-return but no positive rounds (every gated return, approval included); a workflow whose name, kind, prefix or
-version is missing; a station command rejected by the harness-rule generator (shell chaining/substitution or on
-the never-list); a launch or launcher placeholder that launcher does not expand; any station type this build
-cannot perform (below). With hub grants: an agent station whose agent lacks its role, or an approval gate with
-no independent reviewer agent in the roster.
+undeclared workflow, one not of kind story, one needing a command the member lacks, or an undeclared category; a
+required station unreachable from start; a terminal with routes; a tree-writing station with no scope builtin
+before the next writer or review; a station with gates and a return but no positive rounds (every gated return,
+approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
+harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
+launcher does not expand; any station type this build cannot perform (below). With hub grants: an agent station
+whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
 no-process-route, no-andon; an unreachable station.
 

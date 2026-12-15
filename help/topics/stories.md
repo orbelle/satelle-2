@@ -32,10 +32,12 @@ unplaced, and the next satelle policy apply places it by the same order.
     [members.self.workflows]                    # category -> workflow, for stories that name none
     feature = "delivery"
     docs = "docs"
-    process = "substrate" At placement each item of the
-criteria section becomes an addressable criterion, AC1, AC2, ... in order; item.place names each with a digest of
-its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a reviewer's finding cites exactly the
-criterion it covers. Acceptance is frozen once raised: a changed story is a new, superseding story.
+    process = "substrate"
+
+At placement each item of the criteria section becomes an addressable criterion, AC1, AC2, ... in order;
+item.place names each with a digest of its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a
+reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once raised: a changed story is a
+new, superseding story.
 
 satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
 from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
