@@ -40,6 +40,13 @@ Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
+    satelle story close ID --landed REV --why REASON
+                                                   the owner closes a parked or waiting story whose work reached
+                                                   its member's main outside the factory (REV must be an ancestor
+                                                   of main or origin/main in the member's checkout)
+    satelle story cancel ID --why REASON [--superseded-by OTHER]
+                                                   the owner cancels a story, optionally naming the one that
+                                                   supersedes it; serve leaves it alone
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
@@ -134,7 +141,7 @@ Read
                                                    them with satelle story list). Approvals lists
                                                    forwarded requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, work, resume, cancel, escape,
+Later stages: install for grok, pi and cursor, pack, work, resume, escape,
 and the agent commands context, run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,

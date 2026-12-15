@@ -96,6 +96,8 @@ type Command struct {
 	// Workflow names a release train's workflow (train.open).
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
+	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -123,6 +125,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.NewStory(actor, st)
 	case "story.done":
 		err = f.RecordDone(actor, id, c.Revision)
+	case factory.OpStoryClose:
+		err = f.CloseStory(actor, id, c.Revision, c.Evidence)
+	case factory.OpStoryCancel:
+		err = f.CancelStory(actor, id, c.Evidence, c.SupersededBy)
 	case factory.OpClaim:
 		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
 		if err == nil {

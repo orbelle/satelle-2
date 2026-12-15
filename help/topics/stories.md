@@ -71,6 +71,25 @@ a story is a title and any sections. A file never fails to parse for its heading
 is text, one named like a front-matter key (## Tags) stays body text only, and a repeated heading gathers every
 occurrence into its one field; the fields gate judges what a kind needs.
 
+CLOSING AND CANCELLING: a person with role owner, outside an item lease, keeps a live ledger honest.
+
+    satelle story close ID --landed REV --why REASON
+    satelle story cancel ID --why REASON [--superseded-by OTHER]
+
+story close is for a story whose work already reached its member's main outside the factory (merged by a pull
+request, say). The story must be parked or waiting (or not yet placed): park an active one first. REV is resolved
+in the member's checkout (members.local.toml; the control repository for self) and must be an ancestor of the
+member's main, locally or at origin; anything else is refused. The ledger records story.close with the full
+commit ID and the reason, clears the hold or wait, marks the story done at that revision and freezes its route;
+story list --state done lists it. Its story file is not edited.
+
+story cancel withdraws an active, parked or waiting story: the ledger records story.cancel with the reason and,
+with --superseded-by, the ledger item that supersedes it (never the story itself); the hold or wait is cleared,
+the story is cancelled, story list --state cancelled lists it and satelle serve leaves it alone.
+
+Both refuse (exit 2, nothing recorded) for an agent, a principal without role owner, a run with SATELLE_ITEM
+set, a story under a live lease, a story already done or cancelled, or a missing --why. Neither reopens a story.
+
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 
 ~~~toml
