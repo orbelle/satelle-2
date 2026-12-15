@@ -16,6 +16,7 @@ package driver
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,10 +67,10 @@ type Driver struct {
 	RetryWait time.Duration
 
 	mu        sync.Mutex
-	running   map[string]uint64 // item -> epoch of a session this driver supervises
-	ended     map[string]bool   // sessions known to have ended
+	own       map[string]*owned // item -> the session this driver supervises
 	reviewing map[string]bool   // items whose judge station is being reviewed
 	tried     map[string]time.Time
+	token     string
 	wg        sync.WaitGroup
 }
 
@@ -130,14 +131,27 @@ func items(s *factory.State) []*factory.Item {
 	return append(out, other...)
 }
 
+// owned is a session this driver started and supervises, from its claim
+// until its process is confirmed stopped (or the driver stops).
+type owned struct {
+	epoch uint64
+	agent string
+	proc  *process // nil until started
+}
+
 // supervising reports whether this driver supervises a session of the
-// item (any epoch): such an item is the supervisor's until its session is
-// settled, even after its lease expired.
+// item: its lease expiry is the supervisor's to settle.
 func (d *Driver) supervising(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, ok := d.running[id]
+	_, ok := d.own[id]
 	return ok
+}
+
+func (d *Driver) owned(id string) *owned {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.own[id]
 }
 
 func (d *Driver) reviewingNow(id string) bool {
@@ -152,19 +166,15 @@ func (d *Driver) reviews() int {
 	return len(d.reviewing)
 }
 
-func (d *Driver) sessionEnded(name string) bool {
+// id names this driver process in the sessions it starts.
+func (d *Driver) id() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ended[name]
-}
-
-func (d *Driver) markEnded(name string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.ended == nil {
-		d.ended = map[string]bool{}
+	if d.token == "" {
+		d.token = rand.Text()[:8]
 	}
-	d.ended[name] = true
+	host, _ := os.Hostname()
+	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), d.token)
 }
 
 // Sweep is one pass (SPEC 8.1): lapsed leases, then each placed item by
@@ -208,7 +218,10 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	running := map[string]int{}
 	live := d.reviews()
 	for _, it := range s.Items {
-		if it.Lease != nil && !it.Lease.Interactive && (it.Lease.Until > now || d.supervising(it.ID)) {
+		if o := d.owned(it.ID); o != nil {
+			running[o.agent]++
+			live++
+		} else if it.Lease != nil && !it.Lease.Interactive && it.Lease.Until > now {
 			running[strings.TrimPrefix(it.Lease.Owner, "agent:")]++
 			live++
 		}
@@ -218,7 +231,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || d.supervising(it.ID) || d.reviewingNow(it.ID) {
+		// A live lease is its holder's; an expired dispatched one is settled
+		// above (or by its supervisor); an expired interactive one may be
+		// replaced once its tree is safe. A session still running after
+		// satelle done blocks only the tree's reuse, not the gates.
+		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) ||
+			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
 		}
 		flow, ok := pol.Workflows[it.Workflow]
@@ -259,9 +277,15 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				d.wait(it, "the launchers cannot be read: "+setErr.Error())
 				continue
 			}
-			if ok, why := d.reconcile(ctx, s, it.ID); !ok {
+			if ok, why := d.reconcile(ctx, it); !ok {
 				d.wait(it, why)
 				continue
+			}
+			if l := it.Lease; l != nil {
+				if ok, why := d.treeSafe(pol, it); !ok {
+					d.wait(it, why)
+					continue
+				}
 			}
 			sel := Select(&pol.Process, s, it.Station, st, running, d.installed)
 			if sel.Chosen == "" {
@@ -385,8 +409,7 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 	}
 }
 
-// launched is a session.launch record: enough to find the session again
-// (a driver restarted, a lease lapsed) and to stop it.
+// launched is the session.launch evidence.
 type launched struct {
 	Agent     string   `json:"agent"`
 	Principal string   `json:"principal,omitempty"`
@@ -397,7 +420,6 @@ type launched struct {
 	Fallback  string   `json:"fallback,omitempty"`
 	Alive     []string `json:"alive,omitempty"`
 	Stop      []string `json:"stop,omitempty"`
-	Pidfile   string   `json:"pidfile,omitempty"`
 	Prompt    string   `json:"prompt"`
 	Context   string   `json:"context"`
 	Log       string   `json:"log"`
@@ -405,81 +427,115 @@ type launched struct {
 	Worktree  string   `json:"worktree"`
 	Branch    string   `json:"branch"`
 	Base      string   `json:"base"`
-	epoch     uint64
 }
 
-// lastLaunch is the item's last session.launch record.
-func lastLaunch(s *factory.State, id string) (launched, bool) {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
-		if e.Subject != id || e.Operation != factory.OpLaunch {
-			continue
-		}
-		var l launched
-		if json.Unmarshal([]byte(e.Evidence), &l) != nil {
-			return launched{}, false
-		}
-		l.epoch = e.Epoch
-		return l, true
+// setRun records a session state change, logging a failure.
+func (d *Driver) setRun(id string, epoch uint64, state string, group int, why string) bool {
+	_, err := d.Factory.SetRunState(id, epoch, state, group, why)
+	if err != nil {
+		d.logf("%s: session of epoch %d to %s: %v", id, epoch, state, err)
+		return false
 	}
-	return launched{}, false
+	return true
 }
 
-// stateOf probes a recorded session: by its launcher's alive probe, or by
-// the pid file of a child the driver started.
-func (d *Driver) stateOf(ctx context.Context, l launched) state {
-	if len(l.Alive) > 0 {
-		return probe(ctx, l.Alive, l.Worktree)
+// probeRun is what is known of a recorded session the driver does not
+// supervise: a child's process group, a launcher's probe, or, for a child
+// recorded as starting before its group was registered, whether the driver
+// that started it still runs (the child is held at the gate until then and
+// exits unstarted when that driver is gone).
+func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
+	switch {
+	case r.Group != 0:
+		return groupState(r.Group)
+	case len(r.Alive) > 0:
+		return probe(ctx, r.Alive, d.Control)
+	case r.State != factory.RunStarting:
+		return unknown
+	case r.Driver == d.id():
+		return absent // this driver gave up on it before registration
 	}
-	st, _ := pidState(l.Pidfile, l.Session)
-	return st
+	host, rest, _ := strings.Cut(r.Driver, ":")
+	pidText, _, _ := strings.Cut(rest, ":")
+	pid, err := strconv.Atoi(pidText)
+	if me, _ := os.Hostname(); host != me || err != nil || pid <= 0 {
+		return unknown
+	}
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		return absent
+	}
+	return unknown
 }
 
-// stopRecorded stops a recorded session the driver no longer owns.
-func (d *Driver) stopRecorded(ctx context.Context, l launched) state {
-	if len(l.Alive) > 0 {
-		if len(l.Stop) > 0 {
-			c, cancel := context.WithTimeout(ctx, probeLimit)
-			_ = exec.CommandContext(c, l.Stop[0], l.Stop[1:]...).Run()
-			cancel()
-		}
-		return settle(ctx, func() state { return probe(ctx, l.Alive, l.Worktree) })
-	}
-	st, pid := pidState(l.Pidfile, l.Session)
-	if st != live {
-		return st
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	if st = settle(ctx, func() state { s, _ := pidState(l.Pidfile, l.Session); return s }); st != live {
-		return st
-	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
-	return settle(ctx, func() state { s, _ := pidState(l.Pidfile, l.Session); return s })
-}
-
-// reconcile makes sure no earlier session of the item still runs before a
-// new one is dispatched into its tree: the last recorded session is probed
-// and, when it lives (a driver that stopped, a lease that lapsed), stopped.
-// While its state is unknown or it cannot be stopped, the item is not
-// dispatched: a lease never has two sessions.
-func (d *Driver) reconcile(ctx context.Context, s *factory.State, id string) (bool, string) {
-	l, ok := lastLaunch(s, id)
-	if !ok || d.sessionEnded(l.Session) {
+// reconcile makes sure the item's last session is confirmed stopped before
+// its tree is reused (factory.Claim refuses otherwise, for an operator's
+// open too). A session this driver supervises is stopped (its story has
+// moved on and needs the tree again); another is probed, and stopped when
+// it lives. Unknown stays unknown: nothing is dispatched until it is known.
+func (d *Driver) reconcile(ctx context.Context, it *factory.Item) (bool, string) {
+	r := it.Run
+	if !r.Unresolved() {
 		return true, ""
 	}
-	st := d.stateOf(ctx, l)
-	if st == live {
-		d.logf("%s: session %s of epoch %d still runs without a lease; stopping it", id, l.Session, l.epoch)
-		st = d.stopRecorded(ctx, l)
+	var st state
+	if o := d.owned(it.ID); o != nil && o.epoch == r.Epoch && o.proc != nil {
+		d.logf("%s: stopping session %s (epoch %d) before its tree is reused", it.ID, r.Session, r.Epoch)
+		d.setRun(it.ID, r.Epoch, factory.RunStopping, 0, "the story needs its tree again")
+		st = o.proc.terminate(ctx)
+	} else if o != nil {
+		return false, fmt.Sprintf("session %s (epoch %d) is still being started", r.Session, r.Epoch)
+	} else {
+		st = d.probeRun(ctx, r)
+		if st == live {
+			d.logf("%s: session %s (epoch %d) runs without a lease; stopping it", it.ID, r.Session, r.Epoch)
+			d.setRun(it.ID, r.Epoch, factory.RunStopping, 0, "it runs without a lease")
+			if r.Group != 0 {
+				st = stopGroup(ctx, r.Group)
+			} else {
+				st = stopHeld(ctx, r.Alive, r.Stop, d.Control)
+			}
+		}
 	}
 	switch st {
 	case absent:
-		d.markEnded(l.Session)
-		return true, ""
+		if d.setRun(it.ID, r.Epoch, factory.RunStopped, 0, "confirmed gone") {
+			return true, ""
+		}
+		return false, fmt.Sprintf("session %s (epoch %d) is gone but could not be recorded stopped", r.Session, r.Epoch)
 	case live:
-		return false, fmt.Sprintf("session %s of epoch %d still runs and could not be stopped (launcher %s); stop it and the story is dispatched again", l.Session, l.epoch, l.Launcher)
+		return false, fmt.Sprintf("session %s (epoch %d) still runs and could not be stopped (launcher %s); stop it and the story is dispatched again", r.Session, r.Epoch, r.Launcher)
 	}
-	return false, fmt.Sprintf("the state of session %s of epoch %d is unknown (its probe failed); the story is not dispatched until it is known", l.Session, l.epoch)
+	d.setRun(it.ID, r.Epoch, factory.RunUnknown, 0, "its probe could not tell")
+	return false, fmt.Sprintf("the state of session %s (epoch %d) is unknown; the story is not dispatched until it is known", r.Session, r.Epoch)
+}
+
+// treeSafe decides whether a tree left by an expired interactive lease may
+// be given to a new session: when it exists it must be clean and at the
+// recorded tip, so nothing the operator's session left is lost or mixed in.
+func (d *Driver) treeSafe(pol *policy.Policy, it *factory.Item) (bool, string) {
+	_, root, err := d.memberPlace(it.Member)
+	if err != nil {
+		return false, err.Error()
+	}
+	tree := filepath.Join(root, it.ID)
+	if _, err := os.Stat(tree); err != nil {
+		return true, ""
+	}
+	want := ""
+	if it.Git != nil {
+		want = cmp.Or(it.Git.Pushed, it.Git.Base)
+	}
+	status, err := exec.Command("git", "-C", tree, "status", "--porcelain").Output()
+	head, herr := exec.Command("git", "-C", tree, "rev-parse", "HEAD").Output()
+	switch {
+	case err != nil || herr != nil:
+		return false, fmt.Sprintf("the tree of the expired interactive lease (epoch %d) cannot be read: %v", it.Lease.Epoch, cmp.Or(err, herr))
+	case len(strings.TrimSpace(string(status))) > 0:
+		return false, fmt.Sprintf("the expired interactive lease (epoch %d) left uncommitted changes in %s; commit and push them, or discard them, and the story is dispatched again", it.Lease.Epoch, tree)
+	case want != "" && strings.TrimSpace(string(head)) != want:
+		return false, fmt.Sprintf("the expired interactive lease (epoch %d) left %s at %s, not the recorded tip %s; push or reset it, and the story is dispatched again", it.Lease.Epoch, tree, short(strings.TrimSpace(string(head))), short(want))
+	}
+	return true, ""
 }
 
 // dispatch claims the item for the selected agent and starts its session
@@ -492,11 +548,12 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 		return false
 	}
 	epoch := claimed.Lease.Epoch
+	o := &owned{epoch: epoch, agent: sel.Chosen}
 	d.mu.Lock()
-	if d.running == nil {
-		d.running = map[string]uint64{}
+	if d.own == nil {
+		d.own = map[string]*owned{}
 	}
-	d.running[it.ID] = epoch
+	d.own[it.ID] = o
 	d.mu.Unlock()
 	d.logf("%s: %s selected (%s); claimed epoch %d at %s", it.ID, sel.Chosen, sel.Why, epoch, it.Station)
 	k := d.keep(ctx, sel.Principal, it.ID, epoch)
@@ -506,12 +563,12 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 		defer func() {
 			k.stop()
 			d.mu.Lock()
-			if d.running[it.ID] == epoch {
-				delete(d.running, it.ID)
+			if d.own[it.ID] == o {
+				delete(d.own, it.ID)
 			}
 			d.mu.Unlock()
 		}()
-		d.session(ctx, pol, set, s, claimed, st, sel, k)
+		d.session(ctx, pol, set, s, claimed, st, sel, k, o)
 	}()
 	return true
 }
@@ -598,10 +655,8 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	return fateMoved
 }
 
-// session prepares the worktree, launches the agent and supervises it
-// until it ends: renewing the lease while it lives, then settling a lease
-// it left without satelle done.
-func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, before *factory.State, it *factory.Item, st kernel.Station, sel Selection, k *keeper) {
+// session prepares the worktree, launches the agent and supervises it.
+func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, before *factory.State, it *factory.Item, st kernel.Station, sel Selection, k *keeper, o *owned) {
 	f, id, epoch := d.Factory, it.ID, it.Lease.Epoch
 	agentName, principal := sel.Chosen, sel.Principal
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
@@ -676,8 +731,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	name := fmt.Sprintf("%s-%d", id, epoch)
 	contextPath := filepath.Join(d.runtime(), "context", name+".md")
 	logPath := filepath.Join(d.runtime(), "logs", name+".log")
-	pidPath := d.pidfile(name)
-	for _, p := range []string{contextPath, logPath, pidPath} {
+	for _, p := range []string{contextPath, logPath} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			fail(err.Error())
 			return
@@ -720,34 +774,61 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	rec := launched{Agent: agentName, Principal: principal, Harness: agent.Harness, Model: agent.Model, Session: name,
 		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base}
 	record := func(p Plan) error {
-		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop, rec.Pidfile = p.Launcher, p.Fallback, p.Alive, p.Stop, ""
-		if len(p.Alive) == 0 {
-			rec.Pidfile = pidPath
+		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop = p.Launcher, p.Fallback, p.Alive, p.Stop
+		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Driver: d.id()}, rec)
+	}
+	register := func(group int) error {
+		_, err := f.SetRunState(id, epoch, factory.RunLive, group, "")
+		return err
+	}
+	proc, plan, out, err := launch(ctx, plan, &fb, w.Path, env, logFile, func(p Plan) error {
+		// A plan that definitely did not start is confirmed stopped before
+		// the next is recorded.
+		if r := d.currentRun(id); r != nil && r.Epoch == epoch && r.State == factory.RunStarting {
+			d.setRun(id, epoch, factory.RunStopped, 0, "did not start")
 		}
-		return f.RecordLaunch(id, epoch, rec)
-	}
-	proc, plan, out, err := launch(ctx, plan, &fb, w.Path, env, logFile, record)
-	if proc != nil && !proc.detached() {
-		_ = os.WriteFile(pidPath, []byte(strconv.Itoa(proc.cmd.Process.Pid)), 0o600)
-	}
+		return record(p)
+	}, register)
 	switch {
-	case out == notStarted && ctx.Err() != nil:
-		return // the driver stops; the lease lapses unrenewed
-	case out == notStarted && errors.Is(err, factory.ErrFenced):
-		d.logf("%s: epoch %d: the lease ended before the launch was recorded", id, epoch)
-		if d.fate(id, epoch) == fateExpired {
-			abandon(factory.LapseExpired, "the lease expired before the session launched", nil)
-		}
-		return
 	case out == notStarted:
-		fail("the session could not start: " + err.Error())
+		if r := d.currentRun(id); r != nil && r.Epoch == epoch && r.State == factory.RunStarting {
+			// Not started: a command that could not run, a child refused at
+			// the gate, or a launcher's session its probe found absent.
+			d.setRun(id, epoch, factory.RunStopped, 0, "did not start")
+		}
+		switch {
+		case ctx.Err() != nil:
+			return // the driver stops; the lease lapses unrenewed
+		case errors.Is(err, factory.ErrFenced):
+			d.logf("%s: epoch %d: the lease ended before the launch was recorded", id, epoch)
+			if d.fate(id, epoch) == fateExpired {
+				abandon(factory.LapseExpired, "the lease expired before the session launched", nil)
+			}
+		default:
+			fail("the session could not start: " + err.Error())
+		}
 		return
 	case out == ambiguous:
+		d.setRun(id, epoch, factory.RunUnknown, 0, "the launcher failed: "+err.Error())
 		d.logf("%s: launcher %s failed (%v) and the session's state is unknown; supervising it by its probe", id, plan.Launcher, err)
 	default:
+		if proc.detached() {
+			d.setRun(id, epoch, factory.RunLive, 0, "")
+		}
 		d.logf("%s: launched %s via %s as %s (%s; log %s)", id, agentName, plan.Launcher, name, brief.Situation, logPath)
 	}
+	d.mu.Lock()
+	o.proc = proc
+	d.mu.Unlock()
 	d.supervise(ctx, proc, k, lf, name, abandon)
+}
+
+func (d *Driver) currentRun(id string) *factory.Run {
+	s, err := d.Factory.Snapshot()
+	if err != nil || s.Items[id] == nil {
+		return nil
+	}
+	return s.Items[id].Run
 }
 
 // unknownLimit is how many probes in a row may fail to tell whether a
@@ -755,30 +836,41 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 // lapses and the item waits until the session's state is known again.
 const unknownLimit = 10
 
-// supervise follows the session until it ends or its lease is gone. While
-// the lease is held it is renewed (keeper). A session that ends with its
-// lease still held ended without satelle done (a lapse); a lease that
-// expires under a live session, or that another driver settled, stops the
-// session first, so its tree never has two writers.
+// supervise follows the session until its process is confirmed gone (or
+// the driver stops). While the lease is held it is renewed (keeper); after
+// satelle done the session may still run, and is followed until it exits
+// (the gates run meanwhile; the tree is reused only once it is stopped). A
+// session that ends with its lease still held ended without satelle done (a
+// lapse); a lease that expires under a live session, or that another
+// driver settled, stops the session first.
 func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf worktree.Lease, name string, abandon func(cause, why string, extra map[string]any)) {
 	id, epoch := lf.Item, lf.Epoch
 	tick := time.NewTicker(d.tick())
 	defer tick.Stop()
-	var exited <-chan error
+	var exited <-chan struct{}
 	if !proc.detached() {
-		exited = proc.done
+		exited = proc.exited
 	}
 	gone := k.gone
 	unknowns := 0
-	ended := func(exit error) {
+	// stopped records the confirmed end (or what is known instead) and
+	// settles a lease the session left without satelle done.
+	stopped := func(st state, why string, exit error) {
 		k.stop()
-		d.markEnded(name)
+		switch st {
+		case absent:
+			d.setRun(id, epoch, factory.RunStopped, 0, why)
+		case live:
+			d.setRun(id, epoch, factory.RunLive, 0, "could not be stopped")
+		default:
+			d.setRun(id, epoch, factory.RunUnknown, 0, why)
+		}
 		if d.fate(id, epoch) != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
-			d.logf("%s: session %s ended", id, name)
+			d.logf("%s: session %s ended (%s)", id, name, st)
 			return
 		}
-		extra := map[string]any{}
+		extra := map[string]any{"session": st.String()}
 		if exit != nil {
 			extra["exit"] = exit.Error()
 		}
@@ -788,49 +880,60 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		select {
 		case <-ctx.Done():
 			return // the driver stops: the session runs on; the next driver reconciles it
-		case err := <-exited:
-			ended(err)
+		case <-exited:
+			// The leader exited: the session ends when its whole group has.
+			st := settle(ctx, func() state { return groupState(proc.group) })
+			if st == live {
+				st = stopGroup(ctx, proc.group)
+			}
+			stopped(st, "exited", proc.err)
 			return
 		case <-gone:
 			gone = nil
 			switch d.fate(id, epoch) {
 			case fateMoved:
-				if proc.detached() {
-					d.markEnded(name) // presented: the session closes itself
-					_ = worktree.Remove(d.runtime(), id, epoch)
-					return
-				}
-				continue // a headless session finishing after satelle done
+				continue // presented: followed until it exits
 			case fateExpired:
-				state := proc.terminate(ctx)
-				d.logf("%s: lease epoch %d expired under session %s; stopped it (%s)", id, epoch, name, state)
-				if state == absent {
-					d.markEnded(name)
+				d.setRun(id, epoch, factory.RunStopping, 0, "its lease expired")
+				st := proc.terminate(ctx)
+				d.logf("%s: lease epoch %d expired under session %s; stopped it (%s)", id, epoch, name, st)
+				if st == absent {
+					d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease expired")
+				} else {
+					d.setRun(id, epoch, factory.RunUnknown, 0, "could not be confirmed stopped")
 				}
-				abandon(factory.LapseExpired, "the lease expired while the session ran", map[string]any{"session": state.String()})
+				abandon(factory.LapseExpired, "the lease expired while the session ran", map[string]any{"session": st.String()})
 			case fateTaken:
-				state := proc.terminate(ctx)
-				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, state)
-				if state == absent {
-					d.markEnded(name)
+				d.setRun(id, epoch, factory.RunStopping, 0, "its lease was settled elsewhere")
+				st := proc.terminate(ctx)
+				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, st)
+				if st == absent {
+					d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled")
 				}
 			}
 			return
 		case <-tick.C:
 			if !proc.detached() {
+				if r := d.currentRun(id); r != nil && r.Epoch == epoch && r.State == factory.RunStopped {
+					return // stopped by reconcile; the exit settles nothing more
+				}
 				continue
 			}
 			switch proc.state(ctx) {
 			case absent:
-				ended(nil)
+				stopped(absent, "its launcher reports it gone", nil)
 				return
 			case live:
+				if unknowns > 0 {
+					d.setRun(id, epoch, factory.RunLive, 0, "its probe answers again")
+				}
 				unknowns = 0
 			case unknown:
 				unknowns++
 				d.logf("%s: session %s: probe failed (%d in a row)", id, name, unknowns)
 				if unknowns >= unknownLimit {
 					k.stop()
+					d.setRun(id, epoch, factory.RunUnknown, 0, "its probe failed repeatedly")
 					d.logf("%s: session %s's state is unknown; its lease is left to lapse", id, name)
 					return
 				}

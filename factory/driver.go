@@ -117,16 +117,110 @@ func (s *State) Lapses(id string) int {
 	return 0
 }
 
-// RecordLaunch records the session the driver started under a live lease.
-func (f *Factory) RecordLaunch(id string, epoch uint64, evidence any) error {
+// A driver-launched session is one small state machine, recorded in the
+// ledger (session.launch, then session.state):
+//
+//	starting -> live | stopped | unknown
+//	live     -> stopping | stopped | unknown
+//	stopping -> stopped | unknown
+//	unknown  -> live | stopping | stopped
+//
+// starting is recorded before the start command runs, so a session can
+// never exist unrecorded; live names what identifies the process (a child's
+// process group, registered before the session may work, or a launcher's
+// probe); stopped is only ever a confirmed exit of the whole session. Until
+// the item's last session is stopped no claim, the driver's or an
+// operator's, may reuse its tree.
+const (
+	RunStarting = "starting"
+	RunLive     = "live"
+	RunStopping = "stopping"
+	RunStopped  = "stopped"
+	RunUnknown  = "unknown"
+	// OpRunState records a session's state change.
+	OpRunState = "session.state"
+)
+
+// Run is a driver-launched session's ledger record.
+type Run struct {
+	Epoch    uint64
+	Session  string
+	Launcher string
+	State    string
+	// Group is a child session's process group (registered before the
+	// child may work); 0 for a session held by a launcher.
+	Group int `json:",omitempty"`
+	// Alive and Stop are a launcher-held session's probe and stop commands.
+	Alive, Stop []string `json:",omitempty"`
+	// Driver names the driver process that started it.
+	Driver string `json:",omitempty"`
+}
+
+// Unresolved reports whether a session may still be running.
+func (r *Run) Unresolved() bool { return r != nil && r.State != RunStopped }
+
+// RecordLaunch records a session about to start under a live lease, in
+// state starting, with evidence for session.launch. The item's previous
+// session must be confirmed stopped.
+func (f *Factory) RecordLaunch(id string, epoch uint64, run Run, evidence any) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
 		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= f.now().UnixMilli() {
 			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
 		}
+		if it.Run.Unresolved() {
+			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
+		}
+		run.Epoch, run.State = epoch, RunStarting
+		it.Run = &run
 		s.recordEpoch("satelle", OpLaunch, id, it.Station, epoch, mustJSON(evidence))
 		return nil
 	})
+}
+
+var runMoves = map[string][]string{
+	RunStarting: {RunLive, RunStopped, RunUnknown},
+	RunLive:     {RunStopping, RunStopped, RunUnknown},
+	RunStopping: {RunStopped, RunUnknown},
+	RunUnknown:  {RunLive, RunStopping, RunStopped},
+}
+
+// SetRunState moves the item's session of epoch to state (group, when not
+// zero, registers its process group). It reports whether it wrote; the
+// same state again writes nothing.
+func (f *Factory) SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error) {
+	wrote := false
+	err := f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || it.Run == nil || it.Run.Epoch != epoch {
+			return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
+		}
+		r := it.Run
+		if r.State == state && (group == 0 || group == r.Group) {
+			return errUnchanged
+		}
+		if r.State != state && !slices.Contains(runMoves[r.State], state) {
+			return fmt.Errorf("%s's session %s cannot go from %s to %s", id, r.Session, r.State, state)
+		}
+		r.State = state
+		if group != 0 {
+			r.Group = group
+		}
+		ev := map[string]any{"session": r.Session, "state": state}
+		if group != 0 {
+			ev["group"] = group
+		}
+		if why != "" {
+			ev["why"] = why
+		}
+		s.recordEpoch("satelle", OpRunState, id, it.Station, epoch, mustJSON(ev))
+		wrote = true
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return wrote, err
 }
 
 // DriverWait records that the driver cannot work the item's station yet

@@ -137,6 +137,10 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case it.Lease != nil && it.Lease.Until > now:
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
+	case it.Run.Unresolved():
+		// A launched session is confirmed stopped before anyone reuses its
+		// tree, an operator's open as much as the driver's claim.
+		return fmt.Sprintf("%s's session %s (epoch %d) is %s; its tree is reused once it is confirmed stopped", it.ID, it.Run.Session, it.Run.Epoch, it.Run.State)
 	case it.Lease != nil && !it.Lease.Interactive:
 		// A dispatched epoch is settled with exactly one lapse (Lapse) before
 		// anything replaces it: its session may still run in the tree.
@@ -238,6 +242,10 @@ func cloneItem(it *Item) *Item {
 			g.Presented = &p
 		}
 		c.Git = &g
+	}
+	if it.Run != nil {
+		r := *it.Run
+		c.Run = &r
 	}
 	c.Fields = maps.Clone(it.Fields)
 	return &c
@@ -500,6 +508,11 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 		}
 		if err := s.treeStation(it); err != nil {
 			return err
+		}
+		if st, _ := s.stationOf(it); len(st.Outputs) > 0 {
+			// SPEC 6: a station's outputs are attached before it presents;
+			// attachments are not built, so nothing here can present yet.
+			return fmt.Errorf("station %s requires outputs %s before presenting, and attachments (satelle attach) are not built yet; the lease is kept", it.Station, strings.Join(st.Outputs, ", "))
 		}
 		if it.Git.Base == "" {
 			return fmt.Errorf("%s has no recorded base, so a presentation of its tree cannot be checked; satelle open records it", it.ID)

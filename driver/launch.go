@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
-	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -116,27 +113,36 @@ const (
 )
 
 // process is one started session: the child the driver started (the
-// session itself, or a launcher's start command) and, for a launcher whose
-// sessions live on, the probe that says whether it still lives and the
-// command that stops it.
+// session itself, in its own process group, or a launcher's start command)
+// and, for a launcher whose sessions live on, the probe that says whether
+// it still lives and the command that stops it.
 type process struct {
 	cmd         *exec.Cmd
-	done        chan error
+	group       int           // the child's process group (its leader's pid)
+	exited      chan struct{} // closed when the started command exits
+	err         error         // its exit, once exited is closed
 	alive, stop []string
 	dir         string
 }
+
+// gate holds a child session at its first instruction until the driver has
+// registered its process group: the child reads a line on fd 3 and only
+// then runs the session's command; if the driver dies first, the read sees
+// end of file and the child exits without working.
+const childGate = `IFS= read -r go <&3 || exit 111; exec 3<&-; exec "$@"`
 
 // launch starts plan, and the fallback only after plan definitely did not
 // start and ctx is not cancelled: a launcher that failed after its session
 // may have started is asked by session (its alive probe), and while that is
 // unknown nothing else is launched, so a lease never has two sessions.
 // record is called before each start with the plan about to start, so the
-// ledger names a session before it can exist.
-func launch(ctx context.Context, plan Plan, fallback *Plan, dir string, env []string, log io.Writer, record func(Plan) error) (*process, Plan, outcome, error) {
+// ledger names a session before it can exist; register is called with a
+// child's process group before the child may work.
+func launch(ctx context.Context, plan Plan, fallback *Plan, dir string, env []string, log io.Writer, record func(Plan) error, register func(int) error) (*process, Plan, outcome, error) {
 	if err := record(plan); err != nil {
 		return nil, plan, notStarted, err
 	}
-	p, out, err := start(ctx, plan, dir, env, log)
+	p, out, err := start(ctx, plan, dir, env, log, register)
 	if out != notStarted || fallback == nil || fallback.Launcher == plan.Launcher || ctx.Err() != nil {
 		return p, plan, out, err
 	}
@@ -145,44 +151,74 @@ func launch(ctx context.Context, plan Plan, fallback *Plan, dir string, env []st
 	if err := record(fb); err != nil {
 		return nil, fb, notStarted, err
 	}
-	p, out, err = start(ctx, fb, dir, env, log)
+	p, out, err = start(ctx, fb, dir, env, log, register)
 	return p, fb, out, err
 }
 
 // start runs the plan's start command in dir (its own process group) with
 // env added, its output appended to log. A start command that cannot be
-// run did not start. For a launcher with a liveness probe the start command
+// found did not start. A session started as a child is held at the gate
+// until register records its process group; a failed registration kills
+// it unstarted. For a launcher with a liveness probe the start command
 // must exit 0 within startLimit; when it fails, times out or is cancelled,
 // only the client is killed (a session it handed to the manager lives on)
 // and the probe decides: live is started, absent did not start, unknown is
 // ambiguous.
-func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writer) (*process, outcome, error) {
+func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writer, register func(int) error) (*process, outcome, error) {
 	if len(plan.Start) == 0 {
 		return nil, notStarted, errors.New("empty launch command")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, notStarted, err
 	}
-	cmd := exec.Command(plan.Start[0], plan.Start[1:]...)
+	if _, err := exec.LookPath(plan.Start[0]); err != nil {
+		return nil, notStarted, err
+	}
+	p := &process{exited: make(chan struct{}), alive: plan.Alive, stop: plan.Stop, dir: dir}
+	var cmd *exec.Cmd
+	var release *os.File
+	if p.detached() {
+		cmd = exec.Command(plan.Start[0], plan.Start[1:]...)
+	} else {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, notStarted, err
+		}
+		defer r.Close()
+		release = w
+		cmd = exec.Command("/bin/sh", append([]string{"-c", childGate, "satelle-session"}, plan.Start...)...)
+		cmd.ExtraFiles = []*os.File{r}
+	}
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
+		if release != nil {
+			release.Close()
+		}
 		return nil, notStarted, err
 	}
-	p := &process{cmd: cmd, done: make(chan error, 1), alive: plan.Alive, stop: plan.Stop, dir: dir}
-	go func() { p.done <- cmd.Wait() }()
+	p.cmd, p.group = cmd, cmd.Process.Pid
+	go func() { p.err = cmd.Wait(); close(p.exited) }()
 	if !p.detached() {
+		if err := register(p.group); err != nil {
+			release.Close()
+			_ = syscall.Kill(-p.group, syscall.SIGKILL)
+			<-p.exited
+			return nil, notStarted, fmt.Errorf("the session could not be registered: %w", err)
+		}
+		_, _ = release.WriteString("go\n")
+		release.Close()
 		return p, started, nil
 	}
 	var failed error
 	select {
-	case err := <-p.done:
-		if err == nil {
+	case <-p.exited:
+		if p.err == nil {
 			return p, started, nil
 		}
-		failed = fmt.Errorf("%s: %w", plan.Start[0], err)
+		failed = fmt.Errorf("%s: %w", plan.Start[0], p.err)
 	case <-time.After(startLimit):
 		_ = cmd.Process.Kill()
 		failed = fmt.Errorf("%s did not return within %s", plan.Start[0], startLimit)
@@ -203,49 +239,68 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 const startLimit = time.Minute
 
 // state probes a session: a launcher-held one by its alive probe, a child
-// by whether it has exited.
+// by its whole process group (a worker that outlived the leader counts).
 func (p *process) state(ctx context.Context) state {
 	if p.detached() {
 		return probe(ctx, p.alive, p.dir)
 	}
-	select {
-	case err := <-p.done:
-		p.done <- err // keep it for the supervisor
-		return absent
-	default:
-		return live
-	}
+	return groupState(p.group)
 }
 
-// terminate stops a session the driver no longer owns and reports what is
-// known of it afterwards: a child's process group is signalled, a
-// launcher-held session is stopped with the launcher's stop command (one
-// without stop cannot be stopped by the driver).
+// terminate stops a session and reports what is known of it afterwards: a
+// child's whole process group is signalled (TERM, then KILL) until none of
+// it is left; a launcher-held session is stopped with the launcher's stop
+// command (one without stop cannot be stopped by the driver).
 func (p *process) terminate(ctx context.Context) state {
 	if p.detached() {
-		if len(p.stop) > 0 {
-			c, cancel := context.WithTimeout(ctx, probeLimit)
-			_ = exec.CommandContext(c, p.stop[0], p.stop[1:]...).Run()
-			cancel()
-		}
-		return settle(ctx, func() state { return p.state(ctx) })
+		return stopHeld(ctx, p.alive, p.stop, p.dir)
 	}
-	pid := p.cmd.Process.Pid
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	select {
-	case err := <-p.done:
-		p.done <- err
-		return absent
-	case <-time.After(stopGrace):
+	return stopGroup(ctx, p.group)
+}
+
+// groupState is what is known of a process group: live while any process
+// is in it.
+func groupState(group int) state {
+	if group <= 0 {
+		return unknown
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
-	select {
-	case err := <-p.done:
-		p.done <- err
-		return absent
-	case <-time.After(stopGrace):
+	switch err := syscall.Kill(-group, 0); {
+	case err == nil || errors.Is(err, syscall.EPERM):
 		return live
+	case errors.Is(err, syscall.ESRCH):
+		return absent
 	}
+	return unknown
+}
+
+// stopGroup signals a whole process group, TERM then KILL, and waits until
+// none of it is left.
+func stopGroup(ctx context.Context, group int) state {
+	get := func() state { return groupState(group) }
+	if s := get(); s != live {
+		return s
+	}
+	_ = syscall.Kill(-group, syscall.SIGTERM)
+	if s := settle(ctx, get); s != live {
+		return s
+	}
+	_ = syscall.Kill(-group, syscall.SIGKILL)
+	return settle(ctx, get)
+}
+
+// stopHeld stops a launcher-held session with its stop command and probes
+// until it is gone.
+func stopHeld(ctx context.Context, alive, stop []string, dir string) state {
+	get := func() state { return probe(ctx, alive, dir) }
+	if s := get(); s != live {
+		return s
+	}
+	if len(stop) > 0 {
+		c, cancel := context.WithTimeout(ctx, probeLimit)
+		_ = exec.CommandContext(c, stop[0], stop[1:]...).Run()
+		cancel()
+	}
+	return settle(ctx, get)
 }
 
 const stopGrace = 5 * time.Second
@@ -288,40 +343,3 @@ const probeLimit = 30 * time.Second
 
 // detached reports whether the session outlives the start command.
 func (p *process) detached() bool { return len(p.alive) > 0 }
-
-// pidState is what is known of a session the driver started as a child,
-// from its pid file: live only while that pid is a process carrying the
-// session's SATELLE_SESSION (so a reused pid is not mistaken for it).
-func pidState(pidfile, session string) (state, int) {
-	b, err := os.ReadFile(pidfile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return absent, 0
-	}
-	if err != nil {
-		return unknown, 0
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		return unknown, 0
-	}
-	env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	switch {
-	case err == nil:
-		if slices.Contains(strings.Split(string(env), "\x00"), "SATELLE_SESSION="+session) {
-			return live, pid
-		}
-		return absent, 0 // another process, or one already exited
-	case errors.Is(err, fs.ErrNotExist):
-		if _, e := os.Stat("/proc/self"); e == nil {
-			return absent, 0
-		}
-	}
-	// No /proc: only the pid's existence can be read.
-	switch err := syscall.Kill(pid, 0); {
-	case err == nil || errors.Is(err, syscall.EPERM):
-		return live, pid
-	case errors.Is(err, syscall.ESRCH):
-		return absent, 0
-	}
-	return unknown, 0
-}

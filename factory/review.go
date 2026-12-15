@@ -97,9 +97,19 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		}
 		r.FollowUp = child.ID
 	}
-	if judge == nil || r.Result == "wait" {
+	reused := judge != nil
+	for _, a := range r.Reviews {
+		if (a.Result == "pass" || a.Result == "reject") && !a.Reused {
+			reused = false
+		}
+	}
+	switch {
+	case reused && r.Result != "wait":
+		// Every vote was recorded with its verdict on an earlier run (a
+		// sibling gate waited): that event stands; no second verdict.
+	case judge == nil || r.Result == "wait":
 		s.record("satelle", OpGateResult, it.ID, it.Station, mustJSON(r))
-	} else {
+	default:
 		e := s.event(judge.Agent, ledger.KindAgent, OpGateResult, it.ID, it.Station, mustJSON(r))
 		e.Session = judge.Session
 		s.append(e)

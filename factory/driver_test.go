@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,10 +106,10 @@ func TestLapseRedispatchesOnceThenHoldsAsAbandoned(t *testing.T) {
 	if _, err := x.f.Claim("claude", Claim{Item: id}); err != nil {
 		t.Fatal(err)
 	}
-	if err := x.f.RecordLaunch(id, 2, map[string]string{"agent": "claude"}); err != nil {
+	if err := x.f.RecordLaunch(id, 2, Run{Session: id + "-2"}, map[string]string{"agent": "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := x.f.RecordLaunch(id, 1, nil); err == nil {
+	if err := x.f.RecordLaunch(id, 1, Run{}, nil); err == nil {
 		t.Fatal("a launch under a stale epoch was recorded")
 	}
 	held, err = x.f.Lapse(id, 2, LapseEnded, 1, nil)
@@ -121,5 +122,62 @@ func TestLapseRedispatchesOnceThenHoldsAsAbandoned(t *testing.T) {
 	}
 	if _, err := x.f.Claim("claude", Claim{Item: id}); err == nil {
 		t.Fatal("a held story was claimed")
+	}
+}
+
+// S10 rework round 2 item 3: a launched session is a small state machine
+// in the ledger, and until it is confirmed stopped neither the driver nor
+// an operator may claim the item, even after its lease is settled.
+func TestAnUnresolvedSessionFencesEveryClaim(t *testing.T) {
+	x := driverFixture(t, "fix", 1)
+	id := x.ids[0]
+	if err := x.f.AddPrincipal("bob", "bob", kernel.Principal{Person: true, Roles: []string{"owner", "operator"}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := x.f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.RecordLaunch(id, a.Lease.Epoch, Run{Session: id + "-1", Launcher: "headless"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{RunStopping} {
+		if _, err := x.f.SetRunState(id, 1, bad, 0, ""); err == nil {
+			t.Fatalf("starting moved to %s", bad)
+		}
+	}
+	if wrote, err := x.f.SetRunState(id, 1, RunLive, 4242, ""); err != nil || !wrote {
+		t.Fatal(wrote, err)
+	}
+	if wrote, _ := x.f.SetRunState(id, 1, RunLive, 4242, ""); wrote {
+		t.Fatal("the same state was recorded twice")
+	}
+	x.clock = x.clock.Add(LeaseSeconds*time.Second + time.Second)
+	if _, err := x.f.Lapse(id, 1, LapseExpired, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.SetRunState(id, 1, RunUnknown, 0, "probe failed"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		actor       string
+		interactive bool
+	}{{"claude", false}, {"bob", true}} {
+		if _, err := x.f.Claim(c.actor, Claim{Item: id, Interactive: c.interactive}); err == nil || !strings.Contains(err.Error(), "confirmed stopped") {
+			t.Fatalf("%s claimed past an unknown session: %v", c.actor, err)
+		}
+	}
+	if _, err := x.f.SetRunState(id, 1, RunStopped, 0, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.SetRunState(id, 1, RunLive, 0, ""); err == nil {
+		t.Fatal("a stopped session came back")
+	}
+	b, err := x.f.Claim("bob", Claim{Item: id, Interactive: true})
+	if err != nil || b.Lease.Epoch != 2 {
+		t.Fatalf("claim after the stop: %v", err)
+	}
+	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,session.launch,session.state,lease.lapse,session.state,session.state,claim" {
+		t.Fatalf("history: %s", got)
 	}
 }

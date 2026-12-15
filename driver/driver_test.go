@@ -2,9 +2,11 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,7 +106,7 @@ func TestDetachedSessionLivesWhileItsProbeSaysSo(t *testing.T) {
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "alive")
 	plan := Plan{Launcher: "bg", Start: []string{"sh", "-c", "touch " + mark}, Alive: []string{"test", "-e", mark}}
-	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr)
+	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr, noRegister)
 	if err != nil || out != started || !p.detached() || p.state(context.Background()) != live {
 		t.Fatalf("started: %v %v", out, err)
 	}
@@ -115,12 +117,12 @@ func TestDetachedSessionLivesWhileItsProbeSaysSo(t *testing.T) {
 	if probe(context.Background(), []string{"sh", "-c", "exit 2"}, dir) != unknown || probe(context.Background(), []string{"/nonexistent/probe"}, dir) != unknown {
 		t.Fatal("a probe that cannot tell was read as an answer")
 	}
-	h, out, err := start(context.Background(), Plan{Start: []string{"sh", "-c", "exit 0"}}, dir, nil, os.Stderr)
+	h, out, err := start(context.Background(), Plan{Start: []string{"sh", "-c", "exit 0"}}, dir, nil, os.Stderr, noRegister)
 	if err != nil || out != started || h.detached() {
 		t.Fatal(err)
 	}
 	select {
-	case <-h.done:
+	case <-h.exited:
 	case <-time.After(10 * time.Second):
 		t.Fatal("a headless session was not waited for")
 	}
@@ -163,10 +165,10 @@ func TestLaunchFallsBackOnlyAfterADefiniteNonStart(t *testing.T) {
 			cancel()
 		}
 		records := 0
-		p, used, out, err := launch(ctx, c.plan, &fallback, dir, nil, os.Stderr, func(Plan) error { records++; return nil })
+		p, used, out, err := launch(ctx, c.plan, &fallback, dir, nil, os.Stderr, func(Plan) error { records++; return nil }, noRegister)
 		cancel()
 		if p != nil && !p.detached() {
-			<-p.done
+			<-p.exited
 		}
 		if out != c.want || strings.Join(lines(), ",") != c.writers || records != c.records {
 			t.Errorf("%s: outcome %v via %s (%v), writers %v, %d records", c.name, out, used.Launcher, err, lines(), records)
@@ -203,5 +205,54 @@ func TestPromptUsesTheShapeAndFindings(t *testing.T) {
 	}
 	if b.Prompt() != out {
 		t.Fatal("the prompt is not deterministic")
+	}
+}
+
+func noRegister(int) error { return nil }
+
+// S10 rework round 2 item 2: a child session cannot work before its
+// process group is registered, a failed registration leaves it unstarted,
+// and a session counts as stopped only when its whole group is gone (a
+// worker that ignores TERM included).
+func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
+	dir := t.TempDir()
+	worked := filepath.Join(dir, "worked")
+	plan := Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "touch " + worked}}
+	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr, func(group int) error {
+		time.Sleep(200 * time.Millisecond)
+		if _, err := os.Stat(worked); err == nil {
+			t.Error("the session worked before its group was registered")
+		}
+		return errors.New("the ledger refused")
+	})
+	if out != notStarted || err == nil || p != nil {
+		t.Fatalf("an unregistered session started: %v %v", out, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(worked); err == nil {
+		t.Fatal("an unregistered session worked")
+	}
+
+	// A worker that ignores TERM outlives its leader.
+	ready := filepath.Join(dir, "ready")
+	script := "(trap '' TERM; touch " + ready + "; while :; do sleep 0.1; done) & wait"
+	var group int
+	p, out, err = start(context.Background(), Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", script}}, dir, nil, os.Stderr,
+		func(g int) error { group = g; return nil })
+	if err != nil || out != started || group != p.group {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+	}
+	_ = syscall.Kill(p.group, syscall.SIGKILL) // the leader only
+	<-p.exited
+	if groupState(group) != live {
+		t.Fatal("the group was read as gone while its worker runs")
+	}
+	if st := stopGroup(context.Background(), group); st != absent || groupState(group) != absent {
+		t.Fatalf("the group was not stopped: %v", st)
 	}
 }

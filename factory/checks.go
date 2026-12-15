@@ -82,7 +82,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
 			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
+			s.HubID != before.HubID || !SameItem(it, before.Items[id]) {
 			return errChanged
 		}
 		flow := s.Policy.Workflows[it.Workflow]
@@ -114,7 +114,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			}
 		}
 		var wait *CheckWait
-		var blocking *CheckResult
 		rejected := false
 		for i, r := range results {
 			validKind := r.Kind == "check" || reviews && (r.Kind == "judge" || r.Kind == "approval")
@@ -133,9 +132,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				}
 			case "reject":
 				rejected = true
-				if reviews && r.Kind != "check" && r.Mode == kernel.Enforce && blocking == nil {
-					blocking = &results[i]
-				}
 			case "pass":
 			default:
 				return errors.New("unknown check result")
@@ -143,16 +139,27 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		}
 		// A suite rejects once, even when several obligations fail. An outstanding
 		// infrastructure wait gets retried as a suite and cannot spend a round.
-		expired := wait != nil && !wait.Since.IsZero() && time.Since(wait.Since) >= 6*time.Hour
+		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
+		// An enforced obligation whose wait outlived its bound holds the item
+		// (SPEC 12.2) before any rejection returns it: a return would spend a
+		// round on what the infrastructure, not the work, failed.
+		exhausted := false
+		for _, r := range results {
+			if expired && r.Result == "wait" && r.Mode == kernel.Enforce {
+				exhausted = true
+			}
+		}
 		round := it.Rejections[it.Station] + 1
-		if rejected && !pending && !(reviews && expired) {
+		if rejected && !pending && !exhausted {
 			if it.Rejections == nil {
 				it.Rejections = map[string]int{}
 			}
 			it.Rejections[it.Station] = round
 		}
-		var enforced []map[string]any // failed check obligations whose mode is enforce
+		// Every failed obligation whose mode is enforce, check or review, in
+		// station order: the station settles once, with all their findings.
+		var enforced []map[string]any
 		for i := range results {
 			r := &results[i]
 			if reviews && r.Kind != "check" {
@@ -176,12 +183,6 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			if r.Result != "reject" && !(expired && r.Result == "wait") {
 				continue
 			}
-			if reviews && r.Kind != "check" && r.Mode == kernel.Enforce {
-				if expired && r.Result == "wait" {
-					blocking = r
-				}
-				continue
-			}
 			action, target := "hold", ""
 			if r.Result == "reject" && st.Failure != "" && round < st.Rounds {
 				var err error
@@ -192,7 +193,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				action = "return"
 			}
 			observation := map[string]any{
-				"gate": r.Gate, "obligation": r.Gate, "result_event": s.Sequence,
+				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result_event": s.Sequence,
 				"output": r.Output, "policy": r.Policy, "revision": r.Revision,
 				"action": action, "return": target, "round": round,
 				"mode": r.Mode, "applied_mode": kernel.Observe,
@@ -214,35 +215,32 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			return nil
 		}
 		it.CheckWait = nil
-		exhausted := false // an enforced obligation whose wait outlived its bound
-		for _, o := range enforced {
-			if o["cause"] == "infrastructure" {
-				exhausted = true
-			}
-		}
-		if blocking != nil {
-			// A review's rejection is returned like a check's, with its
-			// findings, so the rework session receives them.
-			enforced = append(enforced, map[string]any{
-				"gate": blocking.Gate, "obligation": blocking.Gate, "kind": blocking.Kind, "output": blocking.Output,
-				"policy": blocking.Policy, "revision": blocking.Revision, "round": round, "mode": blocking.Mode,
-				"applied_mode": kernel.Enforce, "findings": blocking.Findings})
-			if blocking.Result == "wait" {
-				exhausted = true
-			}
-		}
 		if it.Git != nil {
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
 		if len(enforced) > 0 {
-			// An exhausted wait holds even beside a rejection: a return would
-			// spend a round on what the infrastructure, not the work, failed.
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
+}
+
+// WaitBound is how long an infrastructure wait may last before the
+// obligation holds the item (SPEC 12.2).
+const WaitBound = 6 * time.Hour
+
+// SameItem reports whether a and b are the same item state for a gate
+// transaction: everything but the driver's session record, which moves
+// with the session's process and not with the work.
+func SameItem(a, b *Item) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	x, y := *a, *b
+	x.Run, y.Run = nil, nil
+	return reflect.DeepEqual(&x, &y)
 }
 
 // advance moves it along its normal edge (item.advance).

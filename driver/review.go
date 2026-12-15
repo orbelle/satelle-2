@@ -35,15 +35,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		d.mu.Unlock()
 		return
 	}
-	if w := it.CheckWait; w != nil && w.Gate != "" {
-		if reset, err := time.Parse(time.RFC3339, w.Reset); err == nil && time.Now().Before(reset) {
-			d.mu.Unlock()
-			return
-		}
-		if time.Since(d.tried[it.ID]) < cmp.Or(d.RetryWait, time.Minute) {
-			d.mu.Unlock()
-			return
-		}
+	if w := it.CheckWait; w != nil && w.Gate != "" && d.Factory.Now().Before(revisit(w, d.tried[it.ID], cmp.Or(d.RetryWait, time.Minute))) {
+		d.mu.Unlock()
+		return
 	}
 	d.reviewing[it.ID] = true
 	d.mu.Unlock()
@@ -69,6 +63,24 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		}
 		d.logf("%s: reviewed at %s: %s (%s)", it.ID, it.Station, res.Result, strings.Join(gates, " "))
 	}()
+}
+
+// revisit is when a judge station's wait is looked at again: at its reset
+// (the roster's cooldown) or, without one, a retry interval after the last
+// try, but never later than the wait's bound, when the runner settles an
+// enforced wait as a hold (SPEC 12.2) without launching a reviewer still
+// cooling down.
+func revisit(w *factory.CheckWait, tried time.Time, retry time.Duration) time.Time {
+	next := tried.Add(retry)
+	if reset, err := time.Parse(time.RFC3339, w.Reset); err == nil {
+		next = reset
+	}
+	if !w.Since.IsZero() {
+		if deadline := w.Since.Add(factory.WaitBound); deadline.Before(next) {
+			next = deadline
+		}
+	}
+	return next
 }
 
 // reviewLauncher starts cold reviewer sessions through the driver's
