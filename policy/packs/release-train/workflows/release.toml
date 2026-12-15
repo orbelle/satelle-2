@@ -1,0 +1,11 @@
+name = "release"
+kind = "candidate"
+prefix = "cnd"
+version = 1
+start = "approved-prs"
+[stations]
+approved-prs = { action = "select", select = { kind = "story", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
+merge-candidate = { action = "merge", next = "integration-tests" }
+integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate", rounds = 3, next = "release" }
+release = { gates = ["release-approve"], action = "land", command = "land", next = "done" }
+done = { terminal = true }

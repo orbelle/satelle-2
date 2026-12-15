@@ -89,6 +89,9 @@ func run(ctx context.Context) error {
 	}
 	flag.Parse()
 	op := flag.Arg(0)
+	if op == "validate" {
+		return validateCommand(flag.Args()[1:])
+	}
 	if op == "" || flag.NArg() > 2 || flag.NArg() == 2 && op != "do" {
 		flag.Usage()
 		return errors.New("invalid arguments")

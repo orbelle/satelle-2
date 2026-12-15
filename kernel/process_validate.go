@@ -1,0 +1,239 @@
+package kernel
+
+import (
+	"fmt"
+	"iter"
+	"path"
+	"strings"
+)
+
+// Diagnose checks one complete process. A nil authority means a file-only
+// preview; a non-nil (even empty) hub snapshot also checks principal grants.
+func (p Process) Diagnose(auth Authority) Diagnostics {
+	out := p.declarations()
+	hasProcessRoute := false
+	for _, name := range names(p.Workflows) {
+		file := ".satelle/workflows/" + name + ".toml"
+		f := p.Workflows[name]
+		out = append(out, Diagnose(file, f)...)
+		if f.Name != name || f.Kind == "" || f.Prefix == "" || f.Version < 1 {
+			out = append(out, diagnostic(file, "flow", "invalid workflow identity", "items cannot identify their workflow version", "match name to the filename and set kind, prefix and a positive version"))
+		}
+		out = append(out, diagnoseMode(file, "mode", f.Mode)...)
+		out = append(out, p.diagnoseWork(file, f, auth)...)
+		hasProcessRoute = hasProcessRoute || p.processRoute(f)
+	}
+	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
+		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
+	}
+	return out
+}
+
+func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
+	var out Diagnostics
+	performers := map[string]bool{}
+	families := map[string]bool{}
+	reachable := reachableStations(f)
+	for name, st := range f.Stations {
+		if reachable[name] && st.Agent != "" {
+			performers[st.Agent] = true
+			families[p.Agents[st.Agent].Family] = true
+		}
+	}
+	independent, blockedApproval := false, false
+	for _, name := range stationNames(f.Stations) {
+		st := f.Stations[name]
+		loc := stationLocation(name)
+		if st.Agent != "" {
+			if a, ok := p.Agents[st.Agent]; !ok || st.Worktree && a.ReadOnly {
+				out = append(out, diagnostic(file, loc+".agent", fmt.Sprintf("undeclared or incompatible agent %q", st.Agent), "the station cannot be dispatched", "name an agent able to perform this station in agents.toml"))
+			}
+			if st.Role == "" || auth != nil && !agentHasRole(auth, st.Agent, st.Role) {
+				out = append(out, diagnostic(file, loc+".role", fmt.Sprintf("agent %q lacks role %q", st.Agent, st.Role), "no authorised agent can perform this assignment", "name a role held by the agent or have a person grant it at the hub"))
+			}
+		}
+		for i, cmd := range st.Commands {
+			out = append(out, p.command(file, fmt.Sprintf("%s.commands[%d]", loc, i), cmd)...)
+		}
+		if st.Command != "" {
+			out = append(out, p.command(file, loc+".command", st.Command)...)
+		}
+		if st.Worktree {
+			out = append(out, p.diagnoseOutput(file, f, name)...)
+		}
+		if st.Action == "select" || st.Extract != "" {
+			out = append(out, p.diagnoseSelection(file, loc, f, st)...)
+		}
+		for i, gate := range st.Gates {
+			at := fmt.Sprintf("%s.gates[%d]", loc, i)
+			g, ok := p.Gates[gate]
+			if !ok {
+				out = append(out, diagnostic(file, at, fmt.Sprintf("undeclared gate %q", gate), "the station cannot present", "declare the gate in gates.toml or correct its name"))
+				continue
+			}
+			switch g.Kind {
+			case "judge":
+				legal := map[string]bool{}
+				for _, agent := range p.Rosters[g.Roster] {
+					if family := p.Agents[agent].Family; family != "" && !families[family] {
+						legal[agent] = true
+					}
+				}
+				if len(legal) < max(1, g.Panel) {
+					out = append(out, diagnostic(file, at, fmt.Sprintf("roster %q cannot fill the panel outside performer families", g.Roster), "independent judgement is impossible", "add judges from another family to the roster"))
+				} else if reachable[name] {
+					independent = true
+				}
+			case "approval":
+				if auth != nil && !hasApprover(auth, performers, g.Role) {
+					blockedApproval = true
+					out = append(out, diagnostic(file, at, fmt.Sprintf("role %q has no non-performing approver", g.Role), "no independent principal can approve this revision", "have a person grant the role to a distinct reviewer at the hub"))
+				}
+			}
+		}
+	}
+	if blockedApproval {
+		out = append(out, warning(file, "stations", "no-independent-check: approval lacks a distinct reviewer", "approval cannot provide independent scrutiny", "separate performer and reviewer grants at the hub"))
+	} else if len(performers) > 0 && !independent {
+		out = append(out, warning(file, "stations", "no-independent-check: no independent judge", "performers' work lacks review by another family", "add a judge gate with a roster outside all performer families"))
+	}
+	return out
+}
+
+// Selection and extraction refer to the selected kind, not to the candidate
+// graph. A standalone pack may not include the supplying workflow yet.
+func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnostics {
+	field, target, kind := ".select.station", st.Select.Station, st.Select.Kind
+	if st.Extract != "" {
+		field, target = ".extract", st.Extract
+		for step := range normalPath(f, f.Start) {
+			if step.Action == "select" {
+				kind = step.Select.Kind
+				break
+			}
+		}
+	}
+	if kind == "" || target == "" {
+		return Diagnostics{diagnostic(file, loc+field, "missing selection kind or station", "the selected items cannot be routed", "declare a select action with kind and station")}
+	}
+	declared := false
+	for _, source := range p.Workflows {
+		if source.Kind == kind {
+			declared = true
+			if _, ok := source.Stations[target]; ok {
+				return nil
+			}
+		}
+	}
+	if declared {
+		return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("undeclared %s station %q", kind, target), "the candidate cannot select or return the item", "name a station on the selected workflow")}
+	}
+	return nil
+}
+
+func agentHasRole(auth Authority, agent, role string) bool {
+	for _, id := range []string{agent, "agent:" + agent} {
+		if !auth[id].Person && Require(auth, id, role) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func hasApprover(auth Authority, performers map[string]bool, role string) bool {
+	for id, principal := range auth {
+		if !performers[strings.TrimPrefix(id, "agent:")] && hasRole(principal, role) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the normal path carries successful output. Rejection routes cannot
+// supply a missing check, and cycles must not hang a preview.
+func normalPath(f Flow, start string) iter.Seq[Station] {
+	return func(yield func(Station) bool) {
+		seen := map[string]bool{}
+		for at := start; at != "" && !seen[at]; {
+			st, ok := f.Stations[at]
+			if !ok || !yield(st) {
+				return
+			}
+			seen[at] = true
+			at = st.Next
+		}
+	}
+}
+
+func (p Process) diagnoseOutput(file string, f Flow, name string) Diagnostics {
+	var out Diagnostics
+	scoped, checked, first := false, false, true
+route:
+	for st := range normalPath(f, name) {
+		if !first && st.Worktree {
+			break
+		}
+		first = false
+		for _, key := range st.Gates {
+			g := p.Gates[key]
+			switch g.Kind {
+			case "check":
+				scoped = scoped || g.Builtin == "scope"
+				checked = checked || g.Command != ""
+			case "judge", "approval":
+				if !checked {
+					out = append(out, warning(file, stationLocation(name)+".gates", "no-stop-at-source: output reaches review before a named command check", "a reviewer may be the first to discover a test failure", "run a named-command check before review"))
+				}
+				break route
+			}
+		}
+	}
+	if !scoped {
+		out = append(out, diagnostic(file, stationLocation(name)+".gates", "tree-writing station lacks a scope gate", "out-of-scope changes can advance unchecked", "add a scope builtin check before another writer or review"))
+	}
+	return out
+}
+
+func (p Process) processRoute(f Flow) bool {
+	wrote, validated := false, false
+	for st := range normalPath(f, f.Start) {
+		if st.Worktree {
+			wrote, validated = p.writesProcess(st.Scope), false
+		}
+		for _, key := range st.Gates {
+			g := p.Gates[key]
+			if wrote && g.Kind == "check" && g.Builtin == "policy-validate" {
+				validated = true
+			}
+		}
+		if validated && st.Action == "apply" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p Process) writesProcess(scope Scope) bool {
+	files := []string{repoFile, agentFile, gateFile, requestFile}
+	for name := range p.Workflows {
+		files = append(files, ".satelle/workflows/"+name+".toml")
+	}
+	for _, file := range files {
+		if matchesAny(scope.Write, file) && !matchesAny(scope.Deny, file) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesAny(globs []string, file string) bool {
+	for _, glob := range globs {
+		if glob == "**" || strings.HasSuffix(glob, "/**") && strings.HasPrefix(file, strings.TrimSuffix(glob, "**")) {
+			return true
+		}
+		if matches, _ := path.Match(glob, file); matches {
+			return true
+		}
+	}
+	return false
+}

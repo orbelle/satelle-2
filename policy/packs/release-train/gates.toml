@@ -1,0 +1,5 @@
+[gates]
+integration = { kind = "check", command = "integration", timeout = "30m" }
+release-approve = { kind = "approval", role = "reviewer" }
+coverage = { kind = "check", builtin = "coverage" }
+objective = { kind = "judge", skill = "objective-review", roster = "objective-review", panel = 1, combine = "all" }
