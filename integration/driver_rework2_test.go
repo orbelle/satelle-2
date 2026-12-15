@@ -154,7 +154,10 @@ func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
 	if b, _ := os.ReadFile(watched); strings.TrimSpace(string(b)) != "dead" {
 		t.Fatalf("the second session started beside the worker (%s)", b)
 	}
-	killAll(t, filepath.Join(x.agentDir, "pid-"+id+"-2"))
+	// The fake agent writes its watched file before its pid file.
+	pid2 := filepath.Join(x.agentDir, "pid-"+id+"-2")
+	waitFor(t, "the second session's pid", second.log.String, func() bool { return exists(pid2) })
+	killAll(t, pid2)
 }
 
 // Items 2 and 3: a session recorded as starting whose group was never
