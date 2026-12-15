@@ -62,7 +62,23 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 	writeFile(t, filepath.Join(root, "green"), "untracked")
 	git(t, root, "replace", base, fail) // cannot substitute the applied policy
 	git(t, root, "replace", pass, fail) // or the presented revision
+	tmp := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, tmp)
+	}
+	// Simulate temp cleanup after a crash. An unrelated offline registration
+	// must survive when the next check cleans up its own stale registration.
+	missing := func(name string) {
+		t.Helper()
+		dir := filepath.Join(tmp, name, "tree")
+		git(t, root, "worktree", "add", "--detach", dir, fail)
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing("other")
 	before := git(t, root, "worktree", "list", "--porcelain")
+	missing("satelle-check-1234")
 	if _, err := gate.Run(t.Context(), f, root, id, base, "HEAD"); err == nil {
 		t.Fatal("accepted a moving ref")
 	}
@@ -123,8 +139,8 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 	if it.Hold != nil || len(it.Completed) != 3 || it.Rejections["check"] != 2 || strings.Join(actions, ",") != "return:check,return:check,hold:,hold:" {
 		t.Fatalf("%+v %v", it, actions)
 	}
-	if before != git(t, root, "worktree", "list", "--porcelain") {
-		t.Fatal("leaked checkout")
+	if after := git(t, root, "worktree", "list", "--porcelain"); before != after {
+		t.Fatalf("wrong checkout registrations: before %s, after %s", before, after)
 	}
 	if _, err := os.Stat(filepath.Join(root, "scratch")); !os.IsNotExist(err) {
 		t.Fatal("command touched live checkout")

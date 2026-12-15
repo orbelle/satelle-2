@@ -42,12 +42,46 @@ func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// A crash followed by temp cleanup can leave a registration behind. A blanket
+// worktree prune could also forget worktrees on unmounted volumes.
+func pruneChecks(ctx context.Context, repo, tempRoot string) error {
+	// Git records canonical paths even when the system temp root is a symlink.
+	tempRoot, err := filepath.EvalSymlinks(tempRoot)
+	if err != nil {
+		return err
+	}
+	list, err := git(ctx, repo, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	for entry := range strings.SplitSeq(string(list), "\x00\x00") {
+		if !strings.Contains(entry, "\x00prunable ") || !strings.Contains(entry, "\x00detached\x00") {
+			continue
+		}
+		line, _, _ := strings.Cut(entry, "\x00")
+		dir := filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+		parent := filepath.Dir(dir)
+		if filepath.Dir(parent) != tempRoot || !strings.HasPrefix(filepath.Base(parent), "satelle-check-") || filepath.Base(dir) != "tree" {
+			continue
+		}
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			if _, err := git(ctx, repo, "worktree", "remove", dir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (c check) detached(ctx context.Context, repo string, r *factory.CheckResult) (out []byte) {
 	tmp, err := os.MkdirTemp("", "satelle-check-")
 	if err != nil {
 		return unavailable(r, "launch", err)
 	}
 	defer os.RemoveAll(tmp)
+	if err := pruneChecks(ctx, repo, filepath.Dir(tmp)); err != nil {
+		return unavailable(r, "launch", err)
+	}
 	dir := filepath.Join(tmp, "tree")
 	if _, err := git(ctx, repo, "worktree", "add", "--quiet", "--detach", dir, r.Revision); err != nil {
 		return unavailable(r, "launch", err)
