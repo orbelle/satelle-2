@@ -170,3 +170,32 @@ func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
 		t.Fatalf("queued item: %+v", b)
 	}
 }
+
+func TestMonitorDetailsAndMine(t *testing.T) {
+	s := &factory.State{Blank: true, Items: map[string]*factory.Item{
+		"a": {ID: "a", Kind: "story", Station: "code", Lease: &factory.Lease{Owner: "worker", Until: 2000}},
+		"b": {ID: "b", Kind: "story", Hold: &factory.Hold{Obligation: "scope"}},
+	}, Events: []factory.Event{
+		{Sequence: 1, Subject: "a", Operation: "story.new", Actor: "bob"},
+		{Sequence: 2, Subject: "b", Operation: "story.new", Actor: "alice"},
+		{Sequence: 3, Subject: "a", Operation: "claim", Host: "nuc", Session: "session1"},
+		{Sequence: 4, Subject: "a", Operation: "renew"},
+		{Sequence: 5, Subject: "a", Operation: "renew"},
+		{Sequence: 6, Subject: "a", Operation: "renew"},
+		{Sequence: 7, Subject: "a", Operation: factory.OpGateResult, Evidence: `{"gate":"unit","result":"reject","output":"sha256:abc","command":"private"}`},
+		{Sequence: 8, Subject: "session2", Operation: factory.OpSessionSeen, Session: "session2"},
+	}}
+	f := Build(s, Settings{Mine: "bob", Now: time.Unix(1, 0)})
+	if f.View != "mine" || len(f.Stories) != 1 || !f.NoWorkflows || strings.Join(f.Sessions, ",") != "session2" {
+		t.Fatalf("mine: %+v", f)
+	}
+	a := f.Stories[0]
+	if a.State != "running" || a.Who == nil || a.Who.Host != "nuc" || len(a.Events) != 5 || a.Events[4].Seq != 3 ||
+		a.Events[0].Gate != "unit" || a.Events[0].Result != "reject" || a.Events[0].Evidence != "sha256:abc" {
+		t.Fatalf("running: %+v", a)
+	}
+	all := Build(s, Settings{Now: time.Unix(2, 0)})
+	if all.Stories[0].State != "queued" || all.Stories[1].State != "held" || all.Stories[1].Obligation != "scope" {
+		t.Fatalf("after expiry: %+v", all)
+	}
+}
