@@ -173,6 +173,12 @@ func TestReferencesAcrossDeclarations(t *testing.T) {
 		},
 	}
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), "members.docs.commands", ".select.station", ".extract")
+	if got := p.MissingCommands("docs", p.Workflows["edit"]); len(got) != 1 || got[0] != "proofread" {
+		t.Fatalf("missing commands: %v", got)
+	}
+	if got := p.MissingCommands("other", p.Workflows["edit"]); len(got) != 0 {
+		t.Fatalf("other declares proofread: %v", got)
+	}
 	p.Members["docs"] = Member{DefaultWorkflow: "edit", Commands: map[string]string{"proofread": "lint"}}
 	stations := p.Workflows["issue"].Stations
 	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -164,10 +165,28 @@ func storyCommand(args []string, g globals) error {
 }
 
 func policyCommand(args []string, g globals) error {
-	if len(args) != 2 || args[0] != "apply" || strings.HasPrefix(args[1], "-") {
-		return errors.New("usage: satelle policy apply REV (a commit or branch of this repository)")
+	const policyUsage = "usage: satelle policy apply REV [--branch BRANCH] (REV: a commit or branch of this repository at the tip of the control branch; --branch names the control branch at the first apply, default main)"
+	if len(args) < 2 || args[0] != "apply" {
+		return errors.New(policyUsage)
 	}
-	rev := args[1]
+	var rev, branch string
+	for i := 1; i < len(args); i++ {
+		switch a := args[i]; {
+		case (a == "--branch" || a == "-branch") && i+1 < len(args) && branch == "":
+			i++
+			branch = args[i]
+			if branch == "" {
+				return errors.New(policyUsage)
+			}
+		case !strings.HasPrefix(a, "-") && rev == "":
+			rev = a
+		default:
+			return errors.New(policyUsage)
+		}
+	}
+	if rev == "" {
+		return errors.New(policyUsage)
+	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("policy apply is a person's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
@@ -185,21 +204,22 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, func(auth kernel.Authority) (kernel.Process, string, error) {
+	rep, err := f.ApplyPolicy(actor, branch, func(auth kernel.Authority, control string) (kernel.Process, string, error) {
 		p, d, err := policy.Validate(repo, rev, auth)
 		ds, loadErr = d, err
 		if err != nil {
 			return kernel.Process{}, "", err
 		}
-		// Until landing is automated, only the merged main tip may apply.
-		main := p.Members["self"].Main
-		if main == "" {
-			main = "main"
+		// The control branch comes from the ledger (or the owner at the first
+		// apply), never from the candidate: until landing is automated, only
+		// its merged tip may apply, and the candidate must keep it.
+		if declared := cmp.Or(p.Members["self"].Main, factory.DefaultBranch); declared != control {
+			return kernel.Process{}, "", fmt.Errorf("%s declares members.self.main = %q, but the control branch is %q; the control branch is set at the first apply (--branch) and a candidate cannot move it", rev, declared, control)
 		}
-		tips := policy.MainTips(repo, main)
+		tips := policy.MainTips(repo, control)
 		if !slices.Contains(tips, p.Revision) {
 			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
-				rev, p.Revision, main, strings.Join(tips, " or "), main, main)
+				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
 		}
 		return p.Process, p.Revision, nil
 	})
@@ -219,7 +239,7 @@ func policyCommand(args []string, g globals) error {
 	if previous == "" {
 		previous = "none"
 	}
-	fmt.Printf("applied policy %s (previous: %s) by %s\n", rep.Revision, previous, actor)
+	fmt.Printf("applied policy %s (previous: %s) from control branch %s by %s\n", rep.Revision, previous, rep.Branch, actor)
 	for _, p := range rep.Placed {
 		fmt.Printf("placed %s at %s/%s\n", p.Item, p.Workflow, p.Station)
 	}

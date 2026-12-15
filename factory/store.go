@@ -329,6 +329,9 @@ func validateState(s *State) error {
 			if s.Policy == nil {
 				return fmt.Errorf("state.json: item %s is placed but no policy is applied", id)
 			}
+			if !active(it) {
+				continue // finished: its placement is history, not read against today's graph
+			}
 			flow, ok := s.Policy.Workflows[it.Workflow]
 			if _, declared := flow.Stations[it.Station]; !ok || !declared || flow.Kind != it.Kind {
 				return fmt.Errorf("state.json: item %s: station %s/%s is not in the applied policy", id, it.Workflow, it.Station)

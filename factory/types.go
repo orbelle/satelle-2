@@ -40,6 +40,13 @@ type Policy struct {
 // The files stay in Git; the revision is the authority (git show).
 type AppliedPolicy struct {
 	Revision string
+	// Branch is the control repository's branch a revision must have landed
+	// on, set by the owner at the first apply (default main), never by a
+	// candidate revision.
+	Branch string
+	// Missing maps member -> workflow -> named commands the workflow needs
+	// that the member does not declare: such a pair is never placed.
+	Missing map[string]map[string][]string `json:",omitempty"`
 	// Name and Mode are the factory name and mode of the applied
 	// satelle.toml; the working tree's never stand in for them.
 	Name, Mode string

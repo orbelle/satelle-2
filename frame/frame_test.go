@@ -64,7 +64,7 @@ func TestPlacedAndDoneStories(t *testing.T) {
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
 		"backlog": {Next: "code"}, "code": {Next: "done"}, "done": {Terminal: true}}}
 	rev := strings.Repeat("c0", 20)
-	if _, err := f.ApplyPolicy("bob", func(kernel.Authority) (kernel.Process, string, error) {
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
 		p.Name, p.Mode = "app", kernel.Observe
 		p.Members = map[string]kernel.Member{"self": {}}

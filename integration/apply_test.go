@@ -198,7 +198,7 @@ func appliedRepo(t *testing.T, c *cli) (repo, project, story string) {
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project = filepath.Join(repo, ".satelle")
-	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n\n[members.self.commands]\ntest = \"go test ./...\"\n\n[members.docs]\norigin = \"git@example.com:docs.git\"\n")
+	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n\n[members.self.commands]\ntest = \"go test ./...\"\n\n[members.docs]\norigin = \"git@example.com:docs.git\"\n\n[members.docs.commands]\ntest = \"make check\"\n")
 	writeFile(t, filepath.Join(project, "agents.toml"), "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n")
 	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nscope = { kind = \"check\", builtin = \"scope\" }\nunit = { kind = \"check\", command = \"test\" }\n")
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), deliveryPolicy)
@@ -228,6 +228,52 @@ func TestApplyNeedsTheMergedMainTip(t *testing.T) {
 	git(t, repo, "switch", "-q", "main")
 	git(t, repo, "merge", "-q", "--ff-only", "satelle/setup")
 	if out := c.expect(0, repo, "policy", "apply", "satelle/setup"); !strings.Contains(out, "placed "+story+" at delivery/code") {
+		t.Fatal(out)
+	}
+}
+
+// The control branch is never the candidate's to name: a candidate that
+// points members.self.main at its own unmerged branch is refused at the
+// first apply and on reapply, and the ledger is unchanged.
+func TestCandidateCannotMoveTheControlBranch(t *testing.T) {
+	c := newCLI(t)
+	repo, project, _ := appliedRepo(t, c)
+	commit(t, repo, "delivery policy") // on main, not yet applied
+	settings := filepath.Join(project, "satelle.toml")
+	original, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := strings.Replace(string(original), "[members.self]\n", "[members.self]\nmain = \"satelle/setup\"\n", 1)
+	state := filepath.Join(project, "runtime", "state.json")
+	refuse := func(when string) {
+		t.Helper()
+		before, _ := os.ReadFile(state)
+		for _, ref := range []string{"satelle/setup", "HEAD"} {
+			if out := c.expect(2, repo, "policy", "apply", ref); !strings.Contains(out, "control branch") {
+				t.Fatalf("%s, %s: %s", when, ref, out)
+			}
+		}
+		if after, _ := os.ReadFile(state); string(after) != string(before) {
+			t.Fatalf("%s: a refused apply changed the ledger", when)
+		}
+	}
+
+	// First apply.
+	git(t, repo, "switch", "-q", "-c", "satelle/setup")
+	writeFile(t, settings, moved)
+	commit(t, repo, "point main at this branch")
+	refuse("first apply")
+
+	// Reapply after main is applied.
+	git(t, repo, "switch", "-q", "main")
+	git(t, repo, "branch", "-q", "-D", "satelle/setup")
+	c.expect(0, repo, "policy", "apply", "main")
+	git(t, repo, "switch", "-q", "-c", "satelle/setup")
+	writeFile(t, settings, moved)
+	commit(t, repo, "point main at this branch")
+	refuse("reapply")
+	if out := c.expect(2, repo, "policy", "apply", "satelle/setup", "--branch", "satelle/setup"); !strings.Contains(out, "recorded at the first apply") {
 		t.Fatal(out)
 	}
 }
@@ -310,6 +356,52 @@ func TestInitExplainsAnExistingDirectory(t *testing.T) {
 	c.expect(0, repo, "init")
 	if out := c.expect(1, repo, "init"); !strings.Contains(out, "already initialised") {
 		t.Fatal(out)
+	}
+}
+
+// The start topic's example session, run line by line in a blank repository
+// holding its FORMAT files, takes the repository to an applied policy.
+func TestStartExampleSessionRuns(t *testing.T) {
+	c := newCLI(t)
+	repo := filepath.Join(testutil.TempDir(t), "my-repo")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "base")
+	c.expect(0, repo, "init")
+	topic := c.expect(0, repo, "help", "start")
+	files := regexp.MustCompile("(?s)~~~toml\n# (\\.satelle/[^\n]+)\n(.*?)~~~").FindAllStringSubmatch(topic, -1)
+	if len(files) < 4 {
+		t.Fatalf("FORMAT files: %d", len(files))
+	}
+	for _, f := range files {
+		writeFile(t, filepath.Join(repo, f[1]), f[2])
+	}
+	_, session, ok := strings.Cut(topic, "EXAMPLE SESSION\n")
+	session, _, _ = strings.Cut(session, "\nDIAGNOSTICS")
+	if !ok || !strings.Contains(session, "satelle policy apply") {
+		t.Fatalf("no example session: %s", topic)
+	}
+	comment := regexp.MustCompile(`\s+#\s.*$`)
+	env := append(os.Environ(), "PATH="+filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
+	ran := 0
+	for _, line := range strings.Split(session, "\n") {
+		line = comment.ReplaceAllString(strings.TrimSpace(line), "")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Dir, cmd.Env = repo, append(env, c.env...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", line, err, out)
+		}
+		ran++
+	}
+	s, err := factory.ReadSnapshot(filepath.Join(repo, ".satelle", "runtime"))
+	if err != nil || s.Policy == nil || ran < 6 {
+		t.Fatalf("after %d commands: %+v %v", ran, s, err)
 	}
 }
 

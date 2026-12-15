@@ -31,7 +31,7 @@ func process(flows ...kernel.Flow) kernel.Process {
 }
 
 func source(p kernel.Process, rev string, seen *kernel.Authority) PolicySource {
-	return func(auth kernel.Authority) (kernel.Process, string, error) {
+	return func(auth kernel.Authority, _ string) (kernel.Process, string, error) {
 		if seen != nil {
 			*seen = auth
 		}
@@ -54,11 +54,11 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	landed := raise(StoryFile{Title: "landed", Origin: OriginBootstrap, State: StateDone, Revision: "abc1234"})
 	stranger := raise(StoryFile{Title: "elsewhere", Member: "other"})
 
-	if _, err := f.ApplyPolicy("nobody", source(process(storyFlow("delivery", "sto")), revA, nil)); err == nil {
+	if _, err := f.ApplyPolicy("nobody", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err == nil {
 		t.Fatal("an undeclared principal applied policy")
 	}
 	var seen kernel.Authority
-	rep, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto")), revA, &seen))
+	rep, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, &seen))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,12 +108,12 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	if _, err := f.NewStory("bob", StoryFile{Title: "ghost workflow", Workflow: "ghost"}); err == nil {
 		t.Fatal("story naming an undeclared workflow")
 	}
-	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto")), revA, nil)); !errors.Is(err, ErrPolicyUnchanged) {
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); !errors.Is(err, ErrPolicyUnchanged) {
 		t.Fatalf("re-apply: %v", err)
 	}
 	// Two workflows of one kind: the story must name one or its member's default.
 	two := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"))
-	if _, err := f.ApplyPolicy("bob", source(two, revB, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(two, revB, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.NewStory("bob", StoryFile{Title: "ambiguous"}); err == nil || !strings.Contains(err.Error(), "several workflows") {
@@ -127,7 +127,7 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	st := moved.Workflows["delivery"]
 	st.Start, st.Stations = "todo", map[string]kernel.Station{"todo": {Terminal: true}}
 	moved.Workflows["delivery"] = st
-	if _, err := f.ApplyPolicy("bob", source(moved, revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+	if _, err := f.ApplyPolicy("bob", "", source(moved, revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("station removed under items: %v", err)
 	}
 	// Keeping the station but changing the route is a change: it needs a
@@ -137,12 +137,12 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	st.Stations = map[string]kernel.Station{"backlog": {Next: "review"}, "review": {Next: "done"}, "done": {Terminal: true}}
 	rerouted.Workflows["delivery"] = st
 	unchanged := ledgerBytes(t, f)
-	if _, err := f.ApplyPolicy("bob", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "without a version increase") {
+	if _, err := f.ApplyPolicy("bob", "", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "without a version increase") {
 		t.Fatalf("changed next at the same version: %v", err)
 	}
 	st.Version = 2
 	rerouted.Workflows["delivery"] = st
-	if _, err := f.ApplyPolicy("bob", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
+	if _, err := f.ApplyPolicy("bob", "", source(rerouted, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
 		t.Fatalf("changed workflow under items in flight: %v", err)
 	}
 	if ledgerBytes(t, f) != unchanged {
@@ -152,10 +152,10 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	docs := rerouted.Workflows["docs"]
 	docs.Version, docs.Stations = 2, map[string]kernel.Station{"backlog": {Next: "done", Gates: nil}, "done": {Terminal: true}, "spare": {Terminal: true}}
 	widened := process(storyFlow("delivery", "sto"), docs)
-	if _, err := f.ApplyPolicy("bob", source(widened, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
+	if _, err := f.ApplyPolicy("bob", "", source(widened, revC, nil)); err == nil || !strings.Contains(err.Error(), "in flight") {
 		t.Fatalf("docs has an item in flight: %v", err)
 	}
-	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "tsk"), storyFlow("docs", "tsk")), revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "tsk"), storyFlow("docs", "tsk")), revC, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("prefix changed under items: %v", err)
 	}
 }
@@ -171,7 +171,7 @@ func ledgerBytes(t *testing.T, f *Factory) string {
 
 func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	f := ownedLedger(t)
-	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.NewStory("bob", StoryFile{Title: "on satelle-2", Member: "satelle-2"}); err != nil {
@@ -180,7 +180,7 @@ func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	onlySelf := process(storyFlow("delivery", "sto"))
 	delete(onlySelf.Members, "satelle-2")
 	before := ledgerBytes(t, f)
-	if _, err := f.ApplyPolicy("bob", source(onlySelf, revB, nil)); err == nil || !strings.Contains(err.Error(), "no longer declares the member") {
+	if _, err := f.ApplyPolicy("bob", "", source(onlySelf, revB, nil)); err == nil || !strings.Contains(err.Error(), "no longer declares the member") {
 		t.Fatalf("member removed under work in flight: %v", err)
 	}
 	if ledgerBytes(t, f) != before {
@@ -194,7 +194,7 @@ func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := g.ApplyPolicy("bob", source(none, revA, nil))
+	rep, err := g.ApplyPolicy("bob", "", source(none, revA, nil))
 	if err != nil || len(rep.Placed) != 0 || len(rep.Unplaced) != 1 || rep.Unplaced[0].Item != waiting.ID {
 		t.Fatalf("waiting story of an undeclared member: %+v %v", rep, err)
 	}
@@ -207,7 +207,7 @@ func TestPlacementPrefersMemberDefaultThenNamedWorkflow(t *testing.T) {
 	f := ownedLedger(t)
 	p := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"))
 	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "docs"}
-	if _, err := f.ApplyPolicy("bob", source(p, revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ member, named, want string }{
@@ -220,9 +220,140 @@ func TestPlacementPrefersMemberDefaultThenNamedWorkflow(t *testing.T) {
 	}
 }
 
+func TestControlBranchIsTheLedgers(t *testing.T) {
+	f := ownedLedger(t)
+	var got []string
+	load := func(p kernel.Process, rev string) PolicySource {
+		return func(_ kernel.Authority, branch string) (kernel.Process, string, error) {
+			got = append(got, branch)
+			return p, rev, nil
+		}
+	}
+	rep, err := f.ApplyPolicy("bob", "", load(process(storyFlow("delivery", "sto")), revA))
+	if err != nil || rep.Branch != DefaultBranch {
+		t.Fatalf("first apply: %+v %v", rep, err)
+	}
+	before := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", "satelle/setup", load(process(), revB)); err == nil || !strings.Contains(err.Error(), "recorded at the first apply") {
+		t.Fatalf("reapply moved the control branch: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	if _, err := f.ApplyPolicy("bob", "", load(process(storyFlow("delivery", "sto"), storyFlow("docs", "sto")), revB)); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "main" || got[1] != "main" {
+		t.Fatalf("loader saw branches %v", got)
+	}
+	g := ownedLedger(t)
+	if rep, err := g.ApplyPolicy("bob", "trunk", load(process(), revA)); err != nil || rep.Branch != "trunk" {
+		t.Fatalf("owner's first-apply branch: %+v %v", rep, err)
+	}
+	if s, _ := g.Snapshot(); s.Policy.Branch != "trunk" {
+		t.Fatalf("branch not recorded: %+v", s.Policy)
+	}
+	if _, err := g.ApplyPolicy("bob", "", load(process(), revB)); err != nil || got[len(got)-1] != "trunk" {
+		t.Fatalf("reapply used %v: %v", got, err)
+	}
+	if _, err := ownedLedger(t).ApplyPolicy("bob", "-x", load(process(), revA)); err == nil {
+		t.Fatal("accepted a flag as a branch")
+	}
+}
+
+// A finished story keeps its placement as history: its workflow can change
+// once it is done, and the ledger reopens.
+func TestDoneStoryReleasesItsWorkflow(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("bob", StoryFile{Title: "landed before satelle", Origin: OriginBootstrap})
+	if err != nil || r.Item.Station != "backlog" {
+		t.Fatalf("placed: %+v %v", r.Item, err)
+	}
+	renamed := storyFlow("delivery", "sto")
+	renamed.Version, renamed.Start = 2, "queue"
+	renamed.Stations = map[string]kernel.Station{"queue": {Next: "done"}, "done": {Terminal: true}}
+	before := ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", "", source(process(renamed), revB, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("renamed the station of work in flight: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	if err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ApplyPolicy("bob", "", source(process(renamed), revB, nil)); err != nil {
+		t.Fatalf("workflow change after the story was done: %v", err)
+	}
+	reopened, err := Open(f.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := reopened.Snapshot()
+	if err != nil || !s.Items[r.ID].Done || s.Items[r.ID].Station != "backlog" || s.Policy.Revision != revB {
+		t.Fatalf("reopened: %+v %v", s, err)
+	}
+}
+
+// A member is never placed on a workflow whose commands it does not declare.
+func TestPlacementNeedsTheMembersCommands(t *testing.T) {
+	tested := storyFlow("delivery", "sto")
+	tested.Stations = map[string]kernel.Station{"backlog": {Next: "done", Gates: []string{"unit"}}, "done": {Terminal: true}}
+	plain := storyFlow("notes", "sto")
+	p := process(tested, plain)
+	p.Gates = map[string]kernel.Gate{"unit": {Kind: "check", Command: "test"}}
+	p.Members = map[string]kernel.Member{"self": {Commands: map[string]string{"test": "go test ./..."}}, "docs": {}}
+
+	f := ownedLedger(t)
+	waiting, err := f.NewStory("bob", StoryFile{Title: "docs, sole workflow", Member: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sole := process(tested)
+	sole.Gates, sole.Members = p.Gates, p.Members
+	rep, err := f.ApplyPolicy("bob", "", source(sole, revA, nil))
+	if err != nil || len(rep.Unplaced) != 1 || rep.Unplaced[0].Item != waiting.ID || !strings.Contains(rep.Unplaced[0].Reason, "command test") {
+		t.Fatalf("sole workflow, member without its command: %+v %v", rep, err)
+	}
+	before := ledgerBytes(t, f)
+	if _, err := f.NewStory("bob", StoryFile{Title: "docs again", Member: "docs"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
+		t.Fatalf("sole-workflow placement: %v", err)
+	}
+	if _, err := f.NewStory("bob", StoryFile{Title: "docs named", Member: "docs", Workflow: "delivery"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
+		t.Fatalf("named placement: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused story changed the ledger")
+	}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revB, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.NewStory("bob", StoryFile{Title: "docs on notes", Member: "docs", Workflow: "notes"}); err != nil || r.Item.Workflow != "notes" {
+		t.Fatalf("runnable named workflow: %+v %v", r.Item, err)
+	}
+	// self loses test while one of its stories is on delivery.
+	inFlight, err := f.NewStory("bob", StoryFile{Title: "self", Workflow: "delivery"})
+	if err != nil || inFlight.Item.Workflow != "delivery" {
+		t.Fatalf("self on delivery: %+v %v", inFlight.Item, err)
+	}
+	lost := process(tested, plain)
+	lost.Gates = p.Gates
+	lost.Members = map[string]kernel.Member{"self": {}, "docs": {}}
+	before = ledgerBytes(t, f)
+	if _, err := f.ApplyPolicy("bob", "", source(lost, revC, nil)); err == nil || !strings.Contains(err.Error(), "drops the command test") {
+		t.Fatalf("dropped a command under work in flight: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused apply changed the ledger")
+	}
+}
+
 func TestCommissionRefusedAfterApply(t *testing.T) {
 	f := ownedLedger(t)
-	if _, err := f.ApplyPolicy("bob", source(process(), revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(process(), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	before := ledgerBytes(t, f)
@@ -232,9 +363,21 @@ func TestCommissionRefusedAfterApply(t *testing.T) {
 	if ledgerBytes(t, f) != before {
 		t.Fatal("a refused commission changed the ledger")
 	}
-	s := &State{Policy: &AppliedPolicy{Revision: revA}}
-	if err := validateState(s); err == nil {
-		t.Fatal("accepted a v2 snapshot with an applied policy")
+	// A valid commissioned v2 snapshot becomes invalid only by holding a policy.
+	v2, err := Create(testutil.TempDir(t), DefaultConfig("v2", testutil.TempDir(t)), DefaultAuthority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := v2.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateState(s); err != nil {
+		t.Fatalf("commissioned snapshot: %v", err)
+	}
+	s.Policy = &AppliedPolicy{Revision: revA}
+	if err := validateState(s); err == nil || !strings.Contains(err.Error(), "cannot hold an applied policy") {
+		t.Fatalf("mixed snapshot: %v", err)
 	}
 }
 
@@ -242,10 +385,10 @@ func TestApplyRefusedOnceASubstrateWorkflowApplies(t *testing.T) {
 	f := ownedLedger(t)
 	kaikaku := kernel.Flow{Name: "substrate", Kind: "process", Prefix: "prc", Version: 1, Start: "change",
 		Stations: map[string]kernel.Station{"change": {Next: "apply"}, "apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}
-	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto"), kaikaku), revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto"), kaikaku), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "sto")), revB, nil))
+	_, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revB, nil))
 	if !errors.Is(err, ErrPolicyWriter) || !strings.Contains(err.Error(), `"substrate"`) {
 		t.Fatalf("second apply: %v", err)
 	}
@@ -261,21 +404,21 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 		"story req":     process(storyFlow("delivery", "req")),
 		"task sto":      process(kernel.Flow{Name: "task", Kind: "task", Prefix: "sto", Version: 1}),
 	} {
-		if _, err := f.ApplyPolicy("bob", source(p, revA, nil)); err == nil {
+		if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err == nil {
 			t.Errorf("%s: applied", name)
 		}
 	}
-	if _, err := f.ApplyPolicy("bob", source(process(), "main", nil)); err == nil {
+	if _, err := f.ApplyPolicy("bob", "", source(process(), "main", nil)); err == nil {
 		t.Fatal("applied an unresolved revision")
 	}
 	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"owner", "intake"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.ApplyPolicy("claude", source(process(), revA, nil)); err == nil || !strings.Contains(err.Error(), "agent") {
+	if _, err := f.ApplyPolicy("claude", "", source(process(), revA, nil)); err == nil || !strings.Contains(err.Error(), "agent") {
 		t.Fatalf("an agent applied policy: %v", err)
 	}
 	// A policy kind's own prefix mints its IDs.
-	if _, err := f.ApplyPolicy("bob", source(process(storyFlow("delivery", "usr")), revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "usr")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	r, err := f.NewStory("claude", StoryFile{Title: "agent intake"})
@@ -284,7 +427,7 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 	}
 	// Dropping the story workflow would move story back to sto_ under usr_ items.
 	task := process(kernel.Flow{Name: "task", Kind: "task", Prefix: "usr", Version: 1})
-	if _, err := f.ApplyPolicy("bob", source(task, revB, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
+	if _, err := f.ApplyPolicy("bob", "", source(task, revB, nil)); err == nil || !strings.Contains(err.Error(), "migration") {
 		t.Fatalf("story prefix changed under items: %v", err)
 	}
 	// No kind may take a prefix that items of an undeclared kind carry.
@@ -295,7 +438,7 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	objective := process(storyFlow("delivery", "usr"), kernel.Flow{Name: "objective", Kind: "objective", Prefix: "gol", Version: 1})
-	if _, err := f.ApplyPolicy("bob", source(objective, revB, nil)); err == nil || !strings.Contains(err.Error(), "carries") {
+	if _, err := f.ApplyPolicy("bob", "", source(objective, revB, nil)); err == nil || !strings.Contains(err.Error(), "carries") {
 		t.Fatalf("a new kind took a prefix items carry: %v", err)
 	}
 }
