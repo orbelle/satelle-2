@@ -88,6 +88,13 @@ func TestHubCLI(t *testing.T) {
 	item := stories[1]
 	c.expect(0, b, "open", item, "--no-launch")
 	wt := filepath.Join(b+"-wt", item)
+	c.expect(0, wt, "sync")
+	if out := c.expect(1, b, "status", item, "--json"); !strings.Contains(out, "requires --observe") {
+		t.Fatal(out)
+	}
+	if out := c.expect(0, b, "help", "init"); !strings.Contains(out, "satelle init") {
+		t.Fatal(out)
+	}
 	writeFile(t, filepath.Join(wt, "local"), "local")
 	rev := commit(t, wt, "unpublished")
 	f, err := factory.Open(dir)
@@ -103,6 +110,17 @@ func TestHubCLI(t *testing.T) {
 	}
 	if got := git(t, wt, "ls-remote", "origin", "refs/heads/story/"+item); got != "" {
 		t.Fatal("stale push landed", got)
+	}
+	// Pull the new epoch without running sync's orphan cleanup. Commit must
+	// refuse from this cached state, leaving staged files and HEAD untouched.
+	c.expect(0, b, "hub", "token", "ls")
+	writeFile(t, filepath.Join(wt, "later"), "later")
+	git(t, wt, "add", "later")
+	if msg := c.expect(2, wt, "commit", "-m", "after fence"); !strings.Contains(msg, "stale") {
+		t.Fatal(msg)
+	}
+	if strings.TrimSpace(git(t, wt, "rev-parse", "HEAD")) != rev {
+		t.Fatal("stale commit changed HEAD")
 	}
 	c.expect(0, b, "sync")
 	if got := strings.TrimSpace(git(t, wt, "rev-parse", "orphan/"+item+"-1")); got != rev {
@@ -126,6 +144,9 @@ func TestHubCLI(t *testing.T) {
 	}
 	for _, event := range []string{"SessionStart", "SessionEnd"} {
 		c.run(b, true, fmt.Sprintf(`{"session_id":"offline","cwd":%q,"hook_event_name":%q}`, b, event), "hook", "claude", event)
+	}
+	if code, _, msg := c.exec(b, "", nil, "story", "list"); code != 0 || !strings.Contains(msg, "STALE replica (age") {
+		t.Fatal(code, msg)
 	}
 	out := c.run(b, true, "", "status", "--json")
 	var fr frame.Frame

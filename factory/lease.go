@@ -258,6 +258,13 @@ func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
 	return it, nil
 }
 
+// CheckCachedLease rejects a known fence or expiry without contacting the hub.
+// Only a hub transaction can establish current authority to push or present.
+func (s *State) CheckCachedLease(actor, id string, epoch uint64, now time.Time) error {
+	_, err := s.held(actor, id, epoch, now.UnixMilli())
+	return err
+}
+
 // CheckLease reports whether actor holds the live lease of epoch on id, by
 // the hub's clock, without writing (a no-op push still proves its lease).
 func (f *Factory) CheckLease(actor, id string, epoch uint64) (*Item, error) {

@@ -278,7 +278,7 @@ func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {
 	}
 	fr := Build(s, Settings{Now: now})
 	running, gates := fr.Stories[0], fr.Stories[1]
-	if running.State != "running" || running.Who == nil || running.Who.Agent != "bob" || running.Who.Session != "sess-1" {
+	if running.State != "running" || running.Who == nil || running.Who.Person != "bob" || running.Who.Agent != "" || running.Who.Session != "sess-1" {
 		t.Fatalf("running: %+v who %+v", running, running.Who)
 	}
 	if gates.State != "gates" || gates.Who != nil || gates.Station != "code" {

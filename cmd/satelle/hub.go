@@ -19,9 +19,17 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
-const readBudget = 350 * time.Millisecond
+const readBudget = 2 * time.Second
+
+func staleRead(age time.Duration, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("refresh exceeded the %s read budget", readBudget)
+	}
+	return fmt.Sprintf("satelle: reading STALE replica (age %s): %v; run satelle sync to retry", age.Round(time.Millisecond), err)
+}
 
 type joinedReader struct {
 	*replica.Store
@@ -44,7 +52,8 @@ func (j *joinedReader) Snapshot() (*factory.State, error) {
 	err := j.Refresh(readBudget, false)
 	j.stale.Store(err != nil)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "satelle: reading stale replica:", err)
+		age, _ := j.Age()
+		fmt.Fprintln(os.Stderr, staleRead(age, err))
 	}
 	return j.Store.Snapshot()
 }
@@ -116,6 +125,15 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		reset := op == "pull" && len(args) == 1 && args[0] == "--reset"
 		if !reset && len(args) != 0 {
 			return errors.New(hubUsage)
+		}
+		if g.dir == "" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if p, _, ok := worktree.ReadPointer(cwd); ok {
+				g.dir = filepath.Join(p.Project, "runtime")
+			}
 		}
 		dir, _, err := ledgerPaths(g.dir)
 		if err != nil {

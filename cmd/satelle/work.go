@@ -432,6 +432,9 @@ func commitCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := x.state.CheckCachedLease(x.actor, x.lease.Item, x.lease.Epoch, time.Now()); err != nil {
+		return refused(err)
+	}
 	staged, err := gitx.Staged(x.lease.Worktree)
 	if err != nil {
 		return err
