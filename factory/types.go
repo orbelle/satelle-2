@@ -3,6 +3,8 @@
 package factory
 
 import (
+	"time"
+
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -76,6 +78,13 @@ type State struct {
 	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
 	// until the first satelle policy apply.
 	Policy *AppliedPolicy `json:",omitempty"`
+	// Integrity binds everything beside the events (items and their fields,
+	// authority, policy, configuration) to the chain head: sha256 of the
+	// head hash and the snapshot without its events and this field. A
+	// snapshot rewritten by anything but the store no longer matches it and
+	// is refused (SPEC 9.4 store integrity). Empty only in a ledger written
+	// before integrity existed and not written since (no store.seal event).
+	Integrity string `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 }
@@ -113,12 +122,20 @@ type Item struct {
 	Cancelled                                     bool
 	Completed                                     []string
 	WorkflowScope, UnitRevision, UnitEvidence     string
+	// Git is a kernel item's story branch as the hub recorded it (stage 4).
+	Git *StoryGit `json:",omitempty"`
 }
 
 type Lease struct {
 	Owner string
 	Epoch uint64
 	Until int64 // Unix milliseconds, on the authority's clock
+	// Session is the harness session bound to a kernel lease at the first
+	// hook event from its worktree (SPEC 8.2); "" until then.
+	Session string `json:",omitempty"`
+	// Interactive marks a lease taken by satelle open for a person to steer;
+	// its session's hooks renew it.
+	Interactive bool `json:",omitempty"`
 }
 
 type Hold struct {
@@ -133,7 +150,6 @@ type Event = ledger.Event
 // separately by the transport, never by a command body.
 type Command struct {
 	Op, ID, Repo, Station                       string
-	Tool                                        string `json:",omitempty"`
 	Epoch                                       uint64
 	Fields, Files                               map[string]string
 	Evidence, Revision, Policy, Answer, Receipt string
@@ -154,4 +170,6 @@ type Factory struct {
 	Dir    string
 	Runner Runner
 	Origin Origin
+	// Clock is the hub's clock for kernel leases; nil means time.Now.
+	Clock func() time.Time
 }

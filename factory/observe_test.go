@@ -40,7 +40,9 @@ func TestObserveOnceAndBoundStory(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = f.Snapshot()
-	if it := s.BoundStory("s3"); it == nil || it.ID != r.ID {
-		t.Fatalf("bound story: %+v", it)
+	// Raising a story does not bind the session: binding is by the first hook
+	// event from a leased worktree (stage 4, TestBindRecordsTheFirstSession).
+	if it := s.BoundStory("s3"); it != nil || s.Items[r.ID] == nil {
+		t.Fatalf("raising %s bound the session: %+v", r.ID, it)
 	}
 }

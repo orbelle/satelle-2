@@ -1,0 +1,454 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+// Kernel leases (SPEC 7, 8): a claim on a placed item, fenced by its epoch,
+// held for LeaseSeconds and renewed at a third of that. They reuse the v2
+// lease record (Item.Lease), its epoch and fence; what is new is that the
+// item is a policy-placed kernel item, the lease carries the harness session
+// it is bound to, and the hub records the story branch: its base, the tip
+// it last recorded (push) and the revision presented (done).
+
+// LeaseSeconds is the kernel lease length (decision 7: 300s by default).
+const LeaseSeconds = 300
+
+// Operations of the lease and story-branch commands.
+const (
+	OpClaim    = "claim"
+	OpRenew    = "renew"
+	OpRelease  = "release"
+	OpWorktree = "worktree"
+	OpBind     = "lease.bind"
+	OpPush     = "push"
+	OpPushed   = "push.confirm"
+	OpFault    = "fault"
+	OpPresent  = "present"
+	// OpTripwire is a tripwire hit recorded by an after-action hook (SPEC 9.4).
+	OpTripwire = "tripwire"
+	// OpSeal marks the ledger's snapshot as bound to the chain (SPEC 9.4).
+	OpSeal = "store.seal"
+)
+
+// Errors a caller can tell apart.
+var (
+	ErrLeased       = errors.New("item is leased")
+	ErrBoundSession = errors.New("lease is bound to another session")
+	ErrFenced       = errors.New("missing, expired or stale lease")
+)
+
+// StoryGit is what the hub records of an item's story branch. Code never
+// moves through the hub; it records revisions (SPEC 7).
+type StoryGit struct {
+	Branch string
+	// Base is the commit on the member's main the branch started from.
+	Base string `json:",omitempty"`
+	// Pushed is the tip of the last push the hub confirmed: the next
+	// push's --force-with-lease expectation.
+	Pushed string `json:",omitempty"`
+	// Pending is a push the hub accepted and whose git push is unconfirmed.
+	Pending string `json:",omitempty"`
+	// Presented is the revision satelle done presented at a station, until
+	// the gates of that station take it (stage 5).
+	Presented *Presentation `json:",omitempty"`
+}
+
+// Presentation is a revision presented by satelle done: the revision, at
+// which station, on which base and under which applied policy.
+type Presentation struct {
+	Station, Revision, Base, Policy string
+	// By is the principal that presented and Epoch the lease it held.
+	By    string
+	Epoch uint64
+	// Seq is the sequence of the present event.
+	Seq uint64
+}
+
+// PresentedRevision is the revision a gate runner checks (SPEC 12.1): the
+// revision satelle done presented for item id at its current station, with
+// the base and policy recorded then. ok is false when the item is unknown,
+// not a kernel item, or has nothing presented at the station it is at (a
+// presentation made at another station does not count). The presentation
+// stays until the gates of the station record their result and move the
+// item on; while it stands the item cannot be claimed again.
+func (s *State) PresentedRevision(id string) (Presentation, bool) {
+	it := s.Items[id]
+	if it == nil || it.Kind == "" || it.Git == nil || it.Git.Presented == nil || it.Git.Presented.Station != it.Station || !active(it) {
+		return Presentation{}, false
+	}
+	return *it.Git.Presented, true
+}
+
+func (f *Factory) now() time.Time {
+	if f.Clock != nil {
+		return f.Clock()
+	}
+	return time.Now()
+}
+
+// Claim is a request for a kernel lease. Item names one item; with no item
+// the eligible item least often dispatched is chosen, optionally only of
+// Member and at Station. Interactive marks a lease for a person steering a
+// session (satelle open), whose hooks renew it.
+type Claim struct {
+	Item, Member, Station string
+	Interactive           bool
+}
+
+// stationOf returns an item's current station in the applied policy.
+func (s *State) stationOf(it *Item) (kernel.Station, bool) {
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	if !ok {
+		return kernel.Station{}, false
+	}
+	st, ok := flow.Stations[it.Station]
+	return st, ok
+}
+
+// claimable explains why actor cannot take a lease on it now ("" when it can).
+func (s *State) claimable(actor string, it *Item, interactive bool, now int64) string {
+	switch {
+	case it == nil:
+		return "no such item"
+	case it.Kind == "":
+		return fmt.Sprintf("%s is not a kernel item", it.ID)
+	case it.Cancelled:
+		return fmt.Sprintf("%s is cancelled", it.ID)
+	case it.Done:
+		return fmt.Sprintf("%s is done", it.ID)
+	case it.Station == "":
+		return fmt.Sprintf("%s is unplaced: no applied workflow carries it yet", it.ID)
+	case it.Hold != nil:
+		return fmt.Sprintf("%s is held at %s", it.ID, it.Hold.Station)
+	case it.Lease != nil && it.Lease.Until > now:
+		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
+			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
+	}
+	if _, ok := s.PresentedRevision(it.ID); ok {
+		return fmt.Sprintf("%s presented %s at %s and waits for its gates", it.ID, short(it.Git.Presented.Revision), it.Station)
+	}
+	st, ok := s.stationOf(it)
+	switch {
+	case !ok:
+		return fmt.Sprintf("%s is at %s/%s, which the applied policy does not declare", it.ID, it.Workflow, it.Station)
+	case st.Terminal || st.Next == "":
+		return fmt.Sprintf("%s is at terminal station %s", it.ID, it.Station)
+	case st.Agent == "" && st.Role == "":
+		return fmt.Sprintf("station %s has no agent or role: the driver performs it", it.Station)
+	}
+	p, ok := s.Authority[actor]
+	switch {
+	case !ok:
+		return fmt.Sprintf("principal %q is not declared", actor)
+	case p.Person && !interactive:
+		return "a person does not claim work; satelle open ITEM starts an interactive session under a lease"
+	case p.Person && !slices.Contains(p.Roles, "operator"):
+		return fmt.Sprintf("principal %q lacks role operator, which satelle open needs", actor)
+	case !p.Person && st.Role != "" && !slices.Contains(p.Roles, st.Role):
+		return fmt.Sprintf("principal %q lacks role %s, which station %s needs", actor, st.Role, it.Station)
+	}
+	return ""
+}
+
+// Claim takes a lease: under the store's exclusive lock it picks the item,
+// increments its epoch and records the lease, so two claimants never hold
+// the same item; the second sees it leased (SPEC 7).
+func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
+	now := f.now().UnixMilli()
+	var out *Item
+	err := f.update(func(s *State) error {
+		if !s.Blank || s.Policy == nil {
+			return errors.New("claims need a ledger created by satelle init with an applied policy")
+		}
+		var it *Item
+		if c.Item != "" {
+			it = s.Items[c.Item]
+			if why := s.claimable(actor, it, c.Interactive, now); why != "" {
+				if it != nil && it.Lease != nil && it.Lease.Until > now {
+					return fmt.Errorf("%w: %s", ErrLeased, why)
+				}
+				return errors.New(why)
+			}
+		} else {
+			for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+				cand := s.Items[id]
+				if c.Member != "" && cand.Member != c.Member || c.Station != "" && cand.Station != c.Station ||
+					s.claimable(actor, cand, c.Interactive, now) != "" {
+					continue
+				}
+				if it == nil || cand.Epoch < it.Epoch {
+					it = cand
+				}
+			}
+			if it == nil {
+				return ErrIdle
+			}
+		}
+		it.Epoch++
+		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive}
+		if it.Git == nil {
+			it.Git = &StoryGit{Branch: "story/" + it.ID}
+		}
+		it.Git.Pending = ""
+		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(map[string]any{
+			"epoch": it.Epoch, "until": it.Lease.Until, "interactive": c.Interactive,
+			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}))
+		out = cloneItem(it)
+		return nil
+	})
+	return out, err
+}
+
+func cloneItem(it *Item) *Item {
+	c := *it
+	if it.Lease != nil {
+		l := *it.Lease
+		c.Lease = &l
+	}
+	if it.Git != nil {
+		g := *it.Git
+		if g.Presented != nil {
+			p := *g.Presented
+			g.Presented = &p
+		}
+		c.Git = &g
+	}
+	c.Fields = maps.Clone(it.Fields)
+	return &c
+}
+
+// held checks the caller's lease on a kernel item: the owner, the epoch and
+// the expiry, against the hub's clock (the v2 fence).
+func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
+	it := s.Items[id]
+	if it == nil || it.Kind == "" {
+		return nil, fmt.Errorf("no kernel item %s", id)
+	}
+	if epoch == 0 {
+		return nil, fmt.Errorf("%w: %s needs the lease epoch", ErrFenced, id)
+	}
+	if err := fence(it, actor, epoch, now); err != nil {
+		return nil, fmt.Errorf("%w: %s epoch %d: %v", ErrFenced, id, epoch, err)
+	}
+	return it, nil
+}
+
+// Renew extends a live lease by LeaseSeconds; a fenced holder cannot.
+func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
+	now := f.now().UnixMilli()
+	var out *Item
+	err := f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		it.Lease.Until = now + 1000*LeaseSeconds
+		s.record(actor, OpRenew, it.ID, it.Station, fmt.Sprint(it.Epoch))
+		out = cloneItem(it)
+		return nil
+	})
+	return out, err
+}
+
+// RenewBound is the renewal an interactive session's hook makes once a third
+// of the lease has passed (SPEC 7): only for an interactive lease, only from
+// the session bound to it, recorded as Satelle's act for the holder.
+func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, error) {
+	now := f.now().UnixMilli()
+	var out *Item
+	err := f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= now {
+			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
+		}
+		if !it.Lease.Interactive || session == "" || it.Lease.Session != session {
+			return fmt.Errorf("only the session bound to an interactive lease renews it from a hook")
+		}
+		it.Lease.Until = now + 1000*LeaseSeconds
+		s.record("satelle", OpRenew, it.ID, it.Station, mustJSON(map[string]any{
+			"epoch": epoch, "holder": it.Lease.Owner, "by": "hook"}))
+		out = cloneItem(it)
+		return nil
+	})
+	return out, err
+}
+
+// Release ends a lease early (the session ended without presenting).
+func (f *Factory) Release(actor, id string, epoch uint64) error {
+	now := f.now().UnixMilli()
+	return f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		it.Lease = nil
+		s.recordEpoch(actor, OpRelease, it.ID, it.Station, epoch, fmt.Sprint(epoch))
+		return nil
+	})
+}
+
+// RecordWorktree records that the holder prepared the item's worktree on its
+// story branch, and the base the branch started from (kept from the first
+// worktree: a later holder continues the same branch).
+func (f *Factory) RecordWorktree(actor, id string, epoch uint64, branch, base string) error {
+	now := f.now().UnixMilli()
+	return f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		if want := "story/" + it.ID; branch != want {
+			return fmt.Errorf("the story branch of %s is %s, not %s", it.ID, want, branch)
+		}
+		if it.Git.Base == "" {
+			it.Git.Base = base
+		}
+		s.record(actor, OpWorktree, it.ID, it.Station, mustJSON(map[string]string{
+			"branch": branch, "base": it.Git.Base}))
+		return nil
+	})
+}
+
+// Bind records the harness session of the first hook event from the lease's
+// worktree during the lease (SPEC 8.2). Binding again from the same session
+// is a no-op; another session gets ErrBoundSession and the lease's session.
+func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
+	if strings.TrimSpace(session) == "" {
+		return nil, errors.New("binding needs a session")
+	}
+	now := f.now().UnixMilli()
+	var out *Item
+	var bound bool
+	err := f.update(func(s *State) error {
+		it := s.Items[id]
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= now {
+			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
+		}
+		out = cloneItem(it)
+		switch it.Lease.Session {
+		case session:
+			bound = true
+			return nil
+		case "":
+		default:
+			return fmt.Errorf("%w %s", ErrBoundSession, it.Lease.Session)
+		}
+		it.Lease.Session = session
+		s.record("satelle", OpBind, it.ID, it.Station, mustJSON(map[string]any{
+			"epoch": epoch, "session": session, "holder": it.Lease.Owner}))
+		out = cloneItem(it)
+		return nil
+	})
+	if err == nil && bound {
+		return out, nil // nothing was written
+	}
+	return out, err
+}
+
+// Push is the hub check of satelle push (appendix D): the epoch must be
+// live and from must be the tip the hub last recorded ("" before the first
+// push), else the push is refused; to is recorded as pending. The client
+// then pushes with --force-with-lease and confirms (PushConfirmed) or
+// reports the remote tip (PushDiverged).
+func (f *Factory) Push(actor, id string, epoch uint64, from, to string) error {
+	now := f.now().UnixMilli()
+	return f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		if !revisionShape.MatchString(to) {
+			return fmt.Errorf("push needs a commit ID, got %q", to)
+		}
+		if from != it.Git.Pushed {
+			return fmt.Errorf("push from %q, but the hub last recorded %s at %q", short(from), it.Git.Branch, short(it.Git.Pushed))
+		}
+		it.Git.Pending = to
+		s.record(actor, OpPush, it.ID, it.Station, mustJSON(map[string]any{
+			"epoch": epoch, "branch": it.Git.Branch, "from": from, "to": to}))
+		return nil
+	})
+}
+
+// PushConfirmed records that the pending push landed: to becomes the
+// recorded tip. A fenced holder cannot confirm.
+func (f *Factory) PushConfirmed(actor, id string, epoch uint64, to string) error {
+	now := f.now().UnixMilli()
+	return f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		if it.Git.Pending != to || to == "" {
+			return fmt.Errorf("no pending push of %s to confirm", short(to))
+		}
+		it.Git.Pushed, it.Git.Pending = to, ""
+		s.record(actor, OpPushed, it.ID, it.Station, mustJSON(map[string]any{
+			"epoch": epoch, "branch": it.Git.Branch, "tip": to}))
+		return nil
+	})
+}
+
+// PushDiverged records that the push's lease failed: the remote branch is
+// at remote, not at the recorded tip. That is a fault with cause diverged
+// (SPEC 7); the unrecorded tip is kept as the orphan branch the client made.
+// In observe mode the item is not held: the fault is recorded with the mode.
+func (f *Factory) PushDiverged(actor, id string, epoch uint64, remote, orphan string) error {
+	now := f.now().UnixMilli()
+	return f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		pending := it.Git.Pending
+		it.Git.Pending = ""
+		s.record(actor, OpFault, it.ID, it.Station, mustJSON(map[string]any{
+			"cause": "diverged", "epoch": epoch, "branch": it.Git.Branch, "recorded": it.Git.Pushed,
+			"remote": remote, "pushing": pending, "orphan": orphan, "mode": string(s.itemMode(it))}))
+		return nil
+	})
+}
+
+// itemMode is the effective mode of an item's station in the applied policy.
+func (s *State) itemMode(it *Item) kernel.Mode {
+	if s.Policy == nil {
+		return kernel.Observe
+	}
+	flow, _ := s.Policy.Workflow(it.Workflow)
+	return kernel.EffectiveMode(kernel.Mode(s.Policy.Mode), flow.Mode, flow.Stations[it.Station].Mode)
+}
+
+// Present is satelle done (SPEC 8.3): under a live lease, the revision must
+// be the tip the hub recorded for the story branch (pushed and confirmed);
+// it is recorded as presented at the current station with its base and the
+// applied policy, the lease ends and the call returns at once. Gates are the
+// driver's (stage 5), never the session's.
+func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Presentation, error) {
+	now := f.now().UnixMilli()
+	var p Presentation
+	err := f.update(func(s *State) error {
+		it, err := s.held(actor, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		if it.Git.Pushed == "" || revision != it.Git.Pushed {
+			return fmt.Errorf("%s is not the recorded tip of %s (%q); satelle push first", short(revision), it.Git.Branch, short(it.Git.Pushed))
+		}
+		p = Presentation{Station: it.Station, Revision: revision, Base: it.Git.Base, Policy: s.Policy.Revision, By: actor, Epoch: epoch}
+		it.Lease = nil
+		s.recordEpoch(actor, OpPresent, it.ID, it.Station, epoch, mustJSON(map[string]any{
+			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))
+		p.Seq = s.Sequence
+		it.Git.Presented = &p
+		return nil
+	})
+	return p, err
+}
