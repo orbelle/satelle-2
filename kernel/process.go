@@ -34,6 +34,7 @@ type Hook struct{ Mode Mode }
 type AgentDeclarations struct {
 	Agents  map[string]Agent
 	Rosters map[string][]string
+	Judges  struct{ Session string }
 }
 
 type Agent struct {
@@ -44,6 +45,31 @@ type Agent struct {
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }
+
+// ReviewRoster resolves A.3's role-only approval. A companion judge supplies
+// the defaults, not an approval: the role must still be checked at dispatch.
+func (p Process) ReviewRoster(st Station, g Gate) (Gate, []string) {
+	if g.Kind == "approval" {
+		for _, name := range st.Gates {
+			if other := p.Gates[name]; other.Kind == "judge" {
+				if g.Roster == "" {
+					g.Roster = other.Roster
+				}
+				if g.Skill == "" {
+					g.Skill = other.Skill
+				}
+				break
+			}
+		}
+		if g.Roster == "" {
+			if _, ok := p.Rosters[g.Role]; !ok {
+				return g, names(p.Agents)
+			}
+			g.Roster = g.Role
+		}
+	}
+	return g, p.Rosters[g.Roster]
+}
 
 // Fields are kernel predicates, not commands or judge verdicts. Shape, on
 // the fields builtin, adds the predicates of the item kind's shape (kinds/).

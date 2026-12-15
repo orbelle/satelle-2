@@ -1,0 +1,195 @@
+package judge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+func TestFieldOnlyStoryUsesFrozenCriteria(t *testing.T) {
+	item := &factory.Item{
+		Fields:   map[string]string{"title": "example", "why": "reason", "checks": "- text from section"},
+		Criteria: []factory.Criterion{{ID: "AC1", Text: "frozen text"}},
+	}
+	var b strings.Builder
+	writeStory(&b, item)
+	want := "Story sections:\n## checks\n- text from section\n## why\nreason\nFrozen criteria (cite these IDs):\nAC1: frozen text\n"
+	if b.String() != want {
+		t.Fatalf("story context: %q", b.String())
+	}
+}
+
+func TestVerdictFormatAndRoundScope(t *testing.T) {
+	for _, bad := range []string{"", " APPROVED", "APPROVED\nnotes", "APPROVED\n\n", "CHANGES_REQUESTED",
+		"CHANGES_REQUESTED\nbug ../file:2 AC1 earlier reason", "CHANGES_REQUESTED\nbug file:0 AC1 earlier reason",
+		"CHANGES_REQUESTED\nbug file:1 AC0 earlier reason", "CHANGES_REQUESTED\nbug file:1 earlier reason",
+		"CHANGES_REQUESTED\nbug file:1 AC1 other reason", "CHANGES_REQUESTED\nbug file:1 AC1 introduced ",
+		"CHANGES_REQUESTED\nbug file:1 AC1 earlier reason\nnotes"} {
+		if _, err := parseVerdict([]byte(bad), nil); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	raw := "CHANGES_REQUESTED\r\nbug a.go:2 AC1,AC2 earlier not fixed\r\nnew b.go:3 AC1 introduced regression\r\nold c.go:1 AC2 unchanged pre-existing\r\n"
+	fs, err := parseVerdict([]byte(raw), []string{"bug"})
+	if err != nil || len(fs) != 3 || fs[0].Unclassified || !fs[1].Unclassified || !slices.Equal(fs[0].Criteria, []string{"AC1", "AC2"}) {
+		t.Fatal(fs, err)
+	}
+	if b, d := scopeFindings(1, fs); len(b) != 3 || len(d) != 0 {
+		t.Fatal(b, d)
+	}
+	if b, d := scopeFindings(3, fs); len(b) != 2 || len(d) != 1 || d[0].ID != "old" {
+		t.Fatal(b, d)
+	}
+}
+
+func TestReviewerMustBeIndependentAndApproverMustHaveRole(t *testing.T) {
+	p := &policy.Policy{}
+	p.Agents = map[string]kernel.Agent{"writer": {Family: "A"}, "clone": {Family: "A"}, "other": {Family: "B"}, "third": {Family: "C"}}
+	p.Rosters = map[string][]string{"review": {"clone", "writer", "other", "third", "third"}}
+	g := kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "review"}
+	flow := kernel.Flow{Stations: map[string]kernel.Station{"code": {Agent: "writer"}}}
+	auth := kernel.Authority{"third": {Person: true, Roles: []string{"reviewer"}}, "other": {Roles: []string{"reviewer"}}}
+	x := suite{p: p, item: &factory.Item{ID: "story"}, state: &factory.State{Authority: auth, Events: []factory.Event{
+		{Operation: factory.OpClaim, Subject: "story", Station: "code", Actor: "agent:other", ActorKind: ledger.KindAgent},
+	}}}
+	families, err := x.performers(flow)
+	if err != nil || !families["A"] || !families["B"] {
+		t.Fatal(families, err)
+	}
+	for _, principal := range []kernel.Principal{auth["third"], {Roles: []string{"developer"}}} {
+		auth["third"] = principal
+		if _, err := x.prepare("approve", g, flow, kernel.Station{}, families); err == nil {
+			t.Fatal("no legal reviewer", principal)
+		}
+	}
+	auth["third"] = kernel.Principal{Roles: []string{"reviewer"}}
+	r, err := x.prepare("approve", g, flow, kernel.Station{}, families)
+	if err != nil || !slices.Equal(r.roster, []string{"third"}) {
+		t.Fatal(r.roster, err)
+	}
+}
+
+func TestClaudeReviewSettings(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--settings", "{settings}"}, {"--settings={settings}"}} {
+		s := Session{Launch: append(append([]string{"claude", "-p"}, flags...), "--", "{prompt}")}
+		want := []string{"claude", "--setting-sources", "user", "--settings", "{settings}", "-p", "--", "{prompt}"}
+		if err := s.claudeSettings("inline"); err != nil || !slices.Equal(s.Launch, want) || s.Settings != "inline" {
+			t.Fatalf("unexpected review settings: %+v %v", s, err)
+		}
+	}
+	for _, flags := range [][]string{
+		{"--settings", "local.json"}, {"--settings=local.json"},
+		{"--setting-sources", "project"}, {"--setting-sources=user,local"},
+	} {
+		s := Session{Launch: append([]string{"claude", "--settings", "{settings}"}, flags...)}
+		if s.claudeSettings("inline") == nil {
+			t.Errorf("accepted conflicting settings: %v", flags)
+		}
+	}
+}
+
+func TestHeadlessRefusesVerdictPlaceholder(t *testing.T) {
+	for _, argv := range [][]string{{"{verdict}"}, {"reviewer", "{verdict}"}, {"reviewer", "--out={verdict}"}} {
+		_, exit, err := (Headless{}).Launch(t.Context(), Session{Launch: argv})
+		if exit != -1 || !errors.Is(err, errVerdictFile) {
+			t.Errorf("launch %q: exit %d, error %v", argv, exit, err)
+		}
+	}
+}
+
+type fakeLauncher struct{ calls []Session }
+
+func (f *fakeLauncher) Launch(_ context.Context, s Session) ([]byte, int, error) {
+	f.calls = append(f.calls, s)
+	switch s.Agent {
+	case "missing":
+		return nil, -1, errors.New("not installed")
+	case "writer":
+		if err := os.Chmod(s.Dir, 0700); err != nil {
+			return nil, -1, err
+		}
+		return []byte("APPROVED"), 0, os.WriteFile(filepath.Join(s.Dir, "unexpected"), nil, 0600)
+	case "first":
+		return []byte("CHANGES_REQUESTED\nbug x:1 AC1 introduced regression"), 0, nil
+	case "second":
+		if len(f.calls) == 3 {
+			return []byte("invalid"), 0, nil
+		}
+		return []byte("APPROVED"), 0, nil
+	}
+	return nil, -1, errors.New("unexpected agent")
+}
+
+func TestPanelFallbackColdRetryAndAllVotes(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base")
+	rev := git("rev-parse", "HEAD")
+	fake := &fakeLauncher{}
+	x := suite{Runner: Runner{fake}, p: &policy.Policy{}, state: &factory.State{}, control: dir,
+		f: &factory.Factory{Dir: t.TempDir()}, item: &factory.Item{Member: "self"}, reset: map[string]time.Time{}}
+	x.p.Agents = map[string]kernel.Agent{"missing": {Family: "A"}, "first": {Family: "B"}, "second": {Family: "C"}}
+	r := review{def: kernel.Gate{Panel: 2}, roster: []string{"missing", "first", "second"}, timeout: time.Minute,
+		result: factory.CheckResult{Round: 1, Base: rev, Revision: rev, Policy: rev}}
+	if err := x.panel(t.Context(), &r, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.result.Result != "reject" || len(fake.calls) != 4 || len(r.result.Findings) != 1 || r.result.Reviews[0].Cause != "launch" {
+		t.Fatal(r.result)
+	}
+	seen := map[string]bool{}
+	for i, s := range fake.calls {
+		if _, err := os.Stat(s.Dir); !os.IsNotExist(err) || seen[s.Name] || seen[s.Dir] || r.result.Reviews[i].Prompt != factory.BlobDigest([]byte(s.Prompt)) {
+			t.Fatalf("session or checkout reused or not cleaned up: %s", s.Name)
+		}
+		seen[s.Name], seen[s.Dir] = true, true
+		if _, err := os.Stat(filepath.Dir(s.Dir)); !os.IsNotExist(err) {
+			t.Fatal("leaked checkout directory")
+		}
+	}
+	v, err := x.attempt(t.Context(), dir, "writer", "read-only", &r, 0)
+	if err != nil || v.Result != "wait" || v.Cause != "launch" {
+		t.Fatalf("accepted a modified checkout: %+v %v", v, err)
+	}
+}
+
+func TestVotesSurviveSiblingWaitButNotNewPresentation(t *testing.T) {
+	x := suite{state: &factory.State{}, item: &factory.Item{ID: "story", Station: "review"}}
+	r := factory.CheckResult{Gate: "judge", Round: 1, Presented: 5, GateDigest: "abc", Reviews: []factory.ReviewAttempt{
+		{Agent: "busy", Result: "wait"}, {Agent: "first", Result: "reject"},
+	}}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.state.Events = []factory.Event{{Operation: factory.OpGateResult, Subject: "story", Station: "review", Evidence: string(data)}}
+	if _, votes := x.history(&r); len(votes) != 1 || !votes["first"].Reused {
+		t.Fatal(votes)
+	}
+	r.Presented++
+	if _, votes := x.history(&r); len(votes) != 0 {
+		t.Fatal(votes)
+	}
+}

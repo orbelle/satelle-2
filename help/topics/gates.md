@@ -54,7 +54,8 @@ check; put the test check first, so a reviewer is never the first to find a fail
 STATUS IN THIS BUILD: checks run in observe mode. Validation warns when a check resolves to enforce;
 would_refuse records both the resolved mode and applied_mode. A fields-only start station runs at story new,
 without waiting for the host suite slot. Policy apply places existing stories without running gates.
-Other presentations use the local runner; dispatch and judge, approval and word gates come later.
+Run a presented judge or agent approval station with satelle judge ID (satelle help judges).
+Automatic dispatch and word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite

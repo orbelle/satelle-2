@@ -84,8 +84,24 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if p.Revision != s.Policy.Revision {
 		return nil, errors.New("applied revision changed")
 	}
-	checks := make([]check, 0, len(st.Gates))
-	for _, name := range st.Gates {
+	results, err := Evaluate(ctx, f, control, it, p, st.Gates, base, revision, intake)
+	if err != nil || len(results) == 0 {
+		return nil, err
+	}
+	if err := f.RecordChecks(s, id, results); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// Evaluate runs just the checks of a station without advancing it. The local
+// runner records them together with any reviews in one guarded transaction.
+func Evaluate(ctx context.Context, f *factory.Factory, control string, it *factory.Item, p *policy.Policy, names []string, base, revision string, intake bool) ([]factory.CheckResult, error) {
+	flow := p.Workflows[it.Workflow]
+	st := flow.Stations[it.Station]
+	var err error
+	checks := make([]check, 0, len(names))
+	for _, name := range names {
 		g := p.Gates[name]
 		if intake && g.Builtin != "fields" {
 			return nil, nil
@@ -127,14 +143,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if intake && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	results, err := executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
-	if err != nil {
-		return nil, err
-	}
-	if err := f.RecordChecks(s, id, results); err != nil {
-		return nil, err
-	}
-	return results, nil
+	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
 }
 
 // One queue admission covers all tree checks in the presentation. Report
@@ -152,7 +161,7 @@ func executeSuite(ctx context.Context, f *factory.Factory, control string, it *f
 		if !fields {
 			if slot == nil && queueErr == nil {
 				queued := time.Now()
-				slot, queueErr = acquire(ctx)
+				slot, queueErr = Acquire(ctx)
 				queuedMS = time.Since(queued).Milliseconds()
 				if slot != nil {
 					defer slot.Close()
@@ -240,16 +249,9 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 		}
 		return nil
 	}
-	repo := control
-	if it.Member != "self" {
-		local, err := policy.LoadLocal(control)
-		if err != nil {
-			return unavailable(r, "launch", err)
-		}
-		repo = local.Members[it.Member].Checkout
-		if !filepath.IsAbs(repo) {
-			return unavailable(r, "launch", fmt.Errorf("member %s needs an absolute checkout in members.local.toml", it.Member))
-		}
+	repo, err := Checkout(control, it.Member)
+	if err != nil {
+		return unavailable(r, "launch", err)
 	}
 	if c.definition.Builtin == "scope" {
 		ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -261,6 +263,22 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 		return scopeOutput(r, c.scope, paths)
 	}
 	return c.detached(ctx, repo, r)
+}
+
+// Checkout resolves a member on the serve host, never in the story tree.
+func Checkout(control, member string) (string, error) {
+	repo := control
+	if member != "self" {
+		local, err := policy.LoadLocal(control)
+		if err != nil {
+			return "", err
+		}
+		repo = local.Members[member].Checkout
+		if !filepath.IsAbs(repo) {
+			return "", fmt.Errorf("member %s needs an absolute checkout in members.local.toml", member)
+		}
+	}
+	return repo, nil
 }
 
 // failedCriteria names the criteria (AC1 ...) whose own predicates fail, so
