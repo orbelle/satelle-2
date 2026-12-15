@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/observe"
@@ -44,11 +45,10 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 	valid := strings.TrimSpace(c.run(repo, true, "+++\ntitle='valid'\n+++\n## Intent\nOK\n", "story", "new", "-"))
 	// The suite slot is occupied by another factory. Bound this invocation so
 	// a regression can't hang the test waiting on its own lock.
-	cacheDir, err := os.UserCacheDir()
+	lockPath, err := gate.LockPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockPath := filepath.Join(cacheDir, "satelle", "gate.lock")
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
 		t.Fatal(err)
 	}

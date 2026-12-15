@@ -23,10 +23,10 @@ the ledger has numbered the story's criteria, citing an unknown ID makes the ver
 From round two the prompt includes the last findings and rework diff. Satelle
 moves unchanged findings into a new story; if nothing remains the gate passes.
 
-Headless launch takes argv from the applied policy. {prompt} is one argument (otherwise stdin);
-{session} is a fresh ID. Return the verdict on stdout only. A verdict file beside the checkout
-is tampering and waits without a retry. A malformed reply gets one fresh retry; a second malformed
-reply waits on that gate without consulting another reviewer.
+Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {session}
+(a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}. Return
+the verdict on stdout only. A verdict file beside the checkout is tampering and waits without a retry. A malformed
+reply gets one fresh retry; a second malformed reply waits on that gate without consulting another reviewer.
 Exit 75 signals quota; optionally print SATELLE-WAIT quota 2030-01-01T00:00:00Z or SATELLE-WAIT busy
 with the reset time. Launch failure, timeout and quota try the next legal reviewer. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts.
@@ -80,8 +80,10 @@ or, failing that, the declared agents in name order are filtered by family and r
 DIAGNOSTICS
 
 Error: a roster that cannot fill the panel outside the performers' families ("independent judgement is
-impossible"); an undeclared agent in a roster. Advisory no-independent-check: performers' work reaches no judge
-of another family. A same-family-only roster is also an error that cannot be accepted away.
+impossible"); an approval gate lacking an independent reviewer agent in the roster ("the approval cannot run",
+cannot be accepted away); an undeclared agent in a roster; a reviewer launch template using an unexpanded
+placeholder such as {model}. Advisory no-independent-check: performers' work reaches no judge of another family.
+A same-family-only roster is also an error that cannot be accepted away.
 Ask the user which harnesses of another family are installed before choosing a roster.
 
 STATUS IN THIS BUILD: cold headless review only; long sessions, forge posting and landing are not run here.

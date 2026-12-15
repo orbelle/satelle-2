@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -24,6 +25,8 @@ type cli struct {
 
 func newCLI(t *testing.T) *cli {
 	t.Helper()
+	clearSatelleEnv(t)
+	t.Setenv(gate.LockDirEnv, t.TempDir())
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
@@ -35,7 +38,7 @@ func (c *cli) run(dir string, ok bool, input string, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = append(os.Environ(), c.env...)
+	cmd.Env = cleanEnv(c.env...)
 	out, err := cmd.Output()
 	if (err == nil) != ok {
 		stderr := ""
@@ -123,9 +126,14 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatalf("first story: %+v", s)
 	}
 	c.run(repo, false, "", "status", "--yaml")
+	c.run(repo, false, "", "status", "--raw", "--json")
+
+	if plain, once := c.run(repo, true, "", "status"), c.run(repo, true, "", "tui", "--once"); plain != once || !strings.Contains(plain, first) || !strings.Contains(plain, "my-repo") {
+		t.Fatalf("plain status:\n%s\ntui --once:\n%s", plain, once)
+	}
 
 	var s factory.State
-	if err := json.Unmarshal([]byte(c.run(repo, true, "", "status")), &s); err != nil {
+	if err := json.Unmarshal([]byte(c.run(repo, true, "", "status", "--raw")), &s); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.Verify(s.Events); err != nil {

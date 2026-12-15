@@ -470,6 +470,9 @@ func (f *Factory) PushConfirmed(actor, id string, epoch uint64, to string) error
 			return fmt.Errorf("no pending push of %s to confirm", short(to))
 		}
 		it.Git.Pushed, it.Git.Pending = to, ""
+		if it.Revision != "" && it.Revision != to {
+			it.Revision, it.ApprovedBy = "", ""
+		}
 		s.record(actor, OpPushed, it.ID, it.Station, mustJSON(map[string]any{
 			"epoch": epoch, "branch": it.Git.Branch, "tip": to}))
 		return nil
