@@ -563,3 +563,146 @@ func TestCategoryRoutingIsValidated(t *testing.T) {
 		t.Fatal("Selects ignores category routes")
 	}
 }
+
+// postLandProcess is a train workflow whose release station lands and
+// whose rebuild station (st) runs a post-land command; member app declares
+// land and rebuild.
+func postLandProcess(stations map[string]Station) Process {
+	all := map[string]Station{
+		"gather":  {Action: "select", Select: Selection{Kind: "story", Station: "approved"}, Next: "merge"},
+		"merge":   {Action: "merge", Extract: "code", Next: "release"},
+		"release": {Action: "land", Command: "land", Next: "rebuild"},
+		"done":    {Terminal: true},
+	}
+	for name, st := range stations {
+		all[name] = st
+	}
+	return Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{"app": {Commands: map[string]string{"land": "sh land.sh {sha}", "rebuild": "make build"}}}},
+		Workflows: map[string]Flow{"release": {Name: "release", Kind: "candidate", Prefix: "cnd", Version: 1, Start: "gather", Stations: all},
+			"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "approved", Stations: map[string]Station{
+				"approved": {Wait: "candidate", Next: "done"}, "code": {Wait: "rework", Next: "approved"}, "done": {Terminal: true}}}},
+	}
+}
+
+// AC1: a post-land station (action = "run", command, next, optional rounds)
+// after land validates: run is a built action and its command is checked
+// against the member's declared commands. It errors without command, before
+// land, with an agent, task or worktree, with gates or a return, on a
+// workflow that is not a train, or followed by a station that is neither
+// terminal nor another run station; a land station's next is terminal or a
+// run station.
+func TestValidatePostLandCommandStation(t *testing.T) {
+	if !slicesContains(BuiltActions, "run") {
+		t.Fatalf("run is not in BuiltActions: %v", BuiltActions)
+	}
+	ok := postLandProcess(map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Rounds: 2, Next: "done"}})
+	if errs := ok.Diagnose(nil).Errors(); len(errs) > 0 {
+		t.Fatalf("a well-formed post-land station failed validation: %v", errs)
+	}
+	chained := postLandProcess(map[string]Station{
+		"rebuild": {Action: "run", Command: "rebuild", Next: "notify"},
+		"notify":  {Action: "run", Command: "land", Next: "done"},
+	})
+	if errs := chained.Diagnose(nil).Errors(); len(errs) > 0 {
+		t.Fatalf("two post-land stations in a row failed validation: %v", errs)
+	}
+	for name, tc := range map[string]struct {
+		stations map[string]Station
+		want     []string
+	}{
+		"undeclared command": {map[string]Station{"rebuild": {Action: "run", Command: "publish", Next: "done"}},
+			[]string{`stations["rebuild"].command`, `undeclared command "publish"`}},
+		"no command": {map[string]Station{"rebuild": {Action: "run", Next: "done"}},
+			[]string{`post-land station "rebuild" names no command`}},
+		"before land": {map[string]Station{
+			"merge":   {Action: "merge", Extract: "code", Next: "rebuild"},
+			"rebuild": {Action: "run", Command: "rebuild", Next: "release"},
+			"release": {Action: "land", Command: "land", Next: "done"}},
+			[]string{`post-land station "rebuild" does not follow the land station`}},
+		"agent": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Agent: "claude", Role: "dev", Next: "done"}},
+			[]string{`action "run" at station "rebuild" is the driver's`}},
+		"task": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Task: "code", Next: "done"}},
+			[]string{`action "run" at station "rebuild" is the driver's`}},
+		"worktree": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Worktree: true, Next: "done"}},
+			[]string{`action "run" at station "rebuild" is the driver's`}},
+		"return": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Failure: "merge", Rounds: 2, Next: "done"}},
+			[]string{"declares gates, return or extract"}},
+		"negative rounds": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Rounds: -1, Next: "done"}},
+			[]string{"negative rounds"}},
+		"back into the train": {map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Next: "merge"}},
+			[]string{`must be followed by another post-land station or the terminal station, not "merge"`}},
+		"land into the train": {map[string]Station{"release": {Action: "land", Command: "land", Next: "merge"}, "rebuild": {Action: "run", Command: "rebuild", Next: "done"}},
+			[]string{`land station "release" is followed by "merge"`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireDiagnostics(t, postLandProcess(tc.stations).Diagnose(nil).Errors(), tc.want...)
+		})
+	}
+	// Not a train: a story workflow cannot run a post-land command.
+	p := postLandProcess(map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Next: "done"}})
+	f := p.Workflows["delivery"]
+	f.Stations = map[string]Station{"approved": {Action: "run", Command: "rebuild", Next: "done"}, "code": {Wait: "rework", Next: "approved"}, "done": {Terminal: true}}
+	p.Workflows["delivery"] = f
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), `stands on a workflow that is not a train`)
+	// The member that would run the workflow must declare the command.
+	p = postLandProcess(map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Next: "done"}})
+	if missing := p.MissingCommands("app", p.Workflows["release"]); len(missing) != 0 {
+		t.Fatalf("app declares every command, missing %v", missing)
+	}
+	p.Members["other"] = Member{Commands: map[string]string{"land": "sh land.sh"}}
+	if missing := p.MissingCommands("other", p.Workflows["release"]); len(missing) != 1 || missing[0] != "rebuild" {
+		t.Fatalf("a member without the post-land command misses %v, want [rebuild]", missing)
+	}
+}
+
+// AC5: [driver] reload, restart and member validate cleanly when well
+// formed, and are reported when not; the settings are policy substrate
+// read through Driver.ReloadsOn, with no name compiled in.
+func TestValidateDriverReloadSettings(t *testing.T) {
+	p := postLandProcess(map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Next: "done"}})
+	for _, d := range []Driver{{}, {Reload: []string{"binary"}}, {Reload: []string{"binary", "policy"}, Restart: "2026-12-16", Member: "app"}} {
+		p.Driver = d
+		if ds := p.diagnoseDriverReload(); len(ds) > 0 {
+			t.Fatalf("%+v: %v", d, ds)
+		}
+		if errs := p.Diagnose(nil).Errors(); len(errs) > 0 {
+			t.Fatalf("%+v: %v", d, errs)
+		}
+	}
+	if d := (Driver{Reload: []string{"binary"}}); !d.ReloadsOn(ReloadBinary) || d.ReloadsOn(ReloadPolicy) || (Driver{}).ReloadsOn(ReloadBinary) {
+		t.Fatal("ReloadsOn does not follow the declared triggers")
+	}
+	for _, tc := range []struct {
+		d     Driver
+		where string
+		want  string
+		sev   Severity
+	}{
+		{Driver{Reload: []string{"always"}}, "driver.reload[0]", `unknown reload trigger "always"`, SeverityError},
+		{Driver{Reload: []string{"binary", "binary"}}, "driver.reload[1]", "listed twice", SeverityError},
+		{Driver{Reload: []string{"policy"}, Restart: "a\nb"}, "driver.restart", "malformed restart", SeverityError},
+		{Driver{Member: "nobody"}, "driver.member", `undeclared member "nobody"`, SeverityError},
+		{Driver{Reload: []string{"binary"}, Restart: "1"}, "driver.restart", "restart is set but reload does not list policy", SeverityWarning},
+	} {
+		p.Driver = tc.d
+		found := false
+		for _, d := range p.Diagnose(nil) {
+			if d.Location == tc.where && strings.Contains(d.Message, tc.want) && d.Severity == tc.sev {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%+v: no %s %q at %s in %v", tc.d, tc.sev, tc.want, tc.where, p.Diagnose(nil))
+		}
+	}
+}
+
+func slicesContains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
