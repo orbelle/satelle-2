@@ -33,6 +33,12 @@ func handlers(events []string) map[string]any {
 	return out
 }
 
+// launchSettingsBytes is the content of the launch settings file for rules
+// (what LaunchSettings writes and doctor expects).
+func launchSettingsBytes(rules Rules) ([]byte, error) {
+	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+}
+
 // LaunchSettings writes the inline --settings file of the applied revision
 // (runtime/harness/<rev>/claude-settings.json under root's .satelle): the
 // autoMode block and the hooks of every applied event. satelle open passes
@@ -48,7 +54,7 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	b, err := marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+	b, err := launchSettingsBytes(rules)
 	if err != nil {
 		return "", err
 	}

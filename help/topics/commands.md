@@ -5,6 +5,7 @@ Every command, grouped; global flags go before the command.
     your OS user), -server URL and -token-file PATH (remote hub, v2.1 commands only)
 
 Setup
+    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
     satelle policy apply REV [--branch B]          a person with role owner: record REV (the control branch tip)
@@ -34,11 +35,14 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    that moved is a fault with cause diverged, its tip kept as orphan/
     satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
                                                    (the gates run afterwards, not in the session)
+Operator
+    satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
 Read
+    satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle status --json                          the monitor frame; satelle status prints the full ledger
 
-Later stages: install for grok, pi and cursor, pack, doctor, serve, work, tui, pull, answer, resume, cancel, escape,
-classify, and the agent commands context, run, attach, fault and ask.
+Later stages: install for grok, pi and cursor, pack, serve, work, tui, pull, answer, resume, cancel, escape,
+and the agent commands context, run, attach, fault and ask.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

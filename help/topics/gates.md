@@ -49,4 +49,14 @@ With hub grants: an approval role no non-performer holds.
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
 check; put the test check first, so a reviewer is never the first to find a failing test.
 
-STATUS IN THIS BUILD: gates are validated; the driver that runs them arrives in a later stage.
+STATUS IN THIS BUILD: checks run in observe mode. Validation warns when a check resolves to enforce;
+would_refuse records both the resolved mode and applied_mode. A fields-only start station runs at story new,
+without waiting for the host suite slot. Policy apply places existing stories without running gates.
+Other presentations use the local runner; dispatch and judge, approval and word gates come later.
+
+A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
+Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines. Once the shell starts, nonzero
+exits, signals and timeouts reject. Output cannot declare an infrastructure wait. Only host-observed
+problems (queue, checkout, launch or cancellation) wait without spending a round. Output is captured
+up to 16 MiB; the result flags truncation. The Nth rejection with rounds=N would hold; earlier ones would
+return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

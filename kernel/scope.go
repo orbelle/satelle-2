@@ -5,17 +5,17 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
-// MatchScope matches a station scope glob against a slash-separated path
-// relative to the work tree: ** crosses directories, * and ? do not, and a
-// trailing / means everything beneath that directory.
-func MatchScope(glob, rel string) bool {
+// ScopePattern compiles a scope glob: ** crosses directories, * and ? do not,
+// and a trailing / means everything beneath that directory.
+func ScopePattern(glob string) *regexp.Regexp {
 	if strings.HasSuffix(glob, "/") {
 		glob += "**"
 	}
 	var re strings.Builder
-	re.WriteString("^")
+	re.WriteString("(?s)^")
 	for i := 0; i < len(glob); i++ {
 		switch c := glob[i]; {
 		case strings.HasPrefix(glob[i:], "**/"):
@@ -29,12 +29,19 @@ func MatchScope(glob, rel string) bool {
 		case c == '?':
 			re.WriteString("[^/]")
 		default:
-			re.WriteString(regexp.QuoteMeta(string(c)))
+			_, n := utf8.DecodeRuneInString(glob[i:])
+			re.WriteString(regexp.QuoteMeta(glob[i : i+n]))
+			i += n - 1
 		}
 	}
 	re.WriteString("$")
-	ok, _ := regexp.MatchString(re.String(), path.Clean(rel))
-	return ok
+	return regexp.MustCompile(re.String())
+}
+
+// MatchScope matches a station scope glob against a slash-separated path
+// relative to the work tree, with ScopePattern (the one scope matcher).
+func MatchScope(glob, rel string) bool {
+	return ScopePattern(glob).MatchString(path.Clean(rel))
 }
 
 // Outside reports why a station's scope does not allow writing rel ("" when

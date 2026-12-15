@@ -670,10 +670,8 @@ func (h *handler) preToolUse() ([]byte, error) {
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
 		return nil, err
 	}
-	r := Decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), h.b, pol.p)
-	if r == nil {
-		return nil, nil
-	}
+	var checks []string
+	r := decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), h.b, pol.p, func(rule string) { checks = append(checks, rule) })
 	subject := h.in.SessionID
 	switch {
 	case h.b.Item != nil:
@@ -681,7 +679,15 @@ func (h *handler) preToolUse() ([]byte, error) {
 	case h.b.Leased != "":
 		subject = h.b.Leased
 	}
-	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]string{
+	if r == nil {
+		if len(checks) == 0 {
+			return nil, nil
+		}
+		_, err := h.f.Observe(factory.OpHookRun, subject, map[string]any{"harness": "claude", "checks": checks, "policy": pol.rev}, false)
+		return nil, err
+	}
+	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]any{
+		"checks":  checks,
 		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason,
 		"policy": pol.rev, "mode": string(h.mode()), "sees": "file path, not bytes"}, false); err != nil {
 		return nil, err
@@ -734,17 +740,23 @@ type Bound struct {
 // session's write outside its station's scope (outside-scope).
 // A nil result means no rule would refuse.
 func Decide(root, cwd, target string, b Bound, p *policy.Policy) *Refusal {
+	return decide(root, cwd, target, b, p, func(string) {})
+}
+
+func decide(root, cwd, target string, b Bound, p *policy.Policy, checked func(string)) *Refusal {
 	if target == "" {
 		return nil
 	}
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(cwd, target)
 	}
+	checked("outside-checkout")
 	target = resolveExisting(target)
 	rel, err := filepath.Rel(root, target)
 	if err != nil || !filepath.IsLocal(rel) {
 		return &Refusal{"outside-checkout", "The write is outside this repository's checkout; a session writes only inside the checkout it is bound to.", target}
 	}
+	checked("protected-path")
 	rel = filepath.ToSlash(rel)
 	switch first, _, _ := strings.Cut(rel, "/"); {
 	case first == ".satelle" || first == ".git":
@@ -764,6 +776,7 @@ func Decide(root, cwd, target string, b Bound, p *policy.Policy) *Refusal {
 	}
 	bound := b.Item
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
+		checked("outside-scope")
 		if why := st.Scope.Outside(bound.Station, rel); why != "" {
 			return &Refusal{"outside-scope", why, rel}
 		}
