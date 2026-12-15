@@ -5,7 +5,7 @@ requires = ["jidoka-delivery"]
 files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts/land.sh", "skills/objective-review.md"]
 [[questions]]
 key = "land"
-prompt = "Command that lands the tested candidate (default: sh .satelle/scripts/land.sh {sha} {main} {remote}, a local fast-forward push of the tested revision; the script documents a forge merge for hosts whose branch protection demands one)"
+prompt = "Command that lands the tested candidate (default: sh {scripts}/land.sh {sha} {main} {remote}, a local fast-forward push of the tested revision; the script documents a forge merge for hosts whose branch protection demands one)"
 [[questions]]
 key = "integration"
 prompt = "Command that runs integration checks"

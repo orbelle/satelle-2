@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 // Command prepares a cancellable gate process. Call Finish after Run.
@@ -111,9 +112,21 @@ func pruneChecks(ctx context.Context, repo, tempRoot string) error {
 	return nil
 }
 
-func (c check) detached(ctx context.Context, repo string, r *factory.CheckResult) (out []byte) {
+func (c check) detached(ctx context.Context, control, repo string, r *factory.CheckResult) (out []byte) {
+	// A command naming {scripts} or SATELLE_SCRIPTS runs the applied policy
+	// revision's .satelle/scripts, read from the control repository's
+	// objects: the member checkout need not have .satelle/ at all.
+	var scripts *policy.Scripts
+	if policy.UsesScripts(c.command) {
+		var err error
+		scripts, err = policy.MaterialiseScripts(control, r.Policy)
+		if err != nil {
+			return unavailable(r, "launch", fmt.Errorf("check not run: %w", err))
+		}
+		defer scripts.Remove()
+	}
 	err := Detached(ctx, repo, r.Revision, func(dir string) error {
-		out = c.runCommand(ctx, dir, r)
+		out = c.runCommand(ctx, dir, scripts, r)
 		return nil
 	})
 	if err != nil {
@@ -169,10 +182,13 @@ func (b *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c check) runCommand(parent context.Context, dir string, r *factory.CheckResult) []byte {
+func (c check) runCommand(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult) []byte {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
-	cmd := Command(ctx, dir, "sh", "-c", c.command)
+	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.command))
+	if scripts != nil {
+		cmd.Env = append(cmd.Env, scripts.Env())
+	}
 	var output capture
 	cmd.Stdout, cmd.Stderr = &output, &output
 	err := cmd.Run()
