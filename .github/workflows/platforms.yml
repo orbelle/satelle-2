@@ -33,5 +33,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
       - run: go vet ./...
-      - run: go test -count=1 ./...
-      - run: go run ./cmd/check-goals
+      - run: |
+          set -o pipefail
+          go test -count=1 -json ./... | tee "${RUNNER_TEMP}/test-results.json"
+      - run: go run ./cmd/check-goals "${RUNNER_TEMP}/test-results.json"

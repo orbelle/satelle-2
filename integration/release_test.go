@@ -36,9 +36,9 @@ func TestReleaseChecker(t *testing.T) {
 		}
 		write(name, string(data))
 	}
-	run := func(wantPass bool, message string) {
+	run := func(wantPass bool, message string, args ...string) {
 		t.Helper()
-		cmd := exec.Command(bin)
+		cmd := exec.Command(bin, args...)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOWORK=off")
 		out, err := cmd.CombinedOutput()
@@ -58,6 +58,27 @@ func TestReleaseChecker(t *testing.T) {
 	}
 	write("acceptance/goals_test.go", cases.String())
 	run(true, "PASS TestG13")
+
+	// Pre-captured go test -json output passed as a file argument passes
+	// without re-running go test (even when PATH has no go binary).
+	capture := exec.Command("go", "test", "-count=1", "-json", "./...")
+	capture.Dir = root
+	capture.Env = append(os.Environ(), "GOWORK=off")
+	jsonOut, err := capture.Output()
+	if err != nil {
+		t.Fatalf("capture go test -json: %v", err)
+	}
+	jsonFile := filepath.Join(root, "results.json")
+	if err := os.WriteFile(jsonFile, jsonOut, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileCmd := exec.Command(bin, jsonFile)
+	fileCmd.Dir = root
+	fileCmd.Env = []string{"PATH="}
+	if out, err := fileCmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "PASS TestG13") {
+		t.Fatalf("check-goals <file> without go on PATH: %v\n%s", err, out)
+	}
+
 	write("acceptance/goals_test.go", strings.Replace(cases.String(), "{}", "{t.Skip()}", 1))
 	run(false, "skip:")
 	write("acceptance/goals_test.go", strings.Replace(cases.String(), "{}", "{t.Fail()}", 1))

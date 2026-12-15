@@ -81,7 +81,10 @@ func check(ids []string, events io.Reader, report io.Writer) error {
 	return nil
 }
 
-func run() error {
+func run(args []string, report io.Writer) error {
+	if len(args) > 1 {
+		return fmt.Errorf("usage: check-goals [test-json-file]")
+	}
 	doc, err := os.ReadFile("docs/GOALS.md")
 	if err != nil {
 		return err
@@ -90,17 +93,32 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "test", "-count=1", "-json", "./...")
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("test suite failed: %w; run make test for details", err)
+	var events io.Reader
+	if len(args) == 1 {
+		if args[0] == "-" {
+			events = os.Stdin
+		} else {
+			f, err := os.Open(args[0])
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			events = f
+		}
+	} else {
+		cmd := exec.Command("go", "test", "-count=1", "-json", "./...")
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("test suite failed: %w; run make test for details", err)
+		}
+		events = bytes.NewReader(out)
 	}
-	return check(ids, bytes.NewReader(out), os.Stdout)
+	return check(ids, events, report)
 }
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "RELEASE BLOCKED:", err)
 		os.Exit(1)
 	}
