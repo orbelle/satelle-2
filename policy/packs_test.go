@@ -222,3 +222,20 @@ func TestEmbeddedExamples(t *testing.T) {
 		})
 	}
 }
+
+// AC6 (sto_b609940b): the release-train pack's select rule names the
+// workflow it selects from.
+func TestReleaseTrainSelectsFromDelivery(t *testing.T) {
+	dir, err := fs.Sub(Packs, "packs/release-train")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadFS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := p.Workflows["release"]
+	if sel := flow.Stations[flow.Start].Select; sel.Workflow != "delivery" || sel.Kind != "story" || sel.Station != "approved" {
+		t.Fatalf("release selects %+v", sel)
+	}
+}

@@ -450,3 +450,106 @@ func TestApprovalWithoutIndependentReviewerAgentIsError(t *testing.T) {
 		t.Fatalf("error was accepted away: %v", rest)
 	}
 }
+
+// selectionProcess has story workflows delivery and other, both declaring
+// approved (other declares no code), an article workflow edit that
+// declares approved too, and a train ship selecting stories at approved
+// from workflow (none when empty) and extracting to code.
+func selectionProcess(workflow string) Process {
+	story := func(name string, stations ...string) Flow {
+		f := Flow{Name: name, Kind: "story", Prefix: "sto", Version: 1, Start: stations[0], Stations: map[string]Station{}}
+		for i, st := range stations {
+			next := "done"
+			if i+1 < len(stations) {
+				next = stations[i+1]
+			}
+			f.Stations[st] = Station{Next: next}
+		}
+		f.Stations["done"] = Station{Terminal: true}
+		return f
+	}
+	edit := story("edit", "approved")
+	edit.Kind, edit.Prefix = "article", "art"
+	return Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{"self": {}}},
+		Workflows: map[string]Flow{
+			"delivery": story("delivery", "code", "approved"),
+			"other":    story("other", "approved"),
+			"edit":     edit,
+			"ship": {Name: "ship", Kind: "candidate", Prefix: "cnd", Version: 1, Start: "gather",
+				Stations: map[string]Station{
+					"gather": {Action: "select", Select: Selection{Kind: "story", Workflow: workflow, Station: "approved"}, Next: "merge"},
+					"merge":  {Action: "merge", Extract: "code", Next: "done"},
+					"done":   {Terminal: true},
+				}},
+		},
+	}
+}
+
+func selectionErrors(p Process) Diagnostics {
+	var out Diagnostics
+	for _, d := range p.Diagnose(nil).Errors() {
+		if strings.Contains(d.Location, ".select") || strings.Contains(d.Location, ".extract") {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// AC3 (sto_b609940b): select.workflow must name a declared workflow of
+// select.kind that declares the select station and the extract station.
+func TestSelectWorkflowMustSupplyTheTrain(t *testing.T) {
+	if errs := selectionErrors(selectionProcess("delivery")); len(errs) != 0 {
+		t.Fatalf("a valid select.workflow reported: %v", errs)
+	}
+	for _, tc := range []struct {
+		name, workflow, location, message string
+		change                            func(p Process)
+	}{
+		{"undeclared", "nowhere", `stations["gather"].select.workflow`, `undeclared workflow "nowhere"`, nil},
+		{"other kind", "edit", `stations["gather"].select.workflow`, `workflow "edit" is of kind "article", not "story"`, nil},
+		{"lacks the extract station", "other", `stations["merge"].extract`, `workflow "other" declares no station "code"`, nil},
+		{"lacks the select station", "delivery", `stations["gather"].select.station`, `workflow "delivery" declares no station "approved"`, func(p Process) {
+			delete(p.Workflows["delivery"].Stations, "approved")
+			code := p.Workflows["delivery"].Stations["code"]
+			code.Next = "done"
+			p.Workflows["delivery"].Stations["code"] = code
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := selectionProcess(tc.workflow)
+			if tc.change != nil {
+				tc.change(p)
+			}
+			errs := selectionErrors(p)
+			requireDiagnostics(t, errs, tc.location, tc.message)
+			if len(errs) != 1 {
+				t.Fatalf("want one selection error, got %v", errs)
+			}
+		})
+	}
+}
+
+// AC4 (sto_b609940b): with no select.workflow, two story workflows that
+// both declare approved make the rule ambiguous.
+func TestSelectWithoutWorkflowIsAmbiguousAcrossSources(t *testing.T) {
+	errs := selectionErrors(selectionProcess(""))
+	requireDiagnostics(t, errs, `stations["gather"].select.workflow`, "ambiguous selection", "delivery, other", "set select.workflow")
+	if len(errs) != 1 {
+		t.Fatalf("want one selection error, got %v", errs)
+	}
+}
+
+// AC5 (sto_b609940b): one story workflow declaring approved needs no
+// select.workflow; its extract station is checked on that workflow.
+func TestSelectWithoutWorkflowFromTheOnlySource(t *testing.T) {
+	p := selectionProcess("")
+	delete(p.Workflows, "other")
+	if errs := selectionErrors(p); len(errs) != 0 {
+		t.Fatalf("a single-source train reported: %v", errs)
+	}
+	merge := p.Workflows["ship"].Stations["merge"]
+	merge.Extract = "nowhere"
+	p.Workflows["ship"].Stations["merge"] = merge
+	requireDiagnostics(t, selectionErrors(p), `stations["merge"].extract`, `undeclared story station "nowhere"`)
+}

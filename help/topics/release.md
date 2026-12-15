@@ -6,9 +6,14 @@ A train is not a special feature: it is one run of a contained, repeatable workf
 stations perform declared actions instead of agent work. Nothing in the kernel or the driver names a release, a batch, a
 station or a branch; any workflow may compose the same actions. satelle serve drives them beside the agent stations:
 
-    select   the start station gathers items waiting at another workflow's station (select = { kind, station, min, max,
-             max_wait }), oldest arrival first. A candidate opens when min are waiting, when the oldest has waited
-             max_wait, or at once to replace a held candidate. One unfinished candidate exists per member main: the
+    select   the start station gathers items waiting at another workflow's station (select = { kind, workflow,
+             station, min, max, max_wait }), oldest arrival first. select.workflow names that supplying workflow: only
+             its items are selected, and the ledger refuses an item of any other. It must be a declared workflow of
+             select.kind declaring select.station and every extract station of the train. It may be left out only
+             when exactly one workflow of select.kind declares select.station; with more, satelle validate refuses
+             the rule as ambiguous, so an unrelated workflow sharing a station name never feeds the train. A
+             candidate opens when min are waiting, when the oldest has waited max_wait, or at once to replace a
+             held candidate. One unfinished candidate exists per member main: the
              ledger (the hub, when the factory is joined) refuses a second, so one machine holds the train at a time.
     merge    in a candidate worktree of its own (members.local.toml worktrees/ITEM), from the freshly fetched member main,
              merges each item's approved revision in arrival order (merge --no-ff), pushes the build to a ref of its
@@ -50,7 +55,7 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     prefix = "cnd"
     start = "approved-prs"
     [stations]
-    approved-prs      = { action = "select", select = { kind = "story", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
+    approved-prs      = { action = "select", select = { kind = "story", workflow = "delivery", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
     merge-candidate   = { action = "merge", extract = "code", next = "integration-tests" }
     integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate", rounds = 3, next = "release" }
     release           = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "done" }

@@ -158,3 +158,17 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 		t.Fatal("help jidoka still claims enforce-mode holds are unbuilt")
 	}
 }
+
+// AC6 (sto_b609940b): help release documents select.workflow and its
+// example rule names workflow delivery.
+func TestReleaseTopicDocumentsSelectWorkflow(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no release topic")
+	}
+	for _, want := range []string{`select = { kind = "story", workflow = "delivery", station = "approved"`, "select.workflow", "ambiguous"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help release lacks %q", want)
+		}
+	}
+}

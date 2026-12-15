@@ -38,6 +38,12 @@ func trainProcess(mode kernel.Mode) kernel.Process {
 
 func trainLedgerMode(t *testing.T, mode kernel.Mode) (*Factory, *time.Time) {
 	t.Helper()
+	return trainLedgerOf(t, trainProcess(mode))
+}
+
+// trainLedgerOf is a ledger with principals dev, m1 and m2 and policy p.
+func trainLedgerOf(t *testing.T, p kernel.Process) (*Factory, *time.Time) {
+	t.Helper()
 	f := ownedLedger(t)
 	now := time.Now()
 	f.Clock = func() time.Time { return now }
@@ -46,7 +52,7 @@ func trainLedgerMode(t *testing.T, mode kernel.Mode) (*Factory, *time.Time) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.ApplyPolicy("bob", "", source(trainProcess(mode), revA, nil)); err != nil {
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
 	return f, &now
@@ -57,8 +63,15 @@ var raised int
 // approvedStory works a story to approved with recorded revision rev.
 func approvedStory(t *testing.T, f *Factory, rev string) string {
 	t.Helper()
+	return approvedStoryOn(t, f, rev, "")
+}
+
+// approvedStoryOn works a story on workflow (the default when empty) to
+// approved with recorded revision rev.
+func approvedStoryOn(t *testing.T, f *Factory, rev, workflow string) string {
+	t.Helper()
 	raised++
-	r, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Body: "## Intent\ns\n"})
+	r, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Workflow: workflow, Body: "## Intent\ns\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,5 +227,67 @@ func TestTrainExtractRebuildAndHold(t *testing.T) {
 	}
 	if !strings.Contains(s.Items[c.ID].Hold.Obligation, "interaction") {
 		t.Fatal(s.Items[c.ID].Hold)
+	}
+}
+
+// sourcedLedger is trainLedger with a second story workflow, other, that
+// also declares approved, and a train whose select rule names workflow.
+func sourcedLedger(t *testing.T, workflow string) *Factory {
+	t.Helper()
+	p := trainProcess(kernel.Enforce)
+	other := p.Workflows["delivery"]
+	other.Name = "other"
+	p.Workflows["other"] = other
+	train := p.Workflows["ship"]
+	gather := train.Stations["gather"]
+	gather.Select.Workflow = workflow
+	train.Stations["gather"] = gather
+	f, _ := trainLedgerOf(t, p)
+	return f
+}
+
+// AC1 (ledger side), AC2 (sto_b609940b): a select rule naming workflow
+// delivery accepts a delivery story and refuses a story waiting at
+// approved on workflow other, naming the workflow it expects, both when
+// OpenTrain selects and when RecordTrain records the select step.
+func TestTrainSelectsOnlyFromTheNamedWorkflow(t *testing.T) {
+	f := sourcedLedger(t, "delivery")
+	a := approvedStoryOn(t, f, revC, "delivery")
+	o := approvedStoryOn(t, f, revD, "other")
+	s, _ := f.Snapshot()
+	if s.Items[a].Workflow != "delivery" || s.Items[o].Workflow != "other" || s.Items[o].Station != "approved" {
+		t.Fatalf("fixture: %+v %+v", s.Items[a], s.Items[o])
+	}
+	_, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{a, o}})
+	if err == nil || !strings.Contains(err.Error(), o) || !strings.Contains(err.Error(), "not on workflow delivery") {
+		t.Fatalf("OpenTrain selected a story of workflow other: %v", err)
+	}
+	c, err := f.OpenTrain("m1", "ship", "self", TrainStep{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.RecordTrain("m1", c.ID, c.Epoch, TrainStep{Step: StepSelect, Stories: []string{o}})
+	if err == nil || !strings.Contains(err.Error(), "not on workflow delivery") {
+		t.Fatalf("RecordTrain selected a story of workflow other: %v", err)
+	}
+	if err := f.RecordTrain("m1", c.ID, c.Epoch, TrainStep{Step: StepSelect, Stories: []string{a}}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if got := s.Items[c.ID].Train.Stories; len(got) != 1 || got[0] != a {
+		t.Fatalf("carried %v", got)
+	}
+	if s.Items[o].Station != "approved" || s.TrainCarrying()[o] != "" {
+		t.Fatalf("the other story moved or is carried: %+v", s.Items[o])
+	}
+}
+
+// AC5 (sto_b609940b): with no select.workflow and a single supplying
+// workflow, the ledger selects from it as before.
+func TestTrainSelectsWithoutWorkflowFromTheOnlySource(t *testing.T) {
+	f, _ := trainLedger(t)
+	a := approvedStory(t, f, revC)
+	if _, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{a}}); err != nil {
+		t.Fatal(err)
 	}
 }
