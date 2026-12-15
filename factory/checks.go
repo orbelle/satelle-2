@@ -201,12 +201,17 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		var enforced []map[string]any
 		for i := range results {
 			r := &results[i]
+			// The event that carries this obligation's verdict: recorded
+			// now, or, for a reused review verdict, on the earlier run.
+			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
-				if err := s.recordReview(it, r, !pending); err != nil {
+				var err error
+				if resultEvent, err = s.recordReview(it, r, !pending); err != nil {
 					return err
 				}
 			} else {
 				s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
+				resultEvent = s.Sequence
 			}
 			if pending {
 				// Use the first wait event's clock so a replica can fold the same bound.
@@ -232,7 +237,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 				action = "return"
 			}
 			observation := map[string]any{
-				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result_event": s.Sequence,
+				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result_event": resultEvent,
 				"output": r.Output, "policy": r.Policy, "revision": r.Revision,
 				"action": action, "return": target, "round": round,
 				"mode": r.Mode, "applied_mode": kernel.Observe,

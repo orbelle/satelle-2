@@ -101,7 +101,8 @@ if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 
 // fakeReviewer is a cold reviewer of another family: its verdict goes to
 // stdout. Per story (review-<item>) it waits on quota (default), approves,
-// or requests changes on its first call and approves after.
+// or requests changes on its first call and approves after (reject-wait-once:
+// the sibling approval waits once after that first rejection).
 const fakeReviewer = `#!/bin/sh
 dir=%s
 item=${SATELLE_SESSION%%%%-*}
@@ -118,6 +119,12 @@ reject-both-once)
 	case "$(wc -l < "$dir/reviews-$item")" in
 	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
 	2) printf '%%s\n' CHANGES_REQUESTED "free-holder-shown work-$item.txt:1 AC2 introduced a free story shows a holder" ;;
+	*) echo APPROVED ;;
+	esac ;;
+reject-wait-once)
+	case "$(wc -l < "$dir/reviews-$item")" in
+	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
+	2) echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75 ;;
 	*) echo APPROVED ;;
 	esac ;;
 pass-wait-once)
