@@ -110,6 +110,50 @@ func (p Process) workflowCommands(f Flow) []string {
 	return names(commands)
 }
 
+// PlacingMembers names the members the repository's workflows place stories
+// on: those declaring a default_workflow, else the member self. Their commands
+// are what install turns into permissions.
+func (p Process) PlacingMembers() []string {
+	out := p.DefaultWorkflowMembers()
+	if len(out) == 0 {
+		if _, ok := p.Members["self"]; ok {
+			out = []string{"self"}
+		}
+	}
+	return out
+}
+
+// DefaultWorkflowMembers names the members that declare a default_workflow.
+func (p Process) DefaultWorkflowMembers() []string {
+	var out []string
+	for _, name := range names(p.Members) {
+		if p.Members[name].DefaultWorkflow != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// stationCommand is command for a station's own command: besides being declared
+// by some member, a member a workflow places stories on must declare it, or
+// install cannot derive its permission.
+func (p Process) stationCommand(file, loc, command string) Diagnostics {
+	if ds := p.command(file, loc, command); len(ds) != 0 {
+		return ds
+	}
+	placing := p.PlacingMembers()
+	for _, name := range placing {
+		if strings.TrimSpace(p.Members[name].Commands[command]) != "" {
+			return nil
+		}
+	}
+	if len(placing) == 0 {
+		return nil
+	}
+	return Diagnostics{diagnostic(file, loc, fmt.Sprintf("command %q is declared by no member that workflows place stories on (%s)", command, strings.Join(placing, ", ")),
+		"satelle install --harness claude cannot derive its permission and fails after apply", "declare the command under members.<name>.commands of a member with a default_workflow")}
+}
+
 func (p Process) command(file, loc, command string) Diagnostics {
 	for _, member := range p.Members {
 		if strings.TrimSpace(member.Commands[command]) != "" {

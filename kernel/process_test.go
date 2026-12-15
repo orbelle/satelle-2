@@ -19,6 +19,47 @@ func requireDiagnostics(t *testing.T, ds Diagnostics, wants ...string) {
 	}
 }
 
+func TestAdvisoryKeyAndAcceptance(t *testing.T) {
+	d := warning("a.toml", "stations.x.return", "no-return-path: gated station has no return", "c", "s")
+	if d.Code() != "no-return-path" || d.Key() != "no-return-path@a.toml:stations.x.return" {
+		t.Fatalf("%q %q", d.Code(), d.Key())
+	}
+	if c := warning("f", "l", "plain message here", "c", "s").Code(); c != "advisory" {
+		t.Fatalf("code %q", c)
+	}
+	ds := Diagnostics{d, warning("b", "l", "no-andon: x", "c", "s"), diagnostic("a.toml", "l", "no-return-path: an error", "c", "s")}
+	rest, n := ds.Unaccepted(func(key string) bool { return key == d.Key() })
+	if n != 1 || len(rest) != 2 {
+		t.Fatalf("accepted %d, left %v", n, rest)
+	}
+	// An error is never accepted away.
+	if _, n := ds.Unaccepted(func(string) bool { return true }); n != 2 {
+		t.Fatalf("accepted %d, want only the two advisories", n)
+	}
+}
+
+func TestStationCommandNeedsAPlacingMember(t *testing.T) {
+	p := Process{Repository: Repository{Name: "f", Members: map[string]Member{
+		"self": {},
+		"app":  {DefaultWorkflow: "delivery", Commands: map[string]string{"vet": "go vet ./..."}},
+		"lib":  {Commands: map[string]string{"test": "go test ./..."}},
+	}}}
+	// Declared, but only by a member no workflow places stories on.
+	ds := p.stationCommand("w.toml", "stations.code.commands[0]", "test")
+	requireDiagnostics(t, ds, "declared by no member that workflows place stories on (app)")
+	if ds := p.stationCommand("w.toml", "l", "vet"); len(ds) != 0 {
+		t.Fatalf("a placing member's command: %v", ds)
+	}
+	requireDiagnostics(t, p.stationCommand("w.toml", "l", "nobody"), "undeclared command")
+	if got := strings.Join(p.PlacingMembers(), ","); got != "app" {
+		t.Fatalf("placing members %q", got)
+	}
+	p.Members["app"] = Member{}
+	if got := strings.Join(p.PlacingMembers(), ","); got != "self" {
+		t.Fatalf("fallback %q", got)
+	}
+}
+
 func TestReturnAndRounds(t *testing.T) {
 	f := Flow{Start: "write", Stations: map[string]Station{
 		"write":  {Next: "review"},

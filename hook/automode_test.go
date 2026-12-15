@@ -103,6 +103,21 @@ func TestGenerateBounds(t *testing.T) {
 	}
 }
 
+// A factory's stories sit on a member other than self: its commands feed the
+// permissions even when its origin is not this repository's (S07).
+func TestPlacingMembersCommandsFeedPermissions(t *testing.T) {
+	p := testPolicy(map[string]string{}, map[string]kernel.Station{"code": {Commands: []string{"test", "vet"}}})
+	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test -race ./...", "vet": "go vet ./..."}}
+	r, err := Generate(p, "git@example.com:other/repo.git")
+	if err != nil || len(r.Allow) != 2 {
+		t.Fatalf("expected both commands from the placing member: %+v %v", r.Allow, err)
+	}
+	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./..."}}
+	if _, err := Generate(p, ""); err == nil || !strings.Contains(err.Error(), "vet") {
+		t.Fatalf("an undeclared command must fail naming it: %v", err)
+	}
+}
+
 func TestOnlyThisRepositoriesMember(t *testing.T) {
 	p := testPolicy(map[string]string{"test": "go test ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
 	p.Members["app"] = kernel.Member{Origin: "git@example.com:me/app.git", Commands: map[string]string{"test": "npm test"}}

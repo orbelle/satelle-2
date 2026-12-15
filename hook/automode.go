@@ -98,13 +98,12 @@ func Pattern(template string) (string, error) {
 }
 
 // Generate derives permissions and the autoMode block only from the applied
-// revision's stations and the named commands of the member this repository
-// is: members whose origin is repoOrigin, else the member self. Nothing is
+// revision's stations and the named commands of the members this repository
+// is: those whose origin is repoOrigin plus every member its workflows place
+// stories on (a default_workflow), else the member self. Nothing is
 // scanned from prose, skills or scripts and nothing crosses repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
-	// Two passes: every member whose origin is this repository; only when none
-	// matches, the member self alone. Nothing is merged across repositories.
 	members := map[string]map[string]string{}
 	if repoOrigin != "" {
 		for name, m := range p.Members {
@@ -112,6 +111,12 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 				members[name] = m.Commands
 			}
 		}
+	}
+	// Every member the workflows place stories on declares commands that
+	// stations run, so its commands count too (a factory's stories sit on a
+	// member other than self).
+	for _, name := range p.DefaultWorkflowMembers() {
+		members[name] = p.Members[name].Commands
 	}
 	if len(members) == 0 {
 		if m, ok := p.Members["self"]; ok {
