@@ -57,6 +57,9 @@ func validateCommand(args []string) error {
 		}
 		return err
 	}
+	for _, d := range localDiagnostics(repo, p) {
+		fmt.Println(d)
+	}
 	if *plan {
 		printPlan(p)
 	}
@@ -65,6 +68,48 @@ func validateCommand(args []string) error {
 	}
 	fmt.Printf("valid: %d workflows, %d advisories\n", len(p.Workflows), len(ds.Warnings()))
 	return nil
+}
+
+// localDiagnostics checks this machine's members.local.toml against the
+// policy: every entry names a declared member and an existing checkout
+// directory. They are machine facts, not policy: reported, never counted.
+func localDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
+	const file = ".satelle/members.local.toml"
+	warn := func(loc, msg string) kernel.Diagnostic {
+		return kernel.Diagnostic{Severity: kernel.SeverityWarning, File: file, Location: loc, Message: msg,
+			Consequence: "worktrees for this member cannot be prepared on this machine",
+			Suggestion:  "correct members.local.toml (machine-local; satelle member add will write it)"}
+	}
+	local, err := policy.LoadLocal(repo)
+	if err != nil {
+		d := warn("file", err.Error())
+		var de kernel.Diagnostic
+		if errors.As(err, &de) {
+			d.Location, d.Message = de.Location, de.Message
+		}
+		return kernel.Diagnostics{d}
+	}
+	var out kernel.Diagnostics
+	for _, name := range slices.Sorted(maps.Keys(local.Members)) {
+		m, loc := local.Members[name], "members."+name
+		if _, ok := p.Members[name]; !ok {
+			out = append(out, warn(loc, fmt.Sprintf("member %q is not declared in satelle.toml", name)))
+		}
+		switch info, err := os.Stat(m.Checkout); {
+		case m.Checkout == "":
+			out = append(out, warn(loc+".checkout", "no checkout path"))
+		case !filepath.IsAbs(m.Checkout):
+			out = append(out, warn(loc+".checkout", fmt.Sprintf("checkout %q is not an absolute path", m.Checkout)))
+		case err != nil:
+			out = append(out, warn(loc+".checkout", fmt.Sprintf("checkout %s does not exist on this machine", m.Checkout)))
+		case !info.IsDir():
+			out = append(out, warn(loc+".checkout", fmt.Sprintf("checkout %s is not a directory", m.Checkout)))
+		}
+		if m.Worktrees != "" && !filepath.IsAbs(m.Worktrees) {
+			out = append(out, warn(loc+".worktrees", fmt.Sprintf("worktrees %q is not an absolute path", m.Worktrees)))
+		}
+	}
+	return out
 }
 
 func printPlan(p *policy.Policy) {
