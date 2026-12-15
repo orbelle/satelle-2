@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,6 +107,13 @@ func Evaluate(ctx context.Context, f *factory.Factory, control string, it *facto
 			return nil, nil
 		}
 		c := check{name: name, definition: g, timeout: 15 * time.Minute, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
+		if g.Shape {
+			shape, ok := p.Shapes[it.Kind]
+			if !ok {
+				return nil, fmt.Errorf("%s: kind %s declares no shape", name, it.Kind)
+			}
+			c.shape = &shape
+		}
 		if g.Kind != "check" {
 			return nil, fmt.Errorf("%s is not a check", name)
 		}
@@ -172,6 +180,7 @@ func executeSuite(ctx context.Context, f *factory.Factory, control string, it *f
 			return nil, err
 		}
 		r.Output = sum
+		citedOnly(&r, it)
 		results = append(results, r)
 	}
 	return results, nil
@@ -195,9 +204,24 @@ func writerScope(flow kernel.Flow, at string) kernel.Scope {
 	return scope
 }
 
+// citedOnly keeps the criteria a finding cites only where the item has them:
+// a check's output comes from the tree and may name criteria that do not exist.
+func citedOnly(r *factory.CheckResult, it *factory.Item) {
+	for i := range r.Findings {
+		var kept []string
+		for _, id := range r.Findings[i].Criteria {
+			if it.HasCriterion(id) {
+				kept = append(kept, id)
+			}
+		}
+		r.Findings[i].Criteria = kept
+	}
+}
+
 type check struct {
 	name, command string
 	definition    kernel.Gate
+	shape         *kernel.Shape // the item kind's shape, for a fields gate with shape = true
 	mode          kernel.Mode
 	scope         kernel.Scope
 	timeout       time.Duration
@@ -205,7 +229,7 @@ type check struct {
 
 func (c check) digest() string {
 	// Include what the gate resolves to, not just the command's symbolic name.
-	b, _ := json.Marshal([]any{c.name, c.definition, c.command, c.scope})
+	b, _ := json.Marshal([]any{c.name, c.definition, c.command, c.scope, c.shape})
 	return factory.BlobDigest(b)
 }
 
@@ -213,8 +237,14 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
 	if c.definition.Builtin == "fields" {
-		if err := kernel.CheckFields(c.definition.Fields, it.Fields); err != nil {
+		values := it.FieldValues()
+		checks := slices.Clone(c.definition.Fields)
+		if c.shape != nil {
+			checks = append(checks, c.shape.Checks(values)...)
+		}
+		if err := kernel.CheckFields(checks, values); err != nil {
 			reject(r, 1, "fields", err.Error())
+			r.Findings[0].Criteria = failedCriteria(checks, values)
 			return []byte(err.Error())
 		}
 		return nil
@@ -249,6 +279,18 @@ func Checkout(control, member string) (string, error) {
 		}
 	}
 	return repo, nil
+}
+
+// failedCriteria names the criteria (AC1 ...) whose own predicates fail, so
+// the finding cites them.
+func failedCriteria(checks []kernel.Check, values map[string]string) []string {
+	var out []string
+	for _, ch := range checks {
+		if kernel.IsCriterionID(ch.Field) && !slices.Contains(out, ch.Field) && kernel.CheckFields([]kernel.Check{ch}, values) != nil {
+			out = append(out, ch.Field)
+		}
+	}
+	return out
 }
 
 func scopeOutput(r *factory.CheckResult, scope kernel.Scope, paths []byte) []byte {

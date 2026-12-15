@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -28,7 +29,10 @@ const (
 )
 
 // StoryFile is a story file (appendix A.2): TOML front matter between +++
-// lines, then Markdown whose ## Intent and ## Acceptance sections are fields.
+// lines, then Markdown. Every ## section becomes a field named
+// kernel.SectionField(heading) (## Intent is intent, ## Acceptance criteria is
+// acceptance-criteria); which sections a kind needs is substrate
+// (.satelle/kinds/<kind>.toml), checked by the fields builtin, not here.
 type StoryFile struct {
 	// ID is written back into the file by story new once the story is
 	// raised. A file carrying an ID that the ledger holds is a duplicate; on
@@ -43,15 +47,20 @@ type StoryFile struct {
 	// that already landed: state = "done" and the landed commit.
 	State    string `toml:"state"`
 	Revision string `toml:"revision"`
+	// Tags and Category label the story; the allowed values are substrate.
+	Tags     []string `toml:"tags"`
+	Category string   `toml:"category"`
 
 	// Source is where the file was read from: a repository-relative path,
 	// an absolute path outside the repository, or "-" for stdin.
-	Source                   string `toml:"-"`
-	Intent, Acceptance, Body string `toml:"-"`
+	Source string `toml:"-"`
+	// Sections maps each ## section's field name to its text.
+	Sections map[string]string `toml:"-"`
+	Body     string            `toml:"-"`
 }
 
 // StoryKeys are the front-matter keys a story file may use.
-const StoryKeys = "id, title, member, workflow, origin, state, revision"
+const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category"
 
 var (
 	nameShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -96,32 +105,62 @@ func ParseStory(data []byte) (StoryFile, error) {
 		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
 	st.Body = strings.TrimSpace(body)
-	sections := map[string]*strings.Builder{}
-	var current *strings.Builder
-	for _, line := range strings.Split(st.Body, "\n") {
-		if m := headingShape.FindStringSubmatch(line); m != nil {
-			current = nil
-			if name := strings.ToLower(m[1]); name == "intent" || name == "acceptance" {
-				if sections[name] != nil {
-					return StoryFile{}, fmt.Errorf("story file has two ## %s sections", m[1])
-				}
-				current = &strings.Builder{}
-				sections[name] = current
-			}
-			continue
-		}
-		if current != nil {
-			current.WriteString(line)
-			current.WriteString("\n")
-		}
-	}
-	if b := sections["intent"]; b != nil {
-		st.Intent = strings.TrimSpace(b.String())
-	}
-	if b := sections["acceptance"]; b != nil {
-		st.Acceptance = strings.TrimSpace(b.String())
+	if sections := parseSections(st.Body); len(sections) > 0 {
+		st.Sections = sections
 	}
 	return st, nil
+}
+
+// parseSections reads the ## sections of a story body into fields; the body
+// itself is kept whole. It never refuses a file: a heading inside a fenced
+// code block is text, a heading whose field would shadow front-matter
+// metadata (title, tags, ...) stays body text only, and a repeated heading
+// gathers every occurrence, in order, into its one field. Whether the result
+// has the sections a kind needs is the fields gate's to say.
+func parseSections(body string) map[string]string {
+	sections := map[string][]string{}
+	var order []string
+	current := ""
+	fence := ""
+	for _, line := range strings.Split(body, "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			switch {
+			case fence == "":
+				fence = t[:3]
+			case strings.HasPrefix(t, fence):
+				fence = ""
+			}
+		}
+		if m := headingShape.FindStringSubmatch(line); m != nil && fence == "" {
+			current = kernel.SectionField(m[1])
+			if current == "" || slices.Contains(kernel.ReservedFields, current) {
+				current = ""
+				continue
+			}
+			if _, seen := sections[current]; !seen {
+				order = append(order, current)
+			}
+			sections[current] = append(sections[current], "")
+			continue
+		}
+		if current != "" {
+			parts := sections[current]
+			parts[len(parts)-1] += line + "\n"
+		}
+	}
+	out := map[string]string{}
+	for _, name := range order {
+		var texts []string
+		for _, part := range sections[name] {
+			if text := strings.TrimSpace(part); text != "" {
+				texts = append(texts, text)
+			}
+		}
+		if len(texts) > 0 {
+			out[name] = strings.Join(texts, "\n\n")
+		}
+	}
+	return out
 }
 
 // check is what every story must satisfy, from a file or from a caller of
@@ -134,6 +173,17 @@ func (st StoryFile) check() error {
 	for key, v := range map[string]string{"member": st.Member, "workflow": st.Workflow, "origin": st.Origin} {
 		if v != "" && !nameShape.MatchString(v) {
 			return fmt.Errorf("%s %q must be a plain name", key, v)
+		}
+	}
+	if st.Category != "" && !kernel.ValidLabel(st.Category) {
+		return fmt.Errorf("category %q must be a plain name", st.Category)
+	}
+	for i, tag := range st.Tags {
+		switch {
+		case !kernel.ValidLabel(tag):
+			return fmt.Errorf("tag %q must be a plain name (letters, digits and . _ - : /)", tag)
+		case slices.Contains(st.Tags[:i], tag):
+			return fmt.Errorf("tag %q is given twice", tag)
 		}
 	}
 	if st.ID != "" {
@@ -156,10 +206,14 @@ func (st StoryFile) check() error {
 	return nil
 }
 
-// Fields are the item fields a story carries; field gates check them.
+// Fields are the item fields a story carries; field gates check them. Its
+// tags and category are kept on the item itself (Item.FieldValues).
 func (st StoryFile) Fields() map[string]string {
 	fields := map[string]string{"title": st.Title}
-	for k, v := range map[string]string{"intent": st.Intent, "acceptance": st.Acceptance, "body": st.Body, "origin": st.Origin} {
+	for k, v := range st.Sections {
+		fields[k] = v
+	}
+	for k, v := range map[string]string{"body": st.Body, "origin": st.Origin} {
 		if v != "" {
 			fields[k] = v
 		}
@@ -167,14 +221,93 @@ func (st StoryFile) Fields() map[string]string {
 	return fields
 }
 
+// DigestFormat is the version of the content representation Digest hashes.
+// Format 1 (before tags and categories) hashed the Go struct of the day;
+// HasDigest still recognises it, so stories raised then stay identified.
+const DigestFormat = 2
+
 // Digest identifies the story's content: everything but the written-back ID
-// and where it was read from, so the same story is not raised twice.
+// and where it was read from, so the same story is not raised twice. It
+// hashes an explicit, versioned representation (format 2): the front matter
+// and the body as written, from which every section is derived.
 func (st StoryFile) Digest() string {
 	if st.Member == "" {
 		st.Member = "self"
 	}
-	st.ID, st.Source = "", ""
-	return digest(st)
+	tags := st.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return digest(storyContent{Format: DigestFormat, Title: st.Title, Member: st.Member, Workflow: st.Workflow,
+		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Body: st.Body})
+}
+
+// storyContent is the format 2 content representation: explicit JSON keys,
+// so a change to StoryFile never changes a story's digest.
+type storyContent struct {
+	Format   int      `json:"format"`
+	Title    string   `json:"title"`
+	Member   string   `json:"member"`
+	Workflow string   `json:"workflow"`
+	Origin   string   `json:"origin"`
+	State    string   `json:"state"`
+	Revision string   `json:"revision"`
+	Tags     []string `json:"tags"`
+	Category string   `json:"category"`
+	Body     string   `json:"body"`
+}
+
+// legacyDigest is the format 1 digest a story without tags or category was
+// raised with before format 2: the JSON of the StoryFile struct of that day,
+// whose Intent and Acceptance were its ## Intent and ## Acceptance sections
+// (headings compared in lower case, the first of each). A labelled story
+// cannot have been raised then, so it has none.
+func (st StoryFile) legacyDigest() (string, bool) {
+	if len(st.Tags) > 0 || st.Category != "" {
+		return "", false
+	}
+	if st.Member == "" {
+		st.Member = "self"
+	}
+	sections := map[string]*strings.Builder{}
+	var current *strings.Builder
+	for _, line := range strings.Split(st.Body, "\n") {
+		if m := headingShape.FindStringSubmatch(line); m != nil {
+			current = nil
+			if name := strings.ToLower(m[1]); (name == "intent" || name == "acceptance") && sections[name] == nil {
+				current = &strings.Builder{}
+				sections[name] = current
+			}
+			continue
+		}
+		if current != nil {
+			current.WriteString(line + "\n")
+		}
+	}
+	text := func(name string) string {
+		if b := sections[name]; b != nil {
+			return strings.TrimSpace(b.String())
+		}
+		return ""
+	}
+	return digest(struct {
+		ID, Title, Member, Workflow, Origin, State, Revision, Source string
+		Intent, Acceptance, Body                                     string
+	}{"", st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, "", text("intent"), text("acceptance"), st.Body}), true
+}
+
+// HasDigest reports whether sum is this story's content digest in any
+// format: format 2, or format 1 for a story without tags or category. Every
+// comparison of a file with a recorded digest uses it.
+func (st StoryFile) HasDigest(sum string) bool {
+	if sum == "" {
+		return false
+	}
+	if st.Digest() == sum {
+		return true
+	}
+	legacy, ok := st.legacyDigest()
+	return ok && legacy == sum
 }
 
 // Render writes the story back as a story file (used by tests and tools).
@@ -182,14 +315,16 @@ func (st StoryFile) Render() []byte {
 	var b bytes.Buffer
 	b.WriteString("+++\n")
 	if err := toml.NewEncoder(&b).Encode(struct {
-		ID       string `toml:"id,omitempty"`
-		Title    string `toml:"title"`
-		Member   string `toml:"member,omitempty"`
-		Workflow string `toml:"workflow,omitempty"`
-		Origin   string `toml:"origin,omitempty"`
-		State    string `toml:"state,omitempty"`
-		Revision string `toml:"revision,omitempty"`
-	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision}); err != nil {
+		ID       string   `toml:"id,omitempty"`
+		Title    string   `toml:"title"`
+		Member   string   `toml:"member,omitempty"`
+		Workflow string   `toml:"workflow,omitempty"`
+		Origin   string   `toml:"origin,omitempty"`
+		State    string   `toml:"state,omitempty"`
+		Revision string   `toml:"revision,omitempty"`
+		Category string   `toml:"category,omitempty"`
+		Tags     []string `toml:"tags,omitempty"`
+	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, st.Category, st.Tags}); err != nil {
 		panic(err) // strings only
 	}
 	b.WriteString("+++\n")
@@ -237,7 +372,7 @@ func WithDone(data []byte, revision string) ([]byte, error) {
 	}
 	want := before
 	want.State, want.Revision = StateDone, revision
-	if after != want {
+	if !reflect.DeepEqual(after, want) {
 		return nil, errors.New("the edit would change more than state and revision")
 	}
 	return out, nil
@@ -348,7 +483,6 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		sum := st.Digest()
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			other := s.Items[id]
 			switch {
@@ -356,7 +490,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return fmt.Errorf("story %s is already raised; the file carries its id", id)
 			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
 				return fmt.Errorf("%s was already raised as %s; write a new file for a new story", st.Source, id)
-			case other.SourceDigest == sum:
+			case st.HasDigest(other.SourceDigest):
 				return fmt.Errorf("the same story was already raised as %s", id)
 			}
 		}
@@ -394,11 +528,18 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 		return Result{}, err
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
-		Source: st.Source, SourceDigest: sum}
+		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category}
 	s.Items[id] = it
-	s.record(actor, "story.new", id, "", mustJSON(map[string]string{
+	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
-		"source": st.Source, "sha256": sum}))
+		"source": st.Source, "sha256": sum}
+	if len(it.Tags) > 0 {
+		raised["tags"] = it.Tags
+	}
+	if it.Category != "" {
+		raised["category"] = it.Category
+	}
+	s.record(actor, "story.new", id, "", mustJSON(raised))
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)

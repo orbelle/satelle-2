@@ -7,6 +7,8 @@ type Process struct {
 	GateDeclarations
 	RequestDeclarations
 	Workflows map[string]Flow
+	// Shapes are the item kinds' shapes, from .satelle/kinds/<kind>.toml.
+	Shapes map[string]Shape `json:",omitempty"`
 }
 
 type Repository struct {
@@ -69,10 +71,12 @@ func (p Process) ReviewRoster(st Station, g Gate) (Gate, []string) {
 	return g, p.Rosters[g.Roster]
 }
 
-// Fields are kernel predicates, not commands or judge verdicts.
+// Fields are kernel predicates, not commands or judge verdicts. Shape, on
+// the fields builtin, adds the predicates of the item kind's shape (kinds/).
 type Gate struct {
 	Kind, Command, Builtin string
 	Fields                 []Check
+	Shape                  bool `json:",omitempty"`
 	Skill, Roster, Combine string
 	Panel                  int
 	Role, Timeout          string

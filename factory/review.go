@@ -89,16 +89,7 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		return errors.New("missing reviewer verdict")
 	}
 	if final && len(r.Deferred) > 0 {
-		st := StoryFile{Title: "Follow up " + it.ID + " review: " + r.Gate, Origin: "review",
-			Workflow: it.Workflow, Member: it.Member,
-			Intent: fmt.Sprintf("Address unchanged findings from %s at %s (round %d).", it.ID, r.Revision, r.Round)}
-		var criteria []string
-		for _, f := range r.Deferred {
-			criteria = append(criteria, fmt.Sprintf("- Given %s (%s, %s), when checked, then resolve %s: %s",
-				f.Location, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text))
-		}
-		st.Acceptance = strings.Join(criteria, "\n")
-		st.Body = "## Intent\n" + st.Intent + "\n## Acceptance\n" + st.Acceptance
+		st := reviewFollowUp(s.Policy.Shapes[it.Kind], it, r)
 		child, err := s.raiseStory("satelle", st, it.Workflow)
 		if err != nil {
 			return err
@@ -113,6 +104,31 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) error {
 		s.append(e)
 	}
 	return nil
+}
+
+// Use the applied headings and the same section parser and placement as
+// ordinary intake. Parent AC references are text; the child gets its own IDs.
+func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
+	var body strings.Builder
+	for _, section := range shape.Sections {
+		if section.Required && kernel.SectionField(section.Heading) != kernel.SectionField(shape.Criteria) {
+			fmt.Fprintf(&body, "## %s\n", section.Heading)
+			break
+		}
+	}
+	fmt.Fprintf(&body, "As a maintainer, I want to address unchanged findings from %s at %s (round %d), so that they are resolved independently.\n",
+		it.ID, r.Revision, r.Round)
+	if shape.Criteria != "" {
+		fmt.Fprintf(&body, "\n## %s\n", shape.Criteria)
+	}
+	for i, f := range r.Deferred {
+		fmt.Fprintf(&body, "%d. Given %s (%s, %s), when checked, then resolve %s: %s\n",
+			i+1, f.Location, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
+	}
+	text := strings.TrimSpace(body.String())
+	return StoryFile{Title: "Follow up " + it.ID + " review: " + r.Gate, Origin: "review",
+		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags,
+		Body: text, Sections: parseSections(text)}
 }
 
 func (s *State) rejectReview(it *Item, flow kernel.Flow, r *CheckResult, round int) error {

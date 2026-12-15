@@ -10,12 +10,14 @@ policy and gate digest; an agent's own report of a pass is never evidence.
     approval   a principal holding role, distinct from every performer; by default a reviewer agent
     word       a person principal holding role; never an agent
 
-Builtins: fields (predicates on item fields: present, equal, matches), scope (git diff base..revision within the
-station's scope), policy-validate, migration-preview, weakening, coverage.
+Builtins: fields (predicates on item fields: present, equal, matches, in; with shape = true also the item kind's
+shape from .satelle/kinds/, satelle help stories), scope (git diff base..revision within the station's scope),
+policy-validate, migration-preview, weakening, coverage. A fields gate reads the item's fields, its category, its
+tags (one per line) and each acceptance criterion under its ID (AC1, AC2, ...).
 
 FORMAT (.satelle/gates.toml)
 
-    kind, command | builtin, fields, skill, roster, panel, combine, role, timeout, mode
+    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode
 
 EXAMPLE: a story-shape check at intake, a unit check, and an approval by a reviewer agent.
 
@@ -33,9 +35,8 @@ test = "go test -race ./..."
 ~~~toml
 # .satelle/gates.toml
 [gates]
-story-shape = { kind = "check", builtin = "fields", fields = [
-  { field = "intent", op = "present" },
-  { field = "acceptance", op = "matches", value = "(?m)^- Given .+ when .+ then " } ] }
+story-shape = { kind = "check", builtin = "fields", shape = true, fields = [
+  { field = "title", op = "matches", value = "^.{1,80}$" } ] }
 unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce" }
 approve = { kind = "approval", role = "reviewer" }
 ~~~
@@ -43,7 +44,8 @@ approve = { kind = "approval", role = "reviewer" }
 DIAGNOSTICS
 
 Errors: an unknown kind or builtin; a check with neither or both of command and builtin; fields on anything but
-the fields builtin; an empty fields list or a bad regular expression; a command no member declares; a judge with
+the fields builtin; an empty fields list without shape = true, a bad regular expression or an in list with no
+values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares; a judge with
 no skill or an empty roster; an approval or word with no role; an invalid timeout or mode.
 With hub grants: an approval role no non-performer holds.
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
@@ -56,7 +58,8 @@ Run a presented judge or agent approval station with satelle judge ID (satelle h
 Automatic dispatch and word gates come later.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
-Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines. Once the shell starts, nonzero
+Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite
+the acceptance criteria the finding concerns (criteria the item lacks are dropped). Once the shell starts, nonzero
 exits, signals and timeouts reject. Output cannot declare an infrastructure wait. Only host-observed
 problems (queue, checkout, launch or cancellation) wait without spending a round. Output is captured
 up to 16 MiB; the result flags truncation. The Nth rejection with rounds=N would hold; earlier ones would

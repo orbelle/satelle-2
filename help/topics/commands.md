@@ -23,6 +23,7 @@ Harness (satelle help hooks)
     satelle uninstall --harness claude             remove only the entries Satelle's manifest lists
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
+    satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
     satelle member add NAME --checkout P --worktrees W
@@ -46,6 +47,8 @@ Operator
 Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle status --json                          the monitor frame; satelle status prints the full ledger
+    satelle story list [--tag T]... [--category C] [--state S] [--json]
+                                                   the stories, filtered; every --tag must be carried
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
                                                    --json streams changes; remote: --hub URL --actor NAME --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,

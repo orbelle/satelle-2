@@ -41,6 +41,8 @@ type CheckResult struct {
 	FollowUp   string            `json:"follow_up,omitempty"`
 }
 
+// Finding is one reason a gate rejected. Criteria cites the acceptance
+// criteria (AC1, AC2, ...) of the item it concerns, when it names any.
 type Finding struct {
 	ID           string   `json:"id"`
 	Text         string   `json:"text"`

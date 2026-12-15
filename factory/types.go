@@ -58,6 +58,9 @@ type AppliedPolicy struct {
 	// Members maps each declared member to its default workflow ("" none).
 	Members   map[string]string
 	Workflows map[string]kernel.Flow
+	// Shapes are the item kinds' declared shapes (kinds/): placement numbers
+	// a story's acceptance criteria from them.
+	Shapes map[string]kernel.Shape `json:",omitempty"`
 }
 
 type State struct {
@@ -107,6 +110,12 @@ type Item struct {
 	// content without the written-back id, so a file is raised once.
 	Source       string `json:",omitempty"`
 	SourceDigest string `json:",omitempty"`
+	// Tags and Category label a kernel item, from its file's front matter.
+	Tags     []string `json:",omitempty"`
+	Category string   `json:",omitempty"`
+	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
+	// numbered at placement from the section its kind's shape names.
+	Criteria []Criterion `json:",omitempty"`
 	// Done marks a kernel item finished; for now only a bootstrap story the
 	// owner records as already landed (its Revision is the landed commit).
 	Done       bool           `json:",omitempty"`
@@ -128,6 +137,12 @@ type Item struct {
 	WorkflowScope, UnitRevision, UnitEvidence     string
 	// Git is a kernel item's story branch as the hub recorded it (stage 4).
 	Git *StoryGit `json:",omitempty"`
+}
+
+// Criterion is one acceptance criterion: its ledger address and text.
+type Criterion struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 type Lease struct {

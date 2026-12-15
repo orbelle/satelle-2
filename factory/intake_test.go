@@ -3,6 +3,7 @@ package factory
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ Operators can see which agent holds each story.
 - Given a leased story, when I run satelle status, then holder, station and epoch are shown.
 
 ## Notes
-Not a field.
+Every section is a field.
 `
 
 func TestParseStory(t *testing.T) {
@@ -33,13 +34,13 @@ func TestParseStory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st.Title != "Report lease holder in status" || st.Member != "satelle-2" || st.Origin != "bootstrap" ||
-		st.Intent != "Operators can see which agent holds each story." ||
-		st.Acceptance != "- Given a leased story, when I run satelle status, then holder, station and epoch are shown." ||
-		!strings.Contains(st.Body, "## Notes") {
+		st.Sections["intent"] != "Operators can see which agent holds each story." ||
+		st.Sections["acceptance"] != "- Given a leased story, when I run satelle status, then holder, station and epoch are shown." ||
+		st.Sections["notes"] != "Every section is a field." || !strings.Contains(st.Body, "## Notes") {
 		t.Fatalf("parsed %+v", st)
 	}
 	again, err := ParseStory(st.Render())
-	if err != nil || again.Title != st.Title || again.Intent != st.Intent || again.Acceptance != st.Acceptance {
+	if err != nil || again.Title != st.Title || !maps.Equal(again.Sections, st.Sections) {
 		t.Fatalf("render round trip: %+v %v", again, err)
 	}
 	if st, err := ParseStory([]byte("+++\ntitle = \"Only a title\"\n+++")); err != nil || st.Member != "self" || st.Body != "" {
@@ -52,7 +53,10 @@ func TestParseStory(t *testing.T) {
 		"unknown key":     "+++\ntitle = \"x\"\nstatus = \"done\"\n+++\n",
 		"bad toml":        "+++\ntitle = x\n+++\n",
 		"bad member":      "+++\ntitle = \"x\"\nmember = \"../other\"\n+++\n",
-		"two intents":     "+++\ntitle = \"x\"\n+++\n## Intent\na\n## Intent\nb\n",
+		"bad tag":         "+++\ntitle = \"x\"\ntags = [\"a b\"]\n+++\n",
+		"twice tagged":    "+++\ntitle = \"x\"\ntags = [\"cli\", \"cli\"]\n+++\n",
+		"bad category":    "+++\ntitle = \"x\"\ncategory = \"-fix\"\n+++\n",
+		"tags not a list": "+++\ntitle = \"x\"\ntags = \"cli\"\n+++\n",
 	} {
 		if _, err := ParseStory([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -90,7 +94,7 @@ func TestStoryNewMintsPrefixedAttributedItems(t *testing.T) {
 	}
 	it := stories[0]
 	if it.Kind != "story" || it.Member != "satelle-2" || it.Station != "" || it.Fields["title"] != st.Title+" 0" ||
-		it.Fields["intent"] != st.Intent || it.Fields["acceptance"] != st.Acceptance || it.Fields["origin"] != "bootstrap" {
+		it.Fields["intent"] != st.Sections["intent"] || it.Fields["acceptance"] != st.Sections["acceptance"] || it.Fields["origin"] != "bootstrap" {
 		t.Fatalf("story item: %+v", it)
 	}
 	last := s.Events[len(s.Events)-1]

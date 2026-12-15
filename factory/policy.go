@@ -142,11 +142,59 @@ func (p *AppliedPolicy) runnable(member, workflow string) error {
 }
 
 // place puts an item on the start station of workflow in the applied policy.
+// An item placed for the first time has its acceptance criteria numbered
+// from its kind's shape (AC1, AC2, ...); the event names each with a digest
+// of its text, so a finding or a test can cite the exact criterion.
 func (s *State) place(actor string, it *Item, workflow string) {
 	flow := s.Policy.Workflows[workflow]
 	it.Workflow, it.Station = workflow, flow.Start
-	s.record(actor, "item.place", it.ID, flow.Start, mustJSON(map[string]any{
-		"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}))
+	placed := map[string]any{"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}
+	if it.Criteria == nil {
+		it.Criteria = Criteria(s.Policy.Shapes[it.Kind], it.Fields)
+		var named []map[string]string
+		for _, c := range it.Criteria {
+			named = append(named, map[string]string{"id": c.ID, "sha256": digest(c.Text)})
+		}
+		if named != nil {
+			placed["criteria"] = named
+		}
+	}
+	s.record(actor, "item.place", it.ID, flow.Start, mustJSON(placed))
+}
+
+// Criteria numbers the acceptance criteria in fields from the section the
+// shape names (kernel.ParseCriteria); none when the shape names no section.
+func Criteria(shape kernel.Shape, fields map[string]string) []Criterion {
+	if shape.Criteria == "" {
+		return nil
+	}
+	var out []Criterion
+	for i, text := range kernel.ParseCriteria(fields[kernel.SectionField(shape.Criteria)]) {
+		out = append(out, Criterion{ID: kernel.CriterionID(i + 1), Text: text})
+	}
+	return out
+}
+
+// FieldValues are the values field predicates read: the item's fields, its
+// tags (one per line) and category, and each criterion under its ID.
+func (it *Item) FieldValues() map[string]string {
+	out := make(map[string]string, len(it.Fields)+len(it.Criteria)+2)
+	maps.Copy(out, it.Fields)
+	if len(it.Tags) > 0 {
+		out["tags"] = strings.Join(it.Tags, "\n")
+	}
+	if it.Category != "" {
+		out["category"] = it.Category
+	}
+	for _, c := range it.Criteria {
+		out[c.ID] = c.Text
+	}
+	return out
+}
+
+// HasCriterion reports whether the item has the criterion id (AC1 ...).
+func (it *Item) HasCriterion(id string) bool {
+	return slices.ContainsFunc(it.Criteria, func(c Criterion) bool { return c.ID == id })
 }
 
 // declaredKinds returns the effective ID prefix of every kind (the policy's
@@ -310,7 +358,7 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows}
+			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes}
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version

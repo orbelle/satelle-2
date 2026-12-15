@@ -58,7 +58,7 @@ type Selection struct {
 	MaxWait       string `toml:"max_wait"`
 }
 
-// Check evaluates a string field. Operators: present, equal, matches.
+// Check evaluates a string field. Operators: present, equal, matches, in.
 type Check struct{ Field, Op, Value string }
 
 // Authority is supplied by the environment, independently of the workflow.

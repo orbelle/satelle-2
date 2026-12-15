@@ -218,7 +218,7 @@ func TestJudgeFollowUpAndRoundCap(t *testing.T) {
 			r := x.run(t, reply, want).Gates[0]
 			s := snapshotOf(t, x.project)
 			it, child := s.Items[x.id], s.Items[r.FollowUp]
-			if child == nil || child.Member != it.Member || child.Station != "code" || !strings.Contains(child.Fields["acceptance"], "another issue") || !strings.Contains(child.Fields["intent"], x.id) {
+			if child == nil || child.Member != it.Member || child.Station != "code" || !strings.Contains(child.Fields["body"], "another issue") || !strings.Contains(child.Fields["body"], x.id) {
 				t.Fatalf("missing follow-up: %+v %+v", r, child)
 			}
 			if remaining {
