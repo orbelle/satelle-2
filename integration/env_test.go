@@ -1,9 +1,13 @@
 package integration
 
 import (
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/gate"
@@ -24,9 +28,62 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	buildEnv = os.Environ()
 	code := m.Run()
 	os.RemoveAll(lockDir)
+	if built.dir != "" {
+		os.RemoveAll(built.dir)
+	}
 	os.Exit(code)
+}
+
+// buildEnv is the environment the suite started with: the satelle binary is
+// built under it, so the Go build cache is the host's even when a fixture
+// has pointed XDG_CACHE_HOME at a fresh directory.
+var buildEnv []string
+
+var built struct {
+	once sync.Once
+	dir  string
+	bin  string
+	err  error
+}
+
+// buildSatelle writes the satelle binary to bin. It is linked once per run of
+// the suite and copied, rather than rebuilt by every test: a rebuild per test
+// put the suite near go test's default timeout.
+func buildSatelle(t *testing.T, bin string) {
+	t.Helper()
+	built.once.Do(func() {
+		if built.dir, built.err = os.MkdirTemp("", "satelle-integration-bin-"); built.err != nil {
+			return
+		}
+		built.bin = testutil.Executable(built.dir, "satelle")
+		cmd := exec.Command("go", "build", "-o", built.bin, "../cmd/satelle")
+		cmd.Env = buildEnv
+		if out, err := cmd.CombinedOutput(); err != nil {
+			built.err = fmt.Errorf("%v %s", err, out)
+		}
+	})
+	if built.err != nil {
+		t.Fatalf("build: %v", built.err)
+	}
+	src, err := os.Open(built.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(bin, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // clearSatelleEnv removes every SATELLE_* variable (except the test's isolated
