@@ -9,7 +9,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # Linux first: ubuntu-latest is the required result. macOS and Windows
+        # are advisory (non-blocking) until the platform follow-up story
+        # broadens them; their failures are reported, not gating.
+        include:
+          - os: macos-latest
+            advisory: true
+          - os: windows-latest
+            advisory: true
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.advisory == true }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
