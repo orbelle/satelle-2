@@ -33,9 +33,14 @@ const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
 echo "$SATELLE_ITEM $SATELLE_EPOCH $$" >> "$dir/writers-$SATELLE_ITEM"
-if [ -f "$dir/watch" ]; then
-	st=$(awk '{print $3}' "/proc/$(cat "$dir/watch")/stat" 2>/dev/null || true)
-	if [ -n "$st" ] && [ "$st" != Z ]; then echo alive; else echo dead; fi > "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+prev="$dir/pid-$SATELLE_ITEM-$((SATELLE_EPOCH-1))"
+if [ -f "$prev" ]; then
+	alive=dead
+	for p in $(cat "$prev"); do
+		st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null || true)
+		if [ -n "$st" ] && [ "$st" != Z ]; then alive=alive; fi
+	done
+	echo $alive > "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
@@ -46,6 +51,12 @@ slow) sleep 2 ;;
 hang)
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
+worker)
+	(trap '' TERM; while :; do sleep 0.2; done) &
+	echo "$$ $!" > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	exec sleep 600 ;;
+linger-broken)
+	if [ "$SATELLE_EPOCH" -eq 1 ]; then echo x > broken; git add broken; else git rm -q broken; fi ;;
 break-on-rework)
 	if [ "$SATELLE_EPOCH" -gt 1 ]; then echo x > broken; git add broken; fi ;;
 broken-once)
@@ -63,6 +74,10 @@ git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
 "$SATELLE_BIN" done
+if [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	exec sleep 600
+fi
 `
 
 // fakeManager is a terminal manager: it starts the launch command in the
@@ -91,8 +106,25 @@ reject-once)
 	else
 		echo APPROVED
 	fi ;;
+reject-both-once)
+	case "$(wc -l < "$dir/reviews-$item")" in
+	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
+	2) printf '%%s\n' CHANGES_REQUESTED "free-holder-shown work-$item.txt:1 AC2 introduced a free story shows a holder" ;;
+	*) echo APPROVED ;;
+	esac ;;
+pass-wait-once)
+	if [ "$(wc -l < "$dir/reviews-$item")" -eq 2 ]; then
+		echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75
+	fi
+	echo APPROVED ;;
 *) echo 'SATELLE-WAIT quota 2099-01-01T00:00:00Z'; exit 75 ;;
 esac
+`
+
+// fakeStop is the manager's stop command: it ends the session's process.
+const fakeStop = `#!/bin/sh
+kill "$(cat %s/$1.pid)" 2>/dev/null
+exit 0
 `
 
 // fakeProbe is the manager's alive probe: 0 while the session's pid runs,
@@ -140,7 +172,9 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	writeFile(t, probe, fmt.Sprintf(fakeProbe, x.agentDir))
 	reviewer := filepath.Join(x.agentDir, "reviewer.sh")
 	writeFile(t, reviewer, fmt.Sprintf(fakeReviewer, x.agentDir))
-	for _, p := range []string{agent, hc, probe, reviewer} {
+	stop := filepath.Join(x.agentDir, "stop.sh")
+	writeFile(t, stop, fmt.Sprintf(fakeStop, x.agentDir))
+	for _, p := range []string{agent, hc, probe, reviewer, stop} {
 		_ = os.Chmod(p, 0o755)
 	}
 	if err := os.Mkdir(x.repo, 0o700); err != nil {
@@ -164,7 +198,7 @@ max_parallel = 2
 	writeFile(t, filepath.Join(x.project, "agents.toml"), fmt.Sprintf(`[launchers]
 default = "hc"
 fallback = "headless"
-hc = { start = [%q, "{session}", "{launch}"], alive = [%q, "{session}"] }
+hc = { start = [%q, "{session}", "{launch}"], alive = [%q, "{session}"], stop = [%q, "{session}"] }
 
 [agents.claude]
 harness = "fake"
@@ -196,7 +230,7 @@ code-review = ["grok"]
 
 [judges]
 session = "cold"
-`, hc, probe, agent, agent, reviewer))
+`, hc, probe, stop, agent, agent, reviewer))
 	writeFile(t, filepath.Join(x.project, "gates.toml"), `[gates]
 story-shape = { kind = "check", builtin = "fields", shape = true }
 scope = { kind = "check", builtin = "scope" }
@@ -204,6 +238,7 @@ unit = { kind = "check", command = "unit", mode = "enforce" }
 strict = { kind = "check", command = "strict", mode = "enforce" }
 review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all", mode = "enforce" }
 approve = { kind = "approval", role = "reviewer", mode = "enforce" }
+glance = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
 `)
 	writeFile(t, filepath.Join(x.project, "kinds", "story.toml"), `criteria = "Acceptance criteria"
 [[sections]]

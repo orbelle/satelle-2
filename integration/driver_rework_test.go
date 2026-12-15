@@ -115,7 +115,7 @@ func pidOf(t *testing.T, path string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL); _ = syscall.Kill(pid, syscall.SIGKILL) })
 	return pid
 }
 
@@ -247,7 +247,6 @@ func TestARestartedDriverStopsTheOldSessionBeforeRedispatch(t *testing.T) {
 	if !running(pid) {
 		t.Fatal("stopping the driver stopped its session")
 	}
-	writeFile(t, filepath.Join(x.agentDir, "watch"), strconv.Itoa(pid))
 	second := x.inProcess(t, nil)
 	second.skew.Store(int64(2 * factory.LeaseSeconds * time.Second))
 	ctx2, cancel := context.WithCancel(context.Background())
@@ -267,7 +266,9 @@ func TestARestartedDriverStopsTheOldSessionBeforeRedispatch(t *testing.T) {
 	if b, _ := os.ReadFile(watched); strings.TrimSpace(string(b)) != "dead" {
 		t.Fatalf("the second session started beside the first (%s)", b)
 	}
-	pidOf(t, filepath.Join(x.agentDir, "pid-"+id+"-2"))
+	next := filepath.Join(x.agentDir, "pid-"+id+"-2")
+	waitFor(t, "the second session's pid", second.log.String, func() bool { _, err := os.Stat(next); return err == nil })
+	pidOf(t, next)
 }
 
 // Item 3: a sweep that chose to check revision A at the unit station is
@@ -385,14 +386,19 @@ func TestStationsWithOutputsWait(t *testing.T) {
 	git(t, wt, "add", "work.txt")
 	x.c.expect(0, wt, "commit", "-m", "by hand")
 	x.c.expect(0, wt, "push")
-	x.c.expect(0, wt, "done")
-	if _, ok := snapshotOf(t, x.project).PresentedRevision(tree); !ok {
-		t.Fatal("not presented")
+	// Round 2 item 4: satelle done refuses before changing anything.
+	before := snapshotOf(t, x.project)
+	if out := x.c.expect(2, wt, "done"); !strings.Contains(out, "requires outputs report") {
+		t.Fatalf("done without the report: %s", out)
+	}
+	s := snapshotOf(t, x.project)
+	if _, ok := s.PresentedRevision(tree); ok || s.Items[tree].Lease == nil || len(s.Events) != len(before.Events) {
+		t.Fatalf("a refused done changed the ledger: %+v %v", s.Items[tree].Lease, s.Events[len(before.Events):])
 	}
 	x.serve(t)
-	s := snapshotOf(t, x.project)
+	s = snapshotOf(t, x.project)
 	if it := s.Items[tree]; it.Station != "code" || len(it.Completed) != 1 || len(evidenceOf[factory.CheckResult](t, s, factory.OpGateResult, tree)) != 1 {
-		t.Fatalf("presented without its report and moved on: %+v", it)
+		t.Fatalf("moved on without its report: %+v", it)
 	}
 }
 
