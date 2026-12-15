@@ -42,7 +42,26 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
 Every step is a fenced ledger record under the candidate's lease, so a driver killed anywhere resumes from the ledger:
 mid-merge or mid-test the work is redone; between push and record the next driver sees origin main already holding the
 candidate revision and records the landing as repaired, without pushing again. No pull request is required, no GitHub
-check is waited for and nothing is merged on the forge; a pull request a pack opens is a record only.
+check is waited for and Satelle merges nothing through the forge; a pull request a pack opens is a record only, but the
+forge may still mark it merged when the land push reaches its head (see DRIVER IDENTITY AND THE FORGE).
+
+DRIVER IDENTITY AND THE FORGE
+
+Git identity. Every commit the driver makes itself (each merge --no-ff of a candidate) is authored and committed as
+the [driver] git_name and git_email of .satelle/satelle.toml, or Satelle <satelle@localhost> when neither is declared,
+never as the host's git config user.name and user.email: an automated landing is not attributed to a person in Git
+history. Declare both or neither; satelle validate errors on one alone, a blank value, a name or email with angle
+brackets or control characters, or an email without user@domain. Commits agents make in story worktrees keep their
+own identity.
+
+Forge attribution. A forge (GitHub, for one) marks an open pull request merged on its own when the pull request's head
+commit reaches main, and shows it merged by the account whose credential pushed: here the land command's git push. Run
+with a person's credential, the land push makes the forge show that person as having merged every pull request whose
+head the candidate carries, although the driver tested and landed it. Separate forge attribution needs a driver/bot
+credential (a bot account or a GitHub App token) for the PR and land commands: the command that opens pull requests and
+the member's land command (for example a credential helper or GH_TOKEN set in the land command's environment); Satelle
+provisions no such credential. Pull requests the driver opens for a story should take the story title (satelle show
+ITEM), not the last commit subject (what gh pr create --fill takes), which after rework is often a fix-up.
 
 FORMAT (the release-train pack's workflow; the items it selects come from a workflow with a wait station)
 
@@ -64,10 +83,18 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     # .satelle/satelle.toml
     [members.self.commands]
     integration = "go test ./..."
-    land = "sh .satelle/scripts/land.sh {sha} {main} {remote}"
+    land = "sh {scripts}/land.sh {sha} {main} {remote}"
+    [driver]
+    git_name = "Satelle"                   # the driver's merge commits' author and committer (both or neither;
+    git_email = "satelle@example.com"      # default Satelle <satelle@localhost>, never the host's git config)
 
-The land command receives {sha} {main} {remote} {base} {item} {branch} (shell-quoted) and SATELLE_SHA, SATELLE_MAIN,
-SATELLE_REMOTE, SATELLE_BASE, SATELLE_ITEM in its environment, and runs in the member checkout. A host whose branch
+The land command receives {sha} {main} {remote} {base} {item} {branch} {scripts} (shell-quoted) and SATELLE_SHA,
+SATELLE_MAIN, SATELLE_REMOTE, SATELLE_BASE, SATELLE_ITEM, SATELLE_SCRIPTS in its environment, and runs in the member
+checkout. {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
+revision, read from the control repository's Git objects (never its working tree) when the command names either, and
+removed when the command ends: the member checkout needs no .satelle/, satelle.toml needs no absolute path, and a
+joined machine with other paths runs the same reviewed script. A symlink, submodule or path leaving the directory in
+that revision's .satelle/scripts refuses the land command without running it. A host whose branch
 protection forbids a direct push may replace it with a forge merge of the candidate branch (see the comments in
 scripts/land.sh, which reads main from a ref of its own and never from the shared FETCH_HEAD); land still refuses to record unless origin main then holds the tested revision.
 
@@ -76,6 +103,8 @@ EXAMPLE
     satelle pack add release-train          # the workflow, gates and scripts/land.sh above
     satelle serve                           # drives the agent stations and the train
     satelle show cnd_1a2b3c4d               # the candidate: members, revisions, gate evidence, extractions
+    satelle show cnd_1a2b3c4d --json        # the same as one JSON object
+    satelle status                          # active and held candidates below the stories (also tui, status --json)
 
 Across machines: join each machine to the hub (satelle hub join URL --token-file FILE) as a principal with role
 driver and run
@@ -89,8 +118,10 @@ DIAGNOSTICS
 A candidate that cannot go on holds with a cause: not-built (a station action this build cannot perform, or a judge
 or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), gate-failed or not-enforced (a gate that is not
 enforce), candidate-ref (a ref of the build's name exists at another commit), rounds (the
-declared rounds are spent), land (the land command failed: its output is the evidence). satelle show ITEM gives the
-evidence; satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
+declared rounds are spent), land (the land command failed: its output is the evidence). satelle show ITEM [--json] gives the
+evidence: the hold with its reason and recovery, the carried stories with their approved revisions, the extracted
+stories, base and candidate revision, refs, passed stations, gate results with findings, every evidence blob digest,
+and the land status with the land output digest (and its text when the blob is on this machine); satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
 candidate runs for that member; satelle park ITEM takes any item out of serve's hands. Extracted items
 return to the extract station with a returned event whose evidence holds the cause, the candidate, the failing
 gates (failed: gate, findings, output), as a gated return does, so the rework session is briefed with why. A workflow on a joined machine needs the hub principal to hold role driver; persons never drive a train.

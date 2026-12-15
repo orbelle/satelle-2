@@ -514,12 +514,21 @@ func trainPlace(control, member string) (string, string, error) {
 	return m.Checkout, m.Worktrees, nil
 }
 
-// identity gives merge commits an author when the host has none set.
-func identity(dir string) []string {
-	if _, err := gitx.Run(dir, "config", "user.email"); err == nil {
-		return nil
+// identity is the environment every driver commit is made under: the
+// author and committer are the [driver] git_name and git_email, or Satelle's
+// default, never the host's git config (a person's identity must not sign an
+// automated merge).
+func identity(d kernel.Driver) []string {
+	name, email := d.GitIdentity()
+	return []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+}
+
+// identity is this step's driver commit environment under its policy.
+func (x *step) identity() []string {
+	if x.pol == nil {
+		return identity(kernel.Driver{})
 	}
-	return []string{"GIT_AUTHOR_NAME=Satelle", "GIT_AUTHOR_EMAIL=satelle@localhost", "GIT_COMMITTER_NAME=Satelle", "GIT_COMMITTER_EMAIL=satelle@localhost"}
+	return identity(x.pol.Driver)
 }
 
 // tree makes dir a clean detached worktree of checkout at rev.
@@ -569,7 +578,7 @@ func (x *step) build(dir, base string, stories []string, revisions map[string]st
 	if err := tree(x.checkout, dir, base); err != nil {
 		return "", "", "", false, err
 	}
-	env := identity(x.checkout)
+	env := x.identity()
 	for _, id := range stories {
 		r := revisions[id]
 		if !x.have(r, itemBranch(x.s, id)) {
@@ -906,14 +915,32 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	return true, nil
 }
 
-// LandVars are the placeholders a land command may use.
+// LandVars are the placeholders a land command may use. {scripts} is
+// added by runLand when the command names it (policy.MaterialiseScripts).
 func landVars(it *factory.Item, remote, main string) map[string]string {
 	return map[string]string{"{sha}": it.Train.Revision, "{main}": main, "{remote}": remote, "{base}": it.Train.Base,
 		"{item}": it.ID, "{branch}": it.Train.Branch}
 }
 
+// runLand runs the member's land command in the member checkout. A command
+// that names {scripts} or SATELLE_SCRIPTS gets the applied policy
+// revision's .satelle/scripts, read from the control repository's object
+// database into a private directory removed when the command ends: never
+// the control repository's working tree, which a factory's member
+// checkout does not have and a joined machine has at another path.
 func (x *step) runLand(command string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
+	var scriptsEnv []string
+	if policy.UsesScripts(command) {
+		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
+		if err != nil {
+			x.t.logf("%s: land command %q not run: %v", x.it.ID, command, err)
+			return "", fmt.Errorf("scripts of the applied policy %s: %w", short(x.pol.Revision), err)
+		}
+		defer scripts.Remove()
+		vars[policy.ScriptsPlaceholder] = scripts.Dir
+		scriptsEnv = append(scriptsEnv, scripts.Env())
+	}
 	var pairs []string
 	for k, v := range vars {
 		pairs = append(pairs, k, shellQuote(v))
@@ -933,6 +960,7 @@ func (x *step) runLand(command string) (string, error) {
 	}
 	cmd.Env = append(env, "SATELLE_ITEM="+x.it.ID, "SATELLE_SHA="+vars["{sha}"], "SATELLE_MAIN="+x.main,
 		"SATELLE_REMOTE="+x.t.remote(), "SATELLE_BASE="+vars["{base}"], "SATELLE_BRANCH="+vars["{branch}"])
+	cmd.Env = append(cmd.Env, scriptsEnv...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -940,7 +968,7 @@ func (x *step) runLand(command string) (string, error) {
 	return out.String(), err
 }
 
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+func shellQuote(s string) string { return policy.ShellQuote(s) }
 
 // cleanup removes a landed candidate's story worktrees and branches (local
 // and, when still at the approved revision, remote) and its own worktree

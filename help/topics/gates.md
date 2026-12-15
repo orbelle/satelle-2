@@ -15,6 +15,10 @@ shape from .satelle/kinds/, satelle help stories), scope (git diff base..revisio
 policy-validate, migration-preview, weakening, coverage. A fields gate reads the item's fields, its category, its
 tags (one per line) and each acceptance criterion under its ID (AC1, AC2, ...).
 
+A check command that names {scripts} or SATELLE_SCRIPTS gets the applied policy revision's .satelle/scripts in a
+private directory, read from the control repository's Git objects and removed afterwards: {scripts} is replaced
+(shell-quoted) and SATELLE_SCRIPTS set, so the member checkout under test needs no .satelle/ of its own.
+
 FORMAT (.satelle/gates.toml)
 
     kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode

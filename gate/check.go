@@ -347,7 +347,7 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 		}
 		return scopeOutput(r, c.scope, paths)
 	}
-	return c.detached(ctx, repo, r)
+	return c.detached(ctx, control, repo, r)
 }
 
 // Checkout resolves a member on the serve host, never in the story tree.

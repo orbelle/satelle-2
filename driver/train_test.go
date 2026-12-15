@@ -1,6 +1,10 @@
 package driver
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -203,5 +207,77 @@ func TestTrainPicksOnlyFromTheNamedWorkflow(t *testing.T) {
 		} else if len(members) != 2 || len(lib) != 1 || lib[0] != approved["lib"] {
 			t.Fatalf("the only source's items were not taken: members %v, lib %v (%s)", members, lib, why)
 		}
+	}
+}
+
+// AC1, AC2: the land command's {scripts} is the applied policy revision's
+// .satelle/scripts, materialised from the control repository's objects
+// (not its working tree, which holds an uncommitted edit) into a private
+// directory that SATELLE_SCRIPTS also names and that is gone after the
+// command; the command runs in the member checkout, which has no .satelle/.
+func TestRunLandMaterialisesTheAppliedScripts(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	t.Setenv("TMPDIR", tmp)
+	control, member := testutil.TempDir(t), testutil.TempDir(t)
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=F", "GIT_AUTHOR_EMAIL=f@example.com", "GIT_COMMITTER_NAME=F", "GIT_COMMITTER_EMAIL=f@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run(control, "init", "-q")
+	script := filepath.Join(control, ".satelle", "scripts", "land.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	applied := "#!/bin/sh\necho \"applied $1 $2 $3 in $(pwd) from $0 env $SATELLE_SCRIPTS\"\n"
+	if err := os.WriteFile(script, []byte(applied), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(control, "add", ".")
+	run(control, "commit", "-q", "-m", "policy")
+	rev := run(control, "rev-parse", "HEAD")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho working tree; exit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	x := &step{t: &Train{Control: control, Log: &log}, ctx: t.Context(), pol: &policy.Policy{Revision: rev},
+		it:       &factory.Item{ID: "cnd_1", Train: &factory.Train{Revision: revA, Base: revB, Branch: "candidate/cnd_1"}},
+		checkout: member, main: "main"}
+	out, err := x.runLand("sh {scripts}/land.sh {sha} {main} {remote}")
+	if err != nil {
+		t.Fatalf("%v: %s\n%s", err, out, log.String())
+	}
+	var dir string
+	if _, err := fmt.Sscanf(out, "applied "+revA+" main origin in "+member+" from %s env %s", new(string), &dir); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	if !strings.HasPrefix(dir, filepath.Join(tmp, "satelle-scripts-")) || !strings.Contains(out, " from "+dir+"/land.sh ") {
+		t.Fatalf("not run from the private scripts directory: %q", out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the private scripts directory %s was kept: %v", dir, err)
+	}
+	// AC4: a revision whose scripts hold a symlink does not run the command.
+	if err := os.Remove(script); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/true", script); err != nil {
+		t.Fatal(err)
+	}
+	run(control, "add", ".")
+	run(control, "commit", "-q", "-m", "symlink")
+	x.pol = &policy.Policy{Revision: run(control, "rev-parse", "HEAD")}
+	marker := filepath.Join(member, "ran")
+	if out, err := x.runLand("touch " + marker + "; sh {scripts}/land.sh"); err == nil || out != "" {
+		t.Fatalf("a symlinked script was materialised: %q %v", out, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("the land command ran though its scripts were refused")
 	}
 }

@@ -33,7 +33,16 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
-    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold)
+    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold),
+      git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
+      commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
+      default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
+
+    Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
+    (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
+    account off automated landings, run the PR and land commands with a driver/bot credential (a bot account or
+    GitHub App token; Satelle provisions none). Driver-opened pull requests take the story title, not the last
+    commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
     The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
     station, installed, an agent principal with the station's role, under max_parallel; then the cheapest,
