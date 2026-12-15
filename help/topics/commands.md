@@ -7,7 +7,10 @@ Every command, grouped; global flags go before the command.
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
-    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
+    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
+                                                   --plan also previews each item migration policy apply would make
+                                                   (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
+                                                   refuse the apply, against the ledger's items in flight
     satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
@@ -63,7 +66,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
-    satelle unpark ITEM [--why TEXT]               a person releases a parked or not-built hold, or a held train
+    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built or launch hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
@@ -111,12 +114,16 @@ Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
-    satelle tui [--once] [--json] [--all|--mine]   read-only Stories (with release candidates) and Approvals;
+    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals;
                                                    --once prints one frame,
                                                    --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
-                                                   m toggles mine/all, q quits. Approvals lists forwarded
-                                                   requests; answer them with satelle answer.
+                                                   m toggles mine/all, q quits. Activity lists work in
+                                                   progress, held items with their reason, waiting
+                                                   approvals and the next 5 queued stories; parked,
+                                                   done and the rest of the queue are counts (browse
+                                                   them with satelle story list). Approvals lists
+                                                   forwarded requests; answer them with satelle answer.
 
 Later stages: install for grok, pi and cursor, pack, work, resume, escape,
 and the agent commands context, run and attach.

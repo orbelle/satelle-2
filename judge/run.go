@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -26,11 +27,18 @@ type Result struct {
 }
 
 func Run(ctx context.Context, f *factory.Factory, controlRoot, storyID string) (Result, error) {
-	return Runner{Headless{}}.Run(ctx, f, controlRoot, storyID)
+	return Runner{Launcher: Headless{}}.Run(ctx, f, controlRoot, storyID)
 }
 
-// Runner lets the driver supply its own cold session launcher.
-type Runner struct{ Launcher Launcher }
+// Runner lets the driver supply its own cold session launcher. A station's
+// judge and approval gates run concurrently; their reviewer sessions are
+// bounded by [driver] max_reviewers and each agent's max_parallel, through
+// Sessions when set (the driver shares one across its runs) or else
+// through the run's own.
+type Runner struct {
+	Launcher Launcher
+	Sessions *Sessions
+}
 
 type suite struct {
 	Runner
@@ -40,7 +48,9 @@ type suite struct {
 	state        *factory.State
 	item         *factory.Item
 	presentation factory.Presentation
-	reset        map[string]time.Time
+
+	mu    sync.Mutex           // guards reset: a station's gates run concurrently
+	reset map[string]time.Time // agent -> the quota or cooldown reset it waits on
 }
 
 type review struct {
@@ -50,11 +60,42 @@ type review struct {
 	rubric  []string
 	timeout time.Duration
 	result  factory.CheckResult
+
+	// after, when set, is closed once the previous gate has started its
+	// first session (or ended without one): sessions start in the
+	// station's declared gate order. started is this gate's (see turn).
+	after   <-chan struct{}
+	started func()
+}
+
+// turn waits until the previous gate has started its first session, so
+// concurrent gates start theirs in declared order.
+func (r *review) turn(ctx context.Context) error {
+	if r.after == nil {
+		return nil
+	}
+	select {
+	case <-r.after:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// begun records that this gate has started its first session (or will
+// start none), letting the next gate start its own.
+func (r *review) begun() {
+	if r.started != nil {
+		r.started()
+	}
 }
 
 func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id string) (Result, error) {
 	if runner.Launcher == nil {
 		runner.Launcher = Headless{}
+	}
+	if runner.Sessions == nil {
+		runner.Sessions = &Sessions{}
 	}
 	s, err := f.Snapshot()
 	if err != nil {
@@ -74,7 +115,7 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if p.Revision != pres.Policy || st.Next == "" || st.Wait != "" || st.Action != "" || st.Command != "" {
 		return Result{}, fmt.Errorf("%s needs a review station without a driver action", it.Station)
 	}
-	x := suite{runner, f, control, p, s, it, pres, make(map[string]time.Time)}
+	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{}}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -103,8 +144,10 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if err != nil {
 		return Result{}, err
 	}
+	// A review holds one of [driver] max_reviewers review slots, never the
+	// host check slot: checks keep running while long reviews are under way.
 	queued := time.Now()
-	slot, queueErr := gate.Acquire(ctx)
+	slot, queueErr := gate.AcquireReview(ctx, p.Driver.ReviewLimit())
 	delay := time.Since(queued).Milliseconds()
 	if slot != nil {
 		defer slot.Close()
@@ -128,19 +171,8 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			}
 		}
 	}
-	for i := range reviews {
-		r := &reviews[i]
-		r.result.QueuedMS = delay
-		start := time.Now()
-		if queueErr != nil {
-			err = x.wait(&r.result, "queue", queueErr)
-		} else {
-			err = x.panel(ctx, r, checked)
-		}
-		if err != nil {
-			return Result{}, err
-		}
-		r.result.MS = time.Since(start).Milliseconds()
+	if err := x.reviewAll(ctx, reviews, checked, delay, queueErr); err != nil {
+		return Result{}, err
 	}
 	var results []factory.CheckResult
 	for _, name := range st.Gates {
@@ -161,6 +193,52 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 		out.Findings = append(out.Findings, r.Findings...)
 	}
 	return out, nil
+}
+
+// reviewAll runs the station's judge and approval gates, each into its
+// own entry of reviews, so their results keep the station's declared gate
+// order whatever order they finish in. Under max_reviewers = 1 they run
+// one after another in that order, as one session at a time allows; above
+// it they run concurrently, their first sessions started in declared
+// order, every session waiting for a place under max_reviewers and its
+// agent's max_parallel (panel).
+func (x *suite) reviewAll(ctx context.Context, reviews []review, checked []factory.CheckResult, delay int64, queueErr error) error {
+	run := func(r *review) error {
+		defer r.begun()
+		r.result.QueuedMS = delay
+		start := time.Now()
+		defer func() { r.result.MS = time.Since(start).Milliseconds() }()
+		if queueErr != nil {
+			return x.wait(&r.result, "queue", queueErr)
+		}
+		return x.panel(ctx, r, checked)
+	}
+	if x.p.Driver.ReviewLimit() == 1 || len(reviews) < 2 {
+		for i := range reviews {
+			if err := run(&reviews[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var after <-chan struct{}
+	for i := range reviews {
+		started := make(chan struct{})
+		var once sync.Once
+		reviews[i].after, reviews[i].started = after, func() { once.Do(func() { close(started) }) }
+		after = started
+	}
+	errs := make([]error, len(reviews))
+	var wg sync.WaitGroup
+	for i := range reviews {
+		wg.Add(1)
+		go func(r *review) {
+			defer wg.Done()
+			errs[i] = run(r)
+		}(&reviews[i])
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // The pinned performer still counts on an interactive lease. Include every

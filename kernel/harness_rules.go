@@ -199,7 +199,7 @@ func (p Process) stationTemplates(repoOrigin string, flow Flow, command string) 
 	var chosen []string
 	for _, m := range runners {
 		mem := p.Members[m]
-		if repoOrigin != "" && mem.Origin == repoOrigin || mem.DefaultWorkflow == flow.Name || repoOrigin == "" && m == "self" {
+		if repoOrigin != "" && mem.Origin == repoOrigin || mem.Selects(flow.Name) || repoOrigin == "" && m == "self" {
 			chosen = append(chosen, m)
 		}
 	}

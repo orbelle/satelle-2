@@ -23,13 +23,35 @@ the ledger has numbered the story's criteria, citing an unknown ID makes the ver
 From round two the prompt includes the last findings and rework diff. Satelle
 moves unchanged findings into a new story; if nothing remains the gate passes.
 
-Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {session}
-(a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}. Return
+Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {prompt_file},
+{session} (a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}.
+Size rule: a {prompt} argument over 96 KiB (Linux refuses one argument over 128 KiB, and the review prompt embeds
+the diff) is not passed inline: Satelle writes the full prompt to a private file (mode 0600, beside the read-only
+checkout, removed when the session ends) and {prompt} becomes a short pointer naming that absolute path, telling
+the reviewer to read it completely, follow it exactly and print only the verdict. {prompt_file} always expands to
+that file's path, for a harness that takes a file (with it and no {prompt}, nothing goes to stdin). The recorded
+prompt evidence is always the full prompt, never the pointer. A smaller {prompt} is passed inline, byte for byte. Return
 the verdict on stdout only. A verdict file beside the checkout is tampering and waits without a retry. A malformed
 reply gets one fresh retry; a second malformed reply waits on that gate without consulting another reviewer.
 Exit 75 signals quota; optionally print SATELLE-WAIT quota 2030-01-01T00:00:00Z or SATELLE-WAIT busy
 with the reset time. Launch failure, timeout and quota try the next legal reviewer. Each gate.result
-records reviews with prompt, context and raw output blob digests, including failed attempts.
+records reviews with prompt, context and raw output blob digests, including failed attempts. A wait that repeats
+unchanged (same gate, cause and reset, no new vote) is retried but recorded once, and serve's log line names the
+cause and reason. When every reviewer tried failed to exec for a reason a retry will not change (argument list too
+long, executable not found or not executable), serve records it once and holds the item with obligation launch and
+the reason (satelle status, satelle show, tui); it resumes when the applied policy, the satelle binary or the
+agent's executable changes, or when a person runs satelle unpark ITEM.
+
+Concurrent station reviews: a station's judge and approval gates (cold-review and approve, say) are independent
+verdicts on one presentation, so they run concurrently and the station takes one review's latency, not their sum.
+Their reviewer sessions are bounded by [driver] max_reviewers in satelle.toml (sessions at once on this host,
+across every review the driver runs and across a station's gates; 0 or unset: the default, 2) and by each
+roster agent's max_parallel (unset: no per-agent bound). With max_reviewers = 2
+and two eligible agents, or one whose max_parallel is unset or at least 2, both gates' sessions run at once; with
+max_reviewers = 1 or a sole agent at max_parallel = 1 they run one at a time. A quota or cooldown reset one gate's
+reviewer reports is seen by its sibling. The results are recorded together, in the station's declared gate order,
+whichever finishes first. Reviewers never take a performer slot ([driver] max_parallel): coding sessions are
+dispatched while reviews run, and a story ready for review beyond max_reviewers waits without taking one.
 
 Before launching any reviewer, Satelle compares the revision's harness wiring with the applied policy.
 Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. For Claude,

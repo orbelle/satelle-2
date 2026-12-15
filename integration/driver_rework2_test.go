@@ -225,6 +225,7 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 // with both findings, and the rework prompt carries both.
 func TestEveryEnforcedRejectionReachesTheRework(t *testing.T) {
 	x := driverRepo(t, false)
+	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "two reviewers object", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "reject-both-once")
 	s, log := x.until(t, 12, func(s *factory.State) bool { return s.Items[id].Done }, "--tick", "100ms")
@@ -254,6 +255,7 @@ func TestEveryEnforcedRejectionReachesTheRework(t *testing.T) {
 // vote is reused and no second verdict is recorded for it.
 func TestAReusedVoteRecordsNoSecondVerdict(t *testing.T) {
 	x := driverRepo(t, false)
+	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "approval waits once", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "pass-wait-once")
 	s, log := x.until(t, 12, func(s *factory.State) bool { return s.Items[id].Done }, "--tick", "100ms")

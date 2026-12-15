@@ -123,13 +123,16 @@ Built: init, validate, policy apply, story (template, new, list, done), principa
 install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
 --observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
-(satelle serve) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
+(satelle serve), its update of a story branch with main before review (action = "rebase"; satelle help
+workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
 satelle help release).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
-- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built yet.
+- action = "rebase" with a command (e.g. jidoka-delivery's pr station): PR open/update is not built yet; the
+  driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
+  workflows).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits there until something moves it; a release
   train's select station takes the items waiting at the station it names (satelle help release).

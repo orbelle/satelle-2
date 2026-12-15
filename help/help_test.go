@@ -148,6 +148,15 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 			t.Errorf("help workflows missing unbuilt station type %q", want)
 		}
 	}
+	// AC7: action = "rebase" is documented as built, with its merge of main.
+	for _, want := range []string{`Built: action = "rebase"`, "merges it into story/<id>", "--force-with-lease", "git merge --abort", "driver.wait"} {
+		if !strings.Contains(workflows, want) {
+			t.Errorf("help workflows does not document the built rebase action: missing %q", want)
+		}
+	}
+	if strings.Contains(workflows, "driver rebase and PR open/update are not built") || strings.Contains(start, "driver rebase and PR open/update are not built") {
+		t.Error("help still claims the driver's rebase is not built")
+	}
 	commands := must("commands")
 	for _, want := range []string{"satelle status                                 the human monitor frame", "satelle status --raw"} {
 		if !strings.Contains(commands, want) {
@@ -184,6 +193,59 @@ func TestHelpDocumentsCloseAndCancel(t *testing.T) {
 	}
 }
 
+// AC4: help release and help workflows document the [driver] Git identity,
+// the forge marking a pull request merged under the pushing credential when
+// the land push brings its head to main, the driver/bot credential needed for
+// separate attribution, and the story title for driver-opened pull requests.
+func TestHelpDocumentsDriverIdentityAndForgeLanding(t *testing.T) {
+	for _, name := range []string{"release", "workflows"} {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("missing topic %s", name)
+		}
+		body := strings.Join(strings.Fields(topic.Body), " ")
+		for _, want := range []string{
+			"git_name", "git_email", "Satelle <satelle@localhost>", "never the host's git config",
+			"marks", "merged by the account whose credential pushed",
+			"driver/bot credential", "PR and land commands",
+			"story title", "last commit subject",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("AC4: help %s missing %q", name, want)
+			}
+		}
+	}
+	release, _ := Lookup("release")
+	if strings.Contains(release.Body, "nothing is merged on the forge") {
+		t.Error("AC4: help release still claims nothing is merged on the forge")
+	}
+}
+
+// AC2, AC3: [driver] git_name and git_email decode strictly from
+// satelle.toml, and one without the other fails validation.
+func TestDriverGitIdentityDecodes(t *testing.T) {
+	load := func(toml string) *policy.Policy {
+		t.Helper()
+		p, err := policy.LoadFS(fstest.MapFS{"satelle.toml": &fstest.MapFile{Data: []byte("name = \"x\"\n[driver]\n" + toml)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := load("git_name = \"Factory Bot\"\ngit_email = \"bot@factory.example\"\n")
+	if n, e := p.Driver.GitIdentity(); n != "Factory Bot" || e != "bot@factory.example" {
+		t.Fatalf("AC2: decoded %s <%s>", n, e)
+	}
+	p = load("git_name = \"Factory Bot\"\n")
+	var found bool
+	for _, d := range p.Diagnose(kernel.Authority{}).Errors() {
+		found = found || strings.Contains(d.Message, "git_name and git_email must be set together")
+	}
+	if !found {
+		t.Fatal("AC3: a lone git_name validates")
+	}
+}
+
 // AC6: help release and help kaikaku show the land command through
 // {scripts} and document the placeholder and SATELLE_SCRIPTS.
 func TestHelpDocumentsScriptsPlaceholder(t *testing.T) {
@@ -197,6 +259,133 @@ func TestHelpDocumentsScriptsPlaceholder(t *testing.T) {
 		}
 		if !strings.Contains(topic.Body, "SATELLE_SCRIPTS") || strings.Count(topic.Body, "{scripts}") < 2 {
 			t.Errorf("%s: {scripts} and SATELLE_SCRIPTS are not documented", name)
+		}
+	}
+}
+
+// AC7: satelle help gates documents resource on command checks and the slot
+// rules; satelle help workflows documents [driver] max_reviewers.
+func TestHelpDocumentsSlots(t *testing.T) {
+	gates, _ := Lookup("gates")
+	for _, want := range []string{"resource = \"go-test\"", "gates.<name>.resource", "Builtin checks (fields", "max_reviewers"} {
+		if !strings.Contains(gates.Body, want) {
+			t.Errorf("AC7: help gates lacks %q", want)
+		}
+	}
+	workflows, _ := Lookup("workflows")
+	if !strings.Contains(workflows.Body, "max_reviewers = 2") || !strings.Contains(workflows.Body, "never takes the host check slot") {
+		t.Error("AC7: help workflows lacks [driver] max_reviewers")
+	}
+}
+
+// AC5 (x02 C1, C3, C5): help release presents no unbuilt pack command as
+// runnable, documents the detached check checkout under the driver's temp
+// directory and the land command's inherited environment and credentials,
+// and gives the land contract its own section covering control != member.
+func TestHelpReleaseMatchesBinary(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no topic release")
+	}
+	body := topic.Body
+	// C1: no line of the EXAMPLE runs satelle pack add.
+	example := body[strings.Index(body, "\nEXAMPLE\n"):strings.Index(body, "\nDIAGNOSTICS\n")]
+	for line := range strings.SplitSeq(example, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "satelle pack") {
+			t.Errorf("help release EXAMPLE runs an unbuilt command: %q", line)
+		}
+	}
+	if !strings.Contains(example, "satelle pack is not built in this build") {
+		t.Error("help release EXAMPLE does not say satelle pack is not built")
+	}
+	// C3: the check checkout and the land command's environment.
+	for _, want := range []string{"$TMPDIR/satelle-check-*/tree", "inherits satelle serve's own environment",
+		"SSH agent", "credential helpers", "SATELLE_BRANCH"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("help release missing %q", want)
+		}
+	}
+	// C5: the land contract is its own section and covers control != member.
+	contract, ok := strings.CutPrefix(body[strings.Index(body, "\nLAND CONTRACT\n"):], "\nLAND CONTRACT\n")
+	if !ok {
+		t.Fatal("help release has no LAND CONTRACT section")
+	}
+	contract = contract[:strings.Index(contract, "\nEXAMPLE\n")]
+	for _, want := range []string{"Before:", "Command:", "Inherited environment and credentials:", "Must do:", "After:",
+		"Factory layout (control != member)", "[members.NAME.commands] land", "satelle member add NAME"} {
+		if !strings.Contains(contract, want) {
+			t.Errorf("land contract missing %q", want)
+		}
+	}
+}
+
+// AC5 (x02 C4): help packs and every pack's example files separate the
+// example files (satelle.toml, agents.toml) from the installation targets
+// pack.toml lists.
+func TestPacksSeparateExamplesFromInstallationTargets(t *testing.T) {
+	topic, ok := Lookup("packs")
+	if !ok {
+		t.Fatal("no topic packs")
+	}
+	for _, want := range []string{"Installation targets and example files", "EXAMPLE FILES", "satelle.toml and agents.toml", "gemini and grok"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help packs missing %q", want)
+		}
+	}
+	packs, err := fs.ReadDir(policy.Packs, "packs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := regexp.MustCompile(`(?s)\nfiles = \[(.*?)\]`)
+	for _, pack := range packs {
+		dir := "packs/" + pack.Name()
+		manifest, err := fs.ReadFile(policy.Packs, dir+"/pack.toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := files.FindSubmatch(manifest)
+		if m == nil {
+			t.Fatalf("%s: pack.toml lists no files", pack.Name())
+		}
+		for _, example := range []string{"satelle.toml", "agents.toml"} {
+			if strings.Contains(string(m[1]), `"`+example+`"`) {
+				t.Errorf("%s: pack.toml installs the example %s", pack.Name(), example)
+			}
+			data, err := fs.ReadFile(policy.Packs, dir+"/"+example)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(data), "# EXAMPLE FILE, not an installation target") {
+				t.Errorf("%s/%s lacks the example header", pack.Name(), example)
+			}
+			// D13: no example promises an unbuilt doctor --live.
+			if strings.Contains(string(data), "doctor --live") {
+				t.Errorf("%s/%s cites the unbuilt doctor --live", pack.Name(), example)
+			}
+		}
+	}
+}
+
+// AC4 (x02 C2): what satelle validate says of an unbuilt station agrees
+// with help commands: serve holds the item once as not-built; neither
+// claims items wait there forever.
+func TestUnbuiltStationDiagnosticAgreesWithHelp(t *testing.T) {
+	commands, _ := Lookup("commands")
+	if !strings.Contains(commands.Body, "is held once (not-built), not waited on forever") {
+		t.Fatal("help commands no longer says serve holds an unbuilt station once")
+	}
+	p := kernel.Process{
+		Repository: kernel.Repository{Name: "demo", Members: map[string]kernel.Member{"self": {Commands: map[string]string{"test": "true"}}}},
+		Workflows: map[string]kernel.Flow{"w": {Name: "w", Kind: "story", Prefix: "sto", Version: 1, Start: "s", Stations: map[string]kernel.Station{
+			"s": {Action: "bogus", Next: "done"}, "done": {Terminal: true}}}},
+	}
+	errs := p.Diagnose(nil).Errors()
+	if !strings.Contains(errs.Error(), "holds each item that reaches it once as not-built") || strings.Contains(errs.Error(), "wait here forever") {
+		t.Fatalf("validate's consequence disagrees with serve: %v", errs)
+	}
+	for _, topic := range Topics() {
+		if strings.Contains(topic.Body, "wait here forever") {
+			t.Errorf("help %s claims items wait here forever", topic.Name)
 		}
 	}
 }

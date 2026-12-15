@@ -89,3 +89,83 @@ func TestDiagnosePool(t *testing.T) {
 		}
 	}
 }
+
+// AC3: [driver] git_name and git_email are both set or neither, and each must
+// be a value Git can write into an author line.
+func TestDriverGitIdentityValidation(t *testing.T) {
+	for _, c := range []struct {
+		d     Driver
+		where string
+	}{
+		{Driver{GitName: "Satelle"}, "driver"},
+		{Driver{GitEmail: "bot@example.com"}, "driver"},
+		{Driver{GitName: "   ", GitEmail: "bot@example.com"}, "driver.git_name"},
+		{Driver{GitName: "Bot <x>", GitEmail: "bot@example.com"}, "driver.git_name"},
+		{Driver{GitName: "Bot", GitEmail: "not-an-email"}, "driver.git_email"},
+		{Driver{GitName: "Bot", GitEmail: "bot @example.com"}, "driver.git_email"},
+		{Driver{GitName: "Bot", GitEmail: "<bot@example.com>"}, "driver.git_email"},
+	} {
+		ds := c.d.diagnoseGitIdentity()
+		found := false
+		for _, d := range ds {
+			if d.Severity == SeverityError && d.Location == c.where && strings.Contains(d.Suggestion, "set both git_name and git_email") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("AC3: %+v: no error at %s in %+v", c.d, c.where, ds)
+		}
+	}
+	if ds := (Driver{GitName: "Satelle"}).diagnoseGitIdentity(); ds[0].Message != "git_name and git_email must be set together" {
+		t.Errorf("AC3: %+v", ds)
+	}
+	for _, ok := range []Driver{{}, {GitName: "Factory Bot", GitEmail: "bot@factory.example"}} {
+		if ds := ok.diagnoseGitIdentity(); len(ds) != 0 {
+			t.Errorf("AC3: %+v: unexpected %+v", ok, ds)
+		}
+	}
+	// Through Diagnose, as satelle validate reports it.
+	p := Process{}
+	p.Name = "x"
+	p.Driver.GitEmail = "bot@example.com"
+	found := false
+	for _, d := range p.Diagnose(Authority{}) {
+		if d.Severity == SeverityError && d.Location == "driver" && d.Message == "git_name and git_email must be set together" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("AC3: Diagnose does not report a lone git_email")
+	}
+	if n, e := (Driver{}).GitIdentity(); n != DefaultGitName || e != DefaultGitEmail {
+		t.Errorf("AC1: default identity %s <%s>", n, e)
+	}
+}
+
+// AC3 (sto_5dd8de3f): a negative [driver] max_reviewers is an error at
+// driver.max_reviewers; zero or unset means the default, DefaultMaxReviewers.
+func TestDriverMaxReviewersValidation(t *testing.T) {
+	p := Process{}
+	p.Name = "x"
+	p.Driver.MaxReviewers = -1
+	found := false
+	for _, d := range p.Diagnose(Authority{}) {
+		if d.Severity == SeverityError && d.Location == "driver.max_reviewers" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("AC3: no error at driver.max_reviewers in %+v", p.Diagnose(Authority{}))
+	}
+	for n, want := range map[int]int{0: DefaultMaxReviewers, 1: 1, 3: 3} {
+		p.Driver.MaxReviewers = n
+		for _, d := range p.Diagnose(Authority{}) {
+			if d.Location == "driver.max_reviewers" {
+				t.Errorf("AC3: max_reviewers %d: unexpected %+v", n, d)
+			}
+		}
+		if got := p.Driver.ReviewLimit(); got != want {
+			t.Errorf("max_reviewers %d: effective limit %d, want %d", n, got, want)
+		}
+	}
+}

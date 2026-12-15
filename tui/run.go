@@ -142,8 +142,9 @@ func (v View) ids(f frame.Frame) []string {
 			ids = append(ids, a.ID)
 		}
 	} else {
-		for _, s := range active(f) {
-			ids = append(ids, s.ID)
+		rows, _ := activity(f)
+		for _, e := range rows {
+			ids = append(ids, e.id())
 		}
 	}
 	return ids

@@ -426,14 +426,97 @@ type step struct {
 }
 
 func (x *step) record(st factory.TrainStep) error {
+	err := x.commit(st)
+	if err == nil {
+		x.t.logf("%s", stepLine(x.it.ID, x.it.Station, st))
+	}
+	return err
+}
+
+// commit records st under the train lease, without logging it.
+func (x *step) commit(st factory.TrainStep) error {
 	if err := x.ctx.Err(); err != nil {
 		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
 	}
-	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
-	if err == nil {
-		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
+	return x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+}
+
+// unchangedWait reports whether the candidate still waits exactly as it did
+// (before, with the same start): the last record added nothing.
+func (x *step) unchangedWait(before *factory.CheckWait) bool {
+	if before == nil {
+		return false
 	}
-	return err
+	s, err := x.t.Ledger.Snapshot()
+	if err != nil {
+		return false
+	}
+	now := s.Items[x.it.ID]
+	return now != nil && before.Unchanged(now.CheckWait)
+}
+
+// stepLine is the serve log line of a recorded train step: the step, the
+// station and, when it has one, the story or revision and the cause. A
+// tested step says its verdict in plain words: pass, reject with the
+// failing enforced gates, or wait with the waiting gate and its cause.
+func stepLine(id, station string, st factory.TrainStep) string {
+	line := fmt.Sprintf("%s: %s at %s", id, st.Step, station)
+	if subject := cmp.Or(st.Story, short(st.Revision)); subject != "" {
+		line += " " + subject
+	}
+	if st.Step == factory.StepTested {
+		line += ": " + testedVerdict(st.Results)
+	}
+	if st.Cause != "" {
+		line += " (" + st.Cause + ")"
+	}
+	return line
+}
+
+// testedVerdict states a tested step's gate results in plain words, as
+// factory's trainTested reads them: a wait names the waiting gate and its
+// cause; an enforced rejection rejects with the failing gates; otherwise a
+// gate that is not enforced holds the candidate (as gate-failed when it
+// rejected, as not-enforced when it passed), since a candidate lands only
+// on an enforced pass; only an enforced pass of every gate passes.
+func testedVerdict(results []factory.CheckResult) string {
+	var waits, rejects, refused, unenforced []string
+	for _, r := range results {
+		if r.Mode != kernel.Enforce {
+			unenforced = append(unenforced, fmt.Sprintf("%s (%s)", r.Gate, cmp.Or(string(r.Mode), "no mode")))
+		}
+		switch r.Result {
+		case "wait":
+			waits = append(waits, fmt.Sprintf("gate %s: %s", r.Gate, cmp.Or(r.Cause, "no cause given")))
+		case "reject":
+			if r.Mode == kernel.Enforce {
+				rejects = append(rejects, r.Gate)
+			} else {
+				refused = append(refused, r.Gate)
+			}
+		}
+	}
+	switch {
+	case len(waits) > 0:
+		return "wait (" + strings.Join(waits, "; ") + ")"
+	case len(rejects) > 0:
+		return "reject (failing gates: " + strings.Join(rejects, ", ") + ")"
+	case len(refused) > 0:
+		return "hold as gate-failed (failing gates not enforced: " + strings.Join(refused, ", ") + "; a failing candidate never lands)"
+	case len(unenforced) > 0:
+		return "hold as not-enforced (gates not enforced: " + strings.Join(unenforced, ", ") + "; a candidate lands only on an enforced pass)"
+	case len(results) == 0:
+		return "no gates"
+	}
+	return "pass"
+}
+
+// landOutcome is a land command's result in plain words, never Go's <nil>.
+func landOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "failed: " + err.Error()
 }
 
 // space spaces this candidate's next attempt by RetryWait.
@@ -513,12 +596,21 @@ func trainPlace(control, member string) (string, string, error) {
 	return m.Checkout, m.Worktrees, nil
 }
 
-// identity gives merge commits an author when the host has none set.
-func identity(dir string) []string {
-	if _, err := gitx.Run(dir, "config", "user.email"); err == nil {
-		return nil
+// identity is the environment every driver commit is made under: the
+// author and committer are the [driver] git_name and git_email, or Satelle's
+// default, never the host's git config (a person's identity must not sign an
+// automated merge).
+func identity(d kernel.Driver) []string {
+	name, email := d.GitIdentity()
+	return []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
+}
+
+// identity is this step's driver commit environment under its policy.
+func (x *step) identity() []string {
+	if x.pol == nil {
+		return identity(kernel.Driver{})
 	}
-	return []string{"GIT_AUTHOR_NAME=Satelle", "GIT_AUTHOR_EMAIL=satelle@localhost", "GIT_COMMITTER_NAME=Satelle", "GIT_COMMITTER_EMAIL=satelle@localhost"}
+	return identity(x.pol.Driver)
 }
 
 // tree makes dir a clean detached worktree of checkout at rev.
@@ -568,7 +660,7 @@ func (x *step) build(dir, base string, stories []string, revisions map[string]st
 	if err := tree(x.checkout, dir, base); err != nil {
 		return "", "", "", false, err
 	}
-	env := identity(x.checkout)
+	env := x.identity()
 	for _, id := range stories {
 		r := revisions[id]
 		if !x.have(r, itemBranch(x.s, id)) {
@@ -661,14 +753,16 @@ func (x *step) merge() (bool, error) {
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
 }
 
-// gates runs the station's check gates on revision (built on base).
+// gates runs the station's check gates on revision (built on base). They
+// queue for the host gate slot with train priority, ahead of story checks,
+// so queued story gates cannot starve the train.
 func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 	for _, g := range x.st.Gates {
 		if k := x.pol.Gates[g].Kind; k != "check" {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(x.ctx, x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // test runs the station's gates on the candidate revision and records them.
@@ -689,15 +783,26 @@ func (x *step) test() (bool, error) {
 	}
 	for _, r := range results {
 		if r.Result == "wait" {
-			// The tested step keeps the gate's wait; the retry is spaced
-			// here, with no second wait overwriting it.
-			err := x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
-			x.space()
-			x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
-			return false, err
+			return false, x.testedWait(results, r)
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+}
+
+// testedWait records the tested step of a suite in which r waits: the step
+// keeps the gate's wait, and the retry is spaced here, with no second wait
+// overwriting it. The same wait again records nothing (the factory keeps
+// the wait already recorded) and is not logged again.
+func (x *step) testedWait(results []factory.CheckResult, r factory.CheckResult) error {
+	before := x.it.CheckWait
+	step := factory.TrainStep{Step: factory.StepTested, Results: results}
+	x.space()
+	if err := x.commit(step); err != nil || x.unchangedWait(before) {
+		return err
+	}
+	x.t.logf("%s", stepLine(x.it.ID, x.it.Station, step))
+	x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
+	return nil
 }
 
 // rebuild is one isolation rebuild: the candidate without one story.
@@ -954,7 +1059,7 @@ func (x *step) runLand(command string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	x.t.logf("%s: land command %q: %v", x.it.ID, expanded, err)
+	x.t.logf("%s: land command %q: %s", x.it.ID, expanded, landOutcome(err))
 	return out.String(), err
 }
 

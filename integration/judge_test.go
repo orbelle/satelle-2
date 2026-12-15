@@ -35,6 +35,11 @@ if test "$SATELLE_AGENT" = independent; then
   shift 4
   test "$#" = 1
 fi
+pf=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
+case "$1" in /*) pf=$1 ;; esac
+if test -n "$pf"; then
+  printf '%s %s %s\n' "$(wc -c < "$pf" | tr -d ' ')" "$(stat -c %a "$pf")" "$pf" > "$CAPTURE/file-$SATELLE_SESSION"
+fi
 printf %s "$1" > "$CAPTURE/$SATELLE_SESSION"
 echo "$SATELLE_AGENT" >> "$CAPTURE/calls"
 case "$SATELLE_AGENT" in
@@ -73,6 +78,19 @@ type reviewFixture struct {
 
 func reviewRepo(t *testing.T, mixed bool) reviewFixture {
 	t.Helper()
+	return reviewRepoWith(t, mixed, nil)
+}
+
+// reviewRepoWith is reviewRepo with agents.toml passed through edit.
+func reviewRepoWith(t *testing.T, mixed bool, edit func(agents string) string) reviewFixture {
+	t.Helper()
+	return reviewRepoProject(t, mixed, edit, nil)
+}
+
+// reviewRepoProject is reviewRepoWith that also lets project edit the policy
+// directory before it is committed and applied.
+func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string, extra func(project string)) reviewFixture {
+	t.Helper()
 	c := newCLI(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	capture := t.TempDir()
@@ -87,7 +105,7 @@ func reviewRepo(t *testing.T, mixed bool) reviewFixture {
 		if mixed {
 			companion = ""
 		}
-		writeFile(t, filepath.Join(project, "agents.toml"), fmt.Sprintf(`[agents]
+		agents := fmt.Sprintf(`[agents]
 claude={harness="claude",family="author",launch=["claude"]}
 clone={harness="test",family="author",launch=[%[1]q,"{prompt}"]}
 busy={harness="test",family="B",launch=[%[1]q,"{prompt}"]}
@@ -97,7 +115,11 @@ approver={harness="test",family="D",launch=[%[1]q,"{prompt}"]}
 review=["clone","busy","independent"%[2]s]
 [judges]
 session="cold"
-`, script, companion))
+`, script, companion)
+		if edit != nil {
+			agents = edit(agents)
+		}
+		writeFile(t, filepath.Join(project, "agents.toml"), agents)
 		writeFile(t, filepath.Join(project, "gates.toml"), `[gates]
 scope={kind="check",builtin="scope"}
 cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="enforce",timeout="2s"}
@@ -118,6 +140,9 @@ sections=[
 			flow = strings.Replace(flow, `gates = ["scope"]`, `gates = ["scope","cold"]`, 1)
 		}
 		writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), flow)
+		if extra != nil {
+			extra(project)
+		}
 	})
 	id := strings.TrimSpace(c.run(repo, true, `+++
 title="Review me"

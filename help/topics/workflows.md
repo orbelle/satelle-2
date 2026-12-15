@@ -24,16 +24,40 @@ FORMAT
       mode                                 per-station observe | enforce
     [migrate.from.<version>] stations = { old = "new" }   station map when version increments
 
+Which workflow a new story goes on (satelle.toml, read from the applied policy, never the working tree):
+
+    [members.<m>]       default_workflow = "delivery"
+    [members.<m>.workflows]   feature = "delivery", docs = "docs", process = "substrate"   category -> workflow
+    precedence: the story's own workflow = "...", else members.<m>.workflows.<its category>, else
+    members.<m>.default_workflow, else the only workflow of kind story. Each routed workflow must be declared, of
+    kind story, runnable by the member's commands, and its category listed in kinds/story.toml (when it lists any).
+
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]
-      performer placeholders: {prompt} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
-      reviewer/judge placeholders: {prompt} {session} {settings} only (validate rejects unexpanded placeholders)
+      performer placeholders: {prompt} {prompt_file} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
+      reviewer/judge placeholders: {prompt} {prompt_file} {session} {settings} only (validate rejects unexpanded placeholders)
+      {prompt_file} is the path of a 0600 file holding the full prompt (a performer's is its {context} file); a
+      {prompt} argument over 96 KiB becomes a short pointer to that file (read it completely, follow it exactly)
       cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
-    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold)
+    [driver] max_parallel = 2 (performer sessions at once on this host; reviewers never take one of these slots),
+      max_reviewers = 2 (judge or approval runs holding a review slot at once on this host, and cold reviewer
+      sessions at once across every review and a station's gates, which run concurrently; default 2; validate
+      errors on a negative value at driver.max_reviewers; each reviewer agent's max_parallel bounds its own
+      reviewer sessions too; a review run never takes the host check slot (gate.lock), so command checks keep
+      running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
+      git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
+      commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
+      default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
+
+    Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
+    (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
+    account off automated landings, run the PR and land commands with a driver/bot credential (a bot account or
+    GitHub App token; Satelle provisions none). Driver-opened pull requests take the story title, not the last
+    commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
     The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
     station, installed, an agent principal with the station's role, under max_parallel; then the cheapest,
@@ -116,13 +140,14 @@ GRANTS: the owner gives the writer agent its role before validating against the 
 
 DIAGNOSTICS (satelle validate)
 
-Errors: an undeclared route, gate, agent or command; a required station unreachable from start; a terminal with
-routes; a tree-writing station with no scope builtin before the next writer or review; a station with gates and a
-return but no positive rounds (every gated return, approval included); a workflow whose name, kind, prefix or
-version is missing; a station command rejected by the harness-rule generator (shell chaining/substitution or on
-the never-list); a launch or launcher placeholder that launcher does not expand; any station type this build
-cannot perform (below). With hub grants: an agent station whose agent lacks its role, or an approval gate with
-no independent reviewer agent in the roster.
+Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
+undeclared workflow, one not of kind story, one needing a command the member lacks, or an undeclared category; a
+required station unreachable from start; a terminal with routes; a tree-writing station with no scope builtin
+before the next writer or review; a station with gates and a return but no positive rounds (every gated return,
+approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
+harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
+launcher does not expand; any station type this build cannot perform (below). With hub grants: an agent station
+whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
 no-process-route, no-andon; an unreachable station.
 
@@ -130,9 +155,28 @@ STATUS IN THIS BUILD (station types not built yet)
 
 - Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
 - Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
-- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built (validate errors).
+- action = "rebase" with command = "..." (e.g. jidoka-delivery's pr station): opening or updating a pull request
+  is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
   release train's select station takes the items waiting at the station it names.
 
 Built: action = "select", "merge", "isolate" and "land" (release-train candidate stations), performed by satelle
 serve; see satelle help release.
+
+Built: action = "rebase", performed by satelle serve: before review, the driver brings the story branch up to
+date with the member's main by merging it (a merge, never a history rewrite):
+
+    update = { action = "rebase", gates = ["unit"], return = "code", rounds = 3, next = "approval" }
+
+At the station the driver reconciles any session still recorded on the story's tree, fetches origin/<main> and,
+in the story's worktree, merges it into story/<id> under the driver's Git identity ([driver] git_name and
+git_email), then pushes the branch with --force-with-lease on its recorded tip. A branch that already contains
+main is not merged again. The ledger records driver.rebase and a presentation of the updated revision with the new
+base (the merge-base with main), so the station's own check gates and every later check, judge and approval
+(diff base..revision) are bound to it, and a passing approval records it as the approved revision for the
+release train. Without gates the story moves on to next at once. A conflict is aborted (git merge --abort; the
+tree stays at its tip), its output kept as evidence, and the story returns along return with a finding naming the
+conflicting paths, counting a round (past rounds it holds), before any review is spent. A fetch, worktree or push
+failure is a driver.wait: no round, no return, no hold, and a later sweep tries again. Validate errors on a rebase
+station with return but no positive rounds, with a command, an agent, task or worktree, or a judge or approval
+gate, or without next.

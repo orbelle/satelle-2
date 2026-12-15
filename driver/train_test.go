@@ -1,14 +1,17 @@
 package driver
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -20,10 +23,10 @@ const (
 	revC = "3333333333333333333333333333333333333333"
 )
 
-// S22 rework, must-fix 4: a story the train extracts is dispatched for
-// rework with why: its last return carries the failing gate, findings and
-// output, so the driver's prompt shows them.
-func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
+// trainAtCheck is a ledger whose candidate c (lease m1, epoch 1) carries
+// story id and waits at its gated check station with revision revB on revA.
+func trainAtCheck(t *testing.T) (*factory.Factory, kernel.Process, string, *factory.Item) {
+	t.Helper()
 	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +84,14 @@ func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
 	if err := f.RecordTrain("m1", c.ID, 1, factory.TrainStep{Step: factory.StepMerged, Base: revA, Revision: revB, Stories: []string{id}}); err != nil {
 		t.Fatal(err)
 	}
+	return f, p, id, c
+}
+
+// S22 rework, must-fix 4: a story the train extracts is dispatched for
+// rework with why: its last return carries the failing gate, findings and
+// output, so the driver's prompt shows them.
+func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
+	f, p, id, c := trainAtCheck(t)
 	out, _ := f.PutBlob([]byte("--- FAIL: TestPair\nleft and right clash\n"))
 	findings := []factory.Finding{{ID: "TestPair", Text: "left and right clash"}}
 	rejected := factory.CheckResult{Gate: "it", Kind: "check", Mode: kernel.Enforce, Result: "reject", Revision: revB, Base: revA, Policy: revA,
@@ -91,7 +102,7 @@ func TestExtractedStoryReworksWithTheTrainsFindings(t *testing.T) {
 	if err := f.RecordTrain("m1", c.ID, 1, factory.TrainStep{Step: factory.StepExtract, Story: id, Cause: "gates", Findings: findings}); err != nil {
 		t.Fatal(err)
 	}
-	s, _ = f.Snapshot()
+	s, _ := f.Snapshot()
 	if s.Items[id].Station != "code" {
 		t.Fatalf("extracted story at %s", s.Items[id].Station)
 	}
@@ -199,5 +210,126 @@ func TestRunLandMaterialisesTheAppliedScripts(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("the land command ran though its scripts were refused")
+	}
+}
+
+// AC2: the train's gates (step.gates) queue for the host gate slot with
+// train priority. AC4: a candidate whose gate waits on the slot again,
+// unchanged, appends no second gate.result and is not logged again.
+func TestTrainGatesQueueWithTrainPriorityAndLogAWaitOnce(t *testing.T) {
+	lockDir := t.TempDir()
+	t.Setenv(gate.LockDirEnv, lockDir)
+	prev := gate.QueueWait
+	gate.QueueWait = 50 * time.Millisecond
+	t.Cleanup(func() { gate.QueueWait = prev })
+	held, err := gate.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	f, p, _, c := trainAtCheck(t)
+	var log bytes.Buffer
+	tr := &Train{Ledger: f, Actor: "m1", Control: t.TempDir(), Log: &log}
+	pol := &policy.Policy{Process: p, Revision: revA}
+	sweep := func() []factory.CheckResult {
+		t.Helper()
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		it := s.Items[c.ID]
+		flow := p.Workflows[it.Workflow]
+		x := &step{t: tr, ctx: t.Context(), s: s, pol: pol, it: it, flow: flow, st: flow.Stations[it.Station], epoch: 1}
+		results, err := x.gates(revA, revB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Result != "wait" || results[0].Cause != "queue" {
+			t.Fatalf("gates behind a held slot: %+v", results)
+		}
+		if err := x.testedWait(results, results[0]); err != nil {
+			t.Fatal(err)
+		}
+		return results
+	}
+	sweep()
+	// The timed-out train waiter keeps its place, in the train class.
+	entries, err := os.ReadDir(filepath.Join(lockDir, "gate.lock.queue"))
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), fmt.Sprintf("%d-", 9-int(gate.PriorityTrain))) {
+		t.Fatalf("AC2: the train's queue ticket: %v %v", entries, err)
+	}
+	s, _ := f.Snapshot()
+	first, events := *s.Items[c.ID].CheckWait, len(s.Events)
+	logged := log.String()
+	if strings.Count(logged, "waits at check: gate it waits (queue)") != 1 {
+		t.Fatalf("first wait not logged once: %q", logged)
+	}
+	sweep()
+	s, _ = f.Snapshot()
+	if len(s.Events) != events || !s.Items[c.ID].CheckWait.Unchanged(&first) {
+		t.Fatalf("AC4: an unchanged train wait appended %d events, wait %+v", len(s.Events)-events, s.Items[c.ID].CheckWait)
+	}
+	if log.String() != logged {
+		t.Fatalf("AC4: an unchanged train wait was logged again: %q", strings.TrimPrefix(log.String(), logged))
+	}
+}
+
+// AC1: the serve log line of a tested step states its verdict in plain
+// words (pass, reject with the failing gates, wait with gate and cause,
+// hold when a gate is not enforced)
+// and never ends in a trailing space; a land command's line says ok or
+// failed: <err>, never Go's <nil>.
+func TestTrainLogLinesArePlainWords(t *testing.T) {
+	pass := factory.CheckResult{Gate: "unit", Mode: kernel.Enforce, Result: "pass"}
+	reject := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "reject"}
+	advisory := factory.CheckResult{Gate: "lint", Mode: kernel.Observe, Result: "reject"}
+	observed := factory.CheckResult{Gate: "lint", Mode: kernel.Observe, Result: "pass"}
+	wait := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "wait", Cause: "runner busy"}
+	for _, tc := range []struct {
+		results []factory.CheckResult
+		want    string
+	}{
+		{[]factory.CheckResult{pass}, "cnd_1: tested at integration-tests: pass"},
+		// A gate that is not enforced never passes the candidate: factory's
+		// trainTested holds it as gate-failed (rejected) or not-enforced
+		// (passed), so the line says hold, not pass.
+		{[]factory.CheckResult{pass, advisory}, "cnd_1: tested at integration-tests: hold as gate-failed (failing gates not enforced: lint; a failing candidate never lands)"},
+		{[]factory.CheckResult{pass, observed}, "cnd_1: tested at integration-tests: hold as not-enforced (gates not enforced: lint (observe); a candidate lands only on an enforced pass)"},
+		{[]factory.CheckResult{advisory, reject}, "cnd_1: tested at integration-tests: reject (failing gates: integration)"},
+		{[]factory.CheckResult{pass, reject}, "cnd_1: tested at integration-tests: reject (failing gates: integration)"},
+		{[]factory.CheckResult{pass, wait}, "cnd_1: tested at integration-tests: wait (gate integration: runner busy)"},
+	} {
+		got := stepLine("cnd_1", "integration-tests", factory.TrainStep{Step: factory.StepTested, Results: tc.results})
+		if got != tc.want {
+			t.Errorf("tested line %q, want %q", got, tc.want)
+		}
+		if strings.HasSuffix(got, " ") {
+			t.Errorf("tested line %q ends in a space", got)
+		}
+	}
+	if got := stepLine("cnd_1", "merge", factory.TrainStep{Step: factory.StepMerged, Revision: revA}); got != "cnd_1: merged at merge "+revA[:12] {
+		t.Errorf("merged line %q", got)
+	}
+	if got := stepLine("cnd_1", "check", factory.TrainStep{Step: factory.StepWait, Cause: "gates"}); got != "cnd_1: wait at check (gates)" {
+		t.Errorf("wait line %q", got)
+	}
+
+	var log strings.Builder
+	x := &step{t: &Train{Log: &log}, ctx: t.Context(), pol: &policy.Policy{},
+		it:       &factory.Item{ID: "cnd_1", Train: &factory.Train{Revision: revA, Base: revB, Branch: "candidate/cnd_1"}},
+		checkout: testutil.TempDir(t), main: "main"}
+	if _, err := x.runLand("true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.runLand("exit 3"); err == nil {
+		t.Fatal("a failing land command reported no error")
+	}
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], `land command "true": ok`) || !strings.HasSuffix(lines[1], `land command "exit 3": failed: exit status 3`) {
+		t.Fatalf("land log lines: %q", lines)
+	}
+	if strings.Contains(log.String(), "<nil>") {
+		t.Fatalf("the land log prints <nil>: %q", log.String())
 	}
 }

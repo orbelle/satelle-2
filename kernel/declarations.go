@@ -71,6 +71,7 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
 	for _, name := range names(p.Members) {
+		out = append(out, p.diagnoseRoutes(name)...)
 		m := p.Members[name]
 		if m.DefaultWorkflow == "" {
 			continue
@@ -101,6 +102,7 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	out = append(out, p.diagnosePool()...)
+	out = append(out, p.Driver.diagnoseGitIdentity()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {
@@ -126,6 +128,41 @@ func (p Process) declarations() Diagnostics {
 		}
 		if s.Rounds <= 0 {
 			out = append(out, diagnostic(requestFile, "screening.rounds", "screening needs positive rounds", "requests may return indefinitely", "set screening.rounds to a positive limit"))
+		}
+	}
+	return out
+}
+
+// diagnoseRoutes checks a member's category routing
+// ([members.<m>.workflows]): each category must be one the story kind's shape
+// allows (when it lists any) and route to a declared workflow of kind story
+// whose commands the member declares.
+func (p Process) diagnoseRoutes(member string) Diagnostics {
+	var out Diagnostics
+	routes := p.Members[member].Workflows
+	allowed := p.Shapes["story"].Categories
+	for _, category := range names(routes) {
+		loc := "members." + member + ".workflows." + category
+		workflow := routes[category]
+		if !ValidLabel(category) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("category %q must be a plain name", category), "no story can carry this category", "use a plain name such as feature or docs"))
+			continue
+		}
+		if len(allowed) > 0 && !slices.Contains(allowed, category) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("category %q is not declared in kinds/story.toml (categories: %s)", category, strings.Join(allowed, ", ")),
+				"no well-shaped story is routed by this entry", "route a declared category or add it to kinds/story.toml categories"))
+		}
+		f, ok := p.Workflows[workflow]
+		switch {
+		case !ok:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("undeclared workflow %q", workflow), "stories of this category have no workflow", "route the category to a declared workflow"))
+			continue
+		case f.Kind != "story":
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("workflow %q carries kind %q, not story", workflow, f.Kind), "stories cannot be placed on it", "route the category to a workflow of kind story"))
+			continue
+		}
+		for _, cmd := range p.MissingCommands(member, f) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("workflow %q requires undeclared command %q", workflow, cmd), "this member cannot run the workflow its category routes to", "declare the command on this member"))
 		}
 	}
 	return out
@@ -208,6 +245,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
 	}
+	if g.Resource != "" {
+		switch {
+		case g.Kind != "check" || g.Builtin != "":
+			out = append(out, diagnostic(gateFile, loc+".resource", "resource on a gate that takes no slot", "builtin checks, judges, approvals and words never queue on a check slot", "remove resource, or set it only on a command check"))
+		case !ValidResource(g.Resource):
+			out = append(out, diagnostic(gateFile, loc+".resource", fmt.Sprintf("invalid resource %q", g.Resource), "the check cannot name its host slot", "use a non-blank name without path separators, such as go-test"))
+		}
+	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
@@ -246,4 +291,46 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, approval or word"))
 	}
 	return out
+}
+
+// ValidResource reports whether name can name a check resource slot: not
+// blank, no surrounding whitespace, no path separators, no control characters.
+func ValidResource(name string) bool {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || r < 0x20 || r == 0x7f })
+}
+
+// diagnoseGitIdentity checks [driver] git_name and git_email: both or
+// neither, each a value Git accepts as an identity.
+func (d Driver) diagnoseGitIdentity() Diagnostics {
+	if d.GitName == "" && d.GitEmail == "" {
+		return nil
+	}
+	const consequence = "the driver cannot author its commits as the declared identity"
+	const suggestion = "set both git_name and git_email under [driver] (for example git_name = \"Satelle\", git_email = \"satelle@example.com\"), or neither for the default Satelle <satelle@localhost>"
+	var out Diagnostics
+	if d.GitName == "" || d.GitEmail == "" {
+		out = append(out, diagnostic(repoFile, "driver", "git_name and git_email must be set together", consequence, suggestion))
+	}
+	if d.GitName != "" && !gitIdentityPart(d.GitName) {
+		out = append(out, diagnostic(repoFile, "driver.git_name", fmt.Sprintf("malformed git_name %q", d.GitName), consequence, suggestion))
+	}
+	if d.GitEmail != "" {
+		local, domain, ok := strings.Cut(d.GitEmail, "@")
+		if !gitIdentityPart(d.GitEmail) || strings.ContainsAny(d.GitEmail, " \t") || !ok || local == "" || domain == "" {
+			out = append(out, diagnostic(repoFile, "driver.git_email", fmt.Sprintf("malformed git_email %q", d.GitEmail), consequence, suggestion))
+		}
+	}
+	return out
+}
+
+// gitIdentityPart reports whether s is a non-blank name or email Git can
+// write into an author line: no angle brackets, no control characters.
+func gitIdentityPart(s string) bool {
+	if strings.TrimSpace(s) == "" || strings.ContainsAny(s, "<>") {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }

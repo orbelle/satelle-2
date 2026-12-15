@@ -27,19 +27,83 @@ type Repository struct {
 
 // Driver is the [driver] table of satelle.toml.
 type Driver struct {
-	// MaxParallel is how many agent sessions the driver keeps running at
-	// once on this host (0: 1).
+	// MaxParallel is how many performer (agent) sessions the driver keeps
+	// running at once on this host (0: 1). Reviewer sessions do not count
+	// against it: they have their own limit, MaxReviewers.
 	MaxParallel int `toml:"max_parallel"`
+	// MaxReviewers is how many judge or approval runs hold a review slot at
+	// once on this host, and how many cold reviewer sessions (judge and
+	// approval gates) run at once across every review the driver runs and
+	// across a station's gates, which run concurrently within a run
+	// (0: DefaultMaxReviewers). Each reviewer agent's own max_parallel bounds
+	// its sessions too. Review runs never take the host check slot, so
+	// checks proceed while reviews run.
+	MaxReviewers int `toml:"max_reviewers" json:",omitempty"`
 	// Redispatch is how many times a story whose session lapsed or ended
 	// without satelle done is dispatched again at the same station before
 	// it is held as abandoned (0: 1, SPEC 8.1).
 	Redispatch int
+	// GitName and GitEmail are the Git identity the driver authors and
+	// commits its own commits as (a candidate's merge commits), whatever the
+	// host's git config says. Both or neither: unset, the driver commits as
+	// DefaultGitName <DefaultGitEmail>.
+	GitName  string `toml:"git_name" json:",omitempty"`
+	GitEmail string `toml:"git_email" json:",omitempty"`
+}
+
+// DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
+// max_reviewers.
+const DefaultMaxReviewers = 2
+
+// ReviewLimit is the effective max_reviewers: the declared value or the default.
+func (d Driver) ReviewLimit() int {
+	if d.MaxReviewers > 0 {
+		return d.MaxReviewers
+	}
+	return DefaultMaxReviewers
+}
+
+// The driver's Git identity when [driver] declares none.
+const (
+	DefaultGitName  = "Satelle"
+	DefaultGitEmail = "satelle@localhost"
+)
+
+// GitIdentity is the name and email the driver's own commits carry: the
+// declared git_name and git_email, or the Satelle default.
+func (d Driver) GitIdentity() (name, email string) {
+	if d.GitName == "" && d.GitEmail == "" {
+		return DefaultGitName, DefaultGitEmail
+	}
+	return d.GitName, d.GitEmail
 }
 
 type Member struct {
 	Origin, Main    string
 	DefaultWorkflow string `toml:"default_workflow"`
-	Commands        map[string]string
+	// Workflows routes a story by its category: [members.<m>.workflows]
+	// maps a category to the workflow a story of that category is placed
+	// on when it names none. A category it does not list falls back to
+	// DefaultWorkflow.
+	Workflows map[string]string `toml:"workflows" json:",omitempty"`
+	Commands  map[string]string
+}
+
+// Selects reports whether the member places new items on workflow: it is
+// the member's default workflow or one a category routes to.
+func (m Member) Selects(workflow string) bool {
+	if workflow == "" {
+		return false
+	}
+	if m.DefaultWorkflow == workflow {
+		return true
+	}
+	for _, w := range m.Workflows {
+		if w == workflow {
+			return true
+		}
+	}
+	return false
 }
 
 type Hook struct{ Mode Mode }
@@ -106,6 +170,10 @@ type Gate struct {
 	Panel                  int
 	Role, Timeout          string
 	Mode                   Mode
+	// Resource names the host slot a command check queues on: command checks
+	// sharing a resource serialise, distinct resources run side by side. Empty
+	// is the default host check slot (gate.lock). Only command checks take it.
+	Resource string `json:",omitempty"`
 }
 
 type RequestDeclarations struct {

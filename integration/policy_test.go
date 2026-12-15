@@ -55,7 +55,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	// D2: jidoka-delivery as shipped contains unbuilt plan and pr stations;
 	// validate must report them as errors rather than a clean result.
 	unbuilt := validate(2)
-	for _, want := range []string{`station "plan" declares outputs`, `agent station "plan" declares no worktree`, `action "rebase" is not implemented`, "satelle attach"} {
+	for _, want := range []string{`station "plan" declares outputs`, `agent station "plan" declares no worktree`, `action "rebase" at station "pr" runs no command`, "satelle attach"} {
 		if !strings.Contains(unbuilt, want) {
 			t.Fatalf("shipped jidoka-delivery missing %q:\n%s", want, unbuilt)
 		}
@@ -117,7 +117,7 @@ write={agent="claude",role="developer",worktree=true,gates=["approve"],return="w
 }
 
 // runnableDeliveryTOML is jidoka-delivery's workflow without the unbuilt plan
-// (outputs/tree-less agent) and pr (rebase action) stations.
+// (outputs/tree-less agent) and pr (a rebase that opens a pull request) stations.
 const runnableDeliveryTOML = `name = "delivery"
 kind = "story"
 prefix = "sto"

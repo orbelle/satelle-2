@@ -278,10 +278,27 @@ command does the same on Azure DevOps.
 
 The screen, from this frame:
 
-    satelle-2-factory  policy c03e1a  observe  hub ok  4 running  1 held  2 approvals   [Stories] Approvals  mine
-    sto_1a2b3c4d  Report lease holder in status   running    code      ███████░░░░░  claude@nuc 7f3a
-    sto_0b3f2d11  Doctor reports drift            held       unit      ██████░░░░░░  -  unit: TestDrift
-    sto_9c41a0e2  Correct process: unit repeated  waiting    review    ████░░░░░░░░  req_5d1e
+    satelle-2-factory  policy c03e1a  observe  hub ok  mine
+    [Activity] Approvals
+    1 running  1 waiting  1 held  1 approvals  650 parked  48 queued  700 done
+      Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait
+    In progress (2)
+    > sto_1a2b3c4d [##>.....] 3/8 code running r2/3 !1 claude@nuc 7f3a Report lease holder in status
+      sto_9c41a0e2 [###>....] 4/8 unit waiting r0/0 !0 - unit: quota Correct process
+    Held (1)
+      sto_0b3f2d11 [###>....] 4/8 unit held r3/3 !0 - tests Doctor reports drift
+        why: rounds; failed tests; round 3/3
+    Approvals waiting (1)
+      req_5d1e approval sto_9c41a0e2 Approve the plan?
+    Next (5 of 48 queued)
+      ...
+      +43 more queued (satelle story list)
+
+The screen is the operator's activity and schedule, never the whole backlog: work in progress (running sessions,
+gates deciding, waits retrying), held items needing attention with their reason, waiting approvals, then the next
+five queued stories (in-flight ones, placed past their first station or returned after a rejection, before the
+backlog). Parked, done and the rest of the queue are counts. r is the round at the current station over the
+rejections across the story, so a story returned to an earlier station still shows the rounds it spent.
 
 The frame, one per change with satelle tui --json:
 
@@ -291,9 +308,14 @@ The frame, one per change with satelle tui --json:
      "stories":[{"id":"sto_1a2b3c4d","member":"satelle-2","title":"Report lease holder in status",
        "state":"running","station":"code","round":2,
        "route":["backlog","plan","code","unit","pr","approval","approved","done"],"progress":0.25,
-       "who":{"agent":"claude","host":"nuc","session":"7f3a…"},"waiting":null,"would_refuse":1}],
+       "rejections":3,"who":{"agent":"claude","host":"nuc","session":"7f3a…"},"waiting":null,"would_refuse":1}],
      "approvals":[{"id":"req_5d1e","kind":"approval","item":"sto_9c41a0e2","question":"…","options":[],
-       "screening":{"verdict":"forward","screener":"agent:grok","family":"xai"}}]}
+       "screening":{"verdict":"forward","screener":"agent:grok","family":"xai"}}],
+     "counts":{"running":1,"gates":0,"waiting":1,"held":1,"approvals":1,"parked":650,"queued":48,"done":700,"cancelled":0}}
+
+A held story carries "hold":{"station","reason","parked","recovery"}: reason is the hold's evidence, a person's
+text as given or a structured record reduced to its cause, failed gates and round (never its outputs); parked
+tells a person's park from a hold needing an operator. counts held excludes parked.
 
 ledger is not on the screen: it names the ledger schema, hub ID, sequence and head hash the frame was folded from,
 so a reader can tell which head it saw. policy is the applied revision ("" before the first apply; the full commit ID in the frame, six characters on the screen). An unplaced story

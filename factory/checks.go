@@ -121,7 +121,7 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 }
 
 func (f *Factory) recordGates(before *State, id string, results []CheckResult, reviews bool) error {
-	return f.update(func(s *State) error {
+	err := f.update(func(s *State) error {
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
 			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
@@ -184,6 +184,13 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		// infrastructure wait gets retried as a suite and cannot spend a round.
 		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
+		// The same infrastructure wait again (a busy gate slot, an
+		// unavailable judge) with no new verdict is a retry of the wait
+		// already recorded: it is recorded once, not on every sweep, and its
+		// bound runs from the first. A wait past its bound is recorded below.
+		if pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
+			return errUnchanged
+		}
 		// An enforced obligation whose wait outlived its bound holds the item
 		// (SPEC 12.2) before any rejection returns it: a return would spend a
 		// round on what the infrastructure, not the work, failed.
@@ -277,6 +284,36 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
+	if errors.Is(err, errUnchanged) {
+		return nil
+	}
+	return err
+}
+
+// Unchanged reports whether w and o are the same wait with the same start:
+// a record between them added nothing (nil is no wait).
+func (w *CheckWait) Unchanged(o *CheckWait) bool {
+	return w != nil && sameWait(o, w) && w.Since.Equal(o.Since)
+}
+
+// sameWait reports whether an item already waits on w: the same gate,
+// cause and reset on the same presentation under the same policy.
+func sameWait(current, w *CheckWait) bool {
+	return current != nil && current.Gate == w.Gate && current.Cause == w.Cause && current.Reset == w.Reset &&
+		current.Revision == w.Revision && current.Base == w.Base && current.Policy == w.Policy
+}
+
+// freshVerdict reports whether a review result carries a vote given on
+// this run (not reused from an earlier one): it must be recorded.
+func freshVerdict(results []CheckResult) bool {
+	for _, r := range results {
+		for _, a := range r.Reviews {
+			if (a.Result == "pass" || a.Result == "reject") && !a.Reused {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // approvedBy returns the approving reviewer agent(s) when a station's approval

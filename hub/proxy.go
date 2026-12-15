@@ -6,34 +6,46 @@ import (
 	"net/http"
 )
 
-// ProxyAddress never binds a wildcard. Fly Proxy connects to the guest's
-// private IPv4, not its 6PN address. Reject ambiguous interface selection.
-func ProxyAddress(addr string) (string, error) {
+// ProxyAddresses resolves a --behind-proxy listen address to the IPv4
+// addresses to bind, one listener each. Fly's documentation says Fly Proxy
+// "reaches services through a private IPv4 address on each VM", and a machine
+// carries several of them next to its 6PN IPv6 address, so "private:PORT"
+// means every private IPv4 address of this machine and nothing else. It never
+// yields an IPv6, wildcard or public address.
+func ProxyAddresses(addr string) ([]string, error) {
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	return proxyAddresses(addr, ifaces)
+}
+
+func proxyAddresses(addr string, ifaces []net.Addr) ([]string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if host == "private" {
-		addrs, err := net.InterfaceAddrs()
-		if err != nil {
-			return "", err
-		}
-		host = ""
-		for _, a := range addrs {
+		var out []string
+		seen := map[string]bool{}
+		for _, a := range ifaces {
 			n, ok := a.(*net.IPNet)
-			if ok && n.IP.To4() != nil && n.IP.IsPrivate() {
-				if host != "" {
-					return "", errors.New("multiple private IPv4 addresses; specify --addr IP:PORT")
-				}
-				host = n.IP.String()
+			if !ok || n.IP.To4() == nil || !n.IP.IsPrivate() || seen[n.IP.String()] {
+				continue
 			}
+			seen[n.IP.String()] = true
+			out = append(out, net.JoinHostPort(n.IP.String(), port))
 		}
+		if len(out) == 0 {
+			return nil, errors.New("--behind-proxy: no private IPv4 address on this machine; specify --addr IP:PORT")
+		}
+		return out, nil
 	}
 	ip := net.ParseIP(host)
-	if !ip.IsPrivate() && !ip.IsLoopback() {
-		return "", errors.New("--behind-proxy requires a private or loopback IP, never a wildcard or public address")
+	if ip == nil || ip.To4() == nil || (!ip.IsPrivate() && !ip.IsLoopback()) {
+		return nil, errors.New("--behind-proxy requires a private or loopback IPv4 address, never a wildcard, public or IPv6 address")
 	}
-	return net.JoinHostPort(ip.String(), port), nil
+	return []string{net.JoinHostPort(ip.String(), port)}, nil
 }
 
 // The header is a transport sanity check, not authentication. Only the
