@@ -24,16 +24,30 @@ import (
 // fakeAgent works one story in its worktree. Its behaviour per story comes
 // from behaviour-<item> in its directory: work (default), die (exit without
 // done), broken-once (commit a file the unit gate rejects, and remove it
-// when the prompt carries that finding) or wait-peer (start only once
-// another story's session has started too).
+// when the prompt carries that finding), wait-peer (start only once
+// another story's session has started too), slow (work after 2s), hang
+// (never finish) or break-on-rework (from epoch 2 commit the rejected
+// file). Every session appends itself to writers-<item>; when watch names
+// a pid, it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
+echo "$SATELLE_ITEM $SATELLE_EPOCH $$" >> "$dir/writers-$SATELLE_ITEM"
+if [ -f "$dir/watch" ]; then
+	st=$(awk '{print $3}' "/proc/$(cat "$dir/watch")/stat" 2>/dev/null || true)
+	if [ -n "$st" ] && [ "$st" != Z ]; then echo alive; else echo dead; fi > "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
 echo "fake agent: $SATELLE_ITEM epoch $SATELLE_EPOCH in $PWD: $behaviour"
 case "$behaviour" in
 die) exit 3 ;;
+slow) sleep 2 ;;
+hang)
+	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	exec sleep 600 ;;
+break-on-rework)
+	if [ "$SATELLE_EPOCH" -gt 1 ]; then echo x > broken; git add broken; fi ;;
 broken-once)
 	if grep -q "unit: unit-broken" "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"; then git rm -q broken; else echo x > broken; git add broken; fi ;;
 wait-peer)
@@ -52,12 +66,27 @@ git add "work-$SATELLE_ITEM.txt"
 `
 
 // fakeManager is a terminal manager: it starts the launch command in the
-// background and returns at once; the session lives while its pid does.
+// background and returns at once (or, when manager-exit exists, fails with
+// that status after starting it); the session lives while its pid does.
 const fakeManager = `#!/bin/sh
 name=$1
 shift
 "$@" > %[1]s/$name.out 2>&1 &
 echo $! > %[1]s/$name.pid
+if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
+`
+
+// fakeProbe is the manager's alive probe: 0 while the session's pid runs,
+// 1 once it is gone; while probe-fail holds a count above zero it fails
+// (exit 2, the state unknown) and counts down.
+const fakeProbe = `#!/bin/sh
+dir=%s
+if [ -f "$dir/probe-fail" ]; then
+	n=$(cat "$dir/probe-fail")
+	if [ "$n" -gt 0 ]; then echo $((n-1)) > "$dir/probe-fail"; exit 2; fi
+fi
+[ -f "$dir/$1.pid" ] || exit 1
+kill -0 "$(cat "$dir/$1.pid")" 2>/dev/null || exit 1
 `
 
 type driverFixture struct {
@@ -88,7 +117,9 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 		hc = filepath.Join(x.agentDir, "manager.sh")
 		writeFile(t, hc, fmt.Sprintf(fakeManager, x.agentDir))
 	}
-	for _, p := range []string{agent, hc} {
+	probe := filepath.Join(x.agentDir, "probe.sh")
+	writeFile(t, probe, fmt.Sprintf(fakeProbe, x.agentDir))
+	for _, p := range []string{agent, hc, probe} {
 		_ = os.Chmod(p, 0o755)
 	}
 	if err := os.Mkdir(x.repo, 0o700); err != nil {
@@ -96,22 +127,23 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	}
 	git(t, x.repo, "init", "-q", "-b", "main")
 	c.expect(0, x.repo, "init")
-	writeFile(t, filepath.Join(x.project, "satelle.toml"), `name = "app"
+	writeFile(t, filepath.Join(x.project, "satelle.toml"), fmt.Sprintf(`name = "app"
 mode = "observe"
 
 [members.self]
 origin = "git@example.com:app.git"
 
 [members.self.commands]
-unit = 'if test -e broken; then echo "SATELLE-FINDING unit-broken the file broken must not exist"; exit 1; fi'
+unit = 'if test -e broken || test -e %s/flaky; then echo "SATELLE-FINDING unit-broken the file broken must not exist"; exit 1; fi'
+strict = 'echo "SATELLE-FINDING strict-fail never passes"; exit 1'
 
 [driver]
 max_parallel = 2
-`)
+`, x.agentDir))
 	writeFile(t, filepath.Join(x.project, "agents.toml"), fmt.Sprintf(`[launchers]
 default = "hc"
 fallback = "headless"
-hc = { start = [%q, "{session}", "{launch}"], alive = ["sh", "-c", "kill -0 $(cat %s/{session}.pid) 2>/dev/null"] }
+hc = { start = [%q, "{session}", "{launch}"], alive = [%q, "{session}"] }
 
 [agents.claude]
 harness = "fake"
@@ -140,11 +172,12 @@ launch = [%q, "{prompt}"]
 
 [rosters]
 code-review = ["grok"]
-`, hc, x.agentDir, agent, agent, agent))
+`, hc, probe, agent, agent, agent))
 	writeFile(t, filepath.Join(x.project, "gates.toml"), `[gates]
 story-shape = { kind = "check", builtin = "fields", shape = true }
 scope = { kind = "check", builtin = "scope" }
 unit = { kind = "check", command = "unit", mode = "enforce" }
+strict = { kind = "check", command = "strict", mode = "enforce" }
 review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
 approve = { kind = "approval", role = "reviewer" }
 `)
