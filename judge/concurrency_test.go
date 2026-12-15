@@ -247,6 +247,12 @@ func TestWaitingSiblingSkipsAgentThatMetQuota(t *testing.T) {
 			t.Fatalf("AC6: limited launched %d sessions after meeting its quota (sessions %v)", launched, l.order)
 		}
 		if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {
+			for _, r := range reviews {
+				for _, a := range r.result.Reviews {
+					out, _ := x.f.Blob(a.Output)
+					t.Logf("%s: %s %s (%s): %q", r.result.Gate, a.Agent, a.Result, a.Cause, out)
+				}
+			}
 			t.Fatalf("AC6: %s", got)
 		}
 		approve := reviews[1].result
