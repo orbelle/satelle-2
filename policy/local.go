@@ -9,7 +9,15 @@ import (
 
 // Local paths and credentials are never part of a policy revision.
 type Local struct {
-	Members   map[string]struct{ Checkout, Worktrees string }
+	MemberPaths
+	HubSettings
+}
+
+type MemberPaths struct {
+	Members map[string]struct{ Checkout, Worktrees string }
+}
+
+type HubSettings struct {
 	Hub       string
 	TokenFile string `toml:"token_file"`
 }
@@ -17,17 +25,21 @@ type Local struct {
 // LoadLocal reads the two optional machine files, not the token itself.
 func LoadLocal(repo string) (Local, error) {
 	var local Local
-	for _, name := range []string{"members.local.toml", "hub.local.toml"} {
+	optional := func(name string, dst any) error {
 		data, err := os.ReadFile(filepath.Join(repo, ".satelle", name))
 		if errors.Is(err, fs.ErrNotExist) {
-			continue
+			return nil
 		}
 		if err != nil {
-			return Local{}, err
+			return err
 		}
-		if err := decode(name, data, &local); err != nil {
-			return Local{}, err
-		}
+		return decode(name, data, dst)
+	}
+	if err := optional("members.local.toml", &local.MemberPaths); err != nil {
+		return Local{}, err
+	}
+	if err := optional("hub.local.toml", &local.HubSettings); err != nil {
+		return Local{}, err
 	}
 	return local, nil
 }

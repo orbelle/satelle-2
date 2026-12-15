@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -90,38 +91,34 @@ func processFile(name string) bool {
 }
 
 func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
+	if !slices.Contains(files, "satelle.toml") {
+		return nil, invalid("satelle.toml", "file", "missing factory declaration")
+	}
 	p := &Policy{}
 	p.Mode = kernel.Observe
 	p.Workflows = make(map[string]kernel.Flow)
-	found := false
+	declarations := map[string]any{
+		"satelle.toml":  &p.Repository,
+		"agents.toml":   &p.AgentDeclarations,
+		"gates.toml":    &p.GateDeclarations,
+		"requests.toml": &p.RequestDeclarations,
+	}
 	for _, name := range files {
 		b, err := read(name)
 		if err != nil {
 			return nil, fmt.Errorf(".satelle/%s: %w", name, err)
 		}
-		var flow kernel.Flow
-		var dst any
-		switch name {
-		case "satelle.toml":
-			found, dst = true, &p.Repository
-		case "agents.toml":
-			dst = &p.AgentDeclarations
-		case "gates.toml":
-			dst = &p.GateDeclarations
-		case "requests.toml":
-			dst = &p.RequestDeclarations
-		default:
-			dst = &flow
+		if dst, ok := declarations[name]; ok {
+			if err := decode(name, b, dst); err != nil {
+				return nil, err
+			}
+			continue
 		}
-		if err := decode(name, b, dst); err != nil {
+		var flow kernel.Flow
+		if err := decode(name, b, &flow); err != nil {
 			return nil, err
 		}
-		if dst == &flow {
-			p.Workflows[strings.TrimSuffix(path.Base(name), ".toml")] = flow
-		}
-	}
-	if !found {
-		return nil, invalid("satelle.toml", "file", "missing factory declaration")
+		p.Workflows[strings.TrimSuffix(path.Base(name), ".toml")] = flow
 	}
 	return p, nil
 }
