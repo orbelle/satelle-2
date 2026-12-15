@@ -131,5 +131,8 @@ STATUS IN THIS BUILD (station types not built yet)
 - Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
 - Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
 - action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built (validate errors).
-- action = "select", "merge", "isolate" or "land" (release-train candidate stations): stage 14, not built (validate errors).
-- wait = "..." (e.g. approved = { wait = "candidate" }): driver waits at this station until stage 14 builds the trigger.
+- wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
+  release train's select station takes the items waiting at the station it names.
+
+Built: action = "select", "merge", "isolate" and "land" (release-train candidate stations), performed by satelle
+serve; see satelle help release.

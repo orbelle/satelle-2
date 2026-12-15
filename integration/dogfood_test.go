@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -412,9 +414,10 @@ func TestRefusedInstallKeepsThePin(t *testing.T) {
 	}
 }
 
-// The release-train land command and script agree: the declared command passes
-// the pull request and the tested sha, the script merges a merge commit only
-// when the head is that sha, and it fails clearly with no arguments.
+// The release-train land command and script agree (S22): the declared
+// command passes the tested sha, the member main and its remote; the script
+// pushes exactly that revision to main only as a fast-forward (never forced,
+// no forge, no pull request) and fails clearly with no arguments.
 func TestLandCommandAndScriptAgree(t *testing.T) {
 	dir, err := fs.Sub(policy.Packs, "packs/release-train")
 	if err != nil {
@@ -426,20 +429,36 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	}
 	command := p.Members["self"].Commands["land"]
 	pattern, err := hook.Pattern(command)
-	if err != nil || pattern != "sh .satelle/scripts/land.sh * *" {
+	if err != nil || pattern != "sh .satelle/scripts/land.sh * * *" {
 		t.Fatalf("declared command %q gives %q, %v", command, pattern, err)
 	}
-	work := testutil.TempDir(t)
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
+		t.Setenv(k, v)
+	}
+	root := testutil.TempDir(t)
+	origin := filepath.Join(root, "origin.git")
+	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	work := filepath.Join(root, "work")
+	git(t, root, "clone", "-q", origin, work)
 	body, _ := fs.ReadFile(dir, "scripts/land.sh")
 	writeFile(t, filepath.Join(work, ".satelle", "scripts", "land.sh"), string(body))
-	bin := filepath.Join(work, "bin")
-	log := filepath.Join(work, "gh.log")
-	writeFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\necho \"$*\" >> '"+log+"'\ncase \"$2\" in view) echo \"$HEAD\";; esac\n")
-	os.Chmod(filepath.Join(bin, "gh"), 0o755)
-	run := func(head, cmd string) (int, string) {
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-q", "-m", "base")
+	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/main")
+	base := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	writeFile(t, filepath.Join(work, "a.txt"), "a\n")
+	git(t, work, "add", "a.txt")
+	git(t, work, "commit", "-q", "-m", "tested candidate")
+	tested := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	git(t, work, "checkout", "-q", "--detach", base)
+	writeFile(t, filepath.Join(work, "b.txt"), "b\n")
+	git(t, work, "add", "b.txt")
+	git(t, work, "commit", "-q", "-m", "a sibling of the candidate")
+	sibling := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	run := func(cmd string) (int, string) {
 		c := exec.Command("sh", "-c", cmd)
 		c.Dir = work
-		c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HEAD="+head)
 		out, err := c.CombinedOutput()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -447,21 +466,94 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 		}
 		return code, string(out)
 	}
-	if code, out := run("", "sh .satelle/scripts/land.sh"); code != 2 || !strings.Contains(out, "usage: land.sh PR TESTED_SHA") {
+	remoteMain := func() string { return strings.Fields(git(t, work, "ls-remote", "origin", "refs/heads/main"))[0] }
+	if code, out := run("sh .satelle/scripts/land.sh"); code != 2 || !strings.Contains(out, "usage: land.sh SHA MAIN") {
 		t.Fatalf("no arguments: %d %s", code, out)
 	}
-	filled := strings.NewReplacer("{pr}", "7", "{sha}", "abc123").Replace(command)
-	if code, out := run("fff999", filled); code != 1 || !strings.Contains(out, "not the tested sha") {
-		t.Fatalf("mismatched head: %d %s", code, out)
+	fill := func(sha string) string {
+		return strings.NewReplacer("{sha}", sha, "{main}", "main", "{remote}", "origin").Replace(command)
 	}
-	if b, _ := os.ReadFile(log); strings.Contains(string(b), "merge") {
-		t.Fatalf("merged a pull request whose head is not the tested sha: %s", b)
+	if code, out := run(fill(tested)); code != 0 || remoteMain() != tested {
+		t.Fatalf("fast-forward: %d %s (main %s)", code, out, remoteMain())
 	}
-	if code, out := run("abc123", filled); code != 0 {
-		t.Fatalf("matching head: %d %s", code, out)
+	if code, out := run(fill(sibling)); code != 1 || !strings.Contains(out, "not a fast-forward") || remoteMain() != tested {
+		t.Fatalf("a revision that is not a fast-forward was pushed: %d %s (main %s)", code, out, remoteMain())
 	}
-	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "pr merge 7 --merge --match-head-commit abc123") || strings.Contains(string(b), "--squash") {
-		t.Fatalf("merge command: %s", b)
+	if strings.Contains(string(body), "--force") || strings.Contains(string(body), "\ngh ") {
+		t.Fatal("the default land script forces or lands through a forge")
+	}
+}
+
+// S22 rework, must-fix 3: land.sh reads main from a ref of its own, never
+// the shared FETCH_HEAD. While other fetches in the same repository write
+// FETCH_HEAD with a branch the candidate descends from, the script still
+// judges against the real main and refuses with its own message, naming
+// main's commit; it leaves no ref behind.
+func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
+	pack, err := fs.Sub(policy.Packs, "packs/release-train")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
+		t.Setenv(k, v)
+	}
+	root := testutil.TempDir(t)
+	origin := filepath.Join(root, "origin.git")
+	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	work := filepath.Join(root, "work")
+	git(t, root, "clone", "-q", origin, work)
+	body, _ := fs.ReadFile(pack, "scripts/land.sh")
+	writeFile(t, filepath.Join(work, ".satelle", "scripts", "land.sh"), string(body))
+	git(t, work, "add", ".")
+	git(t, work, "commit", "-q", "-m", "base")
+	base := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/story", "HEAD:refs/heads/main")
+	writeFile(t, filepath.Join(work, "moved.txt"), "moved\n")
+	git(t, work, "add", "moved.txt")
+	git(t, work, "commit", "-q", "-m", "main moved")
+	git(t, work, "push", "-q", "origin", "HEAD:refs/heads/main")
+	moved := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	git(t, work, "checkout", "-q", "--detach", base)
+	writeFile(t, filepath.Join(work, "c.txt"), "c\n")
+	git(t, work, "add", "c.txt")
+	git(t, work, "commit", "-q", "-m", "candidate on the old main")
+	candidate := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = exec.Command("git", "-C", work, "fetch", "-q", "--no-tags", "origin", "refs/heads/story").Run()
+			}
+		}()
+	}
+	var bad []string
+	for i := range 25 {
+		c := exec.Command("sh", ".satelle/scripts/land.sh", candidate, "main", "origin")
+		c.Dir = work
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "land: "+candidate+" is not a fast-forward of origin/main ("+moved+")") {
+			bad = append(bad, fmt.Sprintf("run %d: %v %s", i, err, out))
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if len(bad) > 0 {
+		t.Fatalf("land.sh judged against something other than main %s: %v", moved, bad)
+	}
+	if main := strings.Fields(git(t, work, "ls-remote", "origin", "refs/heads/main"))[0]; main != moved {
+		t.Fatalf("main moved to %s", main)
+	}
+	if refs := strings.TrimSpace(git(t, work, "for-each-ref", "refs/satelle")); refs != "" {
+		t.Fatalf("land.sh left refs: %s", refs)
 	}
 }
 

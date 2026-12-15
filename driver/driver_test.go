@@ -195,7 +195,7 @@ func TestPromptUsesTheShapeAndFindings(t *testing.T) {
 		t.Fatalf("sections out of shape order:\n%s", out)
 	}
 	for _, want := range []string{"AC1: Given a, when b, then c.", "Category: feature. Tags: surface:cli.", "Situation: rework", "unit: TestX: boom",
-		"FAIL TestX", "test: go test ./...", "\"src/**\"", "Never write \".satelle/**\"", "satelle push", "story/sto_12345678"} {
+		"FAIL TestX", "test: go test ./...", "\"src/**\"", "Never write \".satelle/**\"", "\"$SATELLE_BIN\" push", "first on PATH", "story/sto_12345678"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt lacks %q", want)
 		}

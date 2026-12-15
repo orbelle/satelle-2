@@ -95,10 +95,23 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	if result.Kind == "approval" {
+		// The approver is not a second code reviewer (x01 D8): it decides
+		// whether the presentation may go on, on the station's evidence.
+		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
+			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
+	}
 	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
 	writeStory(&b, item)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
+		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 {
+			const tail = 4096
+			if len(out) > tail {
+				out = append([]byte("…\n"), out[len(out)-tail:]...)
+			}
+			fmt.Fprintf(&b, "Output of %s (its last %d bytes at most):\n%s\n", c.Gate, tail, out)
+		}
 	}
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
 	if result.Round > 1 {

@@ -122,13 +122,14 @@ STATUS IN THIS BUILD
 Built: init, validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
 install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
 --observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
-judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, and the driver
-(satelle serve).
+judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
+(satelle serve) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
+satelle help release).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
-Station types not built in this build (validate reports an error for the first four):
+Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
 - action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built yet.
-- action = "select", "merge", "isolate" or "land" (release-train candidate stations): stage 14, not built yet.
-- wait = "..." (e.g. approved = { wait = "candidate" }): waits in the driver until its trigger is built.
+- wait = "..." (e.g. approved = { wait = "candidate" }): the item waits there until something moves it; a release
+  train's select station takes the items waiting at the station it names (satelle help release).

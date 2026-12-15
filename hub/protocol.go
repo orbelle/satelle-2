@@ -93,6 +93,9 @@ type Command struct {
 	Gate        string               `json:"gate,omitempty"`
 	Findings    []string             `json:"findings,omitempty"`
 	Cause       string               `json:"cause,omitempty"`
+	// Workflow names a release train's workflow (train.open).
+	Workflow string             `json:"workflow,omitempty"`
+	Train    *factory.TrainStep `json:"train,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -192,6 +195,26 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
 	case "item.land":
 		err = f.RecordLanding(actor, id, n, c.Revision)
+	case factory.OpPark:
+		err = f.Park(actor, id, c.Evidence)
+	case factory.OpUnpark:
+		err = f.Unpark(actor, id, c.Evidence)
+	case factory.OpTrainOpen:
+		var step factory.TrainStep
+		if c.Train != nil {
+			step = *c.Train
+		}
+		r.Item, err = f.OpenTrain(actor, c.Workflow, c.Member, step)
+		if err == nil {
+			r.ID = r.Item.ID
+		}
+	case factory.OpTrainClaim:
+		r.Item, err = f.ClaimTrain(actor, id)
+	case factory.OpTrainStep:
+		if c.Train == nil {
+			return r, errors.New("missing train step")
+		}
+		err = f.RecordTrain(actor, id, n, *c.Train)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

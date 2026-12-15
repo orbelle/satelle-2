@@ -174,9 +174,14 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	return results, nil
 }
 
+// Blobs stores evidence: a local factory, or a joined replica's hub.
+type Blobs interface {
+	PutBlob(data []byte) (string, error)
+}
+
 // Evaluate runs just the checks of a station without advancing it. The local
 // runner records them together with any reviews in one guarded transaction.
-func Evaluate(ctx context.Context, f *factory.Factory, control string, it *factory.Item, p *policy.Policy, names []string, base, revision string, intake bool) ([]factory.CheckResult, error) {
+func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p *policy.Policy, names []string, base, revision string, intake bool) ([]factory.CheckResult, error) {
 	flow := p.Workflows[it.Workflow]
 	st := flow.Stations[it.Station]
 	var err error
@@ -228,7 +233,7 @@ func Evaluate(ctx context.Context, f *factory.Factory, control string, it *facto
 
 // One queue admission covers all tree checks in the presentation. Report
 // that same delay on each, outside its timeout. No slot for field predicates.
-func executeSuite(ctx context.Context, f *factory.Factory, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
+func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
 	var slot *os.File
 	var queueErr error
 	var queuedMS int64

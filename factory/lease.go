@@ -248,6 +248,7 @@ func cloneItem(it *Item) *Item {
 		c.Run = &r
 	}
 	c.Fields = maps.Clone(it.Fields)
+	c.Train = it.Train.clone()
 	return &c
 }
 
@@ -319,6 +320,11 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
+		}
+		if it.Lease.Train {
+			if err := s.trainDriver(actor); err != nil {
+				return err // a revoked driver role ends the train lease's renewal
+			}
 		}
 		it.Lease.Until = now + 1000*LeaseSeconds
 		s.record(actor, OpRenew, it.ID, it.Station, fmt.Sprint(it.Epoch))

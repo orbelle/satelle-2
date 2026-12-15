@@ -12,7 +12,7 @@ Reference packs embedded as examples in this repository (none can be installed w
     kaikaku           change -> review -> apply: the substrate workflow (validates clean; satelle help kaikaku)
     andon             request policies and the screener (validates clean; satelle help andon)
     jidoka-delivery   backlog -> plan -> code -> unit -> pr -> approval (plan and pr are not built yet; validate errors)
-    release-train     approved PRs -> merge candidate -> integration tests -> release (stage 14 actions not built yet; validate errors)
+    release-train     approved stories -> one candidate -> integration -> fast-forward land (validates clean; satelle help release)
 
 Planned (not embedded in this build): starter (code -> approval -> done).
 
@@ -34,15 +34,17 @@ DIAGNOSTICS
 
 A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
 leaves no-process-route and no-andon; add kaikaku and andon (or write their files) to clear them. In this build,
-jidoka-delivery's plan (outputs and tree-less agent) and pr (action = "rebase") stations, and release-train's
-candidate actions (select, merge, isolate, land), fail satelle validate because they are not built yet.
+jidoka-delivery's plan (outputs and tree-less agent) and pr (action = "rebase") stations fail satelle validate
+because they are not built yet; release-train's actions (select, merge, isolate, land) are built and satelle
+serve performs them, so it validates clean.
 
 WHERE MEMBER COMMANDS GO: a pack's satelle.toml shows commands under members.self, which is right for one repository.
 In a factory, stories sit on a member of their own: declare the commands (test, vet, pr, ...) under that member,
 the one with default_workflow. satelle install --harness claude derives permissions from the commands of every
 member a workflow places stories on, and satelle validate reports a station command none of them declares.
-The shipped scripts (scripts/pr.sh, scripts/land.sh) run as they are for GitHub; edit them for another host.
+scripts/pr.sh runs as it is for GitHub; scripts/land.sh lands locally by a fast-forward push to any Git host and
+documents a forge merge as the alternative where branch protection demands one.
 
 STATUS IN THIS BUILD: satelle pack list, show and add are not built yet (stage 16). Write runnable process files
-by hand from the examples in satelle help start, workflows, gates, judges, kaikaku and andon (omitting unbuilt
-plan, pr and candidate stations); satelle validate checks them the same way.
+by hand from the examples in satelle help start, workflows, gates, judges, kaikaku and andon (omitting the unbuilt
+plan and pr stations); satelle validate checks them the same way.

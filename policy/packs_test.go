@@ -143,9 +143,9 @@ func TestEmbeddedExamples(t *testing.T) {
 			}
 			// Neither example installs Kaikaku or Andon; every gated station
 			// returns, so no-return-path never appears out of the box.
-			// D2: both reference packs include stations not yet built (plan/pr in
-			// jidoka-delivery; select/merge/isolate/land in release-train), which
-			// validate now reports as errors.
+			// D2: jidoka-delivery includes stations not yet built (plan, pr),
+			// which validate reports as errors; release-train's actions are
+			// built (S22) and it validates clean.
 			ds := p.Diagnose(auth)
 			if warnings := ds.Warnings(); len(warnings) != 2 || strings.Contains(warnings.Error(), "no-return-path") {
 				t.Fatal(ds)
@@ -159,10 +159,8 @@ func TestEmbeddedExamples(t *testing.T) {
 				if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), "satelle attach") || !strings.Contains(errs.Error(), `action "rebase"`) {
 					t.Fatalf("expected unbuilt plan/pr errors: %v", errs)
 				}
-			} else {
-				if errs := ds.Errors(); len(errs) != 4 || !strings.Contains(errs.Error(), `action "select"`) || !strings.Contains(errs.Error(), `action "land"`) {
-					t.Fatalf("expected unbuilt release-train errors: %v", errs)
-				}
+			} else if errs := ds.Errors(); len(errs) != 0 {
+				t.Fatalf("release-train does not validate clean: %v", errs)
 			}
 			// Scripts run as shipped: no placeholder is left to fill.
 			scripts, _ := fs.Glob(dir, "scripts/*")

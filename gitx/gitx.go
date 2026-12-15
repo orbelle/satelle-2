@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // Error is a failed git command with its stderr.
@@ -208,10 +210,18 @@ func PushWithLease(dir, remote, branch, from, to string) error {
 	return err
 }
 
+var fetches atomic.Uint64
+
 // Fetch fetches one branch of a remote and returns the commit it fetched.
+// It never reads the shared FETCH_HEAD, which any concurrent fetch in the
+// same repository (another worktree, a driver session, a land command)
+// overwrites: the branch is fetched into a ref of this call's own, read
+// from there and the ref deleted.
 func Fetch(dir, remote, branch string) (string, error) {
-	if _, err := Run(dir, "fetch", "--quiet", "--no-tags", remote, "refs/heads/"+branch); err != nil {
+	own := fmt.Sprintf("refs/satelle/fetch/%d-%d-%d", os.Getpid(), time.Now().UnixNano(), fetches.Add(1))
+	defer func() { _, _ = Run(dir, "update-ref", "-d", own) }()
+	if _, err := Run(dir, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+refs/heads/"+branch+":"+own); err != nil {
 		return "", err
 	}
-	return Commit(dir, "FETCH_HEAD")
+	return Commit(dir, own)
 }

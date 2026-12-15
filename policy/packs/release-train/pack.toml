@@ -1,11 +1,11 @@
 name = "release-train"
 version = "1.0.0"
-description = "Merge approved stories, test and isolate failures, then release a reviewed candidate."
+description = "Hold approved stories, merge them as one candidate, test it, extract a culprit, then land the tested revision locally as a fast-forward of main."
 requires = ["jidoka-delivery"]
 files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts/land.sh", "skills/objective-review.md"]
 [[questions]]
 key = "land"
-prompt = "Command that lands the reviewed candidate through its pull request (default: sh .satelle/scripts/land.sh {pr} {sha}, a GitHub script you may replace)"
+prompt = "Command that lands the tested candidate (default: sh .satelle/scripts/land.sh {sha} {main} {remote}, a local fast-forward push of the tested revision; the script documents a forge merge for hosts whose branch protection demands one)"
 [[questions]]
 key = "integration"
 prompt = "Command that runs integration checks"

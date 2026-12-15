@@ -65,11 +65,16 @@ type Driver struct {
 	// RetryWait is how long a check suite that waited is left before it
 	// runs again (default one minute).
 	RetryWait time.Duration
+	// Train, when set, drives the trains (train.go) beside the
+	// sweep: it runs in the background, one pass at a time, so a long
+	// integration run never holds up dispatch.
+	Train *Train
 
 	mu        sync.Mutex
 	own       map[string]*owned // item -> the session this driver supervises
 	reviewing map[string]bool   // items whose judge station is being reviewed
 	tried     map[string]time.Time
+	training  bool
 	token     string
 	wg        sync.WaitGroup
 }
@@ -208,12 +213,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
+	defer d.train(ctx)
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
 	for _, it := range items(s) {
 		l := it.Lease
-		if l == nil || l.Interactive || l.Until > now || d.supervising(it.ID) {
-			continue // a supervised session's expiry is settled by its supervisor
+		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
+			continue // a supervised session's expiry is settled by its supervisor; a train's is claimed again
 		}
 		held, err := f.Lapse(it.ID, l.Epoch, factory.LapseExpired, redispatch, map[string]any{"until": l.Until})
 		switch {
@@ -235,7 +241,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	for _, it := range s.Items {
 		if o, ok := d.owned(it.ID); ok {
 			counted[it.ID] = o.agent
-		} else if it.Lease != nil && !it.Lease.Interactive && it.Lease.Until > now {
+		} else if takesSlot(it, now) {
 			counted[it.ID] = strings.TrimPrefix(it.Lease.Owner, "agent:")
 		}
 	}
@@ -283,13 +289,16 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if !ok || !declared || st.Terminal {
 			continue
 		}
+		if factory.TrainStation(flow, st) {
+			continue // the train's (train.go)
+		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		switch {
 		case len(st.Outputs) > 0:
 			// Declared outputs are presented with satelle attach: until it
 			// exists nothing may present or advance here.
-			d.wait(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
+			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
 			if d.Judge == nil {
 				if !d.reviewingNow(it.ID) && !slot(it) {
@@ -307,7 +316,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
 			d.checks(ctx, s, it, st)
 		case st.Performed() && !st.Worktree:
-			d.wait(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
+			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
@@ -335,13 +344,42 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				running[sel.Chosen]++
 				live++
 			}
+		case st.Action == "apply":
+			// A person lands a substrate item (satelle land) in this build.
+			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
 		case st.Action != "":
-			d.wait(it, fmt.Sprintf("the %s action is not built yet", st.Action))
+			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":
 			d.wait(it, "waits for "+st.Wait)
 		}
 	}
 	return nil
+}
+
+// train starts a pass of the trains unless one still runs.
+func (d *Driver) train(ctx context.Context) {
+	if d.Train == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.training {
+		d.mu.Unlock()
+		return
+	}
+	d.training = true
+	d.mu.Unlock()
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		defer func() {
+			d.mu.Lock()
+			d.training = false
+			d.mu.Unlock()
+		}()
+		if err := d.Train.Sweep(ctx); err != nil && ctx.Err() == nil {
+			d.logf("train: %v", err)
+		}
+	}()
 }
 
 // judgeStation reports whether any of the station's gates is a judge or an
@@ -353,6 +391,20 @@ func judgeStation(p *kernel.Process, st kernel.Station) bool {
 		}
 	}
 	return false
+}
+
+// hold records once that this build cannot perform the item's station
+// (x01 D2): a hold with the cause, which a person releases with satelle
+// unpark once the build or the workflow changes, instead of a wait the
+// sweep repeats forever.
+func (d *Driver) hold(it *factory.Item, cause string) {
+	wrote, err := d.Factory.DriverHold(it.ID, it.Station, cause)
+	switch {
+	case err != nil:
+		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+	case wrote:
+		d.logf("%s: held at %s: %s", it.ID, it.Station, cause)
+	}
 }
 
 func (d *Driver) wait(it *factory.Item, cause string) {
@@ -847,7 +899,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	}
 	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
 	if d.Bin != "" {
-		env = append(env, "SATELLE_BIN="+d.Bin)
+		// The session's satelle is this driver's binary, first on PATH, so
+		// a satelle of another major version earlier on the host's PATH is
+		// never the one it runs (x01 D4).
+		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	if k.lost() || ctx.Err() != nil {
 		// Nothing is launched once the lease is gone or the driver stops.
@@ -1052,4 +1107,11 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run satelle member add %s --checkout PATH --worktrees PATH", member, member)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+// takesSlot reports whether an item's live lease takes one of the
+// driver's agent slots (max_parallel): an agent's or reviewer's lease does;
+// an interactive session's and a train's do not (a train runs no agent).
+func takesSlot(it *factory.Item, now int64) bool {
+	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
 }

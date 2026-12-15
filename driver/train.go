@@ -1,0 +1,1028 @@
+package driver
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/worktree"
+)
+
+// TrainLedger is what the train needs of the ledger: the local
+// factory on the hub host, or a joined replica whose every write is a hub
+// command (so the hub's lock decides which machine holds a candidate).
+type TrainLedger interface {
+	Snapshot() (*factory.State, error)
+	OpenTrain(actor, workflow, member string, sel factory.TrainStep) (*factory.Item, error)
+	ClaimTrain(actor, id string) (*factory.Item, error)
+	RecordTrain(actor, id string, epoch uint64, step factory.TrainStep) error
+	Renew(actor, id string, epoch uint64) (*factory.Item, error)
+	Release(actor, id string, epoch uint64) error
+	PutBlob(data []byte) (string, error)
+}
+
+// Train drives trains (SPEC 14, appendix A.6): every workflow
+// whose start station selects. It performs the stations no agent performs
+// by their declared action:
+//
+//   - select gathers the items waiting at the declared station by the
+//     declared rule (min, max, max_wait) and opens the member's candidate
+//     under the hub's lock;
+//   - merge merges each carried item's approved revision onto the
+//     member's current main, oldest arrival first, in a candidate worktree,
+//     and pushes the candidate branch; an item that conflicts is extracted;
+//   - a station's check gates run on the candidate revision like any check
+//     gate, with evidence bound to it and the merged revisions; isolate,
+//     when they reject, finds the culprit by rebuilding without one item at
+//     a time and extracts it, or holds the candidate when no single item is
+//     to blame;
+//   - land checks that the remote main is still the candidate's base, runs
+//     the member's declared land command, verifies the remote main is the
+//     candidate revision and records every item done with it; a landing
+//     found on the remote unrecorded is recorded (repair), a moved main
+//     rebuilds the candidate.
+//
+// Each step is one ledger transaction under the candidate's lease, so a
+// driver stopped at any point is resumed by whichever driver claims the
+// candidate next.
+type Train struct {
+	Ledger TrainLedger
+	// Actor is the principal the train acts as: satelle on the hub host, a
+	// joined machine's token principal (role driver) elsewhere.
+	Actor string
+	// Control is the control repository (policy at the applied revision).
+	Control string
+	// Remote is the members' Git remote (default origin).
+	Remote string
+	Log    io.Writer
+	// Tick is how often a held candidate's lease is renewed (default a
+	// third of the lease).
+	Tick time.Duration
+	// RetryWait spaces retries of a candidate that waited (default 1m).
+	RetryWait time.Duration
+	// Lease is how long a granted or renewed train lease lasts as this
+	// driver counts it (default factory.LeaseSeconds), from the moment it
+	// asked: the work stops at nine tenths of it unless a renewal extended
+	// it, whatever the hub's clock says.
+	Lease time.Duration
+	// Now is the clock for max_wait (default time.Now).
+	Now func() time.Time
+
+	mu      sync.Mutex
+	waited  map[string]time.Time
+	cleaned map[string]bool
+}
+
+func (t *Train) logf(format string, a ...any) {
+	if t.Log != nil {
+		t.mu.Lock()
+		fmt.Fprintf(t.Log, format+"\n", a...)
+		t.mu.Unlock()
+	}
+}
+
+func (t *Train) remote() string { return cmp.Or(t.Remote, "origin") }
+
+func (t *Train) lease() time.Duration { return cmp.Or(t.Lease, factory.LeaseSeconds*time.Second) }
+
+func (t *Train) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
+}
+
+// refresher is a joined replica: pull before deciding.
+type refresher interface {
+	Refresh(budget time.Duration, force bool) error
+}
+
+func (t *Train) snapshot() (*factory.State, error) {
+	if r, ok := t.Ledger.(refresher); ok {
+		_ = r.Refresh(5*time.Second, true)
+	}
+	return t.Ledger.Snapshot()
+}
+
+// Sweep opens the candidates whose selection is due and works every
+// unfinished, unheld candidate whose lease is free or this train's, each
+// as far as it can go now.
+func (t *Train) Sweep(ctx context.Context) error {
+	s, err := t.snapshot()
+	if err != nil || s.Policy == nil {
+		return err
+	}
+	pol, err := policy.Load(t.Control, s.Policy.Revision)
+	if err != nil {
+		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Policy.Workflows)) {
+		flow := s.Policy.Workflows[name]
+		if !factory.IsTrain(flow) {
+			continue
+		}
+		for _, member := range t.waitingMembers(s, flow) {
+			if t.candidate(s, name, member) != nil {
+				continue
+			}
+			stories, _ := t.pick(s, flow, flow.Start, member)
+			if len(stories) == 0 {
+				continue
+			}
+			asked := time.Now()
+			it, err := t.Ledger.OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
+			switch {
+			case errors.Is(err, factory.ErrTrainLocked) || err != nil && strings.Contains(err.Error(), factory.ErrTrainLocked.Error()):
+				t.logf("train %s/%s: %v", name, member, err)
+			case err != nil:
+				t.logf("train %s/%s: open: %v", name, member, err)
+			default:
+				t.logf("%s: opened the %s train of %s with %s", it.ID, name, member, strings.Join(stories, ", "))
+				t.work(ctx, pol, it.ID, it.Epoch, asked)
+			}
+		}
+	}
+	if s, err = t.snapshot(); err != nil {
+		return err
+	}
+	for _, it := range trainItems(s) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if it.Done && it.Train != nil && it.Train.Landed != "" {
+			t.cleanup(s, pol, it)
+			continue
+		}
+		if !trainActive(s, it) {
+			continue
+		}
+		if l := it.Lease; l != nil && l.Until > t.now().UnixMilli() {
+			continue // a live lease is its holder's, whoever asks (same actor name included)
+		}
+		t.mu.Lock()
+		last := t.waited[it.ID]
+		t.mu.Unlock()
+		if !last.IsZero() && time.Since(last) < cmp.Or(t.RetryWait, time.Minute) {
+			continue
+		}
+		flow := s.Policy.Workflows[it.Workflow]
+		if st := flow.Stations[it.Station]; st.Action == "select" {
+			if stories, _ := t.pick(s, flow, it.Station, it.Member); len(stories) == 0 {
+				continue // nothing due: no claim
+			}
+		}
+		asked := time.Now()
+		claimed, err := t.Ledger.ClaimTrain(t.Actor, it.ID)
+		if err != nil {
+			t.logf("%s: claim: %v", it.ID, err)
+			continue
+		}
+		t.work(ctx, pol, claimed.ID, claimed.Epoch, asked)
+	}
+	return nil
+}
+
+// trainItems lists the items on train workflows, by ID.
+func trainItems(s *factory.State) []*factory.Item {
+	var out []*factory.Item
+	for _, it := range s.Items {
+		if flow, ok := s.Policy.Workflows[it.Workflow]; ok && factory.IsTrain(flow) {
+			out = append(out, it)
+		}
+	}
+	slices.SortFunc(out, func(a, b *factory.Item) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+func trainActive(s *factory.State, it *factory.Item) bool {
+	if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil {
+		return false
+	}
+	flow := s.Policy.Workflows[it.Workflow]
+	st := flow.Stations[it.Station]
+	return factory.TrainStation(flow, st) && !st.Terminal
+}
+
+// candidate is the member's unfinished, unheld candidate on workflow.
+func (t *Train) candidate(s *factory.State, workflow, member string) *factory.Item {
+	for _, it := range trainItems(s) {
+		if it.Workflow == workflow && it.Member == member && it.Station != "" && !it.Done && !it.Cancelled && it.Hold == nil {
+			return it
+		}
+	}
+	return nil
+}
+
+// waitingMembers are the members with an item at flow's select station.
+func (t *Train) waitingMembers(s *factory.State, flow kernel.Flow) []string {
+	sel := factory.TrainSelection(flow)
+	seen := map[string]bool{}
+	for _, it := range s.Items {
+		if it.Station == sel.Station && (sel.Kind == "" || it.Kind == sel.Kind) && it.Station != "" && !it.Done && !it.Cancelled {
+			seen[it.Member] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// pick applies the select rule at station at of flow for member: the
+// eligible items oldest first; a fresh candidate needs min of them or the
+// oldest to have waited max_wait, a replacement for a held candidate goes
+// ahead with what there is. It says why when nothing is due.
+func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]string, string) {
+	sel := flow.Stations[at].Select
+	carried := s.TrainCarrying()
+	type waiting struct {
+		id  string
+		seq uint64
+		at  time.Time
+	}
+	var ready []waiting
+	for _, it := range s.Items {
+		if it.Station != sel.Station || it.Member != member || sel.Kind != "" && it.Kind != sel.Kind ||
+			it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || it.Git == nil || it.Git.Pushed == "" || carried[it.ID] != "" {
+			continue
+		}
+		seq, when := s.Arrived(it.ID)
+		ready = append(ready, waiting{it.ID, seq, when})
+	}
+	if len(ready) == 0 {
+		return nil, "no item waits at " + sel.Station
+	}
+	slices.SortFunc(ready, func(a, b waiting) int {
+		if a.seq != b.seq {
+			return cmp.Compare(a.seq, b.seq)
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	replacement := false
+	for _, it := range s.Items {
+		if it.Workflow == flow.Name && it.Member == member && it.Hold != nil && !it.Cancelled && !it.Done {
+			replacement = true
+		}
+	}
+	due := replacement || len(ready) >= max(sel.Min, 1)
+	if !due && sel.MaxWait != "" {
+		if d, err := time.ParseDuration(sel.MaxWait); err == nil && !ready[0].at.IsZero() && t.now().Sub(ready[0].at) >= d {
+			due = true
+		}
+	}
+	if !due {
+		return nil, fmt.Sprintf("%d of min %d waiting; the oldest since %s (max_wait %s)", len(ready), sel.Min, ready[0].at.UTC().Format(time.RFC3339), cmp.Or(sel.MaxWait, "none"))
+	}
+	if sel.Max > 0 && len(ready) > sel.Max {
+		ready = ready[:sel.Max]
+	}
+	out := make([]string, len(ready))
+	for i, w := range ready {
+		out[i] = w.id
+	}
+	return out, ""
+}
+
+// trainLease is this driver's count of a train lease it holds: the
+// work's context is cancelled once the lease lapses (nine tenths of Lease
+// after the last grant or renewal was asked for) or is fenced, so nothing
+// runs on a lease another machine may have claimed.
+type trainLease struct {
+	t      *Train
+	id     string
+	epoch  uint64
+	lapse  *time.Timer
+	cancel context.CancelFunc
+}
+
+func (l *trainLease) granted(asked time.Time) {
+	l.lapse.Reset(time.Until(asked.Add(l.t.lease() * 9 / 10)))
+}
+
+// renew extends the lease at the hub and counts it from when it asked.
+func (l *trainLease) renew() error {
+	asked := time.Now()
+	if _, err := l.t.Ledger.Renew(l.t.Actor, l.id, l.epoch); err != nil {
+		return err
+	}
+	l.granted(asked)
+	return nil
+}
+
+// work takes the candidate as far as it goes now under the lease of
+// epoch (granted as asked at asked), renewing it meanwhile and releasing
+// it after. The work stops when the lease is fenced or lapses unrenewed.
+func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch uint64, asked time.Time) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	l := &trainLease{t: t, id: id, epoch: epoch, cancel: cancel}
+	l.lapse = time.AfterFunc(time.Until(asked.Add(t.lease()*9/10)), func() {
+		t.logf("%s: train lease epoch %d lapsed unrenewed; its work stops", id, epoch)
+		cancel()
+	})
+	defer l.lapse.Stop()
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tick := time.NewTicker(cmp.Or(t.Tick, t.lease()/3))
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			if err := l.renew(); err != nil {
+				if errors.Is(err, factory.ErrFenced) || strings.Contains(err.Error(), "lease") || strings.Contains(err.Error(), "role") {
+					t.logf("%s: train lease epoch %d lost: %v", id, epoch, err)
+					cancel()
+					return
+				}
+				t.logf("%s: renewal of train epoch %d: %v", id, epoch, err)
+			}
+		}
+	}()
+	defer func() {
+		close(done)
+		wg.Wait()
+		if s, err := t.Ledger.Snapshot(); err == nil {
+			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
+				_ = t.Ledger.Release(t.Actor, id, epoch)
+			}
+		}
+	}()
+	for range 64 {
+		if ctx.Err() != nil {
+			return
+		}
+		s, err := t.snapshot()
+		if err != nil {
+			t.logf("%s: %v", id, err)
+			return
+		}
+		if s.Policy != nil && s.Policy.Revision != pol.Revision {
+			// A policy applied while the candidate ran: its gates, commands
+			// and members are read from the applied revision, never a stale one.
+			p, err := policy.Load(t.Control, s.Policy.Revision)
+			if err != nil {
+				t.logf("%s: applied policy %s: %v", id, short(s.Policy.Revision), err)
+				return
+			}
+			pol = p
+		}
+		it := s.Items[id]
+		if it == nil || !trainActive(s, it) || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != t.Actor {
+			if it != nil && it.Done && it.Train != nil && it.Train.Landed != "" {
+				t.cleanup(s, pol, it)
+			}
+			return
+		}
+		x := &step{t: t, ctx: ctx, s: s, pol: pol, it: it, epoch: epoch, lease: l}
+		x.flow = s.Policy.Workflows[it.Workflow]
+		x.st = x.flow.Stations[it.Station]
+		moved, err := x.run()
+		if err != nil {
+			t.logf("%s: at %s: %v", id, it.Station, err)
+			return
+		}
+		if !moved {
+			return
+		}
+	}
+}
+
+// step is one station's work on one candidate as the ledger had it.
+type step struct {
+	t     *Train
+	ctx   context.Context
+	s     *factory.State
+	pol   *policy.Policy
+	it    *factory.Item
+	flow  kernel.Flow
+	st    kernel.Station
+	epoch uint64
+	lease *trainLease
+
+	checkout, root, main string
+}
+
+func (x *step) record(st factory.TrainStep) error {
+	if err := x.ctx.Err(); err != nil {
+		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
+	}
+	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+	if err == nil {
+		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
+	}
+	return err
+}
+
+// space spaces this candidate's next attempt by RetryWait.
+func (x *step) space() {
+	x.t.mu.Lock()
+	if x.t.waited == nil {
+		x.t.waited = map[string]time.Time{}
+	}
+	x.t.waited[x.it.ID] = time.Now()
+	x.t.mu.Unlock()
+}
+
+// wait records a wait once per cause and spaces this candidate's retries.
+func (x *step) wait(cause, why string) (bool, error) {
+	x.space()
+	x.t.logf("%s: waits at %s: %s: %s", x.it.ID, x.it.Station, cause, why)
+	return false, x.record(factory.TrainStep{Step: factory.StepWait, Cause: cause, Why: why})
+}
+
+func (x *step) hold(cause, why string, evidence any) (bool, error) {
+	blob := ""
+	if evidence != nil {
+		b, _ := json.Marshal(evidence)
+		blob, _ = x.t.Ledger.PutBlob(b)
+	}
+	return true, x.record(factory.TrainStep{Step: factory.StepHold, Cause: cause, Why: why, Evidence: blob})
+}
+
+func (x *step) run() (bool, error) {
+	x.t.mu.Lock()
+	delete(x.t.waited, x.it.ID)
+	x.t.mu.Unlock()
+	if x.st.Action != "select" && x.st.Action != "" || len(x.st.Gates) > 0 {
+		checkout, root, err := trainPlace(x.t.Control, x.it.Member)
+		if err != nil {
+			return x.wait("place", err.Error())
+		}
+		x.checkout, x.root = checkout, root
+		x.main = cmp.Or(x.pol.Members[x.it.Member].Main, "main")
+	}
+	switch {
+	case x.st.Action == "select":
+		stories, why := x.t.pick(x.s, x.flow, x.it.Station, x.it.Member)
+		if len(stories) == 0 {
+			x.t.logf("%s: at %s: %s", x.it.ID, x.it.Station, why)
+			return false, nil
+		}
+		return true, x.record(factory.TrainStep{Step: factory.StepSelect, Stories: stories})
+	case x.it.Train != nil && x.it.Train.Failed != "" && x.it.Train.Failed == x.it.Train.Revision:
+		return x.isolate()
+	case x.st.Action == "merge":
+		return x.merge()
+	case x.st.Action == "land" && (len(x.st.Gates) == 0 || x.it.Train.PassedOn(x.it.Station, x.s.Policy.Revision)):
+		return x.land()
+	case len(x.st.Gates) > 0:
+		return x.test()
+	case x.st.Wait != "":
+		return false, nil
+	}
+	return x.hold("not-built", fmt.Sprintf("station %s declares action %q, which the train does not perform (it performs %s)",
+		x.it.Station, x.st.Action, strings.Join(factory.TrainActions, ", ")), nil)
+}
+
+// trainPlace is the member's checkout and worktree root on this host.
+func trainPlace(control, member string) (string, string, error) {
+	local, err := policy.LoadLocal(control)
+	if err != nil {
+		return "", "", err
+	}
+	m := local.Members[member]
+	if m.Checkout == "" && member == "self" {
+		m.Checkout = control
+	}
+	if m.Checkout == "" || m.Worktrees == "" {
+		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run satelle member add %s --checkout PATH --worktrees PATH", member, member)
+	}
+	return m.Checkout, m.Worktrees, nil
+}
+
+// identity gives merge commits an author when the host has none set.
+func identity(dir string) []string {
+	if _, err := gitx.Run(dir, "config", "user.email"); err == nil {
+		return nil
+	}
+	return []string{"GIT_AUTHOR_NAME=Satelle", "GIT_AUTHOR_EMAIL=satelle@localhost", "GIT_COMMITTER_NAME=Satelle", "GIT_COMMITTER_EMAIL=satelle@localhost"}
+}
+
+// tree makes dir a clean detached worktree of checkout at rev.
+func tree(checkout, dir, rev string) error {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return err
+		}
+		_, err := gitx.Run(checkout, "worktree", "add", "--quiet", "--detach", dir, rev)
+		return err
+	}
+	common, err := gitx.CommonDir(checkout)
+	if err != nil {
+		return err
+	}
+	if c, err := gitx.CommonDir(dir); err != nil || c != common {
+		return fmt.Errorf("%s exists and is not a worktree of %s; move it aside", dir, checkout)
+	}
+	_, _ = gitx.Run(dir, "merge", "--abort")
+	for _, args := range [][]string{{"reset", "--quiet", "--hard"}, {"clean", "-ffdxq"}, {"checkout", "--quiet", "--detach", rev}} {
+		if _, err := gitx.Run(dir, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fetchMain fetches the member's main from the remote: its tip, and the
+// object locally.
+func (x *step) fetchMain() (string, error) {
+	return gitx.Fetch(x.checkout, x.t.remote(), x.main)
+}
+
+// have makes sure rev is in the checkout, fetching branch if not.
+func (x *step) have(rev, branch string) bool {
+	if gitx.HasCommit(x.checkout, rev) {
+		return true
+	}
+	_, _ = gitx.Run(x.checkout, "fetch", "--quiet", "--no-tags", x.t.remote(), "+refs/heads/"+branch+":refs/remotes/"+x.t.remote()+"/"+branch)
+	return gitx.HasCommit(x.checkout, rev)
+}
+
+// build merges stories (their approved revisions, in order) onto base in
+// dir. It returns the merged revision, or the story that could not merge
+// with why and whether it was a conflict (else an infrastructure failure).
+func (x *step) build(dir, base string, stories []string, revisions map[string]string) (rev, bad, why string, conflict bool, err error) {
+	if err := tree(x.checkout, dir, base); err != nil {
+		return "", "", "", false, err
+	}
+	env := identity(x.checkout)
+	for _, id := range stories {
+		r := revisions[id]
+		if !x.have(r, itemBranch(x.s, id)) {
+			return "", id, fmt.Sprintf("the approved revision %s of %s is neither in %s nor on %s", short(r), id, x.checkout, x.t.remote()), true, nil
+		}
+		title := id
+		if it := x.s.Items[id]; it != nil && it.Fields["title"] != "" {
+			title = id + ": " + it.Fields["title"]
+		}
+		out, err := gitx.Raw(dir, env, "merge", "--no-ff", "--no-edit", "-m", "Merge "+title, r)
+		if err != nil {
+			unmerged, _ := gitx.Run(dir, "diff", "--name-only", "--diff-filter=U")
+			_, _ = gitx.Run(dir, "merge", "--abort")
+			text := strings.TrimSpace(string(out) + "\n" + err.Error())
+			if unmerged != "" || strings.Contains(text, "CONFLICT") {
+				return "", id, fmt.Sprintf("%s conflicts with main and the stories merged before it:\n%s", id, text), true, nil
+			}
+			return "", id, text, false, nil
+		}
+	}
+	rev, err = gitx.Commit(dir, "HEAD")
+	return rev, "", "", false, err
+}
+
+// extract sends story out of the candidate with evidence as its finding.
+// output, when given, is the plain failing text the story's rework sees
+// (a gate rejection's own output is found by the ledger).
+func (x *step) extract(story, cause, why string, evidence any, findings []factory.Finding, output string) (bool, error) {
+	b, _ := json.Marshal(evidence)
+	blob, err := x.t.Ledger.PutBlob(b)
+	if err != nil {
+		return false, err
+	}
+	text := ""
+	if output != "" {
+		if text, err = x.t.Ledger.PutBlob([]byte(output)); err != nil {
+			return false, err
+		}
+	}
+	if len(findings) == 0 {
+		findings = []factory.Finding{{ID: x.it.Workflow + ":" + cause, Text: firstLine(why)}}
+	}
+	return true, x.record(factory.TrainStep{Step: factory.StepExtract, Story: story, Cause: cause, Why: why, Evidence: blob, Findings: findings, Output: text})
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return line
+}
+
+// merge builds the candidate from the member's current main and pushes its
+// branch so any machine can test and land it.
+func (x *step) merge() (bool, error) {
+	t := x.it.Train
+	if t == nil || len(t.Stories) == 0 {
+		return x.hold("empty", "the candidate carries no story to merge", nil)
+	}
+	base, err := x.fetchMain()
+	if err != nil {
+		return x.wait("fetch", fmt.Sprintf("the member main %s cannot be fetched from %s: %v", x.main, x.t.remote(), err))
+	}
+	dir := filepath.Join(x.root, x.it.ID)
+	rev, bad, why, conflict, err := x.build(dir, base, t.Stories, t.Revisions)
+	switch {
+	case err != nil:
+		return x.wait("merge", err.Error())
+	case bad != "" && conflict:
+		return x.extract(bad, "conflict", why, map[string]any{"candidate": x.it.ID, "base": base, "story": bad,
+			"approved": t.Revisions[bad], "merged_before": t.Stories[:slices.Index(t.Stories, bad)], "output": why}, nil, why)
+	case bad != "":
+		return x.wait("merge", why)
+	}
+	// Each build has its own ref, derived from the candidate and the
+	// revision, pushed only where none exists: no ref is ever moved, so a
+	// fenced or stale driver cannot overwrite what another pushed.
+	branch := factory.TrainBranch(x.it.Kind, x.it.ID, rev)
+	tip, err := gitx.RemoteTip(x.checkout, x.t.remote(), branch)
+	switch {
+	case err != nil:
+		return x.wait("push", fmt.Sprintf("the candidate ref %s cannot be read on %s: %v", branch, x.t.remote(), err))
+	case tip == rev:
+		// pushed by an attempt that stopped before recording it
+	case tip != "":
+		return x.hold("candidate-ref", fmt.Sprintf("the candidate ref %s is on %s at %s, not at the build %s; a candidate ref is never moved", branch, x.t.remote(), short(tip), short(rev)), nil)
+	default:
+		if err := gitx.PushWithLease(x.checkout, x.t.remote(), branch, "", rev); err != nil {
+			return x.wait("push", fmt.Sprintf("the candidate ref %s cannot be pushed: %v", branch, err))
+		}
+	}
+	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
+}
+
+// gates runs the station's check gates on revision (built on base).
+func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
+	for _, g := range x.st.Gates {
+		if k := x.pol.Gates[g].Kind; k != "check" {
+			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
+		}
+	}
+	return gate.Evaluate(x.ctx, x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+}
+
+// test runs the station's gates on the candidate revision and records them.
+func (x *step) test() (bool, error) {
+	t := x.it.Train
+	if t == nil || t.Revision == "" {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: "no candidate revision"})
+	}
+	if !x.have(t.Revision, t.Branch) {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: "the candidate revision " + short(t.Revision) + " is not on " + x.t.remote()})
+	}
+	results, err := x.gates(t.Base, t.Revision)
+	if err != nil {
+		if strings.Contains(err.Error(), "check gates only") {
+			return x.hold("not-built", err.Error(), nil)
+		}
+		return x.wait("gates", err.Error())
+	}
+	for _, r := range results {
+		if r.Result == "wait" {
+			// The tested step keeps the gate's wait; the retry is spaced
+			// here, with no second wait overwriting it.
+			err := x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+			x.space()
+			x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
+			return false, err
+		}
+	}
+	return true, x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+}
+
+// rebuild is one isolation rebuild: the candidate without one story.
+type rebuild struct {
+	Without  string   `json:"without"`
+	Stories  []string `json:"stories"`
+	Revision string   `json:"revision,omitempty"`
+	Result   string   `json:"result"`
+	Outputs  []string `json:"outputs,omitempty"`
+	Why      string   `json:"why,omitempty"`
+}
+
+func passed(results []factory.CheckResult) (bool, bool) {
+	ok, wait := true, false
+	for _, r := range results {
+		switch r.Result {
+		case "wait":
+			wait = true
+		case "reject":
+			if r.Mode == kernel.Enforce {
+				ok = false
+			}
+		}
+	}
+	return ok, wait
+}
+
+// isolate finds the story that breaks the candidate's enforced gates: a
+// single story is its own culprit; otherwise the candidate is rebuilt
+// without one story at a time and the one whose absence alone passes is
+// the culprit. No single culprit (an interaction, several failures) blames
+// no story: the candidate holds and a replacement is built from the other
+// waiting stories. Rounds bound the extractions of one candidate.
+func (x *step) isolate() (bool, error) {
+	t := x.it.Train
+	failing := x.failure()
+	if x.st.Rounds > 0 && x.it.Rejections[x.it.Station] >= x.st.Rounds {
+		return x.hold("rounds", fmt.Sprintf("%d extractions at %s reached its rounds (%d); the candidate still fails", x.it.Rejections[x.it.Station], x.it.Station, x.st.Rounds), failing)
+	}
+	if len(t.Stories) == 1 {
+		return x.extract(t.Stories[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s with only %s in it", x.it.ID, short(t.Revision), x.it.Station, t.Stories[0]),
+			map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing}, failing.Findings, "")
+	}
+	var probes []rebuild
+	var culprits []string
+	for i, without := range t.Stories {
+		rest := append(slices.Clone(t.Stories[:i]), t.Stories[i+1:]...)
+		p := rebuild{Without: without, Stories: rest}
+		dir := filepath.Join(x.root, x.it.ID+"-probe")
+		rev, bad, why, _, err := x.build(dir, t.Base, rest, t.Revisions)
+		switch {
+		case err != nil:
+			return x.wait("isolate", fmt.Sprintf("rebuilding without %s: %v", without, err))
+		case bad != "":
+			p.Result, p.Why = "unbuilt", why
+		default:
+			p.Revision = rev
+			results, err := x.gates(t.Base, rev)
+			if err != nil {
+				return x.wait("isolate", err.Error())
+			}
+			ok, wait := passed(results)
+			if wait {
+				return x.wait("isolate", "a gate waits while rebuilding without "+without)
+			}
+			p.Result = map[bool]string{true: "pass", false: "reject"}[ok]
+			for _, r := range results {
+				p.Outputs = append(p.Outputs, r.Gate+"="+r.Result+" "+r.Output)
+			}
+			if ok {
+				culprits = append(culprits, without)
+			}
+		}
+		probes = append(probes, p)
+	}
+	_, _ = gitx.Run(x.checkout, "worktree", "remove", "--force", filepath.Join(x.root, x.it.ID+"-probe"))
+	evidence := map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing, "probes": probes}
+	if len(culprits) == 1 {
+		return x.extract(culprits[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s; rebuilt without %s it passes", x.it.ID, short(t.Revision), x.it.Station, culprits[0]),
+			evidence, failing.Findings, "")
+	}
+	cause := "interaction"
+	if len(culprits) > 1 {
+		cause = "ambiguous"
+	}
+	return x.hold(cause, fmt.Sprintf("candidate %s fails %s and no single story is to blame (%d of %d rebuilds without one story pass)", x.it.ID, x.it.Station, len(culprits), len(t.Stories)), evidence)
+}
+
+// failing is the rejected gate results recorded on the candidate revision.
+type failing struct {
+	Gates    []string          `json:"gates"`
+	Outputs  []string          `json:"outputs"`
+	Findings []factory.Finding `json:"findings,omitempty"`
+}
+
+func (x *step) failure() failing {
+	var f failing
+	for i := len(x.s.Events) - 1; i >= 0; i-- {
+		e := x.s.Events[i]
+		if e.Subject != x.it.ID || e.Operation != factory.OpGateResult {
+			continue
+		}
+		var r factory.CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &r) != nil || r.Revision != x.it.Train.Revision {
+			break
+		}
+		if r.Result == "reject" {
+			f.Gates = append(f.Gates, r.Gate)
+			f.Outputs = append(f.Outputs, r.Output)
+			f.Findings = append(f.Findings, r.Findings...)
+		}
+	}
+	return f
+}
+
+// land fast-forwards the member main to the candidate revision with the
+// member's declared land command, refused unless the remote main is still
+// the candidate's base; a main already at the revision is a landing to
+// record (a driver stopped between push and record).
+func (x *step) land() (bool, error) {
+	t := x.it.Train
+	for _, gated := range factory.GatedStations(x.flow, x.it.Station) {
+		if !t.PassedOn(gated, x.s.Policy.Revision) {
+			return true, x.record(factory.TrainStep{Step: factory.StepRebuild,
+				Cause: fmt.Sprintf("the candidate revision has no enforced pass of the gates of %s under the applied policy %s", gated, short(x.s.Policy.Revision))})
+		}
+	}
+	tip, err := x.fetchMain()
+	if err != nil {
+		return x.wait("fetch", fmt.Sprintf("the member main %s cannot be fetched from %s: %v", x.main, x.t.remote(), err))
+	}
+	if landed, _ := x.contains(tip, t.Revision); landed {
+		return x.landed(tip, true, "")
+	}
+	if tip != t.Base {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("main moved from %s to %s", short(t.Base), short(tip))})
+	}
+	// Another machine may have built and tested the candidate: fetch its
+	// revision from its ref before judging it.
+	if !x.have(t.Revision, t.Branch) {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("the candidate revision %s is neither in %s nor on %s", short(t.Revision), x.checkout, x.t.remote())})
+	}
+	if ok, err := gitx.IsAncestor(x.checkout, t.Base, t.Revision); err != nil || !ok {
+		return x.hold("not-fast-forward", fmt.Sprintf("the candidate revision %s does not descend from its base %s", short(t.Revision), short(t.Base)), nil)
+	}
+	command := strings.TrimSpace(x.pol.Members[x.it.Member].Commands[x.st.Command])
+	if x.st.Command == "" || command == "" {
+		return x.hold("no-land-command", fmt.Sprintf("station %s names no land command member %s declares", x.it.Station, x.it.Member), nil)
+	}
+	// The land command runs only under a lease renewed just now, so it
+	// cannot run while another machine may hold the candidate.
+	if err := x.ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := x.lease.renew(); err != nil {
+		return false, fmt.Errorf("the train lease could not be renewed before landing; not landing: %w", err)
+	}
+	out, runErr := x.runLand(command)
+	after, err := x.fetchMain()
+	if err != nil {
+		return x.wait("fetch", fmt.Sprintf("after the land command the member main cannot be fetched: %v", err))
+	}
+	if landed, _ := x.contains(after, t.Revision); landed {
+		return x.landed(after, false, out)
+	}
+	if after != t.Base {
+		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("main moved from %s to %s while landing", short(t.Base), short(after))})
+	}
+	blob, _ := x.t.Ledger.PutBlob([]byte(out))
+	why := "the land command left main at the base"
+	if runErr != nil {
+		why = "the land command failed: " + runErr.Error()
+	}
+	// The next attempt waits for a later sweep (RetryWait), not this loop.
+	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "land", Why: why, Evidence: blob})
+	x.space()
+	return false, err
+}
+
+// contains reports whether main tip has the candidate revision: equal, or
+// a descendant (someone built on the landed main before it was recorded).
+func (x *step) contains(tip, rev string) (bool, error) {
+	if tip == rev {
+		return true, nil
+	}
+	if rev == "" || !gitx.HasCommit(x.checkout, rev) {
+		return false, nil
+	}
+	return gitx.IsAncestor(x.checkout, rev, tip)
+}
+
+func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
+	t := x.it.Train
+	blob := ""
+	if output != "" {
+		blob, _ = x.t.Ledger.PutBlob([]byte(output))
+	}
+	why := "main is at " + short(tip)
+	if repaired {
+		why = "main already contains the candidate revision: a landing pushed but not recorded"
+	}
+	if err := x.record(factory.TrainStep{Step: factory.StepLanded, Revision: t.Revision, Repaired: repaired, Why: why, Evidence: blob}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// LandVars are the placeholders a land command may use.
+func landVars(it *factory.Item, remote, main string) map[string]string {
+	return map[string]string{"{sha}": it.Train.Revision, "{main}": main, "{remote}": remote, "{base}": it.Train.Base,
+		"{item}": it.ID, "{branch}": it.Train.Branch}
+}
+
+func (x *step) runLand(command string) (string, error) {
+	vars := landVars(x.it, x.t.remote(), x.main)
+	var pairs []string
+	for k, v := range vars {
+		pairs = append(pairs, k, shellQuote(v))
+	}
+	expanded := strings.NewReplacer(pairs...).Replace(command)
+	cmd := exec.CommandContext(x.ctx, "sh", "-c", expanded)
+	cmd.Dir = x.checkout
+	// The lease ending kills the command and everything it started.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	env := []string{}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "SATELLE_") && !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "SATELLE_ITEM="+x.it.ID, "SATELLE_SHA="+vars["{sha}"], "SATELLE_MAIN="+x.main,
+		"SATELLE_REMOTE="+x.t.remote(), "SATELLE_BASE="+vars["{base}"], "SATELLE_BRANCH="+vars["{branch}"])
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	x.t.logf("%s: land command %q: %v", x.it.ID, expanded, err)
+	return out.String(), err
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+// cleanup removes a landed candidate's story worktrees and branches (local
+// and, when still at the approved revision, remote) and its own worktree
+// and branch. It is best effort and runs once per landed candidate per
+// driver process; what it cannot remove is logged and left.
+func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) {
+	t.mu.Lock()
+	if t.cleaned == nil {
+		t.cleaned = map[string]bool{}
+	}
+	if t.cleaned[it.ID] {
+		t.mu.Unlock()
+		return
+	}
+	t.cleaned[it.ID] = true
+	t.mu.Unlock()
+	checkout, root, err := trainPlace(t.Control, it.Member)
+	if err != nil {
+		return
+	}
+	landed := it.Train.Landed
+	remove := func(dir string) {
+		if _, err := os.Stat(dir); err != nil {
+			return
+		}
+		if _, err := gitx.Run(checkout, "worktree", "remove", dir); err != nil {
+			t.logf("%s: %s kept: %v", it.ID, dir, err)
+		}
+	}
+	// A remote branch is deleted only when the caller names the commit it
+	// must still be at, and never a member's main.
+	protected := map[string]bool{"": true, "HEAD": true, "main": true}
+	for _, m := range pol.Members {
+		protected[cmp.Or(m.Main, "main")] = true
+	}
+	deleteRemote := func(branch, at string) {
+		if at == "" || protected[branch] {
+			t.logf("%s: remote branch %q not deleted: it is protected or no expected commit is known", it.ID, branch)
+			return
+		}
+		tip, err := gitx.RemoteTip(checkout, t.remote(), branch)
+		if err != nil || tip == "" || tip != at {
+			return
+		}
+		if _, err := gitx.Run(checkout, "push", "--porcelain", "--no-follow-tags", "--force-with-lease=refs/heads/"+branch+":"+tip, t.remote(), ":refs/heads/"+branch); err != nil {
+			t.logf("%s: remote branch %s kept: %v", it.ID, branch, err)
+		}
+	}
+	runtime := filepath.Join(t.Control, ".satelle", "runtime")
+	for _, id := range it.Train.Stories {
+		remove(filepath.Join(root, id))
+		branch := itemBranch(s, id)
+		if tip, err := gitx.Commit(checkout, "refs/heads/"+branch); err == nil {
+			if ok, _ := gitx.IsAncestor(checkout, tip, landed); ok {
+				_, _ = gitx.Run(checkout, "branch", "--quiet", "-D", branch)
+			} else {
+				t.logf("%s: local %s kept: it has commits the landing does not", it.ID, branch)
+			}
+		}
+		// Only a story the landing finished, on the branch the hub
+		// recorded for it, at its approved revision.
+		if story := s.Items[id]; story != nil && story.Done && story.Git != nil && (story.Git.Branch == "" || story.Git.Branch == branch) {
+			deleteRemote(branch, it.Train.Revisions[id])
+		}
+		if l, err := worktree.Read(runtime, id); err == nil {
+			_ = worktree.Remove(runtime, id, l.Epoch)
+		}
+	}
+	remove(filepath.Join(root, it.ID))
+	// The candidate's own refs, each at the build it was pushed for.
+	for _, ref := range slices.Sorted(maps.Keys(it.Train.Refs)) {
+		if factory.TrainBranchOf(it.Kind, it.ID, ref) {
+			deleteRemote(ref, it.Train.Refs[ref])
+		}
+	}
+	_, _ = gitx.Run(checkout, "worktree", "prune")
+	t.logf("%s: cleaned the landed stories' worktrees and branches", it.ID)
+}
+
+// itemBranch is the branch the hub recorded for a carried item.
+func itemBranch(s *factory.State, id string) string {
+	if it := s.Items[id]; it != nil && it.Git != nil && it.Git.Branch != "" {
+		return it.Git.Branch
+	}
+	return gitx.StoryBranch(id)
+}
