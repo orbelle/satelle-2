@@ -289,8 +289,10 @@ func TestReconcileThroughAChangedCheckStation(t *testing.T) {
 	if it := s.Items[id]; it.Station != "approval" || len(it.Rejections) != 0 {
 		t.Fatalf("after unit: %+v", it)
 	}
+	// The presentation keeps the station that made it (code), so unit stays
+	// between it and approval for the next policy's comparison.
 	pres, ok := s.ReviewPresentation(id)
-	if !ok || pres.Policy != revB || pres.Station != "unit" {
+	if !ok || pres.Policy != revB || pres.Station != "code" || pres.By != "satelle" {
 		t.Fatalf("review presentation %+v (%v)", pres, ok)
 	}
 	if err := f.RecordReviews(s, id, approvalResult(t, f, s, id, "pass")); err != nil {
@@ -298,6 +300,112 @@ func TestReconcileThroughAChangedCheckStation(t *testing.T) {
 	}
 	if it := snap(t, f).Items[id]; it.Station != "approved" {
 		t.Fatalf("after the review at %s", it.Station)
+	}
+}
+
+// AC1, AC4, AC5 (cold-review rework): after a check station re-presented a
+// story under revB, a further policy that changes that same check station
+// routes the story back to it again, in the preview and in the driver's
+// plan, instead of re-presenting it past the change.
+func TestReconcileAgainAfterACheckedRepresentation(t *testing.T) {
+	f, id, p := atApproval(t)
+	old := ProcessView(revA, p)
+	next := reviewProcess(reviewFlow(2))
+	next.Gates["unit"] = kernel.Gate{Kind: "check", Command: "unit", Timeout: "9m"}
+	apply(t, f, next, revB)
+	if _, r := reconcile(t, f, id, &old); r.To != "unit" {
+		t.Fatalf("plan %+v", r)
+	}
+	passUnit(t, f, id, revB)
+	s := snap(t, f)
+	if it := s.Items[id]; it.Station != "approval" {
+		t.Fatalf("after unit at %s", it.Station)
+	}
+	// revC changes unit's gate again.
+	third := reviewProcess(reviewFlow(3))
+	third.Gates["unit"] = kernel.Gate{Kind: "check", Command: "unit", Timeout: "12m"}
+	preview := PreviewReconciles(s, third, revC, nil)
+	if len(preview) != 1 || preview[0].To != "unit" || preview[0].At != "code" || !strings.Contains(preview[0].Why, "definition of gate unit") {
+		t.Fatalf("preview %+v", preview)
+	}
+	revBView := ProcessView(revB, next)
+	apply(t, f, third, revC)
+	_, r := reconcile(t, f, id, &revBView)
+	if r.To != "unit" || r.Presented != revB {
+		t.Fatalf("plan after revC %+v", r)
+	}
+	if it := snap(t, f).Items[id]; it.Station != "unit" || len(it.Rejections) != 0 {
+		t.Fatalf("after the second reconcile: %+v", it)
+	}
+}
+
+// AC2 (cold-review rework): a re-presentation by reconciliation keeps the
+// presenting station too, so a later change of unit is still found.
+func TestRepresentationKeepsThePresentingStation(t *testing.T) {
+	f, id, p := atApproval(t)
+	old := ProcessView(revA, p)
+	next := reviewProcess(reviewFlow(2))
+	apply(t, f, next, revB)
+	if _, r := reconcile(t, f, id, &old); r.To != "" {
+		t.Fatalf("plan %+v", r)
+	}
+	s := snap(t, f)
+	if pres, ok := s.ReviewPresentation(id); !ok || pres.Station != "code" || pres.Policy != revB {
+		t.Fatalf("re-presentation %+v (%v)", pres, ok)
+	}
+	third := reviewProcess(reviewFlow(3))
+	third.Gates["unit"] = kernel.Gate{Kind: "check", Command: "unit", Timeout: "12m"}
+	if got := PreviewReconciles(s, third, revC, nil); len(got) != 1 || got[0].To != "unit" {
+		t.Fatalf("preview %+v", got)
+	}
+}
+
+// AC5 (cold-review rework): a candidate whose [migrate.from.N] map moves
+// a story onto a judge station is previewed from the station the story
+// stands at after the move.
+func TestPreviewReconcilesAfterAMigration(t *testing.T) {
+	f, id, p := atApproval(t)
+	renamed := func(insertUpdate bool) kernel.Process {
+		next := reviewProcess(reviewFlow(2))
+		if insertUpdate {
+			next = withUpdate(reviewProcess(reviewFlow(1)))
+		}
+		flow := next.Workflows["delivery"]
+		flow.Stations = maps.Clone(flow.Stations)
+		review := flow.Stations["approval"]
+		delete(flow.Stations, "approval")
+		flow.Stations["review"] = review
+		for name, st := range flow.Stations {
+			if st.Next == "approval" {
+				st.Next = "review"
+				flow.Stations[name] = st
+			}
+		}
+		flow.Migrate = kernel.Migration{From: map[string]struct{ Stations map[string]string }{
+			"1": {Stations: map[string]string{"approval": "review"}}}}
+		next.Workflows = map[string]kernel.Flow{"delivery": flow}
+		return next
+	}
+	s := snap(t, f)
+	if moves, err := PreviewMigrations(s, renamed(true), revB); err != nil || len(moves) != 1 || moves[0].To != "review" {
+		t.Fatalf("migrations %+v: %v", moves, err)
+	}
+	got := PreviewReconciles(s, renamed(true), revB, nil)
+	if len(got) != 1 || got[0].Item != id || got[0].Station != "review" || got[0].To != "update" {
+		t.Fatalf("preview of a migrated route-back %+v", got)
+	}
+	got = PreviewReconciles(s, renamed(false), revB, nil)
+	if len(got) != 1 || got[0].Station != "review" || got[0].To != "" {
+		t.Fatalf("preview of a migrated re-presentation %+v", got)
+	}
+	// The driver does what the preview said once the candidate is applied.
+	old := ProcessView(revA, p)
+	apply(t, f, renamed(true), revB)
+	if it := snap(t, f).Items[id]; it.Station != "review" {
+		t.Fatalf("migrated to %s", it.Station)
+	}
+	if _, r := reconcile(t, f, id, &old); r.Station != "review" || r.To != "update" {
+		t.Fatalf("plan %+v", r)
 	}
 }
 

@@ -202,9 +202,12 @@ func (f *Factory) ReconcilePresentation(before *State, r Reconcile) error {
 		}
 		it.CheckWait = nil
 		if r.To == "" {
-			s.recordEpoch("satelle", OpPresent, it.ID, it.Station, it.Epoch, mustJSON(map[string]any{
+			// Recorded at the station that presented (p.Station), not the
+			// judge station: a later policy that changes a station between
+			// them is still found between them (PlanReconcile).
+			s.recordEpoch("satelle", OpPresent, it.ID, p.Station, it.Epoch, mustJSON(map[string]any{
 				"epoch": it.Epoch, "revision": it.Git.Pushed, "base": it.Git.Base, "policy": s.Policy.Revision,
-				"branch": it.Git.Branch, "reconcile": true, "presented_policy": p.Policy, "why": r.Why}))
+				"branch": it.Git.Branch, "reconcile": true, "presented_policy": p.Policy, "at": it.Station, "why": r.Why}))
 			return nil
 		}
 		route := Route(flow)
@@ -227,26 +230,35 @@ func (f *Factory) ReconcilePresentation(before *State, r Reconcile) error {
 // passed exactly its presented revision and base: the item carries a
 // presentation of the applied policy onward, so a judge station downstream
 // reviews it (ReviewPresentation) instead of stranding it. It is how a story
-// routed back to a check station by reconciliation reaches its review.
+// routed back to a check station by reconciliation reaches its review. The
+// presentation keeps the station that made it (p.Station), with the check
+// station that passed it as checked_at: every station after the presenting
+// one, the check station included, stays between it and the judge station,
+// so a later policy that changes any of them routes the story back again
+// (PlanReconcile) instead of re-presenting past the change.
 func (s *State) representChecked(it *Item, revision, base, policy string) {
 	p, stale := s.StalePresentation(it.ID)
 	if !stale || policy != s.Policy.Revision || p.Revision != revision || p.Base != base {
 		return
 	}
-	s.recordEpoch("satelle", OpPresent, it.ID, it.Station, it.Epoch, mustJSON(map[string]any{
+	s.recordEpoch("satelle", OpPresent, it.ID, p.Station, it.Epoch, mustJSON(map[string]any{
 		"epoch": it.Epoch, "revision": revision, "base": base, "policy": policy,
-		"branch": it.Git.Branch, "checked": true, "presented_policy": p.Policy}))
+		"branch": it.Git.Branch, "checked": true, "checked_at": it.Station, "presented_policy": p.Policy}))
 }
 
 // PreviewReconciles reports, without writing, the reconciliations the
 // driver would make once proc (revision rev, "" for a working tree) is
-// applied: for every active item at a station that is a judge or approval
-// station in proc, whose review presentation would then predate the applied
-// policy, the route-back or re-presentation PlanReconcile decides. An item
-// whose presentation is current under the applied policy is compared with
-// it; one whose presentation is already stale is compared with the policy
-// it was presented under, read by load (nil, or an error, plans as the
-// driver does when it cannot read it).
+// applied: for every active item that, after the apply's migrations
+// ([migrate.from.N] station moves, planReapply), stands at a station that
+// is a judge or approval station in proc and whose last presentation would
+// then predate the applied policy, the route-back or re-presentation
+// PlanReconcile decides from the item's station after the move. A migrated
+// item with a live lease is fenced by the apply (its epoch advances), so
+// its presentation lapses and nothing is reconciled. A presentation made
+// under the applied policy is compared with it; one already stale is
+// compared with the policy it was presented under, read by load (nil, or an
+// error, plans as the driver does when it cannot read it). An apply that
+// would be refused previews nothing (PreviewMigrations reports why).
 func PreviewReconciles(s *State, proc kernel.Process, rev string, load func(rev string) (PolicyView, error)) []Reconcile {
 	if s == nil || s.Policy == nil || rev != "" && rev == s.Policy.Revision {
 		return nil
@@ -257,29 +269,46 @@ func PreviewReconciles(s *State, proc kernel.Process, rev string, load func(rev 
 		// A working tree that is the applied process is no new policy.
 		return nil
 	}
+	moves, err := planReapply(s.Policy, proc, s.Items, rev)
+	if err != nil {
+		return nil
+	}
+	moved := make(map[string]string, len(moves))
+	for _, m := range moves {
+		moved[m.Item] = m.To
+	}
 	var out []Reconcile
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
 		if it.Kind == "" || !active(it) {
 			continue
 		}
-		st, ok := proc.Workflows[it.Workflow].Stations[it.Station]
+		at := it.Station
+		if to, ok := moved[id]; ok {
+			if it.Lease != nil {
+				continue
+			}
+			at = to
+		}
+		st, ok := proc.Workflows[it.Workflow].Stations[at]
 		if !ok || !now.reviewed(st) {
 			continue
 		}
+		p, ok := s.lastPresentation(it)
+		if !ok || p.Policy == "" {
+			continue
+		}
 		var old *PolicyView
-		p, ok := s.ReviewPresentation(id)
-		if ok {
+		if p.Policy == applied.Revision {
 			old = &applied
-		} else if p, ok = s.StalePresentation(id); ok && load != nil {
+		} else if load != nil {
 			if v, err := load(p.Policy); err == nil {
 				old = &v
 			}
 		}
-		if !ok {
-			continue
-		}
-		out = append(out, PlanReconcile(it, p, old, now))
+		after := *it
+		after.Station = at
+		out = append(out, PlanReconcile(&after, p, old, now))
 	}
 	return out
 }
