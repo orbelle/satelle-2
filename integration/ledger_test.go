@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -24,6 +25,7 @@ type cli struct {
 
 func newCLI(t *testing.T) *cli {
 	t.Helper()
+	t.Setenv(gate.LockDirEnv, t.TempDir())
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
