@@ -3,6 +3,7 @@ package factory
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -155,76 +156,52 @@ func (f *Factory) DriverWait(id, station, cause string) (bool, error) {
 
 var errUnchanged = errors.New("unchanged")
 
-// Verdict is the result of a judge or approval station's gates, as the
-// judge reports it (stage 8 builds the judges). Result is pass, reject or
-// wait; a wait names its cause and, when known, the reset time. Evidence
-// is a blob digest (the exact prompt and context given, the output).
+// Verdict is what a judge or approval station's Judge reports to the
+// driver. Through the driver's seam only a wait is recorded: a pass or a
+// rejection moves the story only when the guarded judge runner (stage 8)
+// commits complete per-gate results for the presentation it reviewed, so
+// RecordVerdict refuses them. A wait names its cause and, when known, the
+// reset time; Evidence is a blob digest.
 type Verdict struct {
 	Gate, Result, Cause, Reset, Evidence string
 	Findings                             []Finding
 }
 
-// RecordVerdict records a judge station's verdict on the item's current
-// revision and moves the item: pass advances; reject in enforce mode
-// returns within rounds or holds, in observe mode is recorded as
-// would_refuse and advances (SPEC 10.1); a wait is recorded once per cause
-// and keeps the item where it is (the judge bounds its own waits, 12.2).
-// It reports whether it wrote.
-func (f *Factory) RecordVerdict(id, station string, mode kernel.Mode, v Verdict) (bool, error) {
+// ErrUnguardedVerdict refuses a pass or a rejection offered through the
+// driver's seam: it carries neither the reviewed presentation nor a result
+// for every obligation of the station.
+var ErrUnguardedVerdict = errors.New("only a wait is recorded through the driver's judge seam: a pass or rejection is committed by the judge runner with complete per-gate results")
+
+// RecordVerdict records a judge station's wait on the item's current
+// revision, once per gate, cause, reset, revision and policy (the judge
+// bounds its own waits, SPEC 12.2). The gate must be one of the station's
+// (the driver passes its judge or approval gate). It reports whether it
+// wrote; the item never moves.
+func (f *Factory) RecordVerdict(id, station string, v Verdict) (bool, error) {
+	if v.Result != "wait" {
+		return false, fmt.Errorf("%w (got %q)", ErrUnguardedVerdict, v.Result)
+	}
 	wrote := false
 	err := f.update(func(s *State) error {
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errChanged
 		}
-		flow := s.Policy.Workflows[it.Workflow]
-		st := flow.Stations[it.Station]
-		r := CheckResult{Gate: v.Gate, Kind: "judge", Mode: mode, Result: v.Result, Findings: v.Findings,
-			Policy: s.Policy.Revision, Output: v.Evidence, Cause: v.Cause, Reset: v.Reset}
+		st := s.Policy.Workflows[it.Workflow].Stations[it.Station]
+		if !slices.Contains(st.Gates, v.Gate) {
+			return fmt.Errorf("%s is not a gate of station %s", v.Gate, station)
+		}
+		r := CheckResult{Gate: v.Gate, Kind: "judge", Mode: kernel.Observe, Result: "wait", Policy: s.Policy.Revision,
+			Output: v.Evidence, Cause: v.Cause, Reset: v.Reset}
 		if it.Git != nil {
 			r.Revision, r.Base = it.Git.Pushed, it.Git.Base
 		}
-		switch v.Result {
-		case "wait":
-			if w := it.CheckWait; w != nil && w.Gate == v.Gate && w.Cause == v.Cause && w.Reset == v.Reset && w.Revision == r.Revision && w.Policy == r.Policy {
-				return errUnchanged
-			}
-			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
-			at, _ := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
-			it.CheckWait = &CheckWait{Gate: v.Gate, Cause: v.Cause, Reset: v.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy, Since: at}
-		case "pass":
-			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
-			if err := s.advance(it, flow, r.Revision, r.Policy); err != nil {
-				return err
-			}
-		case "reject":
-			round := it.Rejections[it.Station] + 1
-			if it.Rejections == nil {
-				it.Rejections = map[string]int{}
-			}
-			it.Rejections[it.Station] = round
-			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
-			action, target := "hold", ""
-			if st.Failure != "" && round < st.Rounds {
-				action, target = "return", st.Failure
-			}
-			failed := map[string]any{"gate": v.Gate, "obligation": v.Gate, "result_event": s.Sequence, "output": v.Evidence,
-				"policy": r.Policy, "revision": r.Revision, "action": action, "return": target, "round": round,
-				"mode": mode, "applied_mode": mode, "findings": v.Findings}
-			if mode == kernel.Enforce {
-				if err := s.settleFailure(it, flow, st, true, round, r.Revision, r.Policy, []map[string]any{failed}); err != nil {
-					return err
-				}
-				break
-			}
-			failed["applied_mode"] = kernel.Observe
-			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(failed))
-			if err := s.advance(it, flow, r.Revision, r.Policy); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unknown verdict %q (pass, reject or wait)", v.Result)
+		if w := it.CheckWait; w != nil && w.Gate == v.Gate && w.Cause == v.Cause && w.Reset == v.Reset && w.Revision == r.Revision && w.Policy == r.Policy {
+			return errUnchanged
 		}
+		s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
+		at, _ := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
+		it.CheckWait = &CheckWait{Gate: v.Gate, Cause: v.Cause, Reset: v.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy, Since: at}
 		wrote = true
 		return nil
 	})

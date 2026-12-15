@@ -35,8 +35,11 @@ type Selection struct {
 	Pinned     string      `json:"pinned,omitempty"`
 	Candidates []Candidate `json:"candidates"`
 	Chosen     string      `json:"chosen,omitempty"`
-	Rule       string      `json:"rule"`
-	Why        string      `json:"why"`
+	// Principal is the principal the chosen agent claims as
+	// (kernel.AgentPrincipal).
+	Principal string `json:"principal,omitempty"`
+	Rule      string `json:"rule"`
+	Why       string `json:"why"`
 }
 
 // Installed reports whether a launch command's program can run here.
@@ -76,7 +79,7 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 	for _, name := range names {
 		a, declared := p.Agents[name]
 		c := Candidate{Agent: name, Cost: cmpOr(a.Cost, "medium"), LastUsed: last[name]}
-		principal, hasPrincipal := s.Authority[name]
+		id, hasPrincipal := kernel.AgentPrincipal(s.Authority, name)
 		switch {
 		case !declared:
 			c.Dropped = "not declared in agents.toml"
@@ -84,10 +87,10 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 			c.Dropped = a.Suits(st)
 		case !installed(a.Launch):
 			c.Dropped = fmt.Sprintf("not installed (%s not found)", firstOr(a.Launch, "no launch command"))
-		case !hasPrincipal || principal.Person:
+		case !hasPrincipal:
 			c.Dropped = fmt.Sprintf("no agent principal %q (satelle principal add %s --kind agent)", name, name)
-		case st.Role != "" && !slices.Contains(principal.Roles, st.Role):
-			c.Dropped = fmt.Sprintf("principal %q lacks role %s", name, st.Role)
+		case st.Role != "" && kernel.Require(s.Authority, id, st.Role) != nil:
+			c.Dropped = fmt.Sprintf("principal %q lacks role %s", id, st.Role)
 		case a.MaxParallel > 0 && running[name] >= a.MaxParallel:
 			c.Dropped = fmt.Sprintf("at max_parallel %d", a.MaxParallel)
 		default:
@@ -120,6 +123,7 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 	})
 	best := eligible[0]
 	sel.Chosen = best.Agent
+	sel.Principal, _ = kernel.AgentPrincipal(s.Authority, best.Agent)
 	switch {
 	case st.Agent != "":
 		sel.Why = "pinned by the station"

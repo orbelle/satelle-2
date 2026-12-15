@@ -55,6 +55,14 @@ func TestSelectFollowsTheRule(t *testing.T) {
 	if sel := Select(p, s, "code", kernel.Station{Task: "code", Role: "developer"}, nil, installed); sel.Chosen != "busy" && sel.Chosen != "cheap" {
 		t.Fatalf("low risk chose %q", sel.Chosen)
 	}
+	// An agent's principal may be declared as agent:NAME (S10 rework):
+	// selection resolves it as validation does and claims as it.
+	s.Authority["agent:b"], s.Authority["agent:a"] = s.Authority["b"], s.Authority["a"]
+	delete(s.Authority, "a")
+	delete(s.Authority, "b")
+	if sel := Select(p, s, "code", st, map[string]int{"busy": 1}, installed); sel.Chosen != "b" || sel.Principal != "agent:b" {
+		t.Fatalf("agent:NAME principal: %+v", sel)
+	}
 	// Pinned, and a role nobody suited holds: a wait, never another agent.
 	if sel := Select(p, s, "code", kernel.Station{Agent: "judge", Role: "reviewer"}, nil, installed); sel.Chosen != "judge" || sel.Why != "pinned by the station" {
 		t.Fatalf("pinned: %+v", sel)
@@ -96,25 +104,73 @@ func TestDetachedSessionLivesWhileItsProbeSaysSo(t *testing.T) {
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "alive")
 	plan := Plan{Launcher: "bg", Start: []string{"sh", "-c", "touch " + mark}, Alive: []string{"test", "-e", mark}}
-	p, err := start(context.Background(), plan, dir, nil, os.Stderr)
-	if err != nil || !p.detached() || !p.lives(context.Background()) {
-		t.Fatalf("started: %v", err)
+	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr)
+	if err != nil || out != started || !p.detached() || p.state(context.Background()) != live {
+		t.Fatalf("started: %v %v", out, err)
 	}
 	os.Remove(mark)
-	if p.lives(context.Background()) {
-		t.Fatal("lives after its probe failed")
+	if p.state(context.Background()) != absent {
+		t.Fatal("lives after its probe said gone")
 	}
-	if _, err := start(context.Background(), Plan{Start: []string{"false"}, Alive: []string{"true"}}, dir, nil, os.Stderr); err == nil {
-		t.Fatal("a failed start command started")
+	if probe(context.Background(), []string{"sh", "-c", "exit 2"}, dir) != unknown || probe(context.Background(), []string{"/nonexistent/probe"}, dir) != unknown {
+		t.Fatal("a probe that cannot tell was read as an answer")
 	}
-	h, err := start(context.Background(), Plan{Start: []string{"sh", "-c", "exit 0"}}, dir, nil, os.Stderr)
-	if err != nil || h.detached() {
+	h, out, err := start(context.Background(), Plan{Start: []string{"sh", "-c", "exit 0"}}, dir, nil, os.Stderr)
+	if err != nil || out != started || h.detached() {
 		t.Fatal(err)
 	}
 	select {
 	case <-h.done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("a headless session was not waited for")
+	}
+}
+
+// S10 rework item 1: the fallback starts only after a definite non-start;
+// a launcher that failed after handing the session over, or whose probe
+// cannot tell, never gets a second session beside it; a cancelled driver
+// launches nothing.
+func TestLaunchFallsBackOnlyAfterADefiniteNonStart(t *testing.T) {
+	dir := t.TempDir()
+	writers := filepath.Join(dir, "writers")
+	session := filepath.Join(dir, "session")
+	fallback := Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "echo fallback >> " + writers}}
+	manager := func(script string, alive ...string) Plan {
+		return Plan{Launcher: "mgr", Start: []string{"sh", "-c", script}, Alive: alive}
+	}
+	lines := func() []string {
+		b, _ := os.ReadFile(writers)
+		return strings.Fields(string(b))
+	}
+	for _, c := range []struct {
+		name    string
+		plan    Plan
+		cancel  bool
+		want    outcome
+		writers string
+		records int
+	}{
+		{"spawned then exited 1", manager("echo manager >> "+writers+"; touch "+session+"; exit 1", "test", "-e", session), false, started, "manager", 1},
+		{"exited 1 without a session", manager("exit 1", "test", "-e", session), false, started, "fallback", 2},
+		{"probe cannot tell", manager("echo manager >> "+writers+"; exit 1", "sh", "-c", "exit 2"), false, ambiguous, "manager", 1},
+		{"not installed", Plan{Launcher: "mgr", Start: []string{"/nonexistent/manager"}}, false, started, "fallback", 2},
+		{"cancelled", manager("echo manager >> "+writers, "test", "-e", session), true, notStarted, "", 1},
+	} {
+		os.Remove(writers)
+		os.Remove(session)
+		ctx, cancel := context.WithCancel(context.Background())
+		if c.cancel {
+			cancel()
+		}
+		records := 0
+		p, used, out, err := launch(ctx, c.plan, &fallback, dir, nil, os.Stderr, func(Plan) error { records++; return nil })
+		cancel()
+		if p != nil && !p.detached() {
+			<-p.done
+		}
+		if out != c.want || strings.Join(lines(), ",") != c.writers || records != c.records {
+			t.Errorf("%s: outcome %v via %s (%v), writers %v, %d records", c.name, out, used.Launcher, err, lines(), records)
+		}
 	}
 }
 

@@ -25,6 +25,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 {
 		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s]")
 	}
+	if *tick >= factory.LeaseSeconds*time.Second/2 {
+		// A lease renewed less often than twice per term lapses under a
+		// live session.
+		return fmt.Errorf("--tick %s must be below half the lease (%s)", *tick, factory.LeaseSeconds*time.Second/2)
+	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}

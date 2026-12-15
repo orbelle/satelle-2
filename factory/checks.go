@@ -85,6 +85,12 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {
 				return errChanged
 			}
+		} else if it.Git != nil && it.Git.Pushed != "" && (first.Revision != it.Git.Pushed || first.Base != it.Git.Base) {
+			// Downstream of the tree, the suite must be of the recorded tip.
+			return errChanged
+		}
+		if len(st.Outputs) > 0 {
+			return errors.New("a station with declared outputs needs attachments, which are not built")
 		}
 		var wait *CheckWait
 		rejected := false

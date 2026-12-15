@@ -87,6 +87,9 @@ func (s *State) PresentedRevision(id string) (Presentation, bool) {
 	return *it.Git.Presented, true
 }
 
+// Now is the factory's clock (the hub clock leases are read against).
+func (f *Factory) Now() time.Time { return f.now() }
+
 func (f *Factory) now() time.Time {
 	if f.Clock != nil {
 		return f.Clock()
@@ -134,6 +137,10 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case it.Lease != nil && it.Lease.Until > now:
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
+	case it.Lease != nil && !it.Lease.Interactive:
+		// A dispatched epoch is settled with exactly one lapse (Lapse) before
+		// anything replaces it: its session may still run in the tree.
+		return fmt.Sprintf("%s's dispatched lease (epoch %d) expired unsettled; the driver records its lapse before the item is claimed again", it.ID, it.Lease.Epoch)
 	}
 	if _, ok := s.PresentedRevision(it.ID); ok {
 		return fmt.Sprintf("%s presented %s at %s and waits for its gates", it.ID, short(it.Git.Presented.Revision), it.Station)
