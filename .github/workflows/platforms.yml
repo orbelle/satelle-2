@@ -1,0 +1,26 @@
+name: Native platform checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle ./cmd/satelle-server-2
+        env:
+          CGO_ENABLED: '0'
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - run: go run ./cmd/check-goals

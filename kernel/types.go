@@ -16,6 +16,8 @@ type Station struct {
 	// Action selects a capability supplied by the substrate.
 	Action string
 	Checks []Check
+	// Exact names offered by the host's pre-action hook. Empty denies all.
+	Tools []string `json:",omitempty"`
 }
 
 // Check evaluates a string field. Operators: present, equal, matches.

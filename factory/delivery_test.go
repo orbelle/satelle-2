@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 type deliveryTestRunner struct {
@@ -30,7 +32,7 @@ func (r *deliveryTestRunner) Run(input RunInput) (RunResult, error) {
 
 func deliveryTestFactory(t *testing.T) (*Factory, *deliveryTestRunner) {
 	t.Helper()
-	f, err := Create(filepath.Join(t.TempDir(), "factory"), DefaultConfig("delivery-unit", t.TempDir()), DefaultAuthority())
+	f, err := Create(filepath.Join(testutil.TempDir(t), "factory"), DefaultConfig("delivery-unit", testutil.TempDir(t)), DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,8 @@ func TestDeliveryDeterministicArtifact(t *testing.T) {
 	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
 		t.Fatal("unexpected archive entry", err)
 	}
-	for _, path := range []string{"../escape", "/absolute", "self/../escape", "self/.git/config", `self\escape`, ".", "self//duplicate"} {
+	for _, path := range []string{"../escape", "/absolute", "self/../escape", "self/.git/config", `self\escape`, ".", "self//duplicate",
+		"C:/absolute", "self/file:stream", "self/.GIT/config", "self/alias.", "self/alias "} {
 		if _, err := deliveryArtifact(map[string]string{path: "bad"}); err == nil {
 			t.Fatalf("unsafe artifact path %q accepted", path)
 		}
@@ -288,7 +291,7 @@ func TestDeliveryReleaseDestinationAndClosure(t *testing.T) {
 	t.Run("symlink-directory", func(t *testing.T) {
 		f, _, candidate := deliveryTestReady(t)
 		s, _ := f.Snapshot()
-		escape := t.TempDir()
+		escape := testutil.TempDir(t)
 		if err := os.Symlink(escape, filepath.Join(s.Config.Repositories[s.Config.Own], "releases")); err != nil {
 			t.Fatal(err)
 		}

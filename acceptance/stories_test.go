@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func storyFactory(t *testing.T, cfg factory.Config) *factory.Factory {
 	t.Helper()
-	f, err := factory.Create(filepath.Join(t.TempDir(), "factory"), cfg, factory.DefaultAuthority())
+	f, err := factory.Create(filepath.Join(testutil.TempDir(t), "factory"), cfg, factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func storyFiles(correct bool) map[string]string {
 // negative control; an arbitrary string labelled "pass" is not this fixture.
 func storyUnit(t *testing.T, item *factory.Item, wantPass bool) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	for name, content := range item.Files {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -108,7 +109,7 @@ func storyPublications(t *testing.T, root string) []string {
 }
 
 func TestG01(t *testing.T) {
-	own, other := t.TempDir(), t.TempDir()
+	own, other := testutil.TempDir(t), testutil.TempDir(t)
 	cfg := factory.DefaultConfig("commission", own)
 	cfg.Repositories["other"], cfg.Own = other, ""
 	f := storyFactory(t, cfg)
@@ -126,7 +127,7 @@ func TestG01(t *testing.T) {
 	if err := f.Configure("worker", cfg); err == nil {
 		t.Fatal("worker configured publishing authority")
 	}
-	bad := factory.DefaultConfig("commission", filepath.Join(t.TempDir(), "nonexistent"))
+	bad := factory.DefaultConfig("commission", filepath.Join(testutil.TempDir(t), "nonexistent"))
 	if err := f.Configure("operator", bad); err == nil {
 		t.Fatal("unverified local forge was accepted")
 	}
@@ -148,7 +149,7 @@ func TestG01(t *testing.T) {
 }
 
 func TestG03(t *testing.T) {
-	forge := t.TempDir()
+	forge := testutil.TempDir(t)
 	f := storyFactory(t, factory.DefaultConfig("containment", forge))
 	if _, err := f.Do("worker", factory.Command{Op: "submit", ID: "malformed", Fields: map[string]string{"intent": ""}}); err == nil {
 		t.Fatal("malformed intent passed intake")
@@ -183,7 +184,7 @@ func TestG03(t *testing.T) {
 }
 
 func TestG04(t *testing.T) {
-	forge := t.TempDir()
+	forge := testutil.TempDir(t)
 	cfg := factory.DefaultConfig("recovery", forge)
 	code := cfg.Flow.Stations["code"]
 	code.Checks = []kernel.Check{{Field: "ready", Op: "equal", Value: "yes"}}
@@ -228,8 +229,8 @@ func TestG04(t *testing.T) {
 }
 
 func TestG08(t *testing.T) {
-	aCfg := factory.DefaultConfig("factory-a", t.TempDir())
-	bCfg := factory.DefaultConfig("factory-b", t.TempDir())
+	aCfg := factory.DefaultConfig("factory-a", testutil.TempDir(t))
+	bCfg := factory.DefaultConfig("factory-b", testutil.TempDir(t))
 	intake := bCfg.Flow.Stations["intake"]
 	intake.Checks = append(intake.Checks, kernel.Check{Field: "license", Op: "equal", Value: "verified"})
 	bCfg.Flow.Stations["intake"] = intake
@@ -275,7 +276,7 @@ func TestG08(t *testing.T) {
 }
 
 func TestG09(t *testing.T) {
-	forge := t.TempDir()
+	forge := testutil.TempDir(t)
 	f := storyFactory(t, factory.DefaultConfig("parallel-delivery", forge))
 	ids := []string{"one", "two", "three"}
 	workers := []string{"worker", "worker2", "worker3"}

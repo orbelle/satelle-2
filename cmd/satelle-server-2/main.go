@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/pool"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 func main() {
@@ -61,19 +61,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	f, err := factory.Open(authorityDir)
+	handler, err := newHandler(authorityDir, credentials, testRunner)
 	if err != nil {
 		return err
 	}
-	if testRunner != "" {
-		if !filepath.IsAbs(testRunner) {
-			return errors.New("-test-runner must be an absolute path")
-		}
-		f.Runner = factory.ExecRunner(testRunner)
-	}
 	server := &http.Server{
 		Addr:              listen,
-		Handler:           pool.NewHandler(f, pool.WithCredentials(credentials)),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       time.Minute,
@@ -82,6 +76,40 @@ func run() error {
 		return server.ListenAndServeTLS(tlsCert, tlsKey)
 	}
 	return server.ListenAndServe()
+}
+
+func newHandler(dir string, credentials map[string]string, testRunner string) (http.Handler, error) {
+	f, err := factory.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	state, err := f.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	if state.Blank {
+		return nil, errors.New("commission the authority locally before serving it")
+	}
+	for actor := range credentials {
+		if _, ok := state.Authority[actor]; !ok {
+			return nil, fmt.Errorf("credential actor %q is not registered at this authority", actor)
+		}
+	}
+	if testRunner != "" {
+		if !filepath.IsAbs(testRunner) {
+			return nil, errors.New("-test-runner must be an absolute path")
+		}
+		f.Runner = factory.ExecRunner(testRunner)
+	}
+	mux := http.NewServeMux()
+	// Cheap liveness only. Readiness is an authenticated snapshot, never a
+	// public endpoint that reads or reports factory state.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.Handle("/", pool.NewHandler(f, pool.WithCredentials(credentials)))
+	return mux, nil
 }
 
 func existingAuthorityDir(dir string) (string, error) {

@@ -6,12 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func newStoryTest(t *testing.T) (*Factory, *State) {
 	t.Helper()
-	cfg := DefaultConfig("story-unit", t.TempDir())
+	cfg := DefaultConfig("story-unit", testutil.TempDir(t))
 	s := &State{Schema: Schema, Config: cfg, Authority: DefaultAuthority(), Items: map[string]*Item{}}
 	return &Factory{}, s
 }
@@ -132,7 +133,7 @@ func TestStoryApprovalInvalidatesExactSubjectAndRelevantPolicy(t *testing.T) {
 	}
 	_, s, item := storyTestApproved(t)
 	s.Config.Policies = map[string]Policy{"unrelated": {Mode: "delegated", Version: "new"}}
-	s.Config.Repositories["unrelated"] = t.TempDir()
+	s.Config.Repositories["unrelated"] = testutil.TempDir(t)
 	if !approved(s, item) {
 		t.Fatal("unrelated decision policy or repository invalidated story approval")
 	}
@@ -229,8 +230,8 @@ func TestStoryRenamedStationsUseDeclaredActions(t *testing.T) {
 }
 
 func TestStoryForgeRejectsSymlinkAndUnsafeRevisionPath(t *testing.T) {
-	dir := t.TempDir()
-	link := filepath.Join(t.TempDir(), "link")
+	dir := testutil.TempDir(t)
+	link := filepath.Join(testutil.TempDir(t), "link")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
 	}

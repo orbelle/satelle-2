@@ -7,14 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestG13(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	sourceDir := filepath.Join(root, "schema1-source")
 	stageDir := filepath.Join(root, "schema2-stage")
 	writeOldFactory(t, sourceDir, representativeSchema1State(t, filepath.Join(root, "forge")))
@@ -183,7 +184,7 @@ func representativeSchema1State(t *testing.T, forgeDir string) *factory.State {
 	// The predecessor shares the story protocol, with a different storage
 	// version and writer. Capture actual gate proofs instead of inventing a
 	// station label that no worker could resume.
-	f, err := factory.Create(t.TempDir(), cfg, factory.DefaultAuthority())
+	f, err := factory.Create(testutil.TempDir(t), cfg, factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +290,7 @@ func locked(dir string, fn func() error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := hostfs.Lock(lock); err != nil {
 		return err
 	}
 	return fn()
@@ -316,13 +317,8 @@ func writeStateAtomically(dir string, s *factory.State) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, "state.json")); err != nil {
+	if err := hostfs.Replace(tmp.Name(), filepath.Join(dir, "state.json")); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return hostfs.SyncDir(dir)
 }

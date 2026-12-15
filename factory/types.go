@@ -1,11 +1,14 @@
-// Package factory supplies the default substrate over the generic kernel.
+// Package factory hosts explicitly commissioned substrates over the kernel.
 // All writers, including the local CLI, use the same transactional commands.
 package factory
 
-import "github.com/orbelle/satelle.2/kernel"
+import "github.com/orbelle/satelle/v2/kernel"
 
 type Config struct {
-	Name string
+	Name      string
+	Substrate string                 `json:",omitempty"`
+	Workflows map[string]kernel.Flow `json:",omitempty"`
+	// The remaining workflow and forge settings belong to the delivery pack.
 	Flow kernel.Flow
 	// Repositories maps logical names to local disposable forge directories.
 	Repositories map[string]string
@@ -31,6 +34,7 @@ type Policy struct {
 
 type State struct {
 	Schema     int
+	Blank      bool `json:",omitempty"`
 	Sequence   uint64
 	Config     Config
 	Authority  kernel.Authority
@@ -63,6 +67,7 @@ type Lease struct {
 
 type Hold struct {
 	Station, Obligation, Evidence, Role, Recovery string
+	Route                                         string `json:",omitempty"`
 }
 
 type Event struct {
@@ -74,6 +79,7 @@ type Event struct {
 // separately by the transport, never by a command body.
 type Command struct {
 	Op, ID, Repo, Station                       string
+	Tool                                        string `json:",omitempty"`
 	Epoch                                       uint64
 	Fields, Files                               map[string]string
 	Evidence, Revision, Policy, Answer, Receipt string

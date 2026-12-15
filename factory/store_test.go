@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func testLedger(t *testing.T) *Factory {
 	t.Helper()
-	f, err := Create(t.TempDir(), DefaultConfig("test", t.TempDir()), DefaultAuthority())
+	f, err := Create(testutil.TempDir(t), DefaultConfig("test", testutil.TempDir(t)), DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,7 @@ func TestTransactionalRefusal(t *testing.T) {
 }
 
 func TestConcurrentPublication(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "out", "one")
+	path := filepath.Join(testutil.TempDir(t), "out", "one")
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {

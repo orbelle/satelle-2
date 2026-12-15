@@ -1,0 +1,7 @@
+# The release checker verifies the exact bytes of the original contract.
+*.md text eol=lf
+LICENSE text eol=lf
+THIRD_PARTY_NOTICES text eol=lf
+*.go text eol=lf
+*.json text eol=lf
+Makefile text eol=lf

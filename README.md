@@ -5,23 +5,69 @@ it originates, stop only what is affected, and correct the process that let it
 happen. Operators supply missing judgement, authority or capability, not routine
 supervision.
 
-Satelle 2 is a standalone Go implementation. It does not connect to Satelle
-1.x, satelle.dev, live repositories or production infrastructure. The initial
-substrate is for disposable factories, with a local directory forge and
-release destination. It has no hosted-service or GitHub dependency.
+Satelle 2 is a standalone Go implementation. The kernel starts blank.
+Workflows belong to a repository or company's substrate, not the kernel.
+No hosted service, GitHub account, Satelle 1.x or satelle.dev is required.
+
+Satelle is licensed under the [MIT License](LICENSE). The Go module path
+is `github.com/orbelle/satelle/v2`.
+
+## One CLI, configuration per project
+
+Install `satelle` once on the host's `PATH`. From the root of a new single
+repository or multi-repository factory, run:
+
+```sh
+satelle init
+satelle report
+```
+
+`init` creates `.satelle/.gitignore` and blank local state under
+`.satelle/runtime/`. Track the ignore rules and your `.satelle/factory.json`
+in Git. No workflow or grants are generated. See [commissioning](docs/COMMISSION.md)
+for the configuration format and clone behaviour. Subdirectories use the same
+project up to the Git checkout boundary. For pooled work, point the CLI at
+the shared authority with `-server`; never sync ledgers.
 
 ## Start here
 
-Build on Linux with Go 1.25+ and Make. `make build` produces `bin/satelle`
-and `bin/satelle-server-2` without installing either. Use the explicit paths;
-do not replace a machine's existing `satelle` executable.
+The CLI, server and optional native hook target **Linux, macOS and Windows**
+on amd64 and arm64. See [platform instructions](docs/PLATFORMS.md) for
+Windows PowerShell, builds without Make and local ZIP packages. Use Go 1.25+
+to build from source and Git for the integration tests. To evaluate alongside
+1.x, use the explicit binary and disposable state below without changing `PATH`.
+
+`make build` and `make dist` produce only the CLI. The [self-hosted
+server](docs/SERVER.md) has independent build and packaging targets.
+[Hosted releases](docs/HOSTING.md) require separate app and infrastructure
+permissions. This repository does not deploy to Fly.
+
+Linux and macOS:
 
 ```sh
 make build
-go build -o bin/labels ./examples/labels
 root=$(mktemp -d)
+root=$(cd "$root" && pwd -P)
+bin/satelle -dir "$root/state" init
+bin/satelle -dir "$root/state" report
+```
+
+Expect `{"Blank":true,"Sequence":0}`. No workflow, agent identity, role,
+repository or tool permission is installed. With `-dir`, `init` creates only Satelle's
+state and lock in the directory you chose. It does not touch agent settings,
+instruction files or Git hooks. See [commissioning and optional agent
+constraints](docs/COMMISSION.md) to supply your own workflows.
+
+## Optional delivery example
+
+To try the **disposable** [delivery pack](substrate/delivery/workflow.json)
+instead, continue from the blank state above. This explicit example command
+opts into sample principals, stories, proposals and shared delivery:
+
+```sh
+go build -o bin/labels ./examples/labels
 mkdir "$root/forge"
-bin/satelle -dir "$root/state" -forge "$root/forge" init
+bin/satelle -dir "$root/state" -forge "$root/forge" commission-example
 bin/satelle -dir "$root/state" -actor worker do <<'JSON'
 {"Op":"submit","ID":"en","Fields":{"intent":"English greeting","label":"Hello"}}
 JSON
@@ -33,7 +79,7 @@ The story should now be at `code`. See [running a factory](docs/RUN.md)
 for the complete two-story example, pooled work and trusted adapter boundary.
 `integration/cli_test.go` exercises the complete path in fresh processes.
 
-## One authority, two workflows
+## One authority, two workflows in the delivery example
 
 * The [kernel](kernel/) checks declared routes, obligations and underlying
   authority. The [factory](factory/) provides configurable standard work.

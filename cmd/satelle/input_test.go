@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 func TestCommandFileIsExactlyOneKnownCommand(t *testing.T) {

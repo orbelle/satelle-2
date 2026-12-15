@@ -10,13 +10,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"syscall"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const Schema = 2
+const (
+	Schema    = 2
+	Delivery  = "delivery"
+	Workflows = "workflows"
+)
 
 func digest(v any) string {
 	b, err := json.Marshal(v)
@@ -38,16 +43,46 @@ type refusal struct{ error }
 
 func blocked(err error) error { return refusal{err} }
 
-func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
-	if err := verifyBindings(Config{}, cfg); err != nil {
-		return nil, err
-	}
-	s := &State{
-		Schema: Schema, Config: cfg, Authority: auth,
+func blankState() *State {
+	return &State{
+		Schema: Schema, Blank: true,
 		Items: map[string]*Item{}, Requests: map[string]*Request{},
 		Candidates: map[string]*Candidate{}, Goals: map[string]*Goal{},
 	}
+}
+
+// Init installs no workflow, repository binding, identity or role.
+func Init(dir string) (*Factory, error) {
+	return createState(dir, blankState())
+}
+
+// Commission is a one-time host operation, not a remote command or a
+// permission granted by a workflow.
+func (f *Factory) Commission(cfg Config, auth kernel.Authority) error {
+	return f.update(func(s *State) error { return provision(s, cfg, auth) })
+}
+
+func provision(s *State, cfg Config, auth kernel.Authority) error {
+	if !s.Blank {
+		return errors.New("already commissioned; use configure for policy changes")
+	}
+	if cfg.Substrate != Delivery && cfg.Substrate != Workflows {
+		return errors.New("select a substrate explicitly: workflows or delivery")
+	}
+	if err := verifyBindings(Config{}, cfg); err != nil {
+		return err
+	}
+	s.Blank, s.Config, s.Authority = false, cfg, auth
 	s.record("bootstrap", "create", cfg.Name, "", digest(cfg))
+	return nil
+}
+
+// Create is the explicit one-step API for callers supplying both declarations.
+func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
+	s := blankState()
+	if err := provision(s, cfg, auth); err != nil {
+		return nil, err
+	}
 	return createState(dir, s)
 }
 
@@ -85,7 +120,7 @@ func Open(dir string) (*Factory, error) {
 // ReadSnapshot is read-only even on an old or damaged directory. A rename
 // never exposes a half-written state. Unknown data must not vanish on upgrade.
 func ReadSnapshot(dir string) (*State, error) {
-	file, err := os.Open(filepath.Join(dir, "state.json"))
+	file, err := hostfs.OpenSnapshot(filepath.Join(dir, "state.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -117,25 +152,17 @@ func validateState(s *State) error {
 	if s.Schema != Schema {
 		return fmt.Errorf("state.json: schema %d, need %d; preview adoption first", s.Schema, Schema)
 	}
+	if s.Blank {
+		if !reflect.DeepEqual(s, blankState()) {
+			return errors.New("state.json: blank installation contains configuration, grants or work")
+		}
+		return nil
+	}
 	if strings.TrimSpace(s.Config.Name) == "" || len(s.Authority) == 0 {
 		return errors.New("name and independent authority required")
 	}
 	if s.Config.LeaseSeconds < 0 || s.Config.LeaseSeconds > 86400 {
 		return errors.New("LeaseSeconds must be between 0 (default) and 86400")
-	}
-	if err := kernel.Validate("config.json", s.Config.Flow); err != nil {
-		return err
-	}
-	if err := validateStory(s.Config); err != nil {
-		return err
-	}
-	if err := validatePolicies(s.Config); err != nil {
-		return err
-	}
-	for op := range s.Config.Delivery {
-		if _, ok := deliveryRoles[op]; !ok {
-			return fmt.Errorf("config.Delivery[%q]: unknown gate; use build, integrate, validate, release or close", op)
-		}
 	}
 	if s.Items == nil || s.Requests == nil || s.Candidates == nil || s.Goals == nil {
 		return errors.New("state.json: missing collection")
@@ -146,6 +173,27 @@ func validateState(s *State) error {
 	for n, event := range s.Events {
 		if event.Sequence != uint64(n+1) {
 			return fmt.Errorf("state.json: event %d out of sequence", n+1)
+		}
+	}
+	switch s.Config.Substrate {
+	case Workflows:
+		return validateWorkflows(s)
+	case Delivery, "": // Existing provisioned schema-2 delivery ledgers predate this field.
+		if s.Config.Workflows != nil {
+			return errors.New("delivery cannot silently ignore repository workflows")
+		}
+	default:
+		return fmt.Errorf("unknown substrate %q", s.Config.Substrate)
+	}
+	if err := validateStory(s.Config); err != nil {
+		return err
+	}
+	if err := validatePolicies(s.Config); err != nil {
+		return err
+	}
+	for op := range s.Config.Delivery {
+		if _, ok := deliveryRoles[op]; !ok {
+			return fmt.Errorf("config.Delivery[%q]: unknown gate; use build, integrate, validate, release or close", op)
 		}
 	}
 	for id, g := range s.Goals {
@@ -193,7 +241,7 @@ func (f *Factory) locked(create bool, fn func() error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := hostfs.Lock(lock); err != nil {
 		return err
 	}
 	return fn()
@@ -271,15 +319,10 @@ func install(path string, data []byte, once bool) error {
 			err = nil
 		}
 	} else {
-		err = os.Rename(tmp.Name(), path)
+		err = hostfs.Replace(tmp.Name(), path)
 	}
 	if err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return hostfs.SyncDir(dir)
 }

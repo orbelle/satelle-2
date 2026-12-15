@@ -16,7 +16,7 @@ import (
 
 // Change only with an explicit amendment to the original release contract.
 const baseline = "6b06a90877fe088e6bb66c800b701757405110104dfd6e28a187fcc4db62430e"
-const module = "github.com/orbelle/satelle.2/"
+const module = "github.com/orbelle/satelle/v2/"
 
 func goals(doc []byte) ([]string, error) {
 	if fmt.Sprintf("%x", sha256.Sum256(doc)) != baseline {

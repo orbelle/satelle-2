@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/pool"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 func remote(server, actor, tokenPath string) (*pool.Client, error) {
@@ -36,6 +36,12 @@ type candidateView struct {
 
 // Produce every view from one snapshot, never a second mutable backlog.
 func report(s *factory.State) any {
+	if s.Blank {
+		return map[string]any{"Blank": true, "Sequence": s.Sequence}
+	}
+	if s.Config.Substrate == factory.Workflows {
+		return map[string]any{"Factory": s.Config.Name, "Sequence": s.Sequence, "Items": s.Items}
+	}
 	stories := make(map[string]storyView, len(s.Items))
 	for id, it := range s.Items {
 		stories[id] = storyView{it.Repo, it.Station, it.Revision, it.ApprovedBy, it.Cancelled, it.Hold, it.Lease}

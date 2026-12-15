@@ -5,12 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/worker"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/worker"
 )
 
 func TestWorkerContainsAdapterFault(t *testing.T) {
-	f, err := factory.Create(t.TempDir(), factory.DefaultConfig("line", t.TempDir()), factory.DefaultAuthority())
+	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("line", testutil.TempDir(t)), factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}

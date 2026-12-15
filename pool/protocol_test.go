@@ -6,12 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/pool"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 func TestRemoteProtocolRejectsAmbiguousCommands(t *testing.T) {
-	f, err := factory.Create(t.TempDir(), factory.DefaultConfig("test", t.TempDir()), factory.DefaultAuthority())
+	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("test", testutil.TempDir(t)), factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}

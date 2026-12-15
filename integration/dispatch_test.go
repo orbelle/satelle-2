@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/pool"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 type pairCheck struct {
@@ -36,13 +37,13 @@ func (p *pairCheck) Run(in factory.RunInput) (factory.RunResult, error) {
 }
 
 func TestAutomaticSharedDelivery(t *testing.T) {
-	cfg := factory.DefaultConfig("pair", t.TempDir())
-	cfg.Repositories["api"] = t.TempDir()
+	cfg := factory.DefaultConfig("pair", testutil.TempDir(t))
+	cfg.Repositories["api"] = testutil.TempDir(t)
 	cfg.Delivery = map[string]factory.Gate{}
 	for _, op := range []string{"build", "integrate", "validate", "release", "close"} {
 		cfg.Delivery[op] = factory.Gate{Automatic: true}
 	}
-	f, err := factory.Create(t.TempDir(), cfg, factory.DefaultAuthority())
+	f, err := factory.Create(testutil.TempDir(t), cfg, factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}

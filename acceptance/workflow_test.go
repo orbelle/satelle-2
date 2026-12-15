@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestG02(t *testing.T) {

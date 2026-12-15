@@ -9,34 +9,19 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/substrate/delivery"
 )
 
-var storyActions = []string{"intake", "plan", "code", "unit", "propose", "approve", "done"}
 var storyID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// DefaultConfig supplies delivery standard work, not additional authority.
+// DefaultConfig explicitly selects the optional reference delivery pack.
 // The forge must already exist; commissioning never guesses a destination.
 func DefaultConfig(name, absoluteForgeDir string) Config {
-	stations := map[string]kernel.Station{
-		"hold": {Action: "hold"},
-	}
-	for i, action := range storyActions {
-		st := kernel.Station{Action: action}
-		if i < len(storyActions)-1 {
-			st.Next, st.Failure, st.Role = storyActions[i+1], "hold", "worker"
-		}
-		if action == "approve" {
-			st.Role = "reviewer"
-		}
-		if action == "intake" {
-			st.Checks = []kernel.Check{{Field: "intent", Op: "present"}}
-		}
-		stations[action] = st
-	}
 	return Config{
 		Name:         name,
-		Flow:         kernel.Flow{Start: "intake", Required: append(append([]string{}, storyActions...), "hold"), Stations: stations},
+		Substrate:    Delivery,
+		Flow:         delivery.Example(),
 		Repositories: map[string]string{"self": absoluteForgeDir},
 		Policies:     map[string]Policy{},
 		Own:          "self", LeaseSeconds: 300,
@@ -46,7 +31,7 @@ func DefaultConfig(name, absoluteForgeDir string) Config {
 // validateStory prevents a syntactically valid graph from bypassing a delivery
 // obligation. Station labels and field checks remain factory declarations.
 func validateStory(cfg Config) error {
-	if err := kernel.Validate("config.Flow", cfg.Flow); err != nil {
+	if err := delivery.Validate(cfg.Flow); err != nil {
 		return err
 	}
 	if strings.TrimSpace(cfg.Name) == "" {
@@ -54,35 +39,6 @@ func validateStory(cfg Config) error {
 	}
 	if cfg.LeaseSeconds < 0 {
 		return fmt.Errorf("config.LeaseSeconds: cannot be negative")
-	}
-	station := cfg.Flow.Start
-	for i, action := range storyActions {
-		st, ok := cfg.Flow.Stations[station]
-		if !ok || st.Action != action {
-			return fmt.Errorf("config.Flow.Stations[%q].Action: expected %q; repair the normal route to preserve every delivery gate", station, action)
-		}
-		if i == len(storyActions)-1 {
-			if st.Next != "" {
-				return fmt.Errorf("config.Flow.Stations[%q].Next: done must be terminal", station)
-			}
-			break
-		}
-		if st.Role == "" {
-			return fmt.Errorf("config.Flow.Stations[%q].Role: %s requires an explicitly authorised role", station, action)
-		}
-		failure, err := kernel.NextStation("config.Flow", cfg.Flow, station, kernel.RouteFailure)
-		if err != nil {
-			return err
-		}
-		hold := cfg.Flow.Stations[failure]
-		if hold.Action != "hold" && !(hold.Action == "" && hold.Next == "" && hold.Role == "") {
-			return fmt.Errorf("config.Flow.Stations[%q].Failure: must enter a hold", station)
-		}
-		next, err := kernel.NextStation("config.Flow", cfg.Flow, station, kernel.RouteNormal)
-		if err != nil {
-			return err
-		}
-		station = next
 	}
 	for name, path := range cfg.Repositories {
 		if !storyID.MatchString(name) {
@@ -247,6 +203,16 @@ func clearStoryApproval(item *Item) {
 	item.ApprovedBy, item.ApprovalScope = "", ""
 }
 
+func checkStoryTerminal(s *State, actor string, item *Item) (Result, error) {
+	st := s.Config.Flow.Stations[item.Station]
+	if terminal := s.Config.Flow.Stations[st.Next]; terminal.Action == "done" {
+		if err := kernel.CheckFields(terminal.Checks, item.Fields); err != nil {
+			return storyHold(s, actor, item, "terminal", "terminal gate: "+err.Error(), st.Role, "supply and recheck the terminal obligation")
+		}
+	}
+	return Result{}, nil
+}
+
 func passStoryStation(s *State, actor string, item *Item, evidence string) (Result, error) {
 	old := item.Station
 	next, err := kernel.NextStation("config.Flow", s.Config.Flow, old, kernel.RouteNormal)
@@ -255,10 +221,8 @@ func passStoryStation(s *State, actor string, item *Item, evidence string) (Resu
 	}
 	// Terminal declarations still have obligations, even though no worker is
 	// dispatched there. Check them before crossing the final producing gate.
-	if terminal := s.Config.Flow.Stations[next]; terminal.Action == "done" {
-		if err := kernel.CheckFields(terminal.Checks, item.Fields); err != nil {
-			return storyHold(s, actor, item, "fields", "terminal gate: "+err.Error(), s.Config.Flow.Stations[old].Role, "supply and recheck the terminal obligation")
-		}
+	if result, err := checkStoryTerminal(s, actor, item); err != nil {
+		return result, err
 	}
 	item.Completed = append(item.Completed, old)
 	item.Station, item.Hold = next, nil
@@ -350,6 +314,11 @@ func resumeStory(s *State, actor string, item *Item, c Command) (Result, error) 
 	st := s.Config.Flow.Stations[item.Station]
 	if err := kernel.CheckFields(st.Checks, item.Fields); err != nil {
 		return storyHold(s, actor, item, "fields", err.Error(), st.Role, "correct the input and resume")
+	}
+	// Approval cannot supply fields. Recheck its terminal obligations on
+	// every recovery, including legacy holds recorded simply as "fields".
+	if result, err := checkStoryTerminal(s, actor, item); err != nil {
+		return result, err
 	}
 	newScope := storyScope(s, item)
 	if item.WorkflowScope != newScope {

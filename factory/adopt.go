@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 const (
@@ -117,43 +118,60 @@ func RollbackAdoption(sourceDir, stageDir string) error {
 	if err := validateAdoptionDirs(sourceDir, stageDir); err != nil {
 		return err
 	}
-	stage := &Factory{Dir: stageDir}
-	return stage.locked(false, func() error {
-		staged, err := stage.Snapshot()
+	// Even differently spelled paths may identify the same directory on
+	// case-insensitive volumes. Never try to lock the same file twice.
+	src, err := os.Stat(filepath.Join(sourceDir, "lock"))
+	if err != nil {
+		return err
+	}
+	dst, err := os.Stat(filepath.Join(stageDir, "lock"))
+	if err != nil {
+		return err
+	}
+	if os.SameFile(src, dst) {
+		return errors.New("source and stage must have independent locks")
+	}
+	source, stage := &Factory{Dir: sourceDir}, &Factory{Dir: stageDir}
+	return source.locked(false, func() error {
+		current, err := ReadSnapshot(sourceDir)
 		if err != nil {
-			return fmt.Errorf("read staged snapshot: %w", err)
+			return fmt.Errorf("read source snapshot: %w", err)
 		}
-		marker, err := stagedAdoptionMarker(staged)
-		if err != nil {
-			return err
+		if current.Schema != legacyAdoptionSchema {
+			return fmt.Errorf("source schema %d, need %d for rollback", current.Schema, legacyAdoptionSchema)
 		}
-		if staged.Sequence != markerEventSequence(staged) {
-			return errors.New("staged factory has new work; refusing silent rollback")
-		}
-		if digest(staged) != marker.StageDigest {
-			return errors.New("staged factory no longer matches the adoption marker")
-		}
-
-		source := &Factory{Dir: sourceDir}
-		return source.locked(false, func() error {
-			if err := verifySourceMarker(sourceDir, marker); err != nil {
+		err = stage.locked(false, func() error {
+			staged, err := stage.Snapshot()
+			if err != nil {
+				return fmt.Errorf("read staged snapshot: %w", err)
+			}
+			marker, err := stagedAdoptionMarker(staged)
+			if err != nil {
 				return err
 			}
-			current, err := ReadSnapshot(sourceDir)
-			if err != nil {
-				return fmt.Errorf("read source snapshot: %w", err)
+			if staged.Sequence != markerEventSequence(staged) {
+				return errors.New("staged factory has new work; refusing silent rollback")
 			}
-			if current.Schema != legacyAdoptionSchema {
-				return fmt.Errorf("source schema %d, need %d for rollback", current.Schema, legacyAdoptionSchema)
+			if err := verifySourceMarker(sourceDir, marker); err != nil {
+				return err
 			}
 			if digest(current) != marker.SourceDigest {
 				return errors.New("source changed after staging; refusing divergent rollback")
 			}
-			if err := removeVerifiedStageDir(stageDir); err != nil {
-				return err
-			}
-			return removeAdoptionMarker(sourceDir)
+			return removeVerifiedStageState(stageDir)
 		})
+		if err != nil {
+			return err
+		}
+		// The stage is now unusable. Windows needs the lock handle closed
+		// before we can unlink it. Keep the source suspended throughout.
+		if err := os.Remove(filepath.Join(stageDir, "lock")); err != nil {
+			return err
+		}
+		if err := os.Remove(stageDir); err != nil {
+			return err
+		}
+		return removeAdoptionMarker(sourceDir)
 	})
 }
 
@@ -306,7 +324,7 @@ func removeAdoptionMarker(sourceDir string) error {
 	if err := os.Remove(markerPath(sourceDir)); err != nil {
 		return err
 	}
-	return syncDir(sourceDir)
+	return hostfs.SyncDir(sourceDir)
 }
 
 func stagedAdoptionMarker(s *State) (adoptionMarker, error) {
@@ -340,7 +358,7 @@ func markerEventSequence(s *State) uint64 {
 	return 0
 }
 
-func removeVerifiedStageDir(stageDir string) error {
+func removeVerifiedStageState(stageDir string) error {
 	abs, err := filepath.Abs(stageDir)
 	if err != nil {
 		return err
@@ -358,12 +376,7 @@ func removeVerifiedStageDir(stageDir string) error {
 			return fmt.Errorf("refusing to remove staged directory with unexpected entry %q", name)
 		}
 	}
-	for _, name := range []string{"state.json", "lock"} {
-		if err := os.Remove(filepath.Join(stageDir, name)); err != nil {
-			return err
-		}
-	}
-	return os.Remove(stageDir)
+	return os.Remove(filepath.Join(stageDir, "state.json"))
 }
 
 func validateAdoptionDirs(sourceDir, stageDir string) error {
@@ -380,7 +393,7 @@ func validateAdoptionDirs(sourceDir, stageDir string) error {
 	}
 	sourceClean := filepath.Clean(sourceAbs)
 	stageClean := filepath.Clean(stageAbs)
-	if sourceClean == stageClean {
+	if rel, err := filepath.Rel(sourceClean, stageClean); err == nil && rel == "." {
 		return errors.New("source and stage directories must be separate")
 	}
 	if isParent(sourceClean, stageClean) || isParent(stageClean, sourceClean) {
@@ -400,7 +413,7 @@ func isParent(parent, child string) bool {
 	if err != nil {
 		return false
 	}
-	return rel != "." && rel != "" && rel != ".." && !strings.HasPrefix(rel, "../")
+	return rel != "." && filepath.IsLocal(rel)
 }
 
 func markerPath(sourceDir string) string {
@@ -413,13 +426,4 @@ func mustJSON(v any) string {
 		panic(err)
 	}
 	return string(data)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }

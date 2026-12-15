@@ -7,13 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Runner is provisioned by the authority host, never by a Command. Implementors
@@ -617,11 +616,11 @@ func deliverySafeRepo(name string) bool {
 }
 
 func deliverySafePath(name string) bool {
-	if name == "." || !fs.ValidPath(name) || strings.Contains(name, "\\") || strings.ContainsRune(name, 0) {
+	if _, err := filepath.Localize(name); err != nil || name == "." || strings.ContainsAny(name, "\\:") {
 		return false
 	}
 	for _, part := range strings.Split(name, "/") {
-		if part == ".git" {
+		if strings.EqualFold(part, ".git") || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
 			return false
 		}
 	}
@@ -726,7 +725,15 @@ func (f *Factory) deliveryRun(candidate *Candidate, ids []string, goal *Goal) De
 			run.Error = err.Error()
 			return run
 		}
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		// On case-insensitive volumes two distinct archive paths may alias.
+		// Never silently test a checkout with fewer files than the artifact.
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err != nil {
+			run.Error = err.Error()
+			return run
+		}
+		_, writeErr := file.WriteString(content)
+		if err := errors.Join(writeErr, file.Close()); err != nil {
 			run.Error = err.Error()
 			return run
 		}

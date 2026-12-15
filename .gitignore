@@ -9,4 +9,5 @@ AGENTS.md
 *.out
 /bin/
 /dist/
+/dist-server/
 /check-goals

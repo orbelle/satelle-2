@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/kernel"
-	"github.com/orbelle/satelle.2/worker"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/worker"
 )
 
 type authority interface {
@@ -48,14 +48,21 @@ func readJSON(path string, out any) error {
 func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
 func run(ctx context.Context) error {
-	dir := flag.String("dir", "", "local authority directory")
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if filepath.Base(exe) == hookName() {
+		return runHook(exe)
+	}
+	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
 	server := flag.String("server", "", "remote authority URL (instead of -dir)")
 	token := flag.String("token-file", "", "file containing this actor's token")
-	name := flag.String("name", "local", "factory name for init or example")
-	forge := flag.String("forge", "", "existing disposable forge directory for init or example")
-	config := flag.String("config", "", "factory JSON configuration for init, diagnose or configure")
-	auth := flag.String("authority", "", "initial principal map for init (default: disposable roles)")
-	actor := flag.String("actor", "", "principal for do, configure or work")
+	name := flag.String("name", "local", "factory name for the delivery example")
+	forge := flag.String("forge", "", "existing disposable forge directory for the delivery example")
+	config := flag.String("config", "", "factory JSON for commission, diagnose or configure (project default: .satelle/factory.json)")
+	auth := flag.String("authority", "", "independent principal map for commission")
+	actor := flag.String("actor", "", "principal for do, hook, configure or work")
 	runner := flag.String("runner", "", "local integration and outcome adapter (absolute executable)")
 	adapter := flag.String("adapter", "", "worker station adapter (absolute executable)")
 	loop := flag.Bool("loop", false, "keep claiming work until interrupted")
@@ -65,7 +72,10 @@ func run(ctx context.Context) error {
 	stage := flag.String("stage", "", "destination directory for staged adoption")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: satelle [flags] command
-  example | init | diagnose | configure  Print or manage declared workflow
+  init                                 Initialise a blank .satelle project or explicit -dir
+  install-hook | hook                  Install local pre-action launcher or check one action
+  commission | diagnose | configure     Load or inspect declared substrate
+  example | commission-example         Print or opt into disposable delivery example
   do [file]                            Submit a JSON command (default stdin)
   status | report                      Read full state or concise story/goal view
   work                                 Run a single leased station (-loop for a pool)
@@ -84,14 +94,47 @@ func run(ctx context.Context) error {
 	if *server == "" && *token != "" {
 		return errors.New("-token-file requires -server")
 	}
-	if *server == "" && *dir == "" && op != "example" && op != "diagnose" {
-		return errors.New("specify -dir or -server")
-	}
-	if (op == "do" || op == "configure" || op == "work") && *actor == "" {
+	if (op == "do" || op == "configure" || op == "work" || op == "hook") && *actor == "" {
 		return errors.New("-actor required")
 	}
+	if op == "init" {
+		if flag.NFlag() == 0 {
+			root, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			return initProject(root)
+		}
+		if flag.NFlag() != 1 || *dir == "" {
+			return errors.New("init accepts only -dir; commission the blank installation separately")
+		}
+		_, err := factory.Init(*dir)
+		return err
+	}
+	if *auth != "" && op != "commission" {
+		return errors.New("-authority is only valid for commission")
+	}
 	if *server == "" {
+		if *dir == "" && op != "example" && !(op == "diagnose" && *config != "") {
+			switch op {
+			case "preview", "stage", "rollback":
+				return errors.New("offline adoption requires an explicit -dir")
+			}
+			state, declaration, err := projectPaths(op)
+			if err != nil {
+				return err
+			}
+			*dir = state
+			if *config == "" && (op == "commission" || op == "configure" || op == "diagnose") {
+				*config = declaration
+			}
+		}
 		switch op {
+		case "install-hook":
+			if _, err := factory.Open(*dir); err != nil {
+				return err
+			}
+			return installHook(*dir)
 		case "preview", "stage":
 			if *stage == "" {
 				return errors.New("-stage required")
@@ -113,42 +156,61 @@ func run(ctx context.Context) error {
 				return errors.New("-stage required")
 			}
 			return factory.RollbackAdoption(*dir, *stage)
-		case "init", "example", "configure", "diagnose":
+		case "commission", "commission-example", "example", "configure", "diagnose":
 			var cfg factory.Config
-			if *config != "" {
-				if err := readJSON(*config, &cfg); err != nil {
-					return err
-				}
-			} else {
-				if op == "configure" || op == "diagnose" || *forge == "" {
-					return errors.New("provide -config (or -forge for init/example)")
+			if op == "example" || op == "commission-example" {
+				if *forge == "" || *config != "" {
+					return errors.New("the disposable delivery example requires -forge and no -config")
 				}
 				abs, err := filepath.Abs(*forge)
 				if err != nil {
 					return err
 				}
 				cfg = factory.DefaultConfig(*name, abs)
+			} else {
+				if *config == "" || *forge != "" {
+					return errors.New("provide -config without -forge")
+				}
+				if err := readJSON(*config, &cfg); err != nil {
+					return err
+				}
 			}
+			f := &factory.Factory{Dir: *dir}
 			switch op {
 			case "example":
 				return printJSON(cfg)
+			case "commission-example":
+				return f.Commission(cfg, factory.DefaultAuthority())
 			case "diagnose":
-				if err := printJSON(kernel.Diagnose(*config, cfg.Flow)); err != nil {
+				diags := kernel.Diagnostics{}
+				if cfg.Substrate == factory.Workflows {
+					if len(cfg.Workflows) == 0 {
+						return errors.New("config.Workflows: no repository workflows declared")
+					}
+					for repo, flow := range cfg.Workflows {
+						diags = append(diags, kernel.Diagnose(fmt.Sprintf("%s.Workflows[%q]", *config, repo), flow)...)
+					}
+				} else {
+					diags = kernel.Diagnose(*config, cfg.Flow)
+				}
+				if err := printJSON(diags); err != nil {
 					return err
 				}
-				return kernel.Validate(*config, cfg.Flow)
-			case "configure":
-				return (&factory.Factory{Dir: *dir}).Configure(*actor, cfg)
-			default:
-				principals := factory.DefaultAuthority()
-				if *auth != "" {
-					principals = nil // decoding into a populated map would retain default grants
-					if err := readJSON(*auth, &principals); err != nil {
-						return err
-					}
+				if diags.HasErrors() {
+					return diags.Errors()
 				}
-				_, err := factory.Create(*dir, cfg, principals)
-				return err
+				return nil
+			case "configure":
+				return f.Configure(*actor, cfg)
+			default:
+				if *auth == "" {
+					return errors.New("commission requires an independent -authority file")
+				}
+				var principals kernel.Authority
+				if err := readJSON(*auth, &principals); err != nil {
+					return err
+				}
+				return f.Commission(cfg, principals)
 			}
 		}
 	}
@@ -170,6 +232,8 @@ func run(ctx context.Context) error {
 		a = f
 	}
 	switch op {
+	case "hook":
+		return checkHook(a, *actor)
 	case "do":
 		path := flag.Arg(1)
 		if path == "" {

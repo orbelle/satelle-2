@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orbelle/satelle.2/factory"
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 const (

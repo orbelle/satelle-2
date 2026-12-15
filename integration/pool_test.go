@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/pool"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/pool"
 )
 
 func TestPoolRemoteAuthorityTransport(t *testing.T) {
-	cfg := factory.DefaultConfig("pool-remote", t.TempDir())
+	cfg := factory.DefaultConfig("pool-remote", testutil.TempDir(t))
 	cfg.LeaseSeconds = 1
 	if cfg.Policies == nil {
 		cfg.Policies = map[string]factory.Policy{}
@@ -23,7 +24,7 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 		ReviewerRole: "reviewer",
 		Version:      "v1",
 	}
-	f, err := factory.Create(t.TempDir(), cfg, factory.DefaultAuthority())
+	f, err := factory.Create(testutil.TempDir(t), cfg, factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}
