@@ -1,6 +1,8 @@
 package factory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -288,6 +290,39 @@ func TestTrainSelectsWithoutWorkflowFromTheOnlySource(t *testing.T) {
 	f, _ := trainLedger(t)
 	a := approvedStory(t, f, revC)
 	if _, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{a}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AC5 (sto_b609940b): a train policy that omits select.workflow seals the
+// same snapshot bytes as before Selection.Workflow existed, so a ledger
+// sealed by the earlier release still verifies instead of reading as
+// tampered.
+func TestTrainSelectWithoutWorkflowKeepsTheSealedEncoding(t *testing.T) {
+	f, _ := trainLedger(t)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Selection encoding before the Workflow field was added.
+	legacy, err := json.Marshal(struct {
+		Kind, Station string
+		Min, Max      int
+		MaxWait       string
+	}{Kind: "story", Station: "approved", Max: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold := *s
+	fold.Integrity, fold.Events = "", nil
+	b, err := json.Marshal(fold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, legacy) || bytes.Contains(b, []byte(`"Workflow":""`)) {
+		t.Fatalf("select encoding changed; want %s in the sealed snapshot", legacy)
+	}
+	if err := VerifyReplica(s); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -61,7 +61,7 @@ type Selection struct {
 	// Workflow names the supplying workflow whose station items are
 	// selected from. Empty selects from the one workflow of Kind that
 	// declares Station; validate refuses it when more than one does.
-	Workflow string
+	Workflow string `json:",omitempty"`
 	Min, Max int
 	MaxWait  string `toml:"max_wait"`
 }
