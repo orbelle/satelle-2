@@ -99,7 +99,7 @@ func (c check) runCommand(parent context.Context, dir string, r *factory.CheckRe
 		reject(r, -1, "timeout", "check exceeded "+c.timeout.String())
 		r.Cause = "timeout"
 	case err == nil:
-	case cmd.ProcessState == nil:
+	case cmd.ProcessState == nil || cmd.ProcessState.Success():
 		return unavailable(r, "launch", err)
 	default:
 		classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
@@ -132,7 +132,7 @@ func classifyExit(r *factory.CheckResult, exit int, output string) {
 				return
 			}
 		case "SATELLE-FINDING":
-			if id != "" && text != "" {
+			if id != "" && text != "" && r.Result != "wait" {
 				r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text})
 			}
 		}

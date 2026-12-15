@@ -50,7 +50,9 @@ type CheckWait struct {
 func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision || s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
+			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
+			s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
 			return errChanged
 		}
 		flow := s.Policy.Workflows[it.Workflow]
@@ -65,7 +67,9 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 		var wait *CheckWait
 		rejected := false
 		for i, r := range results {
-			if r.Kind != "check" || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision || r.Revision != first.Revision || r.Base != first.Base || !blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
+			if r.Kind != "check" || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
+				r.Revision != first.Revision || r.Base != first.Base ||
+				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
 				return fmt.Errorf("invalid evidence for gate %q", r.Gate)
 			}
 			switch r.Result {
@@ -107,7 +111,11 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				}
 				action = "return"
 			}
-			observation := map[string]any{"gate": r.Gate, "obligation": r.Gate, "result_event": s.Sequence, "output": r.Output, "policy": r.Policy, "revision": r.Revision, "action": action, "return": target, "round": round}
+			observation := map[string]any{
+				"gate": r.Gate, "obligation": r.Gate, "result_event": s.Sequence,
+				"output": r.Output, "policy": r.Policy, "revision": r.Revision,
+				"action": action, "return": target, "round": round,
+			}
 			if r.Result == "wait" {
 				observation["cause"] = "infrastructure"
 				delete(observation, "round")
