@@ -105,16 +105,42 @@ func TestGenerateBounds(t *testing.T) {
 
 // A factory's stories sit on a member other than self: its commands feed the
 // permissions even when its origin is not this repository's (S07).
-func TestPlacingMembersCommandsFeedPermissions(t *testing.T) {
+func TestEligibleMembersCommandsFeedPermissions(t *testing.T) {
 	p := testPolicy(map[string]string{}, map[string]kernel.Station{"code": {Commands: []string{"test", "vet"}}})
+	p.Workflows["delivery"] = kernel.Flow{Name: "delivery", Kind: "story", Stations: p.Workflows["delivery"].Stations}
 	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test -race ./...", "vet": "go vet ./..."}}
 	r, err := Generate(p, "git@example.com:other/repo.git")
 	if err != nil || len(r.Allow) != 2 {
-		t.Fatalf("expected both commands from the placing member: %+v %v", r.Allow, err)
+		t.Fatalf("expected both commands from the member: %+v %v", r.Allow, err)
 	}
 	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./..."}}
 	if _, err := Generate(p, ""); err == nil || !strings.Contains(err.Error(), "vet") {
 		t.Fatalf("an undeclared command must fail naming it: %v", err)
+	}
+}
+
+// Two members that run the same workflow and define one command differently
+// each get their rule; an unrelated member (another workflow) gets none.
+func TestEveryEligibleTemplateGetsARule(t *testing.T) {
+	p := testPolicy(map[string]string{}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	p.Workflows["delivery"] = kernel.Flow{Name: "delivery", Kind: "story", Stations: p.Workflows["delivery"].Stations}
+	p.Workflows["docs"] = kernel.Flow{Name: "docs", Kind: "story"}
+	p.Members["a"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./..."}}
+	p.Members["b"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "npm test"}}
+	p.Members["c"] = kernel.Member{DefaultWorkflow: "docs", Commands: map[string]string{"test": "make check"}}
+	r, err := Generate(p, "")
+	var rules []string
+	for _, e := range r.Allow {
+		rules = append(rules, e.Rule)
+	}
+	if err != nil || strings.Join(rules, ";") != "Bash(go test ./...);Bash(npm test)" {
+		t.Fatalf("rules %v, %v", rules, err)
+	}
+	// No defaults, self empty, app able to run the sole workflow: valid.
+	q := testPolicy(map[string]string{}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	q.Members["app"] = kernel.Member{Commands: map[string]string{"test": "go test ./..."}}
+	if r, err := Generate(q, ""); err != nil || len(r.Allow) != 1 {
+		t.Fatalf("sole-workflow placement: %+v %v", r.Allow, err)
 	}
 }
 

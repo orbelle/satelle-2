@@ -28,18 +28,27 @@ const marker = " hook claude "
 // Shim is the command a settings file runs for one event. Every path ends in
 // exit 0 (SPEC 9.3: Claude Code refuses only by permissionDecision deny, never
 // by exit 2, and a failing hook must not block). The binary is the machine-local
-// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH; it runs only
-// after "version" answered "satelle 2." (remembered per path in
-// runtime/hook-binary-ok), so a Satelle 1.x binary is never run for a hook. A
-// missing or wrong binary appends a line to runtime/hook-gaps.log, which the
-// next satelle hook run records.
+// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH. It runs only
+// after a successful, bounded "version" probe (stdin closed) printed "satelle 2.",
+// so a Satelle 1.x binary is never run for a hook. A passed probe is remembered by
+// identity, not by name: runtime/hook-binary-link is a hard link to the verified
+// executable and hook-binary-stamp the time of the probe, so a replaced or
+// retargeted file (a different inode) or one modified since (newer than the
+// stamp) is probed again, while an unchanged binary costs no extra process.
+// A hook's output is forwarded only when it exits 0; otherwise it is discarded.
+// A missing, wrong or failing binary appends a line to runtime/hook-gaps.log,
+// which the next satelle hook run records.
 func Shim(event string) string {
 	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
 	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
-	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; ok=; [ -r "$d/hook-binary-ok" ] && read -r ok < "$d/hook-binary-ok"; `
-	check := `if [ "$ok" != "$p" ]; then case "$("$p" version 2>/dev/null)" in "` + VersionPrefix + `"*) [ -d "$d" ] && printf '%s\n' "$p" > "$d/hook-binary-ok";; ` +
-		`*) gap "$p is not Satelle 2, so this hook did nothing; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; exit 0;; esac; fi; `
-	return head + gap + find + check + `"$p" hook claude ` + event + `; exit 0`
+	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; `
+	probe := `if ! { [ "$p" -ef "$d/hook-binary-link" ] && ! [ "$p" -nt "$d/hook-binary-stamp" ]; }; then ` +
+		`t="${TMPDIR:-/tmp}/satelle-probe.$$"; "$p" version </dev/null >"$t" 2>/dev/null & k=$!; ( sleep 3; kill $k ) >/dev/null 2>&1 & w=$!; ` +
+		`r=; wait $k && r=ok; kill $w >/dev/null 2>&1; v=; [ -r "$t" ] && read -r v < "$t"; rm -f "$t"; ` +
+		`case "$r$v" in "ok` + VersionPrefix + `"*) ;; *) gap "$p is not Satelle 2 (its version probe failed or did not answer satelle 2.), so this hook did nothing; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; exit 0;; esac; ` +
+		`if [ -d "$d" ] && ln -fL "$p" "$d/hook-binary-link" 2>/dev/null; then : > "$d/hook-binary-stamp"; fi; fi; `
+	run := `out=$("$p" hook claude ` + event + `); rc=$?; if [ "$rc" -eq 0 ]; then [ -n "$out" ] && printf '%s\n' "$out"; else gap "$p hook failed (exit $rc); its output was discarded"; fi; exit 0`
+	return head + gap + find + probe + run
 }
 
 // Manifest records exactly what Install wrote (appendix A.9), so uninstall

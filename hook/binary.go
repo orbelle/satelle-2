@@ -20,10 +20,10 @@ const VersionPrefix = "satelle 2."
 // the ignored runtime directory (never tracked, never shared between machines).
 func PinFile(root string) string { return filepath.Join(root, ".satelle", "runtime", "hook-binary") }
 
-// verifiedFile caches the path the shim last confirmed to be version 2, so the
-// normal path costs no extra process.
-func verifiedFile(root string) string {
-	return filepath.Join(root, ".satelle", "runtime", "hook-binary-ok")
+// cacheFiles are what the shim leaves after a passed probe (see Shim).
+func cacheFiles(root string) []string {
+	d := filepath.Join(root, ".satelle", "runtime")
+	return []string{filepath.Join(d, "hook-binary-link"), filepath.Join(d, "hook-binary-stamp")}
 }
 
 // Binary is the binary the installed shims will run.
@@ -56,28 +56,43 @@ func ResolveBinary(root string) Binary {
 // Version runs "path version" and reports its first line and whether it is a
 // version 2 binary.
 func Version(path string) (string, bool) {
-	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 5*time.Second)
+	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 3*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, path, "version").Output()
+	out, err := exec.CommandContext(ctx, path, "version").Output() // stdin is the null device
+	if err != nil {
+		return "", false // a failed or stalled probe is never accepted, whatever it printed
+	}
 	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	return line, strings.HasPrefix(line, VersionPrefix)
 }
 
-// Pin records path (absolute, a version 2 binary) as the binary the shims run.
-func Pin(root, path string) error {
+// CheckPin verifies that path is an absolute path to a Satelle 2 binary.
+func CheckPin(path string) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("the binary path must be absolute")
 	}
 	line, ok := Version(path)
 	if !ok {
 		if line == "" {
-			line = "no answer to version"
+			line = "its version probe failed or did not answer"
 		}
 		return fmt.Errorf("%s is not Satelle 2 (%s)", path, line)
+	}
+	return nil
+}
+
+// Pin records path as the binary the shims run, atomically, and drops the
+// shim's verification cache. Call it only after the install it belongs to
+// succeeded, so a refused install keeps the old pin.
+func Pin(root, path string) error {
+	if err := CheckPin(path); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(PinFile(root)), 0o755); err != nil {
 		return err
 	}
-	os.Remove(verifiedFile(root))
-	return os.WriteFile(PinFile(root), []byte(path+"\n"), 0o644)
+	for _, f := range cacheFiles(root) {
+		os.Remove(f)
+	}
+	return writeFile(PinFile(root), []byte(path+"\n"))
 }

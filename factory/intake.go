@@ -221,6 +221,29 @@ func WithDone(data []byte, revision string) ([]byte, error) {
 	if !revisionShape.MatchString(revision) {
 		return nil, fmt.Errorf("revision %q must be a hex commit ID", revision)
 	}
+	before, err := ParseStory(data)
+	if err != nil {
+		return nil, err
+	}
+	out, err := withDone(data, revision)
+	if err != nil {
+		return nil, err
+	}
+	// The result must parse to the same story, done at revision: a line inside
+	// a multiline value, or any surprise, leaves the file untouched.
+	after, err := ParseStory(out)
+	if err != nil {
+		return nil, fmt.Errorf("the edited front matter does not parse: %w", err)
+	}
+	want := before
+	want.State, want.Revision = StateDone, revision
+	if after != want {
+		return nil, errors.New("the edit would change more than state and revision")
+	}
+	return out, nil
+}
+
+func withDone(data []byte, revision string) ([]byte, error) {
 	text := string(data)
 	nl := "\n"
 	if strings.HasPrefix(text, "+++\r\n") {
@@ -242,9 +265,20 @@ func WithDone(data []byte, revision string) ([]byte, error) {
 	set := map[string]string{"state": StateDone, "revision": revision}
 	var out []string
 	out = append(out, lines[0])
+	inString := "" // the multiline string delimiter we are inside, if any
 	for _, l := range lines[1:end] {
+		wasIn := inString != ""
+		for _, delim := range []string{`"""`, "'''"} {
+			n := strings.Count(l, delim)
+			switch {
+			case inString == delim && n%2 == 1:
+				inString = ""
+			case inString == "" && n%2 == 1:
+				inString = delim
+			}
+		}
 		key, _, _ := strings.Cut(l, "=")
-		if v, ok := set[strings.TrimSpace(key)]; ok && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+		if v, ok := set[strings.TrimSpace(key)]; ok && !wasIn && !strings.HasPrefix(strings.TrimSpace(l), "#") {
 			out = append(out, strings.TrimSpace(key)+" = \""+v+"\""+nl)
 			delete(set, strings.TrimSpace(key))
 			continue

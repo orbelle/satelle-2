@@ -106,10 +106,10 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			}
 		}
 		for i, cmd := range st.Commands {
-			out = append(out, p.stationCommand(file, fmt.Sprintf("%s.commands[%d]", loc, i), cmd)...)
+			out = append(out, p.stationCommand(file, fmt.Sprintf("%s.commands[%d]", loc, i), cmd, f)...)
 		}
 		if st.Command != "" {
-			out = append(out, p.stationCommand(file, loc+".command", st.Command)...)
+			out = append(out, p.stationCommand(file, loc+".command", st.Command, f)...)
 		}
 		if st.Worktree {
 			out = append(out, p.diagnoseOutput(file, f, name)...)

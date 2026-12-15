@@ -38,25 +38,31 @@ func TestAdvisoryKeyAndAcceptance(t *testing.T) {
 	}
 }
 
-func TestStationCommandNeedsAPlacingMember(t *testing.T) {
+func TestStationCommandNeedsAnEligibleMember(t *testing.T) {
+	delivery := Flow{Name: "delivery", Kind: "story"}
 	p := Process{Repository: Repository{Name: "f", Members: map[string]Member{
 		"self": {},
 		"app":  {DefaultWorkflow: "delivery", Commands: map[string]string{"vet": "go vet ./..."}},
 		"lib":  {Commands: map[string]string{"test": "go test ./..."}},
-	}}}
-	// Declared, but only by a member no workflow places stories on.
-	ds := p.stationCommand("w.toml", "stations.code.commands[0]", "test")
-	requireDiagnostics(t, ds, "declared by no member that workflows place stories on (app)")
-	if ds := p.stationCommand("w.toml", "l", "vet"); len(ds) != 0 {
-		t.Fatalf("a placing member's command: %v", ds)
+	}}, Workflows: map[string]Flow{"delivery": delivery, "docs": {Name: "docs", Kind: "story"}}}
+	// Declared, but only by a member whose stories run another workflow.
+	requireDiagnostics(t, p.stationCommand("w.toml", "stations.code.commands[0]", "test", delivery), "declared by no member that can run workflow \"delivery\" (app)")
+	if ds := p.stationCommand("w.toml", "l", "vet", delivery); len(ds) != 0 {
+		t.Fatalf("an eligible member's command: %v", ds)
 	}
-	requireDiagnostics(t, p.stationCommand("w.toml", "l", "nobody"), "undeclared command")
-	if got := strings.Join(p.PlacingMembers(), ","); got != "app" {
-		t.Fatalf("placing members %q", got)
+	requireDiagnostics(t, p.stationCommand("w.toml", "l", "nobody", delivery), "undeclared command")
+	if got := strings.Join(p.Eligible(delivery), ","); got != "app" {
+		t.Fatalf("eligible %q", got)
 	}
-	p.Members["app"] = Member{}
-	if got := strings.Join(p.PlacingMembers(), ","); got != "self" {
-		t.Fatalf("fallback %q", got)
+	// With no member default and one story workflow, every member can run it
+	// (placement falls to the sole workflow of the kind, appendix A.2).
+	p.Members["app"] = Member{Commands: map[string]string{"vet": "go vet ./..."}}
+	p.Workflows = map[string]Flow{"delivery": delivery}
+	if got := strings.Join(p.Eligible(delivery), ","); got != "app,lib,self" {
+		t.Fatalf("sole workflow: %q", got)
+	}
+	if ds := p.stationCommand("w.toml", "l", "vet", delivery); len(ds) != 0 {
+		t.Fatalf("a valid placement rejected: %v", ds)
 	}
 }
 

@@ -12,4 +12,4 @@ origin = "git@github.com:me/my-repo.git"
 main = "main"
 [members.self.commands]
 integration = "go test -race -count=1 -tags integration ./..."
-land = "sh .satelle/scripts/land.sh"
+land = "sh .satelle/scripts/land.sh {pr} {sha}"   # the driver fills the release pull request and its tested sha

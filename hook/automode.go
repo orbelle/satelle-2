@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -98,43 +99,34 @@ func Pattern(template string) (string, error) {
 }
 
 // Generate derives permissions and the autoMode block only from the applied
-// revision's stations and the named commands of the members this repository
-// is: those whose origin is repoOrigin plus every member its workflows place
-// stories on (a default_workflow), else the member self. Nothing is
-// scanned from prose, skills or scripts and nothing crosses repositories.
+// revision's stations and the named commands of the members that run each
+// workflow here: of the members that can run it (kernel.Process.Eligible, the
+// same rule validate uses), those whose origin is repoOrigin or whose default
+// workflow it is, else all of them. Every distinct template of a command among
+// them gets its own rule. Nothing is scanned from prose, skills or scripts and
+// nothing crosses repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
-	members := map[string]map[string]string{}
-	if repoOrigin != "" {
-		for name, m := range p.Members {
-			if m.Origin == repoOrigin {
-				members[name] = m.Commands
+	// templates lists every distinct template of command among the members
+	// that run flow.
+	templates := func(flow kernel.Flow, command string) []string {
+		eligible := p.Eligible(flow)
+		var chosen []string
+		for _, m := range eligible {
+			if repoOrigin != "" && p.Members[m].Origin == repoOrigin || p.Members[m].DefaultWorkflow == flow.Name {
+				chosen = append(chosen, m)
 			}
 		}
-	}
-	// Every member the workflows place stories on declares commands that
-	// stations run, so its commands count too (a factory's stories sit on a
-	// member other than self).
-	for _, name := range p.DefaultWorkflowMembers() {
-		members[name] = p.Members[name].Commands
-	}
-	if len(members) == 0 {
-		if m, ok := p.Members["self"]; ok {
-			members["self"] = m.Commands
+		if len(chosen) == 0 {
+			chosen = eligible
 		}
-	}
-	memberNames := make([]string, 0, len(members))
-	for n := range members {
-		memberNames = append(memberNames, n)
-	}
-	sort.Strings(memberNames)
-	lookup := func(name string) (string, bool) {
-		for _, m := range memberNames {
-			if t := strings.TrimSpace(members[m][name]); t != "" {
-				return t, true
+		var out []string
+		for _, m := range chosen {
+			if t := strings.TrimSpace(p.Members[m].Commands[command]); t != "" && !slices.Contains(out, t) {
+				out = append(out, t)
 			}
 		}
-		return "", false
+		return out
 	}
 	var flows []string
 	for name := range p.Workflows {
@@ -153,33 +145,35 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 		sort.Strings(names)
 		for _, st := range names {
 			for _, cmd := range stations[st].Commands {
-				tmpl, ok := lookup(cmd)
-				if !ok {
+				tmpls := templates(p.Workflows[wf], cmd)
+				if len(tmpls) == 0 {
 					return Rules{}, fmt.Errorf("workflow %s station %s names command %q that no member of this repository declares", wf, st, cmd)
 				}
-				pat, err := Pattern(tmpl)
-				if err != nil {
-					return Rules{}, fmt.Errorf("workflow %s station %s command %s: %w", wf, st, cmd, err)
-				}
-				for _, deny := range r.Deny {
-					if denyMatches(deny, pat) {
-						return Rules{}, fmt.Errorf("workflow %s station %s command %s (%s) is on the fixed never-list (%s); route it through a person or another mechanism", wf, st, cmd, tmpl, deny)
+				for _, tmpl := range tmpls {
+					pat, err := Pattern(tmpl)
+					if err != nil {
+						return Rules{}, fmt.Errorf("workflow %s station %s command %s: %w", wf, st, cmd, err)
 					}
+					for _, deny := range r.Deny {
+						if denyMatches(deny, pat) {
+							return Rules{}, fmt.Errorf("workflow %s station %s command %s (%s) is on the fixed never-list (%s); route it through a person or another mechanism", wf, st, cmd, tmpl, deny)
+						}
+					}
+					rule := "Bash(" + pat + ")"
+					if seen[rule] {
+						continue
+					}
+					seen[rule] = true
+					if len(r.Allow) == MaxAllow {
+						return Rules{}, fmt.Errorf("workflow %s station %s: more than %d allow entries; merge or remove named commands", wf, st, MaxAllow)
+					}
+					text := fmt.Sprintf("At the %s station of workflow %s: run `%s` (exactly this argv shape; * stands for a value of the item in hand).", st, wf, strings.Join(strings.Fields(tmpl), " "))
+					if prose += len(text); prose > MaxProseByte {
+						return Rules{}, fmt.Errorf("workflow %s station %s: auto-mode prose exceeds %d bytes; shorten or merge named commands", wf, st, MaxProseByte)
+					}
+					r.Allow = append(r.Allow, Entry{Rule: rule, Workflow: wf, Station: st, Command: cmd})
+					allowProse = append(allowProse, text)
 				}
-				rule := "Bash(" + pat + ")"
-				if seen[rule] {
-					continue
-				}
-				seen[rule] = true
-				if len(r.Allow) == MaxAllow {
-					return Rules{}, fmt.Errorf("workflow %s station %s: more than %d allow entries; merge or remove named commands", wf, st, MaxAllow)
-				}
-				text := fmt.Sprintf("At the %s station of workflow %s: run `%s` (exactly this argv shape; * stands for a value of the item in hand).", st, wf, strings.Join(strings.Fields(tmpl), " "))
-				if prose += len(text); prose > MaxProseByte {
-					return Rules{}, fmt.Errorf("workflow %s station %s: auto-mode prose exceeds %d bytes; shorten or merge named commands", wf, st, MaxProseByte)
-				}
-				r.Allow = append(r.Allow, Entry{Rule: rule, Workflow: wf, Station: st, Command: cmd})
-				allowProse = append(allowProse, text)
 			}
 		}
 	}

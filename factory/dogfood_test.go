@@ -64,6 +64,18 @@ func TestAcceptAdvisoryRecordsWhoAndWhy(t *testing.T) {
 	}
 }
 
+func TestWithDoneLeavesMultilineValuesAlone(t *testing.T) {
+	in := "+++\ntitle = \"\"\"\nstate = \"sneaky\"\nmore\"\"\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nM.\n"
+	got, err := WithDone([]byte(in), "abc1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := ParseStory(got)
+	if err != nil || st.State != "done" || !strings.Contains(st.Title, "sneaky") || strings.Count(string(got), "state =") != 2 {
+		t.Fatalf("%+v %v\n%s", st, err, got)
+	}
+}
+
 func TestWithDoneWritesStateAndRevision(t *testing.T) {
 	in := "+++\nid = \"sto_0a1b2c3d\"\ntitle = \"x (in progress)\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nstate = \"kept\"\n"
 	got, err := WithDone([]byte(in), "abc1234")

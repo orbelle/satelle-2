@@ -110,24 +110,26 @@ func (p Process) workflowCommands(f Flow) []string {
 	return names(commands)
 }
 
-// PlacingMembers names the members the repository's workflows place stories
-// on: those declaring a default_workflow, else the member self. Their commands
-// are what install turns into permissions.
-func (p Process) PlacingMembers() []string {
-	out := p.DefaultWorkflowMembers()
-	if len(out) == 0 {
-		if _, ok := p.Members["self"]; ok {
-			out = []string{"self"}
+// Eligible names the members whose stories can be placed on workflow f
+// (appendix A.2): a member whose default_workflow is of f's kind runs that
+// default only; any other member runs f when it is the only workflow of its
+// kind. Explicit per-story placement (workflow = "...") is decided per story and
+// is not known here.
+func (p Process) Eligible(f Flow) []string {
+	sole := true
+	for name, other := range p.Workflows {
+		if name != f.Name && other.Kind == f.Kind {
+			sole = false
 		}
 	}
-	return out
-}
-
-// DefaultWorkflowMembers names the members that declare a default_workflow.
-func (p Process) DefaultWorkflowMembers() []string {
 	var out []string
 	for _, name := range names(p.Members) {
-		if p.Members[name].DefaultWorkflow != "" {
+		d := p.Members[name].DefaultWorkflow
+		if def, ok := p.Workflows[d]; d != "" && ok && def.Kind == f.Kind {
+			if d == f.Name {
+				out = append(out, name)
+			}
+		} else if sole {
 			out = append(out, name)
 		}
 	}
@@ -135,23 +137,23 @@ func (p Process) DefaultWorkflowMembers() []string {
 }
 
 // stationCommand is command for a station's own command: besides being declared
-// by some member, a member a workflow places stories on must declare it, or
-// install cannot derive its permission.
-func (p Process) stationCommand(file, loc, command string) Diagnostics {
+// by some member, a member that can run workflow f must declare it, or install
+// cannot derive its permission.
+func (p Process) stationCommand(file, loc, command string, f Flow) Diagnostics {
 	if ds := p.command(file, loc, command); len(ds) != 0 {
 		return ds
 	}
-	placing := p.PlacingMembers()
-	for _, name := range placing {
+	eligible := p.Eligible(f)
+	for _, name := range eligible {
 		if strings.TrimSpace(p.Members[name].Commands[command]) != "" {
 			return nil
 		}
 	}
-	if len(placing) == 0 {
+	if len(eligible) == 0 {
 		return nil
 	}
-	return Diagnostics{diagnostic(file, loc, fmt.Sprintf("command %q is declared by no member that workflows place stories on (%s)", command, strings.Join(placing, ", ")),
-		"satelle install --harness claude cannot derive its permission and fails after apply", "declare the command under members.<name>.commands of a member with a default_workflow")}
+	return Diagnostics{diagnostic(file, loc, fmt.Sprintf("command %q is declared by no member that can run workflow %q (%s)", command, f.Name, strings.Join(eligible, ", ")),
+		"satelle install --harness claude cannot derive its permission and fails after apply", "declare the command under members.<name>.commands of a member whose stories run this workflow")}
 }
 
 func (p Process) command(file, loc, command string) Diagnostics {

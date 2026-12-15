@@ -40,6 +40,18 @@ func storyDoneWriteBack(f *factory.Factory, project, id, revision string) error 
 	if err != nil {
 		return err
 	}
+	// The path may now hold another story (reused after this one moved):
+	// only the file that is this story is written.
+	cur, err := factory.ParseStory(data)
+	if err != nil {
+		return fmt.Errorf("%s no longer parses as a story: %w", path, err)
+	}
+	switch {
+	case cur.ID != "" && cur.ID != id:
+		return fmt.Errorf("%s now holds story %s, not %s", path, cur.ID, id)
+	case cur.ID == "" && it.SourceDigest != "" && cur.Digest() != it.SourceDigest:
+		return fmt.Errorf("%s no longer holds the story raised from it (its content changed)", path)
+	}
 	return writeBackDone(path, info, data, revision)
 }
 

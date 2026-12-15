@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"flag"
@@ -135,14 +136,19 @@ func harnessCommand(op string, args []string) error {
 		return nil
 	}
 	if *binary != "" {
-		if err := hook.Pin(root, *binary); err != nil {
+		if err := hook.CheckPin(*binary); err != nil {
 			return fmt.Errorf("--binary: %w", err)
 		}
-		fmt.Printf("Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", *binary, hook.PinFile(root))
 	}
 	res, opts, rev, err := installHarness(root)
 	if err != nil {
 		return err
+	}
+	if *binary != "" { // only an install that succeeded replaces the pin
+		if err := hook.Pin(root, *binary); err != nil {
+			return fmt.Errorf("--binary: %w", err)
+		}
+		fmt.Printf("Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", *binary, hook.PinFile(root))
 	}
 	fmt.Printf("Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
 	reportBinary(os.Stdout, hook.ResolveBinary(root))
@@ -184,23 +190,56 @@ func reportIgnored(w io.Writer, root string, files ...string) {
 	}
 }
 
-// reportDirty says which tracked generated files the regeneration changed, so
-// the tree is not left silently dirty.
-func reportDirty(w io.Writer, root string) {
-	out, err := exec.Command("git", "-C", root, "status", "--porcelain", "-uall", "--", ".claude", ".satelle/harness").Output()
-	if err != nil {
-		return
+// generatedFiles are the exact files a regeneration writes.
+func generatedFiles(root string) []string {
+	return []string{filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".satelle", "harness", "claude.manifest")}
+}
+
+// snapshotGenerated reads the generated files before a regeneration (nil: absent).
+func snapshotGenerated(root string) map[string][]byte {
+	out := map[string][]byte{}
+	for _, f := range generatedFiles(root) {
+		out[f], _ = os.ReadFile(f)
 	}
-	var files []string
-	for _, l := range strings.Split(string(out), "\n") {
-		if len(l) > 3 {
-			files = append(files, l[3:])
+	return out
+}
+
+// reportDirty names the generated files this regeneration changed (by content,
+// not by what else Git sees), so the tree is not left silently dirty: tracked
+// ones to commit, untracked ones to add if the repository should carry them,
+// and those that already had uncommitted edits before.
+func reportDirty(w io.Writer, root string, before map[string][]byte) {
+	git := func(args ...string) (string, bool) {
+		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
+		return string(out), err == nil
+	}
+	var commit, add []string
+	for _, f := range generatedFiles(root) {
+		now, _ := os.ReadFile(f)
+		if bytes.Equal(before[f], now) {
+			continue
 		}
+		rel, err := filepath.Rel(root, f)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if _, tracked := git("ls-files", "--error-unmatch", "--", rel); !tracked {
+			add = append(add, rel)
+			continue
+		}
+		note := rel
+		if head, ok := git("show", "HEAD:"+rel); ok && head != string(before[f]) {
+			note += " (it already had uncommitted edits before this regeneration)"
+		}
+		commit = append(commit, note)
 	}
-	if len(files) == 0 {
-		return
+	if len(commit) > 0 {
+		fmt.Fprintf(w, "the regeneration changed tracked files: %s; commit them with the next change (they are generated: never edit them by hand)\n", strings.Join(commit, ", "))
 	}
-	fmt.Fprintf(w, "the regeneration changed tracked files: %s; commit them with the next change (they are generated: never edit them by hand)\n", strings.Join(files, ", "))
+	if len(add) > 0 {
+		fmt.Fprintf(w, "the regeneration wrote files Git does not track: %s; add them if the repository should carry them\n", strings.Join(add, ", "))
+	}
 }
 
 func installOptions(root string) hook.InstallOptions {
@@ -238,10 +277,11 @@ func regenerateHarness(root string, w io.Writer) {
 	if !installed {
 		return
 	}
+	before := snapshotGenerated(root)
 	if _, _, rev, err := installHarness(root); err != nil {
 		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install --harness claude\n", err)
 	} else {
 		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
-		reportDirty(w, root)
+		reportDirty(w, root, before)
 	}
 }
