@@ -97,10 +97,12 @@ func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, erro
 			}
 			if !ok {
 				// Never modified: its untracked and ignored files are nobody
-				// else's to overwrite. Moving it aside lets open prepare a
-				// fresh worktree from the recorded tip.
-				return w, fmt.Errorf("worktree %s does not contain the recorded tip %s of %s, so it is left exactly as it is; move it aside (git -C %s worktree move %s <elsewhere>) and open again to prepare a fresh one from the recorded tip",
-					top, short(recorded), branch, checkout, top)
+				// else's to overwrite. Moving it aside and renaming the
+				// branch it has checked out frees both the path and the
+				// story branch, so open prepares a fresh worktree from the
+				// recorded tip.
+				return w, fmt.Errorf("worktree %s does not contain the recorded tip %s of %s, so it is left exactly as it is; to keep it and reopen, run: git -C %s worktree move %s %s && git -C %s branch -m %s %s; then open the story again (a fresh worktree starts at the recorded tip)",
+					top, short(recorded), branch, checkout, top, freePath(top+"-stale"), freePath(top+"-stale"), branch, freeBranch(checkout, "stale/"+item))
 			}
 		}
 	case errors.Is(statErr, os.ErrNotExist):
@@ -173,6 +175,33 @@ func IsAncestor(dir, a, b string) (bool, error) {
 		}
 	}
 	return false, err
+}
+
+// freeBranch is name, or name-2, name-3, ...: the first that is no branch
+// in dir's repository.
+func freeBranch(dir, name string) string {
+	for i := 1; ; i++ {
+		n := name
+		if i > 1 {
+			n = fmt.Sprintf("%s-%d", name, i)
+		}
+		if !HasCommit(dir, "refs/heads/"+n) {
+			return n
+		}
+	}
+}
+
+// freePath is p, or p-2, p-3, ...: the first that does not exist.
+func freePath(p string) string {
+	for i := 1; ; i++ {
+		n := p
+		if i > 1 {
+			n = fmt.Sprintf("%s-%d", p, i)
+		}
+		if _, err := os.Lstat(n); errors.Is(err, os.ErrNotExist) {
+			return n
+		}
+	}
 }
 
 // KeepRef creates branch name at sha without ever replacing an existing

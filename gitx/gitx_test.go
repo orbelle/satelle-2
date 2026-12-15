@@ -1,10 +1,12 @@
 package gitx
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -190,20 +192,38 @@ func TestReusedWorktreeChecksRepositoryAndRecordedTip(t *testing.T) {
 	if head := git(t, w.Path, "rev-parse", "HEAD"); head != stale {
 		t.Fatalf("the refused worktree moved to %s", head)
 	}
-	// Moved aside, open prepares a fresh worktree from the recorded tip; a
-	// local branch behind the recorded tip keeps its commits on stale/<id>
-	// (never over an existing branch of that name).
-	git(t, checkout, "worktree", "move", w.Path, w.Path+"-aside")
-	git(t, checkout, "branch", "-q", "stale/"+id, main) // an earlier stale branch
-	got, err := EnsureWorktree(checkout, root, id, "main", recorded)
-	if err == nil {
-		t.Fatalf("the branch is still checked out in the moved worktree: %+v", got)
+	// The advertised recovery works as written: move the tree aside, rename
+	// its branch to the named unused preservation branch (an earlier
+	// stale/<id> exists, so it is stale/<id>-2), and open again.
+	git(t, checkout, "branch", "-q", "stale/"+id, main)
+	_, err = EnsureWorktree(checkout, root, id, "main", recorded)
+	m := regexp.MustCompile(`run: git -C (\S+) worktree move (\S+) (\S+) && git -C (\S+) branch -m (\S+) (\S+);`).FindStringSubmatch(fmt.Sprint(err))
+	if m == nil || m[1] != checkout || m[2] != w.Path || m[3] != m[4] || m[5] != StoryBranch(id) || m[6] != "stale/"+id+"-2" {
+		t.Fatalf("recovery instruction: %v", err)
 	}
-	git(t, checkout, "worktree", "remove", "--force", w.Path+"-aside")
-	got, err = EnsureWorktree(checkout, root, id, "main", recorded)
-	if err != nil || got.Preserved != "stale/"+id+"-2" || git(t, checkout, "rev-parse", "stale/"+id) != main ||
-		git(t, checkout, "rev-parse", "stale/"+id+"-2") != stale || git(t, got.Path, "rev-parse", "HEAD") != recorded || got.Base != main {
+	aside := m[3]
+	git(t, m[1], "worktree", "move", m[2], aside)
+	git(t, aside, "branch", "-m", m[5], m[6])
+	got, err := EnsureWorktree(checkout, root, id, "main", recorded)
+	if err != nil || !got.Created || got.Path != w.Path || git(t, got.Path, "rev-parse", "HEAD") != recorded || got.Base != main {
 		t.Fatalf("fresh worktree from the recorded tip: %+v %v", got, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(aside, "config.local")); err != nil || string(b) != string(local) {
+		t.Fatalf("the moved tree lost its ignored bytes: %q %v", b, err)
+	}
+	if git(t, aside, "rev-parse", "HEAD") != stale || git(t, checkout, "rev-parse", "stale/"+id+"-2") != stale ||
+		git(t, checkout, "rev-parse", "stale/"+id) != main {
+		t.Fatal("the moved tree or an existing branch changed")
+	}
+	// A local story branch with no worktree that lacks the recorded tip keeps
+	// its commits on stale/<id> (never over an existing branch) and moves.
+	id3 := "sto_0000000f"
+	git(t, checkout, "branch", "-q", StoryBranch(id3), stale)
+	git(t, checkout, "branch", "-q", "stale/"+id3, main)
+	got, err = EnsureWorktree(checkout, root, id3, "main", recorded)
+	if err != nil || got.Preserved != "stale/"+id3+"-2" || git(t, checkout, "rev-parse", "stale/"+id3+"-2") != stale ||
+		git(t, got.Path, "rev-parse", "HEAD") != recorded {
+		t.Fatalf("branch without a worktree: %+v %v", got, err)
 	}
 	// A worktree of another repository at the path is refused.
 	foreign, _ := member(t)
