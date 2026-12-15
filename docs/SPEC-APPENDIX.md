@@ -656,17 +656,21 @@ context said: no workflows, Satelle records sessions and refuses nothing, see sa
            grok reviews and approves claude's work. Which command runs the tests?
     User:  go test ./...
     Agent: (runs satelle pack add jidoka-delivery release-train kaikaku andon --set test="go test ./..."
-           --set judges=grok --dry-run) Code may write anything except .satelle/ and harness files; unit runs test
+           --dry-run) It writes the agent pool in agents.toml (claude and grok, each with family, cost, suited-to tasks and
+           highest risk), judge rosters, launchers and stations that declare task and risk; selection picks grok, the other
+           family, to review and approve claude's work. Code may write anything except .satelle/ and harness files; unit runs test
            and vet; pr rebases and opens a pull request; grok judges and approves, and a rejection returns the
            story to code; three failed rounds hold it. Releases land through a release pull request merged by the
            landing step. Everything starts in observe. One advisory, no-return-path: a story failing story-shape
-           in backlog is held, not returned, and is replaced by a superseding story. Acknowledge it?
-    User:  Yes. Go ahead.
+           in backlog is held, not returned, and is replaced by a superseding story. The advisory is listed by
+           satelle validate; acknowledgement is not built. Go ahead?
+    User:  Yes.
     Agent: (writes the files on branch satelle/setup, commits, runs satelle validate --rev HEAD: no errors, the
-           advisory acknowledged) Three things need you, because they are credentials and security settings:
+           advisory still listed) and opens a pull request to main. Three things need you, because they are credentials and security settings:
            GitHub identities for grok's approvals and for landing, with their tokens placed on this host
-           (satelle principal add); then satelle policy apply satelle/setup in a terminal; then branch protection
-           on main requiring one approval. Start satelle serve and tell me the first story.
+           (satelle principal add); then branch protection on main requiring one approval; then, once the pull request
+           is merged, satelle policy apply on the merged tip of main, the control branch (a branch that is not that tip is
+           refused). Start satelle serve and tell me the first story.
 
 The first apply brings kaikaku's workflow into force, so a second satelle policy apply is refused: further process
 changes are kaikaku items, approved by a reviewer agent.
@@ -794,8 +798,8 @@ Numbers in parentheses are SPEC sections.
   the tip is refused with the ledger unchanged). The owner names the branch at the first apply (--branch, default main); the
   ledger records it with the policy.apply event; a later apply uses the recorded one and refuses a different --branch. A candidate
   whose members.self.main differs is refused: moving the control branch is a migration, not built.
-- **What it checks.** kernel.Diagnose, including kind prefixes (three lowercase letters, one per kind, unshared; req and sto
-  reserved unless redeclared); a changed workflow needs a higher version; members must be declared; until migration (stage 10)
+- **What it checks.** kernel.Diagnose, including kind prefixes (three lowercase letters, one per kind, unshared; req stays on
+  kind request; sto is story's prefix until that kind is redeclared); a changed workflow needs a higher version; members must be declared; until migration (stage 10)
   it refuses a change to a workflow with active items, removing a station or a member they stand on, changing the prefix of a
   kind with items, and dropping a command an active item's workflow needs. A commission after an applied policy is refused.
 - **Placement.** Named workflow, else the member's default_workflow, else the kind's only workflow; never a workflow whose commands,
@@ -827,9 +831,9 @@ scraping as a control plane between agents; a terminal manager only lets a perso
   operator.note (distinct from answer and escape). **Refused by the kernel:** any performer to a judge, reviewer-approver,
   screener, or another workflow's member (cold review, G17, G28).
     [messaging]
-    allow = [ { from = "developer", to = "developer", kind = "advisory.note" } ]
+    allow = [ { from_role = "developer", to_role = "developer", kind = "advisory.note" } ]
 - **Delivery.** satelle context and the fail-open SessionStart hook (after compaction too), and UserPromptSubmit for an interactive
-  session, read undelivered msg.sent events for the bound (item, epoch) from the replica and inject them, framed
+  session, read undelivered msg.sent events addressed to the bound item from the replica (a handoff goes to the next lease of to_item, any later epoch than the sender's, which does not exist yet at send) and inject them, framed
   <satelle-message id kind from authority="none"> as informational, then record msg.delivered (honest: handed to the hook). No
   waiter process. A terminal manager may type a pointer (satelle msg list --unread) into an idle terminal, never a message body.
 - **Non-authority.** No handler advances a station, passes or waives a gate, grants scope, answers a request or alters a lease

@@ -13,8 +13,9 @@ governed work** (Kaikaku: workflows, gates and skills change through an item jud
 in-flight items migrate). Normal work runs without a person: a driver claims work, prepares a worktree, starts an
 agent with its station's context and moves the work on when gates pass.
 
-**Two fundamentals.** *Gates:* every transition is gated, and a gate resolves to pass or fail by a shell command, an
-agent review, an approval, or a Satelle builtin; nothing moves on a claim. *The ledger:* every act is an event in one
+**Two fundamentals.** *Gates:* every move from one station to the next is gated, and a gate resolves to pass, reject or wait by a shell command,
+an agent review, an approval, or a Satelle builtin (a wait is not a failure); nothing moves on a claim, and placing an
+unplaced story runs no gate. *The ledger:* every act is an event in one
 hash-chained ledger and state is a fold of it, so what happened is verified, not trusted. Everything else is
 substrate serving these two.
 
@@ -118,7 +119,7 @@ Its hooks do exactly three things:
 
 1. **Context.** At session start and after compaction, about 20 lines: Satelle is here with no workflow yet, what
    Jidoka and Kaikaku mean in a sentence each, and satelle help, satelle pack list and satelle validate.
-2. **Recording.** Each session is recorded once (session.seen: harness, session, host, start and end HEAD, commits, files changed; written at session end, and a session that died silent is swept at the next start). No per-tool-call records; nothing is uploaded.
+2. **Recording.** Each session is recorded once (session.seen: harness, session, host, start and end HEAD, commits, files changed; written at session end, and a session silent for 6h is recorded at the next session start). No per-tool-call records; nothing is uploaded.
 3. **No decision.** Nothing is refused and nothing is allowed on Satelle's authority: in observe mode a hook prints no decision (a printed "allow" would bypass the harness's own permission prompts), so the harness decides. The hooks are shims; a crash or a missing binary also gives no decision (9.3).
 
 satelle tui shows "no workflows" and the recorded sessions. satelle doctor reports the install and suggests a pack.
@@ -152,6 +153,7 @@ kernel.Diagnose, extended; there is no second route checker.
 | no-independent-check | No judge of a family other than the performer's, or an approval role held only by performers |
 | no-process-route | No workflow may change .satelle/ through policy-validate and apply, or jidoka.correction names none |
 | no-andon | No request policy, so agents cannot ask and will guess |
+| long-reviewer | A judge roster sets session = "long", so the reviewer is not cold |
 
 ### 4.4 The first conversation
 
@@ -196,7 +198,7 @@ weakening, coverage), a skill and roster for judges, a role for approvals and wo
 
 satelle validate refuses, with file, location, consequence and repair: undeclared routes, unreachable required
 stations, an agent role no agent principal holds, a judge roster with no entry outside the performer's family, an
-approval role only performers hold, a gate naming an undeclared command, a tree-writing station not followed by a scope gate, a kind prefix that is not three lowercase letters or is shared (req and sto are reserved unless redeclared), and **a station with gates and a return route but no rounds** (every gated return, approval and word gates
+approval role only performers hold, a gate naming an undeclared command, a tree-writing station not followed by a scope gate, a kind prefix that is not three lowercase letters or is shared (req stays on kind request, and sto is story's prefix until that kind is redeclared), and **a station with gates and a return route but no rounds** (every gated return, approval and word gates
 included; 12.3). satelle validate --plan
 prints, per station, scope, commands, harness permission mode and gates.
 
@@ -285,13 +287,13 @@ hook binds the session, a local command records the session named by SATELLE_SES
 
 **Agent selection.** agents.toml stays the visible file but declares a pool: per agent a harness, model, family, cost,
 suited-to task types and the highest risk it may take. A station declares its task type and risk. At dispatch Satelle
-selects by the declared rule (suited, risk allowed, installed, family constraint, under max_parallel, then cheapest)
+selects by the declared rule (suited, risk allowed, installed, family constraint, under max_parallel, then cheapest, then least recently used; the other-family rule applies to judges and approvers only)
 and records agent.selected with the candidates, the choice and why; a station may pin an agent (A.1).
 
 **Launchers are substrate.** agents.toml declares how a session starts: in a terminal manager (Herdr's hc run, so the
 operator can attach to the session and restart it) or headless, the fallback when no manager is present or it fails.
 Reviews stay cold by default: a fresh session whose prompt and context Satelle builds from rubric, item, diff and
-evidence. A long-running reviewer is allowed but weaker (validate advises it). The exact prompt and context given to
+evidence. A long-running reviewer is allowed but weaker (validate advises long-reviewer). The exact prompt and context given to
 every judge are evidence with the verdict (12.1).
 
 The context, also the initial prompt, holds the constitution, principles named by the station or skill, the skill, the
@@ -319,7 +321,7 @@ Agents have no escape command (10.3).
 
 Typed messages (satelle msg send, msg list) are ledger events, msg.sent and msg.delivered, so they replicate with the
 ledger and need no keystrokes into a terminal. The hub accepts only allowlisted senders: the driver to any leased
-item, a leased agent to its own item's next lease, a person to any item, and other pairs only where substrate
+item, a leased agent to its own item's next lease (delivered to any later epoch of to_item), a person to any item, and other pairs only where substrate
 [messaging] allows (from_role, to_role, kind). **A performer never messages a judge, reviewer, screener or another
 workflow's member** (G17, G28). Kinds are a closed list. Hooks deliver unread messages at the next
 turn (SessionStart, after compaction, UserPromptSubmit, satelle context) inside a frame marked authority none;
@@ -469,7 +471,8 @@ valid while revision, policy and gate digest are unchanged.
 its earlier findings and report defects the rework introduced; a new finding in code the rework left unchanged
 becomes a follow-up story and is not another round (S03 took three rounds, each with new findings in old code). The
 review skill says so, the driver gives the reviewer its earlier findings and the rework diff, and each finding carries
-a scope (earlier, introduced, unchanged) that an unchanged finding cannot reject on. Default packs' approval station
+a scope (earlier, introduced, unchanged) that an unchanged finding cannot reject on. The verdict carries no paths, so the
+driver drops unchanged findings itself, spends no round when none remain, and opens the follow-up story itself. Default packs' approval station
 carries this rule (A.3).
 
 **Findings have stable IDs.** A judge returns {"verdict":"reject","findings":[{"id":"scope-creep","text":...}]},
