@@ -10,4 +10,4 @@ key = "judges"
 prompt = "Installed harnesses of another model family, in order of preference, for process review"
 [[questions]]
 key = "land"
-prompt = "Command that merges the process-change pull request (default: sh .satelle/scripts/land.sh)"
+prompt = "Command that merges the process-change pull request (default: sh {scripts}/land.sh)"

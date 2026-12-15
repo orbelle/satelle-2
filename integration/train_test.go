@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hub"
@@ -40,6 +41,7 @@ type trainFixture struct {
 	t                  *testing.T
 	root, origin, repo string
 	wt, dev, rev       string
+	member             string // the member stories are placed on (default self)
 	f                  *factory.Factory
 	now                atomic.Int64
 	log                *strings.Builder
@@ -136,7 +138,7 @@ func (x *trainFixture) ledger(dir string) *factory.Factory {
 func (x *trainFixture) approve(f *factory.Factory, title string, files map[string]string) string {
 	t := x.t
 	t.Helper()
-	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n"})
+	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n", Member: x.member})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,5 +568,97 @@ func TestTwoReplicasRaceForTheTrain(t *testing.T) {
 		if e.Actor != name && !strings.Contains(e.Evidence, "\"step\":\"select\"") {
 			t.Fatalf("step by %s after %s claimed the train: %s", e.Actor, name, e.Evidence)
 		}
+	}
+}
+
+// sto_a5511fb2: a candidate whose land command keeps failing holds once its
+// rounds are spent; satelle show prints it in full (AC2, AC3), an unknown
+// item is refused by name (AC4), and status, status --json and tui --once
+// list it with its stories, revision and hold reason (AC5).
+func TestShowAndStatusSurfaceAHeldCandidate(t *testing.T) {
+	x := trainRepo(t, 1, "echo land refused by the fixture; exit 1")
+	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
+	tr := x.train(x.f, "satelle", x.repo)
+	var c *factory.Item
+	for range 6 {
+		x.sweep(tr)
+		if cs := candidates(x.state(x.f)); len(cs) == 1 && cs[0].Hold != nil {
+			c = cs[0]
+			break
+		}
+	}
+	if c == nil {
+		t.Fatalf("no held candidate\n%s", x.logged())
+	}
+	approved := c.Train.Revisions[a]
+	cl := newCLI(t)
+
+	// AC2: the human show of the candidate.
+	out := cl.run(x.repo, true, "", "show", c.ID)
+	for _, want := range []string{c.ID + "  candidate", "workflow:  release", "state:     held", "hold:      " + c.Hold.Obligation,
+		"recovery: ", "carries:", a + " approved " + approved, "base:      " + c.Train.Base, "revision:  " + c.Train.Revision,
+		"ref:       " + c.Train.Branch, "passed:    integration-tests on " + c.Train.Revision, "land:      failed",
+		"output: sha256:", "| land refused by the fixture", "integration check enforce pass", "evidence:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show %s lacks %q:\n%s", c.ID, want, out)
+		}
+	}
+
+	// AC3: --json is one valid object with the same fields.
+	var v struct {
+		ID, Kind, State string
+		Hold            struct{ Obligation, Reason, Recovery string }
+		Gates           []struct{ Gate, Kind, Mode, Result string }
+		Evidence        []struct{ Digest string }
+		Candidate       struct {
+			Base, Revision string
+			Stories        []struct{ ID, Approved string }
+			Refs           map[string]string
+			Passed         []struct{ Station string }
+			Land           struct{ Status, Output, Text string }
+		}
+	}
+	raw := cl.run(x.repo, true, "", "show", c.ID, "--json")
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		t.Fatalf("show --json is not one JSON object: %v\n%s", err, raw)
+	}
+	if v.ID != c.ID || v.Kind != "candidate" || v.State != "held" || v.Hold.Obligation != c.Hold.Obligation || v.Hold.Recovery == "" ||
+		len(v.Candidate.Stories) != 1 || v.Candidate.Stories[0].ID != a || v.Candidate.Stories[0].Approved != approved ||
+		v.Candidate.Base != c.Train.Base || v.Candidate.Revision != c.Train.Revision || len(v.Candidate.Refs) == 0 ||
+		len(v.Candidate.Passed) != 1 || v.Candidate.Land.Status != "failed" || !factory.ValidBlobDigest(v.Candidate.Land.Output) ||
+		!strings.Contains(v.Candidate.Land.Text, "land refused by the fixture") || len(v.Gates) == 0 || v.Gates[0].Mode != "enforce" ||
+		len(v.Evidence) == 0 {
+		t.Fatalf("show --json: %+v\n%s", v, raw)
+	}
+	if story := cl.run(x.repo, true, "", "show", a); !strings.Contains(story, "carried:   by candidate "+c.ID) {
+		t.Errorf("show %s does not name its candidate:\n%s", a, story)
+	}
+
+	// AC4: an unknown item exits non-zero naming it.
+	if got := cl.expect(1, x.repo, "show", "cnd_00000000"); !strings.Contains(got, `no item "cnd_00000000"`) {
+		t.Errorf("unknown item: %s", got)
+	}
+
+	// AC5: status, status --json and tui --once list the held candidate.
+	for _, args := range [][]string{{"status"}, {"tui", "--once"}} {
+		out := cl.run(x.repo, true, "", args...)
+		for _, want := range []string{"Candidates", c.ID + " release", "held 1 stories rev " + c.Train.Revision[:7], "carries " + a, "held: " + c.Hold.Obligation} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+	var fr frame.Frame
+	if err := json.Unmarshal([]byte(cl.run(x.repo, true, "", "status", "--json")), &fr); err != nil {
+		t.Fatal(err)
+	}
+	if len(fr.Candidates) != 1 {
+		t.Fatalf("status --json candidates: %+v", fr.Candidates)
+	}
+	got := fr.Candidates[0]
+	if got.ID != c.ID || got.Member != "self" || got.Workflow != "release" || got.Station != c.Station || got.State != "held" ||
+		len(got.Stories) != 1 || got.Stories[0] != a || got.Revision != c.Train.Revision || got.Obligation != c.Hold.Obligation || got.Reason == "" {
+		t.Fatalf("status --json candidate: %+v", got)
 	}
 }

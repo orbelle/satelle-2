@@ -914,14 +914,32 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	return true, nil
 }
 
-// LandVars are the placeholders a land command may use.
+// LandVars are the placeholders a land command may use. {scripts} is
+// added by runLand when the command names it (policy.MaterialiseScripts).
 func landVars(it *factory.Item, remote, main string) map[string]string {
 	return map[string]string{"{sha}": it.Train.Revision, "{main}": main, "{remote}": remote, "{base}": it.Train.Base,
 		"{item}": it.ID, "{branch}": it.Train.Branch}
 }
 
+// runLand runs the member's land command in the member checkout. A command
+// that names {scripts} or SATELLE_SCRIPTS gets the applied policy
+// revision's .satelle/scripts, read from the control repository's object
+// database into a private directory removed when the command ends: never
+// the control repository's working tree, which a factory's member
+// checkout does not have and a joined machine has at another path.
 func (x *step) runLand(command string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
+	var scriptsEnv []string
+	if policy.UsesScripts(command) {
+		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
+		if err != nil {
+			x.t.logf("%s: land command %q not run: %v", x.it.ID, command, err)
+			return "", fmt.Errorf("scripts of the applied policy %s: %w", short(x.pol.Revision), err)
+		}
+		defer scripts.Remove()
+		vars[policy.ScriptsPlaceholder] = scripts.Dir
+		scriptsEnv = append(scriptsEnv, scripts.Env())
+	}
 	var pairs []string
 	for k, v := range vars {
 		pairs = append(pairs, k, shellQuote(v))
@@ -941,6 +959,7 @@ func (x *step) runLand(command string) (string, error) {
 	}
 	cmd.Env = append(env, "SATELLE_ITEM="+x.it.ID, "SATELLE_SHA="+vars["{sha}"], "SATELLE_MAIN="+x.main,
 		"SATELLE_REMOTE="+x.t.remote(), "SATELLE_BASE="+vars["{base}"], "SATELLE_BRANCH="+vars["{branch}"])
+	cmd.Env = append(cmd.Env, scriptsEnv...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -948,7 +967,7 @@ func (x *step) runLand(command string) (string, error) {
 	return out.String(), err
 }
 
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+func shellQuote(s string) string { return policy.ShellQuote(s) }
 
 // cleanup removes a landed candidate's story worktrees and branches (local
 // and, when still at the approved revision, remote) and its own worktree

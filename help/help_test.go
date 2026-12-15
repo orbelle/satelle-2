@@ -211,3 +211,20 @@ func TestDriverGitIdentityDecodes(t *testing.T) {
 		t.Fatal("AC3: a lone git_name validates")
 	}
 }
+
+// AC6: help release and help kaikaku show the land command through
+// {scripts} and document the placeholder and SATELLE_SCRIPTS.
+func TestHelpDocumentsScriptsPlaceholder(t *testing.T) {
+	for _, name := range []string{"release", "kaikaku"} {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("no topic %s", name)
+		}
+		if !strings.Contains(topic.Body, `land = "sh {scripts}/land.sh`) || strings.Contains(topic.Body, `land = "sh .satelle/scripts/`) {
+			t.Errorf("%s: example land command does not use {scripts}", name)
+		}
+		if !strings.Contains(topic.Body, "SATELLE_SCRIPTS") || strings.Count(topic.Body, "{scripts}") < 2 {
+			t.Errorf("%s: {scripts} and SATELLE_SCRIPTS are not documented", name)
+		}
+	}
+}

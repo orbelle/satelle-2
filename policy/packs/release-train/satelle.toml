@@ -12,4 +12,4 @@ origin = "git@github.com:me/my-repo.git"
 main = "main"
 [members.self.commands]
 integration = "go test -race -count=1 -tags integration ./..."
-land = "sh .satelle/scripts/land.sh {sha} {main} {remote}"   # the driver fills the tested sha, the member main and its remote
+land = "sh {scripts}/land.sh {sha} {main} {remote}"   # the driver fills the applied policy's scripts, the tested sha, the member main and its remote

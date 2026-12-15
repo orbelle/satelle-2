@@ -96,6 +96,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		if len(rows) == 0 {
 			body = append(body, "No active stories")
 		}
+		body = append(body, candidateLines(f.Candidates, width)...)
 		if f.NoWorkflows {
 			body = append(body, "no workflows")
 			for _, id := range f.Sessions {
@@ -179,6 +180,37 @@ func storyLine(s frame.Story) string {
 		clip(cmp.Or(s.Station, "unplaced"), 10), s.State, s.Round, s.WouldRefuse, info, s.Title)
 }
 
+// candidateLines lists the unfinished release candidates below the
+// stories: each with its station, state, stories and revision, and a held
+// one's cause and reason, so an unattended train is never invisible.
+func candidateLines(cs []frame.Candidate, width int) []string {
+	if len(cs) == 0 {
+		return nil
+	}
+	lines := []string{"Candidates"}
+	for _, c := range cs {
+		line := fmt.Sprintf("  %s %s %s %s %d stories", c.ID, clip(c.Workflow, 12),
+			clip(cmp.Or(c.Station, "unplaced"), 18), c.State, len(c.Stories))
+		if c.Revision != "" {
+			line += fmt.Sprintf(" rev %.7s", c.Revision)
+		}
+		switch {
+		case c.Holder != "":
+			line += " " + clip(c.Holder, 12)
+		case c.Waiting != "":
+			line += " " + clip(c.Waiting, 24)
+		}
+		lines = append(lines, line)
+		if len(c.Stories) > 0 {
+			lines = append(lines, wrap("    carries "+strings.Join(c.Stories, " "), width)...)
+		}
+		if c.Obligation != "" {
+			lines = append(lines, wrap("    held: "+strings.TrimSuffix(c.Obligation+": "+c.Reason, ": "), width)...)
+		}
+	}
+	return lines
+}
+
 func detail(s frame.Story, width int) []string {
 	lines := wrap(s.ID+"  "+s.Title, width)
 	lines = append(lines, fmt.Sprintf("%s  %s  round %d  would-refuse %d", s.State, s.Station, s.Round, s.WouldRefuse))
@@ -191,6 +223,9 @@ func detail(s frame.Story, width int) []string {
 	}
 	if s.Obligation != "" {
 		lines = append(lines, wrap("Held: "+s.Obligation, width)...)
+	}
+	if s.Candidate != "" {
+		lines = append(lines, wrap("Candidate: "+s.Candidate+" (satelle show "+s.Candidate+")", width)...)
 	}
 	lines = append(lines, "Last events (newest first)")
 	for _, e := range s.Events {

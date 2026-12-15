@@ -317,3 +317,70 @@ func TestMonitorDetailsAndMine(t *testing.T) {
 		t.Fatalf("after expiry: %+v", all)
 	}
 }
+
+// sto_a5511fb2 AC5: the frame lists unfinished release candidates, active
+// and held, in the order they opened, with their stories, revision and a
+// held one's cause and reason; a done or cancelled candidate is not
+// listed, and a carried story names its candidate.
+func TestFrameListsActiveAndHeldCandidates(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "approved", Stations: map[string]kernel.Station{
+		"approved": {Next: "done"}, "done": {Terminal: true}}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, strings.Repeat("e5", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "Carried"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	rev := strings.Repeat("f6", 20)
+	add := func(id string, seq uint64, it factory.Item) {
+		it.ID, it.Kind, it.Member, it.Workflow = id, "candidate", "self", "release"
+		s.Items[id] = &it
+		s.Events = append(s.Events, factory.Event{Sequence: seq, Operation: factory.OpTrainOpen, Subject: id})
+	}
+	add("cnd_bbbbbbbb", 100, factory.Item{Station: "integration-tests",
+		Train: &factory.Train{Stories: []string{r.ID}, Revisions: map[string]string{r.ID: rev}, Base: rev, Revision: rev},
+		Hold:  &factory.Hold{Station: "integration-tests", Obligation: "gate-failed", Evidence: `{"cause":"gate-failed","why":"integration failed on f6f6f6"}`}})
+	add("cnd_aaaaaaaa", 101, factory.Item{Station: "merge-candidate", Train: &factory.Train{Stories: []string{"sto_other"}},
+		Lease: &factory.Lease{Owner: "satelle", Epoch: 1, Until: now.Add(time.Minute).UnixMilli(), Train: true}})
+	add("cnd_cccccccc", 102, factory.Item{Station: "done", Done: true, Train: &factory.Train{Landed: rev}})
+	add("cnd_dddddddd", 103, factory.Item{Station: "release", Cancelled: true, Train: &factory.Train{}})
+	fr := Build(s, Settings{Now: now})
+	if len(fr.Candidates) != 2 || fr.Candidates[0].ID != "cnd_bbbbbbbb" || fr.Candidates[1].ID != "cnd_aaaaaaaa" {
+		t.Fatalf("candidates: %+v", fr.Candidates)
+	}
+	held, running := fr.Candidates[0], fr.Candidates[1]
+	if held.State != "held" || held.Member != "self" || held.Workflow != "release" || held.Station != "integration-tests" ||
+		strings.Join(held.Stories, ",") != r.ID || held.Revision != rev || held.Obligation != "gate-failed" || held.Reason != "integration failed on f6f6f6" {
+		t.Fatalf("held candidate: %+v", held)
+	}
+	if running.State != "running" || running.Holder != "satelle" || running.Revision != "" || running.Obligation != "" {
+		t.Fatalf("running candidate: %+v", running)
+	}
+	if fr.Stories[0].Candidate != "cnd_bbbbbbbb" {
+		t.Fatalf("carried story does not name its candidate: %+v", fr.Stories[0])
+	}
+	data, _ := json.Marshal(fr)
+	if !strings.Contains(string(data), `"candidates":[{"id":"cnd_bbbbbbbb","member":"self","workflow":"release"`) {
+		t.Fatalf("frame JSON: %s", data)
+	}
+	// A frame with none still prints an empty list.
+	delete(s.Items, "cnd_aaaaaaaa")
+	delete(s.Items, "cnd_bbbbbbbb")
+	if data, _ := json.Marshal(Build(s, Settings{Now: now})); !strings.Contains(string(data), `"candidates":[]`) {
+		t.Fatalf("no candidates: %s", data)
+	}
+}

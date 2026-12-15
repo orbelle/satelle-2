@@ -70,7 +70,7 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 	if command == "" {
 		return refused(fmt.Errorf("%s: member %s does not declare command %s", id, member, st.Command))
 	}
-	if err := runLand(ctx, repo, command, id); err != nil {
+	if err := runLand(ctx, repo, loaded.Revision, command, id); err != nil {
 		return refused(err)
 	}
 	control := snap.Policy.Branch
@@ -124,10 +124,23 @@ func ownerLand(snap *factory.State, actor string) error {
 
 // runLand runs the member command in the control repository. The item id is
 // $1 and SATELLE_ITEM, so the command can name the story branch either way.
-func runLand(ctx context.Context, repo, command, id string) error {
+// A command naming {scripts} or SATELLE_SCRIPTS runs the policy revision's
+// .satelle/scripts, materialised from Git into a private directory, never
+// the working tree's copies.
+func runLand(ctx context.Context, repo, revision, command, id string) error {
+	env := landEnv(id)
+	if policy.UsesScripts(command) {
+		scripts, err := policy.MaterialiseScripts(repo, revision)
+		if err != nil {
+			return fmt.Errorf("land command not run: %w", err)
+		}
+		defer scripts.Remove()
+		command = scripts.Expand(command)
+		env = append(env, scripts.Env())
+	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", command, "satelle-land", id)
 	cmd.Dir = repo
-	cmd.Env = landEnv(id)
+	cmd.Env = env
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
