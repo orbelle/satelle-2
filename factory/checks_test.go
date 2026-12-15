@@ -73,3 +73,68 @@ func TestCheckCommitRevalidatesInputsAndBoundsWait(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
+	f := ownedLedger(t)
+	flow := storyFlow("sample", "sto")
+	flow.Stations[flow.Start] = kernel.Station{Gates: []string{"a", "b"}, Next: "done", Failure: flow.Start, Rounds: 2}
+	p := process(flow)
+	field := kernel.Gate{Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "intent", Op: "present"}}}
+	p.Gates = map[string]kernel.Gate{"a": field, "b": field}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	story, err := f.NewStory("bob", StoryFile{Title: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := f.PutBlob(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := []CheckResult{
+		{Kind: "check", Gate: "a", Result: "reject", Policy: revA, Output: sum, GateDigest: BlobDigest([]byte("a"))},
+		{Kind: "check", Gate: "b", Result: "wait", Cause: "queue", Policy: revA, Output: sum, GateDigest: BlobDigest([]byte("b"))},
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstWait string
+	for attempt := 1; attempt <= 4; attempt++ {
+		want := 0
+		if attempt == 4 {
+			results[1].Result, results[1].Cause = "pass", ""
+			want = 1
+		}
+		if err := f.RecordChecks(s, story.ID, results); err != nil {
+			t.Fatal(err)
+		}
+		s, err = f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs, refusals := 0, 0
+		for _, e := range s.Events {
+			switch e.Operation {
+			case OpGateResult:
+				runs++
+			case OpWouldRefuse:
+				refusals++
+				if !strings.Contains(e.Evidence, `"round":1`) || !strings.Contains(e.Evidence, `"gate":"a"`) {
+					t.Fatal(e)
+				}
+			}
+		}
+		it := s.Items[story.ID]
+		if attempt == 1 {
+			firstWait = s.Events[len(s.Events)-1].At
+		}
+		if want == 0 && (it.CheckWait == nil || it.CheckWait.Since.Format(time.RFC3339Nano) != firstWait) {
+			t.Fatalf("wait window changed: %+v, first event at %s", it.CheckWait, firstWait)
+		}
+		if runs != attempt*2 || refusals != want || it.Rejections[flow.Start] != want || it.Done != (want == 1) {
+			t.Fatalf("attempt %d: runs=%d refusals=%d item=%+v", attempt, runs, refusals, it)
+		}
+	}
+}

@@ -75,7 +75,7 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			switch r.Result {
 			case "wait":
 				if wait == nil {
-					wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Since: time.Now().UTC(), Revision: r.Revision, Base: r.Base, Policy: r.Policy}
+					wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy}
 					if w := it.CheckWait; w != nil && w.Policy == r.Policy && w.Base == r.Base && w.Revision == r.Revision {
 						wait.Since = w.Since
 					}
@@ -89,9 +89,10 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 		}
 		// A suite rejects once, even when several obligations fail. An outstanding
 		// infrastructure wait gets retried as a suite and cannot spend a round.
-		expired := wait != nil && time.Since(wait.Since) >= 6*time.Hour
+		expired := wait != nil && !wait.Since.IsZero() && time.Since(wait.Since) >= 6*time.Hour
+		pending := wait != nil && !expired
 		round := it.Rejections[it.Station] + 1
-		if rejected && (wait == nil || expired) {
+		if rejected && !pending {
 			if it.Rejections == nil {
 				it.Rejections = map[string]int{}
 			}
@@ -99,6 +100,17 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 		}
 		for _, r := range results {
 			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
+			if pending {
+				// Use the first wait event's clock so a replica can fold the same bound.
+				if r.Result == "wait" && wait.Since.IsZero() {
+					at, err := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
+					if err != nil {
+						return err
+					}
+					wait.Since = at
+				}
+				continue
+			}
 			if r.Result != "reject" && !(expired && r.Result == "wait") {
 				continue
 			}
@@ -122,8 +134,8 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))
 		}
-		it.CheckWait = wait
-		if wait != nil && !expired {
+		if pending {
+			it.CheckWait = wait
 			return nil
 		}
 		it.CheckWait = nil
