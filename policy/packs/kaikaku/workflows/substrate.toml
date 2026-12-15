@@ -1,6 +1,8 @@
 # A process change is a story confined to .satelle/. The apply station's
 # action is policy apply of the merged control-branch tip, so the workflow
-# applies it. A person does not type satelle policy apply once this is in force.
+# applies it. Until the driver performs land and apply, a person with role
+# owner does (satelle land ITEM, then satelle policy apply with SATELLE_ITEM).
+# An agent does not.
 name = "substrate"
 kind = "story"
 prefix = "sto"

@@ -10,9 +10,11 @@ Setup
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
     satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
-                                                   applies, and only the revision its land station recorded,
-                                                   under a live lease (SATELLE_ITEM and SATELLE_EPOCH). The
-                                                   item then leaves the station. Regenerates harness rules
+                                                   applies, and only the revision its land station recorded.
+                                                   Until the driver performs that station, a person with role
+                                                   owner runs it (SATELLE_ITEM, no lease); an agent is refused.
+                                                   A driver lease still passes SATELLE_EPOCH. The item then
+                                                   leaves the station. Regenerates harness rules
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
@@ -39,6 +41,10 @@ Intake
                                                    (machine-local .satelle/members.local.toml)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
+    satelle land ITEM                              a person with role owner runs the applied land command and
+                                                   records the control-branch tip, when that tip contains the
+                                                   reviewed revision and the same .satelle tree. An agent is
+                                                   refused. Until the driver performs this station
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as
@@ -50,9 +56,11 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    that moved is a fault with cause diverged, its tip kept as orphan/
     satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
                                                    (the gates run afterwards, not in the session)
-    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits
-                                                   and its lease ends. When SATELLE_ITEM is set, --item must
-                                                   equal it. A decision, approval or person action is forwarded
+    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits.
+                                                   A live lease ends only when the asker holds it (SATELLE_EPOCH).
+                                                   Linking an item with no live lease needs a person who holds
+                                                   the request policy's role. When SATELLE_ITEM is set, --item
+                                                   must equal it. A decision, approval or person action is forwarded
                                                    unscreened; a delegated policy is settled without the operator
     satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
                                                    record a classified fault. The same signature, repeated, opens

@@ -13,9 +13,11 @@ changes nothing live: hooks and gates read the applied revision with git show.
 - A changed workflow takes a higher version. A member with items in flight cannot be removed, and a command an
   in-flight item's workflow needs cannot be dropped: finish those items first.
 - From then on, until the applied policy has a substrate workflow (one with an apply station), policy apply stays
-  the policy writer. Once it has one, a person running policy apply is refused: process changes are items on that
-  workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is satelle policy
-  apply of the merged control-branch tip, so the workflow applies the change. It is judged by the policy in force.
+  the policy writer. Once it has one, a person running policy apply with no item is refused: process changes are
+  items on that workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is
+  satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
+  performs the agent-less land and apply stations, a person with role owner does: satelle land ITEM, then
+  satelle policy apply with SATELLE_ITEM. An agent is refused.
 - Migration: a changed workflow increments version and may map stations ([migrate.from.1] stations = {plan =
   "design"}). Removing or renaming a station items stand on, with no map, stays refused and nothing is written.
   With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the
@@ -120,8 +122,13 @@ policy apply refuses: a revision with validation errors (exit 2), a revision tha
 who is not a person with role owner, a kind prefix that changes under existing items or that items of another
 kind carry, a changed workflow at the same version, a removed member or a dropped command under an item, a
 removed station under an item with no migration map, and a person's apply once a substrate workflow is applied.
-After that, only an item at the apply station applies, and only the revision its land station recorded, while
-it holds a live lease (SATELLE_ITEM and SATELLE_EPOCH). The item then leaves the station. validate itself
+After that, only an item at the apply station applies, and only the revision its land station recorded.
+Until the driver performs these stations, a person with role owner does. satelle land ITEM runs the member's
+land command from the applied policy and records the control-branch tip when the reviewed revision is an ancestor
+of that tip and both have the same .satelle tree; otherwise it refuses and records nothing. satelle policy apply
+with SATELLE_ITEM then applies that tip. An agent is refused at both stations. A driver lease still passes
+SATELLE_ITEM and SATELLE_EPOCH. The item then leaves the station. What this build lacks is the driver performing
+those stations itself. validate itself
 refuses a prefix that is not three lowercase letters, two prefixes for one kind, a request prefix other than
 req, and two kinds sharing a prefix (stories keep sto unless a workflow redeclares kind story). Error
 ungated-apply: an apply station is reachable from the start without a policy-validate check and a review gate.

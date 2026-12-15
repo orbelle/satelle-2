@@ -25,6 +25,9 @@ type AskFile struct {
 	Evidence []string      `toml:"evidence"`
 	Options  []AndonOption `toml:"options"`
 	Item     string        `toml:"-"`
+	// Epoch is the lease epoch when Item has a live lease. The CLI sets it
+	// from SATELLE_EPOCH; a request file cannot.
+	Epoch uint64 `toml:"-"`
 }
 
 // ParseAsk reads a request file. Unknown keys are refused.
@@ -85,6 +88,14 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 			}
 			if w := linked.CheckWait; w != nil && w.Gate != "andon" {
 				return fmt.Errorf("%s is already waiting on %s", ask.Item, w.Gate)
+			}
+			now := f.now().UnixMilli()
+			if linked.Lease != nil && linked.Lease.Until > now {
+				if _, err := s.held(actor, ask.Item, ask.Epoch, now); err != nil {
+					return err
+				}
+			} else if err := requirePerson(s.Authority, actor, pol.Role, "linking an item to a request"); err != nil {
+				return err
 			}
 		}
 		if err := ask.capacity(s, actor); err != nil {

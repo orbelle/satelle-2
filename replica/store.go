@@ -308,7 +308,7 @@ func (s *Store) RecordLanding(actor, id string, epoch uint64, rev string) error 
 }
 
 func (s *Store) Ask(actor string, ask factory.AskFile) (factory.Result, error) {
-	r, err := s.run(actor, hub.Command{Op: "request.ask", Ask: &ask})
+	r, err := s.run(actor, hub.Command{Op: "request.ask", Epoch: ask.Epoch, Ask: &ask})
 	return r.Result, err
 }
 

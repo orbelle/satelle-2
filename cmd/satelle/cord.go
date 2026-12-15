@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -50,6 +51,13 @@ func askCommand(args []string, g globals) error {
 		return err
 	}
 	ask.Item = item
+	if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
+		epoch, nerr := strconv.ParseUint(raw, 10, 64)
+		if nerr != nil || epoch == 0 {
+			return refused(errors.New("ask --item under a lease needs SATELLE_EPOCH matching that lease"))
+		}
+		ask.Epoch = epoch
+	}
 	dir, _, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err

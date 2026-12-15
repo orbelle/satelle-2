@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/policy"
 	"golang.org/x/sys/unix"
@@ -20,7 +21,7 @@ import (
 // The kaikaku and andon packs, applied with jidoka-delivery, are a clean
 // policy. A station rename needs a migration map. After the substrate
 // workflow is applied a person cannot apply, and a bare SATELLE_ITEM cannot
-// either. Requests show in the frame and the TUI, and a repeated fault opens
+// either: the item is not at the apply station yet. Requests show in the frame and the TUI, and a repeated fault opens
 // one correction story on substrate.
 func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	c := newCLI(t)
@@ -83,8 +84,8 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 		t.Fatal(out)
 	}
 	code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + change}, "policy", "apply", "HEAD")
-	if code != 2 || !strings.Contains(out+errOut, "SATELLE_EPOCH") {
-		t.Fatalf("apply with a bare item: %d %s %s", code, out, errOut)
+	if code != 2 || !strings.Contains(out+errOut, "action is apply") {
+		t.Fatalf("apply before the item reaches apply: %d %s %s", code, out, errOut)
 	}
 
 	ask := filepath.Join(testutil.TempDir(t), "ask.toml")
@@ -301,6 +302,171 @@ func (c *cli) expectTTY(code int, dir string, args ...string) string {
 		c.t.Fatalf("satelle %v: exit %d, want %d\n%s%s", args, cmd.ProcessState.ExitCode(), code, stdout.String(), stderr.String())
 	}
 	return stdout.String() + stderr.String()
+}
+
+// A substrate story is the policy writer. Until the driver performs the
+// agent-less stations, the owner lands and applies. The landed tip has to
+// contain the reviewed revision and the same .satelle tree.
+func TestSubstrateStoryLandsAndApplies(t *testing.T) {
+	c := newCLI(t)
+	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := filepath.Join(t.TempDir(), "reviewer")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {
+		copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
+		copyPackFile(t, "kaikaku", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
+		writeFile(t, filepath.Join(project, "gates.toml"), read(t, filepath.Join(project, "gates.toml"))+`
+validate = { kind = "check", command = "validate" }
+constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
+process-approve = { kind = "approval", role = "reviewer" }
+`)
+		settings := read(t, filepath.Join(project, "satelle.toml"))
+		settings = strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1)
+		settings = strings.Replace(settings, "test = \"go test ./...\"\n",
+			"test = \"go test ./...\"\nvalidate = \"satelle validate --rev\"\nland = \"git fetch -q origin && git -c user.name=Fixture -c user.email=fixture@example.com merge --no-ff --no-edit origin/story/$1\"\n", 1)
+		writeFile(t, filepath.Join(project, "satelle.toml"), settings)
+		writeFile(t, filepath.Join(project, "agents.toml"), read(t, filepath.Join(project, "agents.toml"))+fmt.Sprintf(`
+[agents.grok]
+harness = "grok"
+family = "xai"
+launch = [%q, "{prompt}"]
+read_only = true
+[rosters]
+constitution = ["grok"]
+`, script))
+		c.expect(0, filepath.Dir(project), "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
+	})
+	if helpText := c.expect(0, repo, "help", "kaikaku"); !strings.Contains(helpText, "apply station") || !strings.Contains(helpText, "satelle land") || !strings.Contains(helpText, "role owner") {
+		t.Fatalf("help does not say who lands and applies: %s", helpText)
+	}
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := raise(t, c, repo, "Record the process route", "substrate")
+	tip := landStory(t, c, f, repo, project, root, id)
+	if st := station(t, c, repo, id); st != "apply" {
+		t.Fatalf("after land: %s", st)
+	}
+	policyRev := snapshotOf(t, project).Policy.Revision
+	code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + id}, "-actor", "claude", "policy", "apply", "HEAD")
+	if code != 2 {
+		t.Fatalf("agent apply: %d %s %s", code, out, errOut)
+	}
+	if snapshotOf(t, project).Policy.Revision != policyRev || station(t, c, repo, id) != "apply" {
+		t.Fatal("an agent apply changed the policy or the station")
+	}
+	code, out, errOut = c.exec(repo, "", []string{"SATELLE_ITEM=" + id}, "policy", "apply", "HEAD")
+	if code != 0 || !strings.Contains(out, tip) {
+		t.Fatalf("owner apply: %d %s %s", code, out, errOut)
+	}
+	s := snapshotOf(t, project)
+	if s.Policy.Revision != tip || !s.Items[id].Done || s.Items[id].Station != "done" {
+		t.Fatalf("applied %s, item %+v", s.Policy.Revision, s.Items[id])
+	}
+	code, out, errOut = c.exec(repo, "", []string{"SATELLE_ITEM=" + id}, "policy", "apply", "HEAD")
+	if code != 2 {
+		t.Fatalf("second apply: %d %s %s", code, out, errOut)
+	}
+	if snapshotOf(t, project).Policy.Revision != tip {
+		t.Fatal("a second apply changed the policy")
+	}
+
+	other := raise(t, c, repo, "A second process change", "substrate")
+	presentStory(t, c, f, repo, project, root, other)
+	if st := station(t, c, repo, other); st != "land" {
+		t.Fatalf("second story at %s", st)
+	}
+	writeFile(t, filepath.Join(repo, ".satelle", "drift.md"), "unreviewed\n")
+	commit(t, repo, "unreviewed satelle")
+	if out := c.expect(2, repo, "land", other); !strings.Contains(out, ".satelle") {
+		t.Fatalf("differing tree: %s", out)
+	}
+	s = snapshotOf(t, project)
+	if station(t, c, repo, other) != "land" || len(eventsOf(s, "item.land", other)) != 0 || s.Policy.Revision != tip {
+		t.Fatalf("a differing tree was recorded: station %s policy %s events %v", station(t, c, repo, other), s.Policy.Revision, eventsOf(s, "item.land", other))
+	}
+}
+
+// landStory drives id from propose through the owner's land and returns the
+// control-branch tip. An agent is refused before that land runs.
+func landStory(t *testing.T, c *cli, f *factory.Factory, repo, project, root, id string) string {
+	t.Helper()
+	presentStory(t, c, f, repo, project, root, id)
+	if st := station(t, c, repo, id); st != "land" {
+		t.Fatalf("%s reached %s, not land", id, st)
+	}
+	before := strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
+	if out := c.expect(2, repo, "-actor", "claude", "land", id); !strings.Contains(out, "agent") {
+		t.Fatalf("agent land: %s", out)
+	}
+	if strings.TrimSpace(git(t, repo, "rev-parse", "HEAD")) != before || station(t, c, repo, id) != "land" {
+		t.Fatal("an agent land moved the branch or the item")
+	}
+	if out := c.expect(0, repo, "land", id); !strings.Contains(out, "landed "+id) {
+		t.Fatalf("land: %s", out)
+	}
+	tip := strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
+	s := snapshotOf(t, project)
+	if s.Items[id].Station != "apply" || len(eventsOf(s, "item.land", id)) != 1 || !strings.Contains(eventsOf(s, "item.land", id)[0], tip) {
+		t.Fatalf("landing %s: %+v %v", tip, s.Items[id], eventsOf(s, "item.land", id))
+	}
+	return tip
+}
+
+// presentStory opens, commits a .satelle change, pushes, presents, runs the
+// validate station and the review station, and leaves the item at land.
+func presentStory(t *testing.T, c *cli, f *factory.Factory, repo, project, root, id string) {
+	t.Helper()
+	if st := station(t, c, repo, id); st != "propose" {
+		t.Fatalf("%s started at %s", id, st)
+	}
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, ".satelle", id+".md"), id+"\n")
+	git(t, wt, "add", filepath.Join(".satelle", id+".md"))
+	c.expect(0, wt, "commit", "-m", id)
+	c.expect(0, wt, "push")
+	c.expect(0, wt, "done")
+	runPresented(t, c, f, repo, project, id, "validate")
+	runPresented(t, c, f, repo, project, id, "review")
+	if out := c.expect(0, repo, "judge", id); !strings.Contains(out, `"result"`) {
+		t.Fatalf("judge: %s", out)
+	}
+	if st := station(t, c, repo, id); st != "land" {
+		t.Fatalf("after review: %s", st)
+	}
+}
+
+func runPresented(t *testing.T, c *cli, f *factory.Factory, repo, project, id, want string) {
+	t.Helper()
+	p := presentedOf(t, project, id)
+	results, err := gate.Run(t.Context(), f, repo, id, p.Base, p.Revision)
+	if err != nil {
+		t.Fatalf("%s: %v", id, err)
+	}
+	if st := station(t, c, repo, id); st != want {
+		t.Fatalf("%s at %s, want %s: %+v", id, st, want, results)
+	}
+}
+
+func presentedOf(t *testing.T, project, id string) factory.Presentation {
+	t.Helper()
+	s := snapshotOf(t, project)
+	if p, ok := s.PresentedRevision(id); ok {
+		return p
+	}
+	if p, ok := s.ReviewPresentation(id); ok {
+		return p
+	}
+	st := ""
+	if s.Items[id] != nil {
+		st = s.Items[id].Station
+	}
+	t.Fatalf("%s has no presentation at %s", id, st)
+	return factory.Presentation{}
 }
 
 func firstLine(s string) string {

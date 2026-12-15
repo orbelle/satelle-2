@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,23 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	if _, err := f.Ask("mallory", decision("who?", "")); err == nil {
 		t.Fatal("undeclared principal asked")
 	}
-	r, err := f.Ask("bob", decision("Pay for the lookup API?", story.ID))
+	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased := decision("Pay for the lookup API?", story.ID)
+	leased.Epoch = 9
+	before := ledgerBytes(t, f)
+	if _, err := f.Ask("bob", leased); !errors.Is(err, ErrFenced) {
+		t.Fatalf("wrong epoch: %v", err)
+	}
+	leased.Epoch = 4
+	if _, err := f.Ask("claude", leased); !errors.Is(err, ErrFenced) {
+		t.Fatalf("another session's lease: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused ask changed the ledger")
+	}
+	r, err := f.Ask("bob", leased)
 	if err != nil || r.Item.Andon.Status != "forwarded" || !r.Item.Andon.Unscreened || r.Item.Kind != RequestKind {
 		t.Fatalf("ask: %+v %v", r.Item, err)
 	}
@@ -83,9 +100,6 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	}
 	if s, _ = f.Snapshot(); s.Items[story.ID].CheckWait.Cause != r.ID {
 		t.Fatal("a delegated request waited the item")
-	}
-	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
-		t.Fatal(err)
 	}
 	if err := f.Answer("claude", r.ID, "pay", ""); err == nil {
 		t.Fatal("an agent answered")
@@ -137,5 +151,27 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	}
 	if _, err := f.Ask("ada", decision("ada asks?", "")); err != nil {
 		t.Fatalf("cap is per asker when there is no item: %v", err)
+	}
+	// No live lease: an agent, and a person without the policy's role, cannot
+	// link an item. A person who holds the role can.
+	plain, err := f.NewStory("bob", StoryFile{Title: "unleased"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "cara", kernel.Principal{Person: true, Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	before = ledgerBytes(t, f)
+	if _, err := f.Ask("claude", decision("agent links?", plain.ID)); err == nil || !strings.Contains(err.Error(), "agent") {
+		t.Fatalf("agent linked an unleased item: %v", err)
+	}
+	if _, err := f.Ask("cara", decision("no role?", plain.ID)); err == nil || !strings.Contains(err.Error(), "operator") {
+		t.Fatalf("person without the policy role: %v", err)
+	}
+	if ledgerBytes(t, f) != before {
+		t.Fatal("a refused link changed the ledger")
+	}
+	if _, err := f.Ask("ada", decision("operator links?", plain.ID)); err != nil {
+		t.Fatalf("the policy role may link an unleased item: %v", err)
 	}
 }

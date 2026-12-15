@@ -41,6 +41,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"ask": askCommand, "answer": answerCommand, "fault": faultCommand,
+		"land": func(args []string, g globals) error { return landCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil
@@ -241,10 +242,16 @@ func policyCommand(args []string, g globals) error {
 	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e })
 	var rep factory.ApplyReport
 	if via != "" {
-		raw := os.Getenv("SATELLE_EPOCH")
-		epoch, nerr := strconv.ParseUint(raw, 10, 64)
-		if raw == "" || nerr != nil || epoch == 0 {
-			return refused(errors.New("policy apply under SATELLE_ITEM needs SATELLE_EPOCH matching a live lease on that item"))
+		// An empty epoch is the owner's path (no lease). A driver lease still
+		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
+		// factory, and so is an agent.
+		var epoch uint64
+		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
+			var nerr error
+			epoch, nerr = strconv.ParseUint(raw, 10, 64)
+			if nerr != nil || epoch == 0 {
+				return refused(errors.New("policy apply under SATELLE_ITEM needs SATELLE_EPOCH matching a live lease on that item"))
+			}
 		}
 		rep, err = f.ApplyFromStation(actor, via, epoch, branch, source)
 	} else {

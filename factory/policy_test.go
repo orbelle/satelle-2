@@ -856,4 +856,31 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	if s, err = f.Snapshot(); err != nil || s.Policy.Revision != revC {
 		t.Fatalf("second apply changed the policy: %v", err)
 	}
+	// Until the driver performs land and apply, the owner does, with no lease.
+	// An agent without one is still refused.
+	owner, err := f.NewStory("bob", StoryFile{Title: "owner lands", Workflow: "substrate"})
+	if err != nil || owner.Item.Station != "land" {
+		t.Fatalf("owner story: %+v %v", owner.Item, err)
+	}
+	if err := f.RecordLanding("ada", owner.ID, 0, revD); !errors.Is(err, ErrFenced) {
+		t.Fatalf("agent landed with no lease: %v", err)
+	}
+	if err := f.RecordLanding("bob", owner.ID, 0, revD); err != nil {
+		t.Fatal(err)
+	}
+	s, err = f.Snapshot()
+	if err != nil || s.Items[owner.ID].Station != "apply" || s.Items[owner.ID].Lease != nil {
+		t.Fatalf("owner landing: %+v %v", s.Items[owner.ID], err)
+	}
+	if _, err := f.ApplyFromStation("ada", owner.ID, 0, "", source(candidate, revD, nil)); !errors.Is(err, ErrFenced) {
+		t.Fatalf("agent applied with no lease: %v", err)
+	}
+	rep, err = f.ApplyFromStation("bob", owner.ID, 0, "", source(candidate, revD, nil))
+	if err != nil || rep.Via != owner.ID || rep.Revision != revD {
+		t.Fatalf("owner apply: %+v %v", rep, err)
+	}
+	s, err = f.Snapshot()
+	if err != nil || s.Policy.Revision != revD || !s.Items[owner.ID].Done || s.Items[owner.ID].Lease != nil {
+		t.Fatalf("after the owner's apply: policy %v item %+v %v", s.Policy, s.Items[owner.ID], err)
+	}
 }

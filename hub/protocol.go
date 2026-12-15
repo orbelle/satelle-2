@@ -147,7 +147,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		if c.Ask == nil {
 			return r, errors.New("missing request")
 		}
-		r.Result, err = f.Ask(actor, *c.Ask)
+		ask := *c.Ask
+		if ask.Epoch == 0 {
+			ask.Epoch = c.Epoch
+		}
+		r.Result, err = f.Ask(actor, ask)
 	case "request.answer":
 		err = f.Answer(actor, id, c.Answer, c.Receipt)
 	case "fault.record":
