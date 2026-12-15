@@ -19,11 +19,14 @@ MECHANISM
    gates.toml, requests.toml and workflows/<name>.toml. Prefer the reference shape below: a delivery
    workflow whose writing station is followed by a scope check and a named test, then a judge of another
    model family, with every gated station returning to the writer within rounds.
-3. satelle validate --rev HEAD --plan checks the committed files exactly as they would apply. Fix every error.
-   Read every advisory: each names a missing Jidoka or Kaikaku property (see DIAGNOSTICS).
-4. The person merges the branch and runs satelle policy apply <commit or branch>. Apply records the policy
-   revision in the ledger and places waiting stories at their workflow's start station.
-5. Stories are raised with satelle story new FILE (satelle help stories).
+3. Principals and roles are trust, held by the hub and granted by the owner, never written in a file: each agent
+   a station names needs its role (here: satelle principal add claude --kind agent --roles developer).
+4. satelle validate --rev HEAD --plan checks the committed files exactly as they would apply, against the hub's
+   grants. Fix every error. Read every advisory: each names a missing Jidoka or Kaikaku property (DIAGNOSTICS).
+5. The person merges the branch into main and runs satelle policy apply main. Until landing is automated, only
+   the tip of main (local or origin) is accepted. Apply records the policy revision in the ledger and places
+   waiting stories at their workflow's start station.
+6. Stories are raised with satelle story new FILE (satelle help stories).
 
 FORMAT: the smallest complete policy
 
@@ -95,8 +98,10 @@ EXAMPLE SESSION
     satelle help workflows                 # the station keys
     satelle validate --plan                # the working tree
     git switch -c satelle/setup && git add .satelle && git commit -m "Add delivery policy"
-    satelle validate --rev HEAD --plan     # exactly what apply would read
-    # the person: merge, then
+    # the owner grants the role the code station needs (an agent cannot grant roles):
+    satelle principal add claude --kind agent --roles developer
+    satelle validate --rev HEAD --plan     # exactly what apply would read, with the hub's grants
+    # the person: merge satelle/setup into main, then
     satelle policy apply main
 
 DIAGNOSTICS

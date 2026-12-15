@@ -94,6 +94,10 @@ next = "published"
 terminal = true
 ~~~
 
+GRANTS: the owner gives the writer agent its role before validating against the hub:
+
+    satelle principal add writer --kind agent --roles writer
+
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a required station unreachable from start; a terminal with

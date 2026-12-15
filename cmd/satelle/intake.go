@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -18,10 +19,14 @@ import (
 // directory whose satelle.toml declares the members ("" for a bare ledger).
 func storyNew(dir, project, actor, path string) error {
 	var data []byte
+	var info os.FileInfo
 	var err error
 	if path == "-" {
 		data, err = io.ReadAll(os.Stdin)
-	} else {
+	} else if info, err = os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file (a symlink, directory or device); give the story file itself", path)
+		}
 		data, err = os.ReadFile(path)
 	}
 	if err != nil {
@@ -32,7 +37,18 @@ func storyNew(dir, project, actor, path string) error {
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
 	st.Source = storySource(project, path)
-	if project != "" {
+	f, actor, err := openLedger(dir, actor)
+	if err != nil {
+		return err
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return err
+	}
+	// Before the first apply the working tree's satelle.toml names the
+	// members; afterwards only the applied policy does, checked in the
+	// ledger transaction (SPEC 13: editing .satelle/ changes nothing live).
+	if project != "" && s.Policy == nil {
 		cfg, err := readSettings(project)
 		if err != nil {
 			return err
@@ -48,10 +64,6 @@ func storyNew(dir, project, actor, path string) error {
 			}
 		}
 	}
-	f, actor, err := openLedger(dir, actor)
-	if err != nil {
-		return err
-	}
 	r, err := f.NewStory(actor, st)
 	if err != nil {
 		return refused(err)
@@ -60,7 +72,7 @@ func storyNew(dir, project, actor, path string) error {
 	if path == "-" || st.ID != "" {
 		return nil
 	}
-	if err := writeBackID(path, data, r.ID); err != nil {
+	if err := writeBackID(path, info, data, r.ID); err != nil {
 		return fmt.Errorf("raised %s but could not write its id into %s: %w; add id = %q to the front matter by hand", r.ID, path, err, r.ID)
 	}
 	return nil
@@ -91,16 +103,24 @@ func storySource(project, path string) string {
 	return filepath.ToSlash(abs)
 }
 
-// writeBackID replaces FILE with its content plus id = "ID" in the front
-// matter, atomically and keeping its mode.
-func writeBackID(path string, data []byte, id string) error {
+// writeBackID replaces FILE with what was read from it (data, from the
+// regular file read) plus id = "ID" in the front matter, atomically and
+// keeping its mode. If the path is now another file, not a regular file, or
+// holds edits made while the story was raised, it writes nothing.
+func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
 	updated, err := factory.WithID(data, id)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(read, info) {
+		return errors.New("the path is no longer the file that was read")
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
+		return errors.New("the file changed while the story was raised; its edits are kept")
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
 	if err != nil {

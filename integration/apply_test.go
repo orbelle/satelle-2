@@ -51,7 +51,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func commit(t *testing.T, repo, msg string) string {
 	t.Helper()
-	git(t, repo, "add", "-A", ".satelle", "stories")
+	git(t, repo, "add", "-A", ".")
 	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", msg)
 	return strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
 }
@@ -187,6 +187,103 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	}
 }
 
+// appliedRepo is an initialised repository on main with the delivery policy
+// committed, the claude agent granted developer and intake, and one story.
+func appliedRepo(t *testing.T, c *cli) (repo, project, story string) {
+	t.Helper()
+	repo = filepath.Join(testutil.TempDir(t), "app")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	project = filepath.Join(repo, ".satelle")
+	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n\n[members.self.commands]\ntest = \"go test ./...\"\n\n[members.docs]\norigin = \"git@example.com:docs.git\"\n")
+	writeFile(t, filepath.Join(project, "agents.toml"), "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n")
+	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nscope = { kind = \"check\", builtin = \"scope\" }\nunit = { kind = \"check\", command = \"test\" }\n")
+	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), deliveryPolicy)
+	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
+	story = strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"waiting\"\n+++\n")))
+	return repo, project, story
+}
+
+// Until landing is automated, only the merged main tip is applied: a side
+// branch changes nothing, and the same commit applies once merged.
+func TestApplyNeedsTheMergedMainTip(t *testing.T) {
+	c := newCLI(t)
+	repo, project, story := appliedRepo(t, c)
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "base")
+	git(t, repo, "switch", "-q", "-c", "satelle/setup")
+	rev := commit(t, repo, "delivery policy")
+	state := filepath.Join(project, "runtime", "state.json")
+	before, _ := os.ReadFile(state)
+	for _, ref := range []string{"satelle/setup", "HEAD", rev} {
+		if out := c.expect(2, repo, "policy", "apply", ref); !strings.Contains(out, "not the tip of main") {
+			t.Fatalf("%s: %s", ref, out)
+		}
+	}
+	if after, _ := os.ReadFile(state); string(after) != string(before) {
+		t.Fatal("a refused apply changed the ledger")
+	}
+	git(t, repo, "switch", "-q", "main")
+	git(t, repo, "merge", "-q", "--ff-only", "satelle/setup")
+	if out := c.expect(0, repo, "policy", "apply", "satelle/setup"); !strings.Contains(out, "placed "+story+" at delivery/code") {
+		t.Fatal(out)
+	}
+}
+
+// Once applied, the working tree's .satelle/ governs nothing (SPEC 13):
+// intake checks the applied members and status shows the applied name and
+// mode, through a dirty and then a malformed satelle.toml.
+func TestAppliedPolicyIgnoresTheWorkingTree(t *testing.T) {
+	c := newCLI(t)
+	repo, project, _ := appliedRepo(t, c)
+	rev := commit(t, repo, "delivery policy")
+	c.expect(0, repo, "policy", "apply", "main")
+	settings := filepath.Join(project, "satelle.toml")
+	for name, content := range map[string]string{
+		"dirty":     "name = \"renamed\"\nmode = \"enforce\"\n\n[members.self]\n",
+		"malformed": "name = [\n",
+	} {
+		writeFile(t, settings, content)
+		id := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"docs "+name+"\"\nmember = \"docs\"\n+++\n")))
+		c.expect(2, repo, "story", "new", writeTemp(t, "+++\ntitle = \"ghost "+name+"\"\nmember = \"ghost\"\n+++\n"))
+		var fr frame.Frame
+		if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil {
+			t.Fatal(err)
+		}
+		if fr.Factory != "app" || fr.Mode != "observe" || fr.Policy != rev || fr.Stories[len(fr.Stories)-1].ID != id {
+			t.Fatalf("%s: frame %s %s %s", name, fr.Factory, fr.Mode, fr.Policy)
+		}
+	}
+}
+
+// story new refuses a symlinked file and an empty id before raising.
+func TestStoryNewRefusesUnsafeFiles(t *testing.T) {
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q")
+	c.expect(0, repo, "init")
+	target := writeTemp(t, "+++\ntitle = \"linked\"\n+++\n")
+	link := filepath.Join(repo, "linked.md")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if out := c.expect(1, repo, "story", "new", link); !strings.Contains(out, "not a regular file") {
+		t.Fatal(out)
+	}
+	if out := c.expect(1, repo, "story", "new", writeTemp(t, "+++\nid = \"\"\ntitle = \"x\"\n+++\n")); !strings.Contains(out, "id is empty") {
+		t.Fatal(out)
+	}
+	s, err := factory.ReadSnapshot(filepath.Join(repo, ".satelle", "runtime"))
+	if err != nil || len(s.Items) != 0 || len(s.Events) != 2 {
+		t.Fatalf("a refused story was recorded: %v %v", s, err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "+++\ntitle = \"linked\"\n+++\n" {
+		t.Fatalf("symlink target written: %q", got)
+	}
+}
+
 func writeTemp(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(testutil.TempDir(t), "story.md")
@@ -235,6 +332,14 @@ func TestHelpIsWrittenForAgents(t *testing.T) {
 	if got := c.expect(0, dir, "help", "kaikaku"); !strings.Contains(got, "apply station") {
 		t.Fatal(got)
 	}
+	for _, args := range [][]string{{"help", "start", "--json"}, {"help", "--json", "start"}} {
+		var topic help.Topic
+		if err := json.Unmarshal([]byte(c.expect(0, dir, args...)), &topic); err != nil || topic.Name != "start" || !strings.Contains(topic.Body, "principal add claude") {
+			t.Fatalf("%v: %+v %v", args, topic.Name, err)
+		}
+	}
+	c.expect(1, dir, "help", "start", "kaikaku")
+	c.expect(1, dir, "help", "--yaml")
 	var topics []help.Topic
 	if err := json.Unmarshal([]byte(c.expect(0, dir, "help", "--json")), &topics); err != nil || len(topics) != len(help.Order) {
 		t.Fatalf("help --json: %v %d", err, len(topics))

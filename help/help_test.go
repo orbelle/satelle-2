@@ -3,11 +3,13 @@ package help
 import (
 	"io/fs"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -44,6 +46,8 @@ func TestEveryTopicIsShippedAndListed(t *testing.T) {
 		t.Fatalf("overview: %s", o)
 	}
 }
+
+var grant = regexp.MustCompile(`satelle principal add (\S+) --kind (person|agent) --roles (\S+)`)
 
 // examples returns a topic's TOML examples keyed by their path under .satelle/.
 func examples(body string) map[string]string {
@@ -86,7 +90,13 @@ func TestTopicExamplesValidate(t *testing.T) {
 			t.Errorf("%s: %v", topic.Name, err)
 			continue
 		}
-		ds := p.Diagnose(nil)
+		// Validate as apply does: against the hub grants the topic documents
+		// (satelle principal add lines), never as a nil-authority preview.
+		auth := kernel.Authority{}
+		for _, m := range grant.FindAllStringSubmatch(topic.Body, -1) {
+			auth[m[1]] = kernel.Principal{Person: m[2] == "person", Roles: strings.Split(m[3], ",")}
+		}
+		ds := p.Diagnose(auth)
 		if errs := ds.Errors(); len(errs) != 0 {
 			t.Errorf("%s: %v (files %v)", topic.Name, errs, slices.Sorted(maps.Keys(files)))
 		}

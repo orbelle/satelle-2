@@ -7,7 +7,10 @@ changes nothing live: hooks and gates read the applied revision with git show.
 
 - First apply: a person with role owner runs satelle policy apply REV. Satelle resolves REV to a commit,
   validates that commit against the hub's principal grants (never as a file-only preview), records policy.apply
-  and places waiting stories. Merge the branch first and apply the merged commit (or main).
+  and places waiting stories. Until landing is automated, REV must be the tip of the control repository's main
+  (members.self.main, default main; local or origin): merge the branch first, then apply main.
+- A changed workflow takes a higher version. Until migration is built, a workflow with items in flight cannot
+  change, and a member with items in flight cannot be removed: finish those items first.
 - From then on, until the applied policy has a substrate workflow (one with an apply station), policy apply stays
   the policy writer. Once it has one, policy apply is refused: process changes are items on that workflow
   (change -> review -> apply), judged by the policy in force, never by themselves.
@@ -92,12 +95,17 @@ terminal = true
 
 EXAMPLE
 
+    satelle principal add claude --kind agent --roles developer
+    satelle principal add grok --kind agent --roles reviewer
     satelle validate --rev satelle/setup --plan
     satelle policy apply main          # a person; prints the revision and the stories it placed
 
 DIAGNOSTICS
 
-policy apply refuses: a revision with validation errors (exit 2), an actor who is not a person with role owner, a
-kind prefix that is not three lowercase letters or that changes under existing items, a station removed under an
-item, and any apply once a substrate workflow is applied. Advisory no-process-route until a workflow writes
+policy apply refuses: a revision with validation errors (exit 2), a revision that is not the main tip, an actor
+who is not a person with role owner, a kind prefix that changes under existing items or that items of another kind
+carry, a changed workflow at the same version, a change under items in flight, a removed member or station under
+an item, and any apply once a substrate workflow is applied. validate itself refuses a prefix that is not three
+lowercase letters, two prefixes for one kind, a request prefix other than req, and two kinds sharing a prefix
+(stories keep sto unless a workflow redeclares kind story). Advisory no-process-route until a workflow writes
 .satelle/ and passes policy-validate before an apply station, and jidoka.correction names a workflow.

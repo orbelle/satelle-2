@@ -288,7 +288,7 @@ func run(ctx context.Context) error {
 		}
 		if statusJSON {
 			set := frame.Settings{}
-			if project != "" {
+			if project != "" && s.Policy == nil { // once applied, the frame uses the applied revision
 				cfg, err := readSettings(project)
 				if err != nil {
 					return err

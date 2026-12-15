@@ -55,21 +55,31 @@ func usage(w io.Writer) {
 }
 
 func helpCommand(args []string, _ globals) error {
-	flags := flag.NewFlagSet("help", flag.ContinueOnError)
-	asJSON := flags.Bool("json", false, "print topics as JSON")
-	if err := flags.Parse(args); err != nil || flags.NArg() > 1 {
+	// --json may come before or after the topic (appendix L: help [TOPIC] [--json]).
+	asJSON, topics := new(bool), []string{}
+	for _, arg := range args {
+		switch {
+		case arg == "--json" || arg == "-json":
+			*asJSON = true
+		case strings.HasPrefix(arg, "-"):
+			return errors.New("usage: satelle help [TOPIC] [--json]")
+		default:
+			topics = append(topics, arg)
+		}
+	}
+	if len(topics) > 1 {
 		return errors.New("usage: satelle help [TOPIC] [--json]")
 	}
-	if flags.NArg() == 0 {
+	if len(topics) == 0 {
 		if *asJSON {
 			return printJSON(help.Topics())
 		}
 		fmt.Print(help.Overview())
 		return nil
 	}
-	topic, ok := help.Lookup(flags.Arg(0))
+	topic, ok := help.Lookup(topics[0])
 	if !ok {
-		return fmt.Errorf("no help topic %q; topics: %s", flags.Arg(0), strings.Join(help.Order, ", "))
+		return fmt.Errorf("no help topic %q; topics: %s", topics[0], strings.Join(help.Order, ", "))
 	}
 	if *asJSON {
 		return printJSON(topic)
@@ -180,6 +190,16 @@ func policyCommand(args []string, g globals) error {
 		ds, loadErr = d, err
 		if err != nil {
 			return kernel.Process{}, "", err
+		}
+		// Until landing is automated, only the merged main tip may apply.
+		main := p.Members["self"].Main
+		if main == "" {
+			main = "main"
+		}
+		tips := policy.MainTips(repo, main)
+		if !slices.Contains(tips, p.Revision) {
+			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
+				rev, p.Revision, main, strings.Join(tips, " or "), main, main)
 		}
 		return p.Process, p.Revision, nil
 	})
