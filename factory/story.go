@@ -203,6 +203,16 @@ func clearStoryApproval(item *Item) {
 	item.ApprovedBy, item.ApprovalScope = "", ""
 }
 
+func checkStoryTerminal(s *State, actor string, item *Item) (Result, error) {
+	st := s.Config.Flow.Stations[item.Station]
+	if terminal := s.Config.Flow.Stations[st.Next]; terminal.Action == "done" {
+		if err := kernel.CheckFields(terminal.Checks, item.Fields); err != nil {
+			return storyHold(s, actor, item, "terminal", "terminal gate: "+err.Error(), st.Role, "supply and recheck the terminal obligation")
+		}
+	}
+	return Result{}, nil
+}
+
 func passStoryStation(s *State, actor string, item *Item, evidence string) (Result, error) {
 	old := item.Station
 	next, err := kernel.NextStation("config.Flow", s.Config.Flow, old, kernel.RouteNormal)
@@ -211,10 +221,8 @@ func passStoryStation(s *State, actor string, item *Item, evidence string) (Resu
 	}
 	// Terminal declarations still have obligations, even though no worker is
 	// dispatched there. Check them before crossing the final producing gate.
-	if terminal := s.Config.Flow.Stations[next]; terminal.Action == "done" {
-		if err := kernel.CheckFields(terminal.Checks, item.Fields); err != nil {
-			return storyHold(s, actor, item, "fields", "terminal gate: "+err.Error(), s.Config.Flow.Stations[old].Role, "supply and recheck the terminal obligation")
-		}
+	if result, err := checkStoryTerminal(s, actor, item); err != nil {
+		return result, err
 	}
 	item.Completed = append(item.Completed, old)
 	item.Station, item.Hold = next, nil
@@ -306,6 +314,11 @@ func resumeStory(s *State, actor string, item *Item, c Command) (Result, error) 
 	st := s.Config.Flow.Stations[item.Station]
 	if err := kernel.CheckFields(st.Checks, item.Fields); err != nil {
 		return storyHold(s, actor, item, "fields", err.Error(), st.Role, "correct the input and resume")
+	}
+	// Approval cannot supply fields. Recheck its terminal obligations on
+	// every recovery, including legacy holds recorded simply as "fields".
+	if result, err := checkStoryTerminal(s, actor, item); err != nil {
+		return result, err
 	}
 	newScope := storyScope(s, item)
 	if item.WorkflowScope != newScope {

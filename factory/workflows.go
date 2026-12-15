@@ -169,7 +169,18 @@ func workflowCommand(s *State, actor string, c Command) (Result, error) {
 		return Result{}, errors.New("unsupported workflow command")
 	}
 	it.Fields = mergeStoryFields(it.Fields, c.Fields)
-	if err := workflowReady(s, it); err != nil {
+	if c.Op == "resume" && it.Hold.Obligation == "terminal" {
+		// A failed correction must not replace the original stop with a
+		// weaker one, even if the correction breaks an earlier obligation.
+		if err := workflowReady(s, it); err != nil {
+			return Result{}, err
+		}
+		if terminal := flow.Stations[st.Next]; terminal.Next == "" {
+			if err := kernel.CheckFields(terminal.Checks, it.Fields); err != nil {
+				return Result{}, fmt.Errorf("terminal gate: %w", err)
+			}
+		}
+	} else if err := workflowReady(s, it); err != nil {
 		return workflowHold(s, actor, it, "fields", err.Error())
 	}
 	it.Hold = nil

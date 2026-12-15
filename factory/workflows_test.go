@@ -38,6 +38,73 @@ func TestNoImplicitCommissioning(t *testing.T) {
 	}
 }
 
+func TestTerminalHoldRequiresCorrectionBeforeReassignment(t *testing.T) {
+	for _, substrate := range []string{Workflows, Delivery} {
+		t.Run(substrate, func(t *testing.T) {
+			cfg := DefaultConfig("terminal", testutil.TempDir(t))
+			flow := cfg.Flow
+			if substrate == Workflows {
+				flow = kernel.Flow{Start: "approve", Stations: map[string]kernel.Station{
+					"approve": {Role: "reviewer", Next: "done"}, "done": {},
+				}}
+				cfg = Config{Name: "terminal", Substrate: Workflows, Workflows: map[string]kernel.Flow{"self": flow}}
+			}
+			st := flow.Stations["approve"]
+			st.Tools = []string{"inspect"}
+			st.Checks = []kernel.Check{{Field: "ready", Op: "present"}}
+			flow.Stations["approve"] = st
+			end := flow.Stations["done"]
+			end.Checks = []kernel.Check{{Field: "stamp", Op: "equal", Value: "sealed"}}
+			flow.Stations["done"] = end
+			f, err := Create(testutil.TempDir(t), cfg, DefaultAuthority())
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(actor string, cmd Command, ok bool) *Item {
+				t.Helper()
+				cmd.ID = "subject"
+				r, err := f.Do(actor, cmd)
+				if (err == nil) != ok {
+					t.Fatalf("expected success=%v for %+v: %v", ok, cmd, err)
+				}
+				return r.Item
+			}
+			submit := Command{Op: "submit", Repo: "self", Fields: map[string]string{"intent": "test", "ready": "yes"}}
+			if substrate == Delivery {
+				run("worker", submit, true)
+				run("worker", Command{Op: "advance", Station: "plan"}, true)
+				run("worker", Command{Op: "advance", Station: "code", Files: map[string]string{"x": "y"}}, true)
+				run("worker", Command{Op: "advance", Station: "unit", Fields: map[string]string{"result": "pass"}, Evidence: "test"}, true)
+				run("worker", Command{Op: "advance", Station: "propose"}, true)
+			} else {
+				run("reviewer", submit, true)
+			}
+			lease := run("reviewer", Command{Op: "claim"}, true)
+			hook := Command{Op: "hook", Repo: "self", Station: "approve", Tool: "inspect", Epoch: lease.Lease.Epoch}
+			run("reviewer", hook, true)
+			advance := Command{Op: "advance", Station: "approve", Revision: lease.Revision, Epoch: hook.Epoch}
+			run("reviewer", advance, false)
+			f, err = Open(f.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, fields := range []map[string]string{nil, {"stamp": "wrong"}, {"ready": ""}, {"ready": "yes"}} {
+				run("reviewer", Command{Op: "resume", Fields: fields}, false)
+				run("reviewer", Command{Op: "claim"}, false)
+				run("reviewer", hook, false)
+			}
+			run("reviewer", Command{Op: "resume", Fields: map[string]string{"stamp": "sealed"}}, true)
+			advance.Epoch = run("reviewer", Command{Op: "claim"}, true).Lease.Epoch
+			run("reviewer", hook, false)
+			hook.Epoch = advance.Epoch
+			run("reviewer", hook, true)
+			if item := run("reviewer", advance, true); item.Station != "done" || item.Hold != nil {
+				t.Fatalf("corrected work did not finish: %+v", item)
+			}
+		})
+	}
+}
+
 func TestRepositorySpecificSubstrates(t *testing.T) {
 	cfg := Config{Name: "company", Substrate: Workflows, Workflows: map[string]kernel.Flow{
 		"catalogue": {Start: "index", Stations: map[string]kernel.Station{
