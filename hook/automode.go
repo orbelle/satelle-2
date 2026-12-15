@@ -100,25 +100,25 @@ func Pattern(template string) (string, error) {
 
 // Generate derives permissions and the autoMode block only from the applied
 // revision's stations and the named commands of the members that run each
-// workflow here: of the members that can run it (kernel.Process.Eligible, the
-// same rule validate uses), those whose origin is repoOrigin or whose default
-// workflow it is, else all of them. Every distinct template of a command among
-// them gets its own rule. Nothing is scanned from prose, skills or scripts and
-// nothing crosses repositories.
+// workflow here: the runners of the workflow (kernel.Process.Runners, the rule
+// validate uses), narrowed to those whose origin is repoOrigin or whose default
+// workflow it is when there are any, else all runners. Every distinct template of
+// a command among them gets its own rule. Nothing is scanned from prose, skills
+// or scripts and nothing crosses repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
 	// templates lists every distinct template of command among the members
 	// that run flow.
 	templates := func(flow kernel.Flow, command string) []string {
-		eligible := p.Eligible(flow)
+		runners := p.Runners(flow)
 		var chosen []string
-		for _, m := range eligible {
+		for _, m := range runners {
 			if repoOrigin != "" && p.Members[m].Origin == repoOrigin || p.Members[m].DefaultWorkflow == flow.Name {
 				chosen = append(chosen, m)
 			}
 		}
 		if len(chosen) == 0 {
-			chosen = eligible
+			chosen = runners
 		}
 		var out []string
 		for _, m := range chosen {

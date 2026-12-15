@@ -25,30 +25,27 @@ var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", 
 // Satelle did not write).
 const marker = " hook claude "
 
+// markerV2 is the same for the shim's own entry command.
+const markerV2 = " hook-v2 claude "
+
 // Shim is the command a settings file runs for one event. Every path ends in
 // exit 0 (SPEC 9.3: Claude Code refuses only by permissionDecision deny, never
 // by exit 2, and a failing hook must not block). The binary is the machine-local
-// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH. It runs only
-// after a successful, bounded "version" probe (stdin closed) printed "satelle 2.",
-// so a Satelle 1.x binary is never run for a hook. A passed probe is remembered by
-// identity, not by name: runtime/hook-binary-link is a hard link to the verified
-// executable and hook-binary-stamp the time of the probe, so a replaced or
-// retargeted file (a different inode) or one modified since (newer than the
-// stamp) is probed again, while an unchanged binary costs no extra process.
-// A hook's output is forwarded only when it exits 0; otherwise it is discarded.
-// A missing, wrong or failing binary appends a line to runtime/hook-gaps.log,
-// which the next satelle hook run records.
+// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH. One process
+// both identifies and runs the hook: "hook-v2 claude EVENT" is a top-level
+// command only Satelle 2 has (Satelle 1.x exits nonzero on an unknown command),
+// so a 1.x binary is never asked to run a hook. Its output is forwarded only
+// when it exits 0; otherwise it is discarded and a line is appended to
+// runtime/hook-gaps.log (recorded as hook.gap by the next satelle hook run).
+// With the timeout utility the run is bounded inside the harness's 10 seconds
+// ("timeout -k 1 8"); without it the run is unbounded.
 func Shim(event string) string {
 	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
 	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
 	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; `
-	probe := `if ! { [ "$p" -ef "$d/hook-binary-link" ] && ! [ "$p" -nt "$d/hook-binary-stamp" ]; }; then ` +
-		`t="${TMPDIR:-/tmp}/satelle-probe.$$"; "$p" version </dev/null >"$t" 2>/dev/null & k=$!; ( sleep 3; kill $k ) >/dev/null 2>&1 & w=$!; ` +
-		`r=; wait $k && r=ok; kill $w >/dev/null 2>&1; v=; [ -r "$t" ] && read -r v < "$t"; rm -f "$t"; ` +
-		`case "$r$v" in "ok` + VersionPrefix + `"*) ;; *) gap "$p is not Satelle 2 (its version probe failed or did not answer satelle 2.), so this hook did nothing; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; exit 0;; esac; ` +
-		`if [ -d "$d" ] && ln -fL "$p" "$d/hook-binary-link" 2>/dev/null; then : > "$d/hook-binary-stamp"; fi; fi; `
-	run := `out=$("$p" hook claude ` + event + `); rc=$?; if [ "$rc" -eq 0 ]; then [ -n "$out" ] && printf '%s\n' "$out"; else gap "$p hook failed (exit $rc); its output was discarded"; fi; exit 0`
-	return head + gap + find + probe + run
+	run := `if command -v timeout >/dev/null 2>&1; then out=$(timeout -k 1 8 "$p" hook-v2 claude ` + event + `); else out=$("$p" hook-v2 claude ` + event + `); fi; rc=$?; ` +
+		`if [ "$rc" -eq 0 ]; then [ -n "$out" ] && printf '%s\n' "$out"; else gap "$p hook-v2 failed (exit $rc), so it is not Satelle 2 or the hook did not finish; its output was discarded; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; fi; exit 0`
+	return head + gap + find + run
 }
 
 // Manifest records exactly what Install wrote (appendix A.9), so uninstall
@@ -428,7 +425,7 @@ func ownedElsewhere(cfg map[string]any) string {
 			gm, _ := g.(map[string]any)
 			for _, x := range array(gm["hooks"]) {
 				xm, _ := x.(map[string]any)
-				if c, _ := xm["command"].(string); strings.Contains(c, marker) {
+				if c, _ := xm["command"].(string); strings.Contains(c, marker) || strings.Contains(c, markerV2) {
 					return c
 				}
 			}

@@ -38,31 +38,23 @@ func TestAdvisoryKeyAndAcceptance(t *testing.T) {
 	}
 }
 
-func TestStationCommandNeedsAnEligibleMember(t *testing.T) {
-	delivery := Flow{Name: "delivery", Kind: "story"}
+func TestWorkflowNeedsARunnerWithTheFullCommandSet(t *testing.T) {
+	delivery := Flow{Name: "delivery", Kind: "story", Stations: map[string]Station{"code": {Commands: []string{"test", "vet"}}}}
 	p := Process{Repository: Repository{Name: "f", Members: map[string]Member{
 		"self": {},
 		"app":  {DefaultWorkflow: "delivery", Commands: map[string]string{"vet": "go vet ./..."}},
 		"lib":  {Commands: map[string]string{"test": "go test ./..."}},
-	}}, Workflows: map[string]Flow{"delivery": delivery, "docs": {Name: "docs", Kind: "story"}}}
-	// Declared, but only by a member whose stories run another workflow.
-	requireDiagnostics(t, p.stationCommand("w.toml", "stations.code.commands[0]", "test", delivery), "declared by no member that can run workflow \"delivery\" (app)")
-	if ds := p.stationCommand("w.toml", "l", "vet", delivery); len(ds) != 0 {
-		t.Fatalf("an eligible member's command: %v", ds)
+	}}, Workflows: map[string]Flow{"delivery": delivery}}
+	// Every command is declared somewhere, but no member declares them all.
+	requireDiagnostics(t, p.diagnoseRunners("w.toml", delivery), "no member declares every command workflow \"delivery\" needs", "app lacks test", "lib lacks vet")
+	if got := p.Runners(delivery); len(got) != 0 {
+		t.Fatalf("runners %v", got)
 	}
-	requireDiagnostics(t, p.stationCommand("w.toml", "l", "nobody", delivery), "undeclared command")
-	if got := strings.Join(p.Eligible(delivery), ","); got != "app" {
-		t.Fatalf("eligible %q", got)
-	}
-	// With no member default and one story workflow, every member can run it
-	// (placement falls to the sole workflow of the kind, appendix A.2).
-	p.Members["app"] = Member{Commands: map[string]string{"vet": "go vet ./..."}}
-	p.Workflows = map[string]Flow{"delivery": delivery}
-	if got := strings.Join(p.Eligible(delivery), ","); got != "app,lib,self" {
-		t.Fatalf("sole workflow: %q", got)
-	}
-	if ds := p.stationCommand("w.toml", "l", "vet", delivery); len(ds) != 0 {
-		t.Fatalf("a valid placement rejected: %v", ds)
+	// A member with the full set runs it, whether or not it is a default, and
+	// the old self fallback does not matter.
+	p.Members["lib"] = Member{Commands: map[string]string{"test": "go test ./...", "vet": "go vet ./..."}}
+	if got := strings.Join(p.Runners(delivery), ","); got != "lib" || len(p.diagnoseRunners("w.toml", delivery)) != 0 {
+		t.Fatalf("runners %q", got)
 	}
 }
 

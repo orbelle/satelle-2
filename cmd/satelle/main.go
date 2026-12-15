@@ -75,7 +75,7 @@ func run(ctx context.Context) error {
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}
-	if op == "hook" {
+	if op == "hook" || op == "hook-v2" { // hook-v2 is the shim's entry: only Satelle 2 has it
 		return hookCommand(flag.Args()[1:])
 	}
 	if op == "install" || op == "uninstall" {

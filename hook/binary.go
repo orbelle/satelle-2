@@ -20,12 +20,6 @@ const VersionPrefix = "satelle 2."
 // the ignored runtime directory (never tracked, never shared between machines).
 func PinFile(root string) string { return filepath.Join(root, ".satelle", "runtime", "hook-binary") }
 
-// cacheFiles are what the shim leaves after a passed probe (see Shim).
-func cacheFiles(root string) []string {
-	d := filepath.Join(root, ".satelle", "runtime")
-	return []string{filepath.Join(d, "hook-binary-link"), filepath.Join(d, "hook-binary-stamp")}
-}
-
 // Binary is the binary the installed shims will run.
 type Binary struct {
 	Path    string // resolved path, empty when none is found
@@ -81,8 +75,7 @@ func CheckPin(path string) error {
 	return nil
 }
 
-// Pin records path as the binary the shims run, atomically, and drops the
-// shim's verification cache. Call it only after the install it belongs to
+// Pin records path as the binary the shims run, atomically. Call it only after the install it belongs to
 // succeeded, so a refused install keeps the old pin.
 func Pin(root, path string) error {
 	if err := CheckPin(path); err != nil {
@@ -90,9 +83,6 @@ func Pin(root, path string) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(PinFile(root)), 0o755); err != nil {
 		return err
-	}
-	for _, f := range cacheFiles(root) {
-		os.Remove(f)
 	}
 	return writeFile(PinFile(root), []byte(path+"\n"))
 }

@@ -26,7 +26,7 @@ func fakeV1(t *testing.T) (dir, marker string) {
 	t.Helper()
 	dir = testutil.TempDir(t)
 	marker = filepath.Join(dir, "ran-hook")
-	script := "#!/bin/sh\ncase \"$1\" in\nversion) echo 'satelle 1.0.332 (commit b7dd43140273)';;\n*) : > '" + marker + "'; echo 'Usage: satelle hook ...';;\nesac\nexit 0\n"
+	script := "#!/bin/sh\ncase \"$1\" in\nversion) echo 'satelle 1.0.332 (commit b7dd43140273)';;\nhook) : > '" + marker + "'; echo 'Usage: satelle hook ...';;\n*) echo \"satelle: unknown command \\\"$1\\\" for \\\"satelle\\\"\" >&2; exit 1;;\nesac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "satelle"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +57,6 @@ func TestShimNeverRunsSatelle1x(t *testing.T) {
 	// A Satelle 2 binary is used and remembered (no version probe next time).
 	if got := c.shim("SessionStart", "session_start.json"); !strings.Contains(got, "additionalContext") {
 		t.Fatalf("satelle 2 hook output: %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(runtime, "hook-binary-link")); err != nil {
-		t.Fatalf("verified binary not remembered: %v", err)
 	}
 	gaps := c.events("hook.gap")
 	if len(gaps) != 1 || !strings.Contains(gaps[0].Evidence, "is not Satelle 2") {
@@ -140,7 +137,7 @@ func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
 	// vet is declared by a member no workflow places stories on.
 	write(".satelle/satelle.toml", toml("test = \"go test ./...\"\n")+"[members.lib]\ndefault_workflow = \"docs\"\n[members.lib.commands]\nvet = \"go vet ./...\"\n")
 	if code, out, errOut := (&cli{t: t, bin: c.bin, env: []string{"HOME=" + filepath.Dir(c.root)}}).exec(c.root, "", nil, "validate"); code == 0 ||
-		!strings.Contains(out+errOut, "declared by no member that can run workflow") {
+		!strings.Contains(out+errOut, "no member declares every command workflow") {
 		t.Fatalf("validate must report it before apply (exit %d): %s%s", code, out, errOut)
 	}
 	write(".satelle/satelle.toml", toml("test = \"go test ./...\"\nvet = \"go vet ./...\"\n"))
@@ -292,84 +289,6 @@ func countLines(path string) int {
 	return strings.Count(string(b), "\n")
 }
 
-// The shim's verification follows the executable, not its name: swapping in a
-// Satelle 1.x binary at the same path after the cache is warm (a new file, an
-// in-place overwrite or a retargeted symlink) is probed again and refused, and
-// an unchanged binary is probed once however many hooks run.
-func TestShimVerificationFollowsTheExecutable(t *testing.T) {
-	c := newClaudeRepo(t)
-	c.satelle(nil, "install", "--harness", "claude")
-	runtime := filepath.Join(c.root, ".satelle", "runtime")
-	v1dir, marker := fakeV1(t)
-	v1 := filepath.Join(v1dir, "satelle")
-	dir := testutil.TempDir(t)
-	probes := filepath.Join(dir, "probes")
-	wrapper := "#!/bin/sh\ncase \"$1\" in version) echo p >> '" + probes + "';; esac\nexec '" + c.bin + "' \"$@\"\n"
-	path := "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")
-	target := filepath.Join(dir, "satelle")
-	put := func(body string) {
-		t.Helper()
-		tmp := target + ".new"
-		if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(tmp, target); err != nil {
-			t.Fatal(err)
-		}
-	}
-	hook := func() string { return c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN=", path) }
-	refused := func(why string) {
-		t.Helper()
-		gaps := countLines(filepath.Join(runtime, "hook-gaps.log"))
-		if out := hook(); strings.TrimSpace(out) != "" {
-			t.Fatalf("%s: printed %q", why, out)
-		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatalf("%s: the 1.x binary ran for a hook", why)
-		}
-		if countLines(filepath.Join(runtime, "hook-gaps.log")) != gaps+1 {
-			t.Fatalf("%s: no gap recorded", why)
-		}
-	}
-	warm := func() {
-		t.Helper()
-		os.Remove(probes)
-		for i := 0; i < 4; i++ {
-			hook()
-		}
-		if n := countLines(probes); n != 1 {
-			t.Fatalf("an unchanged binary was probed %d times over 4 hooks, want 1", n)
-		}
-	}
-
-	put(wrapper)
-	warm()
-	put(strings.ReplaceAll(mustRead(t, v1), marker, marker)) // a different file at the same path
-	refused("replaced file")
-
-	put(wrapper)
-	warm()
-	future := time.Now().Add(time.Hour)
-	if err := os.WriteFile(target, []byte(mustRead(t, v1)), 0o755); err != nil { // same inode, new content
-		t.Fatal(err)
-	}
-	os.Chtimes(target, future, future)
-	refused("overwritten in place")
-
-	put(wrapper)
-	real := filepath.Join(dir, "real")
-	os.Rename(target, real)
-	if err := os.Symlink(real, target); err != nil {
-		t.Fatal(err)
-	}
-	warm()
-	os.Remove(target)
-	if err := os.Symlink(v1, target); err != nil {
-		t.Fatal(err)
-	}
-	refused("retargeted symlink")
-}
-
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
@@ -379,44 +298,74 @@ func mustRead(t *testing.T, p string) string {
 	return string(b)
 }
 
-// A passing version banner is not enough: the probe must succeed and finish, and
-// a hook that fails after printing a decision never turns into one.
-func TestShimNeedsASuccessfulBoundedProbeAndAnHonestHook(t *testing.T) {
+// One process identifies and runs the hook: exactly one invocation per call, of
+// the Satelle 2-only command; 1.x is never asked to run a hook (it rejects the
+// command), and a hook that fails, prints then fails, stalls or ignores TERM
+// yields empty stdout, exit 0 and a gap.
+func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
+	gapsLog := filepath.Join(runtime, "hook-gaps.log")
+
+	// Exactly one process per hook call.
 	dir := testutil.TempDir(t)
-	marker := filepath.Join(dir, "ran-hook")
-	script := func(name, version, hook string) string {
-		p := filepath.Join(dir, name)
-		body := "#!/bin/sh\ncase \"$1\" in\nversion) " + version + ";;\n*) : > '" + marker + "'; " + hook + ";;\nesac\n"
-		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+	calls := filepath.Join(dir, "calls")
+	wrapper := filepath.Join(dir, "satelle")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexec '"+c.bin+"' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+wrapper)
+	}
+	if b := mustRead(t, calls); b != strings.Repeat("hook-v2 claude PreToolUse\n", 4) {
+		t.Fatalf("expected exactly one hook-v2 process per call, got:\n%s", b)
+	}
+
+	// 1.x rejects hook-v2: it is never asked to run a hook, and a gap is left.
+	v1dir, marker := fakeV1(t)
+	gaps := countLines(gapsLog)
+	if out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+filepath.Join(v1dir, "satelle")); strings.TrimSpace(out) != "" {
+		t.Fatalf("1.x printed through the shim: %q", out)
+	}
+	if _, err := os.Stat(marker); err == nil || countLines(gapsLog) != gaps+1 {
+		t.Fatalf("1.x ran a hook (%v) or no gap was left", err)
+	}
+
+	scripts := testutil.TempDir(t)
+	script := func(name, body string) string {
+		p := filepath.Join(scripts, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
 	deny := "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\"}}'"
-	for name, tc := range map[string]struct{ bin, gap string }{
-		"failed probe with a v2 banner": {script("failed", "echo 'satelle 2.0.0'; exit 1", deny), "not Satelle 2"},
-		"stalled probe":                 {script("stalled", "exec sleep 30", deny), "not Satelle 2"},
-		"hook prints then fails":        {script("failing", "echo 'satelle 2.0.0'", deny+"; exit 3"), "failed (exit 3)"},
-	} {
-		os.Remove(marker)
-		gaps := countLines(filepath.Join(runtime, "hook-gaps.log"))
+	cases := []struct {
+		name, bin, gap string
+		slow           bool
+	}{
+		{"prints a decision then fails", script("failing", deny+"; exit 3"), "failed (exit 3)", false},
+		{"stalls after printing a decision", script("stalled", deny+"; exec sleep 30"), "failed (exit 124)", true},
+		{"ignores TERM", script("stubborn", "trap '' TERM; "+deny+"; sleep 30"), "failed (exit", true},
+	}
+	_, haveTimeout := exec.LookPath("timeout")
+	for _, tc := range cases {
+		if tc.slow && haveTimeout != nil {
+			continue // without the timeout utility a stall is unbounded, as help hooks says
+		}
+		gaps := countLines(gapsLog)
 		start := time.Now()
 		out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+tc.bin) // fails unless exit 0
 		if strings.TrimSpace(out) != "" {
-			t.Errorf("%s: forwarded %q", name, out)
+			t.Errorf("%s: forwarded %q", tc.name, out)
 		}
-		if time.Since(start) > 8*time.Second {
-			t.Errorf("%s: took %v", name, time.Since(start))
+		if time.Since(start) > 10*time.Second {
+			t.Errorf("%s: took %v, over the harness budget", tc.name, time.Since(start))
 		}
-		b, _ := os.ReadFile(filepath.Join(runtime, "hook-gaps.log"))
-		if countLines(filepath.Join(runtime, "hook-gaps.log")) != gaps+1 || !strings.Contains(string(b), tc.gap) {
-			t.Errorf("%s: gap not recorded: %q", name, b)
-		}
-		if _, err := os.Stat(marker); err == nil && name != "hook prints then fails" {
-			t.Errorf("%s: the hook ran although the probe failed", name)
+		b, _ := os.ReadFile(gapsLog)
+		if countLines(gapsLog) != gaps+1 || !strings.Contains(string(b), tc.gap) {
+			t.Errorf("%s: gap not recorded: %q", tc.name, b)
 		}
 	}
 }
@@ -526,5 +475,50 @@ func TestStoryDoneWritesOnlyTheStoryFile(t *testing.T) {
 	st, err := factory.ParseStory([]byte(mustRead(t, m)))
 	if err != nil || st.State != "done" || st.Revision != "0b9cc07" || !strings.Contains(st.Title, "state = \"sneaky\"") {
 		t.Fatalf("story after done: %+v %v", st, err)
+	}
+}
+
+// Both placements the review named go through validate, apply and install and
+// agree: (A) two story workflows, no defaults, self declares the commands (a
+// story names its workflow); (B) a sole workflow, self empty but matching the
+// control repository's origin, app runs it.
+func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
+	flow := func(name, commands string) string {
+		return "name = \"" + name + "\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\n" + commands + "next = \"done\"\n[stations.done]\nterminal = true\n"
+	}
+	cases := []struct {
+		name, origin, settings string
+		flows                  map[string]string
+	}{
+		{"two workflows, no defaults, self declares", "", "name = \"fac\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n",
+			map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n"), "docs": flow("docs", "")}},
+		{"sole workflow, empty self matches origin, app runs", "git@example.com:me/control.git",
+			"name = \"fac\"\n[members.self]\norigin = \"git@example.com:me/control.git\"\n[members.app]\norigin = \"git@example.com:me/app.git\"\n[members.app.commands]\ntest = \"go test ./...\"\n",
+			map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newClaudeRepo(t)
+			if tc.origin != "" {
+				c.git("remote", "add", "origin", tc.origin)
+			}
+			c.satelle(nil, "install", "--harness", "claude")
+			writeFile(t, filepath.Join(c.root, ".satelle", "satelle.toml"), tc.settings)
+			for name, body := range tc.flows {
+				writeFile(t, filepath.Join(c.root, ".satelle", "workflows", name+".toml"), body)
+			}
+			c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+			c.git("commit", "-q", "-m", "policy")
+			if out := c.satelle(nil, "validate"); !strings.Contains(out, "valid:") {
+				t.Fatalf("validate: %s", out)
+			}
+			c.satelle(nil, "policy", "apply", "main")
+			if out := c.satelle(nil, "install", "--harness", "claude"); !strings.Contains(out, "Generated permissions") {
+				t.Fatalf("install: %s", out)
+			}
+			if data := mustRead(t, filepath.Join(c.root, ".claude", "settings.json")); !strings.Contains(data, "Bash(go test ./...)") {
+				t.Fatalf("no rule from the runnable member: %s", data)
+			}
+		})
 	}
 }
