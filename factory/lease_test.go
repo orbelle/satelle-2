@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,5 +391,130 @@ func TestPreIntegrityLedgerIsSealedOnWrite(t *testing.T) {
 	}
 	if seals != 1 || after.Integrity == "" {
 		t.Fatalf("seal: %d events, digest %q", seals, after.Integrity)
+	}
+}
+
+// The hub clock is read under the store lock (rework item 4): a renewal,
+// push, bind or presentation queued behind another writer while its lease
+// runs out is fenced, not granted at the time it asked.
+func TestLeaseClockIsReadUnderTheLock(t *testing.T) {
+	x := newLeaseFixture(t)
+	id := x.ids[0]
+	a, err := x.f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := a.Lease.Epoch
+	var clock, calls atomic.Int64
+	clock.Store(x.clock.UnixMilli())
+	x.f.Clock = func() time.Time { calls.Add(1); return time.UnixMilli(clock.Load()) }
+	for _, op := range []struct {
+		name string
+		run  func() error
+	}{
+		{"renew", func() error { _, err := x.f.Renew("claude", id, e); return err }},
+		{"bind", func() error { _, err := x.f.Bind(id, e, "late-session"); return err }},
+		{"push", func() error { return x.f.Push("claude", id, e, "", tipB) }},
+		{"present", func() error { _, err := x.f.Present("claude", id, e, tipB); return err }},
+	} {
+		clock.Store(x.clock.UnixMilli())
+		holding, release := make(chan struct{}), make(chan struct{})
+		go x.f.locked(false, func() error { close(holding); <-release; return nil })
+		<-holding
+		before := calls.Load()
+		result := make(chan error, 1)
+		go func() { result <- op.run() }()
+		// Give a clock read made before the lock every chance to happen.
+		for deadline := time.Now().Add(300 * time.Millisecond); calls.Load() == before && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		clock.Store(a.Lease.Until + 1)
+		close(release)
+		if err := <-result; !errors.Is(err, ErrFenced) {
+			t.Fatalf("%s queued past the lease's expiry: %v", op.name, err)
+		}
+	}
+}
+
+// Rework item 8: a station with no agent is the driver's even when it names
+// a role; satelle open is a person's act; a station that declares no
+// worktree gets no story branch, push or presentation.
+func TestDriverNonWritingAndAgentInteractiveStations(t *testing.T) {
+	var f *Factory
+	apply := func(start string) string {
+		t.Helper()
+		f = ownedLedger(t)
+		if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"planner", "reviewer"}}); err != nil {
+			t.Fatal(err)
+		}
+		proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: start,
+			Stations: map[string]kernel.Station{
+				"plan":   {Role: "planner", Agent: "claude", Next: "review"},
+				"review": {Role: "reviewer", Next: "done"},
+				"done":   {Terminal: true},
+			}}}}
+		proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
+		if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
+			t.Fatal(err)
+		}
+		r, err := f.NewStory("bob", StoryFile{Title: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	plan := apply("plan")
+	if _, err := f.Claim("claude", Claim{Item: plan, Interactive: true}); err == nil || !strings.Contains(err.Error(), "operator's act") {
+		t.Fatalf("an agent opened an interactive session: %v", err)
+	}
+	a, err := f.Claim("claude", Claim{Item: plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := a.Lease.Epoch
+	if err := f.RecordWorktree("claude", plan, e, "story/"+plan, polA); err == nil || !strings.Contains(err.Error(), "declares no worktree") {
+		t.Fatalf("a non-writing station prepared a tree: %v", err)
+	}
+	if err := f.Push("claude", plan, e, "", tipB); err == nil || !strings.Contains(err.Error(), "declares no worktree") {
+		t.Fatalf("a non-writing station pushed: %v", err)
+	}
+	if _, err := f.Present("claude", plan, e, tipB); err == nil || !strings.Contains(err.Error(), "declares no worktree") {
+		t.Fatalf("a non-writing station presented a tree: %v", err)
+	}
+	review := apply("review")
+	for _, c := range []struct {
+		actor string
+		claim Claim
+	}{{"bob", Claim{Item: review, Interactive: true}}, {"claude", Claim{Item: review}}} {
+		if _, err := f.Claim(c.actor, c.claim); err == nil || !strings.Contains(err.Error(), "driver performs it") {
+			t.Fatalf("%s claimed a role-only station: %v", c.actor, err)
+		}
+	}
+}
+
+// Rework item 6: a tree presentation needs the base its branch started
+// from; a worktree without one is not recorded.
+func TestPresentationNeedsABase(t *testing.T) {
+	x := newLeaseFixture(t)
+	id := x.ids[0]
+	a, _ := x.f.Claim("claude", Claim{Item: id})
+	e := a.Lease.Epoch
+	if err := x.f.RecordWorktree("claude", id, e, "story/"+id, ""); err == nil || !strings.Contains(err.Error(), "no base") {
+		t.Fatalf("recorded a worktree without a base: %v", err)
+	}
+	if err := x.f.Push("claude", id, e, "", tipB); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.PushConfirmed("claude", id, e, tipB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.Present("claude", id, e, tipB); err == nil || !strings.Contains(err.Error(), "no recorded base") {
+		t.Fatalf("presented without a base: %v", err)
+	}
+	if err := x.f.RecordWorktree("claude", id, e, "story/"+id, polA); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := x.f.Present("claude", id, e, tipB); err != nil || p.Base != polA {
+		t.Fatalf("present: %+v %v", p, err)
 	}
 }

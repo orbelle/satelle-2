@@ -141,8 +141,10 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return fmt.Sprintf("%s is at %s/%s, which the applied policy does not declare", it.ID, it.Workflow, it.Station)
 	case st.Terminal || st.Next == "":
 		return fmt.Sprintf("%s is at terminal station %s", it.ID, it.Station)
-	case st.Agent == "" && st.Role == "":
-		return fmt.Sprintf("station %s has no agent or role: the driver performs it", it.Station)
+	case st.Agent == "":
+		// A station with no agent is the driver's (a role alone names who may
+		// approve or answer there, not who works it).
+		return fmt.Sprintf("station %s has no agent: the driver performs it", it.Station)
 	}
 	p, ok := s.Authority[actor]
 	switch {
@@ -152,6 +154,8 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return "a person does not claim work; satelle open ITEM starts an interactive session under a lease"
 	case p.Person && !slices.Contains(p.Roles, "operator"):
 		return fmt.Sprintf("principal %q lacks role operator, which satelle open needs", actor)
+	case !p.Person && interactive:
+		return fmt.Sprintf("satelle open is an operator's act; agent %q claims through dispatch", actor)
 	case !p.Person && st.Role != "" && !slices.Contains(p.Roles, st.Role):
 		return fmt.Sprintf("principal %q lacks role %s, which station %s needs", actor, st.Role, it.Station)
 	}
@@ -162,9 +166,9 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 // increments its epoch and records the lease, so two claimants never hold
 // the same item; the second sees it leased (SPEC 7).
 func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
-	now := f.now().UnixMilli()
 	var out *Item
 	err := f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		if !s.Blank || s.Policy == nil {
 			return errors.New("claims need a ledger created by satelle init with an applied policy")
 		}
@@ -225,6 +229,19 @@ func cloneItem(it *Item) *Item {
 	return &c
 }
 
+// treeStation refuses Git writes at a station that declares no worktree: a
+// non-writing station (a plan, a review) gets no writable story branch.
+func (s *State) treeStation(it *Item) error {
+	st, ok := s.stationOf(it)
+	if !ok {
+		return fmt.Errorf("%s is at %s/%s, which the applied policy does not declare", it.ID, it.Workflow, it.Station)
+	}
+	if !st.Worktree {
+		return fmt.Errorf("station %s declares no worktree: its work does not write the tree, so it has no story branch to prepare, push or present", it.Station)
+	}
+	return nil
+}
+
 // held checks the caller's lease on a kernel item: the owner, the epoch and
 // the expiry, against the hub's clock (the v2 fence).
 func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
@@ -241,11 +258,30 @@ func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
 	return it, nil
 }
 
+// CheckLease reports whether actor holds the live lease of epoch on id, by
+// the hub's clock, without writing (a no-op push still proves its lease).
+func (f *Factory) CheckLease(actor, id string, epoch uint64) (*Item, error) {
+	var out *Item
+	err := f.locked(false, func() error {
+		s, _, err := f.snapshot()
+		if err != nil {
+			return err
+		}
+		it, err := s.held(actor, id, epoch, f.now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		out = cloneItem(it)
+		return nil
+	})
+	return out, err
+}
+
 // Renew extends a live lease by LeaseSeconds; a fenced holder cannot.
 func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
-	now := f.now().UnixMilli()
 	var out *Item
 	err := f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
@@ -262,9 +298,9 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 // of the lease has passed (SPEC 7): only for an interactive lease, only from
 // the session bound to it, recorded as Satelle's act for the holder.
 func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, error) {
-	now := f.now().UnixMilli()
 	var out *Item
 	err := f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it := s.Items[id]
 		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= now {
 			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
@@ -283,8 +319,8 @@ func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, er
 
 // Release ends a lease early (the session ended without presenting).
 func (f *Factory) Release(actor, id string, epoch uint64) error {
-	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
@@ -299,16 +335,22 @@ func (f *Factory) Release(actor, id string, epoch uint64) error {
 // story branch, and the base the branch started from (kept from the first
 // worktree: a later holder continues the same branch).
 func (f *Factory) RecordWorktree(actor, id string, epoch uint64, branch, base string) error {
-	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
+			return err
+		}
+		if err := s.treeStation(it); err != nil {
 			return err
 		}
 		if want := "story/" + it.ID; branch != want {
 			return fmt.Errorf("the story branch of %s is %s, not %s", it.ID, want, branch)
 		}
 		if it.Git.Base == "" {
+			if !revisionShape.MatchString(base) {
+				return fmt.Errorf("the worktree of %s has no base commit on its member's main (got %q)", it.ID, base)
+			}
 			it.Git.Base = base
 		}
 		s.record(actor, OpWorktree, it.ID, it.Station, mustJSON(map[string]string{
@@ -324,10 +366,10 @@ func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
 	if strings.TrimSpace(session) == "" {
 		return nil, errors.New("binding needs a session")
 	}
-	now := f.now().UnixMilli()
 	var out *Item
 	var bound bool
 	err := f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it := s.Items[id]
 		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= now {
 			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
@@ -359,10 +401,13 @@ func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
 // then pushes with --force-with-lease and confirms (PushConfirmed) or
 // reports the remote tip (PushDiverged).
 func (f *Factory) Push(actor, id string, epoch uint64, from, to string) error {
-	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
+			return err
+		}
+		if err := s.treeStation(it); err != nil {
 			return err
 		}
 		if !revisionShape.MatchString(to) {
@@ -381,8 +426,8 @@ func (f *Factory) Push(actor, id string, epoch uint64, from, to string) error {
 // PushConfirmed records that the pending push landed: to becomes the
 // recorded tip. A fenced holder cannot confirm.
 func (f *Factory) PushConfirmed(actor, id string, epoch uint64, to string) error {
-	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
@@ -402,8 +447,8 @@ func (f *Factory) PushConfirmed(actor, id string, epoch uint64, to string) error
 // (SPEC 7); the unrecorded tip is kept as the orphan branch the client made.
 // In observe mode the item is not held: the fault is recorded with the mode.
 func (f *Factory) PushDiverged(actor, id string, epoch uint64, remote, orphan string) error {
-	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
@@ -432,12 +477,18 @@ func (s *State) itemMode(it *Item) kernel.Mode {
 // applied policy, the lease ends and the call returns at once. Gates are the
 // driver's (stage 5), never the session's.
 func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Presentation, error) {
-	now := f.now().UnixMilli()
 	var p Presentation
 	err := f.update(func(s *State) error {
+		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
 		if err != nil {
 			return err
+		}
+		if err := s.treeStation(it); err != nil {
+			return err
+		}
+		if it.Git.Base == "" {
+			return fmt.Errorf("%s has no recorded base, so a presentation of its tree cannot be checked; satelle open records it", it.ID)
 		}
 		if it.Git.Pushed == "" || revision != it.Git.Pushed {
 			return fmt.Errorf("%s is not the recorded tip of %s (%q); satelle push first", short(revision), it.Git.Branch, short(it.Git.Pushed))

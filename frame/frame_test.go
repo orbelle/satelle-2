@@ -181,7 +181,7 @@ func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 41, 7, 0, time.UTC)
 	f.Clock = func() time.Time { return now }
 	proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
-		Stations: map[string]kernel.Station{"code": {Role: "developer", Worktree: true, Next: "done"}, "done": {Terminal: true}}}}}
+		Stations: map[string]kernel.Station{"code": {Role: "developer", Agent: "claude", Worktree: true, Next: "done"}, "done": {Terminal: true}}}}}
 	proc.Name, proc.Members = "my-repo", map[string]kernel.Member{"self": {}}
 	rev := strings.Repeat("a", 40)
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, rev, nil }); err != nil {
@@ -207,6 +207,9 @@ func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tip := strings.Repeat("b", 40)
+	if err := f.RecordWorktree("bob", ids[1], b.Lease.Epoch, "story/"+ids[1], rev); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.Push("bob", ids[1], b.Lease.Epoch, "", tip); err != nil {
 		t.Fatal(err)
 	}
