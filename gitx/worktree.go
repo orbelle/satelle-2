@@ -44,10 +44,10 @@ func short(rev string) string {
 // recorded, or at the member's main when nothing is recorded (a remote story
 // branch the hub never recorded is not adopted; a push meets it as a
 // divergence). An existing worktree is reused only when it belongs to the
-// checkout's repository and sits on the story branch; an existing branch or
+// checkout's repository, sits on the story branch and contains the recorded
+// tip; otherwise it is refused and never modified. An existing branch with no
 // worktree that does not contain the recorded tip keeps its commits on a new
-// stale/<item> branch and is reset to the recorded tip (a dirty worktree is
-// refused instead).
+// stale/<item> branch and is moved to the recorded tip (no files are touched).
 func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, error) {
 	branch := StoryBranch(item)
 	path := filepath.Join(root, item)
@@ -96,19 +96,11 @@ func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, erro
 				return w, err
 			}
 			if !ok {
-				if changes, err := Status(top, nil); err != nil || len(changes) > 0 {
-					return w, fmt.Errorf("worktree %s has uncommitted changes and does not contain the recorded tip %s; commit or move them aside, then open again", top, short(recorded))
-				}
-				head, err := Commit(top, "HEAD")
-				if err != nil {
-					return w, err
-				}
-				if w.Preserved, err = KeepRef(top, "stale/"+item, head); err != nil {
-					return w, err
-				}
-				if _, err := Run(top, "reset", "--quiet", "--hard", recorded); err != nil {
-					return w, err
-				}
+				// Never modified: its untracked and ignored files are nobody
+				// else's to overwrite. Moving it aside lets open prepare a
+				// fresh worktree from the recorded tip.
+				return w, fmt.Errorf("worktree %s does not contain the recorded tip %s of %s, so it is left exactly as it is; move it aside (git -C %s worktree move %s <elsewhere>) and open again to prepare a fresh one from the recorded tip",
+					top, short(recorded), branch, checkout, top)
 			}
 		}
 	case errors.Is(statErr, os.ErrNotExist):

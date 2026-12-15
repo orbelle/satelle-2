@@ -149,10 +149,11 @@ func commitFile(t *testing.T, dir, name string) string {
 	return git(t, dir, "rev-parse", "HEAD")
 }
 
-// Rework item 6: a reused worktree must be the member's and contain the
-// recorded tip; local work that does not is kept on stale/<item> and the
-// branch resumes from the recorded tip. A dirty one is refused. The base is
-// computed on every path, so an interrupted first open still has one.
+// Rework item 6 (round 2): a reused worktree must be the member's and
+// contain the recorded tip. One that does not is refused and never modified,
+// down to its ignored files, even when the recorded tip tracks the same
+// path. The base is computed on every path, so an interrupted first open
+// still has one.
 func TestReusedWorktreeChecksRepositoryAndRecordedTip(t *testing.T) {
 	checkout, _ := member(t)
 	root := filepath.Join(filepath.Dir(checkout), "wt")
@@ -167,31 +168,42 @@ func TestReusedWorktreeChecksRepositoryAndRecordedTip(t *testing.T) {
 	if err != nil || again.Created || again.Base != main {
 		t.Fatalf("reuse must compute the base: %+v %v", again, err)
 	}
-	// The recorded tip went another way (pushed from elsewhere).
-	stale := commitFile(t, w.Path, "stale.txt")
+	// The old tree ignores config.local and holds a local copy; the recorded
+	// tip (pushed from elsewhere) tracks config.local with other bytes.
+	writeFile(t, filepath.Join(w.Path, ".gitignore"), "config.local\n")
+	git(t, w.Path, "add", ".gitignore")
+	git(t, w.Path, "commit", "-q", "-m", "ignore")
+	stale := git(t, w.Path, "rev-parse", "HEAD")
+	local := []byte("token = local-only\n")
+	if err := os.WriteFile(filepath.Join(w.Path, "config.local"), local, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	git(t, checkout, "switch", "-q", "-c", "elsewhere", main)
-	recorded := commitFile(t, checkout, "recorded.txt")
+	recorded := commitFile(t, checkout, "config.local")
 	git(t, checkout, "switch", "-q", "main")
-	writeFile(t, filepath.Join(w.Path, "dirty.txt"), "d\n")
-	if _, err := EnsureWorktree(checkout, root, id, "main", recorded); err == nil || !strings.Contains(err.Error(), "uncommitted") {
-		t.Fatalf("a dirty incompatible worktree was reused: %v", err)
+	if _, err := EnsureWorktree(checkout, root, id, "main", recorded); err == nil || !strings.Contains(err.Error(), "left exactly as it is") {
+		t.Fatalf("an incompatible worktree was reused: %v", err)
 	}
-	os.Remove(filepath.Join(w.Path, "dirty.txt"))
+	if got, err := os.ReadFile(filepath.Join(w.Path, "config.local")); err != nil || string(got) != string(local) {
+		t.Fatalf("the ignored local file changed: %q %v", got, err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != stale {
+		t.Fatalf("the refused worktree moved to %s", head)
+	}
+	// Moved aside, open prepares a fresh worktree from the recorded tip; a
+	// local branch behind the recorded tip keeps its commits on stale/<id>
+	// (never over an existing branch of that name).
+	git(t, checkout, "worktree", "move", w.Path, w.Path+"-aside")
+	git(t, checkout, "branch", "-q", "stale/"+id, main) // an earlier stale branch
 	got, err := EnsureWorktree(checkout, root, id, "main", recorded)
-	if err != nil || got.Preserved != "stale/"+id || git(t, w.Path, "rev-parse", "HEAD") != recorded ||
-		git(t, checkout, "rev-parse", "stale/"+id) != stale || got.Base != main {
-		t.Fatalf("resume from the recorded tip: %+v %v", got, err)
+	if err == nil {
+		t.Fatalf("the branch is still checked out in the moved worktree: %+v", got)
 	}
-	// A local branch (no worktree) behind the recorded tip is kept too, and
-	// an existing stale/ branch is never replaced.
-	git(t, checkout, "worktree", "remove", "--force", w.Path)
-	git(t, checkout, "branch", "--force", StoryBranch(id), stale)
-	other := commitFile(t, checkout, "other.txt") // main moves on; stale/ is kept as it was
-	git(t, checkout, "branch", "--force", StoryBranch(id), other)
+	git(t, checkout, "worktree", "remove", "--force", w.Path+"-aside")
 	got, err = EnsureWorktree(checkout, root, id, "main", recorded)
-	if err != nil || got.Preserved != "stale/"+id+"-2" || git(t, checkout, "rev-parse", "stale/"+id) != stale ||
-		git(t, checkout, "rev-parse", "stale/"+id+"-2") != other || git(t, got.Path, "rev-parse", "HEAD") != recorded {
-		t.Fatalf("branch behind the recorded tip: %+v %v", got, err)
+	if err != nil || got.Preserved != "stale/"+id+"-2" || git(t, checkout, "rev-parse", "stale/"+id) != main ||
+		git(t, checkout, "rev-parse", "stale/"+id+"-2") != stale || git(t, got.Path, "rev-parse", "HEAD") != recorded || got.Base != main {
+		t.Fatalf("fresh worktree from the recorded tip: %+v %v", got, err)
 	}
 	// A worktree of another repository at the path is refused.
 	foreign, _ := member(t)
