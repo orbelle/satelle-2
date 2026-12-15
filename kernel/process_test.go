@@ -264,10 +264,9 @@ func TestReferencesAcrossDeclarations(t *testing.T) {
 	stations := p.Workflows["issue"].Stations
 	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}
 	stations["test"] = Station{Action: "isolate", Extract: "draft"}
-	// Reference errors are resolved; only the unbuilt-action errors (D2) remain.
-	errs := p.Diagnose(nil).Errors()
-	if len(errs) != 2 || !strings.Contains(errs.Error(), `action "select" is not implemented`) || !strings.Contains(errs.Error(), `action "isolate" is not implemented`) {
-		t.Fatalf("expected only unbuilt select/isolate errors: %v", errs)
+	// Reference errors are resolved; select and isolate are built (S22).
+	if errs := p.Diagnose(nil).Errors(); len(errs) != 0 {
+		t.Fatalf("expected no errors: %v", errs)
 	}
 }
 
@@ -300,21 +299,24 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	})
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares no worktree`, "satelle attach")
 
-	// Unbuilt actions (rebase, select, merge, isolate, land, unknown) -> error naming what builds them.
+	// Unbuilt actions (rebase, unknown) -> error naming what builds them.
 	for action, wantStage := range map[string]string{
-		"rebase":  "stage 7",
-		"select":  "stage 14",
-		"merge":   "stage 14",
-		"isolate": "stage 14",
-		"land":    "stage 14",
-		"bogus":   "supported in this build: apply",
+		"rebase": "stage 7",
+		"bogus":  "supported in this build: apply, select, merge, isolate, land",
 	} {
+		p = base(map[string]Station{"s": {Action: action, Next: "done"}, "done": {Terminal: true}})
+		requireDiagnostics(t, p.Diagnose(nil).Errors(), `action "`+action+`" is not implemented`, wantStage)
+	}
+	// The train's actions are built (S22): satelle serve performs them.
+	for _, action := range []string{"apply", "select", "merge", "isolate", "land"} {
 		st := Station{Action: action, Next: "done"}
 		if action == "select" {
 			st.Select = Selection{Kind: "story", Station: "done"}
 		}
 		p = base(map[string]Station{"s": st, "done": {Terminal: true}})
-		requireDiagnostics(t, p.Diagnose(nil).Errors(), `action "`+action+`" is not implemented`, wantStage)
+		if errs := p.Diagnose(nil).Errors(); strings.Contains(errs.Error(), "not implemented") {
+			t.Fatalf("built action %q reported unbuilt: %v", action, errs)
+		}
 	}
 }
 

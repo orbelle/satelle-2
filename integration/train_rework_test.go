@@ -205,7 +205,11 @@ func TestASecondMachineLandsACandidateTheFirstTested(t *testing.T) {
 		}
 	}
 	x.sweep(x.train(m1, "m1", d1))
-	c := candidates(x.state(f))[0]
+	cs := candidates(x.state(f))
+	if len(cs) != 1 {
+		t.Fatalf("machine 1 opened %d candidates\n%s", len(cs), x.logged())
+	}
+	c := cs[0]
 	if c.Station != "release" || c.Done || c.Train.Revision == "" {
 		t.Fatalf("machine 1 did not stop after testing: %s\n%s", c.Station, x.logged())
 	}

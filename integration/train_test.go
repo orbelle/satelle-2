@@ -465,6 +465,16 @@ func (k *killAt) Release(actor, id string, epoch uint64) error {
 	return k.TrainLedger.Release(actor, id, epoch)
 }
 
+// Refresh passes a joined replica's pull through, as the driver expects.
+func (k *killAt) Refresh(budget time.Duration, force bool) error {
+	if r, ok := k.TrainLedger.(interface {
+		Refresh(time.Duration, bool) error
+	}); ok {
+		return r.Refresh(budget, force)
+	}
+	return nil
+}
+
 func (k *killAt) Renew(actor, id string, epoch uint64) (*factory.Item, error) {
 	if k.dead.Load() {
 		return nil, errors.New("killed")

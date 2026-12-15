@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -201,23 +202,26 @@ func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 			"the driver cannot present a tree-less agent station and items wait here forever",
 			"set worktree = true (with scope and a scope gate) or remove this station until satelle attach is built"))
 	}
-	if st.Action != "" && st.Action != "apply" {
+	if st.Action != "" && !slices.Contains(BuiltActions, st.Action) {
 		out = append(out, diagnostic(file, loc+".action",
 			fmt.Sprintf("action %q is not implemented in this build (built by %s)", st.Action, actionBuilder(st.Action)),
 			"the driver cannot perform this action and items wait here forever",
-			"remove the action or station until that stage is built (only action = \"apply\" is implemented in this build)"))
+			"remove the action or station until that stage is built (implemented in this build: "+strings.Join(BuiltActions, ", ")+")"))
 	}
 	return out
 }
+
+// BuiltActions are the station actions this build performs: apply (a
+// person's satelle land) and the train's select, merge, isolate and land,
+// which satelle serve performs (SPEC 14).
+var BuiltActions = []string{"apply", "select", "merge", "isolate", "land"}
 
 func actionBuilder(action string) string {
 	switch action {
 	case "rebase":
 		return "driver pr-station / stage 7 (SPEC 11)"
-	case "select", "merge", "isolate", "land":
-		return "stage 14 release-train (SPEC 14)"
 	default:
-		return "no planned stage (supported in this build: apply; planned: rebase in stage 7, select/merge/isolate/land in stage 14)"
+		return "no planned stage (supported in this build: " + strings.Join(BuiltActions, ", ") + "; planned: rebase in stage 7)"
 	}
 }
 
