@@ -286,7 +286,7 @@ func TestOwnedSessionsAreCopiedUnderTheLock(t *testing.T) {
 	go func() {
 		defer close(done)
 		for range 5000 {
-			d.publish(o, &process{})
+			d.publish(o, &process{}, "")
 		}
 	}()
 	for range 5000 {

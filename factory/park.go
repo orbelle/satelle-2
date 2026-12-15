@@ -83,15 +83,22 @@ func (f *Factory) Unpark(actor, id, why string) error {
 					return fmt.Errorf("%w: %s runs for member %s; unpark after it lands", ErrTrainLocked, other.ID, it.Member)
 				}
 			}
-			if m := MergeStation(flow); m != "" && len(it.Train.Stories) > 0 {
+			switch m := MergeStation(flow); {
+			case it.Train.Landed != "":
+				// Landed: its stories are done. It stays at its post-land
+				// station, which runs its command again; nothing is rebuilt.
+				it.Rejections = nil
+			case m != "" && len(it.Train.Stories) > 0:
 				it.Station = m
-			} else {
+			default:
 				it.Station = flow.Start
 			}
-			t := it.Train.clone()
-			t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
-			it.Train = t
-			it.Rejections = nil
+			if it.Train.Landed == "" {
+				t := it.Train.clone()
+				t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
+				it.Train = t
+				it.Rejections = nil
+			}
 		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed:
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))

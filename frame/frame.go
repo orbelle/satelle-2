@@ -32,6 +32,36 @@ type Frame struct {
 	Counts      Counts      `json:"counts"`
 	NoWorkflows bool        `json:"no_workflows,omitempty"`
 	Sessions    []string    `json:"sessions,omitempty"`
+	// Driver is the build the local satelle serve runs and whether the
+	// compared member's main is ahead of it; absent when no satelle serve
+	// recorded itself on this host (or the frame is read from a hub).
+	Driver *Driver `json:"driver,omitempty"`
+}
+
+// Driver states (Driver.State).
+const (
+	DriverCurrent = "current" // the build contains the member's main
+	DriverBehind  = "behind"  // the member's main is ahead of the build
+	DriverUnknown = "unknown" // no comparison could be made (Why says why)
+)
+
+// Driver is the build satelle serve runs on this host, from its runtime
+// record (.satelle/runtime/driver.json), compared with a member's main: the
+// [driver] member, or the member whose checkout holds the build's commit.
+// Ahead counts the commits on that main the build does not contain: landed
+// changes the running driver does not run yet.
+type Driver struct {
+	Version  string `json:"version"`
+	Commit   string `json:"commit,omitempty"`
+	Modified bool   `json:"modified,omitempty"`
+	Running  bool   `json:"running"`
+	PID      int    `json:"pid,omitempty"`
+	Started  string `json:"started,omitempty"`
+	Member   string `json:"member,omitempty"`
+	Main     string `json:"main,omitempty"` // the main tip compared
+	Ahead    int    `json:"ahead"`
+	State    string `json:"state"`
+	Why      string `json:"why,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor

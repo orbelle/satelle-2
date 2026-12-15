@@ -281,3 +281,24 @@ Candidates
 		t.Fatalf("candidates without stories: %q", lines)
 	}
 }
+
+// AC6: the header's second line is the driver's build: version, commit,
+// running or not, and whether the member's main is ahead of it.
+func TestHeaderShowsTheDriverBuild(t *testing.T) {
+	for _, tc := range []struct {
+		d    frame.Driver
+		want string
+	}{
+		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Running: true, Member: "app", Main: "fedcba9876543210", Ahead: 3, State: frame.DriverBehind},
+			"driver 2.0.0 0123456 (running)  app main fedcba9 is 3 ahead"},
+		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Modified: true, Running: true, Member: "app", State: frame.DriverCurrent},
+			"driver 2.0.0 0123456+modified (running)  app main current"},
+		{frame.Driver{Version: "2.0.0", State: frame.DriverUnknown, Why: "no commit"},
+			"driver 2.0.0 no commit (not running)  main ? (no commit)"},
+	} {
+		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
+		if len(lines) < 3 || lines[1] != tc.want || lines[2] != "[Activity] Approvals" {
+			t.Errorf("header %q, want %q", lines[:3], tc.want)
+		}
+	}
+}
