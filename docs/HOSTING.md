@@ -1,88 +1,115 @@
-# One factory, one hub
+# One hosted writer, many replicas
 
-The hub is a mode of the **satelle** binary. It serves one existing schema 3
-runtime. It never creates an empty replacement when a mount is missing. Git
-objects move through the Git remote, not the hub. All registered principals
-can see the entire ledger and blobs. Use separate factories for separate
-trust domains.
+Use one Fly Machine and one encrypted volume per factory. The image has no
+shell, checkout or Git. Git carries code; the hub carries the ledger, grants
+and blobs. **All principals can read all ledger data and blobs.** Keep owner
+credentials off agent accounts. Use the same Satelle build on all machines.
 
-## Local setup
+## 1. Create and deploy
 
-In the control checkout, run `satelle init` once if not already initialized.
-The owner grants roles and creates a different bearer for each principal on
-**each** machine, on the hub host:
+For a new app, choose an available region (`fly platform regions`) and set
+`primary_region` in fly.toml accordingly. The checked-in `syd` is for the
+existing trial volume; if unavailable for new volumes try `sin` or `nrt`.
+Use a unique app name. From the source directory, with shell tracing off:
 
-    satelle principal add builder --kind agent --roles developer,intake
-    satelle hub token add builder
-    satelle hub serve --addr 127.0.0.1:27652 --data .satelle/runtime
+    APP=my-unique-hub
+    REGION=sin
+    URL=https://$APP.fly.dev
+    umask 077
+    KEYS="$HOME/private-$APP"
+    mkdir -m 700 "$KEYS"
+    fly apps create "$APP"
+    fly volumes create hub_data --size 1 --region "$REGION" -a "$APP"
+    openssl rand -hex 32 > "$KEYS/seed"
+    sed 's/^/SATELLE_SEED_TOKEN=/' "$KEYS/seed" | fly secrets import --stage -a "$APP"
+    fly deploy --ha=false --local-only -a "$APP"
+    fly machines list -a "$APP"
+    fly ips list -a "$APP"
+    curl -fsS "$URL/healthz"
 
-The token command prints the secret once. Transfer it privately. The server
-stores only the principal in `tokens/<sha256 of token>` under the runtime,
-not in the replicated state. Removing that file revokes the token. A person
-needs their own token for interactive open and reset. Local owner identity
-is OS attribution only. Do not run untrusted code as the hub's OS user.
-Use `--tls-cert FILE --tls-key FILE` off loopback; use HTTPS with a trusted
-certificate matching the host name. No redirect is followed.
+Keep the private directory outside Git. Use Fly's shared IPv4 (if absent:
+`fly ips allocate-v4 --shared -a "$APP"`), not a dedicated IP. Verify exactly
+one machine with /data mounted writable by UID 10001. Never scale out; use
+immediate replacements. Health is empty HTTP 200 even before seeding.
+Fly terminates HTTPS with its fly.dev certificate and forwards to the guest's
+private IPv4 on 8080. Restrict listener access to the trusted proxy; it must
+overwrite X-Forwarded-Proto with https. The header is not authentication.
 
-From a fresh clone of the control repository (including its tracked
-`.satelle/.gitignore`), for a local test:
+**Existing hosted volume:** back up first. Skip creation and seeding. Redeploy
+against its app and region; both old flat /data and new /data/authority layouts
+work. For a changed public URL use fresh clones and the existing tokens after
+syncing any pending observations and comparing heads. Do not edit pinned URLs.
 
-    satelle hub join http://127.0.0.1:27652 --token TOKEN
+## 2. Move the local ledger once
+
+In the control checkout stop drivers and the old listener, finish live leases,
+back up .satelle/runtime, and note the hub ID and head from `satelle status --json`.
+For a new factory run `satelle init` first and commit the tracked .satelle files
+including .gitignore. As the local owner (replace ME with the principal):
+
+    satelle hub token add ME > "$KEYS/owner"
+    satelle status --json
+    satelle hub seed "$URL" --token-file "$KEYS/seed"
+    satelle hub join "$URL" --token-file "$KEYS/owner"
+    satelle sync
+    satelle status --json
+    fly secrets unset SATELLE_SEED_TOKEN -a "$APP"
+
+Compare the seed result and synced head to the head **after** issuing the token.
+The seed token is a deployment secret, not a login. Discard it after success.
+Seed validates the destination, prepares a locked copy (32 MiB state, 16 MiB
+per blob, 1 GiB archive), then writes RETIRED before uploading. Only a complete
+verified store becomes live. If interrupted, try joining with the owner token:
+it checks the retired prefix. If still empty, retry seed at the **same URL**.
+Never undo retirement or start a second copy after an ambiguous result.
+
+## 3. Add machines and administer
+
+From a joined owner checkout, now or later:
+
+    satelle principal add worker --kind agent --roles developer,intake
+    satelle hub token add worker > "$KEYS/worker"
+    satelle hub token ls
+
+Transfer the new token privately. In a fresh control clone on that machine:
+
+    satelle hub join https://my-unique-hub.fly.dev --token-file /private/worker
     satelle sync
     satelle story list
-    satelle status --json
+    satelle member add self --checkout "$PWD" --worktrees "$PWD-wt"
 
-Avoid command history and shared process listings when supplying the token.
-Join writes private machine files `.satelle/hub.local.toml` and
-`.satelle/runtime/hub.token`. Neither belongs in Git. The URL is pinned at
-join. Fetch the applied policy commit and set member paths on each worker
-before opening work. Use `satelle push` in a leased story worktree for a
-fenced Git push. Story intake and other writes go directly to the hub. If a
-reply is lost, sync and inspect the result before retrying. Only hook
-observations are queued. Fresh reads use no HTTP; stale reads try a short
-refresh and can use the last verified snapshot offline (see hub.age_ms).
+Join pins the URL, private token path and optional CA path in ignored
+.satelle/hub.local.toml. For self-terminated TLS use `hub serve --addr HOST:PORT
+--data DIR --tls-cert CERT --tls-key KEY` and add `--ca /absolute/ca.pem` to
+join and seed for a private CA. Keep that file available. A stale read is
+marked; sync explicitly for the latest state. Only observations queue offline.
 
-A rollback, fork, wrong hub ID or local corruption quarantines the replica.
-Inspect `runtime/replica/QUARANTINED` and verify which history is correct.
-Do not delete the marker or rejoin. A person can run `satelle pull --reset`
-with a valid person credential for the intended hub. It archives the old
-replica and outbox in `runtime/replica-<time>-...` and records both heads,
-archive path and outbox digest as replica.diverged. It never merges history.
+- Repeating principal add replaces roles. Revoke all its tokens before changing
+  kind. Interactive open requires a person with operator role.
+- Rotate by noting the old ID (SHA-256 of the bearer without its newline),
+  issuing another token for the same principal, replacing the target's
+  .satelle/runtime/hub.token atomically (mode 0600), testing sync, then running
+  `satelle hub token rm OLD_ID` with the full ID from ls. Never revoke the
+  only usable owner credential. The active caller cannot revoke its own token.
+- After merging and fetching the control branch, run `satelle policy apply main`
+  as owner (use the recorded branch). The client checks the local or origin tip;
+  the hub validates the uploaded TOML declarations and records the commit and
+  manifest hash. It cannot attest Git history. Manual apply stops once an apply
+  workflow governs. Workers must fetch that commit separately. Hosted intake
+  runs fields-only start gates; other stations need a driver, not the hub.
+  Snapshots applied before this feature lack gate definitions. Apply a new
+  merged revision before relying on hosted intake in those factories.
 
-## Wire protocol
+## 4. Back up, restore, tear down
 
-Every HTTP request requires `Authorization: Bearer TOKEN`. Protocol version 1
-is carried by Satelle-Protocol and JSON replies. See SPEC-APPENDIX D.
+Record a synced head. Quiesce writers and snapshot the **whole volume**
+(`fly volumes snapshots create VOLUME_ID -a "$APP"`); verify snapshots and
+retention. Keep an independent copy before destroying an app. A replica lacks
+token records and may lack blobs. Restore only with the original writer stopped.
+An older or different head quarantines replicas: inspect both histories before
+a person runs `satelle pull --reset` on each affected machine. This archives the
+replica and outbox and records divergence; it does not merge lost work.
 
-- GET /v1/snapshot: authenticated principal, hub, head and sealed state.
-- GET /v1/events?after=N&wait=25: previous hash at N and up to 1,000 events.
-  With fold=1 the last nonempty page also carries state without its events:
-  story events contain digests, not enough data to reconstruct their fields.
-- POST /v1/command: a typed command. A replica supplies its base hub and
-  head as a precondition. The response names the committed head to pull.
-- PUT or GET /v1/blobs/sha256:<64 lowercase hex>: raw content, verified
-  against its name, maximum upload 16 MiB. PUT is idempotent.
-
-## Proposed Fly.io layout — configuration only
-
-`fly.toml` describes a **new** app, `satelle-2-hub`, in Sydney (syd).
-Infrastructure must provision **exactly one** machine (HA disabled, no
-horizontal scaling) and one hub_data volume at /data. A minimum of one in
-Fly configuration is not a maximum. Use stop-before-start replacement.
-Neither a deployment nor infrastructure credentials are part of this build.
-
-- Seed the stopped volume with a consistent, offline copy of the initialized
-  runtime (state.json, lock, tokens and blobs), writable by UID/GID 10001.
-  Retire the original writer before starting a replacement. Keep matched
-  backups; restore only while stopped. A restored older head requires review
-  on each replica. Never start two writers on copies of the same history.
-- Mount the TLS certificate chain and key as Fly file secrets HUB_TLS_CERT
-  and HUB_TLS_KEY (base64 file contents), readable by the service user.
-  TCP 443 passes through to 8443; the binary terminates TLS. Use a dedicated
-  address appropriate for pass-through. The TCP check is liveness only;
-  verify readiness with an authenticated snapshot and a known head.
-- The minimal image is a ledger endpoint, without Git or a control checkout.
-  A remote policy apply requires a hub checkout at the same merged tip.
-  Grant principals on the authority host.
-  A checkout-backed hub can run intake fields checks; the data-only image
-  cannot execute gates. Do not place forge credentials in the image.
+To retire, stop clients, save and verify the final backup outside the app,
+then `fly apps destroy "$APP"`. Remove local credentials when no longer needed.
+Never revive the pre-seed writer as a current copy.

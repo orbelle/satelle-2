@@ -17,9 +17,10 @@ Setup
     satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
-    satelle hub serve --addr HOST:PORT --data DIR  serve an existing runtime; TLS required off loopback
-    satelle hub token add PRINCIPAL                local owner, prints the bearer once
-    satelle hub join URL --token TOKEN             register this machine in a fresh control clone
+    satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
+    satelle hub token add PRINCIPAL | rm ID | ls  local or joined owner; add prints the bearer once
+    satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
+    satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions

@@ -10,18 +10,19 @@ satelle), session, host and time and is hash-chained: hash = sha256(prev || cano
 
 FORMAT
 
-    satelle hub serve --addr HOST:PORT --data DIR [--tls-cert CERT --tls-key KEY]
-    satelle hub token add PRINCIPAL            # local owner, one per machine; prints the secret once
-    satelle hub join URL --token TOKEN         # in a fresh control clone; machine-local settings only
+    satelle hub serve --addr HOST:PORT --data DIR (--tls-cert CERT --tls-key KEY | --behind-proxy)
+    satelle hub token add PRINCIPAL | rm ID | ls   # person owner, one per machine
+    satelle hub seed URL --token-file FILE [--ca FILE]  # deployment secret; retires the local writer
+    satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle sync                               # pull now, replay pending observations
     satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
 
 EXAMPLE
 
-    satelle hub join https://factory-host.lan:7443 --token TOKEN
+    satelle hub join https://factory-host.lan:7443 --token-file /private/owner.token
     satelle sync
     satelle story list
 
-DIAGNOSTICS: use TLS off loopback. If unreachable, read locally and retry writes after checking sync.
+DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive
 the replica and outbox, never merge them. See docs/HOSTING.md for setup and recovery.
