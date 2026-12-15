@@ -78,9 +78,19 @@ func TestEmbeddedExamples(t *testing.T) {
 					p.Agents["claude"].MaxParallel != 4 || !p.Agents["grok"].ReadOnly || p.Rosters["code-review"][0] != "gemini" {
 					t.Fatalf("bad delivery declaration: %+v", p)
 				}
-				fields := p.Gates["story-shape"].Fields
-				if kernel.CheckFields(fields, nil) == nil || kernel.CheckFields(fields, map[string]string{"intent": "example", "acceptance": "- Given a when b then c"}) != nil {
-					t.Fatal("story-shape did not enforce the field obligations")
+				// story-shape checks the BDD story kind (kinds/story.toml).
+				shape, ok := p.Shapes["story"]
+				if g := p.Gates["story-shape"]; !g.Shape || g.Builtin != "fields" || !ok || shape.Criteria != "Acceptance criteria" {
+					t.Fatalf("story-shape does not check the story kind: %+v %+v", g, shape)
+				}
+				good := map[string]string{"description": "As an operator, I want x, so that y.", "acceptance-criteria": "1. Given a, when b, then c.",
+					"AC1": "Given a, when b, then c.", "category": "feature", "tags": "surface:cli"}
+				if err := kernel.CheckFields(shape.Checks(good), good); err != nil {
+					t.Fatalf("a BDD story failed: %v", err)
+				}
+				old := map[string]string{"intent": "example", "acceptance": "- Given a when b then c"}
+				if kernel.CheckFields(shape.Checks(old), old) == nil {
+					t.Fatal("a story without description, criteria or category passed story-shape")
 				}
 			} else {
 				r := p.Workflows["release"].Stations
