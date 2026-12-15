@@ -95,10 +95,11 @@ func SubstrateWorkflow(flows map[string]kernel.Flow) string {
 }
 
 // workflowFor chooses the workflow an item of kind raised for member goes
-// on: the one it names, else the member's default workflow of that kind,
-// else the only workflow of that kind. "" means the policy (or no policy)
-// has no workflow for the kind, and the item stays unplaced.
-func (p *AppliedPolicy) workflowFor(kind, member, named string) (string, error) {
+// on: the one it names, else the workflow the member routes its category to
+// (when that workflow carries the kind), else the member's default workflow
+// of that kind, else the only workflow of that kind. "" means the policy (or
+// no policy) has no workflow for the kind, and the item stays unplaced.
+func (p *AppliedPolicy) workflowFor(kind, member, category, named string) (string, error) {
 	if p == nil {
 		return "", nil
 	}
@@ -111,6 +112,11 @@ func (p *AppliedPolicy) workflowFor(kind, member, named string) (string, error) 
 			return "", fmt.Errorf("workflow %q carries kind %q, not %q", named, f.Kind, kind)
 		}
 		return named, p.runnable(member, named)
+	}
+	if r := p.Routes[member][category]; category != "" && r != "" {
+		if f, ok := p.Workflows[r]; ok && f.Kind == kind {
+			return r, p.runnable(member, r)
+		}
 	}
 	if d := p.Members[member]; d != "" && p.Workflows[d].Kind == kind {
 		return d, p.runnable(member, d)
@@ -127,8 +133,8 @@ func (p *AppliedPolicy) workflowFor(kind, member, named string) (string, error) 
 	case 1:
 		return of[0], p.runnable(member, of[0])
 	}
-	return "", fmt.Errorf("several workflows carry kind %q (%s); name one with workflow = \"...\" or set members.%s.default_workflow",
-		kind, strings.Join(of, ", "), member)
+	return "", fmt.Errorf("several workflows carry kind %q (%s); name one with workflow = \"...\", route its category in members.%s.workflows or set members.%s.default_workflow",
+		kind, strings.Join(of, ", "), member, member)
 }
 
 // Route lists a workflow's stations from its start along next.
@@ -473,8 +479,15 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			return err
 		}
 		members := map[string]string{}
+		var routes map[string]map[string]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if len(m.Workflows) != 0 {
+				if routes == nil {
+					routes = map[string]map[string]string{}
+				}
+				routes[name] = maps.Clone(m.Workflows)
+			}
 		}
 		missing := map[string]map[string][]string{}
 		for member := range proc.Members {
@@ -488,7 +501,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
@@ -546,7 +559,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
 				continue
 			}
-			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Workflow)
+			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Category, it.Workflow)
 			switch {
 			case err != nil:
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})

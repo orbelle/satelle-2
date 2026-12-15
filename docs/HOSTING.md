@@ -42,9 +42,17 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 - **Default command (proxy mode):**
   `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`
 - **Proxy mode behaviour:**
-  - `--addr private:8080` resolves the container's single private IPv4 interface
-    and refuses wildcard (`0.0.0.0`, `[::]`) and public addresses. If the
-    container has multiple private IPv4 interfaces, pass `--addr <private-ip>:8080`.
+  - `--addr private:8080` listens on **every** private (RFC1918) IPv4 address
+    of the machine, one IPv4-only (`tcp4`) listener each, all serving the same
+    handler and shut down together. A Fly machine carries several private IPv4
+    addresses plus a 6PN IPv6 address; Fly's documentation says "Fly Proxy
+    reaches services through a private IPv4 address on each VM"
+    (https://fly.io/docs/networking/app-services/), so no wildcard or IPv6
+    socket is needed. It refuses to start when the machine has no private IPv4
+    address. Never bound: wildcard (`0.0.0.0`, `[::]`), public IPv4, any IPv6
+    address (so the organisation's 6PN network cannot reach the plain-HTTP
+    port), loopback excepted only when named explicitly. An explicit
+    `--addr IP:PORT` must be a private or loopback IPv4 and yields one listener.
   - Expects a trusted upstream proxy on the private network that terminates
     HTTPS on port 443 (`force_https`) and overwrites `X-Forwarded-Proto` with
     `https`. Requests to endpoints other than `/healthz` without a single
@@ -59,8 +67,8 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 
 ### Listening port
 
-- **Internal port:** TCP `8080` (`EXPOSE 8080`) on the container's private IPv4
-  address.
+- **Internal port:** TCP `8080` (`EXPOSE 8080`) on each of the container's private IPv4
+  addresses.
 - **Public ingress:** HTTPS on TCP `443` terminated at the upstream proxy,
   forwarding HTTP to internal port `8080`. A shared IPv4 address (plus IPv6)
   is sufficient; no dedicated IPv4 is required in proxy mode.

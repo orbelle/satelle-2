@@ -24,8 +24,8 @@ PATH; a pin wins over both.
 
 PERMISSIONS. install derives permissions.allow from the named commands of the stations of every workflow, looked up
 from every member that declares the full command set of the workflow (its runners): the member a story is
-placed on by its own workflow name, the member's default_workflow or the sole workflow of its kind. Runners whose origin
-is this repository or whose default it is are preferred when there are any; every distinct template of a command gets a
+placed on by its own workflow name, the member's category route (members.<m>.workflows), its default_workflow or the
+sole workflow of its kind. Runners whose origin is this repository or whose default or category route it is are preferred when there are any; every distinct template of a command gets a
 rule. validate reports a workflow no member can run in full before apply.
 install also warns when a file it wrote is ignored by Git, such as .claude/ in a user-level ignore. After policy
 apply regenerates the rules it lists the tracked generated files that changed, to commit with the next change.

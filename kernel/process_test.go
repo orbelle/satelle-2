@@ -553,3 +553,47 @@ func TestSelectWithoutWorkflowFromTheOnlySource(t *testing.T) {
 	p.Workflows["ship"].Stations["merge"] = merge
 	requireDiagnostics(t, selectionErrors(p), `stations["merge"].extract`, `undeclared story station "nowhere"`)
 }
+
+// AC4: a member's category routing ([members.<m>.workflows]) is validated:
+// an undeclared workflow, a workflow not of kind story, a workflow the member
+// lacks a command for, and a category kinds/story.toml does not list are each
+// reported at members.<m>.workflows.<category>.
+func TestCategoryRoutingIsValidated(t *testing.T) {
+	story := func(name string, cmds ...string) Flow {
+		return Flow{Name: name, Kind: "story", Prefix: "sto", Version: 1, Start: "work",
+			Stations: map[string]Station{"work": {Commands: cmds, Next: "done"}, "done": {Terminal: true}}}
+	}
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{
+			"self": {DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./..."}, Workflows: map[string]string{
+				"feature": "delivery", "docs": "nowhere", "chore": "batch", "fix": "strict", "idea": "docs"}},
+		}},
+		Workflows: map[string]Flow{
+			"delivery": story("delivery", "test"),
+			"docs":     story("docs"),
+			"strict":   story("strict", "lint"),
+			"batch": {Name: "batch", Kind: "batch", Prefix: "bat", Version: 1, Start: "done",
+				Stations: map[string]Station{"done": {Terminal: true}}},
+		},
+		Shapes: map[string]Shape{"story": {Categories: []string{"feature", "fix", "chore", "docs"}}},
+	}
+	errs := p.Diagnose(nil).Errors()
+	requireDiagnostics(t, errs,
+		`members.self.workflows.docs: undeclared workflow "nowhere"`,
+		`members.self.workflows.chore: workflow "batch" carries kind "batch", not story`,
+		`members.self.workflows.fix: workflow "strict" requires undeclared command "lint"`,
+		`members.self.workflows.idea: category "idea" is not declared in kinds/story.toml`)
+	if strings.Contains(errs.Error(), "members.self.workflows.feature") {
+		t.Fatalf("a valid route was reported: %v", errs)
+	}
+	// With the entries corrected (and no categories declared, any is allowed), routing validates.
+	p.Members["self"] = Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test ./...", "lint": "lint"},
+		Workflows: map[string]string{"feature": "delivery", "docs": "docs", "fix": "strict", "idea": "docs"}}
+	p.Shapes = nil
+	if errs := p.Diagnose(nil).Errors(); strings.Contains(errs.Error(), "members.self.workflows") {
+		t.Fatalf("valid routing reported: %v", errs)
+	}
+	if m := p.Members["self"]; !m.Selects("docs") || !m.Selects("delivery") || m.Selects("batch") {
+		t.Fatal("Selects ignores category routes")
+	}
+}

@@ -60,7 +60,29 @@ func (d Driver) GitIdentity() (name, email string) {
 type Member struct {
 	Origin, Main    string
 	DefaultWorkflow string `toml:"default_workflow"`
-	Commands        map[string]string
+	// Workflows routes a story by its category: [members.<m>.workflows]
+	// maps a category to the workflow a story of that category is placed
+	// on when it names none. A category it does not list falls back to
+	// DefaultWorkflow.
+	Workflows map[string]string `toml:"workflows" json:",omitempty"`
+	Commands  map[string]string
+}
+
+// Selects reports whether the member places new items on workflow: it is
+// the member's default workflow or one a category routes to.
+func (m Member) Selects(workflow string) bool {
+	if workflow == "" {
+		return false
+	}
+	if m.DefaultWorkflow == workflow {
+		return true
+	}
+	for _, w := range m.Workflows {
+		if w == workflow {
+			return true
+		}
+	}
+	return false
 }
 
 type Hook struct{ Mode Mode }

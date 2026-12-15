@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -16,12 +17,15 @@ func fixture() frame.Frame {
 	return frame.Frame{
 		Factory: "press", Mode: "observe", Policy: "c03e1a1234", Hub: frame.Hub{OK: true}, View: "all",
 		Stories: []frame.Story{
-			{ID: "sto_1a2b3c4d", Title: "Lease holder", Station: "code", Route: route, State: "running", Round: 2, WouldRefuse: 1,
+			{ID: "sto_1a2b3c4d", Title: "Lease holder", Station: "code", Route: route, State: "running", Round: 2, Rejections: 3, WouldRefuse: 1,
 				Who:    &frame.Who{Agent: "claude", Host: "nuc", Session: "7f3abcde"},
 				Events: []frame.Event{{Seq: 42, Op: "gate.result", Actor: "satelle", Station: "unit", Gate: "tests", Result: "reject", Evidence: "sha256:" + strings.Repeat("a", 64)}, {Seq: 41, Op: "claim", Actor: "claude", Station: "code"}}},
 			{ID: "sto_12345678", Title: "Hidden", State: "done"},
 			{ID: "sto_00000001", Title: "Retry", State: "waiting", Station: "unit", Route: route, Waiting: &wait},
-			{ID: "sto_00000002", Title: "Scope", State: "held", Station: "pr", Route: route, Obligation: "diff"},
+			{ID: "sto_00000002", Title: "Scope", State: "held", Station: "pr", Route: route, Obligation: "diff",
+				Hold: &frame.Hold{Station: "pr", Reason: "diff touched cmd/", Recovery: "fix the cause"}},
+			{ID: "sto_00000004", Title: "Shelved", State: "held", Station: "code", Route: route, Obligation: "parked",
+				Hold: &frame.Hold{Station: "code", Reason: "waiting on vendor", Parked: true}},
 			{ID: "sto_00000003", Title: "Queued", State: "queued"},
 		},
 		Approvals: []frame.Approval{
@@ -32,27 +36,45 @@ func fixture() frame.Frame {
 
 func TestGolden(t *testing.T) {
 	const header = "press  policy c03e1a  observe  hub ok  all\n"
-	const stories = header + "[Stories] Approvals  1 running  1 held  1 done  1 approvals\n"
+	const counts = "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done\n"
+	const stories = header + "[Activity] Approvals\n" + counts
 	for _, tc := range []struct {
 		name string
 		view View
 		want string
 	}{
-		{"stories", View{}, stories + `  Story        Progress   i/n Station State r:round !:would-refuse Who/Wait
-> sto_1a2b3c4d [##>.....] 3/8 code running r2 !1 claude@nuc 7f3a Lease holder
-  sto_00000001 [###>....] 4/8 unit waiting r0 !0 - unit: quota Retry
-  sto_00000002 [####>...] 5/8 pr held r0 !0 - diff Scope
-  sto_00000003 [........] -/- unplaced queued r0 !0 - Queued`},
+		{"stories", View{}, stories + `  Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait
+In progress (2)
+> sto_1a2b3c4d [##>.....] 3/8 code running r2/3 !1 claude@nuc 7f3a Lease holder
+  sto_00000001 [###>....] 4/8 unit waiting r0/0 !0 - unit: quota Retry
+Held (1)
+  sto_00000002 [####>...] 5/8 pr held r0/0 !0 - diff Scope
+    why: diff touched cmd/
+Approvals waiting (1)
+  req_12345678 decision sto_00000001 Which plan?
+Next (1 of 1 queued)
+  sto_00000003 [........] -/- unplaced queued r0/0 !0 - Queued`},
 		{"detail", View{Detail: true}, stories + `sto_1a2b3c4d  Lease holder
-running  code  round 2  would-refuse 1
+running  code  round 2  rejections 3  would-refuse 1
 Route: backlog -> plan -> code -> unit -> pr -> approval -> approved -> done
 Holder: claude@nuc 7f3abcde
 Last events (newest first)
 #42 gate.result satelle unit tests reject
   sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 #41 claim claude code`},
-		{"approvals", View{Approvals: true}, header + `Stories [Approvals]  1 running  1 held  1 done  1 approvals
-> req_12345678 decision sto_00000001 Which plan?
+		{"held detail", View{Detail: true, Selected: 2}, stories + `sto_00000002  Scope
+held  pr  round 0  rejections 0  would-refuse 0
+Route: backlog -> plan -> code -> unit -> pr -> approval -> approved -> done
+Held (needs attention) at pr: diff
+Reason: diff touched cmd/
+Recovery: fix the cause
+Last events (newest first)`},
+		{"approval detail from activity", View{Detail: true, Selected: 3}, stories + `req_12345678  decision  sto_00000001
+Which plan?
+satelle answer req_12345678 ANSWER
+Options: free | paid
+Screening: forward grok xai`},
+		{"approvals", View{Approvals: true}, header + "Activity [Approvals]\n" + counts + `> req_12345678 decision sto_00000001 Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
@@ -65,14 +87,150 @@ Screening: forward grok xai`},
 	}
 }
 
+// backlog returns a frame of n stories cycling through done, parked and
+// queued, with active work raised after the backlog: two running sessions,
+// a held item with its reason and a waiting approval.
+func backlog(n int) frame.Frame {
+	route := []string{"backlog", "code", "unit", "done"}
+	f := frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all"}
+	for i := range n {
+		s := frame.Story{ID: fmt.Sprintf("sto_b%07d", i), Title: "backlog", Route: route, Station: "backlog", State: "queued"}
+		switch i % 3 {
+		case 0:
+			s.State, s.Station = "done", "done"
+		case 1:
+			s.State, s.Obligation = "held", "parked"
+			s.Hold = &frame.Hold{Station: "backlog", Reason: "later", Parked: true}
+		}
+		f.Stories = append(f.Stories, s)
+	}
+	f.Stories = append(f.Stories,
+		frame.Story{ID: "sto_run00001", Title: "First session", Route: route, Station: "code", State: "running", Who: &frame.Who{Agent: "claude", Session: "s1"}},
+		frame.Story{ID: "sto_run00002", Title: "Second session", Route: route, Station: "unit", State: "running", Who: &frame.Who{Agent: "codex", Session: "s2"}},
+		frame.Story{ID: "sto_held0001", Title: "Gate hold", Route: route, Station: "unit", State: "held", Obligation: "tests",
+			Hold: &frame.Hold{Station: "unit", Reason: "rounds; failed tests; round 3/3"}},
+	)
+	f.Approvals = []frame.Approval{{ID: "req_appr0001", Kind: "decision", Item: "sto_run00001", Question: "Pay for the API?"}}
+	return f
+}
+
+// AC1: active work in priority order, a capped queued preview with +N more,
+// and no done, parked or excess backlog rows.
+func TestActivityGroupsActiveWorkAndCapsTheQueue(t *testing.T) {
+	f := backlog(66) // 22 done, 22 parked, 22 queued
+	for _, height := range []int{24, 0} {
+		lines := Render(f, View{}, 80, height)
+		text := strings.Join(lines, "\n")
+		order := []string{"In progress (2)", "sto_run00001", "sto_run00002", "Held (1)", "sto_held0001",
+			"why: rounds; failed tests; round 3/3", "Approvals waiting (1)", "req_appr0001", "Next (5 of 22 queued)", "+17 more queued"}
+		at := -1
+		for _, want := range order {
+			i := strings.Index(text, want)
+			if i <= at {
+				t.Fatalf("height %d: %q missing or out of order:\n%s", height, want, text)
+			}
+			at = i
+		}
+		queued := 0
+		for _, line := range lines {
+			if strings.Contains(line, " queued r") {
+				queued++
+			}
+			if strings.Contains(line, " done r") || strings.Contains(line, " held r") && !strings.Contains(line, "sto_held0001") {
+				t.Fatalf("height %d: listed a done or parked row: %q", height, line)
+			}
+		}
+		if queued != Preview {
+			t.Fatalf("height %d: %d queued rows, want %d:\n%s", height, queued, Preview, text)
+		}
+		if height > 0 && len(lines) > height {
+			t.Fatalf("%d lines for %d rows", len(lines), height)
+		}
+	}
+}
+
+// AC2: 700 stories never scroll running sessions, a held item with its
+// reason or a waiting approval off an 80x24 screen, wherever the cursor is.
+func TestLargeBacklogKeepsActiveWorkOnScreen(t *testing.T) {
+	f := backlog(696)
+	if len(f.Stories) != 699 || len(f.Approvals) != 1 {
+		t.Fatalf("fixture: %d stories", len(f.Stories))
+	}
+	f.Stories = append(f.Stories, frame.Story{ID: "sto_last0001", Title: "Last", State: "queued"}) // 700
+	n := len(View{}.ids(f))
+	for sel := range n {
+		lines := Render(f, View{Selected: sel}, 80, 24)
+		if len(lines) > 24 {
+			t.Fatalf("selected %d: %d lines", sel, len(lines))
+		}
+		text := strings.Join(lines, "\n")
+		for _, want := range []string{"sto_run00001", "sto_run00002", "sto_held0001", "why: rounds; failed tests", "req_appr0001",
+			"2 running  1 held  1 approvals  232 parked  233 queued  232 done"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("selected %d: %q scrolled off:\n%s", sel, want, text)
+			}
+		}
+	}
+}
+
+// AC3: the summary counts running, held (not parked), approvals, parked,
+// queued and done stories.
+func TestSummaryCounts(t *testing.T) {
+	lines := Render(fixture(), View{}, 80, 24)
+	if lines[2] != "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done" {
+		t.Fatalf("summary: %q", lines[2])
+	}
+}
+
+// AC4: a parked item's detail shows its reason and that a person parked it.
+func TestParkedDetailShowsReason(t *testing.T) {
+	f := fixture()
+	f.Stories = []frame.Story{f.Stories[4]}
+	f.Approvals = nil
+	if text := strings.Join(Render(f, View{}, 80, 0), "\n"); strings.Contains(text, "sto_00000004") {
+		t.Fatalf("listed a parked story:\n%s", text)
+	}
+	// A parked story is a count, not a row; its detail still says why.
+	text := strings.Join(detail(f.Stories[0], 80), "\n")
+	if !strings.Contains(text, "Held (parked) at code: parked") || !strings.Contains(text, "Reason: waiting on vendor") {
+		t.Fatal(text)
+	}
+}
+
+// AC5: a story rejected at unit and returned to code shows its round there
+// (0) with the rejection it spent, stays queued rather than running, and is
+// scheduled ahead of the untouched backlog.
+func TestReturnedStoryKeepsRejectionsAndState(t *testing.T) {
+	route := []string{"backlog", "code", "unit", "done"}
+	f := frame.Frame{Stories: []frame.Story{
+		{ID: "sto_fresh001", State: "queued", Station: "backlog", Route: route},
+		{ID: "sto_return01", State: "queued", Station: "code", Route: route, Progress: 0.25, Round: 0, Rejections: 1},
+		{ID: "sto_live0001", State: "running", Station: "code", Route: route, Progress: 0.25, Round: 0, Rejections: 2},
+	}}
+	lines := Render(f, View{}, 80, 0)
+	text := strings.Join(lines, "\n")
+	if !strings.Contains(text, "sto_return01 [##>.....] 2/4 code queued r0/1") || !strings.Contains(text, "sto_live0001 [##>.....] 2/4 code running r0/2") {
+		t.Fatal(text)
+	}
+	if strings.Index(text, "sto_return01") > strings.Index(text, "sto_fresh001") {
+		t.Fatalf("returned story scheduled after the backlog:\n%s", text)
+	}
+	if d := strings.Join(detail(f.Stories[1], 80), "\n"); !strings.Contains(d, "queued  code  round 0  rejections 1") {
+		t.Fatal(d)
+	}
+}
+
 func TestPaneAndPlainText(t *testing.T) {
 	f := fixture()
-	f.Stories[4].Title = "x\r\n\x1b[2J\t" + strings.Repeat("界", 60)
+	f.Stories[5].Title = "x\r\n\x1b[2J\t" + strings.Repeat("界", 60)
+	f.Stories[3].Hold.Reason = "\x1b]0;evil\a" + strings.Repeat("界", 60)
 	for _, width := range []int{1, 40, 80, 100} {
-		lines := Render(f, View{Selected: 3}, width, 5)
-		if len(lines) != 5 || !strings.HasPrefix(lines[3], ">") {
+		lines := Render(f, View{Selected: 4}, width, 6)
+		if len(lines) != 6 || !strings.HasPrefix(lines[4], ">") {
 			t.Fatalf("selected row lost: %q", lines)
 		}
+		lines = append(lines, Render(f, View{}, width, 0)...)
+		lines = append(lines, Render(f, View{Selected: 2, Detail: true}, width, 0)...)
 		for _, line := range lines {
 			if !utf8.ValidString(line) || strings.IndexFunc(line, unicode.IsControl) >= 0 || utf8.RuneCountInString(line)+strings.Count(line, "界") > width {
 				t.Fatalf("unsafe or wide: %q", line)
@@ -98,7 +256,7 @@ func TestCandidatesRender(t *testing.T) {
 		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle"},
 	}
 	got := strings.Join(Render(f, View{}, 80, 0), "\n")
-	want := `  sto_00000003 [........] -/- unplaced queued r0 !0 - Queued
+	want := `  sto_00000003 [........] -/- unplaced queued r0/0 !0 - Queued
 Candidates
   cnd_1a2b3c4d release integration-tests held 2 stories rev abababa
     carries sto_1a2b3c4d sto_00000001
@@ -111,7 +269,7 @@ Candidates
 		t.Fatalf("detail lacks the candidate:\n%s", d)
 	}
 	// Candidates alone are still listed, and fit any width.
-	f.Stories = nil
+	f.Stories, f.Approvals = nil, nil
 	for _, width := range []int{1, 40, 80} {
 		for _, line := range Render(f, View{}, width, 0) {
 			if utf8.RuneCountInString(line) > width {

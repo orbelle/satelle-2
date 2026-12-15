@@ -81,7 +81,7 @@ func Templates(p *policy.Policy, repoOrigin string, flow kernel.Flow, command st
 	var chosen []string
 	for _, m := range runners {
 		mem := p.Members[m]
-		if repoOrigin != "" && mem.Origin == repoOrigin || mem.DefaultWorkflow == flow.Name || repoOrigin == "" && m == "self" {
+		if repoOrigin != "" && mem.Origin == repoOrigin || mem.Selects(flow.Name) || repoOrigin == "" && m == "self" {
 			chosen = append(chosen, m)
 		}
 	}
