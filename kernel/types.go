@@ -5,19 +5,55 @@ package kernel
 // Flow is a directed graph. A station may have a normal and a failure route.
 // Required nodes must be reachable from Start. Terminal nodes have no Next.
 type Flow struct {
+	Name     string `json:",omitempty"`
+	Kind     string `json:",omitempty"`
+	Prefix   string `json:",omitempty"`
+	Version  int    `json:",omitempty"`
+	Mode     Mode   `json:",omitempty"`
 	Start    string
 	Required []string
 	Stations map[string]Station
+	Migrate  Migration `json:",omitzero"`
+}
+
+type Migration struct {
+	From map[string]struct{ Stations map[string]string }
 }
 
 type Station struct {
-	Next, Failure string
-	Role          string
+	Next     string
+	Failure  string `toml:"return"` // Rework can target any station, including this one.
+	Role     string
+	Agent    string    `json:",omitempty"`
+	Skill    string    `json:",omitempty"`
+	Worktree bool      `json:",omitempty"`
+	Scope    Scope     `json:",omitzero"`
+	Commands []string  `json:",omitempty"`
+	Outputs  []string  `json:",omitempty"`
+	Gates    []string  `json:",omitempty"`
+	Rounds   int       `json:",omitempty"`
+	Extract  string    `json:",omitempty"`
+	Command  string    `json:",omitempty"`
+	Wait     string    `json:",omitempty"`
+	Terminal bool      `json:",omitempty"`
+	Mode     Mode      `json:",omitempty"`
+	Select   Selection `json:",omitzero"`
+	Lock     string    `json:",omitempty"`
 	// Action selects a capability supplied by the substrate.
 	Action string
-	Checks []Check
+	Checks []Check `toml:"-"`
 	// Exact names offered by the host's pre-action hook. Empty denies all.
-	Tools []string `json:",omitempty"`
+	Tools []string `json:",omitempty" toml:"-"`
+}
+
+type Scope struct {
+	Write, Deny []string
+}
+
+type Selection struct {
+	Kind, Station string
+	Min, Max      int
+	MaxWait       string `toml:"max_wait"`
 }
 
 // Check evaluates a string field. Operators: present, equal, matches.

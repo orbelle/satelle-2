@@ -9,16 +9,16 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // StoryKind is the item kind raised by satelle story new.
 const StoryKind = "story"
 
-// IntakeRoles may raise stories. owner is accepted beside intake because a
-// blank install grants its person owner and operator only (SPEC 4.1).
+// IntakeRoles may raise stories: owner implies intake, so the person a blank
+// install records (owner and operator, SPEC 4.1) can raise the first stories.
 var IntakeRoles = []string{"intake", "owner"}
 
 // StoryFile is a story file (appendix A.2): TOML front matter between +++
@@ -54,17 +54,13 @@ func ParseStory(data []byte) (StoryFile, error) {
 		body = ""
 	}
 	var st StoryFile
-	md, err := toml.Decode(front, &st)
-	if err != nil {
-		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
-	}
-	if extra := md.Undecoded(); len(extra) != 0 {
-		keys := make([]string, len(extra))
-		for i, k := range extra {
-			keys[i] = k.String()
+	if err := toml.NewDecoder(strings.NewReader(front)).DisallowUnknownFields().Decode(&st); err != nil {
+		var strict *toml.StrictMissingError
+		if errors.As(err, &strict) {
+			return StoryFile{}, fmt.Errorf("story front matter: unknown keys (known: title, member, workflow, origin): %s",
+				strict.String())
 		}
-		return StoryFile{}, fmt.Errorf("story front matter: unknown keys %s (known: title, member, workflow, origin)",
-			strings.Join(keys, ", "))
+		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
 	st.Title = strings.TrimSpace(st.Title)
 	if st.Title == "" {

@@ -1,0 +1,141 @@
+package kernel
+
+import (
+	"strings"
+	"testing"
+)
+
+func requireDiagnostics(t *testing.T, ds Diagnostics, wants ...string) {
+	t.Helper()
+	for _, d := range ds {
+		if d.File == "" || d.Location == "" || d.Consequence == "" || d.Suggestion == "" {
+			t.Fatalf("incomplete diagnostic: %+v", d)
+		}
+	}
+	for _, want := range wants {
+		if !strings.Contains(ds.Error(), want) {
+			t.Fatalf("missing %q in %v", want, ds)
+		}
+	}
+}
+
+func TestReturnAndRounds(t *testing.T) {
+	f := Flow{Start: "write", Stations: map[string]Station{
+		"write":  {Next: "review"},
+		"review": {Gates: []string{"decision"}, Failure: "write"},
+	}}
+	requireDiagnostics(t, Diagnose("work.toml", f).Errors(), `stations["review"].rounds`)
+	st := f.Stations["review"]
+	st.Rounds = 1
+	f.Stations["review"] = st
+	if err := Validate("work.toml", f); err != nil {
+		t.Fatal(err)
+	}
+	if err := GuardRoute("work.toml", f, "review", "write", RouteFailure); err != nil {
+		t.Fatal(err)
+	}
+	st.Failure = "unknown"
+	f.Stations["review"] = st
+	requireDiagnostics(t, Diagnose("work.toml", f).Errors(), `stations["review"].return`)
+}
+
+func TestIndependentGatesAndAuthority(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo"},
+		AgentDeclarations: AgentDeclarations{
+			Agents: map[string]Agent{
+				"author": {Harness: "a", Family: "one", Launch: []string{"a"}},
+				"clone":  {Harness: "b", Family: "one", Launch: []string{"b"}},
+				"other":  {Harness: "c", Family: "two", Launch: []string{"c"}},
+			},
+			Rosters: map[string][]string{"review": {"clone"}},
+		},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"review":  {Kind: "judge", Roster: "review", Skill: "review"},
+			"approve": {Kind: "approval", Role: "reviewer"},
+		}},
+		Workflows: map[string]Flow{"draft": {
+			Name: "draft", Kind: "draft", Prefix: "dr", Version: 1, Start: "edit",
+			Stations: map[string]Station{
+				"edit":   {Agent: "author", Role: "editor", Next: "review"},
+				"review": {Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2},
+			},
+		}},
+	}
+	auth := Authority{"agent:author": {Roles: []string{"reviewer"}}, "person": {Person: true, Roles: []string{"editor"}}}
+	ds := p.Diagnose(auth)
+	requireDiagnostics(t, ds.Errors(), `lacks role "editor"`, "outside performer families", "non-performing approver")
+	requireDiagnostics(t, ds.Warnings(), "no-independent-check")
+	p.Rosters["review"] = append(p.Rosters["review"], "other")
+	requireDiagnostics(t, p.Diagnose(auth).Warnings(), "no-independent-check")
+	auth["agent:author"] = Principal{Roles: []string{"editor"}}
+	auth["other"] = Principal{Roles: []string{"reviewer"}}
+	if errs := p.Diagnose(auth).Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if errs := p.Diagnose(nil).Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+}
+
+func TestChecksOnNormalPath(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{"test": "true"}}}},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"scope":   {Kind: "check", Builtin: "scope"},
+			"test":    {Kind: "check", Command: "test"},
+			"policy":  {Kind: "check", Builtin: "policy-validate"},
+			"approve": {Kind: "approval", Role: "reviewer"},
+		}},
+		Workflows: map[string]Flow{"change": {
+			Name: "change", Kind: "process", Prefix: "pro", Version: 1, Start: "write",
+			Stations: map[string]Station{
+				"write": {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "check"},
+				"check": {Gates: []string{"approve", "scope", "test"}, Next: "apply"},
+				"apply": {Action: "apply"},
+			},
+		}},
+	}
+	p.Jidoka.Correction = "change"
+	ds := p.Diagnose(nil)
+	requireDiagnostics(t, ds.Errors(), "scope gate")
+	requireDiagnostics(t, ds.Warnings(), "no-stop-at-source", "no-process-route", "no-return-path", "no-andon")
+	stations := p.Workflows["change"].Stations
+	stations["check"] = Station{Gates: []string{"scope", "policy", "test", "approve"}, Failure: "write", Rounds: 2, Next: "apply"}
+	if got := p.Diagnose(nil); len(got) != 1 || !strings.Contains(got[0].Message, "no-andon") {
+		t.Fatal(got)
+	}
+	stations["write"] = Station{Worktree: true, Scope: Scope{Write: []string{"**"}, Deny: []string{".satelle/**"}}, Next: "check"}
+	requireDiagnostics(t, p.Diagnose(nil).Warnings(), "no-process-route")
+	stations["check"] = Station{Next: "check"}
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "scope gate")
+}
+
+func TestReferencesAcrossDeclarations(t *testing.T) {
+	p := Process{
+		Repository: Repository{Name: "demo", Members: map[string]Member{
+			"docs":  {DefaultWorkflow: "edit"},
+			"other": {Commands: map[string]string{"proofread": "check"}},
+		}},
+		GateDeclarations: GateDeclarations{Gates: map[string]Gate{
+			"check": {Kind: "check", Command: "proofread"},
+		}},
+		Workflows: map[string]Flow{
+			"edit": {Name: "edit", Kind: "article", Prefix: "art", Version: 1, Start: "draft",
+				Stations: map[string]Station{"draft": {Gates: []string{"check"}, Next: "ready"}, "ready": {Terminal: true}}},
+			"issue": {Name: "issue", Kind: "batch", Prefix: "iss", Version: 1, Start: "choose",
+				Stations: map[string]Station{
+					"choose": {Action: "select", Select: Selection{Kind: "article", Station: "published"}, Next: "test"},
+					"test":   {Action: "isolate", Extract: "wrong"},
+				}},
+		},
+	}
+	requireDiagnostics(t, p.Diagnose(nil).Errors(), "members.docs.commands", ".select.station", ".extract")
+	p.Members["docs"] = Member{DefaultWorkflow: "edit", Commands: map[string]string{"proofread": "lint"}}
+	stations := p.Workflows["issue"].Stations
+	stations["choose"] = Station{Action: "select", Select: Selection{Kind: "article", Station: "ready"}, Next: "test"}
+	stations["test"] = Station{Action: "isolate", Extract: "draft"}
+	if errs := p.Diagnose(nil).Errors(); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+}

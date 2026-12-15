@@ -93,6 +93,9 @@ func run(ctx context.Context) error {
 	}
 	flag.Parse()
 	op := flag.Arg(0)
+	if op == "validate" {
+		return validateCommand(flag.Args()[1:])
+	}
 	rest := flag.Args()
 	if len(rest) > 0 {
 		rest = rest[1:]

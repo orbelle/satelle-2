@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/BurntSushi/toml"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const projectIgnores = `/runtime/
