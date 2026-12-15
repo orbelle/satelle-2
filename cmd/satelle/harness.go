@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -100,6 +102,7 @@ func hookCommand(args []string) (err error) {
 func harnessCommand(op string, args []string) error {
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	list := fs.String("harness", "", "comma-separated harnesses (claude)")
+	binary := fs.String("binary", "", "absolute path of the Satelle 2 binary the hooks run (machine-local, not tracked)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *list == "" {
 		return fmt.Errorf("usage: satelle %s --harness claude", op)
 	}
@@ -131,11 +134,19 @@ func harnessCommand(op string, args []string) error {
 		fmt.Println("Removed Satelle's claude registration (only the entries its manifest lists).")
 		return nil
 	}
+	if *binary != "" {
+		if err := hook.Pin(root, *binary); err != nil {
+			return fmt.Errorf("--binary: %w", err)
+		}
+		fmt.Printf("Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", *binary, hook.PinFile(root))
+	}
 	res, opts, rev, err := installHarness(root)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
+	reportBinary(os.Stdout, hook.ResolveBinary(root))
+	reportIgnored(os.Stdout, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {
 		fmt.Println("Blank install: no applied policy, so no permissions or auto-mode rules were generated.")
 		return nil
@@ -143,6 +154,53 @@ func harnessCommand(op string, args []string) error {
 	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
 	fmt.Println("A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
 	return nil
+}
+
+// reportBinary says which binary the installed hooks will run, and warns when
+// it is not Satelle 2 (the shim then does nothing and records a gap).
+func reportBinary(w io.Writer, b hook.Binary) {
+	switch {
+	case b.Path == "":
+		fmt.Fprintf(w, "warning: the hooks will find no satelle binary (%s); they record a gap and allow everything. Install Satelle 2 or pin one: satelle install --harness claude --binary PATH\n", b.Source)
+	case !b.V2:
+		fmt.Fprintf(w, "warning: the hooks would run %s (%s), which is not Satelle 2: the shim refuses to run it, records a gap and allows everything. Pin the right one: satelle install --harness claude --binary PATH\n", b.Path, cmp.Or(b.Version, "it printed no version"))
+	default:
+		fmt.Fprintf(w, "The hooks will run %s (%s, from %s).\n", b.Path, b.Version, b.Source)
+	}
+}
+
+// reportIgnored warns about each file install wrote that Git ignores (in the
+// repository's .gitignore or a user-level ignore), since it would never be
+// committed or shared.
+func reportIgnored(w io.Writer, root string, files ...string) {
+	args := append([]string{"-C", root, "check-ignore", "-v", "--"}, files...)
+	out, _ := exec.Command("git", args...).Output() // exit 1: none ignored; not a repository: nothing to say
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		src, path, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(w, "warning: %s is ignored by Git (%s), so it will not be committed or shared; un-ignore it (for .claude/, add \"!.claude/\" to the repository's .gitignore) if the repository should carry it\n", path, src)
+	}
+}
+
+// reportDirty says which tracked generated files the regeneration changed, so
+// the tree is not left silently dirty.
+func reportDirty(w io.Writer, root string) {
+	out, err := exec.Command("git", "-C", root, "status", "--porcelain", "-uall", "--", ".claude", ".satelle/harness").Output()
+	if err != nil {
+		return
+	}
+	var files []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if len(l) > 3 {
+			files = append(files, l[3:])
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "the regeneration changed tracked files: %s; commit them with the next change (they are generated: never edit them by hand)\n", strings.Join(files, ", "))
 }
 
 func installOptions(root string) hook.InstallOptions {
@@ -184,5 +242,6 @@ func regenerateHarness(root string, w io.Writer) {
 		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install --harness claude\n", err)
 	} else {
 		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
+		reportDirty(w, root)
 	}
 }

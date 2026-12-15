@@ -27,12 +27,19 @@ const marker = " hook claude "
 
 // Shim is the command a settings file runs for one event. Every path ends in
 // exit 0 (SPEC 9.3: Claude Code refuses only by permissionDecision deny, never
-// by exit 2, and a failing hook must not block). A missing binary appends a
-// line to runtime/hook-gaps.log, which the next satelle hook run records.
+// by exit 2, and a failing hook must not block). The binary is the machine-local
+// pin (runtime/hook-binary), else $SATELLE_BIN, else satelle on PATH; it runs only
+// after "version" answered "satelle 2." (remembered per path in
+// runtime/hook-binary-ok), so a Satelle 1.x binary is never run for a hook. A
+// missing or wrong binary appends a line to runtime/hook-gaps.log, which the
+// next satelle hook run records.
 func Shim(event string) string {
-	return `bin="${SATELLE_BIN:-satelle}"; if command -v "$bin" >/dev/null 2>&1; then "$bin" hook claude ` + event +
-		`; else d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` +
-		event + `: satelle binary not found" >> "$d/hook-gaps.log"; fi; exit 0`
+	const head = `d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; bin=; [ -r "$d/hook-binary" ] && read -r bin < "$d/hook-binary"; [ -z "$bin" ] && bin="$SATELLE_BIN"; bin="${bin:-satelle}"; `
+	gap := `gap() { [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` + event + `: $1" >> "$d/hook-gaps.log"; return 0; }; `
+	find := `p=$(command -v "$bin" 2>/dev/null) || { gap "satelle binary not found"; exit 0; }; ok=; [ -r "$d/hook-binary-ok" ] && read -r ok < "$d/hook-binary-ok"; `
+	check := `if [ "$ok" != "$p" ]; then case "$("$p" version 2>/dev/null)" in "` + VersionPrefix + `"*) [ -d "$d" ] && printf '%s\n' "$p" > "$d/hook-binary-ok";; ` +
+		`*) gap "$p is not Satelle 2, so this hook did nothing; run satelle install --harness claude --binary PATH_OF_SATELLE_2"; exit 0;; esac; fi; `
+	return head + gap + find + check + `"$p" hook claude ` + event + `; exit 0`
 }
 
 // Manifest records exactly what Install wrote (appendix A.9), so uninstall
