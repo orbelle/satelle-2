@@ -71,12 +71,23 @@ func JoinCA(ctx context.Context, dir, url, token, ca string) error {
 				return fmt.Errorf("%s already exists; use satelle sync", name)
 			}
 		}
+		var retired *hub.Position
 		if local, err := factory.Open(dir); err == nil {
 			s, err := local.Snapshot()
 			if err != nil {
 				return err
 			}
-			if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
+			target, err := local.RetiredTo()
+			if err != nil {
+				return err
+			}
+			if target != "" {
+				if strings.TrimRight(url, "/") != target {
+					return errors.New("join the seeded destination of this retired ledger")
+				}
+				pos := hub.At(s)
+				retired = &pos
+			} else if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
 				return errors.New("cannot join over an active local ledger; use a fresh checkout")
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -85,6 +96,9 @@ func JoinCA(ctx context.Context, dir, url, token, ca string) error {
 		v, err := initial(ctx, c, url)
 		if err != nil {
 			return err
+		}
+		if retired != nil && retired.Check(v.state) != nil {
+			return errors.New("hub does not contain the retired ledger")
 		}
 		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile, CA: ca})
 		if err != nil {

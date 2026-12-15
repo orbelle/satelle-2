@@ -109,7 +109,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL --token-file FILE [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -142,6 +142,41 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		return errors.New(hubUsage)
 	}
 	switch args[0] {
+	case "seed":
+		if len(args) < 3 {
+			return errors.New(hubUsage)
+		}
+		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
+			return refused(errors.New("hub seed requires the local owner"))
+		}
+		fs := flag.NewFlagSet("hub seed", flag.ContinueOnError)
+		path := fs.String("token-file", "", "deployment seed token file")
+		ca := fs.String("ca", "", "private CA certificate file")
+		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 || *path == "" {
+			return errors.New(hubUsage)
+		}
+		token, err := os.ReadFile(*path)
+		if err != nil {
+			return err
+		}
+		client, err := hub.NewClientCA(args[1], strings.TrimSpace(string(token)), *ca)
+		if err != nil {
+			return err
+		}
+		f, _, err := hubFactory(g.dir)
+		if err != nil {
+			return err
+		}
+		actor, err := principalForOSUser(f)
+		if err != nil {
+			return refused(err)
+		}
+		pos, err := client.Seed(ctx, f, actor)
+		if err != nil {
+			return refused(err)
+		}
+		fmt.Printf("seeded %s at %d %s; local writer retired; join with the owner token\n", pos.Hub, pos.Head.Seq, pos.Head.Hash)
+		return nil
 	case "join":
 		if len(args) < 3 || g.actor != "" {
 			return errors.New(hubUsage)
@@ -267,7 +302,7 @@ func hubFactory(dir string) (*factory.Factory, string, error) {
 		return nil, "", err
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-		return nil, "", errors.New("a replica cannot serve or issue tokens")
+		return nil, "", errors.New("a replica cannot serve or seed")
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -303,24 +338,14 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 		}
 		*addr = resolved
 	}
-	f, project, err := hubFactory(dir)
+	handler, err := hostedHandler(dir)
 	if err != nil {
 		return err
 	}
-	h := hub.Server{Factory: f}
-	h.Intake = func(ctx context.Context, f *factory.Factory, id string) error { return gate.Intake(ctx, f, "", id) }
-	if project != "" {
-		h.Checkout = filepath.Dir(project)
-		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
-		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
-			return gate.Intake(ctx, f, filepath.Dir(project), id)
-		}
-	}
-	var handler http.Handler = h
 	if *proxy {
 		handler = hub.BehindProxy(handler)
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: time.Minute}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
@@ -336,4 +361,36 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 		return nil
 	}
 	return err
+}
+
+func hostedHandler(dir string) (http.Handler, error) {
+	h := hub.Server{Intake: func(ctx context.Context, f *factory.Factory, id string) error { return gate.Intake(ctx, f, "", id) }}
+	if dir != "" {
+		mounted := filepath.Join(dir, "authority")
+		if _, err := os.Lstat(mounted); err == nil {
+			dir = mounted
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		} else if _, err := os.Lstat(filepath.Join(dir, "state.json")); errors.Is(err, os.ErrNotExist) {
+			return hub.EmptyVolume(dir, os.Getenv("SATELLE_SEED_TOKEN"), h)
+		}
+	}
+	f, project, err := hubFactory(dir)
+	if err != nil {
+		return nil, err
+	}
+	if target, err := f.RetiredTo(); err != nil {
+		return nil, err
+	} else if target != "" {
+		return nil, errors.New("local writer retired; join the hosted hub")
+	}
+	h.Factory = f
+	if project != "" {
+		h.Checkout = filepath.Dir(project)
+		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
+		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
+			return gate.Intake(ctx, f, filepath.Dir(project), id)
+		}
+	}
+	return h, nil
 }

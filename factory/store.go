@@ -487,6 +487,11 @@ func (f *Factory) locked(create bool, fn func() error) error {
 
 func (f *Factory) update(fn func(*State) error) error {
 	return f.locked(false, func() error {
+		if target, err := f.RetiredTo(); err != nil {
+			return err
+		} else if target != "" {
+			return fmt.Errorf("local writer retired to %s; join the hub", target)
+		}
 		// Joining never converts an old local ledger into another authority.
 		// Legacy callers must not write a shadow history beside a replica.
 		if _, err := os.Lstat(filepath.Join(f.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
