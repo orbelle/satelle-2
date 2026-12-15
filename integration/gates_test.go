@@ -41,7 +41,9 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 `)
 	writeFile(t, filepath.Join(root, "denied"), "old\n")
 	base := commit(t, root, "applied")
-	c.expect(0, root, "policy", "apply", base)
+	if out := c.expect(0, root, "policy", "apply", base); !strings.Contains(out, `check "probe" resolves to enforce but runs in observe mode`) {
+		t.Fatalf("missing enforcement advisory: %s", out)
+	}
 	f, err := factory.Open(filepath.Join(project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -97,11 +99,18 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 		switch e.Operation {
 		case factory.OpWouldRefuse:
 			var observation struct {
-				Action string
-				Return string
+				Gate        string
+				Mode        string
+				AppliedMode string `json:"applied_mode"`
+				Action      string
+				Return      string
 			}
 			if err := json.Unmarshal([]byte(e.Evidence), &observation); err != nil {
 				t.Fatal(err)
+			}
+			want := map[string]string{"probe": "enforce", "inside": "observe"}
+			if observation.Mode != want[observation.Gate] || observation.AppliedMode != "observe" {
+				t.Fatalf("wrong modes: %s", e.Evidence)
 			}
 			actions = append(actions, observation.Action+":"+observation.Return)
 		case factory.OpGateResult:

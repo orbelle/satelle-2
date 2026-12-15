@@ -14,22 +14,23 @@ const OpGateResult = "gate.result"
 // CheckResult is the JSON evidence on a gate.result event. The event envelope
 // supplies item, station and attribution (appendix D); output is a blob ID.
 type CheckResult struct {
-	Gate       string    `json:"gate"`
-	Kind       string    `json:"kind"`
-	Result     string    `json:"result"`
-	Findings   []Finding `json:"findings,omitempty"`
-	Revision   string    `json:"revision"`
-	Base       string    `json:"base"`
-	Policy     string    `json:"policy"`
-	GateDigest string    `json:"gate_digest"`
-	Command    string    `json:"command"`
-	Exit       int       `json:"exit"`
-	Output     string    `json:"output"`
-	QueuedMS   int64     `json:"queued_ms"`
-	MS         int64     `json:"ms"`
-	Cause      string    `json:"cause,omitempty"`
-	Reset      string    `json:"reset,omitempty"`
-	Truncated  bool      `json:"truncated,omitempty"`
+	Gate       string      `json:"gate"`
+	Kind       string      `json:"kind"`
+	Mode       kernel.Mode `json:"mode"` // Resolved policy mode, not enforcement.
+	Result     string      `json:"result"`
+	Findings   []Finding   `json:"findings,omitempty"`
+	Revision   string      `json:"revision"`
+	Base       string      `json:"base"`
+	Policy     string      `json:"policy"`
+	GateDigest string      `json:"gate_digest"`
+	Command    string      `json:"command"`
+	Exit       int         `json:"exit"`
+	Output     string      `json:"output"`
+	QueuedMS   int64       `json:"queued_ms"`
+	MS         int64       `json:"ms"`
+	Cause      string      `json:"cause,omitempty"`
+	Reset      string      `json:"reset,omitempty"`
+	Truncated  bool        `json:"truncated,omitempty"`
 }
 
 type Finding struct {
@@ -127,6 +128,7 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				"gate": r.Gate, "obligation": r.Gate, "result_event": s.Sequence,
 				"output": r.Output, "policy": r.Policy, "revision": r.Revision,
 				"action": action, "return": target, "round": round,
+				"mode": r.Mode, "applied_mode": kernel.Observe,
 			}
 			if r.Result == "wait" {
 				observation["cause"] = "infrastructure"

@@ -49,7 +49,8 @@ With hub grants: an approval role no non-performer holds.
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
 check; put the test check first, so a reviewer is never the first to find a failing test.
 
-STATUS IN THIS BUILD: checks run in observe mode. A fields-only start station runs at story new,
+STATUS IN THIS BUILD: checks run in observe mode. Validation warns when a check resolves to enforce;
+would_refuse records both the resolved mode and applied_mode. A fields-only start station runs at story new,
 without waiting for the host suite slot. Policy apply places existing stories without running gates.
 Other presentations use the local runner; dispatch and judge, approval and word gates come later.
 

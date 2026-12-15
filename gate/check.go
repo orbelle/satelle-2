@@ -76,7 +76,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 		if intake && g.Builtin != "fields" {
 			return nil, nil
 		}
-		c := check{name: name, definition: g, timeout: 15 * time.Minute}
+		c := check{name: name, definition: g, timeout: 15 * time.Minute, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
 		if g.Kind != "check" {
 			return nil, fmt.Errorf("%s is not a check", name)
 		}
@@ -125,6 +125,7 @@ func executeSuite(ctx context.Context, f *factory.Factory, control string, it *f
 	results := make([]factory.CheckResult, 0, len(checks))
 	for _, c := range checks {
 		r := seed
+		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
 		fields := c.definition.Builtin == "fields"
 		if !fields {
@@ -175,6 +176,7 @@ func writerScope(flow kernel.Flow, at string) kernel.Scope {
 type check struct {
 	name, command string
 	definition    kernel.Gate
+	mode          kernel.Mode
 	scope         kernel.Scope
 	timeout       time.Duration
 }
