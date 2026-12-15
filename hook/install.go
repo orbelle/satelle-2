@@ -1,0 +1,415 @@
+package hook
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// Events registered for Claude Code. PostToolUse is handled by the binary but
+// not registered: it would spawn a process on every tool call to do nothing
+// until the tripwire exists (stage 4). SessionEnd is registered because a
+// session's end state (SPEC 4.1 session.seen) is known only there; Stop fires
+// at the end of every turn.
+var Events = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"}
+
+// marker identifies a handler as Satelle's. Ownership is decided by the
+// manifest, never by this text alone (SPEC 9.1: never replace a registration
+// Satelle did not write).
+const marker = " hook claude "
+
+// Shim is the command a settings file runs for one event. Every path ends in
+// exit 0 (SPEC 9.3: Claude Code refuses only by permissionDecision deny, never
+// by exit 2, and a failing hook must not block). A missing binary appends a
+// line to runtime/hook-gaps.log, which the next satelle hook run records.
+func Shim(event string) string {
+	return `bin="${SATELLE_BIN:-satelle}"; if command -v "$bin" >/dev/null 2>&1; then "$bin" hook claude ` + event +
+		`; else d="$CLAUDE_PROJECT_DIR/.satelle/runtime"; [ -d "$d" ] && printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "` +
+		event + `: satelle binary not found" >> "$d/hook-gaps.log"; fi; exit 0`
+}
+
+// Manifest records exactly what Install wrote (appendix A.9), so uninstall
+// removes by exact match only.
+type Manifest struct {
+	Harness string         `json:"harness"`
+	Policy  string         `json:"policy"` // applied revision, empty for a blank install
+	Hooks   []ManifestHook `json:"hooks"`
+	Allow   []Entry        `json:"allow"`
+	Deny    []string       `json:"deny"`
+	Entries int            `json:"entries"`
+	Bytes   int            `json:"bytes"`
+	Created bool           `json:"created"` // settings.json did not exist before install
+}
+
+type ManifestHook struct {
+	Event   string `json:"event"`
+	Command string `json:"command"`
+}
+
+// InstallOptions describes one repository. Policy is nil for a blank install
+// (no applied revision): then only hooks are registered, no permissions.
+type InstallOptions struct {
+	Root   string // the repository's top level
+	Home   string // the user's home directory; never written to
+	Policy *policy.Policy
+	Origin string
+}
+
+type InstallResult struct {
+	Settings string
+	Manifest string
+	// AutoSettings is the inline --settings file carrying the autoMode block,
+	// empty on a blank install.
+	AutoSettings string
+	Skipped      []string // generated rules already present by hand (never deleted)
+}
+
+func manifestPath(root string) string {
+	return filepath.Join(root, ".satelle", "harness", "claude.manifest")
+}
+func settingsPath(root string) string { return filepath.Join(root, ".claude", "settings.json") }
+
+// checkRoot enforces that everything written stays inside the repository and
+// out of the user's home configuration.
+func checkRoot(o InstallOptions) error {
+	if o.Root == "" || !filepath.IsAbs(o.Root) {
+		return errors.New("repository root must be an absolute path")
+	}
+	phys, err := filepath.EvalSymlinks(o.Root)
+	if err != nil || phys != filepath.Clean(o.Root) {
+		return fmt.Errorf("repository root %s must be a real directory, not a link", o.Root)
+	}
+	if o.Home != "" {
+		if home, err := filepath.EvalSymlinks(o.Home); err == nil {
+			o.Home = home
+		}
+		if phys == o.Home {
+			return fmt.Errorf("refusing to write %s: the repository root is the home directory, so its .claude/settings.json is user-level configuration", settingsPath(phys))
+		}
+		for _, userCfg := range []string{".claude", ".config/claude"} {
+			if inside(filepath.Join(o.Home, userCfg), phys) {
+				return fmt.Errorf("refusing to write under the user's configuration %s", filepath.Join(o.Home, userCfg))
+			}
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(phys, ".satelle")); err != nil || !info.IsDir() {
+		return errors.New("no .satelle directory in this repository; run satelle init first")
+	}
+	// .claude and the settings file must be real, so a link cannot redirect a write.
+	for _, p := range []string{filepath.Join(phys, ".claude"), settingsPath(phys), filepath.Join(phys, ".satelle", "harness"), manifestPath(phys)} {
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through the link %s", p)
+		}
+	}
+	return nil
+}
+
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// Install merges Satelle's registration into the repository's
+// .claude/settings.json and writes the manifest. It keeps unrelated keys,
+// replaces only entries the previous manifest lists, and refuses a handler of
+// ours that the manifest does not own. Rules are regenerated from the policy
+// given, so call it again (or from policy apply) when the revision changes.
+func Install(o InstallOptions) (InstallResult, error) {
+	if err := checkRoot(o); err != nil {
+		return InstallResult{}, err
+	}
+	res := InstallResult{Settings: settingsPath(o.Root), Manifest: manifestPath(o.Root)}
+	cfg, existed, err := readSettings(res.Settings)
+	if err != nil {
+		return res, err
+	}
+	old, err := readManifest(o.Root)
+	if err != nil {
+		return res, err
+	}
+	if old != nil {
+		removeEntries(cfg, *old)
+	}
+	if conflict := ownedElsewhere(cfg); conflict != "" {
+		return res, fmt.Errorf("%s already registers %q, which Satelle did not write; remove it or run satelle uninstall first", res.Settings, conflict)
+	}
+	m := Manifest{Harness: "claude", Created: !existed || old != nil && old.Created}
+	hooks := object(cfg, "hooks")
+	for _, ev := range Events {
+		cmd := Shim(ev)
+		handler := map[string]any{"type": "command", "command": cmd, "timeout": 10}
+		hooks[ev] = append(array(hooks[ev]), map[string]any{"hooks": []any{handler}})
+		m.Hooks = append(m.Hooks, ManifestHook{Event: ev, Command: cmd})
+	}
+	if o.Policy != nil {
+		rules, err := Generate(o.Policy, o.Origin)
+		if err != nil {
+			return res, fmt.Errorf("auto-mode generation failed: %w", err)
+		}
+		m.Policy = rules.Revision
+		perms := object(cfg, "permissions")
+		have := func(key, rule string) bool { return slices.Contains(strs(perms[key]), rule) }
+		for _, e := range rules.Allow {
+			if have("allow", e.Rule) {
+				res.Skipped = append(res.Skipped, e.Rule)
+				continue
+			}
+			perms["allow"] = append(array(perms["allow"]), e.Rule)
+			m.Allow = append(m.Allow, e)
+		}
+		for _, d := range rules.Deny {
+			if have("deny", d) {
+				res.Skipped = append(res.Skipped, d)
+				continue
+			}
+			perms["deny"] = append(array(perms["deny"]), d)
+			m.Deny = append(m.Deny, d)
+		}
+		dir := filepath.Join(o.Root, ".satelle", "runtime", "harness", rules.Revision)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return res, err
+		}
+		auto, err := marshal(map[string]any{"autoMode": rules.AutoMode})
+		if err != nil {
+			return res, err
+		}
+		res.AutoSettings = filepath.Join(dir, "claude-settings.json")
+		if err := writeFile(res.AutoSettings, auto); err != nil {
+			return res, err
+		}
+	}
+	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
+	for _, h := range m.Hooks {
+		m.Bytes += len(h.Command)
+	}
+	for _, e := range m.Allow {
+		m.Bytes += len(e.Rule)
+	}
+	for _, d := range m.Deny {
+		m.Bytes += len(d)
+	}
+	out, err := marshal(cfg)
+	if err != nil {
+		return res, err
+	}
+	if err := os.MkdirAll(filepath.Dir(res.Settings), 0o755); err != nil {
+		return res, err
+	}
+	if err := os.MkdirAll(filepath.Dir(res.Manifest), 0o755); err != nil {
+		return res, err
+	}
+	mj, err := marshal(m)
+	if err != nil {
+		return res, err
+	}
+	if err := writeFile(res.Settings, out); err != nil {
+		return res, err
+	}
+	return res, writeFile(res.Manifest, mj)
+}
+
+// Uninstall removes exactly the entries the manifest lists. A file Satelle
+// created and that is left empty is removed with them.
+func Uninstall(o InstallOptions) error {
+	if err := checkRoot(o); err != nil {
+		return err
+	}
+	m, err := readManifest(o.Root)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return errors.New("no Satelle claude registration to remove (no .satelle/harness/claude.manifest)")
+	}
+	cfg, existed, err := readSettings(settingsPath(o.Root))
+	if err != nil {
+		return err
+	}
+	if existed {
+		removeEntries(cfg, *m)
+		if len(cfg) == 0 && m.Created {
+			if err := os.Remove(settingsPath(o.Root)); err != nil {
+				return err
+			}
+		} else {
+			out, err := marshal(cfg)
+			if err != nil {
+				return err
+			}
+			if err := writeFile(settingsPath(o.Root), out); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Remove(manifestPath(o.Root))
+}
+
+func readManifest(root string) (*Manifest, error) {
+	b, err := os.ReadFile(manifestPath(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", manifestPath(root), err)
+	}
+	return &m, nil
+}
+
+func readSettings(path string) (map[string]any, bool, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	cfg := map[string]any{}
+	if len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			return nil, true, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", path, err)
+		}
+	}
+	for _, k := range []string{"hooks", "permissions"} {
+		if v, ok := cfg[k]; ok {
+			if _, ok := v.(map[string]any); !ok {
+				return nil, true, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", path, k)
+			}
+		}
+	}
+	return cfg, true, nil
+}
+
+func marshal(v any) ([]byte, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	return append(b, '\n'), err
+}
+
+func writeFile(path string, b []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".satelle-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func object(parent map[string]any, key string) map[string]any {
+	if m, ok := parent[key].(map[string]any); ok {
+		return m
+	}
+	m := map[string]any{}
+	parent[key] = m
+	return m
+}
+
+func array(v any) []any {
+	a, _ := v.([]any)
+	return a
+}
+
+func strs(v any) []string {
+	var out []string
+	for _, x := range array(v) {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// removeEntries deletes the manifest's entries by exact match and prunes the
+// containers that become empty.
+func removeEntries(cfg map[string]any, m Manifest) {
+	if hooks, ok := cfg["hooks"].(map[string]any); ok {
+		for _, h := range m.Hooks {
+			var groups []any
+			for _, g := range array(hooks[h.Event]) {
+				gm, _ := g.(map[string]any)
+				var keep []any
+				for _, x := range array(gm["hooks"]) {
+					if xm, _ := x.(map[string]any); xm == nil || xm["command"] != h.Command {
+						keep = append(keep, x)
+					}
+				}
+				if len(keep) > 0 {
+					gm["hooks"] = keep
+					groups = append(groups, gm)
+				} else if gm == nil {
+					groups = append(groups, g)
+				}
+			}
+			if len(groups) == 0 {
+				delete(hooks, h.Event)
+			} else {
+				hooks[h.Event] = groups
+			}
+		}
+		if len(hooks) == 0 {
+			delete(cfg, "hooks")
+		}
+	}
+	if perms, ok := cfg["permissions"].(map[string]any); ok {
+		drop := func(key string, rules []string) {
+			var keep []any
+			for _, r := range array(perms[key]) {
+				if s, _ := r.(string); !slices.Contains(rules, s) {
+					keep = append(keep, r)
+				}
+			}
+			if len(keep) == 0 {
+				delete(perms, key)
+			} else {
+				perms[key] = keep
+			}
+		}
+		var allow []string
+		for _, e := range m.Allow {
+			allow = append(allow, e.Rule)
+		}
+		drop("allow", allow)
+		drop("deny", m.Deny)
+		if len(perms) == 0 {
+			delete(cfg, "permissions")
+		}
+	}
+}
+
+// ownedElsewhere returns a handler command that looks like ours but is in no
+// manifest (removeEntries has already taken the manifest's out).
+func ownedElsewhere(cfg map[string]any) string {
+	hooks, _ := cfg["hooks"].(map[string]any)
+	for _, ev := range Events {
+		for _, g := range array(hooks[ev]) {
+			gm, _ := g.(map[string]any)
+			for _, x := range array(gm["hooks"]) {
+				xm, _ := x.(map[string]any)
+				if c, _ := xm["command"].(string); strings.Contains(c, marker) {
+					return c
+				}
+			}
+		}
+	}
+	return ""
+}
