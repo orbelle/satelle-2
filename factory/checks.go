@@ -14,28 +14,37 @@ const OpGateResult = "gate.result"
 // CheckResult is the JSON evidence on a gate.result event. The event envelope
 // supplies item, station and attribution (appendix D); output is a blob ID.
 type CheckResult struct {
-	Gate       string      `json:"gate"`
-	Kind       string      `json:"kind"`
-	Mode       kernel.Mode `json:"mode"` // Resolved policy mode, not enforcement.
-	Result     string      `json:"result"`
-	Findings   []Finding   `json:"findings,omitempty"`
-	Revision   string      `json:"revision"`
-	Base       string      `json:"base"`
-	Policy     string      `json:"policy"`
-	GateDigest string      `json:"gate_digest"`
-	Command    string      `json:"command"`
-	Exit       int         `json:"exit"`
-	Output     string      `json:"output"`
-	QueuedMS   int64       `json:"queued_ms"`
-	MS         int64       `json:"ms"`
-	Cause      string      `json:"cause,omitempty"`
-	Reset      string      `json:"reset,omitempty"`
-	Truncated  bool        `json:"truncated,omitempty"`
+	Gate       string          `json:"gate"`
+	Kind       string          `json:"kind"`
+	Mode       kernel.Mode     `json:"mode"` // Resolved policy mode, not enforcement.
+	Result     string          `json:"result"`
+	Findings   []Finding       `json:"findings,omitempty"`
+	Revision   string          `json:"revision"`
+	Base       string          `json:"base"`
+	Policy     string          `json:"policy"`
+	GateDigest string          `json:"gate_digest"`
+	Command    string          `json:"command"`
+	Exit       int             `json:"exit"`
+	Output     string          `json:"output"`
+	QueuedMS   int64           `json:"queued_ms"`
+	MS         int64           `json:"ms"`
+	Cause      string          `json:"cause,omitempty"`
+	Reset      string          `json:"reset,omitempty"`
+	Truncated  bool            `json:"truncated,omitempty"`
+	Presented  uint64          `json:"presented,omitempty"`
+	Round      int             `json:"round,omitempty"`
+	Reviews    []ReviewAttempt `json:"reviews,omitempty"`
+	Deferred   []Finding       `json:"deferred,omitempty"`
+	FollowUp   string          `json:"follow_up,omitempty"`
 }
 
 type Finding struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ID           string   `json:"id"`
+	Text         string   `json:"text"`
+	Location     string   `json:"location,omitempty"`
+	Criteria     []string `json:"criteria,omitempty"`
+	Scope        string   `json:"scope,omitempty"`
+	Unclassified bool     `json:"unclassified,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later
@@ -49,6 +58,10 @@ type CheckWait struct {
 // Never expose this as a Do command: the performer cannot supply a verdict.
 // As in runChecks, the expensive work happens outside the transaction.
 func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) error {
+	return f.recordGates(before, id, results, false)
+}
+
+func (f *Factory) recordGates(before *State, id string, results []CheckResult, reviews bool) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
@@ -72,10 +85,17 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				return errChanged
 			}
 		}
+		if reviews {
+			p, ok := s.ReviewPresentation(id)
+			if !ok || p.Base != first.Base || p.Revision != first.Revision || !reflect.DeepEqual(before.Authority, s.Authority) {
+				return errChanged
+			}
+		}
 		var wait *CheckWait
+		var blocking *CheckResult
 		rejected := false
 		for i, r := range results {
-			if r.Kind != "check" || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
+			if r.Kind != "check" && (!reviews || (r.Kind != "judge" && r.Kind != "approval")) || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
 				return fmt.Errorf("invalid evidence for gate %q", r.Gate)
@@ -90,6 +110,9 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				}
 			case "reject":
 				rejected = true
+				if reviews && r.Kind != "check" && r.Mode == kernel.Enforce && blocking == nil {
+					blocking = &results[i]
+				}
 			case "pass":
 			default:
 				return errors.New("unknown check result")
@@ -106,8 +129,15 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			}
 			it.Rejections[it.Station] = round
 		}
-		for _, r := range results {
-			s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
+		for i := range results {
+			r := &results[i]
+			if reviews && r.Kind != "check" {
+				if err := s.recordReview(it, r, !pending); err != nil {
+					return err
+				}
+			} else {
+				s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
+			}
 			if pending {
 				// Use the first wait event's clock so a replica can fold the same bound.
 				if r.Result == "wait" && wait.Since.IsZero() {
@@ -120,6 +150,12 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 				continue
 			}
 			if r.Result != "reject" && !(expired && r.Result == "wait") {
+				continue
+			}
+			if reviews && r.Kind != "check" && r.Mode == kernel.Enforce {
+				if expired && r.Result == "wait" {
+					blocking = r
+				}
 				continue
 			}
 			action, target := "hold", ""
@@ -148,6 +184,9 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 			return nil
 		}
 		it.CheckWait = nil
+		if blocking != nil {
+			return s.rejectReview(it, flow, blocking, round)
+		}
 		if it.Git != nil {
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
