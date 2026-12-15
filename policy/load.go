@@ -1,0 +1,151 @@
+// Package policy reads Satelle process declarations without opening a ledger,
+// checking out a revision or running any of the declared commands.
+package policy
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/pelletier/go-toml/v2"
+)
+
+type Policy struct {
+	kernel.Process
+	Revision string // resolved commit ID; empty for a working tree or example
+}
+
+// Validate returns a usable policy only on success. Callers applying a revision
+// should pass a hub authority snapshot and record the returned Revision, never
+// resolve a moving branch a second time. A nil authority is a file-only preview.
+func Validate(repo, rev string, auth kernel.Authority) (*Policy, kernel.Diagnostics, error) {
+	p, err := Load(repo, rev)
+	if err != nil {
+		return nil, nil, err
+	}
+	ds := p.Diagnose(auth)
+	if ds.HasErrors() {
+		return nil, ds, ds.Errors()
+	}
+	return p, ds, nil
+}
+
+// Load decodes the tracked formats. An empty revision selects the working tree.
+// Use Validate before relying on a policy; Load alone allows inspecting errors.
+func Load(repo, rev string) (*Policy, error) {
+	if rev != "" {
+		return loadRevision(repo, rev)
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.OpenRoot(".satelle")
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return LoadFS(dir.FS())
+}
+
+// LoadFS decodes an example or a working tree rooted at the .satelle directory.
+func LoadFS(dir fs.FS) (*Policy, error) {
+	var files []string
+	for _, parent := range []string{".", "workflows"} {
+		entries, err := fs.ReadDir(dir, parent)
+		if parent == "workflows" && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			name := path.Join(parent, e.Name())
+			if e.Type()&fs.ModeSymlink != 0 && (name == "workflows" || processFile(name)) {
+				return nil, invalid(name, "file", "policy declarations cannot be symlinks")
+			}
+			if processFile(name) {
+				if !e.Type().IsRegular() {
+					return nil, invalid(name, "file", "expected a regular file")
+				}
+				files = append(files, name)
+			}
+		}
+	}
+	return load(files, func(name string) ([]byte, error) { return fs.ReadFile(dir, name) })
+}
+
+func processFile(name string) bool {
+	switch name {
+	case "satelle.toml", "agents.toml", "gates.toml", "requests.toml":
+		return true
+	}
+	return path.Dir(name) == "workflows" && strings.HasSuffix(name, ".toml") && !strings.HasSuffix(name, ".local.toml")
+}
+
+func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
+	p := &Policy{}
+	p.Mode = kernel.Observe
+	p.Workflows = make(map[string]kernel.Flow)
+	found := false
+	for _, name := range files {
+		b, err := read(name)
+		if err != nil {
+			return nil, fmt.Errorf(".satelle/%s: %w", name, err)
+		}
+		var flow kernel.Flow
+		var dst any
+		switch name {
+		case "satelle.toml":
+			found, dst = true, &p.Repository
+		case "agents.toml":
+			dst = &p.AgentDeclarations
+		case "gates.toml":
+			dst = &p.GateDeclarations
+		case "requests.toml":
+			dst = &p.RequestDeclarations
+		default:
+			dst = &flow
+		}
+		if err := decode(name, b, dst); err != nil {
+			return nil, err
+		}
+		if dst == &flow {
+			p.Workflows[strings.TrimSuffix(path.Base(name), ".toml")] = flow
+		}
+	}
+	if !found {
+		return nil, invalid("satelle.toml", "file", "missing factory declaration")
+	}
+	return p, nil
+}
+
+func decode(name string, b []byte, dst any) error {
+	err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(dst)
+	if err == nil {
+		return nil
+	}
+	loc := "file"
+	var de *toml.DecodeError
+	if errors.As(err, &de) {
+		row, col := de.Position()
+		loc = fmt.Sprintf("%d:%d", row, col)
+		if key := strings.Join(de.Key(), "."); key != "" {
+			loc += " " + key
+		}
+	}
+	return invalid(name, loc, err.Error())
+}
+
+func invalid(name, loc, message string) kernel.Diagnostic {
+	return kernel.Diagnostic{
+		Severity: kernel.SeverityError, File: ".satelle/" + name, Location: loc, Message: message,
+		Consequence: "the declaration cannot be loaded", Suggestion: "provide a regular TOML file with the documented keys and types",
+	}
+}
