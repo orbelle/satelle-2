@@ -135,7 +135,7 @@ func TestHubTransportRefusals(t *testing.T) {
 			t.Fatal(out)
 		}
 	}
-	for _, args := range [][]string{{"--addr", "127.0.0.1:0"}, {"--addr", ":8080"}, {"--behind-proxy", "--addr", "0.0.0.0:0"}, {"--behind-proxy", "--addr", "203.0.113.10:0"}, {"--behind-proxy", "--tls-cert", "a", "--tls-key", "b"}} {
+	for _, args := range [][]string{{"--addr", "127.0.0.1:0"}, {"--addr", ":8080"}, {"--behind-proxy", "--addr", "0.0.0.0:0"}, {"--behind-proxy", "--addr", "203.0.113.10:0"}, {"--behind-proxy", "--addr", "[::1]:0"}, {"--behind-proxy", "--addr", "[fdaa::2]:0"}, {"--behind-proxy", "--tls-cert", "a", "--tls-key", "b"}} {
 		out := c.expect(1, dir, append([]string{"hub", "serve", "--data", dir}, args...)...)
 		if !strings.Contains(out, "--behind-proxy") {
 			t.Fatal(out)
