@@ -45,7 +45,7 @@ before dispatch. A blank installation alone controls no client.
 ## Start here
 
 The CLI, server and optional native hook target **Linux, macOS and Windows**
-on amd64 and arm64. See [platform instructions](docs/PLATFORMS.md) for
+on amd64 and arm64; Linux is first, CI runs ubuntu only, and macOS and Windows return in a later platform story. See [platform instructions](docs/PLATFORMS.md) for
 Windows PowerShell, builds without Make and local ZIP packages. Use Go 1.25+
 to build from source and Git for the integration tests. To evaluate alongside
 1.x, use the explicit binary and disposable state below without changing `PATH`.
