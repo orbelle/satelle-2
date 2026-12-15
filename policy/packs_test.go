@@ -222,3 +222,17 @@ func TestEmbeddedExamples(t *testing.T) {
 		})
 	}
 }
+
+// AC6: the release-train and kaikaku packs land with the applied policy's
+// scripts through {scripts}, never a path into a working tree.
+func TestPackLandCommandsUseScriptsPlaceholder(t *testing.T) {
+	for pack, want := range map[string]string{"release-train": "sh {scripts}/land.sh {sha} {main} {remote}", "kaikaku": "sh {scripts}/land.sh"} {
+		if got := loadPack(t, pack).Members["self"].Commands["land"]; got != want {
+			t.Errorf("%s land = %q, want %q", pack, got, want)
+		}
+		prompt, err := fs.ReadFile(Packs, "packs/"+pack+"/pack.toml")
+		if err != nil || !strings.Contains(string(prompt), "default: sh {scripts}/land.sh") {
+			t.Errorf("%s pack.toml default land command does not use {scripts}: %v", pack, err)
+		}
+	}
+}

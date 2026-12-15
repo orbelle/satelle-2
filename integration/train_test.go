@@ -40,6 +40,7 @@ type trainFixture struct {
 	t                  *testing.T
 	root, origin, repo string
 	wt, dev, rev       string
+	member             string // the member stories are placed on (default self)
 	f                  *factory.Factory
 	now                atomic.Int64
 	log                *strings.Builder
@@ -136,7 +137,7 @@ func (x *trainFixture) ledger(dir string) *factory.Factory {
 func (x *trainFixture) approve(f *factory.Factory, title string, files map[string]string) string {
 	t := x.t
 	t.Helper()
-	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n"})
+	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n", Member: x.member})
 	if err != nil {
 		t.Fatal(err)
 	}

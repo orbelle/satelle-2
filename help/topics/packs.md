@@ -43,7 +43,9 @@ In a factory, stories sit on a member of their own: declare the commands (test, 
 the one with default_workflow. satelle install --harness claude derives permissions from the commands of every
 member a workflow places stories on, and satelle validate reports a station command none of them declares.
 scripts/pr.sh runs as it is for GitHub; scripts/land.sh lands locally by a fast-forward push to any Git host and
-documents a forge merge as the alternative where branch protection demands one.
+documents a forge merge as the alternative where branch protection demands one. A member command reaches the
+applied policy's scripts as {scripts} (shell-quoted) or SATELLE_SCRIPTS: a private copy of .satelle/scripts at the
+applied revision, so it works from a member checkout without .satelle/ and on any joined machine.
 
 STATUS IN THIS BUILD: satelle pack list, show and add are not built yet (stage 16). Write runnable process files
 by hand from the examples in satelle help start, workflows, gates, judges, kaikaku and andon (omitting the unbuilt

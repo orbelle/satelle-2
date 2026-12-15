@@ -59,10 +59,15 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     # .satelle/satelle.toml
     [members.self.commands]
     integration = "go test ./..."
-    land = "sh .satelle/scripts/land.sh {sha} {main} {remote}"
+    land = "sh {scripts}/land.sh {sha} {main} {remote}"
 
-The land command receives {sha} {main} {remote} {base} {item} {branch} (shell-quoted) and SATELLE_SHA, SATELLE_MAIN,
-SATELLE_REMOTE, SATELLE_BASE, SATELLE_ITEM in its environment, and runs in the member checkout. A host whose branch
+The land command receives {sha} {main} {remote} {base} {item} {branch} {scripts} (shell-quoted) and SATELLE_SHA,
+SATELLE_MAIN, SATELLE_REMOTE, SATELLE_BASE, SATELLE_ITEM, SATELLE_SCRIPTS in its environment, and runs in the member
+checkout. {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
+revision, read from the control repository's Git objects (never its working tree) when the command names either, and
+removed when the command ends: the member checkout needs no .satelle/, satelle.toml needs no absolute path, and a
+joined machine with other paths runs the same reviewed script. A symlink, submodule or path leaving the directory in
+that revision's .satelle/scripts refuses the land command without running it. A host whose branch
 protection forbids a direct push may replace it with a forge merge of the candidate branch (see the comments in
 scripts/land.sh, which reads main from a ref of its own and never from the shared FETCH_HEAD); land still refuses to record unless origin main then holds the tested revision.
 

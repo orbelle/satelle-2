@@ -34,7 +34,7 @@ origin = "git@github.com:me/my-repo.git"
 
 [members.self.commands]
 validate = "satelle validate --rev"
-land = "sh .satelle/scripts/land.sh"
+land = "sh {scripts}/land.sh"
 
 [jidoka]
 repeat = 2
@@ -124,7 +124,10 @@ kind carry, a changed workflow at the same version, a removed member or a droppe
 removed station under an item with no migration map, and a person's apply once a substrate workflow is applied.
 After that, only an item at the apply station applies, and only the revision its land station recorded.
 Until the driver performs these stations, a person with role owner does. satelle land ITEM runs the member's
-land command from the applied policy and records the control-branch tip when the reviewed revision is an ancestor
+land command from the applied policy (item id as $1 and SATELLE_ITEM; {scripts}, shell-quoted, and SATELLE_SCRIPTS
+name a private copy of the applied revision's .satelle/scripts, read from Git and never from the working tree, so an
+uncommitted or checked-out edit to a script never runs; a symlink or a path leaving the directory refuses the
+command; the copy is removed afterwards) and records the control-branch tip when the reviewed revision is an ancestor
 of that tip and both have the same .satelle tree; otherwise it refuses and records nothing. satelle policy apply
 with SATELLE_ITEM then applies that tip. An agent is refused at both stations. A driver lease still passes
 SATELLE_ITEM and SATELLE_EPOCH. The item then leaves the station. What this build lacks is the driver performing

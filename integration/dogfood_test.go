@@ -429,7 +429,7 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	}
 	command := p.Members["self"].Commands["land"]
 	pattern, err := hook.Pattern(command)
-	if err != nil || pattern != "sh .satelle/scripts/land.sh * * *" {
+	if err != nil || pattern != "sh */land.sh * * *" || !strings.HasPrefix(command, "sh {scripts}/land.sh ") {
 		t.Fatalf("declared command %q gives %q, %v", command, pattern, err)
 	}
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
@@ -471,7 +471,7 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 		t.Fatalf("no arguments: %d %s", code, out)
 	}
 	fill := func(sha string) string {
-		return strings.NewReplacer("{sha}", sha, "{main}", "main", "{remote}", "origin").Replace(command)
+		return strings.NewReplacer("{scripts}", ".satelle/scripts", "{sha}", sha, "{main}", "main", "{remote}", "origin").Replace(command)
 	}
 	if code, out := run(fill(tested)); code != 0 || remoteMain() != tested {
 		t.Fatalf("fast-forward: %d %s (main %s)", code, out, remoteMain())
