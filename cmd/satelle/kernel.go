@@ -140,7 +140,7 @@ func openLedger(dir, actor string) (*factory.Factory, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- | satelle story done ID --revision SHA")
+	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story done ID --revision SHA")
 }
 
 func storyCommand(ctx context.Context, args []string, g globals) error {
@@ -148,6 +148,10 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyUsage()
 	}
 	switch args[0] {
+	case "template":
+		return storyTemplate(args[1:], g)
+	case "list":
+		return storyList(args[1:], g)
 	case "new":
 		if len(args) != 2 {
 			return storyUsage()

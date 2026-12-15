@@ -1,45 +1,109 @@
-Raise work as story files; the ledger mints the ID and writes it back.
+Raise work as story files; the ledger mints the ID, numbers the acceptance criteria and writes the ID back.
 
 MECHANISM
 
-satelle story new FILE (or - for stdin) records a story in the ledger: it checks that the raiser holds role
-intake and that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another
-prefix for kind story), records the file's repository path and a digest of its content, and writes the ID back
-into the file's front matter as id = "...". Commit the file with its ID so the tracked story and the ledger stay
-linked. A file is raised once: the same id, the same path or the same content is refused. On a ledger that lacks
-the ID a file carries (a fresh machine), the story is raised under that ID.
+satelle story template [KIND] prints a fill-in story file from the applied policy: the sections, criteria, tags and
+categories its .satelle/kinds/<kind>.toml declares (before any policy declares one, only the front matter: no
+section is prescribed). Fill
+it in, then satelle story new FILE (or - for stdin) records it: it checks that the raiser holds role intake and
+that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another prefix for
+kind story), records the file's repository path and a digest of its content, and writes the ID back into the
+file's front matter as id = "...". Commit the file with its ID so the tracked story and the ledger stay linked. A
+file is raised once: the same id, the same path or the same content is refused. On a ledger that lacks the ID a
+file carries (a fresh machine), the story is raised under that ID.
+
+The story's shape is substrate, not kernel. Every ## section becomes a field named after its heading in lower
+case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.
+A kind's shape (kinds/<kind>.toml) says which sections are required and what they must match, which section
+holds the acceptance criteria and what each must match, and the allowed tags and categories. A story-shape gate
+(builtin fields, shape = true) on the workflow's start station checks it at story new: in observe it records a
+would_refuse and never blocks. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
+that), numbered Given/When/Then acceptance criteria, an optional Out of scope, a required category and free tags.
 
 With an applied policy the story is placed at once at the start station of its workflow: the workflow it names,
 else its member's default_workflow, else the only workflow of kind story. Without one (or with no workflow of
-kind story) it waits unplaced, and the next satelle policy apply places it. Acceptance is frozen once raised: a
-changed story is a new, superseding story.
+kind story) it waits unplaced, and the next satelle policy apply places it. At placement each item of the
+criteria section becomes an addressable criterion, AC1, AC2, ... in order; item.place names each with a digest of
+its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a reviewer's finding cites exactly the
+criterion it covers. Acceptance is frozen once raised: a changed story is a new, superseding story.
 
-FORMAT: TOML front matter between +++ lines, then Markdown. ## Intent and ## Acceptance become fields.
+satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
+from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
+escaped, done, cancelled. The frame (status --json) carries each story's tags, category and criteria count.
+
+FORMAT: TOML front matter between +++ lines, then Markdown.
 
     +++
     title = "Report lease holder in status"     # required
     member = "self"                             # default self; must be declared in satelle.toml
     workflow = "delivery"                       # optional; otherwise the member's default_workflow
+    category = "feature"                        # one value; the kind's shape may list the allowed ones
+    tags = ["surface:cli", "priority:high"]     # plain names; the kind's shape may list the allowed ones
     origin = "bootstrap"                        # optional: work recorded while Satelle was being set up
     +++
-    ## Intent
-    Operators can see which agent holds each story.
-    ## Acceptance
-    - Given a leased story, when I run satelle status, then holder, station and epoch are shown.
+    ## Description
+    As an operator, I want each story's lease holder in satelle status, so that I can see who works on what.
 
-Keys: id (written by story new), title, member, workflow, origin, state, revision. Unknown keys are refused.
-state = "done" with revision = "<landed commit>" records work that landed before Satelle recorded it; it is
-allowed only with origin = "bootstrap", only for the owner (a person), and the story is never placed.
-satelle story done ID --revision SHA does the same for a bootstrap story raised earlier.
+    ## Acceptance criteria
+    1. Given a leased story, when I run satelle status, then holder, station and epoch are shown.
+    2. Given an unleased story, when I run satelle status, then no holder is shown.
 
-EXAMPLE
+    ## Out of scope
+    Leases of requests.
 
-    satelle story new stories/lease-holder.md   # prints sto_1a2b3c4d and writes id into the file
+Keys: id (written by story new), title, member, workflow, origin, state, revision, tags, category. Unknown keys
+are refused. state = "done" with revision = "<landed commit>" records work that landed before Satelle recorded
+it; it is allowed only with origin = "bootstrap", only for the owner (a person), and the story is never placed.
+satelle story done ID --revision SHA does the same for a bootstrap story raised earlier. With no shape declared
+a story is a title and any sections. A file never fails to parse for its headings: a heading inside a code fence
+is text, one named like a front-matter key (## Tags) stays body text only, and a repeated heading gathers every
+occurrence into its one field; the fields gate judges what a kind needs.
+
+EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
+
+~~~toml
+# .satelle/kinds/story.toml
+description = "One behaviour: who wants what and why, proven by numbered Given/When/Then scenarios."
+criteria = "Acceptance criteria"
+criterion = '(?is)^given\b.+\bwhen\b.+\bthen\b\s*\S'
+categories = ["feature", "fix", "chore", "docs", "process"]
+require_category = true
+tags = []
+
+[[sections]]
+heading = "Description"
+required = true
+matches = '(?is)\bas an? .+\bI want\b.+\bso that\b\s*\S'
+template = "As a <role>, I want <one capability>, so that <the outcome it serves>."
+
+[[sections]]
+heading = "Acceptance criteria"
+required = true
+template = "1. Given <a context>, when <an action>, then <an observable outcome>."
+
+[[sections]]
+heading = "Out of scope"
+~~~
+
+~~~toml
+# .satelle/gates.toml
+[gates]
+story-shape = { kind = "check", builtin = "fields", shape = true }
+~~~
+
+    satelle story template > stories/lease-holder.md   # fill it in
+    satelle story new stories/lease-holder.md           # prints sto_1a2b3c4d and writes id into the file
     git add stories/lease-holder.md && git commit -m "Story: lease holder in status"
-    satelle status --json                       # the story with its state, station and route
+    satelle story list --tag surface:cli --state queued
 
 DIAGNOSTICS
 
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "already raised": the file, its path or its content is in the ledger; write a new file for new work.
 "several workflows carry kind story": name one with workflow = "..." or set members.<m>.default_workflow.
+would_refuse on story-shape: the finding names the failing fields and cites the criteria (AC2) that fail.
+validate: a kinds/ file with a reserved or repeated section, a criteria section not declared, a bad expression,
+or shape = true where the kind declares no shape.
+
+STATUS IN THIS BUILD: stories only; satelle story new raises kind story, and template prints other declared kinds
+for reference. Criteria are numbered at placement, so an unplaced story shows none until a policy places it.

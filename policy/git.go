@@ -40,10 +40,10 @@ func loadRevision(repo, rev string) (*Policy, error) {
 	for entry := range strings.SplitSeq(string(tree), "\x00") {
 		meta, file, ok := strings.Cut(entry, "\t")
 		name := strings.TrimPrefix(file, ".satelle/")
-		if !ok || (!processFile(name) && name != "workflows") {
+		if !ok || (!processFile(name) && name != "workflows" && name != "kinds") {
 			continue
 		}
-		if !strings.HasPrefix(meta, "100") || name == "workflows" {
+		if !strings.HasPrefix(meta, "100") || name == "workflows" || name == "kinds" {
 			return nil, invalid(name, "file", "expected a regular file under .satelle/")
 		}
 		files = append(files, name)

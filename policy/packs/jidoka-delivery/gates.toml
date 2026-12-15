@@ -1,6 +1,7 @@
 [gates]
-story-shape = { kind = "check", builtin = "fields", fields = [
-  { field = "intent", op = "present" }, { field = "acceptance", op = "matches", value = "(?m)^- Given .+ when .+ then " } ] }
+# story-shape checks the story against its kind's shape (kinds/story.toml):
+# sections, Given/When/Then criteria, category and tags. Add fields = [...] for more.
+story-shape = { kind = "check", builtin = "fields", shape = true }
 scope = { kind = "check", builtin = "scope" }
 unit = { kind = "check", command = "test", timeout = "15m" }
 vet = { kind = "check", command = "vet" }

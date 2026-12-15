@@ -58,9 +58,9 @@ func Load(repo, rev string) (*Policy, error) {
 // LoadFS decodes an example or a working tree rooted at the .satelle directory.
 func LoadFS(dir fs.FS) (*Policy, error) {
 	var files []string
-	for _, parent := range []string{".", "workflows"} {
+	for _, parent := range []string{".", "workflows", "kinds"} {
 		entries, err := fs.ReadDir(dir, parent)
-		if parent == "workflows" && errors.Is(err, fs.ErrNotExist) {
+		if parent != "." && errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -68,7 +68,7 @@ func LoadFS(dir fs.FS) (*Policy, error) {
 		}
 		for _, e := range entries {
 			name := path.Join(parent, e.Name())
-			if e.Type()&fs.ModeSymlink != 0 && (name == "workflows" || processFile(name)) {
+			if e.Type()&fs.ModeSymlink != 0 && (name == "workflows" || name == "kinds" || processFile(name)) {
 				return nil, invalid(name, "file", "policy declarations cannot be symlinks")
 			}
 			if processFile(name) {
@@ -87,7 +87,8 @@ func processFile(name string) bool {
 	case "satelle.toml", "agents.toml", "gates.toml", "requests.toml":
 		return true
 	}
-	return path.Dir(name) == "workflows" && strings.HasSuffix(name, ".toml") && !strings.HasSuffix(name, ".local.toml")
+	dir := path.Dir(name)
+	return (dir == "workflows" || dir == "kinds") && strings.HasSuffix(name, ".toml") && !strings.HasSuffix(name, ".local.toml")
 }
 
 func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
@@ -112,6 +113,17 @@ func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
 			if err := decode(name, b, dst); err != nil {
 				return nil, err
 			}
+			continue
+		}
+		if path.Dir(name) == "kinds" {
+			var shape kernel.Shape
+			if err := decode(name, b, &shape); err != nil {
+				return nil, err
+			}
+			if p.Shapes == nil {
+				p.Shapes = map[string]kernel.Shape{}
+			}
+			p.Shapes[strings.TrimSuffix(path.Base(name), ".toml")] = shape
 			continue
 		}
 		var flow kernel.Flow

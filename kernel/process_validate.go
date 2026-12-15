@@ -23,10 +23,12 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		}
 		out = append(out, diagnoseMode(file, "mode", f.Mode)...)
 		out = append(out, p.diagnoseWork(file, f, auth)...)
+		out = append(out, p.diagnoseShapeGates(file, f)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}
 	_, kinds := p.Kinds()
 	out = append(out, kinds...)
+	out = append(out, p.diagnoseShapes()...)
 	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
 		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
 	}
