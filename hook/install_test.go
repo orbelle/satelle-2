@@ -103,7 +103,7 @@ func TestInstallMergesIdempotentlyAndUninstallRemovesOnlyOurs(t *testing.T) {
 	// item 3), and the launch settings carry every applied hook as well as
 	// the autoMode block, so a launched session is wired whatever its branch
 	// tracks.
-	if post := cfg["hooks"].(map[string]any)["PostToolUse"]; post == nil || !strings.Contains(fmt.Sprint(post), "hook claude PostToolUse") {
+	if post := cfg["hooks"].(map[string]any)["PostToolUse"]; post == nil || !strings.Contains(fmt.Sprint(post), "hook-v2 claude PostToolUse") {
 		t.Fatalf("PostToolUse not registered under an applied policy: %v", cfg["hooks"])
 	}
 	auto := mustRead(t, res.AutoSettings)
@@ -111,7 +111,7 @@ func TestInstallMergesIdempotentlyAndUninstallRemovesOnlyOurs(t *testing.T) {
 		t.Fatalf("auto-mode settings: %s at %s", auto, res.AutoSettings)
 	}
 	for _, ev := range AppliedEvents {
-		if !strings.Contains(auto, "hook claude "+ev) {
+		if !strings.Contains(auto, "hook-v2 claude "+ev) {
 			t.Fatalf("launch settings lack the %s hook: %s", ev, auto)
 		}
 	}
