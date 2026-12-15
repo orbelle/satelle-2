@@ -1,0 +1,151 @@
+// Package frame is the monitor model (SPEC 16, appendix A.7): the one view
+// that satelle status --json prints and satelle tui will render.
+package frame
+
+import (
+	"sort"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type Frame struct {
+	Factory string `json:"factory"`
+	Policy  string `json:"policy"`
+	Mode    string `json:"mode"`
+	Hub     Hub    `json:"hub"`
+	At      string `json:"at"`
+	View    string `json:"view"`
+	// Ledger is not in A.7; it lets a reader check which head it saw.
+	Ledger    Ledger     `json:"ledger"`
+	Stories   []Story    `json:"stories"`
+	Approvals []Approval `json:"approvals"`
+}
+
+type Hub struct {
+	OK    bool  `json:"ok"`
+	AgeMS int64 `json:"age_ms"`
+}
+
+type Ledger struct {
+	Schema int    `json:"schema"`
+	HubID  string `json:"hub_id"`
+	Seq    uint64 `json:"seq"`
+	Head   string `json:"head"`
+}
+
+type Story struct {
+	ID          string   `json:"id"`
+	Member      string   `json:"member"`
+	Title       string   `json:"title"`
+	State       string   `json:"state"`
+	Station     string   `json:"station"`
+	Round       int      `json:"round"`
+	Route       []string `json:"route"`
+	Progress    float64  `json:"progress"`
+	Who         *Who     `json:"who"`
+	Waiting     *string  `json:"waiting"`
+	WouldRefuse int      `json:"would_refuse"`
+}
+
+type Who struct {
+	Agent   string `json:"agent"`
+	Host    string `json:"host"`
+	Session string `json:"session"`
+}
+
+// Approval is a forwarded request; none exist before the Andon stage.
+type Approval struct {
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Item     string   `json:"item"`
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+}
+
+// Settings come from the repository (satelle.toml), not the ledger.
+type Settings struct {
+	Factory, Mode, Policy string
+	Now                   time.Time
+}
+
+// Build folds one frame from a snapshot. Kernel stories come first in the
+// order raised; items of the v2 compiled substrate follow, by ID.
+func Build(s *factory.State, set Settings) Frame {
+	if set.Factory == "" {
+		set.Factory = s.Config.Name
+	}
+	if set.Mode == "" {
+		set.Mode = "observe"
+	}
+	if set.Now.IsZero() {
+		set.Now = time.Now()
+	}
+	seq, head := ledger.Head(s.Events)
+	f := Frame{
+		Factory: set.Factory, Policy: set.Policy, Mode: set.Mode,
+		Hub: Hub{OK: true}, At: set.Now.UTC().Format(time.RFC3339), View: "all",
+		Ledger:  Ledger{Schema: s.Schema, HubID: s.HubID, Seq: seq, Head: head},
+		Stories: []Story{}, Approvals: []Approval{},
+	}
+	claims := map[string]factory.Event{}
+	for _, e := range s.Events {
+		if e.Operation == "claim" {
+			claims[e.Subject] = e
+		}
+	}
+	for _, it := range s.Stories() {
+		f.Stories = append(f.Stories, story(s, it, claims, set.Now))
+	}
+	var legacy []string
+	for id, it := range s.Items {
+		if it.Kind == "" {
+			legacy = append(legacy, id)
+		}
+	}
+	sort.Strings(legacy)
+	for _, id := range legacy {
+		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
+	}
+	return f
+}
+
+func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
+	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued"}
+	if it.Kind == "" { // v2 compiled substrate
+		st.Member = it.Repo
+		if st.Title == "" {
+			st.Title = it.Fields["intent"]
+		}
+		flow := s.Config.Flow
+		if s.Config.Substrate == factory.Workflows {
+			flow = s.Config.Workflows[it.Repo]
+		}
+		for at, seen := flow.Start, map[string]bool{}; at != "" && !seen[at]; at = flow.Stations[at].Next {
+			seen[at] = true
+			st.Route = append(st.Route, at)
+		}
+		for i, name := range st.Route {
+			if name == it.Station {
+				st.Progress = float64(i) / float64(len(st.Route))
+			}
+		}
+		station, declared := flow.Stations[it.Station]
+		switch {
+		case it.Cancelled:
+			st.State = "cancelled"
+		case it.Hold != nil:
+			st.State = "held"
+		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
+			st.State = "running"
+		case declared && station.Next == "":
+			st.State, st.Progress = "done", 1
+		}
+	}
+	if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
+		c := claims[it.ID]
+		st.Who = &Who{Agent: it.Lease.Owner, Host: c.Host, Session: c.Session}
+	}
+	return st
+}
