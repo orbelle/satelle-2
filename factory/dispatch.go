@@ -3,7 +3,7 @@ package factory
 import (
 	"fmt"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Dispatch is a selector, not a privileged transition. Each pool participant
@@ -14,6 +14,12 @@ var deliveryRoles = map[string]string{
 }
 
 func checkGate(s *State, actor, op string, automatic bool) error {
+	if s.Blank {
+		return ErrBlank
+	}
+	if s.Config.Substrate == Workflows {
+		return ErrDeliveryOnly
+	}
 	gate := s.Config.Delivery[op]
 	if automatic && (!gate.Automatic || s.Authority[actor].Person) {
 		return ErrIdle

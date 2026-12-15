@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // Run the actual checker against a throwaway module. Its synthetic passing
 // tests exercise the tool only; they never count as product acceptance.
 func TestReleaseChecker(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "check-goals")
+	root := testutil.TempDir(t)
+	bin := testutil.Executable(root, "check-goals")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/check-goals").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

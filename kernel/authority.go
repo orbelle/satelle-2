@@ -1,6 +1,22 @@
 package kernel
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// GuardTool evaluates only the declared station's grant. The host must
+// independently establish the actor, current station and live assignment.
+func GuardTool(auth Authority, actor string, station Station, tool string) error {
+	if err := Require(auth, actor, station.Role); err != nil {
+		return err
+	}
+	if strings.TrimSpace(tool) == "" || !slices.Contains(station.Tools, tool) {
+		return fmt.Errorf("tool %q is not declared for this station", tool)
+	}
+	return nil
+}
 
 // Require verifies that an actor has a declared authority role.
 func Require(auth Authority, actor, role string) error {

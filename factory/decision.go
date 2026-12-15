@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (

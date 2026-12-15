@@ -2,7 +2,7 @@
 
 ## Mandate
 
-Build Satelle 2 from first principles in `orbelle/satelle.2`. Optimise for
+Build Satelle 2 from first principles in this repository. Optimise for
 quality at the source, unattended normal work and the simplest mechanism that
 works across factories. The original objective remains authoritative through
 decomposition, integration and release. A green backlog is not a product.

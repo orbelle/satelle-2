@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
-	"github.com/orbelle/satelle.2/kernel"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func missingFormat(t *testing.T, f *factory.Factory, id string) {
@@ -361,7 +362,7 @@ func TestG07(t *testing.T) {
 
 func newDecisionFactory(t *testing.T) *factory.Factory {
 	t.Helper()
-	forge := t.TempDir()
+	forge := testutil.TempDir(t)
 	cfg := factory.DefaultConfig("decision-acceptance", forge)
 	intake := cfg.Flow.Stations["intake"]
 	intake.Checks = append(intake.Checks, kernel.Check{Field: "format", Op: "equal", Value: "standard"})
@@ -380,7 +381,7 @@ func newDecisionFactory(t *testing.T) *factory.Factory {
 	reviewer2 := auth["reviewer2"]
 	reviewer2.Person = true
 	auth["reviewer2"] = reviewer2
-	f, err := factory.Create(t.TempDir(), cfg, auth)
+	f, err := factory.Create(testutil.TempDir(t), cfg, auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +408,7 @@ func cloneFactory(t *testing.T, f *factory.Factory) *factory.Factory {
 	if err := json.Unmarshal(data, &cloned); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}

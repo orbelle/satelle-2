@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestBuildAdoptionPlanPreservesSchemaOneState(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	sourceDir := filepath.Join(root, "source")
 	stageDir := filepath.Join(root, "stage")
 	state := adoptionTestState(t, filepath.Join(root, "forge"))
@@ -46,7 +48,7 @@ func TestBuildAdoptionPlanPreservesSchemaOneState(t *testing.T) {
 }
 
 func TestBuildAdoptionPlanReportsWrongSchema(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	state := adoptionTestState(t, filepath.Join(root, "forge"))
 	state.Schema = Schema
 
@@ -60,7 +62,7 @@ func TestBuildAdoptionPlanReportsWrongSchema(t *testing.T) {
 }
 
 func TestValidateAdoptionDirsRejectsNestedDirectories(t *testing.T) {
-	root := t.TempDir()
+	root := testutil.TempDir(t)
 	sourceDir := filepath.Join(root, "source")
 	stageDir := filepath.Join(sourceDir, "stage")
 

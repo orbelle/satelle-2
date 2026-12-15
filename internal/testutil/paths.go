@@ -1,0 +1,27 @@
+// Package testutil supplies platform-native disposable paths for real I/O tests.
+package testutil
+
+import (
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+// TempDir retains testing's automatic cleanup, but uses the real location of
+// a system temp directory (e.g. macOS /var -> /private/var). Never relax
+// the production rule against symlinked forge and adoption bindings.
+func TempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func Executable(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
+}

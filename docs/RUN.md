@@ -2,7 +2,7 @@
 
 ## Finish the greeting example
 
-Continue in the same Bash session as the [README](../README.md#start-here).
+Continue in the same Bash session as the [delivery example](../README.md#optional-delivery-example).
 The `en` story has passed intake and planning. The commands below use a
 trusted local owner's ability to exercise each role. Do not give worker
 machines access to the authority directory or use these sample identities
@@ -51,7 +51,7 @@ as `evaluator`. As `worker`, send
 Run two worker steps and one reviewer step, then repeat shared delivery
 with a **new** candidate ID. Do not edit the goal, ledger or old proposal.
 
-## Declare a factory
+## Declare a delivery factory
 
 `bin/satelle -forge "$root/forge" example` prints a complete JSON configuration.
 For a second factory, save a copy, choose a new `Name`, set `Repositories`
@@ -63,21 +63,22 @@ two-repository example.
 
 ```bash
 bin/satelle -config factory.json diagnose
-bin/satelle -dir "$root/second" -config factory.json -authority principals.json init
+bin/satelle -dir "$root/second" init
+bin/satelle -dir "$root/second" -config factory.json -authority principals.json commission
 bin/satelle -dir "$root/second" -actor admin-user -config factory.json configure
 ```
 
-`diagnose` checks the flow graph without edits. `init` and `configure`
-also enforce substrate gates and verify new bindings. The optional
-`principals.json` replaces all [default principals](INTERFACES.md). It is
+`diagnose` checks the flow graph without edits. `commission` and `configure`
+also enforce substrate gates and verify new bindings. The required
+`principals.json` supplies the entire authority; it inherits no sample roles. It is
 a map such as `{"admin-user":{"Person":true,"Roles":["admin","operator"]},"machine-a":{"Roles":["worker"]}}`.
-Add separate principals for the remaining roles before initialisation.
+Add separate principals for the remaining roles before commissioning.
 Factory configuration cannot grant a role. `configure` is local and
 requires the admin role; use it only for intentional changes.
 
 ## Offer workers from local or remote hosts
 
-Use one authority on one Linux host. For multiple machines, run
+Use one authority on one [supported host](PLATFORMS.md). For multiple machines, run
 [satelle-server-2](SERVER.md) there with a trusted `-test-runner`, TLS
 and distinct per-actor credentials. Workers need only their own token,
 the client and their own adapters. For example:

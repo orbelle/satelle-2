@@ -15,7 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle.2/factory"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // These modules are a disposable application's inputs. Its trusted local
@@ -104,11 +105,11 @@ func deliveryDigest(value any) string {
 
 func deliveryNewFactory(t *testing.T, customize func(*factory.Config)) (*factory.Factory, *deliveryFixtureRunner) {
 	t.Helper()
-	cfg := factory.DefaultConfig("disposable-delivery", t.TempDir())
+	cfg := factory.DefaultConfig("disposable-delivery", testutil.TempDir(t))
 	if customize != nil {
 		customize(&cfg)
 	}
-	f, err := factory.Create(filepath.Join(t.TempDir(), "authority"), cfg, factory.DefaultAuthority())
+	f, err := factory.Create(filepath.Join(testutil.TempDir(t), "authority"), cfg, factory.DefaultAuthority())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,9 +22,9 @@ func TestContract(t *testing.T) {
 }
 
 func TestEvidence(t *testing.T) {
-	const unit = `{"Action":"pass","Package":"github.com/orbelle/satelle.2/kernel","Test":"TestRule"}`
-	const integration = `{"Action":"pass","Package":"github.com/orbelle/satelle.2/integration","Test":"TestFlow"}`
-	const goal = `{"Action":"pass","Package":"github.com/orbelle/satelle.2/acceptance","Test":"TestG01"}`
+	const unit = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/kernel","Test":"TestRule"}`
+	const integration = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/integration","Test":"TestFlow"}`
+	const goal = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/acceptance","Test":"TestG01"}`
 	const all = unit + integration + goal
 	for _, tc := range []struct {
 		name, input string
