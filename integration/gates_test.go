@@ -41,8 +41,10 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 `)
 	writeFile(t, filepath.Join(root, "denied"), "old\n")
 	base := commit(t, root, "applied")
-	if out := c.expect(0, root, "policy", "apply", base); !strings.Contains(out, `check "probe" resolves to enforce but runs in observe mode`) {
-		t.Fatalf("missing enforcement advisory: %s", out)
+	// S10: an enforce check is enforced by the driver's gate results, so
+	// apply no longer warns that it runs in observe mode.
+	if out := c.expect(0, root, "policy", "apply", base); strings.Contains(out, "resolves to enforce") {
+		t.Fatalf("stale enforcement advisory: %s", out)
 	}
 	f, err := factory.Open(filepath.Join(project, "runtime"))
 	if err != nil {
@@ -110,9 +112,11 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 	if err != nil {
 		t.Fatal(err)
 	}
-	var actions []string
+	var actions, moves []string
 	for _, e := range s.Events {
 		switch e.Operation {
+		case factory.OpReturn, factory.OpHold:
+			moves = append(moves, e.Operation)
 		case factory.OpWouldRefuse:
 			var observation struct {
 				Gate        string
@@ -136,8 +140,12 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 		}
 	}
 	it := s.Items[id]
-	if it.Hold != nil || len(it.Completed) != 3 || it.Rejections["check"] != 2 || strings.Join(actions, ",") != "return:check,return:check,hold:,hold:" {
-		t.Fatalf("%+v %v", it, actions)
+	// S10: the enforce check (probe) returns the story within its rounds
+	// and then holds it, for real; the observe check (inside) is only
+	// recorded as what it would have done.
+	if it.Hold == nil || it.Hold.Obligation != "probe" || len(it.Completed) != 1 || it.Rejections["check"] != 2 ||
+		strings.Join(actions, ",") != "return:check,hold:" || strings.Join(moves, ",") != "item.return,hold" {
+		t.Fatalf("%+v %v %v", it, actions, moves)
 	}
 	if after := git(t, root, "worktree", "list", "--porcelain"); before != after {
 		t.Fatalf("wrong checkout registrations: before %s, after %s", before, after)

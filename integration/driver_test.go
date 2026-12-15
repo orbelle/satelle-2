@@ -1,0 +1,493 @@
+package integration
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+// Stage 7 (S10): satelle serve drives stories with no person typing a
+// transition. The agent is an external boundary: a fake agent script,
+// launched through the launchers agents.toml declares, works the story
+// through the real CLI (satelle commit, push, done).
+
+// fakeAgent works one story in its worktree. Its behaviour per story comes
+// from behaviour-<item> in its directory: work (default), die (exit without
+// done), broken-once (commit a file the unit gate rejects, and remove it
+// when the prompt carries that finding) or wait-peer (start only once
+// another story's session has started too).
+const fakeAgent = `#!/bin/sh
+set -e
+dir=%s
+printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
+behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
+echo "fake agent: $SATELLE_ITEM epoch $SATELLE_EPOCH in $PWD: $behaviour"
+case "$behaviour" in
+die) exit 3 ;;
+broken-once)
+	if grep -q "unit: unit-broken" "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"; then git rm -q broken; else echo x > broken; git add broken; fi ;;
+wait-peer)
+	touch "$dir/started-$SATELLE_ITEM"
+	i=0
+	while [ "$(ls "$dir" | grep -c '^started-')" -lt 2 ]; do
+		i=$((i+1)); [ $i -gt 400 ] && { echo "no peer started"; exit 4; }
+		sleep 0.05
+	done ;;
+esac
+echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
+git add "work-$SATELLE_ITEM.txt"
+"$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
+"$SATELLE_BIN" push
+"$SATELLE_BIN" done
+`
+
+// fakeManager is a terminal manager: it starts the launch command in the
+// background and returns at once; the session lives while its pid does.
+const fakeManager = `#!/bin/sh
+name=$1
+shift
+"$@" > %[1]s/$name.out 2>&1 &
+echo $! > %[1]s/$name.pid
+`
+
+type driverFixture struct {
+	c                *cli
+	repo, project    string
+	agentDir, wtRoot string
+}
+
+// driverRepo is a control repository whose member self is worked by the
+// driver: backlog (story shape) -> code (task code, pool) -> unit (enforce)
+// -> approval (judge and approval) -> approved. The default launcher is
+// a terminal manager: manager says whether it is installed (a fake one) or
+// missing (headless is the fallback).
+func driverRepo(t *testing.T, manager bool) *driverFixture {
+	t.Helper()
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
+		t.Setenv(k, v)
+	}
+	c := newCLI(t)
+	x := &driverFixture{c: c, repo: filepath.Join(testutil.TempDir(t), "app"), agentDir: testutil.TempDir(t)}
+	x.project = filepath.Join(x.repo, ".satelle")
+	x.wtRoot = filepath.Join(filepath.Dir(x.repo), "app-wt")
+	agent := filepath.Join(x.agentDir, "agent.sh")
+	writeFile(t, agent, fmt.Sprintf(fakeAgent, x.agentDir))
+	hc := filepath.Join(x.agentDir, "missing-manager")
+	if manager {
+		hc = filepath.Join(x.agentDir, "manager.sh")
+		writeFile(t, hc, fmt.Sprintf(fakeManager, x.agentDir))
+	}
+	for _, p := range []string{agent, hc} {
+		_ = os.Chmod(p, 0o755)
+	}
+	if err := os.Mkdir(x.repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, x.repo, "init", "-q", "-b", "main")
+	c.expect(0, x.repo, "init")
+	writeFile(t, filepath.Join(x.project, "satelle.toml"), `name = "app"
+mode = "observe"
+
+[members.self]
+origin = "git@example.com:app.git"
+
+[members.self.commands]
+unit = 'if test -e broken; then echo "SATELLE-FINDING unit-broken the file broken must not exist"; exit 1; fi'
+
+[driver]
+max_parallel = 2
+`)
+	writeFile(t, filepath.Join(x.project, "agents.toml"), fmt.Sprintf(`[launchers]
+default = "hc"
+fallback = "headless"
+hc = { start = [%q, "{session}", "{launch}"], alive = ["sh", "-c", "kill -0 $(cat %s/{session}.pid) 2>/dev/null"] }
+
+[agents.claude]
+harness = "fake"
+family = "anthropic"
+cost = "low"
+suited_to = ["code"]
+max_risk = "medium"
+max_parallel = 2
+launch = [%q, "{prompt}"]
+
+[agents.pricey]
+harness = "fake"
+family = "anthropic"
+cost = "high"
+suited_to = ["code"]
+max_risk = "high"
+launch = [%q, "{prompt}"]
+
+[agents.grok]
+harness = "fake"
+family = "xai"
+suited_to = ["review"]
+max_risk = "high"
+read_only = true
+launch = [%q, "{prompt}"]
+
+[rosters]
+code-review = ["grok"]
+`, hc, x.agentDir, agent, agent, agent))
+	writeFile(t, filepath.Join(x.project, "gates.toml"), `[gates]
+story-shape = { kind = "check", builtin = "fields", shape = true }
+scope = { kind = "check", builtin = "scope" }
+unit = { kind = "check", command = "unit", mode = "enforce" }
+review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
+approve = { kind = "approval", role = "reviewer" }
+`)
+	writeFile(t, filepath.Join(x.project, "kinds", "story.toml"), `criteria = "Acceptance criteria"
+[[sections]]
+heading = "Description"
+required = true
+[[sections]]
+heading = "Acceptance criteria"
+required = true
+`)
+	writeFile(t, filepath.Join(x.project, "workflows", "delivery.toml"), `name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "backlog"
+
+[stations]
+backlog = { gates = ["story-shape"], next = "code" }
+unit = { gates = ["unit"], return = "code", rounds = 3, next = "approval" }
+approval = { gates = ["review", "approve"], return = "code", rounds = 3, next = "approved" }
+approved = { wait = "candidate", next = "done" }
+done = { terminal = true }
+
+[stations.code]
+role = "developer"
+task = "code"
+risk = "medium"
+skill = "coder"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**"]
+commands = ["unit"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "unit"
+`)
+	writeFile(t, filepath.Join(x.project, "constitution.md"), "CONSTITUTION-TEXT: stop at the source.\n")
+	writeFile(t, filepath.Join(x.project, "principles", "small-steps.md"), "PRINCIPLE-TEXT: one behaviour per commit.\n")
+	writeFile(t, filepath.Join(x.project, "skills", "coder.md"), "+++\nprinciples = [\"small-steps\"]\n+++\nSKILL-TEXT: write the test first.\n")
+	writeFile(t, filepath.Join(x.project, "skills", "code-review.md"), "+++\nrubric = [\"acceptance-unmet\"]\n+++\nReview.\n")
+	c.expect(0, x.repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
+	c.expect(0, x.repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
+	commit(t, x.repo, "delivery policy")
+	c.expect(0, x.repo, "policy", "apply", "main")
+	origin := filepath.Join(filepath.Dir(x.repo), "origin.git")
+	git(t, filepath.Dir(x.repo), "init", "-q", "--bare", "-b", "main", origin)
+	git(t, x.repo, "remote", "add", "origin", origin)
+	git(t, x.repo, "push", "-q", "origin", "main")
+	c.expect(0, x.repo, "member", "add", "self", "--checkout", x.repo, "--worktrees", x.wtRoot)
+	return x
+}
+
+// story raises a story as the agent principal (intake), with a behaviour
+// for the fake agent.
+func (x *driverFixture) story(t *testing.T, title, behaviour string) string {
+	t.Helper()
+	file := writeTemp(t, fmt.Sprintf(`+++
+title = %q
++++
+## Description
+As an operator, I want %s, so that I can see it.
+
+## Acceptance criteria
+1. Given a leased story, when I run status, then the holder is shown.
+2. Given a free story, when I run status, then no holder is shown.
+`, title, title))
+	id := strings.TrimSpace(x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
+	if behaviour != "" {
+		writeFile(t, filepath.Join(x.agentDir, "behaviour-"+id), behaviour)
+	}
+	return id
+}
+
+func (x *driverFixture) serve(t *testing.T, args ...string) string {
+	t.Helper()
+	return x.c.expect(0, x.repo, append([]string{"serve", "--once"}, args...)...)
+}
+
+// until runs serve --once until done holds for the snapshot, at most n times.
+func (x *driverFixture) until(t *testing.T, n int, done func(*factory.State) bool, args ...string) (*factory.State, string) {
+	t.Helper()
+	var log strings.Builder
+	for range n {
+		log.WriteString(x.serve(t, args...))
+		if s := snapshotOf(t, x.project); done(s) {
+			return s, log.String()
+		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(x.project, "runtime", "logs", "*.log"))
+	for _, p := range logs {
+		b, _ := os.ReadFile(p)
+		fmt.Fprintf(&log, "--- %s\n%s", filepath.Base(p), b)
+	}
+	t.Fatalf("not reached after %d sweeps:\n%s", n, log.String())
+	return nil, ""
+}
+
+func evidenceOf[T any](t *testing.T, s *factory.State, op, id string) []T {
+	t.Helper()
+	var out []T
+	for _, e := range s.Events {
+		if e.Operation == op && e.Subject == id {
+			var v T
+			if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil {
+				t.Fatalf("%s: %v", op, err)
+			}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+type launchRecord struct {
+	Agent, Launcher, Fallback, Prompt, Situation, Session, Worktree string
+}
+
+func (x *driverFixture) prompt(t *testing.T, id string, epoch int) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(x.agentDir, fmt.Sprintf("prompt-%s-%d.txt", id, epoch)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func atJudge(id string) func(*factory.State) bool {
+	return func(s *factory.State) bool {
+		it := s.Items[id]
+		return it.Station == "approval" && it.CheckWait != nil
+	}
+}
+
+// G14 up to the first judge station: one story from intake to the judge
+// station, every transition the driver's, the agent selected from the pool
+// with its reasons, launched through the fallback launcher with the exact
+// prompt recorded, and the judge wait shown in the frame.
+func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
+	x := driverRepo(t, false)
+	id := x.story(t, "the lease holder", "")
+	before := len(snapshotOf(t, x.project).Events)
+	s, log := x.until(t, 6, atJudge(id))
+	it := s.Items[id]
+	if it.CheckWait.Cause != "judge gates not built" || it.Hold != nil || it.Rejections["unit"] != 0 {
+		t.Fatalf("at the judge station: %+v\n%s", it, log)
+	}
+	if !slices.Equal(it.Completed, []string{"backlog", "code", "unit"}) {
+		t.Fatalf("completed %v", it.Completed)
+	}
+	// No event after intake is a person's: claims are the agent's, gates
+	// and moves Satelle's.
+	for _, e := range s.Events[before:] {
+		if e.ActorKind == ledger.KindPerson {
+			t.Fatalf("a person's event: %+v", e)
+		}
+		switch e.Operation {
+		case "claim", "push", factory.OpPresent:
+			if e.Actor != "claude" || e.ActorKind != ledger.KindAgent {
+				t.Fatalf("%s by %s (%s)", e.Operation, e.Actor, e.ActorKind)
+			}
+		case factory.OpSelected, factory.OpLaunch, factory.OpGateResult, factory.OpAdvance:
+			if e.Actor != "satelle" {
+				t.Fatalf("%s by %s", e.Operation, e.Actor)
+			}
+		}
+	}
+	// Selection: the cheapest suited agent with a principal; the reasons
+	// the others were dropped are recorded.
+	type selection struct {
+		Chosen, Why, Rule, Task, Risk string
+		Candidates                    []struct{ Agent, Dropped string }
+	}
+	sels := evidenceOf[selection](t, s, factory.OpSelected, id)
+	if len(sels) != 1 || sels[0].Chosen != "claude" || sels[0].Task != "code" || sels[0].Risk != "medium" || sels[0].Rule == "" {
+		t.Fatalf("selection: %+v", sels)
+	}
+	dropped := map[string]string{}
+	for _, c := range sels[0].Candidates {
+		dropped[c.Agent] = c.Dropped
+	}
+	if !strings.Contains(dropped["pricey"], "no agent principal") || !strings.Contains(dropped["grok"], "not suited") || dropped["claude"] != "" {
+		t.Fatalf("candidates: %+v", sels[0].Candidates)
+	}
+	// Launch: the terminal manager is missing, so headless; the prompt the
+	// agent received is exactly the recorded blob.
+	launches := evidenceOf[launchRecord](t, s, factory.OpLaunch, id)
+	if len(launches) != 1 || launches[0].Launcher != "headless" || !strings.Contains(launches[0].Fallback, "not installed") ||
+		launches[0].Situation != "fresh" || launches[0].Worktree != filepath.Join(x.wtRoot, id) {
+		t.Fatalf("launch: %+v", launches)
+	}
+	prompt := x.prompt(t, id, 1)
+	if factory.BlobDigest([]byte(prompt)) != launches[0].Prompt {
+		t.Fatalf("the recorded prompt %s is not what the session got", launches[0].Prompt)
+	}
+	for _, want := range []string{"CONSTITUTION-TEXT", "PRINCIPLE-TEXT", "SKILL-TEXT", "the lease holder", "As an operator",
+		"AC1: Given a leased story", "AC2: Given a free story", "\".satelle/**\"", "unit: if test -e broken", "satelle done", "story/" + id} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("the prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	// Gates ran on the presented revision; the judge wait is recorded once.
+	results := evidenceOf[factory.CheckResult](t, s, factory.OpGateResult, id)
+	var got []string
+	for _, r := range results {
+		got = append(got, r.Gate+"="+r.Result)
+	}
+	if strings.Join(got, ",") != "story-shape=pass,scope=pass,unit=pass,review=wait" {
+		t.Fatalf("gate results: %v", got)
+	}
+	n := len(s.Events)
+	x.serve(t)
+	if after := snapshotOf(t, x.project); len(after.Events) != n {
+		t.Fatalf("a repeated judge wait was recorded again: %v", after.Events[n:])
+	}
+	var fr frame.Frame
+	if err := json.Unmarshal([]byte(x.c.expect(0, x.repo, "status", "--json")), &fr); err != nil {
+		t.Fatal(err)
+	}
+	if st := fr.Stories[0]; st.State != "waiting" || st.Station != "approval" || st.Waiting == nil || !strings.Contains(*st.Waiting, "judge gates not built") {
+		t.Fatalf("frame: %+v", st)
+	}
+}
+
+// Two stories run at once, each in its own worktree: each fake session
+// waits until the other has started, so both must be running together.
+func TestServeRunsStoriesInParallel(t *testing.T) {
+	x := driverRepo(t, false)
+	a := x.story(t, "first", "wait-peer")
+	b := x.story(t, "second", "wait-peer")
+	s, log := x.until(t, 6, func(s *factory.State) bool { return atJudge(a)(s) && atJudge(b)(s) })
+	for _, id := range []string{a, b} {
+		l := evidenceOf[launchRecord](t, s, factory.OpLaunch, id)
+		if len(l) != 1 || l[0].Worktree != filepath.Join(x.wtRoot, id) {
+			t.Fatalf("%s launches: %+v\n%s", id, l, log)
+		}
+		if out, err := os.ReadFile(filepath.Join(x.project, "runtime", "logs", id+"-1.log")); err != nil || strings.Contains(string(out), "no peer") {
+			t.Fatalf("%s did not run beside the other: %s %v", id, out, err)
+		}
+	}
+}
+
+// An enforced unit gate rejects the presentation: the story returns to
+// code with the finding, the next session's prompt carries it (rework),
+// and the corrected presentation reaches the judge station.
+func TestServeReturnsARejectedStoryWithFindings(t *testing.T) {
+	x := driverRepo(t, false)
+	id := x.story(t, "rework", "broken-once")
+	s, log := x.until(t, 10, atJudge(id))
+	it := s.Items[id]
+	if it.Rejections["unit"] != 1 || it.Epoch != 2 {
+		t.Fatalf("rejections %v epoch %d\n%s", it.Rejections, it.Epoch, log)
+	}
+	type ret struct {
+		From, To string
+		Round    int
+		Failed   []struct {
+			Gate     string
+			Findings []factory.Finding
+		}
+	}
+	returns := evidenceOf[ret](t, s, factory.OpReturn, id)
+	if len(returns) != 1 || returns[0].From != "unit" || returns[0].To != "code" || returns[0].Round != 1 ||
+		len(returns[0].Failed) != 1 || returns[0].Failed[0].Findings[0].ID != "unit-broken" {
+		t.Fatalf("returns: %+v", returns)
+	}
+	if strings.Contains(x.prompt(t, id, 1), "Findings from the last failed presentation") {
+		t.Fatal("the first prompt has findings")
+	}
+	rework := x.prompt(t, id, 2)
+	for _, want := range []string{"Situation: rework", "Findings from the last failed presentation", "unit: unit-broken: the file broken must not exist"} {
+		if !strings.Contains(rework, want) {
+			t.Fatalf("the rework prompt lacks %q:\n%s", want, rework)
+		}
+	}
+}
+
+// claimLapsed leaves id leased to claude by a worker that vanished: a lease
+// whose expiry has passed.
+func (x *driverFixture) claimLapsed(t *testing.T, id string) {
+	t.Helper()
+	f, err := factory.Open(filepath.Join(x.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Clock = func() time.Time { return time.Now().Add(-time.Hour) }
+	if _, err := f.Claim("claude", factory.Claim{Item: id}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A lapsed lease is re-dispatched once, with the earlier session's log in a
+// resume context, through a terminal manager whose sessions outlive their
+// start command; a second lapse (the session ends without done) holds the
+// story as abandoned, and the frame shows it held.
+func TestServeRedispatchesALapsedLeaseThenHolds(t *testing.T) {
+	x := driverRepo(t, true)
+	ok := x.story(t, "resumed", "")
+	x.claimLapsed(t, ok)
+	s, log := x.until(t, 6, atJudge(ok), "--tick", "100ms")
+	lapses := evidenceOf[struct {
+		Cause  string
+		Epoch  int
+		Lapses int
+	}](t, s, factory.OpLapse, ok)
+	if len(lapses) != 1 || lapses[0].Cause != "lapsed" || lapses[0].Epoch != 1 || lapses[0].Lapses != 1 {
+		t.Fatalf("lapses: %+v\n%s", lapses, log)
+	}
+	l := evidenceOf[launchRecord](t, s, factory.OpLaunch, ok)
+	if len(l) != 1 || l[0].Launcher != "hc" || l[0].Situation != "resume" || l[0].Session != ok+"-2" {
+		t.Fatalf("launch: %+v", l)
+	}
+	if p := x.prompt(t, ok, 2); !strings.Contains(p, "## Resume") {
+		t.Fatalf("resume prompt: %s", p)
+	}
+	if _, err := os.Stat(filepath.Join(x.agentDir, ok+"-2.pid")); err != nil {
+		t.Fatalf("the manager did not start the session: %v", err)
+	}
+
+	gone := x.story(t, "abandoned", "die")
+	x.claimLapsed(t, gone)
+	x.serve(t, "--tick", "100ms")
+	s = snapshotOf(t, x.project)
+	it := s.Items[gone]
+	if it.Hold == nil || it.Hold.Obligation != "abandoned" || it.Lease != nil {
+		t.Fatalf("abandoned: %+v %+v", it.Hold, it.Lease)
+	}
+	causes := evidenceOf[struct{ Cause string }](t, s, factory.OpLapse, gone)
+	if len(causes) != 2 || causes[0].Cause != "lapsed" || causes[1].Cause != "ended" {
+		t.Fatalf("lapses: %+v", causes)
+	}
+	n := len(s.Events)
+	x.serve(t, "--tick", "100ms")
+	if after := snapshotOf(t, x.project); len(after.Events) != n {
+		t.Fatalf("a held story was dispatched again: %+v", after.Events[n:])
+	}
+	var fr frame.Frame
+	if err := json.Unmarshal([]byte(x.c.expect(0, x.repo, "status", "--json")), &fr); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range fr.Stories {
+		if st.ID == gone && (st.State != "held" || st.Obligation != "abandoned") {
+			t.Fatalf("frame: %+v", st)
+		}
+	}
+}
