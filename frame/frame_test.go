@@ -140,6 +140,59 @@ func TestDoneStoryKeepsItsHistoricalRoute(t *testing.T) {
 	}
 }
 
+// The frame exposes a story's tags, category and number of criteria; the
+// criteria are numbered at placement from the kind's shape.
+func TestFrameShowsTagsCategoryAndCriteria(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := factory.ParseStory([]byte("+++\ntitle = \"Tagged\"\ncategory = \"feature\"\ntags = [\"cli\", \"tui\"]\n+++\n## Acceptance criteria\n1. Given a when b then c\n2. Given d when e then f\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, err := f.NewStory("bob", st) // unplaced: no criteria numbered yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+		"backlog": {Next: "done"}, "done": {Terminal: true}}}
+	s, _ := f.Snapshot()
+	if got := Build(s, Settings{}).Stories[0]; got.Criteria != 0 || got.Category != "feature" || strings.Join(got.Tags, ",") != "cli,tui" {
+		t.Fatalf("unplaced: %+v", got)
+	}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow},
+			Shapes: map[string]kernel.Shape{"story": {Sections: []kernel.Section{{Heading: "Acceptance criteria"}}, Criteria: "Acceptance criteria"}}}
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, strings.Repeat("d4", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.NewStory("bob", factory.StoryFile{Title: "Plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	fr := Build(s, Settings{})
+	if got := fr.Stories[0]; got.ID != early.ID || got.Criteria != 2 || s.Items[early.ID].Criteria[1].ID != "AC2" {
+		t.Fatalf("placed at apply: %+v", got)
+	}
+	data, _ := json.Marshal(fr.Stories[1])
+	if fr.Stories[1].ID != plain.ID || !strings.Contains(string(data), `"tags":[],"category":"","criteria":0`) {
+		t.Fatalf("plain story: %s", data)
+	}
+	var placed factory.Event
+	for _, e := range s.Events {
+		if e.Operation == "item.place" && e.Subject == early.ID {
+			placed = e
+		}
+	}
+	if !strings.Contains(placed.Evidence, `"criteria":[{"id":"AC1","sha256":`) {
+		t.Fatalf("placement does not name the criteria: %+v", placed)
+	}
+}
+
 func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
 	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("press", testutil.TempDir(t)), factory.DefaultAuthority())
 	if err != nil {

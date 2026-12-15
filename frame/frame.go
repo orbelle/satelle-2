@@ -48,6 +48,11 @@ type Story struct {
 	Who         *Who     `json:"who"`
 	Waiting     *string  `json:"waiting"`
 	WouldRefuse int      `json:"would_refuse"`
+	// Tags, Category and Criteria (the number of acceptance criteria, AC1
+	// to AC<n>) come from the story file and its kind's shape.
+	Tags     []string `json:"tags"`
+	Category string   `json:"category"`
+	Criteria int      `json:"criteria"`
 }
 
 type Who struct {
@@ -148,7 +153,8 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 }
 
 func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
-	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued"}
+	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued",
+		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
 	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
 		switch flow, ok := s.Policy.Workflow(it.Workflow); {
 		case it.Done: // its route as it finished, never a later version's
