@@ -100,13 +100,27 @@ func Build(s *factory.State, set Settings) Frame {
 		Stories: []Story{}, Approvals: []Approval{},
 	}
 	claims := map[string]factory.Event{}
+	refusals := map[string]int{}
 	for _, e := range s.Events {
+		if e.Operation == factory.OpWouldRefuse {
+			refusals[e.Subject]++
+		}
 		if e.Operation == "claim" {
 			claims[e.Subject] = e
 		}
 	}
 	for _, it := range s.Stories() {
-		f.Stories = append(f.Stories, story(s, it, claims, set.Now))
+		row := story(s, it, claims, set.Now)
+		row.WouldRefuse = refusals[it.ID]
+		row.Round = it.Rejections[it.Station]
+		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
+			reason := w.Gate + ": " + w.Cause
+			if w.Reset != "" {
+				reason += " until " + w.Reset
+			}
+			row.State, row.Waiting = "waiting", &reason
+		}
+		f.Stories = append(f.Stories, row)
 	}
 	var legacy []string
 	for id, it := range s.Items {

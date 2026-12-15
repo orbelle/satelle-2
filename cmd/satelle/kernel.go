@@ -33,7 +33,8 @@ type globals struct{ dir, actor string }
 // story. It reports false for any other command, which main handles.
 func kernelCommand(op string, args []string, g globals) (bool, error) {
 	run := map[string]func([]string, globals) error{
-		"help": helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
+		"classify": classifyCommand,
+		"help":     helpCommand, "policy": policyCommand, "principal": principalCommand, "story": storyCommand,
 	}[op]
 	if run == nil {
 		return false, nil

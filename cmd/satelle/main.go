@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -92,7 +93,8 @@ func run(ctx context.Context) error {
 	if len(rest) > 0 {
 		rest = rest[1:]
 	}
-	statusJSON := false
+	var statusJSON, statusObserve bool
+	var statusID string
 	argsOK := len(rest) == 0
 	switch op {
 	case "do":
@@ -100,7 +102,11 @@ func run(ctx context.Context) error {
 	case "status":
 		sub := flag.NewFlagSet("status", flag.ContinueOnError)
 		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame")
-		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0
+		sub.BoolVar(&statusObserve, "observe", false, "list observed checks and would-refuse classifications")
+		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+			statusID, rest = rest[0], rest[1:]
+		}
+		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0 && (statusID == "" || statusObserve)
 	}
 	if op == "" || !argsOK {
 		flag.Usage()
@@ -271,6 +277,9 @@ func run(ctx context.Context) error {
 		}
 		if op == "report" {
 			return printJSON(report(s))
+		}
+		if statusObserve {
+			return printObserve(s, statusID, statusJSON)
 		}
 		if statusJSON {
 			set := frame.Settings{}
