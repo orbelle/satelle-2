@@ -19,6 +19,7 @@ type MemberPaths struct {
 
 type HubSettings struct {
 	Hub       string
+	CA        string `toml:"ca,omitempty"`
 	TokenFile string `toml:"token_file"`
 }
 

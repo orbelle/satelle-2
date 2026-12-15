@@ -63,7 +63,7 @@ func open(dir string, reset bool) (*Store, error) {
 	if p := os.Getenv("SATELLE_TOKEN_FILE"); p != "" {
 		cfg.TokenFile = p
 	}
-	r := &remote{dir, cfg.Hub, cfg.TokenFile}
+	r := &remote{dir, cfg.Hub, cfg.TokenFile, cfg.CA}
 	if reset {
 		return &Store{remote: r}, nil
 	}
@@ -104,7 +104,7 @@ func Snapshot(dir string) (*factory.State, error) {
 
 func (s *Store) Sync(ctx context.Context, reset bool) error {
 	if s.remote == nil {
-		return errors.New("no remote hub; use satelle hub join URL --token TOKEN")
+		return errors.New("no remote hub; use satelle hub join URL --token-file FILE")
 	}
 	if reset {
 		return s.remote.reset(ctx)

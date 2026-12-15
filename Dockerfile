@@ -8,6 +8,6 @@ RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /satelle ./cmd/satelle
 FROM scratch
 COPY --from=build /satelle /satelle
 USER 10001:10001
-EXPOSE 8443
+EXPOSE 8080
 ENTRYPOINT ["/satelle", "hub", "serve"]
-CMD ["--addr", ":8443", "--data", "/data", "--tls-cert", "/tls/cert.pem", "--tls-key", "/tls/key.pem"]
+CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]

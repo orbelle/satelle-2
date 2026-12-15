@@ -109,7 +109,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] [--tls-cert FILE --tls-key FILE] | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub join URL --token TOKEN | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -148,8 +148,17 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		}
 		fs := flag.NewFlagSet("hub join", flag.ContinueOnError)
 		token := fs.String("token", "", "machine bearer")
-		if fs.Parse(args[2:]) != nil || *token == "" || fs.NArg() != 0 {
+		tokenFile := fs.String("token-file", "", "machine bearer file")
+		ca := fs.String("ca", "", "private CA certificate file")
+		if fs.Parse(args[2:]) != nil || (*token == "") == (*tokenFile == "") || fs.NArg() != 0 {
 			return errors.New(hubUsage)
+		}
+		if *tokenFile != "" {
+			data, err := os.ReadFile(*tokenFile)
+			if err != nil {
+				return err
+			}
+			*token = strings.TrimSpace(string(data))
 		}
 		dir := g.dir
 		if dir == "" {
@@ -173,7 +182,7 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if err := checkJoinPaths(abs); err != nil {
 			return err
 		}
-		if err := replica.Join(ctx, abs, args[1], *token); err != nil {
+		if err := replica.JoinCA(ctx, abs, args[1], *token, *ca); err != nil {
 			return err
 		}
 		return printSync(abs)
@@ -278,13 +287,21 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 	fs := flag.NewFlagSet("hub serve", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:27652", "listen address")
 	fs.StringVar(&dir, "data", dir, "existing hub store directory")
+	proxy := fs.Bool("behind-proxy", false, "private HTTP listener behind a TLS proxy")
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || (*cert == "") != (*key == "") {
 		return errors.New(hubUsage)
 	}
-	if *cert == "" && !hub.PlainHTTPAllowedListen(*addr) {
-		return fmt.Errorf("refusing non-loopback address %q without TLS", *addr)
+	if *proxy == (*cert != "") {
+		return errors.New("choose either --tls-cert and --tls-key or --behind-proxy; refusing plain HTTP without a TLS proxy")
+	}
+	if *proxy {
+		resolved, err := hub.ProxyAddress(*addr)
+		if err != nil {
+			return err
+		}
+		*addr = resolved
 	}
 	f, project, err := hubFactory(dir)
 	if err != nil {
@@ -299,7 +316,11 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 			return gate.Intake(ctx, f, filepath.Dir(project), id)
 		}
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	var handler http.Handler = h
+	if *proxy {
+		handler = hub.BehindProxy(handler)
+	}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err

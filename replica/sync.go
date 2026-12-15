@@ -22,7 +22,7 @@ func (r *remote) client() (*hub.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub token: %w", err)
 	}
-	return hub.NewClient(r.url, strings.TrimSpace(string(token)))
+	return hub.NewClientCA(r.url, strings.TrimSpace(string(token)), r.ca)
 }
 
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
@@ -45,14 +45,25 @@ func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
 // Join pins the URL alongside the credential. Never send a stored bearer to
 // a URL taken from a newly checked-out branch.
 func Join(ctx context.Context, dir, url, token string) error {
-	c, err := hub.NewClient(url, token)
+	return JoinCA(ctx, dir, url, token, "")
+}
+
+func JoinCA(ctx context.Context, dir, url, token, ca string) error {
+	if ca != "" {
+		abs, err := filepath.Abs(ca)
+		if err != nil {
+			return err
+		}
+		ca = abs
+	}
+	c, err := hub.NewClientCA(url, token, ca)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	r := remote{dir, url, filepath.Join(dir, "hub.token")}
+	r := remote{dir, url, filepath.Join(dir, "hub.token"), ca}
 	return r.withSync(ctx, func() error {
 		config := filepath.Join(filepath.Dir(dir), "hub.local.toml")
 		for _, name := range []string{config, r.path("replica"), r.path("outbox.jsonl")} {
@@ -75,7 +86,7 @@ func Join(ctx context.Context, dir, url, token string) error {
 		if err != nil {
 			return err
 		}
-		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile})
+		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile, CA: ca})
 		if err != nil {
 			return err
 		}

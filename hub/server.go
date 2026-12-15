@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,14 +29,6 @@ type Server struct {
 }
 
 func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
-
-func PlainHTTPAllowedListen(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	return net.ParseIP(host).IsLoopback() || strings.EqualFold(host, "localhost")
-}
 
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

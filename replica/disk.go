@@ -30,7 +30,7 @@ type view struct {
 }
 
 type remote struct {
-	dir, url, tokenFile string
+	dir, url, tokenFile, ca string
 }
 
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
