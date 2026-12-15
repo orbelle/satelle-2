@@ -8,8 +8,13 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
-    satelle policy apply REV [--branch B]          a person with role owner: record REV (the control branch tip)
-                                                   as the applied policy; regenerates installed harness rules
+    satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
+                                                   Once a workflow has an apply station, only an item there
+                                                   applies, and only the revision its land station recorded.
+                                                   Until the driver performs that station, a person with role
+                                                   owner runs it (SATELLE_ITEM, no lease); an agent is refused.
+                                                   A driver lease still passes SATELLE_EPOCH. The item then
+                                                   leaves the station. Regenerates harness rules
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
@@ -36,6 +41,10 @@ Intake
                                                    (machine-local .satelle/members.local.toml)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
+    satelle land ITEM                              a person with role owner runs the applied land command and
+                                                   records the control-branch tip, when that tip contains the
+                                                   reviewed revision and the same .satelle tree. An agent is
+                                                   refused. Until the driver performs this station
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as
@@ -47,8 +56,20 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    that moved is a fault with cause diverged, its tip kept as orphan/
     satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
                                                    (the gates run afterwards, not in the session)
+    satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits.
+                                                   A live lease ends only when the asker holds it (SATELLE_EPOCH).
+                                                   Linking an item with no live lease needs a person who holds
+                                                   the request policy's role. When SATELLE_ITEM is set, --item
+                                                   must equal it. A decision, approval or person action is forwarded
+                                                   unscreened; a delegated policy is settled without the operator
+    satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
+                                                   record a classified fault. The same signature, repeated, opens
+                                                   one correction story. Unclassified findings do not count
 Operator
     satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
+    satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
+                                                   from an interactive terminal; -actor cannot pose as someone
+                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle status --json                          the monitor frame; plain status prints the full ledger on the hub
@@ -57,10 +78,11 @@ Read
     satelle tui [--once] [--json] [--all|--mine]   read-only Stories and Approvals; --once prints one frame,
                                                    --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,
-                                                   m toggles mine/all, q quits. Answering is a later stage.
+                                                   m toggles mine/all, q quits. Approvals lists forwarded
+                                                   requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, serve, work, answer, resume, cancel, escape,
-and the agent commands context, run, attach, fault and ask.
+Later stages: install for grok, pi and cursor, pack, serve, work, pull, resume, cancel, escape,
+and the agent commands context, run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

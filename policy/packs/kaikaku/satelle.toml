@@ -1,0 +1,22 @@
+# Example repository settings, not an installation target.
+# A process-change story is placed on substrate (workflow = "substrate").
+# Ordinary delivery stories stay on the member's default workflow, which
+# denies .satelle/. In a factory, declare validate and land on the member
+# the process stories run on.
+name = "example"
+mode = "observe"
+
+[members.self]
+origin = "git@github.com:me/my-repo.git"
+main = "main"
+default_workflow = "substrate"
+
+[members.self.commands]
+validate = "satelle validate --rev"
+land = "sh .satelle/scripts/land.sh"
+
+[jidoka]
+repeat = 2
+window = "14d"
+refusals = 3
+correction = "substrate"

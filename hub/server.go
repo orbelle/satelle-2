@@ -180,7 +180,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			f.Origin = c.Origin
 			var report factory.ApplyReport
-			report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
+			if c.Item != "" {
+				report, err = f.ApplyFromStation(actor, c.Item, c.Epoch, c.Branch, h.Policy(c.Revision))
+			} else {
+				report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
+			}
 			result.Applied = &report
 		} else {
 			result, err = c.Apply(f, actor)
