@@ -1,0 +1,23 @@
+# 08 Serve many factories from one satelle-dev
+
+**As** the operator of satelle.dev,
+**I want** one satelle-dev service to host many factories for many workspaces, with accounts, bindings and grants in Postgres,
+**so that** a person signs in once for every factory they belong to and a new factory needs no new app, volume or provider client.
+
+## Acceptance criteria
+
+1. Given satelle-dev with a Postgres URL, then accounts, bindings, invitations, grants and token digests live in Postgres, and the file records of earlier stories migrate on start.
+2. Given factories F and G, then each is served at `<base>/f/<factory>/v1` with its own protected-resource metadata, the authorization server is shared, and a token issued for F's resource is refused at G.
+3. Given one account bound to principals in F and G, then one `satelle login` per machine reaches both, and `satelle login` in a checkout joined to F records F's resource.
+4. Given each factory's ledger, then it remains a single-writer store with its own lock; a write to F never waits on G.
+5. Given a workspace with members (admin, member), then a workspace admin can create a factory and invite its owner; a workspace role grants no factory role.
+6. Given the single-factory path `<base>/v1` of earlier stories, then it keeps working for that factory.
+7. `go test -race -count=1 ./...` (with a Postgres test container where available) and `go vet ./...` pass.
+
+## Files likely touched
+
+`server/store/` (Postgres), `server/auth/`, `server/workspaces/`, `cmd/satelle-dev/`, `hub/` (factory routing), `docs/HOSTING.md`.
+
+## Out of scope
+
+Moving ledgers into Postgres; web UI and MCP (17.1); billing.

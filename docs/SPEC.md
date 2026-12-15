@@ -72,7 +72,7 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 |---|---|
 | Factory | One hub plus the process in one control repo, governing one or more members. A single repo is a factory whose only member is itself. There is no other model. |
 | Control repo / member | The repository whose .satelle/ holds the process / a repository the factory governs. |
-| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle.dev for a factory hosted in a workspace. |
+| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-dev (satelle.dev) for a factory hosted in a workspace, where people sign in (17.3). |
 | Driver | The loop that claims, launches, runs gates, sweeps waits and triggers candidates: satelle serve (and satelle work on extra machines). |
 | Item | A ledger unit. request (req_) is the kernel's own kind; packs declare others, e.g. story (sto_), goal (gol_), candidate (cnd_). |
 | Workflow / station | A versioned state graph for one item kind / one step in it. |
@@ -94,8 +94,8 @@ The layers of docs/BRIEF.md and this spec's parts in each. No layer grants itsel
 
 | Layer | Owns | Does not own | Here |
 |---|---|---|---|
-| Level 0 | Infrastructure, underlying authority, isolation | The development workflow | Forge accounts and branch protection, OS users and isolation (9.4), credential issuing, satelle.dev hosting, DNS and TLS; satelle-server-infra (17.2) |
-| Level 1 | Machines, agent images, installed tools, operating environment | Production policy | Factory host and worker machines, installed harnesses (doctor --agents, --live), the installed binaries, members.local.toml, hub.local.toml, token files, runtime/ |
+| Level 0 | Infrastructure, underlying authority, isolation | The development workflow | Forge accounts and branch protection, OS users and isolation (9.4), credential issuing, the upstream identity provider's client registration and secret (17.3), satelle.dev hosting, DNS and TLS; satelle-server-infra (17.2) |
+| Level 1 | Machines, agent images, installed tools, operating environment | Production policy | Factory host and worker machines, installed harnesses (doctor --agents, --live), the installed binaries, members.local.toml, hub.local.toml, sign-in credentials (hubs.toml), token files, runtime/ |
 | Level 2 | Factory configuration, workflows, roles, gates | Infrastructure authority | Tracked .satelle/ substrate (3.2) and copied packs; principal-to-role grants, held at the hub |
 | Kernel | Generic enforcement and evidence mechanisms | Domain-specific decisions | Ledger, hub protocol, leases and fencing, workflow interpreter, gate kinds, Git actions, hooks, validate, the Jidoka, Kaikaku and Andon mechanisms (3.1) |
 | Orchestrator | Scheduling, coordination, recovery, optimisation | Waiving obligations | The driver in satelle serve and satelle work: sweep, dispatch, gate queue, roster fallback, re-dispatch, recovery sessions, candidate trigger (8, 14); it cannot pass a gate, approve, answer, escape or apply policy |
@@ -211,7 +211,8 @@ factory.Factory, the store's flock and atomic rename as the transaction), or sat
 workspace (the same /v1 protocol). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
 story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
-per-principal credentials (pool's Basic auth, a token file per machine), never from the command body.
+per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
+token-file mode), never from the command body.
 
 **Each machine holds, locally:** a replica of the event log up to sequence N with its head hash, and the snapshot
 folded from it (runtime/replica/); the control repo at the applied policy revision (an ordinary git fetch); a lease
@@ -639,8 +640,8 @@ is folded into the two below.
   alone opens the local store and does everything except unattended work (dispatch, gate runs after done, timed
   sweeps of waits and leases, the candidate trigger), which runs only while serve runs. With several machines,
   serve runs on the factory host.
-- **satelle-dev, the satelle.dev server** (its own binary): the home page, authentication (person accounts,
-  machine and agent tokens), the web UI (the tui frame model, 16), workspaces, story and ledger push and pull
+- **satelle-dev, the satelle.dev server** (its own binary): the home page, authentication (person accounts signed in
+  through the upstream identity provider, device and lease credentials; 17.3), the web UI (the tui frame model, 16), workspaces, story and ledger push and pull
   between machines (the /v1 hub of a workspace-hosted factory; serve is then only the driver), and MCP for Satelle:
   list_factories, list_stories, get_story, create_story (intake role), list_requests and answer_request (person
   accounts only), status. It never dispatches, runs gates or changes process. A workspace holds factories; a single
@@ -661,12 +662,129 @@ evidence, for the infra workflow's scope checks, approvals and principal checks;
 exist only on the infra station's host, for its principal (not under the product agents' OS user, which needs the
 Level 0/1 separation the prototype lacks, decision 11); and the forge grants product agent identities no access.
 
+### 17.3 Sign-in, accounts and machine credentials
+
+A person signs in to a hosted hub with `satelle login` and never handles a token file. Authentication is a hub and
+CLI concern: the kernel, the ledger schema and the /v1 commands do not change; a principal and its roles stay on the
+ledger (kernel.Principal), and the hub only decides which principal a bearer is.
+
+**What 1.x does (read from orbelle/satelle and orbelle/satelle-server, December 2026).** satelle.dev is an OAuth
+*protected resource*, not an authorization server: it serves no authorize, token or authorization-server metadata
+endpoint (internal/web/web.go:88-129), and its /.well-known/oauth-protected-resource/api names the upstream identity
+provider, WorkOS, as authorization server plus the CLI's public client id (internal/web/signin.go:132-152,
+internal/config/config.go:36-43, docs/deploy.md:74). The 1.x CLI reads that document, fetches the provider's RFC 8414
+metadata, runs PKCE S256 with a loopback callback on 127.0.0.1 (default port 53682), sends resource=<base>/api and
+scope "openid email profile offline_access", and stores the provider's access and refresh tokens in
+$XDG_CONFIG_HOME/satelle/credentials.toml (internal/hosted/discovery.go:37-85, oauth.go:109-232,
+credstore.go:79-88, cmd_login.go:16-66). satelle.dev verifies those JWTs against the provider's JWKS (RS256 or
+ES256) and requires aud to be exactly <base>/api (internal/auth/verifier.go:141-197, cmd/satelle-server/main.go:153);
+it maps (namespace, subject) to a user that only a browser sign-in creates (internal/tenancy/tenancy.go:77-162,
+internal/auth/auth.go:101-113). The tokens satelle.dev mints itself (PATs, session and agent tokens) are opaque and
+checked by hash in its own Postgres (internal/auth/tokens.go:21-30, 146-159, 284-297); no introspection endpoint
+exists. So no second service can verify a satelle.dev-minted token, and a provider token is verifiable by anyone
+holding the provider's public keys but is bound to satelle.dev's audience.
+
+**Shapes compared.**
+
+| Shape | What it needs in the live 1.x server | Verdict |
+|---|---|---|
+| A. satelle-dev is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of the same upstream provider, with its own client registration there | Nothing | **Chosen** |
+| B. The hub stays private; satelle.dev authenticates and routes to it | New proxy routes, a principal-forwarding contract, a trust channel between the two servers, and per-factory membership in 1.x | Rejected: changes production, couples the hub's availability to 1.x, and is discarded when 1.x is replaced |
+| C. The hub is a protected resource naming satelle.dev as authorization server | satelle.dev would have to become an authorization server (authorize, token, metadata, client registration, published keys or introspection) | Rejected: the largest change to production |
+| C'. The hub is a protected resource naming WorkOS directly, as satelle.dev does | Nothing in 1.x; WorkOS must mint access tokens whose aud is the hub's resource, which the code cannot show | Rejected as the base: an external unknown on the critical path, no immediate revocation, and device, lease and invitation credentials need hub-minted tokens anyway |
+
+Because the 2.x CLI discovers the authorization server from the hub's protected-resource metadata, as 1.x does, the
+choice is invisible to the client: a later hub could name another authorization server without a client change.
+
+**Where it lives.** satelle-dev is a second binary in this repository (cmd/satelle-dev, Appendix J), not its own
+repository, because it embeds the hub: the /v1 handler, protocol, replica client and ledger packages are shared, a
+protocol change is one commit tested against both binaries (17.1), and a second repository would replicate them, the
+1.x mistake. Its release identity is separate (satelle-dev/vX.Y.Z). Its deploy authority stays with
+satelle-server-infra (17.2). Its first version does only sign-in, a landing page and the hub of one factory.
+
+**Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE,
+max_age=0, ID token checked for issuer, audience = client id, signature, expiry and auth_time), as satelle.dev's
+browser sign-in is (internal/auth/browser.go:76-183). Accounts are keyed on (namespace, subject). With its own client
+in the same WorkOS environment as satelle.dev and the same namespace, a person is the same identity in both; their 1.x
+workspaces and projects do not carry over (an import, below). The code is provider-neutral: a self-hosted
+satelle-dev names any OIDC issuer. Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER,
+SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE and SATELLE_DEV_OWNER_EMAIL with SATELLE_DEV_OWNER_PRINCIPAL
+are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the only secret. Registering the client (redirect URI
+<base>/auth/callback) and placing the secret are Level 0.
+
+**Endpoints.** GET / (landing page) and /healthz; GET /.well-known/oauth-protected-resource/v1 ({resource:
+<base>/v1, authorization_servers: [<base>], satelle_client_id: "satelle-cli"}, the document shape the 1.x client
+reads); GET /.well-known/oauth-authorization-server (issuer <base>, authorization, token, revocation and device
+authorization endpoints, S256 only); GET /oauth/authorize (public client satelle-cli, loopback redirect
+http://127.0.0.1:<any port>/callback only, PKCE S256 and resource=<base>/v1 required), which starts the upstream
+sign-in and returns at GET /auth/callback; POST /oauth/token (authorization_code, refresh_token, device_code and
+token exchange grants); POST /oauth/revoke; /device and /invite/<code> pages; and /v1 unchanged. Every token
+satelle-dev issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
+factory, kind person, device or lease, host label, created, last used, expiry), so revocation is immediate and no
+signing key exists. Access tokens last 1h; refresh tokens rotate and lapse after 30 days unused; presenting a rotated
+refresh token revokes its whole grant.
+
+**From account to principal.** satelle-dev holds bindings (account to principal, per factory) outside the ledger, so
+identities and emails never replicate. A binding is made in one of three ways. *Owner:* on a factory with no bound
+owner, the first sign-in whose verified email equals SATELLE_DEV_OWNER_EMAIL binds to SATELLE_DEV_OWNER_PRINCIPAL;
+on an empty volume that person then seeds (satelle hub seed URL, with the sign-in credential) or starts blank. This
+replaces SATELLE_SEED_TOKEN. *Invitation:* a person with role owner runs satelle hub invite PRINCIPAL (adding the
+principal and roles on the ledger as principal add does) and receives a one-time link, <base>/invite/<code>, valid 7
+days and stored hashed; satelle login URL --invite CODE, or opening the link, binds the signed-in account. *Removal:*
+satelle hub members ls and rm. A signed-in account bound to no principal of a factory gets 403 "not a member of this
+factory" and reads nothing. A person holds at most one principal per factory; agent principals are never bound to a
+browser sign-in.
+
+**CLI.** satelle login [URL] [--invite CODE] [--device [--as PRINCIPAL]] [--no-browser] runs discovery, PKCE and the loopback callback
+as 1.x does; URL defaults to this checkout's hub. The credential goes to $XDG_CONFIG_HOME/satelle/hubs.toml (mode
+0600, keyed by hub URL; not 1.x's credentials.toml, which a 1.x binary on the same machine also writes). In a control
+checkout not yet joined, login also joins: hub.local.toml records the URL with auth = "login" and no token file.
+satelle logout [URL] revokes the grant at the hub and deletes the entry; satelle whoami prints the principal and
+roles. For a remote hub the CLI uses, in order: SATELLE_TOKEN_FILE (a lease credential from the driver), the sign-in
+credential, then hub.local.toml's token file. On 401 it refreshes once, persists the rotation and retries, long polls
+included.
+
+**Machines and agents.** A headless machine signs in with satelle login URL --device (RFC 8628): it prints a code and
+<base>/device; a person signs in in any browser, sees the host label and the principal asked for, and approves. A
+person may approve a device for themselves; only a person with role owner may approve one for an agent principal. The
+device keeps a refresh grant in hubs.toml; satelle hub grants ls and rm (the owner, or the approving person) list and
+revoke grants, effective at the next request. The driver (serve or work) holds one device grant per agent principal it
+runs and, at dispatch, exchanges it for a lease credential scoped to that principal, item and epoch, expiring with the
+lease and renewed with it, written to runtime/credentials/ (mode 0600) and passed as SATELLE_TOKEN_FILE. A person's
+sign-in is never passed to an agent session. This narrows what a leaked token can do; it does not remove the
+attribution limit of decision 12, since a session running as the person's OS user can read hubs.toml (OS isolation is
+Level 0, decision 11).
+
+**Token-file mode.** satelle hub serve (the satelle binary) keeps today's token files (hub token add, rm, ls; the seed
+token) for local hubs and self-hosted hubs without an identity provider, unchanged. satelle-dev accepts token files
+only when started with --token-files, for the transition of an existing volume and as an owner's break-glass; the
+default is off once every machine uses sign-in.
+
+**Self-hosting.** Either satelle hub serve with token files, or satelle-dev with any OIDC provider; nothing in either
+depends on satelle.dev.
+
+**Many factories.** One satelle-dev service serves many factories: one sign-in and one callback URL for all, a factory
+addressed as <base>/f/<factory>/v1 with its own protected-resource metadata, and accounts, bindings, grants,
+invitations and workspaces in one Postgres database. A workspace is a set of factories and members for listing and
+creating factories; it never grants a factory role, which stays on that factory's ledger. Each factory's ledger stays
+a single-writer store with its own lock; moving the ledger into Postgres is a separate design. The first version
+serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the
+current one-app-per-factory deploy keeps working; the path form and Postgres arrive together.
+
+**Replacing satelle-server.** satelle-dev runs beside satelle.dev on its own host name with its own WorkOS client.
+It grows the web UI, workspaces and MCP (17.1); an import reads satelle-server's users, identities, workspaces and
+members from a read-only export, keyed on (namespace, subject); satelle.dev's DNS moves when 1.x clients are retired.
+At no step does the live 1.x server change; its WorkOS client and secrets are left alone.
+
+The stories that deliver this are in docs/stories-login/.
+
 ## 18. CLI surface
 
 Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, help, policy apply, principal add),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent; story done: the owner), operator
 (open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
---hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
+satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
+(17.3). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
 v2 commands not listed are removed (appendix B). satelle-dev has no CLI beyond serving (17.1). Appendix H compares
 Satelle with Warp Factories and OpenRig.
 
@@ -747,6 +865,8 @@ later platform story. Tests run locally first (builder, then reviewer), then on 
 16. [local] Reference packs migrated (appendix F); pack add and apply in a blank repo (G27); exit test on
     satelle-content-test and satelle-content-factory.
 17. [go] satelle-dev: hosted hub, auth, web UI, workspaces, MCP, once /v1 is stable; its own release identity.
+    Sign-in comes first, as docs/stories-login/ orders it (17.3), starting with sign-in, a landing page and one
+    factory's hub.
 18. [go] G28 with a fixture infra member. [local] satelle-server-infra joins only under 17.2.
 
 ## 21. Decisions taken
@@ -774,6 +894,9 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
 13. Reviewer scope by round (12.1); launchers are substrate, reviews cold (8.2); agents are a pool, Satelle selects (8.2);
     gates and the ledger are the fundamentals (1); messaging after sync (8.4); Linux first, tests local then forge (20);
     monitoring is satelle tui over attachable terminals (16).
+14. **Hosted sign-in** (d02, the owner: "users need to be able to authenticate to the hub without a token"):
+    satelle-dev is public with sign-in built in, its own authorization server for the CLI and a relying party of the
+    upstream provider satelle.dev uses, with its own client there; the live 1.x server does not change (17.3).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
