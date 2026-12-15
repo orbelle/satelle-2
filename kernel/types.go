@@ -29,4 +29,7 @@ type Authority map[string]Principal
 type Principal struct {
 	Roles  []string
 	Person bool
+	// OSUser maps a local operating-system user to this principal. Locally
+	// this is attribution, not authentication (SPEC 15.4).
+	OSUser string `json:",omitempty"`
 }

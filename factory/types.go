@@ -2,7 +2,10 @@
 // All writers, including the local CLI, use the same transactional commands.
 package factory
 
-import "github.com/orbelle/satelle/v2/kernel"
+import (
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
+)
 
 type Config struct {
 	Name      string
@@ -33,8 +36,10 @@ type Policy struct {
 }
 
 type State struct {
-	Schema     int
-	Blank      bool `json:",omitempty"`
+	Schema int
+	Blank  bool `json:",omitempty"`
+	// HubID is minted at init; a replica of another hub is a divergence.
+	HubID      string `json:",omitempty"`
 	Sequence   uint64
 	Config     Config
 	Authority  kernel.Authority
@@ -43,11 +48,23 @@ type State struct {
 	Candidates map[string]*Candidate
 	Goals      map[string]*Goal
 	Events     []Event
+
+	origin Origin // who is writing in this transaction; never stored
 }
 
+// Origin is where a command comes from: the host and harness session the
+// transport observed. It is recorded on every event, never taken as identity.
+type Origin struct{ Host, Session string }
+
 type Item struct {
-	ID, Repo, Station, Performer string
-	Fields                       map[string]string
+	ID string
+	// Kind is set for schema 3 kernel items (e.g. story), whose ID carries the
+	// kind's prefix. Items of the v2 compiled substrate leave it empty.
+	Kind                     string `json:",omitempty"`
+	Member                   string `json:",omitempty"`
+	Workflow                 string `json:",omitempty"`
+	Repo, Station, Performer string
+	Fields                   map[string]string
 	// Files is a revision's complete change, relative to its repository.
 	Files                                         map[string]string
 	Revision, Proposal, ApprovedBy, ApprovalScope string
@@ -70,10 +87,8 @@ type Hold struct {
 	Route                                         string `json:",omitempty"`
 }
 
-type Event struct {
-	Sequence                                     uint64
-	Actor, Operation, Subject, Station, Evidence string
-}
+// Event is the schema 3 ledger event (ledger.Event).
+type Event = ledger.Event
 
 // Command is the common local/remote protocol. Identity is always supplied
 // separately by the transport, never by a command body.
@@ -99,4 +114,5 @@ type Result struct {
 type Factory struct {
 	Dir    string
 	Runner Runner
+	Origin Origin
 }
