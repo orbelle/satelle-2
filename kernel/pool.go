@@ -65,6 +65,19 @@ func (p Process) Performers(st Station) []string {
 	return out
 }
 
+// AgentPrincipal is the principal an agent of the pool acts as: the agent
+// principal named like it, else "agent:NAME". Validation and the driver's
+// selection resolve it the same way; ok is false when neither is declared
+// as an agent (not a person).
+func AgentPrincipal(auth Authority, agent string) (string, bool) {
+	for _, id := range []string{agent, "agent:" + agent} {
+		if p, ok := auth[id]; ok && !p.Person {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // Headless is the built-in launcher: the agent's own launch command run as
 // the session, its output going to the session log.
 const Headless = "headless"
@@ -72,11 +85,13 @@ const Headless = "headless"
 // Launcher is one declared way to start a session. Start is the command;
 // its "{launch}" element is replaced by the agent's launch command. With
 // Alive the start command returns at once and the session lives on (a
-// terminal manager): Alive exits 0 while it lives. Without it the start
-// command is the session.
+// terminal manager): Alive exits 0 while it lives, 1 once it is gone, and
+// anything else (another exit, a timeout) means its state is unknown. Stop,
+// with Alive, ends a session the driver no longer owns. Without Alive the
+// start command is the session.
 type Launcher struct {
-	Name         string
-	Start, Alive []string
+	Name               string
+	Start, Alive, Stop []string
 }
 
 // LauncherSet is the [launchers] table: the default (headless when unset),
@@ -134,8 +149,10 @@ func (p Process) LauncherSet() (LauncherSet, error) {
 					l.Start, err = argv(list)
 				case "alive":
 					l.Alive, err = argv(list)
+				case "stop":
+					l.Stop, err = argv(list)
 				default:
-					return set, fmt.Errorf("launchers.%s: unknown key %q (start, alive)", key, k)
+					return set, fmt.Errorf("launchers.%s: unknown key %q (start, alive, stop)", key, k)
 				}
 				if err != nil {
 					break
@@ -146,6 +163,9 @@ func (p Process) LauncherSet() (LauncherSet, error) {
 		}
 		if err != nil {
 			return set, fmt.Errorf("launchers.%s: %w", key, err)
+		}
+		if len(l.Stop) > 0 && len(l.Alive) == 0 {
+			return set, fmt.Errorf("launchers.%s: stop needs alive (a launcher without alive runs the session as its start command)", key)
 		}
 		if len(l.Start) == 0 || !slices.Contains(l.Start, "{launch}") {
 			return set, fmt.Errorf("launchers.%s: the start command must contain a \"{launch}\" element (the agent's launch command)", key)

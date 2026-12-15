@@ -206,12 +206,8 @@ func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnos
 }
 
 func agentHasRole(auth Authority, agent, role string) bool {
-	for _, id := range []string{agent, "agent:" + agent} {
-		if !auth[id].Person && Require(auth, id, role) == nil {
-			return true
-		}
-	}
-	return false
+	id, ok := AgentPrincipal(auth, agent)
+	return ok && Require(auth, id, role) == nil
 }
 
 func hasApprover(auth Authority, performers map[string]bool, role string) bool {

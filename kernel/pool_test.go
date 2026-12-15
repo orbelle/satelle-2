@@ -27,7 +27,8 @@ func TestLauncherSet(t *testing.T) {
 		"no launch":    {"x": []any{"x", "run"}},
 		"headless":     {"headless": []any{"{launch}"}},
 		"undeclared":   {"default": "nope"},
-		"unknown key":  {"x": map[string]any{"start": []any{"{launch}"}, "stop": []any{"y"}}},
+		"unknown key":  {"x": map[string]any{"start": []any{"{launch}"}, "kill": []any{"y"}}},
+		"stop alone":   {"x": map[string]any{"start": []any{"{launch}"}, "stop": []any{"y"}}},
 		"not a string": {"x": []any{1, "{launch}"}},
 	} {
 		p.Launchers = bad
