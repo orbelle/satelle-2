@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -266,5 +267,66 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 	}
 	if got := mustRead(t, filepath.Join(repo, "stories", "legacy.md")); !strings.Contains(got, "state = \"done\"\nrevision = \"abc1234\"\n+++") {
 		t.Fatalf("written back: %s", got)
+	}
+}
+
+// Category routing through the CLI: satelle.toml routes categories to
+// workflows on a member, satelle policy apply and satelle story new place by
+// it from the applied policy, and validate reports a bad route.
+func TestStoriesRouteByCategory(t *testing.T) {
+	c := newCLI(t)
+	repo, project := packRepo(t, c)
+	writeFile(t, filepath.Join(project, "workflows", "docs.toml"), strings.Replace(runnableDeliveryTOML, `name = "delivery"`, `name = "docs"`, 1))
+	settingsPath := filepath.Join(project, "satelle.toml")
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := string(data) + "\n[members.self.workflows]\nfeature = \"delivery\"\ndocs = \"docs\"\n"
+	writeFile(t, settingsPath, settings)
+	n := 0
+	story := func(category, workflow string) string {
+		n++
+		front := "title = \"" + category + workflow + strconv.Itoa(n) + "\"\ncategory = \"" + category + "\"\n"
+		if workflow != "" {
+			front += "workflow = \"" + workflow + "\"\n"
+		}
+		return writeTemp(t, "+++\n"+front+"+++\n## Description\nAs a dev, I want x, so that y.\n## Acceptance criteria\n1. Given a, when b, then c.\n")
+	}
+	// AC1: an unplaced docs story is placed on docs at policy apply.
+	early := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "")))
+	c.expect(0, repo, "validate")
+	commit(t, repo, "route by category")
+	if out := c.expect(0, repo, "policy", "apply", "main"); !strings.Contains(out, "placed "+early+" at docs/backlog") {
+		t.Fatalf("apply: %s", out)
+	}
+	// AC5: the working tree's satelle.toml is edited after apply; routing
+	// still follows the applied policy in the ledger.
+	writeFile(t, settingsPath, strings.Replace(settings, "docs = \"docs\"", "docs = \"delivery\"", 1))
+	docs := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "")))          // AC1
+	fix := strings.TrimSpace(c.expect(0, repo, "story", "new", story("fix", "")))            // AC2
+	named := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "delivery"))) // AC3
+	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{early: "docs", docs: "docs", fix: "delivery", named: "delivery"} {
+		if got := s.Items[id].Workflow; got != want {
+			t.Errorf("%s placed on %q, want %q", id, got, want)
+		}
+	}
+	// AC4: validate points at the bad route.
+	writeFile(t, settingsPath, strings.Replace(settings, "docs = \"docs\"", "docs = \"nowhere\"\nidea = \"docs\"", 1))
+	out := c.expect(2, repo, "validate")
+	for _, want := range []string{`members.self.workflows.docs`, `undeclared workflow "nowhere"`, `members.self.workflows.idea`, `category "idea" is not declared`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("validate lacks %q: %s", want, out)
+		}
+	}
+	// AC6: the help topics document routing and its precedence.
+	for _, topic := range []string{"stories", "workflows"} {
+		if out := c.expect(0, repo, "help", topic); !strings.Contains(out, "members.<m>.workflows") {
+			t.Fatalf("help %s lacks category routing: %s", topic, out)
+		}
 	}
 }

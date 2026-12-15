@@ -884,3 +884,74 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 		t.Fatalf("after the owner's apply: policy %v item %+v %v", s.Policy, s.Items[owner.ID], err)
 	}
 }
+
+// AC1, AC2, AC3: a story that names no workflow is placed by its category
+// through the member's [members.<m>.workflows] routes, at story new and at
+// policy apply; an unrouted category falls back to the default workflow (and,
+// with none, the sole workflow of kind story); a named workflow wins.
+func TestPlacementRoutesByCategory(t *testing.T) {
+	f := ownedLedger(t)
+	waiting, err := f.NewStory("bob", StoryFile{Title: "unplaced docs", Member: "satelle-2", Category: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := process(storyFlow("delivery", "sto"), storyFlow("docs", "sto"), storyFlow("substrate", "sto"))
+	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery",
+		Workflows: map[string]string{"feature": "delivery", "docs": "docs", "process": "substrate"}}
+	rep, err := f.ApplyPolicy("bob", "", source(p, revA, nil))
+	// AC1: policy apply places an unplaced story by its category.
+	if err != nil || len(rep.Placed) != 1 || rep.Placed[0].Item != waiting.ID || rep.Placed[0].Workflow != "docs" {
+		t.Fatalf("apply: %+v %v", rep, err)
+	}
+	s, _ := f.Snapshot()
+	if got := s.Policy.Routes["satelle-2"]; got["docs"] != "docs" || got["process"] != "substrate" || s.Policy.Routes["self"] != nil {
+		t.Fatalf("applied routes: %+v", s.Policy.Routes)
+	}
+	for _, c := range []struct{ name, category, named, want string }{
+		{"AC1 routed docs", "docs", "", "docs"},
+		{"AC1 routed process", "process", "", "substrate"},
+		{"AC2 unrouted category", "fix", "", "delivery"},
+		{"AC2 no category", "", "", "delivery"},
+		{"AC3 named wins", "docs", "delivery", "delivery"},
+		{"AC3 named wins over default", "fix", "substrate", "substrate"},
+	} {
+		r, err := f.NewStory("bob", StoryFile{Title: c.name, Member: "satelle-2", Category: c.category, Workflow: c.named})
+		if err != nil || r.Item.Workflow != c.want || r.Item.Station != "backlog" {
+			t.Fatalf("%s: %+v %v", c.name, r.Item, err)
+		}
+	}
+	// AC2: with no default_workflow, an unrouted category falls to the sole
+	// workflow of kind story; with several, it is refused naming the routes.
+	sole := process(storyFlow("delivery", "sto"))
+	sole.Members["satelle-2"] = kernel.Member{Workflows: map[string]string{"docs": "delivery"}}
+	g := ownedLedger(t)
+	if _, err := g.ApplyPolicy("bob", "", source(sole, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := g.NewStory("bob", StoryFile{Title: "sole", Member: "satelle-2", Category: "fix"}); err != nil || r.Item.Workflow != "delivery" {
+		t.Fatalf("sole fallback: %+v %v", r.Item, err)
+	}
+	p.Members["satelle-2"] = kernel.Member{Workflows: map[string]string{"docs": "docs"}}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revB, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := f.NewStory("bob", StoryFile{Title: "routed without default", Member: "satelle-2", Category: "docs"}); err != nil || r.Item.Workflow != "docs" {
+		t.Fatalf("routed without a default: %+v %v", r.Item, err)
+	}
+	if _, err := f.NewStory("bob", StoryFile{Title: "ambiguous", Member: "satelle-2", Category: "fix"}); err == nil ||
+		!strings.Contains(err.Error(), "members.satelle-2.workflows") {
+		t.Fatalf("unrouted category among several workflows: %v", err)
+	}
+}
+
+// A route to a workflow of another kind never places a story there: routing
+// applies only when the routed workflow carries the item's kind.
+func TestRouteOfAnotherKindFallsThrough(t *testing.T) {
+	p := &AppliedPolicy{Members: map[string]string{"m": "delivery"},
+		Routes: map[string]map[string]string{"m": {"docs": "issue"}},
+		Workflows: map[string]kernel.Flow{"delivery": storyFlow("delivery", "sto"),
+			"issue": {Name: "issue", Kind: "batch", Prefix: "iss", Version: 1}}}
+	if got, err := p.workflowFor(StoryKind, "m", "docs", ""); err != nil || got != "delivery" {
+		t.Fatalf("route of another kind: %q %v", got, err)
+	}
+}

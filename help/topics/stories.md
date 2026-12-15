@@ -20,9 +20,19 @@ holds the acceptance criteria and what each must match, and the allowed tags and
 would_refuse and never blocks. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
 that), numbered Given/When/Then acceptance criteria, an optional Out of scope, a required category and free tags.
 
-With an applied policy the story is placed at once at the start station of its workflow: the workflow it names,
-else its member's default_workflow, else the only workflow of kind story. Without one (or with no workflow of
-kind story) it waits unplaced, and the next satelle policy apply places it. At placement each item of the
+With an applied policy the story is placed at once at the start station of its workflow, chosen in this order:
+the workflow it names (workflow = "..."), else the workflow its member routes its category to
+(members.<m>.workflows in satelle.toml), else its member's default_workflow, else the only workflow of kind
+story. Routing is read from the applied policy in the ledger, never the working tree, so an edited satelle.toml
+routes nothing until it is applied. Without a workflow (or with no workflow of kind story) the story waits
+unplaced, and the next satelle policy apply places it by the same order.
+
+    [members.self]
+    default_workflow = "delivery"
+    [members.self.workflows]                    # category -> workflow, for stories that name none
+    feature = "delivery"
+    docs = "docs"
+    process = "substrate" At placement each item of the
 criteria section becomes an addressable criterion, AC1, AC2, ... in order; item.place names each with a digest of
 its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a reviewer's finding cites exactly the
 criterion it covers. Acceptance is frozen once raised: a changed story is a new, superseding story.
@@ -36,7 +46,7 @@ FORMAT: TOML front matter between +++ lines, then Markdown.
     +++
     title = "Report lease holder in status"     # required
     member = "self"                             # default self; must be declared in satelle.toml
-    workflow = "delivery"                       # optional; otherwise the member's default_workflow
+    workflow = "delivery"                       # optional; otherwise routed by category, then default_workflow
     category = "feature"                        # one value; the kind's shape may list the allowed ones
     tags = ["surface:cli", "priority:high"]     # plain names; the kind's shape may list the allowed ones
     origin = "bootstrap"                        # optional: work recorded while Satelle was being set up
@@ -100,7 +110,10 @@ DIAGNOSTICS
 
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "already raised": the file, its path or its content is in the ledger; write a new file for new work.
-"several workflows carry kind story": name one with workflow = "..." or set members.<m>.default_workflow.
+"several workflows carry kind story": name one with workflow = "...", route the category in members.<m>.workflows
+or set members.<m>.default_workflow.
+validate at members.<m>.workflows.<category>: the route names an undeclared workflow, a workflow not of kind
+story, a workflow needing a command the member does not declare, or a category kinds/story.toml does not list.
 would_refuse on story-shape: the finding names the failing fields and cites the criteria (AC2) that fail.
 validate: a kinds/ file with a reserved or repeated section, a criteria section not declared, a bad expression,
 or shape = true where the kind declares no shape.
