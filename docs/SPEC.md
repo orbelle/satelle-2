@@ -1,9 +1,9 @@
 # Satelle 2 specification
 
-Status: proposal for owner review, revision 2. Where it disagrees with other files in docs/, this is the direction
-and they describe the current code. docs/GOALS.md changes only on owner approval of section 19. File formats, the
-sync protocol, per-harness hook detail, the packs and the 1.x migration, the gap table and the full goal scenarios
-are in [SPEC-APPENDIX.md](SPEC-APPENDIX.md).
+Status: revision 3, approved by an independent reviewer of another model family (decision 1). Where it disagrees
+with other files in docs/, this is the direction and they describe the current code. docs/GOALS.md changes by a
+process item approved the same way (section 19). Formats, protocol, hook detail, packs, the gap table, the module
+layout, the CLI listing and the full goal scenarios are in [SPEC-APPENDIX.md](SPEC-APPENDIX.md).
 
 ## 1. Purpose and non-goals
 
@@ -19,34 +19,21 @@ judge rosters, request policies, members and modes are tracked files in the repo
 particular process is compiled in: the binary knows how to run a workflow, not which workflow to run. Reference
 processes ship as packs of substrate files (section 4.3) that a repository copies and owns.
 
-Operators supply judgement, reserved authority and person-only actions through the Andon cord (section 15). They
-do not claim work, bind sessions, run tests, commit or type transitions.
+Operators are reached only through the Andon cord (section 15), for decisions with a price, reserved authority and
+person-only actions. Approvals of pull requests, release candidates and process changes are by default given by an
+agent reviewer of another model family than the author's. Operators do not claim work, bind sessions, run tests,
+commit, approve, merge or type transitions.
 
-Non-goals: 1.x compatibility; OS isolation (Level 0/1 in docs/BRIEF.md; section 9 says what holds without it); a
+Non-goals: 1.x compatibility; OS isolation (Level 0/1, section 3.4; section 9 says what holds without it); a
 daemon on worker machines; a second scheduler beside the driver; merging divergent ledgers.
 
 ## 2. Why we are here
 
-In 5.5 days (2026-12-10 to 12-15) Satelle 1.x closed 230 stories and cancelled 171. About 86% of the done stories
-repaired, tuned or realigned the factory itself; about 12% changed what a user sees. Two thirds were rejected at
-least once; the worst fixes to the machinery took 15 to 16 rejections, three holds and 27 to 36 hours. On 12-13
-the operator cancelled 155 backlog stories in an hour, paused every factory and set the milestone "a trustworthy
-factory that improves itself". The causes recurred daily:
-
-| 1.x failure | Satelle 2 response |
-|---|---|
-| Judge quota exhausted (977 gate notes, 116 stories); fallback order rewritten four times | One ordered judge roster per gate; quota moves to the next legal judge and records a wait, never a round (12) |
-| A security judge found a new shell bypass each round (sto_25ac5d0f: 16 rejections) | No shell-string scanning; rounds on every judging station; diff verification at the gate (9, 12) |
-| Suite-lock waits and "database busy" counted as rejections | Per-host gate queue outside the timeout and round count (12) |
-| Stalls of 24 to 42h before a first seat; 21 written handovers | The driver is satelle serve, not a chat; heartbeat leases; abandonment is a fault (8) |
-| Stale bases, merge-main resets, candidates failing only together | Rebase to main before review, no round spent; one candidate at a time; culprit isolation (11, 14) |
-| A branch could edit the gate judging it (sto_572e7f33, 36h) | Policy and hook wiring from the applied revision; process items judged by the policy in force (9, 13) |
-| 34 drift stories for 33 releases; substrate copied per product | One policy in the control repo; members carry none; pack versions are a doctor finding, not a story (4, 5) |
-| Every event carried one identity | Events record actor, actor kind (person, agent, satelle), harness session and host |
-| Ownership lost between machines; satelled mirrors, sync timers, divergent chains | One hub per factory serialises claims; machines hold a verified replica; divergence stops, never merges (7) |
-| 155 cancels each through gates; 24 requests opened, none answered | Bulk cancel is one recorded act; requests screened, capped and round-limited (15) |
-| 13 of 17 operator requests settled by a ruling, a duplicate, a one-option question or quota | The screener checks whether a request is really unsettled, and settles or returns the rest (15) |
-| Satelle 2 itself bootstrapped with hooks parked | Hooks never fail closed; observe before enforce; escape is a person's recorded act (9, 10) |
+In 5.5 days (2026-12-10 to 12-15) Satelle 1.x closed 230 stories and cancelled 171; about 86% of the done stories
+repaired the factory itself and 12% changed what a user sees. Two thirds were rejected at least once; the worst
+machinery fixes took 15 to 16 rejections and 27 to 36 hours. On 12-13 the operator cancelled 155 stories, paused
+every factory and set the milestone "a trustworthy factory that improves itself". Appendix K maps each cause to
+its Satelle 2 response.
 
 ## 3. Kernel and substrate
 
@@ -57,7 +44,7 @@ factory that improves itself". The causes recurred daily:
 | Ledger | Items (prefixed IDs), hash-chained events with actor, actor kind, session and host; content-addressed blobs |
 | Hub and replicas | One writer per factory; claims serialised; machines pull a verified replica for fast reads (section 7) |
 | Workflow interpreter | Stations, routes (next, return), rounds, waits, holds, modes; validate and diagnostics (section 6) |
-| Leases | Exclusive, fenced claims with epochs and heartbeats; a fenced holder cannot commit, push or present |
+| Leases | Exclusive, fenced claims with epochs and heartbeats; a fenced holder cannot push (hub-checked) or present |
 | Gate kinds | check (named command or builtin), judge (panel from a roster), approval, word; evidence bound to revision |
 | Git actions | worktree, rebase, select, merge, isolate, land: the steps a workflow composes (sections 11, 14) |
 | Harness hooks | Per-repo wiring for Claude Code (incl. Code Mode), Grok, pi, Cursor; context, recording, refusals (section 9) |
@@ -72,7 +59,7 @@ Everything that names a process: which workflows exist, their stations and order
 which gates run where, commands, skills, principles, the constitution, agents and their families, judge rosters,
 request policies and the screener, jidoka limits and the correction workflow, members, modes and the candidate
 trigger. The kernel ships no default workflow. Principals and their roles are not substrate: they are trust, held
-by the hub and set by a person, so that no branch can grant itself authority (question 3).
+by the hub and set by a person, so that no branch can grant itself authority (decision 3).
 
 ### 3.3 Vocabulary
 
@@ -92,10 +79,22 @@ by the hub and set by a person, so that no branch can grant itself authority (qu
 | Pack | A directory of substrate files (workflows, gates, skills, principles, agents) with a manifest and questions. |
 | Policy revision | The control repo commit whose .satelle/ governs. Changes only by applying a process item. |
 
-What is kept from v2 and 1.x, and what is dropped and why, is in appendix I. In short: v2's store, leases, fencing,
-request modes, diagnostics, isolation verdicts and /v1 transport are kept; its compiled process, typed transitions,
-exact tool grants and the "never sync ledgers" rule are dropped, as are 1.x's tasks, queues, seats, routing rules,
-part overlays, drift workflows, satelled, per-item chains, shell-string scanning and fail-closed hooks.
+Appendix I lists what is kept from v2 and 1.x (store, leases, fencing, request modes, diagnostics, isolation
+verdicts, /v1) and what is dropped (compiled process, typed transitions, tool grants, 1.x tasks, queues, seats,
+satelled, shell-string scanning, fail-closed hooks), and why.
+
+### 3.4 Responsibility layers
+
+The layers of docs/BRIEF.md and this spec's parts in each. No layer grants itself another's rights.
+
+| Layer | Owns | Does not own | Here |
+|---|---|---|---|
+| Level 0 | Infrastructure, underlying authority, isolation | The development workflow | Forge accounts and branch protection, OS users and isolation (9.4), credential issuing, satelle.dev hosting, DNS and TLS; satelle-server-infra (17.2) |
+| Level 1 | Machines, agent images, installed tools, operating environment | Production policy | Factory host and worker machines, installed harnesses (doctor --agents, --live), the installed binaries, members.local.toml, hub.local.toml, token files, runtime/ |
+| Level 2 | Factory configuration, workflows, roles, gates | Infrastructure authority | Tracked .satelle/ substrate (3.2) and copied packs; principal-to-role grants, held at the hub |
+| Kernel | Generic enforcement and evidence mechanisms | Domain-specific decisions | Ledger, hub protocol, leases and fencing, workflow interpreter, gate kinds, Git actions, hooks, validate, the Jidoka, Kaikaku and Andon mechanisms (3.1) |
+| Orchestrator | Scheduling, coordination, recovery, optimisation | Waiving obligations | The driver in satelle serve and satelle work: sweep, dispatch, gate queue, roster fallback, re-dispatch, recovery sessions, candidate trigger (8, 14); it cannot pass a gate, approve, answer, escape or apply policy |
+| Agent | Assigned work, detecting faults, proposing corrections | Certifying its own success | Performers, judges, reviewer-approvers, the screener, recovery sessions; done records a revision and the gates decide (8.3, 12) |
 
 ## 4. Out of the box
 
@@ -112,11 +111,10 @@ The hub records the person running init as principal owner (person, roles owner 
 skill, agent or request policy is written and none is compiled in. With no applied policy Satelle refuses nothing.
 Its hooks do exactly three things:
 
-1. **Context.** At session start (and after compaction) the agent gets about 20 lines: that this repository uses
-   Satelle, that it has no workflow yet, what Jidoka and Kaikaku mean here in one sentence each, and the commands
-   satelle help, satelle pack list and satelle validate.
-2. **Recording.** Each session is recorded once (session.seen: harness, session, host, start and end HEAD, commits
-   made, files changed). No per-tool-call records; nothing is uploaded anywhere.
+1. **Context.** At session start and after compaction, about 20 lines: Satelle is here with no workflow yet, what
+   Jidoka and Kaikaku mean in a sentence each, and satelle help, satelle pack list and satelle validate.
+2. **Recording.** Each session is recorded once (session.seen: harness, session, host, start and end HEAD, commits,
+   files changed). No per-tool-call records; nothing is uploaded.
 3. **Allow.** Every tool call is allowed. The hooks are shims; a crash or a missing binary also allows (9.3).
 
 satelle tui shows "no workflows" and the recorded sessions. satelle doctor reports the install and suggests a pack.
@@ -130,10 +128,12 @@ it an agent can build any workflow a user describes (a docs review, a deployment
 ### 4.3 Packs and diagnostics
 
 satelle pack list | show NAME | add NAME... [--set KEY=VALUE] [--dry-run] copies pack files into .satelle/ (never
-overwriting a file it did not write), asks the pack's declared questions (test command, landing, judge harnesses)
-and prints validate --plan. Packs ship in the binary as files (embedded, also readable with satelle pack show
---files) and can be added from a Git URL. A copied pack belongs to the repository; the pack version it came from is
-recorded in satelle.toml and doctor reports newer versions as information, never as work.
+overwriting a file it did not write), asks the pack's declared questions (test, pull request and land commands,
+judge harnesses) and prints validate --plan. Packs ship in the binary as files (embedded, also readable with satelle
+pack show --files); Git URL packs come later (decision 10). A copied pack belongs to the repository; the pack version
+it came from is recorded in satelle.toml and doctor reports newer versions as information, never as work. **No
+default pack names the operator as approver:** pull request, release candidate and process approvals are a reviewer
+agent's of another family than the author's, and the operator is reached only through the Andon cord (15.2).
 
 Packs (appendix F): starter, jidoka-delivery, kaikaku, andon, release-train, and the reference packs
 satelle-factory and id4me-factory, built from those plus what each factory needs.
@@ -144,7 +144,7 @@ kernel.Diagnose, extended; there is no second route checker.
 
 | Advisory | Raised when |
 |---|---|
-| no-stop-at-source | A tree-writing station has no scope check, or a station with gates declares no rounds |
+| no-stop-at-source | A tree-writing station's output reaches a judge or approval with no named-command check before it |
 | no-return-path | A gated station's rejection can only hold, never return the item for correction |
 | no-independent-check | No judge of a family other than the performer's, or an approval role held only by performers |
 | no-process-route | No workflow may change .satelle/ through policy-validate and apply, or jidoka.correction names none |
@@ -155,46 +155,33 @@ kernel.Diagnose, extended; there is no second route checker.
 Appendix G gives a full transcript. In outline, for "make changes here planned, tested and reviewed":
 
 1. The agent reads the hook context, runs satelle help start and satelle pack list, and asks the user which
-   harnesses of another model family are installed (satelle doctor --agents lists them) and how work lands.
-2. satelle pack add jidoka-delivery kaikaku andon --set test="go test ./..." --dry-run shows the files, the
-   per-station posture (scope, commands, permission mode, gates) and the advisories. The user agrees.
+   harnesses of another model family are installed (satelle doctor --agents lists them) and which forge holds PRs.
+2. satelle pack add jidoka-delivery release-train kaikaku andon --set test="go test ./..." --dry-run shows the
+   files, the per-station posture (scope, commands, permission mode, gates) and the advisories. The user agrees.
 3. The agent writes the files on a branch and commits. satelle validate --rev HEAD shows no errors.
-4. The person runs satelle policy apply BRANCH at an interactive terminal: the **first apply** fast-forwards main
-   to the branch and records the policy revision. Once the applied policy contains a substrate workflow,
-   satelle policy apply is refused and only that workflow applies process changes.
-5. The person starts satelle serve. The agent raises the first story with satelle story new. Everything runs in
-   observe until a process story promotes a gate (10.2).
+4. The person runs satelle policy apply BRANCH: the **first apply** lands the branch with the pack's land command (a
+   pull request merge) and records the policy revision. It stays the policy writer until the applied policy has a
+   workflow with an apply station (kaikaku's); then it is refused and only that workflow applies process changes.
+5. The person starts satelle serve. The agent, whose principal holds role intake, raises the first story with
+   satelle story new. Everything runs in observe until a process story promotes a gate (10.2).
 
 ## 5. Repository layout
 
-### 5.1 Control repo (a single repo is the same, with itself as member self)
-    .satelle/satelle.toml            tracked  name, hub, mode, members (origin, main), commands, jidoka, packs
-    .satelle/agents.toml             tracked  harness launch commands, families, judge rosters
-    .satelle/gates.toml, requests.toml, constitution.md, principles/*.md, workflows/*.toml   tracked
-    .satelle/skills/<name>.md        tracked  (or skills/<name>/SKILL.md with scripts)
-    .satelle/members.local.toml      local    member checkout and worktree paths on this host
-    .satelle/hub.local.toml          local    hub URL override and token file path for this machine
-    .satelle/runtime/                local    replica, leases, outbox, blobs, context, logs; on the hub host, the ledger
-    .claude/settings.json, .grok/hooks/satelle.json, .pi/extensions/satelle.ts, .cursor/hooks.json   tracked shims
-
-### 5.2 Member repo
-    .satelle/factory.toml            tracked  factory = "<control repo origin>", hub = "<URL>"
-    .satelle/.gitignore and harness shims as in 5.1
-
-Members carry no workflows, skills or ledger. Hooks find the factory from SATELLE_HUB (set by the driver), else
-factory.toml via git rev-parse --git-common-dir from any worktree; else the session is unleased and only recorded.
-
-### 5.3 Formats
-
-All tracked declarations are TOML; stories are Markdown with TOML front matter. Appendix A gives every file.
+The control repo's .satelle/ holds satelle.toml (name, hub, mode, members, commands, jidoka, packs), agents.toml
+(harnesses, families, rosters), gates.toml, requests.toml, constitution.md, principles/, workflows/ and skills/, all
+tracked TOML or Markdown; members.local.toml and hub.local.toml are machine-local and runtime/ holds the replica,
+leases, outbox, blobs, context and logs (on the hub host, the ledger). A member carries only .satelle/factory.toml
+(factory and hub) and the harness shims: no workflows, skills or ledger. Hooks find the factory from SATELLE_HUB
+(set by the driver), else factory.toml via git rev-parse --git-common-dir; else the session is unleased and only
+recorded. Stories are Markdown with TOML front matter. Appendix A gives every file.
 
 ## 6. Workflows, stations and gates
 
 A workflow (workflows/<name>.toml) has a name, an item kind and ID prefix, a version, a start station and stations.
 A station declares: role and agent (who performs it; without an agent the driver performs it), skill, worktree
 (tree writing), scope.write and scope.deny globs, commands it may run, outputs (named attachments required to
-present), gates, rounds, return (where a rejection goes), action (a kernel Git action), wait, next, terminal and
-mode. A hold is a state of an item, not a station.
+present), gates, rounds, return (where a rejection goes), extract (where an isolated culprit item goes), action (a
+kernel Git action), wait, next, terminal and mode. A hold is a state of an item, not a station.
 
 In the kernel this extends kernel.Flow: Next stays; Failure becomes return and may name any station (the current
 rule that a failure leads to a passive stop, factory/workflows.go:45-49, is removed); kernel.Check field predicates
@@ -211,14 +198,13 @@ prints, per station, scope, commands, harness permission mode and gates.
 
 ## 7. Machines, the hub and sync
 
-Many machines work for one factory. Each needs fresh stories and ledger state, and a fast local CLI. No machine but
-the hub runs a long-lived Satelle process; satelled and its sync timer are not carried forward.
+Many machines work for one factory, each with fresh state and a fast local CLI; only the hub host runs serve.
 
 **One hub writes.** Every factory has exactly one hub: satelle serve on the factory host (pool.NewHandler over
 factory.Factory, the store's flock and atomic rename as the transaction), or satelle.dev for a factory hosted in a
 workspace (the same /v1 protocol). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
-story new, claim, renew, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
+story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
 per-principal credentials (pool's Basic auth, a token file per machine), never from the command body.
 
 **Each machine holds, locally:** a replica of the event log up to sequence N with its head hash, and the snapshot
@@ -233,30 +219,33 @@ pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); 
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
 hub: story branches move through the Git remote, and the hub records revisions.
 
-**Claims are serialised at the hub.** claim picks an eligible item, increments its epoch and records the lease
-under the store's exclusive lock, so two machines can never hold the same item; the second sees it leased. Every
-later command carries the epoch and a stale one is refused (factory/commands.go fence). satelle push uses
-git push --force-with-lease=story/<id>:<last recorded revision>, so a fenced machine cannot overwrite the new
-holder's branch. Leases last 300s by default (as now) and are renewed at a third of their length by whatever
-supervises the agent (8.2); an interactive session's hooks renew once a third has elapsed (one call, 1s budget).
+**Claims are serialised at the hub.** claim picks an eligible item, increments its epoch and records the lease under
+the store's exclusive lock, so two machines can never hold the same item; the second sees it leased. Every later
+command carries the epoch and a stale one is refused (factory/commands.go fence). **satelle push is a hub command:**
+the hub checks the epoch and records the revision, then the client runs git push --force-with-lease=story/<id>:<last
+recorded revision>. A fenced holder's push and present are refused; at fence the hub records the branch tip as the
+next holder's base. A raw git push that lands anyway (in the instant after the check, or outside satelle) fails the
+next recorded push's lease: that is a fault with cause diverged, and the unrecorded tip is kept as
+orphan/<id>-<epoch>, never merged. Commits are local Git acts and are not fenced; they reach the branch only through a
+recorded push. Leases last 300s by default (as now) and are renewed at a third of their length by whatever supervises
+the agent (8.2); an interactive session's hooks renew once a third has elapsed (one call, 1s budget).
 
-**Offline**, a machine can read its replica (shown with its age), commit in a worktree, run named commands
-(advisory), and keep editing under its lease until the cached expiry. It cannot claim, present, ask, answer, raise
-stories, apply policy or renew. Hook observations (would-refuse, tripwire hits, session.seen) go to the outbox with
-the lease epoch and are pushed by the next command that reaches the hub; the hub records them as late, and as stale
-if the epoch has been fenced. When a lease lapses offline, enforce mode refuses further file-tool writes in that
-worktree; on reconnection unpushed commits are kept as the branch orphan/<id>-<epoch> and recorded, never merged.
+**Offline**, a machine can read its replica (shown with its age), commit in a worktree, run named commands (advisory),
+and keep editing under its lease until the cached expiry. It cannot claim, push, present, ask, answer, raise stories,
+apply policy or renew. Hook observations (would-refuse, tripwire hits, session.seen) go to the outbox with the lease
+epoch and are pushed by the next command that reaches the hub; the hub records them as late, and as stale if the epoch
+has been fenced. When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
+reconnection unpushed commits are kept as the branch orphan/<id>-<epoch> and recorded, never merged.
 
 **Divergence is detected, not merged.** The hub has an ID minted at init. A replica whose hub ID differs, or whose
 hash at its own sequence differs from the hub's (a restored backup, a second hub), is quarantined: that machine
-refuses commands until a person runs satelle pull --reset, which archives the old replica and records
-replica.diverged at the hub with both heads. A story branch whose origin tip is not a descendant of the recorded
+refuses commands and does not flush its outbox until a person runs satelle pull --reset, which archives the old
+replica with its outbox and records replica.diverged at the hub with both heads; archived observations are evidence
+on that event, never merged as events. A story branch whose origin tip is not a descendant of the recorded
 revision is a fault with cause diverged. A machine whose fetched policy revision differs from the hub's does not
 claim until it has fetched.
 
-Reused: pool's handler, client, credentials, prohibited-operation list and body limit; store.go's lock, update and
-atomic save; the Sequence counter as the event sequence. New: the event hash, /v1/events, /v1/blobs, the replica,
-the outbox and quarantine. Appendix D gives the protocol.
+Appendix D gives the protocol; appendix B what is reused from pool/ and store.go.
 
 ## 8. The driver
 
@@ -271,14 +260,12 @@ only the driver) and runs a sweep every 5s and on every hub event:
 2. **Driver stations.** Stations without an agent (gates, rebase, select, merge, integrate, land) run in the
    per-host gate queue (12.2).
 3. **Waits.** Typed waits (a judge's quota reset, a request, a candidate, a gate queue slot) are revisited.
-4. **Expired leases.** The item is re-dispatched once with the log tail in context; a second lapse is a fault with
-   cause abandoned.
+4. **Expired leases.** Re-dispatched once with the log tail in context; a second lapse is a fault (abandoned).
 5. **Candidates.** The release trigger and lock (section 14).
 
 satelle work --hub URL runs the same loop on another machine for agent stations only (worker.Once's claim, renew,
-fence and run, without the adapter executable). It is started by a person when a machine should contribute and
-stopped when it should not; leases it held lapse and serve re-dispatches them. Gates and candidates run only on the
-serve host, so evidence has one environment (question 9).
+fence and run, without the adapter executable). A person starts and stops it; leases it held lapse and are
+re-dispatched. Gates and candidates run only on the serve host, so evidence has one environment (decision 9).
 
 ### 8.2 Dispatch, binding and context
 
@@ -292,9 +279,9 @@ Satelle binds the session it started: the first hook event from the lease's work
 session ID, and other sessions there are refused writes (observe: recorded). Environment variables are a
 cross-check only. satelle open ITEM starts an interactive harness under a lease for a person to steer.
 
-The context, also the initial prompt, holds the constitution, principles named by the station or skill, the skill,
-the item (title, intent, acceptance), scope and commands, findings from the last failed presentation, open requests
-and the agent commands. It has a situation (fresh, resume, recovery, post-compaction) selecting what is repeated.
+The context, also the initial prompt, holds the constitution, principles named by the station or skill, the skill, the
+item (title, intent, acceptance), scope and commands, findings from the last failed presentation, open requests and
+the agent commands. It has a situation (fresh, rework, resume, recovery, post-compaction) selecting what is repeated.
 
 ### 8.3 Agent commands
 
@@ -304,8 +291,8 @@ They act on the lease found from the working directory:
 |---|---|
 | satelle context | Print the station context again. |
 | satelle run NAME | Run a named command from the station's list; advisory evidence, not gate evidence. |
-| satelle commit -m MSG | Check staged paths against scope, then commit on the item branch. |
-| satelle push | Push the item branch, and only that branch, with --force-with-lease. |
+| satelle commit -m MSG | Check staged paths against scope, then commit on the item branch (local; not fenced). |
+| satelle push | Hub-checked against the epoch, then push the item branch, and only it, with --force-with-lease. |
 | satelle attach NAME FILE | Store a named attachment (station outputs). |
 | satelle done | Present: require a clean, pushed worktree, record HEAD as the revision, and return at once. The driver runs the gates; the session may end. |
 | satelle fault --cause C --evidence E | Report an abnormality, including "satelle is wrong"; holds the item (enforce) or records it (observe). |
@@ -321,19 +308,11 @@ A hook sees one tool invocation's declared input, never the files that invocatio
 --harness claude,grok,pi,cursor writes only repository files: it merges into existing settings, keeps unrelated
 keys, refuses targets under the user's home configuration and refuses to replace a registration it did not write.
 
-| Harness | Pre-action input the hook sees | Invisible to the pre-action hook | After-action point |
-|---|---|---|---|
-| Claude Code file tools | tool_input.file_path | bytes written | PostToolUse |
-| Claude Code Bash | tool_input.command (text) | every path the command writes | PostToolUse |
-| Claude Code Mode | tool_input of the REPL tool: one JavaScript source string | every path the script writes, in any repo or home | PostToolUse |
-| Grok | file tool path (toolInput.path); shell command text | shell writes | Stop only |
-| pi | edit/write path and bash text at tool_call | bash writes | agent_settled |
-| Cursor | Write/Delete path; Shell command text | shell writes; with sandboxing the hub may be unreachable | stop |
-
-Field names are confirmed per harness version by doctor --live; appendix E gives payloads. Hooks do not parse shell
-or JavaScript for meaning. So **pre-action refusal covers file-tool writes only**: no lease, outside scope, into
-.satelle/ or the runtime, into another checkout, or from an unbound session. Shell and Code Mode writes are caught
-after the fact, as below, or not at all.
+Appendix E gives, per harness, what the pre-action hook sees and its after-action point: shell text and Code Mode's
+JavaScript source are seen, the paths they write are not. doctor --live confirms field names per harness version.
+Hooks do not parse shell or JavaScript for meaning. So **pre-action refusal covers file-tool writes only**: no lease,
+outside scope, into .satelle/ or the runtime, into another checkout, or from an unbound session. Shell and Code Mode
+writes are caught after the fact, as below, or not at all.
 
 ### 9.2 Wiring comes from the applied policy
 
@@ -349,16 +328,17 @@ hook events within its first minute is a fault with cause hook-silent.
 
 **A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
 a timeout or an unreadable policy allows the action and is recorded (by the next satelle run when the hook could
-not). Per harness:
+not). Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
+Grok has failClosed false; pi's extension allows on spawn error, a 2s timeout or unparsable output; Cursor proceeds
+on command failure.
 
-- Claude Code: no exit 2 and no blocking-on-failure setting; refusals are permissionDecision deny in the JSON
-  output with exit 0; any other failure is a non-blocking hook error.
-- Grok: failClosed false; refusals are its decision JSON.
-- pi: the extension calls satelle with a 2s timeout and allows on spawn error, timeout or unparsable output (1.x
-  failed closed).
-- Cursor: refusals are permission deny JSON; command failure proceeds (doctor --live confirms per version).
-
-The checks that do not depend on interception are the backstop: a crashed hook loses refusals, not correctness.
+The checks that do not depend on interception are the backstop for what lands: the scope gate on base..revision,
+done's clean pushed worktree, live policy by git show, land's check of the tested sha, and store integrity. A
+crashed hook loses refusals, not the correctness of a landed revision. **Three claims depend on a live hook** and
+lapse while it is dead: refusing a second session's writes in a leased worktree (8.2, G14; hook-silent covers only a
+hook silent from the first minute), refusing file-tool writes after a lease lapses offline (7; a PreToolUse
+decision), and holding the item on a control-checkout tripwire hit (9.5; the tripwire is the after-action hook).
+Goals state them as hook-dependent.
 
 ### 9.4 Enforcement without interception
 
@@ -374,7 +354,7 @@ The checks that do not depend on interception are the backstop: a crashed hook l
   raises a correction. Forge branch protection (Level 0) is the preventive control.
 
 Writes by shell or Code Mode **outside every declared checkout** (home, other repositories) are seen by nothing
-Satelle runs. Only OS isolation stops them (question 6). Goals do not claim otherwise.
+Satelle runs. Only OS isolation stops them; the prototype has none (decision 11). Goals do not claim otherwise.
 
 ### 9.5 Refusal
 
@@ -403,26 +383,31 @@ with too few observed runs. Demotion is also a process item.
 
 ### 10.3 Escape is a person's act
 
-satelle escape --reason R (--item ID | --gate G | --all) [--for 24h] requires a person principal: at an interactive
-terminal on the hub host, or a person token at a remote hub. It switches the scope to observe for the window,
-records actor, scope, reason and revision, and opens a correction (signature escape:<scope>). A gate escape is the
-operator's word that the gate is defective, not a waiver of an item's acceptance; it reverts at the end of the
-window unless a process item demotes the gate. Agents report "Satelle is in the way" with satelle fault --cause
-satelle; they cannot switch enforcement off.
+satelle escape --reason R (--item ID | --gate G | --all) [--for 24h] requires a person principal: a person token at a
+remote hub, or locally an interactive terminal on the hub host, an OS user mapped to a person and no SATELLE_ITEM,
+which is attribution, not authentication (15.4): an agent running as that OS user can imitate it. It switches the
+scope to observe for the window, records actor, scope, reason and revision, and opens a correction (signature
+escape:<scope>). A gate escape is the operator's word that the gate is defective, not a waiver of an item's
+acceptance; it reverts at the end of the window unless a process item demotes the gate. Agents report "Satelle is in
+the way" with satelle fault --cause satelle; they cannot switch enforcement off.
 
-If satelle cannot run at all, hooks already allow (9.3), so no escape file is needed. Work done without Satelle
-(commits, pushes, a main move) is detected at the next run by comparing Git with the ledger and recorded as
-untracked; escaped and untracked items rerun their skipped enforce gates on the current revision before landing.
+If satelle cannot run, hooks already allow (9.3). Work done without it (commits, pushes, a main move) is recorded as
+untracked at the next run; escaped and untracked items rerun skipped enforce gates on the current revision.
 
 ## 11. Item lifecycle on Git
 
-Using jidoka-delivery as the example: satelle story new story.md creates sto_<8 hex> and runs intake gates at once,
-so a malformed story is held (observe: flagged) before any worktree exists; acceptance is frozen and changing it
-needs a superseding story. The planner attaches a plan; the developer commits in the story worktree and presents.
-**Before review the settle station rebases** the branch onto the member's current main (kernel action rebase),
-records that as the base and reruns the check gates on the new revision. A conflict returns the item to implement
-with the conflict output and counts no round. Judges and approval then see base..revision on a current base, and a
-new commit invalidates them. Approval is not landing.
+Using jidoka-delivery (A.3: backlog → plan → code → unit → pr → approval, rework to code): satelle story new
+story.md creates sto_<8 hex> in backlog and runs its story-shape gate at once, so a malformed story is held
+(observe: flagged) before any worktree exists; acceptance is frozen and changing it needs a superseding story. The
+planner attaches a plan; the developer commits in the story worktree at code and presents; unit runs the named
+checks on the clean revision. **The pr station rebases** the branch onto the member's current main (kernel action
+rebase), records that as the base, reruns the checks on the new revision and opens or updates the story's pull
+request with the pack's pr command; a conflict returns the item to code with the conflict output and counts no
+round. At approval a judge and a reviewer agent of another family than the author's see base..revision on a current
+base; the approval binds the exact revision and is posted to the pull request under the reviewer agent's own forge
+identity, which branch protection counts. A new commit invalidates it. Any rejection returns the item to code
+(rework) with findings, within rounds. Approval is not landing: story pull requests land only through a release
+candidate (14), merged by the landing step, never by a person.
 
 Each item with a worktree station owns one worktree and branch, so many run at once within max_parallel; leases are
 per item, so a hold never blocks another item. doctor --fix removes worktrees of done or cancelled items.
@@ -435,7 +420,7 @@ per item, so a hold never blocks another item. doctor --fix removes worktrees of
 |---|---|---|
 | check | The driver runs a named command or builtin in a clean detached checkout of the revision | exit 0 within the timeout |
 | judge | The driver launches the panel read-only with rubric, item, diff and evidence; never the performer's conversation | each verdict is valid JSON and the combine rule holds |
-| approval | A principal with the role, distinct from every performer of the item | it approves the exact revision |
+| approval | A principal with the role, distinct from every performer; by default a reviewer agent of another family | it approves the exact revision |
 | word | A person principal with the role | it answers after the item entered the station |
 
 Evidence is separate from the verdict and stored as a blob; a result event names item, station, gate, revision,
@@ -449,25 +434,25 @@ A check may print lines SATELLE-FINDING <id> <text>; otherwise its finding id is
 ### 12.2 Infrastructure is not a verdict
 
 A judge quota error, a launch failure, a service reporting busy or a wait for resources gives result wait, never
-reject, and counts no round. **Judges come from an ordered roster** (agents.toml [rosters]): the driver asks the
-first legal entry (family different from every performer's, installed, not waiting on a reset); when it reports
-quota or cannot launch, the driver records judge.unavailable with the reset time and asks the next legal entry at
-once. A judge that returned a verdict is final for that round: fallback is for inability to run, not for a
-different verdict. The item waits only when no legal entry remains, until the earliest reset; after a bounded wait
-(default 6h) with none available the gate holds as infrastructure, naming the roster. Gate runs take a slot in a
-per-host queue (default one full suite at a time); queue time is outside the timeout and the round count.
+reject, and counts no round. **Judges come from an ordered roster** (agents.toml [rosters]): the driver asks the first
+legal entry (family different from every performer's, installed, not waiting on a reset); when it reports quota or
+cannot launch, the driver records judge.unavailable with the reset time and asks the next legal entry at once. A
+returned verdict is final for the round: fallback is for inability to run. The item waits only when no legal entry
+remains, until the earliest reset; after a bounded wait (default 6h) with none available the gate holds as
+infrastructure, naming the roster. Gate runs take a slot in a per-host queue (default one full suite at a time); queue
+time is outside the timeout and the round count.
 
 ### 12.3 Faults, containment and recovery
 
-A station's rounds is the number of rejected presentations before a fault; validate requires it on every station
-whose gates can return the item, including review and the screener's station for requests (15.3). Rounds count only
-real rejections. **Fault sources:** rounds exceeded, an infrastructure wait beyond its bound, refusals beyond the
-limit, a tripwire hit in the control checkout, a silent hook, abandonment, an unattributable conflict, divergence,
-or satelle fault. In enforce mode the item is held before its next side effect: the lease is fenced, so a running
-session can no longer commit through Satelle, push or present. Only the item stops; goals and candidates that need
-it wait; everything else continues (station-wide stop: question 5). The hold names a recovery role: if an agent
-holds it, the driver starts a recovery session with the fault evidence and the recover skill; a person may run
-satelle resume ID --evidence E. Resume rechecks the failed obligation on the current revision; it never supplies it.
+A station's rounds is the number of rejected presentations before a fault; validate requires it on every station whose
+gates can return the item, including approval and the screener's station for requests (15.3). Rounds count only real
+rejections. **Fault sources:** rounds exceeded, an infrastructure wait beyond its bound, refusals beyond the limit, a
+tripwire hit in the control checkout, a silent hook, abandonment, an unattributable conflict, divergence, or satelle
+fault. In enforce mode the item is held before its next side effect: the lease is fenced, so a running session can no
+longer push or present. Only the item stops; goals and candidates that need it wait; everything else continues (no
+station-wide stop: decision 7). The hold names a recovery role: if an agent holds it, the driver starts a recovery
+session with the fault evidence and the recover skill; a person may run satelle resume ID --evidence E. Resume
+rechecks the failed obligation on the current revision; it never supplies it.
 
 ### 12.4 Repeat-fault correction, without turning rejections into process work
 
@@ -485,70 +470,80 @@ Process files (control repo .satelle/** and harness wiring in every member) chan
 substrate workflow (the kaikaku pack: change → review → apply → done). Its change station is a worktree in the
 control repo or a member, scope limited to process files, with gates scope, policy-validate (satelle validate --rev
 <revision>), migration-preview and weakening (compares gate sets and modes per station); review adds the
-constitution judge, an approval, and the owner's word when a gate is removed, weakened or demoted.
+constitution judge and an approval by a reviewer agent of another family than the author's; when weakening finds a
+gate removed, weakened or demoted, a second reviewer of another family must also approve. No operator by default.
 
 **The candidate cannot judge itself.** Process items are gated by the policy in force, and their hooks run from it
 (9.2). **Apply** rebases the revision onto the control repo's current main (a conflict returns it to change with no
-round; a policy that moved underneath reruns policy-validate and migration-preview), fast-forwards main, then in one
-transaction migrates in-flight items and records policy = <main sha>. Two parallel process items therefore both
-land, one after the other. If migration fails nothing changes and the item holds at apply with the report. Editing
-or pulling .satelle/ never changes live policy; doctor reports main ahead of the applied policy as drift.
+round; a policy that moved underneath reruns policy-validate and migration-preview), lands it on main with the land
+command (a pull request merge), then in one transaction migrates in-flight items and records policy = <main sha>. Two
+parallel process items therefore both land, one after the other. If migration fails nothing changes and the item holds
+at apply with the report. Editing or pulling .satelle/ never changes live policy; doctor reports main ahead of the
+applied policy as drift.
 
 **Migration.** A changed workflow increments version and may map stations ([migrate.from.1] stations = {test =
-"implement"}). For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
+"code"}). For each item on it: map the station (no mapping: apply refused, naming item, station and a suggested
 map); fence its lease; carry evidence whose gate digests are unchanged; run new or changed gates; keep holds.
 
 ## 14. Shared delivery and goals on Git
 
-The release-train pack's candidate workflow (appendix A.6) composes the kernel actions:
+The release-train pack (A.6) runs one shared release item per member main: approved-prs → merge-candidate →
+integration-tests → release, composing the kernel actions:
 
-- **select** with a trigger: the driver builds a candidate when at least min items are approved, or the oldest has
-  waited max_wait. **One candidate per member main at a time**: while one is between build and land, approved
-  items wait; the lock is the hub's item state, not a file.
-- **merge** creates candidate/<id> from origin/main and merges each approved revision with --no-ff. If main moved
-  but an item's patch is unchanged (equal git patch-id), its approval carries; a conflict returns that item to
-  implement with no round, the candidate is rebuilt without it, and only the conflict resolution is re-reviewed.
-- **integrate** runs the integration check on the candidate commit. On failure the existing isolation verdicts
-  apply (factory/delivery.go:194-240): one failing singleton with a passing complement is a culprit, returned to
-  implement with approval revoked; otherwise interaction, multiple failure or infrastructure, blaming no item.
-- **replace, not idle.** A held candidate releases the lock: the driver builds the next candidate from the
-  remaining approved items at once (factory/dispatch.go:71-72, which idles while a candidate is held, is replaced).
-- **validate** runs each overlapping goal's objective gate by an evaluator who performed or approved none of its
-  items. **land** pushes exactly the tested sha (fast-forward, or the pack's landing command, e.g. a PR merge) and
-  verifies main contains it; member items move to done.
+- **select** at approved-prs, with a trigger: a fresh candidate is built when at least min stories are approved, or
+  the oldest has waited max_wait. **One candidate per member main at a time**; the lock is the hub's item state. A
+  rebuild after an extraction and a replacement for a held candidate are built at once from what remains, even below
+  min (min and max_wait govern only a fresh candidate).
+- **merge** at merge-candidate creates candidate/<id> from origin/main and merges each approved revision with --no-ff.
+  If main moved but an item's patch is unchanged (equal git patch-id), its approval carries; a conflict returns that
+  item to code with no round and the candidate is rebuilt without it.
+- **isolate** at integration-tests runs the integration check on the candidate commit. On failure the existing
+  isolation verdicts apply (factory/delivery.go:194-240). **Extract failure:** a failing singleton with a passing
+  complement is a culprit, returned to code with approval revoked, and the candidate returns to merge-candidate to be
+  rebuilt from the remaining stories and retested before release; evidence of the old commit does not carry.
+  Interaction, multiple failure or infrastructure blames no story: the candidate holds, releases the lock and is
+  replaced at once from the other approved stories (factory/dispatch.go:71-72's idling is removed).
+- **land** at release: a reviewer agent of another family than the stories' authors approves the tested candidate (no
+  operator). The land command opens the release pull request candidate/<id> → main, the driver posts the reviewer's
+  approval to it, and the land command merges it under branch protection as the landing identity, closing the story
+  pull requests it carries. The kernel verifies that main contains the tested sha with its tree; if main moved, the
+  candidate is rebuilt. Items move to done.
 
-A goal holds objective text, required behaviours and coverage by item IDs. It closes only when each behaviour has a
-currently approved, landed, uncancelled covering item and independent demonstration on a landed candidate (builtin
-coverage). There is no waive command.
+A goal (release-train's goal workflow) holds objective text, required behaviours and coverage by item IDs. It closes
+only when each behaviour has a currently approved, landed, uncancelled covering item and an objective gate passed on a
+landed candidate by an evaluator who performed or approved none of its items. There is no waive command.
 
 ## 15. The Andon cord: operator requests
 
 ### 15.1 Requests
 
-When work needs the operator (a decision, an approval or a person-only action) the line stops for that item only:
-it enters waiting, its lease ends and a request is raised; everything else keeps moving. Policies (requests.toml)
-keep the v2 modes: delegated, decision, approval and person, with answers scoped to policy, subject and revision
-(G07) and person answers carrying a receipt. The agent writes a request file (appendix A.4: kind, policy, question,
-why_unsettled, checked sources, evidence, options with consequences) and runs satelle ask --file F.
+When work needs the operator (a decision, an approval or a person-only action) the line stops for that item only: it
+enters waiting, its lease ends and a request is raised; everything else keeps moving. Policies (requests.toml) keep
+the v2 modes: delegated, decision, approval and person, with answers scoped to policy, subject and revision (G07) and
+person answers carrying a receipt. **Default posture** (starter, jidoka-delivery and andon packs): the cord reaches
+the operator only for a decision with a price (spend, security, an outward-facing or irreversible act, a change to
+frozen acceptance), reserved authority, or a person-only action; whatever a ruling, the workflow or the screener can
+settle is settled without the operator ([screening] forward, A.4). The agent raises a request file (A.4) with satelle
+ask --file F.
 
 ### 15.2 Screening
 
 Every request first goes to the screener: an agent with role screener, of a family other than the asker's, run cold
-with the request, the item, its workflow, the constitution, principles and every answer in scope. It checks, in
-order: (1) not already settled by acceptance, workflow, constitution, principles or an answer in scope; (2) not
-settleable by a delegated remedy or a workflow route; (3) the right kind (a decision has two or more genuine
-options; an approval asks for reserved authority; an action is something only a person can do); (4) evidence and
-consequences attached; (5) not a waiver of a gate or criterion (that is a process item); (6) not a duplicate and
+with the request, the item, its workflow, the constitution, principles and every answer in scope. It checks, in order:
+(1) not already settled by acceptance, workflow, constitution, principles or an answer in scope; (2) not settleable by
+a delegated remedy or a workflow route; (3) forwardable (a decision with two or more genuine options and a price;
+reserved authority; an action only a person can do; anything else is settled with the recommendation); (4) evidence
+and consequences attached; (5) not a waiver of a gate or criterion (that is a process item); (6) not a duplicate and
 within the per-item cap (default 3 open); (7) not an approval in disguise (one option, or a recommendation whose only
 alternative is cancel or "leave held", proceeds with the recommendation). Quota, lock and service errors are waits,
-never requests. Risk is rated by the stakes of the choice (spend, security, scope), not by "amends the story".
+never requests. Risk is rated by the stakes (spend, security, scope), not by "amends the story".
 
-The verdict is forward, settle (citing the source; the item resumes with a delegated answer recorded as such),
-return (to the asker with findings) or refuse (a waiver). Each screening is a request.screened event with screener,
-family, verdict, deciding check, findings, cited sources and an input digest. If the screener cannot run, the
-request is forwarded marked unscreened: the cord is never cut. In observe mode every request is forwarded, flagged
-with what the screener would have done. The operator can reopen a settled or returned request; the reopening is
-recorded as data for the screener's observe report, not as a fault.
+The verdict is forward, settle (citing the source; the item resumes with a delegated answer recorded as such), return
+(to the asker with findings) or refuse (a waiver). Each screening is a request.screened event with screener, family,
+verdict, deciding check, findings, cited sources and an input digest. If the screener cannot run, the request is
+forwarded marked unscreened: the cord is never cut. In observe mode every request is forwarded, flagged with what the
+screener would have done. A reopened settled or returned request is data for the screener's observe report, not a
+fault.
 
 ### 15.3 Rounds on the cord
 
@@ -560,16 +555,12 @@ faults with cause andon and a person sees a held item, not another request. The 
 The operator answers in satelle tui (Approvals), with satelle answer REQ ANSWER, or online. At a remote hub a
 person token is required and agent tokens are refused. Locally, answering requires an interactive terminal, an OS
 user mapped to a person principal and no SATELLE_ITEM: attribution, not authentication, because an agent running
-as the same OS user can imitate it (question 7). Goals state this limit.
+as the same OS user can imitate it (decision 12). Goals state this limit.
 
 ## 16. Monitoring: satelle tui
 
-satelle tui, run inside the repository (or with --hub), reads the local replica and long-polls the hub. Two views:
-
-    satelle-2-factory  policy c03e1a  observe  hub ok  4 running  1 held  2 approvals   [Stories] Approvals  mine
-    sto_1a2b3c4d  Report lease holder in status   running    implement ███████░░░░░  claude@nuc 7f3a
-    sto_0b3f2d11  Doctor reports drift            held       implement ██████░░░░░░  -  unit: TestDrift
-    sto_9c41a0e2  Correct process: unit repeated  approval   review    ████░░░░░░░░  req_5d1e
+satelle tui, run inside the repository (or with --hub), reads the local replica (or serve) and long-polls the hub. Two
+views (example in A.7):
 
 - **Stories:** one line per story: id, title, state (queued, running, gates, waiting with what, approval, held with
   the obligation, escaped, done), a progress bar through its workflow (the current station's index on the normal
@@ -578,44 +569,66 @@ satelle tui, run inside the repository (or with --hub), reads the local replica 
 - **Approvals:** forwarded requests oldest first: kind, story, question, options and the screening summary. Enter
   shows the evidence; a key answers through satelle answer, under 15.4.
 
-One toggle: mine (stories I raised, requests addressed to my roles) or all. The view writes nothing but answers and
-classifications. satelle tui --json writes the same model as newline-delimited JSON, one frame per change
-(appendix A.7); satelle status --json prints one frame. Any other monitor (a Herdr mod, the web view) wraps this
-output and the answer command and never reimplements the read model.
+One toggle: mine (stories I raised, requests to my roles) or all. The view writes only answers and classifications.
+satelle tui --json writes the same model as NDJSON, a frame per change (A.7); status --json prints one. Any other
+monitor (a Herdr mod, the satelle.dev web UI) wraps this output and the answer command, never its own read model.
 
-## 17. satelle.dev and MCP
+## 17. Servers, the monorepo and releases
 
-A workspace on satelle.dev holds factories; a single repository is a factory of one, so there is no second model.
-For a factory hosted in a workspace, satelle.dev is its hub: it serves /v1 (commands, events, blobs) with person
-and machine tokens, and satelle serve on the factory host is then only the driver. MCP tools are the same commands:
-list_factories, list_stories, get_story, create_story (intake role), list_requests and answer_request (person
-accounts only), status (one tui frame). Dispatch, gates and process change stay with the driver (stage 17).
+### 17.1 Two servers, one repository
+
+The CLI and both servers live in this repository (one Go module), sharing the ledger, protocol, policy and frame
+packages, so a protocol change lands and is tested once (1.x replicated them in satelle-server). cmd/satelle-server-2
+is folded into the two below.
+
+- **satelle serve, the local service** (successor of 1.x satelled, a subcommand of the satelle binary): the local
+  hub, the driver (8.1), and the data source for satelle tui; it shows this host's members, stories and agent
+  progress and takes the fold and long-poll load off the CLI. It is **not required on a single machine**: the CLI
+  alone opens the local store and does everything except unattended work (dispatch, gate runs after done, timed
+  sweeps of waits and leases, the candidate trigger), which runs only while serve runs. With several machines,
+  serve runs on the factory host.
+- **satelle-dev, the satelle.dev server** (its own binary): the home page, authentication (person accounts,
+  machine and agent tokens), the web UI (the tui frame model, 16), workspaces, story and ledger push and pull
+  between machines (the /v1 hub of a workspace-hosted factory; serve is then only the driver), and MCP for Satelle:
+  list_factories, list_stories, get_story, create_story (intake role), list_requests and answer_request (person
+  accounts only), status. It never dispatches, runs gates or changes process. A workspace holds factories; a single
+  repository is a factory of one, so there is no second model.
+
+Appendix J gives the packages and binaries; a test keeps server-only packages out of satelle and the driver, gate and
+hook packages out of satelle-dev. Each binary is a separate artifact with its own release identity (satelle on the
+module tags v2.x.y, satelle-dev on satelle-dev/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
+version; an incompatible major is refused with the reason, and CI runs each binary against the other at this commit
+and at its last release.
+
+### 17.2 Infrastructure stays a separate factory
+
+satelle-server-infra remains its own repository and factory: its authority (cloud, DNS, TLS, deploy credentials) is
+Level 0. It may join the one Satelle factory as a member only when Satelle demonstrably separates agents by
+workflow (its own workflow, roles, principals and credentials; G28 passing) and: enforce is promoted, with observe
+evidence, for the infra workflow's scope checks, approvals and principal checks; its credentials and principal token
+exist only on the infra station's host, for its principal (not under the product agents' OS user, which needs the
+Level 0/1 separation the prototype lacks, decision 11); and the forge grants product agent identities no access.
 
 ## 18. CLI surface
 
-    Setup      satelle init | install --harness LIST | member add NAME --checkout P --worktrees W
-               satelle pack list | show NAME | add NAME... [--set K=V] [--dry-run]
-               satelle validate [--rev REV] [--plan] | doctor [--live] [--agents] [--fix] | help [TOPIC] [--json]
-               satelle policy apply REV          first apply only, a person; refused once a substrate workflow applies
-    Driver     satelle serve [--hub URL] | work --hub URL [--max N]
-    Operator   satelle story new FILE | goal new FILE | open ITEM | answer REQ ANSWER [--receipt]
-               satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
-               satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)
-    Read       satelle tui [--json] [--all] | status [ID] [--observe] [--json] | log ID | pull [--reset]
-    Agent      satelle context | run NAME | commit -m M | push | attach NAME FILE | done | fault ... | ask --file F
-    Harness    satelle hook HARNESS EVENT
+Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, help, policy apply),
+driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent), operator
+(open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3) and harness (hook).
+--hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
+v2 commands not listed are removed (appendix B). satelle-dev has no CLI beyond serving (17.1). Appendix H compares
+Satelle with Warp Factories and OpenRig.
 
---hub URL and --token-file PATH select a remote hub. Exit 0 success, 2 refusal or hold, 1 other failure. The v2
-commands not listed are removed (appendix B). Appendix H compares Satelle with Warp Factories and OpenRig.
+## 19. Release contract additions
 
-## 19. Proposed release contract additions
-
-For owner approval before docs/GOALS.md changes; scenarios in appendix C. The agent is an external boundary: tests
-use a fixture harness speaking a real harness's hook protocol. G09 to G12 are re-specified on Git (question 8).
+Scenarios in appendix C. docs/GOALS.md changes by a process item approved by an independent reviewer (decision 1),
+recording decision, reason, old and new expectation as docs/BRIEF.md requires. The agent is an external boundary:
+tests use a fixture harness speaking a real harness's hook protocol. G09 to G12 are re-specified on Git with the same
+outcomes (stations of 11 and 14); G13, adoption of v2.1 state, a schema that never shipped, is proposed for removal
+(decision 4).
 
 | Goal | Observable outcome |
 |---|---|
-| G14 Dispatch without a person | With satelle serve running and no chat session, a story reaches approved; no event is a person's |
+| G14 Dispatch without a person | With satelle serve running and no chat session, a story reaches approved, approved by a reviewer agent; no event is a person's |
 | G15 Scope holds in enforce | With scope checks in enforce, out-of-scope file-tool writes are refused; shell writes in declared checkouts are caught by tripwire and scope gate |
 | G16 Gates execute their own checks | Agent-recorded results are ignored; evidence binds revision, policy and gate |
 | G17 Independent judgement and recorded word | Same-family rosters refused; quota moves to the next judge with no round; agent tokens cannot answer at a hub |
@@ -623,23 +636,24 @@ use a fixture harness speaking a real harness's hook protocol. G09 to G12 are re
 | G19 Process change is an item | Old policy and old hooks judge; two parallel process items both apply; migration is atomic |
 | G20 Faults, not rejections, correct the process | Rejections within rounds raise nothing; one correction per repeated signature with finding IDs |
 | G21 Harness wiring per repository | install writes only repo files; wiring from the applied revision; a crashed hook allows and is recorded |
-| G22 Shared delivery on Git | Trigger and one-candidate lock; culprit isolated; a held candidate is replaced; main lands the tested sha once |
-| G23 Observe never blocks; escape is a person's | Observe completes and reports; an agent cannot escape; a person's escape is recorded and raises a correction |
+| G22 Shared delivery on Git | Trigger and lock; a culprit is extracted and the rest rebuilt below min; a held candidate is replaced; a release PR lands the tested sha once |
+| G23 Observe never blocks; escape is a person's | Observe completes and reports; escape needs a person principal (locally attribution, 15.4); it is recorded and raises a correction |
 | G24 The Andon cord is screened and bounded | Settleable, waiver and duplicate requests never reach the operator; re-asking is round-limited |
 | G25 One monitor model | satelle tui and tui --json show the same frame; answering from the view equals satelle answer |
-| G26 Many machines, one hub | Two machines claim concurrently and one wins; an offline holder is fenced; divergence quarantines, never merges |
+| G26 Many machines, one hub | Two machines claim concurrently and one wins; a fenced holder's push is refused; divergence quarantines, never merges |
 | G27 A blank kernel that leads to Jidoka | A blank install allows and records only; diagnostics name what a workflow lacks; pack add and apply run a story |
+| G28 Authority separated by workflow | An agent leased on a product station cannot claim, push, approve, answer or run commands for an infra member, and holds none of its credentials |
 
 ## 20. Bootstrap and build order
 
-From stage 1, Satelle 2 development is recorded as stories in satelle-2-factory (member satelle-2 declared in
-members.local.toml), and everything is in observe: nothing Satelle builds can refuse until a process item promotes
-it, and hooks never fail closed (9.3). Work landed before the ledger exists is recorded later as stories with origin
-bootstrap; until the driver exists (stage 7) the orchestrator session starts workers in Satelle's worktrees. satelle
-policy apply is used once, for the first policy (stage 2); from stage 10 the kaikaku pack is the only policy writer.
+From stage 1, Satelle 2 development is recorded as stories in satelle-2-factory (member satelle-2), all in observe:
+nothing refuses until a process item promotes it, and hooks never fail closed (9.3). Earlier work is recorded as
+stories with origin bootstrap; until the driver exists (stage 7) the orchestrator starts workers in worktrees. satelle
+policy apply is the policy writer from stage 2 until stage 10 applies the kaikaku workflow, each use after a reviewer
+agent's approval of the policy story; in the bootstrap the orchestrator runs it under the owner's principal, the
+attribution limit of 15.4. From stage 10 the kaikaku workflow is the only writer.
 
-[go] = Go verifiable by go test -race ./... with fixtures, suitable for an unattended session working from this
-spec. [local] = needs real harness sessions, machines or a person on the owner's host.
+[go] = verifiable by go test -race ./... with fixtures, unattended. [local] = needs real harnesses, machines or hosts.
 
 1. [go] Ledger schema 3: prefixed IDs, actor kind, session and host, event hash chain; satelle story new, status
    --json; blank init. [local] init satelle-2-factory; record current work as stories.
@@ -647,49 +661,58 @@ spec. [local] = needs real harness sessions, machines or a person on the owner's
    first apply, help topics. [local] apply the factory's first policy (observe).
 3. [go] Claude hook protocol, observe only: context, session.seen, would_refuse decisions, fail-open, install
    shims, --settings from the applied revision (G21 for Claude). [local] real Claude Code and Code Mode sessions.
-4. [go] Worktrees and leases: worktree creation, satelle open, commit, push, done (records only), tripwire, store
-   integrity (G15 in observe). [local] stories worked in worktrees.
+4. [go] Worktrees and leases: worktree creation, satelle open, commit, hub-checked push, done (records only),
+   tripwire, store integrity (G15 in observe). [local] stories worked in worktrees.
 5. [go] Check gates: detached checkout, scope and fields builtins, gate queue, evidence blobs, waits, status
    --observe, classify (G16).
-6. [go] Hub and sync: /v1/events and /v1/blobs, replica, outbox, quarantine, two-process claim race (G26).
-   [local] a second machine pulls and works.
-7. [go] Driver: serve sweep, dispatch with a fixture harness, binding, context, re-dispatch, settle rebase, work
+6. [go] Hub and sync in satelle serve: /v1/events and /v1/blobs, replica, outbox, quarantine, two-process claim
+   race (G26); cmd/satelle-server-2 removed. [local] a second machine pulls and works.
+7. [go] Driver: serve sweep, dispatch with a fixture harness, binding, context, re-dispatch, pr-station rebase, work
    loop (G14). [local] serve on the factory host launches real claude -p.
-8. [go] Judge gates with fixture judges, rosters and fallback (G17). [local] a real judge of another family.
-9. [go] tui model and --json frames (G25). [local] the screen, checked by the operator.
-10. [go] Kaikaku: the kaikaku pack, apply transaction, migration, parallel process items (G19).
-11. [local] **Exit test:** one real story from intake to approved in satelle-2-factory with no person typing a
-    transition and no chat session driving. Then promote Claude hook checks and gates one process item each.
-12. [go] Faults, signatures with finding IDs, corrections, recovery (G20); observe/escape scenario (G23).
-13. [go] Andon requests and screening with a fixture screener (G24). [local] a real screener.
-14. [go] Shared delivery: trigger, lock, merge, isolation, replacement, land, goals (G18, G22).
+8. [go] Judge and approval gates with fixture judges and reviewer agents, rosters and fallback (G17). [local] a
+   real judge and approver of another family.
+9. [go] tui model and --json frames (G25 without answering). [local] the screen, tested by the owner.
+10. [go] Kaikaku: the kaikaku pack, apply transaction, migration, parallel process items (G19); demotion as a
+    process item and the person's escape (window, revert; the correction it opens arrives at stage 12). No
+    promotion happens before both exist.
+11. [local] **Exit test:** one real story from backlog to approved in satelle-2-factory with no person typing a
+    transition, no chat session driving, and approval by a reviewer agent of another family (decision 8). Then
+    promote Claude hook checks and gates one process item each.
+12. [go] Faults, signatures with finding IDs, corrections, recovery (G20); the observe/escape scenario (G23).
+13. [go] Andon requests and screening with a fixture screener (G24); answering from Approvals (rest of G25).
+    [local] a real screener.
+14. [go] Shared delivery: trigger, lock, merge, extract and rebuild below min, replacement, land by release pull
+    request against a disposable forge, goals (G18, G22).
 15. [go] Grok, pi and Cursor protocols (G21). [local] each in observe on real clients; promotion per harness only
     after its own observe evidence.
 16. [local] Reference packs migrated (appendix F); pack add and apply in a blank repo (G27); exit test on
     satelle-content-test and satelle-content-factory.
-17. [go] satelle.dev hosted hub and MCP, once /v1 is stable.
+17. [go] satelle-dev: hosted hub, auth, web UI, workspaces, MCP, once /v1 is stable; its own release identity.
+18. [go] G28 with a fixture infra member. [local] satelle-server-infra joins only under 17.2.
 
-## 21. Open questions for the owner
+## 21. Decisions taken
 
-1. **Format.** TOML (1.x, comments, one dependency) or JSON (stdlib)? This spec assumes TOML.
-2. **Exit-test approval.** Is approval by an agent of another family enough to reach approved, or must the
-   operator's word also be recorded?
-3. **Principals outside substrate.** Roles are held by the hub and set by a person, not tracked. Agreed?
-4. **Promotion criterion.** 10 runs over 3 items, no false positive in the last 10; does every promotion need the
-   operator's word? Is an escape window of 24 hours right?
-5. **Stop scope.** On a repeated fault, hold only affected items (default) or also stop the station until the
-   correction lands? Threshold 2 in 14 days?
-6. **Headless permissions.** May the driver run Claude Code with acceptEdits in story worktrees without OS
-   isolation, given that writes outside declared checkouts are unseen (9.4)?
-7. **Local person authentication.** Is OS user plus interactive terminal enough for answers, words and escapes, or
-   must they go through a hub with person tokens?
-8. **Existing goals.** Re-specify G09 to G12 on Git with the same outcomes; drop G13 (adopting v2.1 state), since
-   v2 has no compatibility obligation?
-9. **Where gates run.** Only on the serve host (one environment, one queue), or may satelle work hosts run checks?
-10. **Landing.** Fast-forward main, or a pull request merge under branch protection (the id4me pack needs the latter)?
-11. **Hub hosting.** Build the satelle.dev hub here or in satelle-server? Fold cmd/satelle-server-2 into serve?
-12. **Packs.** Embedded in the binary, fetched from a Git URL, or both? Who owns the id4me pack?
-13. **Default roster and screener.** Which harnesses and models, in which order, on this host? Is a cap of 3 open
-    requests and 2 request rounds per item right?
-14. **Offline edits.** Should enforce refuse file-tool writes once a lease lapses offline, as specified, or allow
-    and rely on fencing at push?
+Owner decisions and the orchestrator's answers to revision 2's open questions. Each is revisable by a process item.
+
+1. **Governance.** This is a prototype; the owner is not an approval step in building it. Repo agents are the
+   feedback loop: an independent reviewer of another model family approves, the owner tests the result.
+2. **Format.** Process files are TOML.
+3. **Principals** are held at the hub, set by a person, never tracked.
+4. **Goals.** G09 to G12 are re-specified on Git; G13 is proposed for removal in section 19.
+5. **Landing** is by pull request, merged by the landing step; approvals are posted by the reviewer agent's forge
+   identity, never by a person (11, 14).
+6. **Servers.** satelle-server-2 folds into satelle serve and the satelle-dev server, both in this repository (17).
+7. **Defaults** are the proposed values, held as substrate and changed by process items: promotion after 10 runs
+   over 3 items with no false positive in the last 10, by a reviewer agent's approval; escape window 24h; repeat 2
+   in 14 days, holding only affected items; 3 refusals per lease; 3 open requests and 2 request rounds per item;
+   6h judge wait; 300s leases; rounds as in A.3; rosters as in A.1; offline file-tool refusal as in 7.
+8. **Exit test** approval is by an agent of another model family, not the operator's word.
+9. **Gates** run on the serve host only.
+10. **Packs** are embedded in the binary; Git URL packs come later.
+11. **Known limit:** agents run headless with edits accepted and without OS isolation during the prototype; writes
+    outside declared checkouts are unseen (9.4).
+12. **Known limit:** local person authentication is attribution only (15.4).
+
+**What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
+tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
+users, isolation, grants); external accounts (forge, hosting, DNS, model providers). The rest is settled without one.
