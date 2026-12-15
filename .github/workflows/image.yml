@@ -2,11 +2,11 @@
 #
 # Two-path ownership model (see docs/HOSTING.md):
 #   - APP repo (satelle-2) owns the IMAGE and routine image-only swaps:
-#     build once from Dockerfile, push ghcr.io/orbelle/satelle-2-hub:<sha> and
+#     build once from Dockerfile, push ghcr.io/orbelle/satelle-2:<sha> and
 #     :main, then (when vars.HUB_FLY_APP and secrets.FLY_API_TOKEN are set and
 #     infrastructure has provisioned the app and its single machine) push the
 #     same image to registry.fly.io/<app> and swap it in with
-#     `flyctl deploy --image <sha>` and NO --config.
+#     `flyctl deploy --image <sha> --strategy immediate` and NO --config.
 #   - INFRA repo (satelle-server-infra) owns the CONFIG: fly.toml, volumes,
 #     addresses, secrets, and the first deploy. This repo carries no fly.toml
 #     and never sets secrets or [env].
@@ -30,19 +30,18 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-image-${{ github.ref }}
+      cancel-in-progress: true
     permissions:
       contents: read
       packages: write
     env:
-      GHCR_IMAGE: ghcr.io/orbelle/satelle-2-hub
+      GHCR_IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -74,11 +73,14 @@ jobs:
     if: vars.HUB_FLY_APP != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-deploy-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: read
     env:
-      GHCR_IMAGE: ghcr.io/orbelle/satelle-2-hub
+      GHCR_IMAGE: ghcr.io/${{ github.repository }}
       FLY_APP: ${{ vars.HUB_FLY_APP }}
       FLY_IMAGE: registry.fly.io/${{ vars.HUB_FLY_APP }}
     steps:
@@ -162,7 +164,7 @@ jobs:
         if: steps.app.outputs.deployable == 'true'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl deploy --app "${FLY_APP}" --image "${FLY_IMAGE}:${{ github.sha }}"
+        run: flyctl deploy --app "${FLY_APP}" --image "${FLY_IMAGE}:${{ github.sha }}" --strategy immediate
 
       - name: Verify [env] preserved
         if: steps.app.outputs.deployable == 'true'
