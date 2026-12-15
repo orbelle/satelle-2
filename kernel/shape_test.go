@@ -17,6 +17,9 @@ func TestSectionFieldAndCriteria(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("criteria %q", got)
 	}
+	if got := ParseCriteria("1. Given a\n2.\n3. \n4. broken"); len(got) != 4 || got[1] != "" || got[2] != "" {
+		t.Fatalf("blank items: %q", got)
+	}
 	if CriterionID(12) != "AC12" || !IsCriterionID("AC12") || IsCriterionID("AC0") || IsCriterionID("ac1") {
 		t.Fatal("criterion IDs")
 	}

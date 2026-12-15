@@ -48,7 +48,7 @@ var (
 	criterionShape = regexp.MustCompile(`^AC[1-9][0-9]*$`)
 	kindName       = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	// A list item opens a criterion: "1." or "1)" (numbered), "-" or "*".
-	listItem = regexp.MustCompile(`^\s{0,3}(?:[0-9]+[.)]|[-*])\s+(.*)$`)
+	listItem = regexp.MustCompile(`^\s{0,3}(?:[0-9]+[.)]|[-*])(?:\s+(.*))?$`)
 )
 
 // SectionField is the field a "## Heading" section becomes: the heading in
@@ -69,8 +69,9 @@ func CriterionID(n int) string { return "AC" + strconv.Itoa(n) }
 func IsCriterionID(id string) bool { return criterionShape.MatchString(id) }
 
 // ParseCriteria splits a criteria section into its criteria, in order: each
-// list item ("1.", "1)", "-" or "*") opens one, and the lines up to the next
-// item continue it. Text before the first item is not a criterion.
+// list item ("1.", "1)", "-" or "*") opens one, even with no text, and the
+// lines up to the next item continue it. Text before the first item is not
+// a criterion.
 func ParseCriteria(text string) []string {
 	var out []string
 	open := false
@@ -114,10 +115,19 @@ func (k Shape) Checks(fields map[string]string) []Check {
 		out = append(out, Check{Field: "tags", Op: "in", Value: strings.Join(k.Tags, ",")})
 	}
 	if k.Criteria != "" && (has(SectionField(k.Criteria)) || k.required(k.Criteria)) {
+		// Every address the item has is checked, a blank one too: each must
+		// have text, and the criterion expression applies to each.
 		out = append(out, Check{Field: CriterionID(1), Op: "present"})
-		for n := 1; has(CriterionID(n)); n++ {
+		for n := 1; ; n++ {
+			id := CriterionID(n)
+			if _, ok := fields[id]; !ok {
+				break
+			}
+			if n > 1 {
+				out = append(out, Check{Field: id, Op: "present"})
+			}
 			if k.Criterion != "" {
-				out = append(out, Check{Field: CriterionID(n), Op: "matches", Value: k.Criterion})
+				out = append(out, Check{Field: id, Op: "matches", Value: k.Criterion})
 			}
 		}
 	}

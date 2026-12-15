@@ -32,6 +32,15 @@ func TestFieldsGateChecksTheKindShape(t *testing.T) {
 	if c.execute(t.Context(), "", it, &r); r.Result != "pass" {
 		t.Fatalf("a well-shaped item: %+v", r)
 	}
+	// A blank criterion does not stop the checks: every address is checked.
+	it.Fields["acceptance-criteria"] = "1. Given a when b then c\n2. \n3. broken"
+	it.Criteria = factory.Criteria(shape, it.Fields)
+	r = factory.CheckResult{Gate: "story-shape", Result: "pass"}
+	out = c.execute(t.Context(), "", it, &r)
+	if len(it.Criteria) != 3 || r.Result != "reject" || !slices.Equal(r.Findings[0].Criteria, []string{"AC2", "AC3"}) ||
+		!strings.Contains(string(out), `field "AC2" is required`) || !strings.Contains(string(out), `field "AC3" must match`) {
+		t.Fatalf("blank criterion: %+v %s", r, out)
+	}
 	// The gate digest binds the shape: a changed shape is a changed gate.
 	before := c.digest()
 	shape.Tags = append(shape.Tags, "ledger")

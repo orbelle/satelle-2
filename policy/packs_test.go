@@ -88,6 +88,16 @@ func TestEmbeddedExamples(t *testing.T) {
 				if err := kernel.CheckFields(shape.Checks(good), good); err != nil {
 					t.Fatalf("a BDD story failed: %v", err)
 				}
+				// No outcome after the final phrase: refused (observe records it).
+				for name, bad := range map[string]map[string]string{
+					"criterion without outcome":   {"AC1": "Given a when b then", "description": good["description"]},
+					"description without outcome": {"AC1": good["AC1"], "description": "As a user I want x so that"},
+				} {
+					bad["acceptance-criteria"], bad["category"] = "1. x", "fix"
+					if kernel.CheckFields(shape.Checks(bad), bad) == nil {
+						t.Errorf("%s passed story-shape", name)
+					}
+				}
 				old := map[string]string{"intent": "example", "acceptance": "- Given a when b then c"}
 				if kernel.CheckFields(shape.Checks(old), old) == nil {
 					t.Fatal("a story without description, criteria or category passed story-shape")
