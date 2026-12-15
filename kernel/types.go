@@ -21,10 +21,10 @@ type Migration struct {
 }
 
 type Station struct {
-	Next     string
-	Failure  string `toml:"return"` // Rework can target any station, including this one.
-	Role     string
-	Agent    string    `json:",omitempty"`
+	Next    string
+	Failure string `toml:"return"` // Rework can target any station, including this one.
+	Role    string
+	Agent   string `json:",omitempty"`
 	// Task and Risk let the driver select the performer from the agent pool
 	// (SPEC 8.2) when no agent is pinned.
 	Task     string    `json:",omitempty"`
