@@ -21,7 +21,7 @@ private directory, read from the control repository's Git objects and removed af
 
 FORMAT (.satelle/gates.toml)
 
-    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode
+    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource
 
 EXAMPLE: a story-shape check at intake, a unit check, and an approval by a reviewer agent.
 
@@ -41,7 +41,7 @@ test = "go test -race ./..."
 [gates]
 story-shape = { kind = "check", builtin = "fields", shape = true, fields = [
   { field = "title", op = "matches", value = "^.{1,80}$" } ] }
-unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce" }
+unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce", resource = "go-test" }
 approve = { kind = "approval", role = "reviewer" }
 ~~~
 
@@ -51,7 +51,8 @@ Errors: an unknown kind or builtin; a check with neither or both of command and 
 the fields builtin; an empty fields list without shape = true, a bad regular expression or an in list with no
 values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares;
 a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an approval or
-word with no role; an invalid timeout or mode.
+word with no role; an invalid timeout or mode; resource on a builtin check, judge, approval or word, or a
+resource name that is blank or contains a path separator (at gates.<name>.resource).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
 agent in the roster (error, cannot be accepted away).
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
@@ -64,6 +65,18 @@ resolved mode and applied_mode) and the story follows next; in enforce mode it r
 else it is held. A fields-only start station runs at story new, without waiting for the host suite slot. Policy
 apply places existing stories without running gates. satelle serve runs judge and approval stations through the
 judge runner (satelle judge ID runs one by hand; satelle help judges). Word gates come later.
+
+SLOTS
+
+Only command checks queue for a host slot. A command check with resource = "NAME" queues on that resource's
+slot (gate-NAME.lock); one without resource shares the default host check slot (gate.lock). Checks sharing a
+resource serialise; checks on distinct resources (say go-test and pr) run side by side. Builtin checks (fields,
+fields with shape = true, scope) are quick and read-only and take no slot. Judge and approval runs take no check
+slot either: each holds one of [driver] max_reviewers review slots (satelle help workflows). Slot files live in
+os.UserCacheDir()/satelle, or SATELLE_GATE_LOCK when set. Waiters for a check slot are served in arrival order,
+a release train's gates ahead of queued story checks; a cancelled or exited waiter's place is skipped. A slot
+still busy after a minute records a queue wait (no round spent); the suite keeps its place for the next sweep,
+and an unchanged wait is recorded once.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite

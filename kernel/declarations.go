@@ -245,6 +245,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
 	}
+	if g.Resource != "" {
+		switch {
+		case g.Kind != "check" || g.Builtin != "":
+			out = append(out, diagnostic(gateFile, loc+".resource", "resource on a gate that takes no slot", "builtin checks, judges, approvals and words never queue on a check slot", "remove resource, or set it only on a command check"))
+		case !ValidResource(g.Resource):
+			out = append(out, diagnostic(gateFile, loc+".resource", fmt.Sprintf("invalid resource %q", g.Resource), "the check cannot name its host slot", "use a non-blank name without path separators, such as go-test"))
+		}
+	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
@@ -283,6 +291,15 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, approval or word"))
 	}
 	return out
+}
+
+// ValidResource reports whether name can name a check resource slot: not
+// blank, no surrounding whitespace, no path separators, no control characters.
+func ValidResource(name string) bool {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || r < 0x20 || r == 0x7f })
 }
 
 // diagnoseGitIdentity checks [driver] git_name and git_email: both or

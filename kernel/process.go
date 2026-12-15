@@ -40,6 +40,22 @@ type Driver struct {
 	// DefaultGitName <DefaultGitEmail>.
 	GitName  string `toml:"git_name" json:",omitempty"`
 	GitEmail string `toml:"git_email" json:",omitempty"`
+	// MaxReviewers is how many judge or approval runs hold a review slot at
+	// once on this host (0: DefaultMaxReviewers). Review runs never take the
+	// host check slot, so checks proceed while reviews run.
+	MaxReviewers int `toml:"max_reviewers" json:",omitempty"`
+}
+
+// DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
+// max_reviewers.
+const DefaultMaxReviewers = 2
+
+// ReviewLimit is the effective max_reviewers: the declared value or the default.
+func (d Driver) ReviewLimit() int {
+	if d.MaxReviewers > 0 {
+		return d.MaxReviewers
+	}
+	return DefaultMaxReviewers
 }
 
 // The driver's Git identity when [driver] declares none.
@@ -149,6 +165,10 @@ type Gate struct {
 	Panel                  int
 	Role, Timeout          string
 	Mode                   Mode
+	// Resource names the host slot a command check queues on: command checks
+	// sharing a resource serialise, distinct resources run side by side. Empty
+	// is the default host check slot (gate.lock). Only command checks take it.
+	Resource string `json:",omitempty"`
 }
 
 type RequestDeclarations struct {

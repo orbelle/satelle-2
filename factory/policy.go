@@ -260,14 +260,14 @@ func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item
 			continue
 		}
 		if _, ok := proc.Members[it.Member]; !ok {
-			return nil, fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, short(rev))
+			return nil, fmt.Errorf("%s (member %q) is in flight, and %s no longer declares the member; finish or migrate it first", id, it.Member, candidateName(rev))
 		}
 		flow, ok := proc.Workflows[it.Workflow]
 		if !ok || flow.Kind != it.Kind {
-			return nil, fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, short(rev))
+			return nil, fmt.Errorf("%s is at %s/%s, which %s does not declare; moving items needs a migration (SPEC 13)", id, it.Workflow, it.Station, candidateName(rev))
 		}
 		if missing := proc.MissingCommands(it.Member, flow); len(missing) != 0 {
-			return nil, fmt.Errorf("%s (member %q) is in flight on %s, and %s drops the command %s it needs", id, it.Member, it.Workflow, short(rev), strings.Join(missing, ", "))
+			return nil, fmt.Errorf("%s (member %q) is in flight on %s, and %s drops the command %s it needs", id, it.Member, it.Workflow, candidateName(rev), strings.Join(missing, ", "))
 		}
 		if _, declared := flow.Stations[it.Station]; declared {
 			continue
@@ -279,10 +279,10 @@ func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item
 		mapped := flow.Migrate.From[fmt.Sprint(fromVersion)].Stations[it.Station]
 		suggest := fmt.Sprintf("add [migrate.from.%d] stations = { %s = \"<station>\" }", fromVersion, it.Station)
 		if mapped == "" {
-			return nil, fmt.Errorf("%s is at %s/%s, which %s removed; %s (without a migration map, apply stays refused)", id, it.Workflow, it.Station, short(rev), suggest)
+			return nil, fmt.Errorf("%s is at %s/%s, which %s removed; %s (without a migration map, apply stays refused)", id, it.Workflow, it.Station, candidateName(rev), suggest)
 		}
 		if _, ok := flow.Stations[mapped]; !ok {
-			return nil, fmt.Errorf("%s is at %s/%s; migration maps it to %q, which %s does not declare (%s)", id, it.Workflow, it.Station, mapped, short(rev), suggest)
+			return nil, fmt.Errorf("%s is at %s/%s; migration maps it to %q, which %s does not declare (%s)", id, it.Workflow, it.Station, mapped, candidateName(rev), suggest)
 		}
 		moves = append(moves, Migration{Item: id, Workflow: it.Workflow, From: it.Station, To: mapped})
 	}
@@ -299,6 +299,32 @@ func planReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Item
 		}
 	}
 	return moves, nil
+}
+
+// candidateName names a candidate policy revision in a message: its short
+// commit ID, or the working tree when it has none (validate --plan).
+func candidateName(rev string) string {
+	if rev == "" {
+		return "the working tree"
+	}
+	return short(rev)
+}
+
+// PreviewMigrations reports, without writing, what policy apply of proc
+// would do to the items s holds: the station moves its migration maps
+// make, or the error that refuses the apply (an item on a station proc
+// removes without a map, a changed workflow without a higher version, a
+// kind whose prefix would change). It runs the same checks as apply
+// (declaredKinds, planReapply) against a read-only snapshot; rev names the
+// candidate in messages ("" for a working tree).
+func PreviewMigrations(s *State, proc kernel.Process, rev string) ([]Migration, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if _, err := declaredKinds(proc, s.Items); err != nil {
+		return nil, err
+	}
+	return planReapply(s.Policy, proc, s.Items, rev)
 }
 
 // ApplyPolicy records a policy revision as the applied policy (SPEC 13) and

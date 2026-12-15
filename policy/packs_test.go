@@ -68,11 +68,12 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	if len(ds.Warnings()) != 0 {
 		t.Fatalf("jidoka-delivery + kaikaku + andon advisories: %v", ds.Warnings())
 	}
-	// D2: jidoka-delivery's plan (outputs, tree-less agent) and pr (rebase action)
-	// are unbuilt in this build and must be reported as errors by validate.
+	// D2: jidoka-delivery's plan (outputs, tree-less agent) and pr (a rebase
+	// that opens a pull request with command = "pr") are unbuilt in this build
+	// and must be reported as errors by validate.
 	if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), `station "plan" declares outputs`) ||
 		!strings.Contains(errs.Error(), `agent station "plan" declares no worktree`) ||
-		!strings.Contains(errs.Error(), `action "rebase" is not implemented`) {
+		!strings.Contains(errs.Error(), `action "rebase" at station "pr" runs no command`) {
 		t.Fatalf("expected only unbuilt delivery station errors: %v", errs)
 	}
 	code := together.Workflows["delivery"].Stations["code"]

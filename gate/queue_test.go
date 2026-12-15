@@ -386,3 +386,85 @@ func TestAcquireReturnsNoSlotToACancelledWaiter(t *testing.T) {
 	}
 	slot.Close()
 }
+
+// AC4: command checks on distinct named resources take distinct slots and
+// never wait for one another; checks sharing a resource (or both omitting
+// it, sharing the default host check slot) still serialise.
+func TestNamedResourceSlots(t *testing.T) {
+	scope := t.TempDir()
+	t.Setenv(LockDirEnv, scope)
+	if path, err := ResourceLockPath("go-test"); err != nil || path != filepath.Join(scope, "gate-go-test.lock") {
+		t.Fatalf("ResourceLockPath = %q, %v", path, err)
+	}
+	if path, err := ResourceLockPath(""); err != nil || path != filepath.Join(scope, "gate.lock") {
+		t.Fatalf("default ResourceLockPath = %q, %v", path, err)
+	}
+	for _, bad := range []string{" ", "a/b", `a\b`, ".."} {
+		if _, err := ResourceLockPath(bad); err == nil {
+			t.Fatalf("ResourceLockPath(%q) accepted", bad)
+		}
+	}
+	goTest, err := AcquireResource(t.Context(), "go-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer goTest.Close()
+	pr, err := AcquireResourceWithin(t.Context(), "pr", 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("pr waited on go-test: %v", err)
+	}
+	defer pr.Close()
+	host, err := AcquireWithin(t.Context(), 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("default slot waited on a named resource: %v", err)
+	}
+	defer host.Close()
+	for _, resource := range []string{"go-test", "pr", ""} {
+		if _, err := AcquireResourceWithin(t.Context(), resource, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+			t.Fatalf("second holder of %q: %v, want %v", resource, err, ErrQueueWait)
+		}
+	}
+}
+
+// AC3: at most n review runs hold a review slot at once, and review slots are
+// separate from the host check slot in both directions.
+func TestReviewSlotsBoundedAndSeparate(t *testing.T) {
+	scope := t.TempDir()
+	t.Setenv(LockDirEnv, scope)
+	const n = 2
+	var held []*os.File
+	defer func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}()
+	for range n {
+		slot, err := AcquireReviewWithin(t.Context(), n, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("review slot %d of %d: %v", len(held)+1, n, err)
+		}
+		held = append(held, slot)
+	}
+	if _, err := AcquireReviewWithin(t.Context(), n, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("review %d of %d: %v, want %v", n+1, n, err, ErrQueueWait)
+	}
+	// Reviews at their bound do not obstruct the host check slot.
+	host, err := AcquireWithin(t.Context(), 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("host check slot blocked by review slots: %v", err)
+	}
+	defer host.Close()
+	// Releasing one review slot admits the next review even while a check
+	// holds the host check slot.
+	held[0].Close()
+	held = held[1:]
+	slot, err := AcquireReviewWithin(t.Context(), n, 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("freed review slot not admitted: %v", err)
+	}
+	held = append(held, slot)
+	paths, err := ReviewLockPaths(0)
+	if err != nil || len(paths) != 1 || paths[0] != filepath.Join(scope, "review-0.lock") {
+		t.Fatalf("ReviewLockPaths(0) = %v, %v", paths, err)
+	}
+}

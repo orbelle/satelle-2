@@ -15,9 +15,10 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              own, KIND/ITEM-REVISION (derived by the ledger, never named by a caller, never moved or forced once
              pushed), so any machine can resume, and records the base, the revision, the ref and the members. An item
              that conflicts, or whose revision cannot be fetched, is extracted at once (no round counted).
-    gates    the station's check gates run on the candidate revision exactly as on a story; the evidence names the
-             candidate revision, its base, each member's revision and the applied policy revision. Kind and mode are
-             the applied policy's. Only an enforced pass counts: a gate on a train station that is not enforce
+    gates    the station's check gates run on the candidate revision exactly as on a story, each in a fresh detached
+             checkout of the member checkout under the driver's temp directory ($TMPDIR/satelle-check-*/tree, removed
+             when the gate ends); the evidence names the candidate revision, its base, each member's revision and the
+             applied policy revision. Kind and mode are the applied policy's. Only an enforced pass counts: a gate on a train station that is not enforce
              holds the candidate (gate-failed when it rejected, with would_refuse recorded; not-enforced when it
              passed), whatever the repository mode, so a candidate never lands on gates that do not bind.
     isolate  an enforced failure on a candidate of one item returns that item; on more, the driver rebuilds the
@@ -25,14 +26,10 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              it returns to the declared extract station with the failing output as its finding (satelle show ITEM)
              and the rest are rebuilt, retested and continue. No single culprit (an interaction) holds the candidate
              with the probe evidence. rounds bounds the extractions before the candidate holds.
-    land     refused unless every gated station passed, enforced, on this exact revision under the applied policy
-             (a policy applied since voids the pass: the candidate is rebuilt and retested) and origin main is still
-             the candidate's base. A machine resuming here fetches the candidate revision from its ref first. The
-             lease is renewed just before the land command runs; a lease that lapses unrenewed stops the work. The member's declared land command (satelle.toml [members.X.commands] land) pushes the revision as a
-             plain fast-forward: git push origin SHA:refs/heads/MAIN, refused by Git if main moved, never forced. Main
-             moved: the candidate is rebuilt on the new main and retested. Then every item is recorded done with the
-             landed revision; its story branch (only at its approved revision), worktree and the candidate's own refs (each
-             only at the revision it was pushed for) are removed. A member's main is never deleted.
+    land     runs the member's declared land command once every gate passed, enforced, on this exact revision (the
+             LAND CONTRACT below says what it is given and what it must do), then records every item done with the
+             landed revision and removes its story branch (only at its approved revision), worktree and the
+             candidate's own refs (each only at the revision it was pushed for). A member's main is never deleted.
 
 Every step is a fenced ledger record under the candidate's lease, so a driver killed anywhere resumes from the ledger:
 mid-merge or mid-test the work is redone; between push and record the next driver sees origin main already holding the
@@ -83,19 +80,53 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     git_name = "Satelle"                   # the driver's merge commits' author and committer (both or neither;
     git_email = "satelle@example.com"      # default Satelle <satelle@localhost>, never the host's git config)
 
-The land command receives {sha} {main} {remote} {base} {item} {branch} {scripts} (shell-quoted) and SATELLE_SHA,
-SATELLE_MAIN, SATELLE_REMOTE, SATELLE_BASE, SATELLE_ITEM, SATELLE_SCRIPTS in its environment, and runs in the member
-checkout. {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
-revision, read from the control repository's Git objects (never its working tree) when the command names either, and
-removed when the command ends: the member checkout needs no .satelle/, satelle.toml needs no absolute path, and a
-joined machine with other paths runs the same reviewed script. A symlink, submodule or path leaving the directory in
-that revision's .satelle/scripts refuses the land command without running it. A host whose branch
-protection forbids a direct push may replace it with a forge merge of the candidate branch (see the comments in
-scripts/land.sh, which reads main from a ref of its own and never from the shared FETCH_HEAD); land still refuses to record unless origin main then holds the tested revision.
+LAND CONTRACT
+
+Before: land is refused unless every gated station passed, enforced, on this exact revision under the applied
+policy (a policy applied since voids the pass: the candidate is rebuilt and retested) and the member's origin main
+is still the candidate's base. A machine resuming here fetches the candidate revision from its ref first. The lease
+is renewed just before the command runs; a lease that lapses unrenewed kills the command and everything it started.
+
+Command: the member's declared land command (satelle.toml [members.X.commands] land), run by sh -c in the member
+checkout (members.local.toml checkout; the control repository itself for members.self). Placeholders, shell-quoted:
+{sha} {main} {remote} {base} {item} {branch} {scripts}. Environment: SATELLE_SHA, SATELLE_MAIN, SATELLE_REMOTE,
+SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, and SATELLE_SCRIPTS when the command names {scripts} or SATELLE_SCRIPTS.
+
+Inherited environment and credentials: the command inherits satelle serve's own environment (every variable except
+SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve process can use: its SSH agent and keys,
+Git credential helpers, forge tokens such as GH_TOKEN. Satelle adds and checks no credential; give the serve
+process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed.
+
+Scripts: {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
+revision, read from the control repository's Git objects (never its working tree) and removed when the command ends,
+so the member checkout needs no .satelle/, satelle.toml needs no absolute path, and a joined machine with other paths
+runs the same reviewed script. A symlink, submodule or path leaving the directory in that revision's
+.satelle/scripts refuses the land command without running it.
+
+Must do: put {sha} on the member's {remote} {main}. scripts/land.sh pushes it as a plain fast-forward,
+git push REMOTE SHA:refs/heads/MAIN, which Git refuses if main moved, never forced. A host whose branch protection
+forbids a direct push may replace it with a forge merge of the candidate branch (see the comments in
+scripts/land.sh, which reads main from a ref of its own and never from the shared FETCH_HEAD).
+
+After: whatever the command's exit, satelle fetches the member's main and records the landing only if it then holds
+the tested revision. Main moved: the candidate is rebuilt on the new main and retested. Main unchanged: the attempt is
+recorded as failed with the command's output as evidence, counts a round and is retried on a later sweep; once the
+station's rounds are spent the candidate holds (land).
+
+Factory layout (control != member): in a factory the control repository (.satelle/, the ledger, the applied
+policy and its scripts) is not the member repository the stories change. The land command, its {remote} and {main}
+belong to the member: it runs in the member's checkout on this host, declared under that member's commands
+([members.NAME.commands] land, not members.self), and pushes to the member's origin. Only {scripts} comes from the
+control repository, by Git objects, which is why the member checkout needs no .satelle/. Each machine that drives a
+train needs satelle member add NAME --checkout PATH --worktrees PATH for that member, and credentials for the
+member's remote; a single-repository setup is the case where control and member are the same checkout.
 
 EXAMPLE
 
-    satelle pack add release-train          # the workflow, gates and scripts/land.sh above
+    # satelle pack is not built in this build: write the workflow, gates and scripts/land.sh above into
+    # .satelle/ by hand (the release-train pack in this repository is the reference), commit, then
+    satelle validate --plan                 # stations, gates and the item migrations policy apply would make
+    satelle policy apply main               # apply the committed policy
     satelle serve                           # drives the agent stations and the train
     satelle show cnd_1a2b3c4d               # the candidate: members, revisions, gate evidence, extractions
     satelle show cnd_1a2b3c4d --json        # the same as one JSON object

@@ -115,7 +115,10 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 		}
 		return nil, nil
 	}
-	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
+	// A rebase station's gates check the revision the driver's merge of
+	// main recorded there (factory.RecordRebase), like a presentation.
+	rebase := st.Action == "rebase"
+	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" && !rebase || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}
 	if len(st.Outputs) > 0 {
@@ -135,9 +138,13 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")
 	}
-	if st.Worktree && !intake {
-		// A worktree station's gates check exactly what satelle done presented.
+	if (st.Worktree || rebase) && !intake {
+		// A worktree station's gates check exactly what satelle done presented;
+		// a rebase station's, exactly what the driver's update recorded.
 		p, ok := s.PresentedRevision(id)
+		if !ok && rebase {
+			return nil, fmt.Errorf("%s has no updated revision recorded at %s; the driver merges main there first", id, it.Station)
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
 		}
@@ -231,33 +238,62 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
 }
 
-// One queue admission covers all tree checks in the presentation. Report
-// that same delay on each, outside its timeout. No slot for field predicates.
-// The admission waits in the class ctx carries (WithPriority), and its key
-// (the item and revision) keeps its place for the next sweep's retry.
+// Only command checks queue, each on its resource's slot (the default host
+// check slot when it names none). Builtin checks (fields, scope) are quick and
+// read-only, so they run without holding any slot. Consecutive command checks
+// on one resource share one admission and report that same delay, outside their
+// timeout; a suite holds at most one slot at a time, so suites taking
+// resources in different orders never deadlock. Each admission waits in the
+// class ctx carries (WithPriority), and its key (the item and revision) keeps
+// its place in that resource's queue for the next sweep's retry.
 func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
+	type admission struct {
+		err      error
+		queuedMS int64
+	}
 	var slot *os.File
-	var queueErr error
-	var queuedMS int64
+	held, heldMS := "", int64(0)
+	failed := map[string]admission{}
+	defer func() {
+		if slot != nil {
+			slot.Close()
+		}
+	}()
 	results := make([]factory.CheckResult, 0, len(checks))
 	for _, c := range checks {
 		r := seed
 		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
-		fields := c.definition.Builtin == "fields"
-		if !fields {
-			if slot == nil && queueErr == nil {
-				queued := time.Now()
-				slot, queueErr = AcquireTicket(ctx, Ticket{Priority: PriorityOf(ctx), Key: queueKey(it, seed.Revision)}, QueueWait)
-				queuedMS = time.Since(queued).Milliseconds()
+		var queueErr error
+		if c.definition.Builtin == "" {
+			resource := c.definition.Resource
+			if a, ok := failed[resource]; ok {
+				queueErr, r.QueuedMS = a.err, a.queuedMS
+			} else if slot != nil && held == resource {
+				r.QueuedMS = heldMS
+			} else {
 				if slot != nil {
-					defer slot.Close()
+					slot.Close()
+					slot = nil
+				}
+				queued := time.Now()
+				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: queueKey(it, seed.Revision)}, QueueWait)
+				r.QueuedMS = time.Since(queued).Milliseconds()
+				if queueErr != nil {
+					slot = nil
+					failed[resource] = admission{queueErr, r.QueuedMS}
+				} else {
+					held, heldMS = resource, r.QueuedMS
 				}
 			}
-			r.QueuedMS = queuedMS
+		} else if slot != nil {
+			// A builtin never runs under a slot, not even one a preceding
+			// command check still holds.
+			slot.Close()
+			slot = nil
 		}
 		var output []byte
-		if !fields && queueErr != nil {
+		if queueErr != nil {
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)
