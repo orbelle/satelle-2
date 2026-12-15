@@ -1,0 +1,177 @@
+# Hub image build, publish, and optional image-only swap (main only).
+#
+# Two-path ownership model (see docs/HOSTING.md):
+#   - APP repo (satelle-2) owns the IMAGE and routine image-only swaps:
+#     build once from Dockerfile, push ghcr.io/orbelle/satelle-2-hub:<sha> and
+#     :main, then (when vars.HUB_FLY_APP and secrets.FLY_API_TOKEN are set and
+#     infrastructure has provisioned the app and its single machine) push the
+#     same image to registry.fly.io/<app> and swap it in with
+#     `flyctl deploy --image <sha>` and NO --config.
+#   - INFRA repo (satelle-server-infra) owns the CONFIG: fly.toml, volumes,
+#     addresses, secrets, and the first deploy. This repo carries no fly.toml
+#     and never sets secrets or [env].
+
+name: Hub image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'help/topics/**'
+      - 'policy/packs/**'
+      - 'substrate/delivery/workflow.json'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/image.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GHCR_IMAGE: ghcr.io/orbelle/satelle-2-hub
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build hub image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            -t "${GHCR_IMAGE}:${{ github.sha }}" \
+            -t "${GHCR_IMAGE}:main" \
+            .
+
+      - name: Push hub image to GHCR
+        run: |
+          docker push "${GHCR_IMAGE}:${{ github.sha }}"
+          docker push "${GHCR_IMAGE}:main"
+
+  deploy:
+    needs: image
+    if: vars.HUB_FLY_APP != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GHCR_IMAGE: ghcr.io/orbelle/satelle-2-hub
+      FLY_APP: ${{ vars.HUB_FLY_APP }}
+      FLY_IMAGE: registry.fly.io/${{ vars.HUB_FLY_APP }}
+    steps:
+      - name: Detect deploy credentials
+        id: fly
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -n "$FLY_API_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "FLY_API_TOKEN not set — skipping Fly push and image swap."
+          fi
+
+      - name: Set up flyctl
+        if: steps.fly.outputs.enabled == 'true'
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      # Pushing to Fly's registry needs the app to exist; swapping the image
+      # additionally needs the single machine to exist (the first,
+      # config-applying deploy belongs to satelle-server-infra).
+      - name: Detect Fly app
+        id: app
+        if: steps.fly.outputs.enabled == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if flyctl status --app "${FLY_APP}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            machines="$(flyctl machines list --app "${FLY_APP}" --json 2>/dev/null | jq 'length')"
+            if [ "${machines:-0}" -eq 1 ]; then
+              echo "deployable=true" >> "$GITHUB_OUTPUT"
+            elif [ "${machines:-0}" -gt 1 ]; then
+              echo "::error::Fly app ${FLY_APP} has ${machines} machines — single-writer hub must have exactly 1 machine"
+              exit 1
+            else
+              echo "deployable=false" >> "$GITHUB_OUTPUT"
+              echo "Fly app ${FLY_APP} has no machines yet — pushing image, skipping swap (first deploy is satelle-server-infra's)."
+            fi
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "deployable=false" >> "$GITHUB_OUTPUT"
+            echo "Fly app ${FLY_APP} not found — skipping Fly push and image swap."
+          fi
+
+      - name: Log in to GHCR
+        if: steps.app.outputs.exists == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and retag hub image
+        if: steps.app.outputs.exists == 'true'
+        run: |
+          docker pull "${GHCR_IMAGE}:${{ github.sha }}"
+          docker tag "${GHCR_IMAGE}:${{ github.sha }}" "${FLY_IMAGE}:${{ github.sha }}"
+          docker tag "${GHCR_IMAGE}:${{ github.sha }}" "${FLY_IMAGE}:main"
+
+      - name: Authenticate Docker with Fly registry
+        if: steps.app.outputs.exists == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl auth docker
+
+      - name: Push hub image to Fly registry
+        if: steps.app.outputs.exists == 'true'
+        run: |
+          docker push "${FLY_IMAGE}:${{ github.sha }}"
+          docker push "${FLY_IMAGE}:main"
+
+      - name: Snapshot [env] before deploy
+        if: steps.app.outputs.deployable == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl config show --app "${FLY_APP}" | jq -S '.env // {}' > env-before.json
+
+      - name: Deploy image (swap only, no config)
+        if: steps.app.outputs.deployable == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --app "${FLY_APP}" --image "${FLY_IMAGE}:${{ github.sha }}"
+
+      - name: Verify [env] preserved
+        if: steps.app.outputs.deployable == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl config show --app "${FLY_APP}" | jq -S '.env // {}' > env-after.json
+          if ! diff -u env-before.json env-after.json; then
+            echo "::error::the image swap changed fly.toml [env] — app CI must never touch infra config"
+            exit 1
+          fi
+          echo "[env] preserved across the image swap."
