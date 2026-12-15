@@ -464,6 +464,11 @@ func TestGapLinesSurviveALedgerFailure(t *testing.T) {
 	}
 }
 
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
 func TestLargeWriteIsJudgedOnItsPath(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
@@ -472,7 +477,7 @@ func TestLargeWriteIsJudgedOnItsPath(t *testing.T) {
 		"tool_input": map[string]any{"file_path": path, "content": strings.Repeat("x", 6<<20)}})
 	// A payload cut off by a size limit is not valid JSON; the path is in its head.
 	// Claude lists file_path before the body; build that order by hand.
-	head := `{"session_id":"s1","cwd":"` + r.root + `","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"` + path + `","content":"`
+	head := `{"session_id":"s1","cwd":` + jsonString(r.root) + `,"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":` + jsonString(path) + `,"content":"`
 	truncated := []byte(head + strings.Repeat("x", 4<<20))
 	for name, payload := range map[string][]byte{"whole": whole, "truncated": truncated} {
 		before := len(r.events(factory.OpWouldRefuse))

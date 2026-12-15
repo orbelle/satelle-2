@@ -77,7 +77,7 @@ func (c *claudeRepo) shim(event, fixture string, env ...string) string {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	in := strings.ReplaceAll(string(b), "__CWD__", c.root)
+	in := strings.ReplaceAll(string(b), "__CWD__", jsonEscaped(c.root))
 	cfg := map[string]any{}
 	data, err := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
 	if err != nil {
@@ -94,6 +94,13 @@ func (c *claudeRepo) shim(event, fixture string, env ...string) string {
 		c.t.Fatalf("%s hook must exit 0, got %v (stderr %s)", event, err, stderr.String())
 	}
 	return stdout.String()
+}
+
+// jsonEscaped returns s as it must appear inside a JSON string literal, so a
+// Windows path with backslashes is valid in a fixture.
+func jsonEscaped(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
 }
 
 func (c *claudeRepo) events(op string) []factory.Event {
