@@ -1,0 +1,150 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// errAgentStopped marks a failure that a calling agent should stop on (exit 2
+// from the CLI itself; never from a hook, which always exits 0).
+var errAgentStopped = errors.New("agent stopped; report to the host")
+
+// appliedRevision is the single seam to the applied policy (SPEC 9.2): the
+// commit whose .satelle/ governs, "" for a blank install. Until `policy apply`
+// records the revision in the ledger it is the first line of
+// .satelle/runtime/applied-policy, a local file that only that command may
+// write. When apply lands, replace this body (and nothing else) to read the
+// ledger; hook, install and doctor all call it.
+func appliedRevision(root string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(root, ".satelle", "runtime", "applied-policy"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	rev, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	return strings.TrimSpace(rev), nil
+}
+
+// hookCommand is `satelle hook HARNESS EVENT`, run by the repository shim with
+// the harness's JSON on stdin. It never fails the harness (SPEC 9.3): a
+// crash, a panic, unreadable input, a missing ledger or an unreadable policy
+// leaves the action allowed and, where a runtime directory exists, a line the
+// next hook run records as a hook.gap event. The only output is context JSON.
+func hookCommand(args []string) (err error) {
+	var runtime string
+	event := ""
+	defer func() {
+		if r := recover(); r != nil {
+			hook.AppendGap(runtime, event, fmt.Errorf("panic: %v", r))
+		}
+		err = nil
+	}()
+	if len(args) != 2 || args[0] != "claude" {
+		fmt.Fprintln(os.Stderr, "satelle hook: usage: satelle hook claude EVENT (other harnesses arrive at stage 15)")
+		return nil
+	}
+	event = args[1]
+	start := os.Getenv("CLAUDE_PROJECT_DIR")
+	if start == "" {
+		start, _ = os.Getwd()
+	}
+	project, perr := findProject(start)
+	if perr != nil || project == "" {
+		return nil // not a Satelle repository: nothing to record or say
+	}
+	root := filepath.Dir(project)
+	runtime = filepath.Join(project, "runtime")
+	stdin, rerr := io.ReadAll(io.LimitReader(os.Stdin, 4<<20))
+	if rerr != nil {
+		hook.AppendGap(runtime, event, rerr)
+		return nil
+	}
+	host, _ := os.Hostname()
+	out, herr := hook.Handle(hook.Env{
+		Root: root, Project: project, Host: host,
+		Applied: func() (string, error) { return appliedRevision(root) },
+		// Stage 3 is observe only, whatever the policy declares: nothing refuses
+		// until a process item promotes a hook (SPEC 20).
+		Mode: kernel.Observe,
+	}, event, stdin)
+	if herr != nil {
+		hook.AppendGap(runtime, event, herr)
+		return nil
+	}
+	if len(out) > 0 {
+		fmt.Printf("%s\n", out)
+	}
+	return nil
+}
+
+// harnessCommand is `satelle install|uninstall --harness LIST`. It writes only
+// repository files (SPEC 9.1).
+func harnessCommand(op string, args []string) error {
+	fs := flag.NewFlagSet(op, flag.ContinueOnError)
+	list := fs.String("harness", "", "comma-separated harnesses (claude)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *list == "" {
+		return fmt.Errorf("usage: satelle %s --harness claude", op)
+	}
+	for _, h := range strings.Split(*list, ",") {
+		switch strings.TrimSpace(h) {
+		case "claude":
+		case "grok", "pi", "cursor":
+			return fmt.Errorf("harness %q is not built yet (stage 15); only claude is supported", h)
+		default:
+			return fmt.Errorf("unknown harness %q", h)
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	project, err := findProject(cwd)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("no .satelle project found; run satelle init first")
+	}
+	root := filepath.Dir(project)
+	home, _ := os.UserHomeDir()
+	opts := hook.InstallOptions{Root: root, Home: home, Origin: gitOrigin(root)}
+	if op == "uninstall" {
+		if err := hook.Uninstall(opts); err != nil {
+			return err
+		}
+		fmt.Println("Removed Satelle's claude registration (only the entries its manifest lists).")
+		return nil
+	}
+	rev, err := appliedRevision(root)
+	if err != nil {
+		return err
+	}
+	if rev != "" {
+		if opts.Policy, err = policy.Load(root, rev); err != nil {
+			return fmt.Errorf("applied policy %s: %w", rev, err)
+		}
+	}
+	res, err := hook.Install(opts)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
+	if opts.Policy == nil {
+		fmt.Println("Blank install: no applied policy, so no permissions or auto-mode rules were generated.")
+		return nil
+	}
+	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
+	fmt.Println("A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
+	return nil
+}
