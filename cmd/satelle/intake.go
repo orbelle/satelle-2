@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 // storyNew raises a story from FILE ("-" for stdin), prints its ID and
@@ -147,7 +148,8 @@ func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
 	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
 		return errors.New("the file changed while the story was raised; its edits are kept")
 	}
-	return os.Rename(tmp.Name(), path)
+	// Same-directory replacement, write-through on Windows (docs/PLATFORMS.md).
+	return hostfs.Replace(tmp.Name(), path)
 }
 
 // writeBackPrepared runs between preparing the replacement and checking the

@@ -477,14 +477,15 @@ func TestValidateReportsMissingLocalCheckout(t *testing.T) {
 	git(t, repo, "init", "-q")
 	c.expect(0, repo, "init")
 	local := filepath.Join(repo, ".satelle", "members.local.toml")
-	writeFile(t, local, "[members.self]\ncheckout = \""+filepath.Join(repo, "nowhere")+"\"\nworktrees = \"wt\"\n[members.ghost]\ncheckout = \""+repo+"\"\n")
+	// Literal TOML strings: a native Windows path holds backslashes.
+	writeFile(t, local, "[members.self]\ncheckout = '"+filepath.Join(repo, "nowhere")+"'\nworktrees = 'wt'\n[members.ghost]\ncheckout = '"+repo+"'\n")
 	out := c.expect(0, repo, "validate")
 	for _, want := range []string{"members.self.checkout", "does not exist", "members.self.worktrees", "members.ghost: member \"ghost\" is not declared"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q: %s", want, out)
 		}
 	}
-	writeFile(t, local, "[members.self]\ncheckout = \""+repo+"\"\n")
+	writeFile(t, local, "[members.self]\ncheckout = '"+repo+"'\n")
 	if out := c.expect(0, repo, "validate"); strings.Contains(out, "members.local.toml") {
 		t.Fatal(out)
 	}
