@@ -344,7 +344,8 @@ var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // AddPrincipal grants a principal its kind and roles at the hub, replacing
-// an earlier grant of the same name (SPEC 3.2: trust, set by a person). Only
+// an earlier grant of the same name (SPEC 3.2: trust, set by a person); a
+// person re-granted without an OS user keeps the one it had. Only
 // a person with role owner may, and the last owner cannot drop the role.
 func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 	if !principalShape.MatchString(name) || slices.Contains(ReservedActors, strings.TrimPrefix(name, "agent:")) {
@@ -380,7 +381,10 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 		if owners == 0 && !(p.Person && slices.Contains(p.Roles, "owner")) {
 			return fmt.Errorf("%q is the last owner; another person must hold role owner first", name)
 		}
-		_, replaced := s.Authority[name]
+		prior, replaced := s.Authority[name]
+		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
+			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
+		}
 		acting := s.actorKind(actor) // before the grant can change the actor's own kind
 		if s.Authority == nil {
 			s.Authority = kernel.Authority{}

@@ -61,7 +61,7 @@ func (c *claudeRepo) satelle(stdin []byte, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = c.root, bytes.NewReader(stdin)
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Dir(c.root))
+	cmd.Env = append(os.Environ(), gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.t.Fatalf("satelle %v: %v %s", args, err, out)

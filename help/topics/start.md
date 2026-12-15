@@ -20,7 +20,10 @@ MECHANISM
    workflow whose writing station is followed by a scope check and a named test, then a judge of another
    model family, with every gated station returning to the writer within rounds.
 3. Principals and roles are trust, held by the hub and granted by the owner, never written in a file: each agent
-   a station names needs its role (here: satelle principal add claude --kind agent --roles developer).
+   a station names needs its role (here: satelle principal add claude --kind agent --roles developer). init already
+   gave the owner owner, operator and intake and mapped them to their OS user: do not re-add the owner. A person
+   re-granted with satelle principal add keeps the OS user it had unless --os-user names another; give --os-user
+   when adding a second person (the OS user is how a command finds who runs it, without -actor).
 4. satelle validate --rev HEAD --plan checks the committed files exactly as they would apply, against the hub's
    grants. Fix every error. Read every advisory: each names a missing Jidoka or Kaikaku property (DIAGNOSTICS).
 5. The person merges the branch into main and runs satelle policy apply main. Until landing is automated, only
@@ -100,6 +103,8 @@ EXAMPLE SESSION
     # the owner grants the role the code station needs first (an agent cannot grant roles):
     satelle principal add claude --kind agent --roles developer
     satelle validate --plan                # the working tree, with the hub's grants
+    # an advisory the owner accepts once (recorded with who and why) stops repeating on validate and apply:
+    satelle advisory accept 'no-andon@.satelle/requests.toml:policies' --why "no agent asks for decisions yet"
     git switch -c satelle/setup && git add .satelle && git commit -m "Add delivery policy"
     satelle validate --rev HEAD --plan     # exactly what apply would read
     # the person merges satelle/setup into main (here by hand), then applies it:
@@ -114,6 +119,7 @@ substrate workflow, satelle help kaikaku) and no-andon (no request policy: satel
 
 STATUS IN THIS BUILD
 
-Built: init, validate, policy apply, story new and story done, principal add, status --json, help.
+Built: init, validate, policy apply, story new and story done, principal add, advisory accept, version, install,
+status --json, help.
 Not yet: the driver that claims and runs work (satelle serve), gate execution, harness hooks beyond what
 satelle install offers, pack list/show/add (copy the files above by hand), requests.

@@ -93,6 +93,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 	// Each cause of no-independent-check that is already an error (a roster
 	// with no legal judge, an approval only performers can give) is not
 	// repeated as the advisory.
+	out = append(out, p.diagnoseRunners(file, f)...)
 	independent, blockedJudge := false, false
 	for _, name := range stationNames(f.Stations) {
 		st := f.Stations[name]

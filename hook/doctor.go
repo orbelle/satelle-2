@@ -57,7 +57,6 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 			conflict = true
 		}
 	}
-	lookup := commandLookup(p, o.Origin)
 	for _, wf := range slices.Sorted(maps.Keys(p.Workflows)) {
 		stations := p.Workflows[wf].Stations
 		for _, name := range slices.Sorted(maps.Keys(stations)) {
@@ -68,12 +67,17 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 			}
 			for _, cmd := range commands {
 				label := wf + "/" + name + " " + cmd
-				tmpl, _ := lookup(cmd)
-				if agent := p.Agents[st.Agent]; agent.Harness != "" && agent.Harness != "claude" {
-					fmt.Fprintf(w, "%s argv=%q unverified: %s has no verified project rules\n", label, tmpl, agent.Harness)
-					continue
+				tmpls := Templates(p, o.Origin, p.Workflows[wf], cmd)
+				if len(tmpls) == 0 {
+					tmpls = []string{""}
 				}
-				diagnose(label, tmpl)
+				for _, tmpl := range tmpls {
+					if agent := p.Agents[st.Agent]; agent.Harness != "" && agent.Harness != "claude" {
+						fmt.Fprintf(w, "%s argv=%q unverified: %s has no verified project rules\n", label, tmpl, agent.Harness)
+						continue
+					}
+					diagnose(label, tmpl)
+				}
 			}
 		}
 	}

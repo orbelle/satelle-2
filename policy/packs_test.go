@@ -41,16 +41,31 @@ func TestEmbeddedExamples(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Neither example installs Kaikaku or Andon. Backlog and release
-			// deliberately hold rather than return a rejected presentation.
+			// Neither example installs Kaikaku or Andon; every gated station
+			// returns, so no-return-path never appears out of the box.
 			ds := p.Diagnose(auth)
-			if ds.HasErrors() || len(ds) != 3 {
+			if ds.HasErrors() || len(ds) != 2 || strings.Contains(ds.Error(), "no-return-path") {
 				t.Fatal(ds)
 			}
-			for _, code := range []string{"no-return-path", "no-process-route", "no-andon"} {
+			for _, code := range []string{"no-process-route", "no-andon"} {
 				if !strings.Contains(ds.Error(), code) {
 					t.Fatalf("missing %q in %v", code, ds)
 				}
+			}
+			// Scripts run as shipped: no placeholder is left to fill.
+			scripts, _ := fs.Glob(dir, "scripts/*")
+			if len(scripts) == 0 {
+				t.Fatal("pack ships no script")
+			}
+			for _, s := range scripts {
+				body, _ := fs.ReadFile(dir, s)
+				if strings.Contains(string(body), "{{") {
+					t.Fatalf("%s holds an unresolved placeholder", s)
+				}
+			}
+			settings, _ := fs.ReadFile(dir, "satelle.toml")
+			if !strings.Contains(string(settings), "In a factory") && !strings.Contains(string(settings), "factory") {
+				t.Fatal("satelle.toml does not say where member commands go in a factory")
 			}
 			for _, g := range p.Gates {
 				if g.Kind == "approval" && g.Role != "reviewer" {
@@ -70,7 +85,7 @@ func TestEmbeddedExamples(t *testing.T) {
 			} else {
 				r := p.Workflows["release"].Stations
 				if r["approved-prs"].Select.MaxWait != "2h" || r["integration-tests"].Extract != "code" ||
-					r["integration-tests"].Failure != "merge-candidate" || p.Workflows["goal"].Prefix != "gol" {
+					r["integration-tests"].Failure != "merge-candidate" || r["release"].Failure != "merge-candidate" || p.Workflows["goal"].Prefix != "gol" {
 					t.Fatalf("bad release declaration: %+v", p)
 				}
 			}

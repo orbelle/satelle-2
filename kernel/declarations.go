@@ -110,6 +110,36 @@ func (p Process) workflowCommands(f Flow) []string {
 	return names(commands)
 }
 
+// Runners names the members that can run workflow f: those declaring every
+// command it needs (MissingCommands). Placement (appendix A.2, SPEC 13) is by
+// the story's own workflow, the member's default or the sole workflow of the
+// kind, so any member that can run f can be given it; whether one is, is decided
+// per story. Validation (a workflow needs a runner) and install (permissions
+// from every runner's templates) share this one rule.
+func (p Process) Runners(f Flow) []string {
+	var out []string
+	for _, name := range names(p.Members) {
+		if len(p.MissingCommands(name, f)) == 0 {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// diagnoseRunners reports a workflow that no member can run in full, naming
+// what each member lacks; install could not derive its permissions.
+func (p Process) diagnoseRunners(file string, f Flow) Diagnostics {
+	if len(p.workflowCommands(f)) == 0 || len(p.Runners(f)) != 0 || len(p.Members) == 0 {
+		return nil
+	}
+	var lacks []string
+	for _, name := range names(p.Members) {
+		lacks = append(lacks, fmt.Sprintf("%s lacks %s", name, strings.Join(p.MissingCommands(name, f), ", ")))
+	}
+	return Diagnostics{diagnostic(file, "stations", fmt.Sprintf("no member declares every command workflow %q needs (%s)", f.Name, strings.Join(lacks, "; ")),
+		"no story can run it and satelle install --harness claude cannot derive its permissions", "declare all of its commands under one member's commands in satelle.toml")}
+}
+
 func (p Process) command(file, loc, command string) Diagnostics {
 	for _, member := range p.Members {
 		if strings.TrimSpace(member.Commands[command]) != "" {

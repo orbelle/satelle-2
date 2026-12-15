@@ -126,6 +126,20 @@ func writeBackID(path string, read os.FileInfo, data []byte, id string) error {
 	if err != nil {
 		return err
 	}
+	return replaceChecked(path, read, data, updated)
+}
+
+// writeBackDone is writeBackID for story done: state and revision.
+func writeBackDone(path string, read os.FileInfo, data []byte, revision string) error {
+	updated, err := factory.WithDone(data, revision)
+	if err != nil {
+		return err
+	}
+	return replaceChecked(path, read, data, updated)
+}
+
+func replaceChecked(path string, read os.FileInfo, data, updated []byte) error {
+	var err error
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".story-")
 	if err != nil {
 		return err

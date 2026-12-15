@@ -130,13 +130,13 @@ func TestDoneStoryKeepsItsHistoricalRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Build(s, Settings{}).Stories[0]
-	if got.ID != r.ID || got.State != "done" || got.Station != "backlog" || strings.Join(got.Route, ",") != "backlog,done" || got.Progress != 1 {
+	if got.ID != r.ID || got.State != "done" || got.Station != "done" || strings.Join(got.Route, ",") != "backlog,done" || got.Progress != 1 {
 		t.Fatalf("finished story read against v2: %+v", got)
 	}
 	// A finished item with no recorded route shows none, not today's.
 	s.Items[r.ID].Route = nil
-	if got := Build(s, Settings{}).Stories[0]; len(got.Route) != 0 {
-		t.Fatalf("borrowed a later route: %+v", got)
+	if got := Build(s, Settings{}).Stories[0]; len(got.Route) != 0 || got.Station != "" {
+		t.Fatalf("borrowed a later route or station: %+v", got)
 	}
 }
 

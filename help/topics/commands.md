@@ -11,13 +11,17 @@ Setup
     satelle policy apply REV [--branch B]          a person with role owner: record REV (the control branch tip)
                                                    as the applied policy; regenerates installed harness rules
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
-                                                   the owner grants roles at the hub (replaces an earlier grant)
+                                                   the owner grants roles at the hub (replaces an earlier grant;
+                                                   an existing OS user is kept unless --os-user is given)
+    satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
+    satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
     satelle help [TOPIC] [--json]                  these topics
 Harness (satelle help hooks)
-    satelle install --harness claude               register the repository's hooks and generate permissions
-                                                   from the applied policy (repository files only)
+    satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
+                                                   from the applied policy (repository files only); --binary
+                                                   pins the Satelle 2 binary the hooks run (machine-local)
     satelle uninstall --harness claude             remove only the entries Satelle's manifest lists
-    satelle hook claude EVENT                      the hook shim's target: harness JSON on stdin; never fails
+    satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed

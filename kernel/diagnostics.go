@@ -23,6 +23,21 @@ type Diagnostic struct {
 	Suggestion  string
 }
 
+// Code is the advisory's short name: the word before the first ": " of its
+// message ("no-return-path"), or "advisory" when the message has none.
+func (d Diagnostic) Code() string {
+	if code, _, ok := strings.Cut(d.Message, ": "); ok && code != "" && !strings.ContainsAny(code, " \t") {
+		return code
+	}
+	return "advisory"
+}
+
+// Key identifies one advisory at one place, stable across runs: it is what an
+// owner accepts (satelle advisory accept KEY).
+func (d Diagnostic) Key() string {
+	return d.Code() + "@" + d.File + ":" + d.Location
+}
+
 func (d Diagnostic) Error() string {
 	return d.String()
 }
@@ -95,6 +110,21 @@ func (d Diagnostics) Warnings() Diagnostics {
 		}
 	}
 	return out
+}
+
+// Unaccepted splits out the advisories whose key is in accepted: it returns
+// the diagnostics still to show and how many advisories were accepted.
+func (d Diagnostics) Unaccepted(accepted func(key string) bool) (Diagnostics, int) {
+	var out Diagnostics
+	n := 0
+	for _, diag := range d {
+		if diag.Severity == SeverityWarning && accepted != nil && accepted(diag.Key()) {
+			n++
+			continue
+		}
+		out = append(out, diag)
+	}
+	return out, n
 }
 
 func diagnostic(file, location, message, consequence, suggestion string) Diagnostic {

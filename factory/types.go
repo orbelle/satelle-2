@@ -76,6 +76,8 @@ type State struct {
 	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
 	// until the first satelle policy apply.
 	Policy *AppliedPolicy `json:",omitempty"`
+	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
+	Accepted map[string]Acceptance `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 }

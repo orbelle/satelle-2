@@ -32,5 +32,11 @@ DIAGNOSTICS
 A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
 leaves no-process-route and no-andon; add kaikaku and andon (or write their files) to clear them.
 
+WHERE MEMBER COMMANDS GO: a pack's satelle.toml shows commands under members.self, which is right for one repository.
+In a factory, stories sit on a member of their own: declare the commands (test, vet, pr, ...) under that member,
+the one with default_workflow. satelle install --harness claude derives permissions from the commands of every
+member a workflow places stories on, and satelle validate reports a station command none of them declares.
+The shipped scripts (scripts/pr.sh, scripts/land.sh) run as they are for GitHub; edit them for another host.
+
 STATUS IN THIS BUILD: pack list, show and add are not built yet. Write the files by hand from the examples in
 satelle help start, workflows, gates, judges, kaikaku and andon; satelle validate checks them the same way.
