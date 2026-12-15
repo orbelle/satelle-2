@@ -13,6 +13,16 @@ func Lock(file *os.File) error {
 	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &windows.Overlapped{})
 }
 
+func SingleLink(path string, _ os.FileInfo) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var info windows.ByHandleFileInformation
+	return windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info) == nil && info.NumberOfLinks == 1
+}
+
 // Ordinary os.Open prevents replacement of a snapshot while a reader is
 // decoding it. Share deletion so readers can finish on the old file.
 func OpenSnapshot(path string) (*os.File, error) {

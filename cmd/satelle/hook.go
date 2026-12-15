@@ -40,9 +40,14 @@ func hookName() string {
 	return "pre-action"
 }
 
-// The native entrypoint takes no arguments or workflow choices from the
-// agent. Bind it to the state beside this executable, not the working directory.
+// Both hook protocols use state beside this executable, never cwd discovery.
 func runHook(exe string) error {
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		if err := runAgentHook(filepath.Dir(exe), os.Args[2:]); err != nil {
+			return fmt.Errorf("%w: %v", errAgentStopped, err)
+		}
+		return nil
+	}
 	actor := os.Getenv("SATELLE_ACTOR")
 	if actor == "" || len(os.Args) != 1 {
 		return errors.New("pre-action requires SATELLE_ACTOR and no arguments")
