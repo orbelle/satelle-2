@@ -1,0 +1,83 @@
+package frame
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+func TestBlankFrameListsRaisedStories(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, title := range []string{"First", "Second"} {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 15, 12, 41, 7, 0, time.UTC)
+	fr := Build(s, Settings{Factory: "my-repo", Now: now})
+	if fr.Factory != "my-repo" || fr.Mode != "observe" || fr.Policy != "" || fr.View != "all" || fr.At != "2026-12-15T12:41:07Z" ||
+		!fr.Hub.OK || fr.Ledger.Schema != 3 || fr.Ledger.Seq != 4 || fr.Ledger.HubID != s.HubID || !strings.HasPrefix(fr.Ledger.Head, "sha256:") {
+		t.Fatalf("frame header: %+v", fr)
+	}
+	if len(fr.Stories) != 2 || fr.Stories[0].ID != ids[0] || fr.Stories[1].Title != "Second" {
+		t.Fatalf("stories: %+v", fr.Stories)
+	}
+	got := fr.Stories[0]
+	if got.State != "queued" || got.Member != "self" || got.Station != "" || got.Who != nil || got.Progress != 0 {
+		t.Fatalf("unplaced story: %+v", got)
+	}
+	data, err := json.Marshal(fr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"stories":[{"id":"sto_`, `"route":[]`, `"waiting":null`, `"approvals":[]`, `"would_refuse":0`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("frame JSON lacks %s: %s", key, data)
+		}
+	}
+}
+
+func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
+	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("press", testutil.TempDir(t)), factory.DefaultAuthority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Origin = factory.Origin{Host: "nuc", Session: "7f3a"}
+	for _, id := range []string{"b", "a"} {
+		if _, err := f.Do("worker", factory.Command{Op: "submit", ID: id, Fields: map[string]string{"intent": "add " + id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.Do("worker", factory.Command{Op: "claim", ID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := Build(s, Settings{})
+	if fr.Factory != "press" || len(fr.Stories) != 2 || fr.Stories[0].ID != "a" {
+		t.Fatalf("frame: %+v", fr)
+	}
+	a, b := fr.Stories[0], fr.Stories[1]
+	if a.State != "running" || a.Who == nil || a.Who.Agent != "worker" || a.Who.Host != "nuc" || a.Who.Session != "7f3a" {
+		t.Fatalf("claimed item: %+v %+v", a, a.Who)
+	}
+	if b.State != "queued" || b.Station != "plan" || b.Title != "add b" || len(b.Route) == 0 || b.Route[0] != "intake" || b.Progress <= 0 {
+		t.Fatalf("queued item: %+v", b)
+	}
+}

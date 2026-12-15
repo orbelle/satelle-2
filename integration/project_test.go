@@ -43,7 +43,8 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	run(sub, false, "", "satelle", "report")
 	run(root, true, "", "satelle", "init")
 	run(sub, false, "", "satelle", "init")
-	if got := run(sub, true, "", "satelle", "report"); strings.TrimSpace(got) != `{"Blank":true,"Sequence":0}` {
+	// init records two events: the hub's creation and the owner principal.
+	if got := run(sub, true, "", "satelle", "report"); strings.TrimSpace(got) != `{"Blank":true,"Sequence":2}` {
 		t.Fatal(got)
 	}
 	project := filepath.Join(root, ".satelle")
@@ -68,7 +69,7 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	}
 	write(filepath.Join(project, "site.local.toml"), "private")
 	write(filepath.Join(project, ".env"), "private")
-	if got := run(root, true, "", "git", "ls-files", "--others", "--exclude-standard"); got != ".satelle/.gitignore\n.satelle/factory.json\n" {
+	if got := run(root, true, "", "git", "ls-files", "--others", "--exclude-standard"); got != ".satelle/.gitignore\n.satelle/factory.json\n.satelle/satelle.toml\n" {
 		t.Fatalf("expected only shared configuration in Git: %s", got)
 	}
 

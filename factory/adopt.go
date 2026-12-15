@@ -182,7 +182,7 @@ func buildAdoptionPlan(sourceDir, stageDir string, source *State) (*AdoptionPlan
 	}
 	sourceDigest := digest(source)
 	issues := adoptionIssues(sourceDir, stageDir, source)
-	migrated.Schema = Schema
+	upgradeLegacy(migrated)
 	migrated.record(adoptionActor, adoptionOperation, "schema-1", adoptionStation, mustJSON(adoptionEvidence{
 		SourceDigest: sourceDigest,
 		FromSchema:   source.Schema,

@@ -147,7 +147,7 @@ func (f *Factory) runChecks(actor string, c Command, autoGoal string) (Result, e
 			}
 		}
 		for _, event := range s.Events[seq:] {
-			current.record(event.Actor, event.Operation, event.Subject, event.Station, event.Evidence)
+			current.append(event) // keeps attribution; renumbers and rechains
 		}
 		return outcome
 	})

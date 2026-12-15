@@ -12,16 +12,26 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	Schema    = 2
+	Schema    = ledger.Schema
 	Delivery  = "delivery"
 	Workflows = "workflows"
+	// LegacySchema is the v2.1 schema: still readable, upgraded on first write.
+	LegacySchema = 2
 )
+
+var hostname = sync.OnceValue(func() string {
+	h, _ := os.Hostname()
+	return h
+})
 
 func digest(v any) string {
 	b, err := json.Marshal(v)
@@ -32,9 +42,49 @@ func digest(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// actorKind classifies a recorded actor. Principals are persons or agents;
+// any other actor (bootstrap, adoption, satelle) is Satelle itself.
+func (s *State) actorKind(actor string) string {
+	p, ok := s.Authority[actor]
+	switch {
+	case !ok:
+		return ledger.KindSatelle
+	case p.Person:
+		return ledger.KindPerson
+	default:
+		return ledger.KindAgent
+	}
+}
+
 func (s *State) record(actor, op, subject, station, evidence string) {
-	s.Sequence++
-	s.Events = append(s.Events, Event{s.Sequence, actor, op, subject, station, evidence})
+	e := Event{Actor: actor, ActorKind: s.actorKind(actor), Session: s.origin.Session, Host: s.origin.Host,
+		At: time.Now().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
+	if e.Host == "" {
+		e.Host = hostname()
+	}
+	if it := s.Items[subject]; it != nil && it.Lease != nil {
+		e.Epoch = it.Lease.Epoch
+	}
+	s.append(e)
+}
+
+// append chains an already attributed event onto the ledger.
+func (s *State) append(e Event) {
+	s.Events = ledger.Append(s.Events, e)
+	s.Sequence = uint64(len(s.Events))
+}
+
+// upgradeLegacy carries an unchained schema 1 or 2 history into schema 3:
+// each event gets its actor kind from the current authority and the chain is
+// sealed. Times, sessions and hosts were never recorded and stay empty.
+func upgradeLegacy(s *State) {
+	for i := range s.Events {
+		if s.Events[i].ActorKind == "" {
+			s.Events[i].ActorKind = s.actorKind(s.Events[i].Actor)
+		}
+	}
+	ledger.Seal(s.Events)
+	s.Schema = Schema
 }
 
 // A refusal normally rolls the transaction back. A detected fault is different:
@@ -51,9 +101,45 @@ func blankState() *State {
 	}
 }
 
-// Init installs no workflow, repository binding, identity or role.
+// Init installs a blank ledger with a fresh hub ID and no workflow,
+// repository binding, identity or role.
 func Init(dir string) (*Factory, error) {
-	return createState(dir, blankState())
+	s := blankState()
+	hub, err := ledger.NewHubID()
+	if err != nil {
+		return nil, err
+	}
+	s.HubID = hub
+	return createState(dir, s)
+}
+
+// Owner is the person running satelle init (SPEC 4.1).
+type Owner struct {
+	Name, OSUser string
+	Origin       Origin
+}
+
+// OwnerRoles are the roles init grants the person running it.
+var OwnerRoles = []string{"owner", "operator"}
+
+// InitOwned installs a blank ledger like Init and records the person running
+// init as principal owner: a person with roles owner and operator, mapped to
+// their OS user. Still no workflow, gate, skill, agent or request policy.
+func InitOwned(dir, factoryName string, owner Owner) (*Factory, error) {
+	if strings.TrimSpace(owner.Name) == "" {
+		return nil, errors.New("init needs the name of the person running it")
+	}
+	s := blankState()
+	hub, err := ledger.NewHubID()
+	if err != nil {
+		return nil, err
+	}
+	s.HubID, s.origin = hub, owner.Origin
+	s.Authority = kernel.Authority{owner.Name: {Roles: OwnerRoles, Person: true, OSUser: owner.OSUser}}
+	s.record(owner.Name, "init", factoryName, "", mustJSON(map[string]any{"hub": hub, "schema": Schema}))
+	s.record(owner.Name, "principal.add", owner.Name, "", mustJSON(map[string]any{
+		"kind": ledger.KindPerson, "roles": OwnerRoles, "os_user": owner.OSUser}))
+	return createState(dir, s)
 }
 
 // Commission is a one-time host operation, not a remote command or a
@@ -65,6 +151,20 @@ func (f *Factory) Commission(cfg Config, auth kernel.Authority) error {
 func provision(s *State, cfg Config, auth kernel.Authority) error {
 	if !s.Blank {
 		return errors.New("already commissioned; use configure for policy changes")
+	}
+	if len(s.Items) != 0 {
+		return errors.New("blank installation already holds items; the v2 substrate cannot adopt them")
+	}
+	// Principals recorded at init stay; the supplied map wins on a name clash.
+	if len(auth) != 0 && len(s.Authority) != 0 {
+		merged := kernel.Authority{}
+		for name, p := range s.Authority {
+			merged[name] = p
+		}
+		for name, p := range auth {
+			merged[name] = p
+		}
+		auth = merged
 	}
 	if cfg.Substrate != Delivery && cfg.Substrate != Workflows {
 		return errors.New("select a substrate explicitly: workflows or delivery")
@@ -137,24 +237,62 @@ func ReadSnapshot(dir string) (*State, error) {
 	return &s, nil
 }
 
+// Snapshot reads and validates the ledger. A schema 2 ledger is upgraded in
+// memory only; the file changes at the next write (see update).
 func (f *Factory) Snapshot() (*State, error) {
+	s, _, err := f.snapshot()
+	return s, err
+}
+
+func (f *Factory) snapshot() (*State, bool, error) {
 	s, err := ReadSnapshot(f.Dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	upgraded := false
+	if s.Schema == LegacySchema {
+		upgradeLegacy(s)
+		upgraded = true
 	}
 	if err := validateState(s); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s, nil
+	return s, upgraded, nil
 }
 
 func validateState(s *State) error {
 	if s.Schema != Schema {
 		return fmt.Errorf("state.json: schema %d, need %d; preview adoption first", s.Schema, Schema)
 	}
+	if s.Items == nil || s.Requests == nil || s.Candidates == nil || s.Goals == nil {
+		return errors.New("state.json: missing collection")
+	}
+	if uint64(len(s.Events)) != s.Sequence {
+		return errors.New("state.json: incomplete event history")
+	}
+	if err := ledger.Verify(s.Events); err != nil {
+		return fmt.Errorf("state.json: %w", err)
+	}
+	for id, it := range s.Items {
+		if it == nil || it.ID != id || id == "" {
+			return fmt.Errorf("state.json: invalid item %q", id)
+		}
+		if it.Kind != "" {
+			if err := ledger.CheckID(it.Kind, id); err != nil {
+				return fmt.Errorf("state.json: %w", err)
+			}
+		}
+	}
 	if s.Blank {
-		if !reflect.DeepEqual(s, blankState()) {
-			return errors.New("state.json: blank installation contains configuration, grants or work")
+		// A blank installation has no applied workflow. It may hold the
+		// principals recorded at init and kernel items raised by intake.
+		if !reflect.DeepEqual(s.Config, Config{}) || len(s.Requests)+len(s.Candidates)+len(s.Goals) != 0 {
+			return errors.New("state.json: blank installation contains configuration or delivery work")
+		}
+		for id, it := range s.Items {
+			if it.Kind == "" || it.Station != "" || it.Lease != nil || it.Repo != "" {
+				return fmt.Errorf("state.json: blank installation holds placed work %q", id)
+			}
 		}
 		return nil
 	}
@@ -163,17 +301,6 @@ func validateState(s *State) error {
 	}
 	if s.Config.LeaseSeconds < 0 || s.Config.LeaseSeconds > 86400 {
 		return errors.New("LeaseSeconds must be between 0 (default) and 86400")
-	}
-	if s.Items == nil || s.Requests == nil || s.Candidates == nil || s.Goals == nil {
-		return errors.New("state.json: missing collection")
-	}
-	if uint64(len(s.Events)) != s.Sequence {
-		return errors.New("state.json: incomplete event history")
-	}
-	for n, event := range s.Events {
-		if event.Sequence != uint64(n+1) {
-			return fmt.Errorf("state.json: event %d out of sequence", n+1)
-		}
 	}
 	switch s.Config.Substrate {
 	case Workflows:
@@ -249,9 +376,19 @@ func (f *Factory) locked(create bool, fn func() error) error {
 
 func (f *Factory) update(fn func(*State) error) error {
 	return f.locked(false, func() error {
-		s, err := f.Snapshot()
+		s, upgraded, err := f.snapshot()
 		if err != nil {
 			return err
+		}
+		s.origin = f.Origin
+		if upgraded {
+			if s.HubID == "" {
+				if s.HubID, err = ledger.NewHubID(); err != nil {
+					return err
+				}
+			}
+			s.record("satelle", "ledger.upgrade", s.HubID, "", mustJSON(map[string]any{
+				"from": LegacySchema, "to": Schema, "hub": s.HubID}))
 		}
 		result := fn(s)
 		var stop refusal

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/worker"
 )
@@ -75,7 +76,10 @@ func run(ctx context.Context) error {
 	stage := flag.String("stage", "", "destination directory for staged adoption")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: satelle [flags] command
-  init                                 Initialise a blank .satelle project or explicit -dir
+  init                                 Blank install: .satelle/satelle.toml and a ledger
+                                       recording you as owner (or a bare -dir ledger)
+  story new FILE                       Raise a story from a story file (- for stdin)
+  status [--json]                      Full ledger state, or the monitor frame (--json)
   install-hook | hook                  Install local pre-action launcher or check one action
   agent-hooks | check-agent            Print or verify project hooks (-repo -checkout -harness)
   bind-agent                           Host binds a session to a lease (JSON on stdin)
@@ -92,7 +96,23 @@ func run(ctx context.Context) error {
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}
-	if op == "" || flag.NArg() > 2 || flag.NArg() == 2 && op != "do" {
+	rest := flag.Args()
+	if len(rest) > 0 {
+		rest = rest[1:]
+	}
+	statusJSON := false
+	argsOK := len(rest) == 0
+	switch op {
+	case "do":
+		argsOK = len(rest) <= 1
+	case "story":
+		argsOK = len(rest) == 2 && rest[0] == "new"
+	case "status":
+		sub := flag.NewFlagSet("status", flag.ContinueOnError)
+		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame")
+		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0
+	}
+	if op == "" || !argsOK {
 		flag.Usage()
 		return errors.New("invalid arguments")
 	}
@@ -133,6 +153,10 @@ func run(ctx context.Context) error {
 	if *auth != "" && op != "commission" {
 		return errors.New("-authority is only valid for commission")
 	}
+	if op == "story" && *server != "" {
+		return errors.New("story new is local until the hub protocol carries it (stage 6)")
+	}
+	project := ""
 	if *server == "" {
 		if *dir == "" && op != "example" && !(op == "diagnose" && *config != "") {
 			switch op {
@@ -143,7 +167,7 @@ func run(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			*dir = state
+			*dir, project = state, filepath.Dir(state)
 			if *config == "" && (op == "commission" || op == "configure" || op == "diagnose") {
 				*config = declaration
 			}
@@ -194,7 +218,7 @@ func run(ctx context.Context) error {
 					return err
 				}
 			}
-			f := &factory.Factory{Dir: *dir}
+			f := &factory.Factory{Dir: *dir, Origin: localOrigin()}
 			switch op {
 			case "example":
 				return printJSON(cfg)
@@ -233,6 +257,9 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
+	if op == "story" {
+		return storyNew(*dir, project, *actor, rest[1])
+	}
 	var a authority
 	if *server != "" {
 		client, err := remote(*server, *actor, *token)
@@ -245,6 +272,7 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		f.Origin = localOrigin()
 		if *runner != "" {
 			f.Runner = factory.ExecRunner(*runner)
 		}
@@ -274,6 +302,19 @@ func run(ctx context.Context) error {
 		}
 		if op == "report" {
 			return printJSON(report(s))
+		}
+		if statusJSON {
+			set := frame.Settings{}
+			if project != "" {
+				cfg, err := readSettings(project)
+				if err != nil {
+					return err
+				}
+				if cfg != nil {
+					set.Factory, set.Mode = cfg.Name, cfg.Mode
+				}
+			}
+			return printJSON(frame.Build(s, set))
 		}
 		return printJSON(s)
 	case "work":
