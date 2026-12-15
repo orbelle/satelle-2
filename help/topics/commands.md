@@ -66,10 +66,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    host's hub, it drives only trains, as a principal with role driver.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
-                                                   perform is held once (not-built), not waited on forever
+                                                   perform is held once (not-built), not waited on forever.
+                                                   With [driver] reload it re-executes itself between sweeps
+                                                   when its executable's content changes (binary) or the applied
+                                                   restart changes (policy), after verifying the new file and
+                                                   letting the train pass and reviews settle; live sessions are
+                                                   handed over, not stopped (satelle help workflows)
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
     satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built or launch hold, or a held train
-                                                   candidate (it rebuilds from its merge station, rounds reset)
+                                                   candidate (it rebuilds from its merge station, rounds reset; a
+                                                   landed one held at a post-land station runs its command again)
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
@@ -103,7 +109,16 @@ Operator
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
     satelle status                                 the human monitor frame (same as satelle tui --once); lists
-                                                   active and held release candidates below the stories
+                                                   active and held release candidates below the stories. A driver
+                                                   line under the header shows the build satelle serve runs on this
+                                                   host (version, commit, running or not, from
+                                                   .satelle/runtime/driver.json) and whether the member's main is
+                                                   ahead of it: [driver] member, else the member whose checkout
+                                                   holds the build's commit (or the last landing's); main is the
+                                                   most advanced of the last landed revision and the checkout's
+                                                   origin/main and main (status never fetches). Build with make
+                                                   build (-X main.Commit) or go build in the repository
+                                                   (vcs.revision) to record the commit
     satelle show ITEM [--json]                     one item in full: kind, title, member, workflow, state, station,
                                                    route, hold (obligation, reason, recovery), gate results (gate,
                                                    kind, mode, result, findings) and evidence blob digests; for a
@@ -111,12 +126,14 @@ Read
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
                                                    the blob is on this machine). An unknown ITEM exits 1
-    satelle status --json                          the monitor frame as JSON
+    satelle status --json                          the monitor frame as JSON (driver: version, commit, running,
+                                                   member, main, ahead, state current|behind|unknown, why)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--tag T]... [--category C] [--state S] [--json]
                                                    the stories, filtered; every --tag must be carried
-    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals;
+    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
+                                                   under the same driver build line as satelle status;
                                                    --once prints one frame,
                                                    --json streams changes; remote: --hub URL --token-file PATH
                                                    Tab switches views, arrows select, Enter opens/closes details,

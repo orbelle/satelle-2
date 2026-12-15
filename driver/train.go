@@ -58,7 +58,12 @@ type TrainLedger interface {
 //     the member's declared land command, verifies the remote main is the
 //     candidate revision and records every item done with it; a landing
 //     found on the remote unrecorded is recorded (repair), a moved main
-//     rebuilds the candidate.
+//     rebuilds the candidate;
+//   - run, at a post-land station after land, runs the member's declared
+//     command in the member checkout with the land command's placeholders
+//     and environment, stores its output as evidence and moves on when it
+//     exits 0; a failure counts a round and holds past the station's rounds,
+//     and never reverts the landing or the stories it finished.
 //
 // Each step is one ledger transaction under the candidate's lease, so a
 // driver stopped at any point is resumed by whichever driver claims the
@@ -565,6 +570,8 @@ func (x *step) run() (bool, error) {
 			return false, nil
 		}
 		return true, x.record(factory.TrainStep{Step: factory.StepSelect, Stories: stories})
+	case x.st.Action == "run":
+		return x.postLand()
 	case x.it.Train != nil && x.it.Train.Failed != "" && x.it.Train.Failed == x.it.Train.Revision:
 		return x.isolate()
 	case x.st.Action == "merge":
@@ -1010,6 +1017,48 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	return true, nil
 }
 
+// postLand runs a post-land station's command (action = "run") once the
+// candidate has landed: the member's declared command, in the member
+// checkout, under a lease renewed just now, with the land command's
+// placeholders and environment (runCommand). Its output is stored as an
+// evidence blob either way. Exit 0 records the ran step, which moves the
+// candidate to its next station (cleanup follows at the terminal one); a
+// failure records a failed step, which holds the candidate past the
+// station's rounds. Nothing here reverts the landing: the stories stay done.
+func (x *step) postLand() (bool, error) {
+	t := x.it.Train
+	if t == nil || t.Landed == "" {
+		return x.hold("not-landed", fmt.Sprintf("post-land station %s is reached before the candidate landed", x.it.Station), nil)
+	}
+	command := strings.TrimSpace(x.pol.Members[x.it.Member].Commands[x.st.Command])
+	if x.st.Command == "" || command == "" {
+		return x.hold("no-command", fmt.Sprintf("post-land station %s names no command member %s declares (command %q)", x.it.Station, x.it.Member, x.st.Command), nil)
+	}
+	if err := x.ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := x.lease.renew(); err != nil {
+		return false, fmt.Errorf("the train lease could not be renewed before the post-land command; not running it: %w", err)
+	}
+	out, runErr := x.runCommand(command, "post-land command "+x.st.Command+" at "+x.it.Station)
+	if x.ctx.Err() != nil {
+		return false, x.ctx.Err()
+	}
+	blob, err := x.t.Ledger.PutBlob([]byte(out))
+	if err != nil {
+		return x.wait("evidence", fmt.Sprintf("the output of the post-land command %s cannot be stored: %v", x.st.Command, err))
+	}
+	if runErr == nil {
+		return true, x.record(factory.TrainStep{Step: factory.StepRan, Revision: t.Landed, Evidence: blob,
+			Why: fmt.Sprintf("post-land command %s exited 0 on the landed %s", x.st.Command, short(t.Landed))})
+	}
+	// The next attempt waits for a later sweep (RetryWait), not this loop.
+	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "post-land", Evidence: blob,
+		Why: fmt.Sprintf("post-land command %s failed on the landed %s: %v (the landing and its stories stand)", x.st.Command, short(t.Landed), runErr)})
+	x.space()
+	return false, err
+}
+
 // LandVars are the placeholders a land command may use. {scripts} is
 // added by runLand when the command names it (policy.MaterialiseScripts).
 func landVars(it *factory.Item, remote, main string) map[string]string {
@@ -1024,12 +1073,21 @@ func landVars(it *factory.Item, remote, main string) map[string]string {
 // the control repository's working tree, which a factory's member
 // checkout does not have and a joined machine has at another path.
 func (x *step) runLand(command string) (string, error) {
+	return x.runCommand(command, "land command")
+}
+
+// runCommand runs a member command of a train station (land, or a
+// post-land station's) in the member checkout: the land placeholders
+// ({sha}, {main}, {remote}, {base}, {item}, {branch}, and {scripts} from the
+// applied policy's Git objects) and the SATELLE_* environment. what names
+// it in the serve log.
+func (x *step) runCommand(command, what string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
 	var scriptsEnv []string
 	if policy.UsesScripts(command) {
 		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
 		if err != nil {
-			x.t.logf("%s: land command %q not run: %v", x.it.ID, command, err)
+			x.t.logf("%s: %s %q not run: %v", x.it.ID, what, command, err)
 			return "", fmt.Errorf("scripts of the applied policy %s: %w", short(x.pol.Revision), err)
 		}
 		defer scripts.Remove()
@@ -1059,7 +1117,7 @@ func (x *step) runLand(command string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	x.t.logf("%s: land command %q: %s", x.it.ID, expanded, landOutcome(err))
+	x.t.logf("%s: %s %q: %s", x.it.ID, what, expanded, landOutcome(err))
 	return out.String(), err
 }
 
