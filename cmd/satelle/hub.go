@@ -291,7 +291,9 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 		return err
 	}
 	h := hub.Server{Factory: f}
+	h.Intake = func(ctx context.Context, f *factory.Factory, id string) error { return gate.Intake(ctx, f, "", id) }
 	if project != "" {
+		h.Checkout = filepath.Dir(project)
 		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
 		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
 			return gate.Intake(ctx, f, filepath.Dir(project), id)

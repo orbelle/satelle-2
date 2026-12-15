@@ -200,6 +200,15 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		if cmd.Expected != "" && cmd.Expected != v.Principal {
 			return errors.New("actor does not match hub token")
 		}
+		if cmd.Upload != nil {
+			if err := r.pull(ctx, c, &v, nil); err != nil {
+				return err
+			}
+			cmd.Tree, err = c.UploadPolicy(ctx, cmd.Upload)
+			if err != nil {
+				return err
+			}
+		}
 		rep, err := r.send(ctx, c, v, *cmd)
 		if err != nil {
 			return err

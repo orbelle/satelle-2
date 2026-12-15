@@ -238,7 +238,7 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	rep, err := f.ApplyPolicy(actor, branch, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
+	rep, err := f.ApplyPolicy(actor, branch, repo, appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }))
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
 	switch {
@@ -303,8 +303,7 @@ func principalCommand(args []string, g globals) error {
 	return nil
 }
 
-// Both a direct apply and a remote request resolve and validate on the hub
-// checkout. A remote caller sends a commit ID, never workflow definitions.
+// A local apply or joined client checks its own Git tip before applying.
 func appliedSource(repo, rev string, report func(kernel.Diagnostics, error)) factory.PolicySource {
 	return func(auth kernel.Authority, control string) (kernel.Process, string, error) {
 		p, d, err := policy.Validate(repo, rev, auth)

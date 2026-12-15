@@ -60,6 +60,7 @@ type AppliedPolicy struct {
 	Workflows map[string]kernel.Flow
 	// Shapes are the item kinds' declared shapes (kinds/): placement numbers
 	// a story's acceptance criteria from them.
+	Gates  map[string]kernel.Gate  `json:",omitempty"`
 	Shapes map[string]kernel.Shape `json:",omitempty"`
 }
 

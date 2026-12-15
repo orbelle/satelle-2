@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -80,6 +81,23 @@ func LoadFS(dir fs.FS) (*Policy, error) {
 		}
 	}
 	return load(files, func(name string) ([]byte, error) { return fs.ReadFile(dir, name) })
+}
+
+// LoadFiles shares the strict decoder with Git and disk. Uploaded names are
+// data, never paths to be opened on the hub.
+func LoadFiles(files map[string][]byte, revision string) (*Policy, error) {
+	names := slices.Sorted(maps.Keys(files))
+	for _, name := range names {
+		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") || !processFile(name) {
+			return nil, invalid(name, "file", "not a policy declaration")
+		}
+	}
+	p, err := load(names, func(name string) ([]byte, error) { return files[name], nil })
+	if err != nil {
+		return nil, err
+	}
+	p.Revision = revision
+	return p, nil
 }
 
 func processFile(name string) bool {

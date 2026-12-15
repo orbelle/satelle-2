@@ -255,7 +255,7 @@ func (s *Store) PushDiverged(actor, id string, n uint64, tip, orphan string) err
 	return err
 }
 
-func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+func (s *Store) ApplyPolicy(actor, branch, repo string, load factory.PolicySource) (factory.ApplyReport, error) {
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
@@ -264,9 +264,18 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	if err != nil {
 		return report, err
 	}
+	if !state.Authority[actor].Person || kernel.Require(state.Authority, actor, "owner") != nil {
+		return report, errors.New("policy apply requires a person with role owner")
+	}
 	control := branch
 	if state.Policy != nil {
 		control = state.Policy.Branch
+		if control == "" {
+			control = factory.DefaultBranch
+		}
+		if branch != "" && branch != control {
+			return report, fmt.Errorf("the control branch is %s, recorded at the first apply", control)
+		}
 	}
 	if control == "" {
 		control = factory.DefaultBranch
@@ -276,7 +285,16 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 		return report, err
 	}
 	report.Revision = rev
-	r, err := s.run(actor, hub.Command{Op: "policy.apply", Branch: branch, Revision: rev})
+	files, sha, err := policy.RevisionFiles(repo, rev)
+	if err != nil {
+		return report, err
+	}
+	if sha != rev {
+		return report, errors.New("policy commit changed")
+	}
+	upload := *s
+	upload.Timeout = time.Minute
+	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Branch: control, Revision: rev, Upload: files})
 	if err != nil {
 		return report, err
 	}

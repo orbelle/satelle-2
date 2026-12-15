@@ -64,6 +64,8 @@ type Result struct {
 }
 
 type Command struct {
+	Tree   string            `json:"tree,omitempty"`
+	Upload map[string][]byte `json:"-"`
 	Grant  *kernel.Principal `json:"grant,omitempty"`
 	Op     string            `json:"op"`
 	Item   string            `json:"item,omitempty"`

@@ -77,9 +77,21 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 			return nil, fmt.Errorf("%s presented revision %s on base %s under policy %s; the checks must run on exactly those", id, p.Revision, p.Base, p.Policy)
 		}
 	}
-	p, err := policy.Load(control, s.Policy.Revision)
-	if err != nil {
-		return nil, err
+	var p *policy.Policy
+	if intake && control == "" {
+		// Data-only hubs need just the applied declarations for fields. Evaluate
+		// refuses all other gates in intake mode, before executing anything.
+		p = &policy.Policy{Revision: s.Policy.Revision}
+		p.Mode = kernel.Mode(s.Policy.Mode)
+		p.Workflows, p.Gates, p.Shapes = s.Policy.Workflows, s.Policy.Gates, s.Policy.Shapes
+		if p.Gates == nil {
+			return nil, errors.New("applied snapshot lacks gate definitions; apply a new policy revision")
+		}
+	} else {
+		p, err = policy.Load(control, s.Policy.Revision)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if p.Revision != s.Policy.Revision {
 		return nil, errors.New("applied revision changed")

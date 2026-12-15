@@ -284,6 +284,11 @@ func checkReapply(old *AppliedPolicy, proc kernel.Process, items map[string]*Ite
 // DefaultBranch). Later applies use the branch recorded at the first; a
 // different branch is refused.
 func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
+	return f.ApplyPolicyTree(actor, branch, load, "")
+}
+
+// ApplyPolicyTree binds the verified declaration manifest to a remote apply.
+func (f *Factory) ApplyPolicyTree(actor, branch string, load PolicySource, tree string) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
 		if !s.Blank {
@@ -329,6 +334,11 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 			return fmt.Errorf("policy apply needs a resolved commit ID, got %q", rev)
 		}
 		rep.Revision = rev
+		if tree != "" {
+			if err := checkPolicyTree(s, rev, tree, proc); err != nil {
+				return err
+			}
+		}
 		if s.Policy != nil && s.Policy.Revision == rev {
 			return ErrPolicyUnchanged
 		}
@@ -358,13 +368,16 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes}
+			Kinds: kinds, Members: members, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes, Gates: proc.Gates}
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version
 		}
-		s.record(actor, "policy.apply", rev, "", mustJSON(map[string]any{
-			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}))
+		evidence := map[string]any{"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}
+		if tree != "" {
+			evidence["tree"] = tree
+		}
+		s.record(actor, "policy.apply", rev, "", mustJSON(evidence))
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
 			if it.Kind == "" || it.Station != "" || it.Done || it.Cancelled {

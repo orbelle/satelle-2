@@ -22,9 +22,10 @@ import (
 var commitID = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
 type Server struct {
-	Policy  func(string) factory.PolicySource
-	Factory *factory.Factory
-	// Intake runs fields-only checks on a hub with a control checkout.
+	Checkout string
+	Policy   func(string) factory.PolicySource
+	Factory  *factory.Factory
+	// Intake runs fields-only checks.
 	Intake func(context.Context, *factory.Factory, string) error
 }
 
@@ -181,13 +182,19 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var result Result
 		if c.Op == "policy.apply" {
-			if h.Policy == nil || !commitID.MatchString(c.Revision) {
-				respond(409, "policy apply needs a hub control checkout and resolved commit")
+			var load factory.PolicySource
+			switch {
+			case c.Tree != "":
+				load = h.uploaded(c)
+			case h.Policy != nil && commitID.MatchString(c.Revision):
+				load = h.Policy(c.Revision) // pre-upload clients
+			default:
+				respond(409, "policy apply needs a resolved commit and policy tree")
 				return
 			}
 			f.Origin = c.Origin
 			var report factory.ApplyReport
-			report, err = f.ApplyPolicy(actor, c.Branch, h.Policy(c.Revision))
+			report, err = f.ApplyPolicyTree(actor, c.Branch, load, c.Tree)
 			result.Applied = &report
 		} else {
 			result, err = c.Apply(f, actor)
