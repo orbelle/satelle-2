@@ -3,7 +3,8 @@ Raise work as story files; the ledger mints the ID, numbers the acceptance crite
 MECHANISM
 
 satelle story template [KIND] prints a fill-in story file from the applied policy: the sections, criteria, tags and
-categories its .satelle/kinds/<kind>.toml declares (before any policy declares one, the minimal file below). Fill
+categories its .satelle/kinds/<kind>.toml declares (before any policy declares one, only the front matter: no
+section is prescribed). Fill
 it in, then satelle story new FILE (or - for stdin) records it: it checks that the raiser holds role intake and
 that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another prefix for
 kind story), records the file's repository path and a digest of its content, and writes the ID back into the
@@ -54,7 +55,9 @@ Keys: id (written by story new), title, member, workflow, origin, state, revisio
 are refused. state = "done" with revision = "<landed commit>" records work that landed before Satelle recorded
 it; it is allowed only with origin = "bootstrap", only for the owner (a person), and the story is never placed.
 satelle story done ID --revision SHA does the same for a bootstrap story raised earlier. With no shape declared
-the minimal file is a title and any sections, such as ## Intent and ## Acceptance.
+a story is a title and any sections. A file never fails to parse for its headings: a heading inside a code fence
+is text, one named like a front-matter key (## Tags) stays body text only, and a repeated heading gathers every
+occurrence into its one field; the fields gate judges what a kind needs.
 
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 
@@ -62,7 +65,7 @@ EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 # .satelle/kinds/story.toml
 description = "One behaviour: who wants what and why, proven by numbered Given/When/Then scenarios."
 criteria = "Acceptance criteria"
-criterion = '(?is)^given\b.+\bwhen\b.+\bthen\b'
+criterion = '(?is)^given\b.+\bwhen\b.+\bthen\b\s*\S'
 categories = ["feature", "fix", "chore", "docs", "process"]
 require_category = true
 tags = []
@@ -70,7 +73,7 @@ tags = []
 [[sections]]
 heading = "Description"
 required = true
-matches = '(?is)\bas an? .+\bI want\b.+\bso that\b'
+matches = '(?is)\bas an? .+\bI want\b.+\bso that\b\s*\S'
 template = "As a <role>, I want <one capability>, so that <the outcome it serves>."
 
 [[sections]]
@@ -98,7 +101,6 @@ DIAGNOSTICS
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "already raised": the file, its path or its content is in the ledger; write a new file for new work.
 "several workflows carry kind story": name one with workflow = "..." or set members.<m>.default_workflow.
-"two ## X sections" or "would be field title": each section once, and none named after a front-matter key.
 would_refuse on story-shape: the finding names the failing fields and cites the criteria (AC2) that fail.
 validate: a kinds/ file with a reserved or repeated section, a criteria section not declared, a bad expression,
 or shape = true where the kind declares no shape.

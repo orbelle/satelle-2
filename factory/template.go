@@ -38,12 +38,12 @@ func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
 	var b strings.Builder
 	b.WriteString("+++\n")
 	if shape == nil {
+		// No substrate says what a story holds: only the generic front
+		// matter, and no section or wording of any process.
 		fmt.Fprintf(&b, "# A %s file. No applied policy declares a shape for kind %s (.satelle/kinds/%s.toml),\n", kind, kind, kind)
-		b.WriteString("# so this is the minimal file: a title, and ## sections that become fields.\n")
-		b.WriteString("# Fill it in, then raise it: satelle story new FILE\n")
+		b.WriteString("# so no sections are prescribed. Write the body in Markdown after the closing +++;\n")
+		b.WriteString("# each ## heading you write becomes a field named after it. Then: satelle story new FILE\n")
 		b.WriteString("title = \"\"\nmember = \"self\"\n+++\n")
-		b.WriteString("## Intent\n<What should be true, and for whom.>\n\n")
-		b.WriteString("## Acceptance\n- Given <a context>, when <an action>, then <an observable outcome>.\n")
 		return []byte(b.String())
 	}
 	fmt.Fprintf(&b, "# A %s as the applied policy %s declares it (.satelle/kinds/%s.toml).\n", kind, short(policy), kind)

@@ -105,22 +105,22 @@ func ParseStory(data []byte) (StoryFile, error) {
 		return StoryFile{}, fmt.Errorf("story front matter: %w", err)
 	}
 	st.Body = strings.TrimSpace(body)
-	sections, err := parseSections(st.Body)
-	if err != nil {
-		return StoryFile{}, err
-	}
-	if len(sections) > 0 {
+	if sections := parseSections(st.Body); len(sections) > 0 {
 		st.Sections = sections
 	}
 	return st, nil
 }
 
-// parseSections reads every ## section of a story body into its field. A
-// heading inside a fenced code block is text, not a section.
-func parseSections(body string) (map[string]string, error) {
-	sections := map[string]*strings.Builder{}
+// parseSections reads the ## sections of a story body into fields; the body
+// itself is kept whole. It never refuses a file: a heading inside a fenced
+// code block is text, a heading whose field would shadow front-matter
+// metadata (title, tags, ...) stays body text only, and a repeated heading
+// gathers every occurrence, in order, into its one field. Whether the result
+// has the sections a kind needs is the fields gate's to say.
+func parseSections(body string) map[string]string {
+	sections := map[string][]string{}
 	var order []string
-	var current *strings.Builder
+	current := ""
 	fence := ""
 	for _, line := range strings.Split(body, "\n") {
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
@@ -132,33 +132,35 @@ func parseSections(body string) (map[string]string, error) {
 			}
 		}
 		if m := headingShape.FindStringSubmatch(line); m != nil && fence == "" {
-			current = nil
-			name := kernel.SectionField(m[1])
-			switch {
-			case name == "":
+			current = kernel.SectionField(m[1])
+			if current == "" || slices.Contains(kernel.ReservedFields, current) {
+				current = ""
 				continue
-			case slices.Contains(kernel.ReservedFields, name):
-				return nil, fmt.Errorf("story file section ## %s would be field %q, which the front matter holds; rename the section", m[1], name)
-			case sections[name] != nil:
-				return nil, fmt.Errorf("story file has two ## %s sections", m[1])
 			}
-			current = &strings.Builder{}
-			sections[name] = current
-			order = append(order, name)
+			if _, seen := sections[current]; !seen {
+				order = append(order, current)
+			}
+			sections[current] = append(sections[current], "")
 			continue
 		}
-		if current != nil {
-			current.WriteString(line)
-			current.WriteString("\n")
+		if current != "" {
+			parts := sections[current]
+			parts[len(parts)-1] += line + "\n"
 		}
 	}
 	out := map[string]string{}
 	for _, name := range order {
-		if text := strings.TrimSpace(sections[name].String()); text != "" {
-			out[name] = text
+		var texts []string
+		for _, part := range sections[name] {
+			if text := strings.TrimSpace(part); text != "" {
+				texts = append(texts, text)
+			}
+		}
+		if len(texts) > 0 {
+			out[name] = strings.Join(texts, "\n\n")
 		}
 	}
-	return out, nil
+	return out
 }
 
 // check is what every story must satisfy, from a file or from a caller of
@@ -219,14 +221,93 @@ func (st StoryFile) Fields() map[string]string {
 	return fields
 }
 
+// DigestFormat is the version of the content representation Digest hashes.
+// Format 1 (before tags and categories) hashed the Go struct of the day;
+// HasDigest still recognises it, so stories raised then stay identified.
+const DigestFormat = 2
+
 // Digest identifies the story's content: everything but the written-back ID
-// and where it was read from, so the same story is not raised twice.
+// and where it was read from, so the same story is not raised twice. It
+// hashes an explicit, versioned representation (format 2): the front matter
+// and the body as written, from which every section is derived.
 func (st StoryFile) Digest() string {
 	if st.Member == "" {
 		st.Member = "self"
 	}
-	st.ID, st.Source = "", ""
-	return digest(st)
+	tags := st.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return digest(storyContent{Format: DigestFormat, Title: st.Title, Member: st.Member, Workflow: st.Workflow,
+		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Body: st.Body})
+}
+
+// storyContent is the format 2 content representation: explicit JSON keys,
+// so a change to StoryFile never changes a story's digest.
+type storyContent struct {
+	Format   int      `json:"format"`
+	Title    string   `json:"title"`
+	Member   string   `json:"member"`
+	Workflow string   `json:"workflow"`
+	Origin   string   `json:"origin"`
+	State    string   `json:"state"`
+	Revision string   `json:"revision"`
+	Tags     []string `json:"tags"`
+	Category string   `json:"category"`
+	Body     string   `json:"body"`
+}
+
+// legacyDigest is the format 1 digest a story without tags or category was
+// raised with before format 2: the JSON of the StoryFile struct of that day,
+// whose Intent and Acceptance were its ## Intent and ## Acceptance sections
+// (headings compared in lower case, the first of each). A labelled story
+// cannot have been raised then, so it has none.
+func (st StoryFile) legacyDigest() (string, bool) {
+	if len(st.Tags) > 0 || st.Category != "" {
+		return "", false
+	}
+	if st.Member == "" {
+		st.Member = "self"
+	}
+	sections := map[string]*strings.Builder{}
+	var current *strings.Builder
+	for _, line := range strings.Split(st.Body, "\n") {
+		if m := headingShape.FindStringSubmatch(line); m != nil {
+			current = nil
+			if name := strings.ToLower(m[1]); (name == "intent" || name == "acceptance") && sections[name] == nil {
+				current = &strings.Builder{}
+				sections[name] = current
+			}
+			continue
+		}
+		if current != nil {
+			current.WriteString(line + "\n")
+		}
+	}
+	text := func(name string) string {
+		if b := sections[name]; b != nil {
+			return strings.TrimSpace(b.String())
+		}
+		return ""
+	}
+	return digest(struct {
+		ID, Title, Member, Workflow, Origin, State, Revision, Source string
+		Intent, Acceptance, Body                                     string
+	}{"", st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, "", text("intent"), text("acceptance"), st.Body}), true
+}
+
+// HasDigest reports whether sum is this story's content digest in any
+// format: format 2, or format 1 for a story without tags or category. Every
+// comparison of a file with a recorded digest uses it.
+func (st StoryFile) HasDigest(sum string) bool {
+	if sum == "" {
+		return false
+	}
+	if st.Digest() == sum {
+		return true
+	}
+	legacy, ok := st.legacyDigest()
+	return ok && legacy == sum
 }
 
 // Render writes the story back as a story file (used by tests and tools).
@@ -410,7 +491,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return fmt.Errorf("story %s is already raised; the file carries its id", id)
 			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
 				return fmt.Errorf("%s was already raised as %s; write a new file for a new story", st.Source, id)
-			case other.SourceDigest == sum:
+			case st.HasDigest(other.SourceDigest):
 				return fmt.Errorf("the same story was already raised as %s", id)
 			}
 		}

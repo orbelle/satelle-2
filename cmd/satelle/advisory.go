@@ -49,7 +49,7 @@ func storyDoneWriteBack(f *factory.Factory, project, id, revision string) error 
 	switch {
 	case cur.ID != "" && cur.ID != id:
 		return fmt.Errorf("%s now holds story %s, not %s", path, cur.ID, id)
-	case cur.ID == "" && it.SourceDigest != "" && cur.Digest() != it.SourceDigest:
+	case cur.ID == "" && it.SourceDigest != "" && !cur.HasDigest(it.SourceDigest):
 		return fmt.Errorf("%s no longer holds the story raised from it (its content changed)", path)
 	}
 	return writeBackDone(path, info, data, revision)

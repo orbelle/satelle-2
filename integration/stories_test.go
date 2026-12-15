@@ -54,8 +54,9 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 	repo, project := packRepo(t, c)
 
 	// Before any policy declares a shape: the minimal file; other kinds are refused.
-	if out := c.expect(0, repo, "story", "template"); !strings.Contains(out, "No applied policy declares a shape") || !strings.Contains(out, "## Intent") {
-		t.Fatalf("minimal template: %s", out)
+	if out := c.expect(0, repo, "story", "template"); !strings.Contains(out, "No applied policy declares a shape") || strings.Contains(out, "\n## ") ||
+		strings.Contains(strings.ToLower(out), "given") {
+		t.Fatalf("the template without a shape prescribes sections: %s", out)
 	}
 	c.expect(2, repo, "story", "template", "goal")
 	early := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"Raised early\"\ncategory = \"chore\"\n+++\n## Description\nAs a dev, I want x, so that y.\n## Acceptance criteria\n1. Given a, when b, then c.\n")))
@@ -85,8 +86,12 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 
 	// A malformed story is raised and placed (observe), its fault recorded, citing AC2.
 	bad := filepath.Join(repo, "stories", "bad.md")
-	writeFile(t, bad, "+++\ntitle = \"Half shaped\"\ncategory = \"idea\"\ntags = [\"surface:tui\", \"priority:high\"]\n+++\n## Description\nMake it better.\n\n## Acceptance criteria\n1. Given a story, when I list, then it shows.\n2. It is fast.\n")
+	writeFile(t, bad, "+++\ntitle = \"Half shaped\"\ncategory = \"idea\"\ntags = [\"surface:tui\", \"priority:high\"]\n+++\n## Description\nMake it better.\n\n## Acceptance criteria\n1. Given a story, when I list, then it shows.\n2. It is fast.\n3. Given a story, when I list, then\n")
 	badID := strings.TrimSpace(c.expect(0, repo, "story", "new", bad))
+
+	// Legacy Markdown with extra headings is raised and placed; the pack's
+	// shape reports what it lacks, in observe, and blocks nothing.
+	legacy := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
 
 	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 	if err != nil {
@@ -110,13 +115,16 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		t.Fatalf("well-shaped story: %+v (%d would_refuse)", r, refusals[goodID])
 	}
 	r := results[badID]
-	if r.Result != "reject" || len(r.Findings) != 1 || strings.Join(r.Findings[0].Criteria, ",") != "AC2" || refusals[badID] != 1 {
+	if r.Result != "reject" || len(r.Findings) != 1 || strings.Join(r.Findings[0].Criteria, ",") != "AC2,AC3" || refusals[badID] != 1 {
 		t.Fatalf("malformed story: %+v (%d would_refuse)", r, refusals[badID])
 	}
 	for _, want := range []string{`field "description" must match`, `"category": "idea" is not one of`, `field "AC2" must match`} {
 		if !strings.Contains(r.Findings[0].Text, want) {
 			t.Errorf("finding lacks %q: %s", want, r.Findings[0].Text)
 		}
+	}
+	if r := results[legacy]; r.Result != "reject" || refusals[legacy] != 1 || s.Items[legacy].Station != "plan" || !strings.Contains(r.Findings[0].Text, `"description" is required`) {
+		t.Fatalf("legacy story under the pack: %+v (%d would_refuse)", r, refusals[legacy])
 	}
 	if it := s.Items[goodID]; len(it.Criteria) != 2 || it.Criteria[0].ID != "AC1" || !strings.HasPrefix(it.Criteria[0].Text, "Given <a context>") {
 		t.Fatalf("criteria: %+v", it.Criteria)
@@ -135,7 +143,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		rows[row.ID] = row
 	}
 	if g, b := rows[goodID], rows[badID]; g.Criteria != 2 || g.Category != "feature" || strings.Join(g.Tags, ",") != "surface:cli" || g.Station != "plan" ||
-		b.Criteria != 2 || b.Station != "plan" || b.WouldRefuse != 1 {
+		b.Criteria != 3 || b.Station != "plan" || b.WouldRefuse != 1 {
 		t.Fatalf("frame rows: %+v %+v", g, b)
 	}
 
@@ -156,7 +164,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{nil, []string{early, goodID, badID}},
+		{nil, []string{early, goodID, badID, legacy}},
 		{[]string{"--tag", "surface:cli"}, []string{goodID}},
 		{[]string{"--tag", "surface:tui", "--tag", "priority:high"}, []string{badID}},
 		{[]string{"--tag", "surface:tui", "--tag", "surface:cli"}, nil},
@@ -177,5 +185,85 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 	}
 	if out := c.expect(0, repo, "help", "stories"); !strings.Contains(out, "satelle story template") || !strings.Contains(out, "AC1, AC2") {
 		t.Fatal(out)
+	}
+}
+
+// legacyMarkdown is a valid pre-S09 story with headings S09 must tolerate: a
+// section named like a front-matter key and a repeated section.
+const legacyMarkdown = "+++\ntitle = \"Legacy headings\"\n+++\n## Intent\nOperators see holders.\n\n## Acceptance\n- Given a leased story, when I run status, then the holder is shown.\n\n## Notes\nfirst\n\n## Tags\nnot metadata\n\n## Notes\nsecond\n"
+
+// Under the policy stories had before S09 (intent and acceptance fields), legacy
+// Markdown with extra headings still raises, places and passes its gate.
+func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
+	c := newCLI(t)
+	repo := filepath.Join(testutil.TempDir(t), "app")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	project := filepath.Join(repo, ".satelle")
+	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n")
+	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nstory-shape = { kind = \"check\", builtin = \"fields\", fields = [\n  { field = \"intent\", op = \"present\" }, { field = \"acceptance\", op = \"matches\", value = \"(?m)^- Given .+ when .+ then \" } ] }\n")
+	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"backlog\"\n[stations]\nbacklog = { gates = [\"story-shape\"], return = \"backlog\", rounds = 2, next = \"done\" }\ndone = { terminal = true }\n")
+	commit(t, repo, "old policy")
+	c.expect(0, repo, "policy", "apply", "main")
+	id := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
+	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := s.Items[id]
+	if it.Station != "done" || it.Fields["notes"] != "first\n\nsecond" || it.Fields["tags"] != "" || len(it.Tags) != 0 {
+		t.Fatalf("legacy story: %+v", it)
+	}
+	for _, e := range s.Events {
+		if e.Operation == factory.OpWouldRefuse {
+			t.Fatalf("legacy story refused under the old policy: %+v", e)
+		}
+	}
+	// Malformed TOML and an invalid identity are still refused.
+	c.expect(1, repo, "story", "new", writeTemp(t, "+++\ntitle = x\n+++\n"))
+	c.expect(1, repo, "story", "new", writeTemp(t, "+++\ntitle = \"x\"\nid = \"nope\"\n+++\n"))
+}
+
+// A ledger written by the pre-S09 binary (testdata/pre-s09, story raised from
+// stories/legacy.md with the format 1 digest): the same content is still a
+// duplicate, refused with the ledger byte for byte unchanged, and story done
+// still writes back into the unchanged, ID-less file.
+func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
+	c := newCLI(t)
+	repo := filepath.Join(testutil.TempDir(t), "app")
+	runtime := filepath.Join(repo, ".satelle", "runtime")
+	if err := os.MkdirAll(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(repo, ".satelle", "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n")
+	ledgerBytes := mustRead(t, filepath.Join("testdata", "pre-s09", "state.json"))
+	writeFile(t, filepath.Join(runtime, "state.json"), ledgerBytes)
+	writeFile(t, filepath.Join(runtime, "lock"), "") // the store's lock file, as init leaves it
+	story := mustRead(t, filepath.Join("testdata", "pre-s09", "legacy.md"))
+	writeFile(t, filepath.Join(repo, "stories", "legacy.md"), story)
+	writeFile(t, filepath.Join(repo, "stories", "copy.md"), story)
+
+	for _, args := range [][]string{{"story", "new", "stories/copy.md"}, {"story", "new", "-"}} {
+		code, out, errOut := c.exec(repo, story, nil, append([]string{"-actor", "bob"}, args...)...)
+		if code != 2 || !strings.Contains(out+errOut, "already raised") {
+			t.Fatalf("%v: %d %s%s", args, code, out, errOut)
+		}
+		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
+			t.Fatalf("%v: a refused duplicate changed the ledger", args)
+		}
+	}
+	if mustRead(t, filepath.Join(repo, "stories", "copy.md")) != story {
+		t.Fatal("the refused copy was written to")
+	}
+	out := c.expect(0, repo, "-actor", "bob", "story", "done", "sto_7af4bb7c", "--revision", "abc1234")
+	if strings.Contains(out, "warning") {
+		t.Fatalf("done did not write back: %s", out)
+	}
+	if got := mustRead(t, filepath.Join(repo, "stories", "legacy.md")); !strings.Contains(got, "state = \"done\"\nrevision = \"abc1234\"\n+++") {
+		t.Fatalf("written back: %s", got)
 	}
 }

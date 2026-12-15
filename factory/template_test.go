@@ -39,8 +39,14 @@ func TestStoryTemplateRoundTrips(t *testing.T) {
 		t.Fatalf("the filled template fails its own shape: %v", err)
 	}
 	minimal := string(StoryTemplate("story", nil, ""))
-	if !strings.Contains(minimal, "No applied policy declares a shape") || !strings.Contains(minimal, "## Acceptance") {
+	// With no shape, nothing process-specific is generated: no section, no
+	// scenario wording; only the generic front matter.
+	if !strings.Contains(minimal, "No applied policy declares a shape") || strings.Contains(minimal, "\n## ") ||
+		strings.Contains(strings.ToLower(minimal), "given") || strings.Contains(strings.ToLower(minimal), "intent") {
 		t.Fatal(minimal)
+	}
+	if !strings.HasSuffix(minimal, "title = \"\"\nmember = \"self\"\n+++\n") {
+		t.Fatalf("minimal front matter: %q", minimal)
 	}
 	if other := string(StoryTemplate("goal", &shape, "")); !strings.Contains(other, "raises stories only") {
 		t.Fatal(other)
