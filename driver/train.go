@@ -454,10 +454,18 @@ func stepLine(id, station string, st factory.TrainStep) string {
 	return line
 }
 
-// testedVerdict states a tested step's gate results in plain words.
+// testedVerdict states a tested step's gate results in plain words, as
+// factory's trainTested reads them: a wait names the waiting gate and its
+// cause; an enforced rejection rejects with the failing gates; otherwise a
+// gate that is not enforced holds the candidate (as gate-failed when it
+// rejected, as not-enforced when it passed), since a candidate lands only
+// on an enforced pass; only an enforced pass of every gate passes.
 func testedVerdict(results []factory.CheckResult) string {
-	var waits, rejects, advisory []string
+	var waits, rejects, refused, unenforced []string
 	for _, r := range results {
+		if r.Mode != kernel.Enforce {
+			unenforced = append(unenforced, fmt.Sprintf("%s (%s)", r.Gate, cmp.Or(string(r.Mode), "no mode")))
+		}
 		switch r.Result {
 		case "wait":
 			waits = append(waits, fmt.Sprintf("gate %s: %s", r.Gate, cmp.Or(r.Cause, "no cause given")))
@@ -465,7 +473,7 @@ func testedVerdict(results []factory.CheckResult) string {
 			if r.Mode == kernel.Enforce {
 				rejects = append(rejects, r.Gate)
 			} else {
-				advisory = append(advisory, r.Gate)
+				refused = append(refused, r.Gate)
 			}
 		}
 	}
@@ -474,10 +482,12 @@ func testedVerdict(results []factory.CheckResult) string {
 		return "wait (" + strings.Join(waits, "; ") + ")"
 	case len(rejects) > 0:
 		return "reject (failing gates: " + strings.Join(rejects, ", ") + ")"
+	case len(refused) > 0:
+		return "hold as gate-failed (failing gates not enforced: " + strings.Join(refused, ", ") + "; a failing candidate never lands)"
+	case len(unenforced) > 0:
+		return "hold as not-enforced (gates not enforced: " + strings.Join(unenforced, ", ") + "; a candidate lands only on an enforced pass)"
 	case len(results) == 0:
-		return "pass (no gates)"
-	case len(advisory) > 0:
-		return "pass (advisory gates failing: " + strings.Join(advisory, ", ") + ")"
+		return "no gates"
 	}
 	return "pass"
 }

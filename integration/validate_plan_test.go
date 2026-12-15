@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -35,6 +36,12 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	second := raise(t, c, repo, "Show the station", "")
 	if st := station(t, c, repo, first); st != "code" {
 		t.Fatalf("intake left %s at %s, not code", first, st)
+	}
+	// AC2: one item is active, the other parked by a person; the preview
+	// covers both.
+	c.expect(0, repo, "park", second, "--why", "hold it while the policy changes")
+	if h := snapshotOf(t, project).Items[second].Hold; h == nil || h.Obligation != factory.Parked {
+		t.Fatalf("%s is not parked: %+v", second, h)
 	}
 
 	if out := c.expect(0, repo, "validate", "--plan"); !strings.Contains(out, "No item migrations") || !strings.Contains(out, "valid:") {
@@ -87,7 +94,11 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	if station(t, c, repo, first) != "code" || station(t, c, repo, second) != "code" {
 		t.Fatal("validate --plan moved an item")
 	}
-	if out := c.expect(0, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "migrated "+first+" delivery/code -> implement") {
+	if out := c.expect(0, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "migrated "+first+" delivery/code -> implement") ||
+		!strings.Contains(out, "migrated "+second+" delivery/code -> implement") {
 		t.Fatal(out)
+	}
+	if h := snapshotOf(t, project).Items[second].Hold; h == nil || h.Obligation != factory.Parked {
+		t.Fatalf("the migrated %s is no longer parked: %+v", second, h)
 	}
 }

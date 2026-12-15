@@ -203,20 +203,27 @@ func TestRunLandMaterialisesTheAppliedScripts(t *testing.T) {
 }
 
 // AC1: the serve log line of a tested step states its verdict in plain
-// words (pass, reject with the failing gates, wait with gate and cause)
+// words (pass, reject with the failing gates, wait with gate and cause,
+// hold when a gate is not enforced)
 // and never ends in a trailing space; a land command's line says ok or
 // failed: <err>, never Go's <nil>.
 func TestTrainLogLinesArePlainWords(t *testing.T) {
 	pass := factory.CheckResult{Gate: "unit", Mode: kernel.Enforce, Result: "pass"}
 	reject := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "reject"}
 	advisory := factory.CheckResult{Gate: "lint", Mode: kernel.Observe, Result: "reject"}
+	observed := factory.CheckResult{Gate: "lint", Mode: kernel.Observe, Result: "pass"}
 	wait := factory.CheckResult{Gate: "integration", Mode: kernel.Enforce, Result: "wait", Cause: "runner busy"}
 	for _, tc := range []struct {
 		results []factory.CheckResult
 		want    string
 	}{
 		{[]factory.CheckResult{pass}, "cnd_1: tested at integration-tests: pass"},
-		{[]factory.CheckResult{pass, advisory}, "cnd_1: tested at integration-tests: pass (advisory gates failing: lint)"},
+		// A gate that is not enforced never passes the candidate: factory's
+		// trainTested holds it as gate-failed (rejected) or not-enforced
+		// (passed), so the line says hold, not pass.
+		{[]factory.CheckResult{pass, advisory}, "cnd_1: tested at integration-tests: hold as gate-failed (failing gates not enforced: lint; a failing candidate never lands)"},
+		{[]factory.CheckResult{pass, observed}, "cnd_1: tested at integration-tests: hold as not-enforced (gates not enforced: lint (observe); a candidate lands only on an enforced pass)"},
+		{[]factory.CheckResult{advisory, reject}, "cnd_1: tested at integration-tests: reject (failing gates: integration)"},
 		{[]factory.CheckResult{pass, reject}, "cnd_1: tested at integration-tests: reject (failing gates: integration)"},
 		{[]factory.CheckResult{pass, wait}, "cnd_1: tested at integration-tests: wait (gate integration: runner busy)"},
 	} {
