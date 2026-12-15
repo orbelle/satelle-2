@@ -1,0 +1,40 @@
+# A process change is a story confined to .satelle/. The apply station's
+# action is policy apply of the merged control-branch tip, so the workflow
+# applies it. A person does not type satelle policy apply once this is in force.
+name = "substrate"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "propose"
+
+[stations.propose]
+role = "developer"
+agent = "claude"
+skill = "substrate"
+worktree = true
+scope.write = [".satelle/**"]
+scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
+next = "validate"
+
+[stations.validate]
+gates = ["scope", "validate"]
+return = "propose"
+rounds = 3
+next = "review"
+
+[stations.review]
+gates = ["constitution", "process-approve"]
+return = "propose"
+rounds = 2
+next = "land"
+
+[stations.land]
+command = "land"
+next = "apply"
+
+[stations.apply]
+action = "apply"
+next = "done"
+
+[stations.done]
+terminal = true

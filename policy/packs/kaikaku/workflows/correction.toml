@@ -1,0 +1,21 @@
+# Opened by the kernel when one fault signature repeats. The story cites the
+# faulted items. Its change stays inside .satelle/, like any process story.
+name = "correction"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "propose"
+
+[stations.propose]
+role = "developer"
+skill = "recover"
+worktree = true
+scope.write = [".satelle/**"]
+scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
+gates = ["scope"]
+return = "propose"
+rounds = 2
+next = "done"
+
+[stations.done]
+terminal = true
