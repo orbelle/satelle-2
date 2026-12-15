@@ -7,7 +7,10 @@ Every command, grouped; global flags go before the command.
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
-    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture
+    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
+                                                   --plan also previews each item migration policy apply would make
+                                                   (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
+                                                   refuse the apply, against the ledger's items in flight
     satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
