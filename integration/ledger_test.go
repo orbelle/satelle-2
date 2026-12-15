@@ -169,6 +169,25 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 	c.run(repo, false, "", "status", "--json")
 }
 
+// A global flag before validate is the global flag set's business, not a
+// usage error; a blank install's satelle.toml is valid policy with no workflow.
+func TestValidateAfterGlobalFlagsOnBlankInstall(t *testing.T) {
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q")
+	c.run(repo, true, "", "init")
+	for _, args := range [][]string{
+		{"validate"},
+		{"-actor", "someone", "validate"},
+		{"-dir", filepath.Join(repo, ".satelle", "runtime"), "validate", "--plan"},
+	} {
+		if out := c.run(repo, true, "", args...); !strings.Contains(out, "valid: 0 workflows") {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	c.run(repo, false, "", "-actor", "someone", "validate", "extra")
+}
+
 // A v2.1 (schema 2) ledger stays readable by status and status --json and is
 // upgraded to schema 3 by its first write.
 func TestSchema2LedgerRemainsReadable(t *testing.T) {

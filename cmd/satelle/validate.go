@@ -22,7 +22,7 @@ func validateCommand(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || flag.NFlag() != 0 {
+	if flags.NArg() != 0 {
 		return errors.New("usage: satelle validate [--rev REV] [--plan]")
 	}
 	repo, err := os.Getwd()
