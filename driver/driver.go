@@ -65,11 +65,16 @@ type Driver struct {
 	// RetryWait is how long a check suite that waited is left before it
 	// runs again (default one minute).
 	RetryWait time.Duration
+	// Train, when set, drives the trains (train.go) beside the
+	// sweep: it runs in the background, one pass at a time, so a long
+	// integration run never holds up dispatch.
+	Train *Train
 
 	mu        sync.Mutex
 	own       map[string]*owned // item -> the session this driver supervises
 	reviewing map[string]bool   // items whose judge station is being reviewed
 	tried     map[string]time.Time
+	training  bool
 	token     string
 	wg        sync.WaitGroup
 }
@@ -208,12 +213,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
+	defer d.train(ctx)
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
 	for _, it := range items(s) {
 		l := it.Lease
-		if l == nil || l.Interactive || l.Until > now || d.supervising(it.ID) {
-			continue // a supervised session's expiry is settled by its supervisor
+		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
+			continue // a supervised session's expiry is settled by its supervisor; a train's is claimed again
 		}
 		held, err := f.Lapse(it.ID, l.Epoch, factory.LapseExpired, redispatch, map[string]any{"until": l.Until})
 		switch {
@@ -283,6 +289,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if !ok || !declared || st.Terminal {
 			continue
 		}
+		if factory.TrainStation(flow, st) {
+			continue // the train's (train.go)
+		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		switch {
@@ -342,6 +351,32 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// train starts a pass of the trains unless one still runs.
+func (d *Driver) train(ctx context.Context) {
+	if d.Train == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.training {
+		d.mu.Unlock()
+		return
+	}
+	d.training = true
+	d.mu.Unlock()
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		defer func() {
+			d.mu.Lock()
+			d.training = false
+			d.mu.Unlock()
+		}()
+		if err := d.Train.Sweep(ctx); err != nil && ctx.Err() == nil {
+			d.logf("train: %v", err)
+		}
+	}()
 }
 
 // judgeStation reports whether any of the station's gates is a judge or an

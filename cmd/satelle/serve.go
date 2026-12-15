@@ -10,6 +10,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // serveCommand is satelle serve (SPEC 8.1, stage 7): the driver on this
@@ -37,6 +39,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
+		return serveJoined(ctx, dir, control, *once, *every, *tick)
+	}
 	f, err := factory.Open(dir)
 	if err != nil {
 		return err
@@ -48,6 +53,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick}
+	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick}
 	if *once {
 		err := d.Sweep(ctx)
 		d.Wait()
@@ -55,4 +61,35 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	fmt.Printf("satelle serve: driving %s every %s (interrupt to stop; sessions keep running and their leases lapse)\n", control, *every)
 	return d.Serve(ctx, *every)
+}
+
+// serveJoined is satelle serve on a machine joined to another host's hub:
+// it drives the trains (SPEC 14) as its token's principal, which
+// needs role driver; every lock, claim and step is a hub command, so one
+// machine holds a member's candidate at a time. Agent stations are
+// dispatched by the hub host's serve.
+func serveJoined(ctx context.Context, dir, control string, once bool, every, tick time.Duration) error {
+	store, err := replica.Open(dir)
+	if err != nil {
+		return err
+	}
+	store.Origin = localOrigin()
+	if store.Local != nil {
+		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
+	}
+	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick}
+	if once {
+		return t.Sweep(ctx)
+	}
+	fmt.Printf("satelle serve: joined as %s; driving trains of %s every %s (agent stations are the hub host's)\n", store.Principal, control, every)
+	for {
+		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintf(os.Stdout, "train: %v\n", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+	}
 }
