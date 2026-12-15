@@ -1,8 +1,11 @@
 .PHONY: build build-server dist dist-server test release-check
 .DEFAULT_GOAL := test
 
+VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
+
 build:
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle
+	@test -n "$(VERSION)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION)" -o bin/ ./cmd/satelle
 
 build-server: build
 

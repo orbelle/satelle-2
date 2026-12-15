@@ -2,11 +2,14 @@
 #
 # Two-path ownership model (see docs/HOSTING.md):
 #   - APP repo (satelle-2) owns the IMAGE and routine image-only swaps:
-#     build once from Dockerfile, push ghcr.io/orbelle/satelle-2:<sha> and
-#     :main, then (when vars.HUB_FLY_APP and secrets.FLY_API_TOKEN are set and
-#     infrastructure has provisioned the app and its single machine) push the
-#     same image to registry.fly.io/<app> and swap it in with
-#     `flyctl deploy --image <sha> --strategy immediate` and NO --config.
+#     build once from Dockerfile, push ghcr.io/orbelle/satelle-hub:<sha>,
+#     :<version> (from .version), and :main, then (when repository variable
+#     vars.HUB_FLY_APP and environment secret secrets.FLY_API_TOKEN in
+#     hub-production are set and infrastructure has provisioned the app and
+#     its single machine) push the same image to registry.fly.io/<app>, swap
+#     it in with `flyctl deploy --image <sha> --strategy immediate` and NO
+#     --config, verify [env] is preserved, and smoke-check GET /healthz on
+#     https://<app>.fly.dev/healthz.
 #   - INFRA repo (satelle-server-infra) owns the CONFIG: fly.toml, volumes,
 #     addresses, secrets, and the first deploy. This repo carries no fly.toml
 #     and never sets secrets or [env].
@@ -25,6 +28,7 @@ on:
       - 'substrate/delivery/workflow.json'
       - 'Dockerfile'
       - '.dockerignore'
+      - '.version'
       - '.github/workflows/image.yml'
 
 permissions:
@@ -41,11 +45,18 @@ jobs:
       contents: read
       packages: write
     env:
-      GHCR_IMAGE: ghcr.io/${{ github.repository }}
+      GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Resolve version from .version
+        id: version
+        run: |
+          v="$(sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)"
+          test -n "$v" || { echo "::error::no satelle-hub.version in .version" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -59,19 +70,23 @@ jobs:
           docker build \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.version=${{ steps.version.outputs.version }}" \
             -t "${GHCR_IMAGE}:${{ github.sha }}" \
+            -t "${GHCR_IMAGE}:${{ steps.version.outputs.version }}" \
             -t "${GHCR_IMAGE}:main" \
             .
 
       - name: Push hub image to GHCR
         run: |
           docker push "${GHCR_IMAGE}:${{ github.sha }}"
+          docker push "${GHCR_IMAGE}:${{ steps.version.outputs.version }}"
           docker push "${GHCR_IMAGE}:main"
 
   deploy:
     needs: image
     if: vars.HUB_FLY_APP != ''
     runs-on: ubuntu-latest
+    environment: hub-production
     timeout-minutes: 15
     concurrency:
       group: ${{ github.workflow }}-deploy-${{ github.ref }}
@@ -80,7 +95,7 @@ jobs:
       contents: read
       packages: read
     env:
-      GHCR_IMAGE: ghcr.io/${{ github.repository }}
+      GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub
       FLY_APP: ${{ vars.HUB_FLY_APP }}
       FLY_IMAGE: registry.fly.io/${{ vars.HUB_FLY_APP }}
     steps:
@@ -93,7 +108,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "FLY_API_TOKEN not set — skipping Fly push and image swap."
+            echo "FLY_API_TOKEN not set in hub-production — skipping Fly push and image swap."
           fi
 
       - name: Set up flyctl
@@ -177,3 +192,22 @@ jobs:
             exit 1
           fi
           echo "[env] preserved across the image swap."
+
+      - name: Verify /healthz on public URL
+        if: steps.app.outputs.deployable == 'true'
+        run: |
+          url="https://${FLY_APP}.fly.dev/healthz"
+          status=""
+          for attempt in 1 2 3 4 5 6; do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)"
+            if [ "$status" = "200" ]; then
+              echo "GET ${url} returned 200."
+              exit 0
+            fi
+            echo "Attempt ${attempt}: GET ${url} returned ${status:-error}"
+            if [ "$attempt" -lt 6 ]; then
+              sleep 5
+            fi
+          done
+          echo "::error::GET ${url} returned ${status:-error} (expected 200)"
+          exit 1
