@@ -55,7 +55,7 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 			"approve": {Kind: "approval", Role: "reviewer"},
 		}},
 		Workflows: map[string]Flow{"draft": {
-			Name: "draft", Kind: "draft", Prefix: "dr", Version: 1, Start: "edit",
+			Name: "draft", Kind: "draft", Prefix: "drf", Version: 1, Start: "edit",
 			Stations: map[string]Station{
 				"edit":   {Agent: "author", Role: "editor", Next: "review"},
 				"review": {Gates: []string{"review", "approve"}, Failure: "edit", Rounds: 2},
@@ -87,6 +87,36 @@ func TestIndependentGatesAndAuthority(t *testing.T) {
 	}
 	if errs := p.Diagnose(nil).Errors(); len(errs) != 0 {
 		t.Fatal(errs)
+	}
+}
+
+func TestKindPrefixes(t *testing.T) {
+	flow := func(name, kind, prefix string) Flow {
+		return Flow{Name: name, Kind: kind, Prefix: prefix, Version: 1, Start: "a", Stations: map[string]Station{"a": {Terminal: true}}}
+	}
+	p := Process{Repository: Repository{Name: "demo"}, Workflows: map[string]Flow{}}
+	for name, flows := range map[string][]Flow{
+		"shape":           {flow("w", "story", "st")},
+		"two prefixes":    {flow("w", "story", "sto"), flow("x", "story", "stx")},
+		"request prefix":  {flow("w", "request", "ask")},
+		"story takes req": {flow("w", "story", "req")},
+		"task takes sto":  {flow("w", "task", "sto")},
+		"shared":          {flow("w", "story", "abc"), flow("x", "task", "abc")},
+	} {
+		clear(p.Workflows)
+		for _, f := range flows {
+			p.Workflows[f.Name] = f
+		}
+		if errs := p.Diagnose(nil).Errors(); !strings.Contains(errs.Error(), "prefix") {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	clear(p.Workflows)
+	p.Workflows["w"] = flow("w", "story", "usr")
+	p.Workflows["x"] = flow("x", "task", "sto") // story was redeclared, so sto is free
+	kinds, ds := p.Kinds()
+	if len(ds) != 0 || kinds["story"] != "usr" || kinds["task"] != "sto" || kinds["request"] != "req" {
+		t.Fatalf("custom prefixes: %v %v", kinds, ds)
 	}
 }
 

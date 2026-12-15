@@ -5,6 +5,8 @@ import (
 	"iter"
 	"path"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // Diagnose checks one complete process. A nil authority means a file-only
@@ -23,10 +25,58 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		out = append(out, p.diagnoseWork(file, f, auth)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}
+	_, kinds := p.Kinds()
+	out = append(out, kinds...)
 	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
 		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
 	}
 	return out
+}
+
+// Kinds returns the effective ID prefix of every item kind: each kind a
+// workflow declares, plus the kernel's intake kinds (request, story) with
+// their built-in prefixes unless declared. Diagnostics report a prefix that
+// is not three lowercase letters, a kind declared with two prefixes, a
+// request prefix other than req, and two kinds sharing a prefix.
+func (p Process) Kinds() (map[string]string, Diagnostics) {
+	var out Diagnostics
+	kinds, from := map[string]string{}, map[string]string{}
+	for _, name := range names(p.Workflows) {
+		file, f := ".satelle/workflows/"+name+".toml", p.Workflows[name]
+		if f.Kind == "" {
+			continue
+		}
+		if !ledger.ValidPrefix(f.Prefix) {
+			out = append(out, diagnostic(file, "prefix", fmt.Sprintf("prefix %q is not three lowercase letters", f.Prefix), "items of this kind cannot be given IDs (<prefix>_<8 hex>)", "use three lowercase letters, such as sto"))
+			continue
+		}
+		if prev, ok := kinds[f.Kind]; ok && prev != f.Prefix {
+			out = append(out, diagnostic(file, "prefix", fmt.Sprintf("kind %q takes prefix %q here and %q in %s", f.Kind, f.Prefix, prev, from[f.Kind]), "IDs of one kind would differ by workflow", "use one prefix per kind"))
+			continue
+		}
+		kinds[f.Kind], from[f.Kind] = f.Prefix, file
+	}
+	if p, ok := kinds["request"]; ok && p != ledger.Prefixes["request"] {
+		out = append(out, diagnostic(from["request"], "prefix", fmt.Sprintf("kind request takes prefix %q", p), "requests are the kernel's own kind with prefix req", "use prefix req or another kind name"))
+	}
+	for _, kind := range ledger.IntakeKinds {
+		if _, ok := kinds[kind]; !ok {
+			kinds[kind], from[kind] = ledger.Prefixes[kind], "the built-in "+kind+" kind"
+		}
+	}
+	owner := map[string]string{}
+	for _, kind := range names(kinds) {
+		if other, ok := owner[kinds[kind]]; ok {
+			file := from[kind]
+			if !strings.HasPrefix(file, ".satelle/") {
+				file = from[other]
+			}
+			out = append(out, diagnostic(file, "prefix", fmt.Sprintf("kinds %q and %q both take prefix %q", other, kind, kinds[kind]), "their item IDs could not be told apart", "give each kind its own prefix"))
+			continue
+		}
+		owner[kinds[kind]] = kind
+	}
+	return kinds, out
 }
 
 func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {

@@ -140,6 +140,11 @@ func Verify(events []Event) error {
 // here so that intake works before any policy is applied (SPEC 3.3).
 var Prefixes = map[string]string{"request": "req", "story": "sto", "goal": "gol", "candidate": "cnd"}
 
+// IntakeKinds are the kinds the kernel mints without a policy declaring
+// them: requests (the Andon cord) and stories (satelle story new). Their
+// built-in prefixes stay taken unless a policy redeclares the kind.
+var IntakeKinds = []string{"request", "story"}
+
 var idPattern = regexp.MustCompile(`^([a-z]{3})_[0-9a-f]{8}$`)
 
 // ParseID returns the prefix of a well-formed item ID such as sto_1a2b3c4d.
