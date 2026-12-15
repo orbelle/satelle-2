@@ -120,6 +120,6 @@ substrate workflow, satelle help kaikaku) and no-andon (no request policy: satel
 STATUS IN THIS BUILD
 
 Built: init, validate, policy apply, story new and story done, principal add, advisory accept, version, install,
-status --json, help.
-Not yet: the driver that claims and runs work (satelle serve), gate execution, harness hooks beyond what
-satelle install offers, pack list/show/add (copy the files above by hand), requests.
+status --json, help, check gates, and the driver (satelle serve) that selects, claims, launches and moves work.
+Not yet: judge and approval gates (a judge station waits), harness hooks beyond what satelle install offers,
+pack list/show/add (copy the files above by hand), requests.

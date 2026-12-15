@@ -13,7 +13,8 @@ FORMAT
     name, kind, prefix, version, start     identity: file name = name; prefix is 3 lowercase letters (IDs prefix_<8 hex>)
     mode                                   observe | enforce for the whole workflow (default: satelle.toml's)
     [stations.<name>]
-      role, agent, skill                   who performs it; agent names an agents.toml entry
+      role, agent, skill                   who performs it; agent pins an agents.toml entry
+      task, risk                           or the driver selects one from the pool by task and risk (low|medium|high)
       worktree, scope.write, scope.deny    a tree-writing station and the globs it may write
       commands                             named commands (satelle.toml members.<m>.commands) it may run
       outputs                              named attachments required before presenting
@@ -22,6 +23,19 @@ FORMAT
       command, extract, select, lock       action argument, culprit route, selection, candidate lock
       mode                                 per-station observe | enforce
     [migrate.from.<version>] stations = { old = "new" }   station map when version increments
+
+The agent pool and launchers (agents.toml) and the driver (satelle.toml):
+
+    [agents.<name>] harness, family, model, launch = [argv with {prompt} {settings} {session} {dir} {context}]
+      cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
+    [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
+      a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
+      and the session lives while the probe exits 0 (a terminal manager); headless is built in
+    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold)
+
+    The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
+    station, installed, an agent principal with the station's role, under max_parallel; then the cheapest,
+    then the least recently used. It records agent.selected with every candidate and why it was dropped.
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.

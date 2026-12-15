@@ -29,6 +29,14 @@ Intake
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
+Driver (satelle help workflows: the agent pool and launchers)
+    satelle serve [--once] [--interval 5s] [--tick 100s]
+                                                   the driver: every interval it selects an agent from the pool for
+                                                   each ready agent station, claims it, prepares the worktree and
+                                                   launches the session through agents.toml's launchers (the
+                                                   prompt is recorded); runs presented stations' check gates and
+                                                   advances or returns the story; holds a story whose sessions
+                                                   lapse twice; --once is one sweep that waits for its sessions
 Work
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
@@ -53,7 +61,7 @@ Read
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Answering is a later stage.
 
-Later stages: install for grok, pi and cursor, pack, serve, work, pull, answer, resume, cancel, escape,
+Later stages: install for grok, pi and cursor, pack, work, pull, answer, resume, cancel, escape,
 and the agent commands context, run, attach, fault and ask.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
