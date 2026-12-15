@@ -76,6 +76,25 @@ echo $! > %[1]s/$name.pid
 if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 `
 
+// fakeReviewer is a cold reviewer of another family: its verdict goes to
+// stdout. Per story (review-<item>) it waits on quota (default), approves,
+// or requests changes on its first call and approves after.
+const fakeReviewer = `#!/bin/sh
+dir=%s
+item=${SATELLE_SESSION%%%%-*}
+echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
+case "$(cat "$dir/review-$item" 2>/dev/null || echo wait)" in
+approve) echo APPROVED ;;
+reject-once)
+	if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
+		printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown"
+	else
+		echo APPROVED
+	fi ;;
+*) echo 'SATELLE-WAIT quota 2099-01-01T00:00:00Z'; exit 75 ;;
+esac
+`
+
 // fakeProbe is the manager's alive probe: 0 while the session's pid runs,
 // 1 once it is gone; while probe-fail holds a count above zero it fails
 // (exit 2, the state unknown) and counts down.
@@ -119,7 +138,9 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	}
 	probe := filepath.Join(x.agentDir, "probe.sh")
 	writeFile(t, probe, fmt.Sprintf(fakeProbe, x.agentDir))
-	for _, p := range []string{agent, hc, probe} {
+	reviewer := filepath.Join(x.agentDir, "reviewer.sh")
+	writeFile(t, reviewer, fmt.Sprintf(fakeReviewer, x.agentDir))
+	for _, p := range []string{agent, hc, probe, reviewer} {
 		_ = os.Chmod(p, 0o755)
 	}
 	if err := os.Mkdir(x.repo, 0o700); err != nil {
@@ -172,14 +193,17 @@ launch = [%q, "{prompt}"]
 
 [rosters]
 code-review = ["grok"]
-`, hc, probe, agent, agent, agent))
+
+[judges]
+session = "cold"
+`, hc, probe, agent, agent, reviewer))
 	writeFile(t, filepath.Join(x.project, "gates.toml"), `[gates]
 story-shape = { kind = "check", builtin = "fields", shape = true }
 scope = { kind = "check", builtin = "scope" }
 unit = { kind = "check", command = "unit", mode = "enforce" }
 strict = { kind = "check", command = "strict", mode = "enforce" }
-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
-approve = { kind = "approval", role = "reviewer" }
+review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all", mode = "enforce" }
+approve = { kind = "approval", role = "reviewer", mode = "enforce" }
 `)
 	writeFile(t, filepath.Join(x.project, "kinds", "story.toml"), `criteria = "Acceptance criteria"
 [[sections]]
@@ -198,8 +222,7 @@ start = "backlog"
 [stations]
 backlog = { gates = ["story-shape"], next = "code" }
 unit = { gates = ["unit"], return = "code", rounds = 3, next = "approval" }
-approval = { gates = ["review", "approve"], return = "code", rounds = 3, next = "approved" }
-approved = { wait = "candidate", next = "done" }
+approval = { gates = ["review", "approve"], return = "code", rounds = 3, next = "done" }
 done = { terminal = true }
 
 [stations.code]
@@ -315,14 +338,15 @@ func atJudge(id string) func(*factory.State) bool {
 // G14 up to the first judge station: one story from intake to the judge
 // station, every transition the driver's, the agent selected from the pool
 // with its reasons, launched through the fallback launcher with the exact
-// prompt recorded, and the judge wait shown in the frame.
+// prompt recorded, and the reviewer's quota wait recorded once and shown in
+// the frame.
 func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 	x := driverRepo(t, false)
 	id := x.story(t, "the lease holder", "")
 	before := len(snapshotOf(t, x.project).Events)
 	s, log := x.until(t, 6, atJudge(id))
 	it := s.Items[id]
-	if it.CheckWait.Cause != "judge gates not built" || it.Hold != nil || it.Rejections["unit"] != 0 {
+	if it.CheckWait.Cause != "quota" || it.CheckWait.Reset != "2099-01-01T00:00:00Z" || it.Hold != nil || it.Rejections["unit"] != 0 {
 		t.Fatalf("at the judge station: %+v\n%s", it, log)
 	}
 	if !slices.Equal(it.Completed, []string{"backlog", "code", "unit"}) {
@@ -351,7 +375,17 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 		Chosen, Why, Rule, Task, Risk string
 		Candidates                    []struct{ Agent, Dropped string }
 	}
-	sels := evidenceOf[selection](t, s, factory.OpSelected, id)
+	// The judge runner records its reviewers' selections too, at approval.
+	var sels []selection
+	for _, e := range s.Events {
+		if e.Operation == factory.OpSelected && e.Subject == id && e.Station == "code" {
+			var v selection
+			if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil {
+				t.Fatal(err)
+			}
+			sels = append(sels, v)
+		}
+	}
 	if len(sels) != 1 || sels[0].Chosen != "claude" || sels[0].Task != "code" || sels[0].Risk != "medium" || sels[0].Rule == "" {
 		t.Fatalf("selection: %+v", sels)
 	}
@@ -385,7 +419,7 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 	for _, r := range results {
 		got = append(got, r.Gate+"="+r.Result)
 	}
-	if strings.Join(got, ",") != "story-shape=pass,scope=pass,unit=pass,review=wait" {
+	if strings.Join(got, ",") != "story-shape=pass,scope=pass,unit=pass,review=wait,approve=wait" {
 		t.Fatalf("gate results: %v", got)
 	}
 	n := len(s.Events)
@@ -397,7 +431,7 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 	if err := json.Unmarshal([]byte(x.c.expect(0, x.repo, "status", "--json")), &fr); err != nil {
 		t.Fatal(err)
 	}
-	if st := fr.Stories[0]; st.State != "waiting" || st.Station != "approval" || st.Waiting == nil || !strings.Contains(*st.Waiting, "judge gates not built") {
+	if st := fr.Stories[0]; st.State != "waiting" || st.Station != "approval" || st.Waiting == nil || !strings.Contains(*st.Waiting, "quota") {
 		t.Fatalf("frame: %+v", st)
 	}
 }

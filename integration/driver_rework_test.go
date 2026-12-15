@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -392,5 +393,66 @@ func TestStationsWithOutputsWait(t *testing.T) {
 	s := snapshotOf(t, x.project)
 	if it := s.Items[tree]; it.Station != "code" || len(it.Completed) != 1 || len(evidenceOf[factory.CheckResult](t, s, factory.OpGateResult, tree)) != 1 {
 		t.Fatalf("presented without its report and moved on: %+v", it)
+	}
+}
+
+// Judge integration (S10 after S12): one story from intake to done with no
+// person typing a transition. The performer (claude, family anthropic)
+// writes the code; the checks pass; a cold reviewer of another family
+// (grok, xai) requests changes; the story returns to code with the review's
+// findings in the rework prompt; the rework is reviewed and approved, and
+// the story is done.
+func TestServeDrivesAStoryThroughReviewAndReworkToDone(t *testing.T) {
+	x := driverRepo(t, false)
+	id := x.story(t, "reviewed end to end", "")
+	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "reject-once")
+	before := len(snapshotOf(t, x.project).Events)
+	s, log := x.until(t, 12, func(s *factory.State) bool { return s.Items[id].Done }, "--tick", "100ms")
+	it := s.Items[id]
+	if it.Epoch != 2 || it.Rejections["approval"] != 1 || it.Hold != nil || !slices.Contains(it.Completed, "approval") {
+		t.Fatalf("done: %+v\n%s", it, log)
+	}
+	for _, e := range s.Events[before:] {
+		if e.ActorKind == "person" {
+			t.Fatalf("a person's event: %+v", e)
+		}
+	}
+	type ret struct {
+		From, To, Gate string
+		Findings       []factory.Finding
+		Failed         []struct {
+			Gate     string
+			Findings []factory.Finding
+		}
+	}
+	returns := evidenceOf[ret](t, s, factory.OpReturn, id)
+	if len(returns) != 1 || returns[0].From != "approval" || returns[0].To != "code" || returns[0].Gate != "review" ||
+		len(returns[0].Failed) != 1 || len(returns[0].Failed[0].Findings) != 1 || returns[0].Findings[0].ID != "acceptance-unmet" {
+		t.Fatalf("returns: %+v\n%s", returns, log)
+	}
+	rework := x.prompt(t, id, 2)
+	for _, want := range []string{"Situation: rework", "review: acceptance-unmet (work-" + id + ".txt:1) [AC1]: the holder is never shown"} {
+		if !strings.Contains(rework, want) {
+			t.Fatalf("the rework prompt lacks %q:\n%s", want, rework)
+		}
+	}
+	// Each review verdict was recorded once, by the reviewer that gave it.
+	var reviews []string
+	for _, e := range s.Events {
+		if e.Subject == id && e.Operation == factory.OpGateResult && e.Station == "approval" {
+			var r factory.CheckResult
+			if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
+				t.Fatal(err)
+			}
+			reviews = append(reviews, r.Gate+"="+r.Result+"/"+e.Actor)
+		}
+	}
+	if got := strings.Join(reviews, ","); got != "review=reject/grok,approve=pass/grok,review=pass/grok,approve=pass/grok" {
+		t.Fatalf("review results: %s", got)
+	}
+	n := len(s.Events)
+	x.serve(t)
+	if after := snapshotOf(t, x.project); len(after.Events) != n {
+		t.Fatalf("a done story was worked again: %v", after.Events[n:])
 	}
 }
