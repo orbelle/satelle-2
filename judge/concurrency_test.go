@@ -122,17 +122,20 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 			[][]string{{"gemini"}, {"gemini"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := &overlapLauncher{hold: 5 * time.Second, delay: map[string]time.Duration{}}
+			// A session waits up to hold for its sibling to start; the hold is
+			// generous so a loaded machine (the full -race suite) that is slow
+			// to set up the second gate still shows the overlap. Overlap is
+			// proven by the peak, not by wall-clock time.
+			l := &overlapLauncher{hold: 20 * time.Second, delay: map[string]time.Duration{}}
 			if len(c.agents) == 2 {
 				l.delay["gemini"] = 100 * time.Millisecond // the first gate's reviewer ends last
 			}
 			x, reviews := twoGates(t, l, &Sessions{}, c.agents, c.maxReviewers, c.rosters...)
-			start := time.Now()
 			if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
 				t.Fatal(err)
 			}
-			if l.peak != 2 || time.Since(start) > 4*time.Second {
-				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d, %s)", l.peak, time.Since(start))
+			if l.peak != 2 {
+				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d)", l.peak)
 			}
 			if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {
 				t.Fatalf("AC4: results out of declared gate order: %s (sessions ended %v)", got, l.order)
