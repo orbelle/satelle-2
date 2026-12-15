@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -224,5 +226,56 @@ func TestCredentialFile(t *testing.T) {
 	}
 	if _, err := SignedIn("https://c.example", ""); err == nil || !strings.Contains(err.Error(), "satelle login https://c.example") {
 		t.Errorf("expired entry: %v", err)
+	}
+}
+
+// AC2/AC10: the loopback listener writes its whole answer before Run
+// returns and tears the listener down, both for an error callback (where
+// Run returns at once without a token request) and for a fast valid one;
+// the browser never sees a reset connection.
+func TestLoopbackAnswersBeforeShutdown(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for i := 0; i < 20; i++ {
+		for _, tc := range []struct {
+			name   string
+			extra  url.Values
+			status int
+			body   string
+		}{
+			{"error", url.Values{"error": {"access_denied"}}, http.StatusBadRequest, "sign-in failed: access_denied"},
+			{"valid", url.Values{"code": {"the-code"}}, http.StatusOK, "Signed in."},
+		} {
+			h := newFakeHub(t)
+			got := make(chan string, 1)
+			_, err := Login{Hub: h.URL, Timeout: 30 * time.Second, Open: func(u string) error {
+				q, _ := url.Parse(u)
+				back := url.Values{"state": {q.Query().Get("state")}}
+				for k, v := range tc.extra {
+					back[k] = v
+				}
+				go func() {
+					resp, err := http.Get(q.Query().Get("redirect_uri") + "?" + back.Encode())
+					if err != nil {
+						got <- "error: " + err.Error()
+						return
+					}
+					defer resp.Body.Close()
+					b, err := io.ReadAll(resp.Body)
+					if err != nil {
+						got <- "error: " + err.Error()
+						return
+					}
+					got <- fmt.Sprintf("%d %s", resp.StatusCode, b)
+				}()
+				return nil
+			}}.Run(context.Background())
+			if (tc.status == http.StatusOK) != (err == nil) {
+				t.Fatalf("%s callback: Run returned %v", tc.name, err)
+			}
+			answer := <-got
+			if !strings.HasPrefix(answer, fmt.Sprintf("%d %s", tc.status, tc.body)) {
+				t.Fatalf("%s callback (round %d): browser got %q", tc.name, i, answer)
+			}
+		}
 	}
 }

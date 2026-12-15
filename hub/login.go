@@ -194,18 +194,26 @@ func (cb *callback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if res.code == "" || len(q["code"]) != 1 {
 		res = callbackResult{err: errors.New("sign-in failed: no authorization code")}
 	}
-	delivered := false
-	cb.once.Do(func() { cb.done <- res; delivered = true })
-	if !delivered {
+	claimed := false
+	cb.once.Do(func() { claimed = true })
+	if !claimed {
 		http.Error(w, "sign-in already completed", http.StatusBadRequest)
 		return
 	}
+	// Write and flush the browser's answer before signalling Run, so the
+	// response is on the wire before Run moves on and shuts the listener
+	// down; Run's graceful Shutdown then waits for this handler to return.
+	w.Header().Set("Connection", "close")
 	if res.err != nil {
 		http.Error(w, res.err.Error(), http.StatusBadRequest)
-		return
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, "Signed in. You can close this window and return to the terminal.")
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprintln(w, "Signed in. You can close this window and return to the terminal.")
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	cb.done <- res // buffered (1) and reached once, so it never blocks
 }
 
 // Run discovers the authorization server, runs PKCE S256 with a loopback
@@ -241,7 +249,7 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	cb := &callback{state: state, done: make(chan callbackResult, 1)}
 	srv := &http.Server{Handler: cb, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	defer srv.Close()
+	defer shutdownLoopback(srv)
 
 	sum := sha256.Sum256([]byte(verifier))
 	q := url.Values{
@@ -279,6 +287,17 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 		return Credential{}, res.err
 	}
 	return exchange(ctx, c, d, res.code, verifier, redirect)
+}
+
+// shutdownLoopback stops the loopback listener gracefully: it lets an
+// in-flight callback handler finish writing its response, and forces the
+// close only if that takes longer than a few seconds.
+func shutdownLoopback(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
 }
 
 func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect string) (Credential, error) {
