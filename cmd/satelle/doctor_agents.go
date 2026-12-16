@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
@@ -46,6 +47,10 @@ type liveProbes struct {
 	control, settings, reviewSettings, bin string
 }
 
+// worktreeAdmin serializes the live performer probes' git worktree add
+// and remove on the control checkout.
+var worktreeAdmin sync.Mutex
+
 func (l liveProbes) runtime() string { return filepath.Join(l.control, ".satelle", "runtime") }
 
 func (l liveProbes) Reviewer(ctx context.Context, p agentcheck.Probe) agentcheck.Outcome {
@@ -70,13 +75,21 @@ func (l liveProbes) Performer(ctx context.Context, p agentcheck.Probe) agentchec
 		return agentcheck.Outcome{Exit: -1, Err: err}
 	}
 	defer os.RemoveAll(tmp)
-	wt := filepath.Join(tmp, "worktree")
-	if out, err := exec.Command("git", "-C", l.control, "worktree", "add", "-q", "--detach", wt, "HEAD").CombinedOutput(); err != nil {
+	// The probe's own worktree, named for its nonce, is added and removed
+	// one probe at a time (Check runs agents concurrently, and git's
+	// worktree administration is shared by the control checkout); nothing
+	// but that worktree is removed, so no other worktree is disturbed.
+	wt := filepath.Join(tmp, "probe-"+p.Nonce)
+	worktreeAdmin.Lock()
+	out, err := exec.Command("git", "-C", l.control, "worktree", "add", "-q", "--detach", wt, "HEAD").CombinedOutput()
+	worktreeAdmin.Unlock()
+	if err != nil {
 		return agentcheck.Outcome{Exit: -1, Err: fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(out)))}
 	}
 	defer func() {
+		worktreeAdmin.Lock()
+		defer worktreeAdmin.Unlock()
 		_ = exec.Command("git", "-C", l.control, "worktree", "remove", "--force", wt).Run()
-		_ = exec.Command("git", "-C", l.control, "worktree", "prune").Run()
 	}()
 	session := "probe-" + p.Nonce
 	// The pointer names the factory, so the harness's hook finds its

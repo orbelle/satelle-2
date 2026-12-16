@@ -164,3 +164,100 @@ func TestCheckClaudeReviewerExpansion(t *testing.T) {
 		t.Errorf("AC3: claude reviewer argv:\n%s", w.String())
 	}
 }
+
+// AC3: a Claude reviewer's {settings} embeds station commands verbatim, so
+// text shaped like a placeholder ({title}, {id}) in that value is not a
+// placeholder left unexpanded: only the template is checked. A placeholder
+// in a reviewer's program is (the judge runner expands arguments only).
+func TestCheckReviewSettingsValueIsNotATemplate(t *testing.T) {
+	bin := testutil.TempDir(t)
+	t.Setenv("PATH", bin)
+	fakeCLI(t, bin, "claude", "2.1.348 (Claude Code)", "")
+	var p kernel.Process
+	p.Agents = map[string]kernel.Agent{"judge": {Harness: "claude", Launch: []string{"claude", "-p", "{prompt}", "--session-id", "{session}"}}}
+	p.Rosters = map[string][]string{"review": {"judge"}}
+	settings := `{"permissions":{"allow":["Bash(satelle commit -m {title} --item {id})"]}}`
+	var w bytes.Buffer
+	if _, err := Check(context.Background(), &w, Options{Process: p, ReviewSettings: settings}); err != nil {
+		t.Fatalf("AC3/AC7: a placeholder-shaped settings value failed the reviewer: %v\n%s", err, w.String())
+	}
+	if strings.Contains(w.String(), "left unexpanded") || !strings.HasSuffix(line(w.String(), "judge"), " pass") {
+		t.Errorf("AC3: false unexpanded placeholder:\n%s", w.String())
+	}
+	if !strings.Contains(w.String(), `"--session-id" "probe-NONCE"`) {
+		t.Errorf("AC3: {session} not expanded:\n%s", w.String())
+	}
+	if got := unexpanded([]string{"{dir}/claude", "-p", "{prompt}"}, true); len(got) != 1 || got[0] != "{dir}" {
+		t.Errorf("AC3: a reviewer program's placeholder: %v", got)
+	}
+}
+
+// AC3, AC7: an agent used nowhere still has its launch expanded, printed
+// and checked (as a performer, as validate reads it); its failure is
+// reported on its line but does not change the exit code.
+func TestCheckUnusedAgentTemplate(t *testing.T) {
+	bin := testutil.TempDir(t)
+	t.Setenv("PATH", bin)
+	fakeCLI(t, bin, "claude", "2.1.348 (Claude Code)", "")
+	var p kernel.Process
+	p.Agents = map[string]kernel.Agent{"idle": {Harness: "claude", Launch: []string{"claude", "-p", "{prompt}", "--settings", "{settings}", "--x", "{nonsense}"}}}
+	missing := filepath.Join(testutil.TempDir(t), "rev3", "claude-settings.json")
+	var w bytes.Buffer
+	if _, err := Check(context.Background(), &w, Options{Process: p, Revision: "rev3", Settings: missing}); err != nil {
+		t.Fatalf("AC7: an unused agent changed the exit: %v\n%s", err, w.String())
+	}
+	out := w.String()
+	for _, want := range []string{
+		"role=none uses=unused",
+		`performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--settings" "` + missing + `" "--x" "{nonsense}"]`,
+		"placeholder {nonsense} is left unexpanded in the performer launch",
+		"{settings} names " + missing + ", which does not exist for the applied revision rev3; run satelle install --harness claude",
+		"summary: 0 pass, 0 fail, 0 unavailable, 1 unused",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AC3: missing %q in\n%s", want, out)
+		}
+	}
+	if !strings.HasSuffix(line(out, "idle"), " fail") {
+		t.Errorf("AC3: the unused agent's line must fail:\n%s", out)
+	}
+}
+
+// scriptedLive answers every live launch with the performer's or the
+// reviewer's outcome, built from the probe.
+type scriptedLive struct {
+	performer, reviewer func(Probe) Outcome
+}
+
+func (s scriptedLive) Performer(_ context.Context, p Probe) Outcome { return s.performer(p) }
+func (s scriptedLive) Reviewer(_ context.Context, p Probe) Outcome  { return s.reviewer(p) }
+
+// AC5: a performer whose harness has no hook in this build (grok) has its
+// binding reported "unverified: no hook for grok", and the nonce alone
+// decides: the probe's line passes, any other answer fails.
+func TestLivePerformerWithoutHook(t *testing.T) {
+	bin := testutil.TempDir(t)
+	t.Setenv("PATH", bin)
+	fakeCLI(t, bin, "grok", "grok 2.0.21 (x) [unified]", "Grok Build TUI")
+	var p kernel.Process
+	p.Agents = map[string]kernel.Agent{"grok": {Harness: "grok", Family: "x", Launch: []string{"grok", "-p", "{prompt}"}}}
+	p.Workflows = map[string]kernel.Flow{"delivery": {Start: "code", Stations: map[string]kernel.Station{
+		"code": {Agent: "grok", Worktree: true, Next: "done"}, "done": {Terminal: true}}}}
+	run := func(answer func(Probe) string) (string, error) {
+		var w bytes.Buffer
+		live := scriptedLive{performer: func(pr Probe) Outcome { return Outcome{Output: []byte(answer(pr) + "\n")} }}
+		_, err := Check(context.Background(), &w, Options{Process: p, Live: live})
+		return w.String(), err
+	}
+	out, err := run(func(pr Probe) string { return ProbeLine(pr.Nonce) })
+	if err != nil || !strings.Contains(out, "live performer: pass: unverified: no hook for grok") || !strings.HasSuffix(line(out, "grok"), " pass") {
+		t.Errorf("AC5: the nonce answered: %v\n%s", err, out)
+	}
+	out, err = run(func(Probe) string { return "SATELLE-PROBE someoneelse" })
+	if !errors.Is(err, ErrFailed) || !strings.Contains(out, "live performer: fail: wrong answer; fix: sign in with") {
+		t.Errorf("AC5: the nonce alone decides: %v\n%s", err, out)
+	}
+	if called, _ := filepath.Glob(filepath.Join(bin, "called-*")); len(called) > 0 {
+		t.Errorf("the scripted live launch must not run the CLI: %v", called)
+	}
+}

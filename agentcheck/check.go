@@ -295,7 +295,9 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 			}
 		}
 	}
-	if r.Role.Performer {
+	// Every declared agent's launch is expanded and checked, an unused one
+	// as a performer (as validate reads an agent no judge runner launches).
+	if r.Role.Performer || !r.Role.Reviewer {
 		r.Argv = append(r.Argv, r.expand(o, a, false))
 	}
 	if r.Role.Reviewer {
@@ -387,11 +389,30 @@ func (r *Report) expand(o Options, a kernel.Agent, reviewer bool) Expanded {
 		}
 		argv[i] = rep.Replace(arg)
 	}
-	for _, ph := range kernel.UnexpandedPlaceholders(argv) {
+	// The template, not the expanded argv, is checked: a value (a Claude
+	// reviewer's {settings} embeds station commands verbatim) may itself
+	// hold text shaped like a placeholder.
+	for _, ph := range unexpanded(launch, reviewer) {
 		r.Problems = append(r.Problems, fmt.Sprintf("placeholder %s is left unexpanded in the %s launch (it expands only %s); use a literal or a supported placeholder in agents.%s.launch through a process item",
 			ph, role, strings.Join(kernel.LaunchPlaceholders(reviewer), " "), r.Agent))
 	}
 	return Expanded{Role: role, Argv: argv, Stdin: reviewer && !uses("{prompt}") && !kernel.DeclaresPromptFile(launch)}
+}
+
+// unexpanded lists the placeholders of a launch template that the role's
+// launcher leaves as they are: any it does not expand, and for a reviewer
+// any in the program (the judge runner expands arguments only).
+func unexpanded(launch []string, reviewer bool) []string {
+	allowed := kernel.LaunchPlaceholders(reviewer)
+	var out []string
+	for i, arg := range launch {
+		for _, ph := range kernel.UnexpandedPlaceholders([]string{arg}) {
+			if (reviewer && i == 0 || !slices.Contains(allowed, ph)) && !slices.Contains(out, ph) {
+				out = append(out, ph)
+			}
+		}
+	}
+	return out
 }
 
 // judgeLive runs one live launch and judges it: pass, unavailable, or a

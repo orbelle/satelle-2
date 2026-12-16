@@ -242,3 +242,43 @@ func TestDoctorAgentsLiveFailures(t *testing.T) {
 		t.Errorf("AC6: more than the last 20 lines:\n%s", out)
 	}
 }
+
+// AC5: two performer probes run at once (Check runs agents concurrently):
+// each gets its own throwaway worktree, both are removed afterwards, and a
+// worktree of the control checkout that is not the probes' (here one whose
+// directory is gone) is left alone, so no blanket prune runs. A performer
+// whose harness has no hook in this build (grok) is reported "unverified:
+// no hook for grok" and the nonce alone decides.
+func TestDoctorAgentsLiveConcurrentPerformers(t *testing.T) {
+	f := newLiveFixture(t)
+	grok := "#!/bin/sh\ncase \"$1\" in --version) echo 'grok 2.0.21 (x) [unified]'; exit 0;; esac\n[ -f .git ] || { echo 'not in a worktree'; exit 9; }\nprintf '%s\\n' \"${2##*: }\"\n"
+	if err := os.WriteFile(filepath.Join(f.bin, "grok"), []byte(grok), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.pol.Agents["grokperf"] = kernel.Agent{Harness: "grok", Family: "xai", Launch: []string{"grok", "-p", "{prompt}"}}
+	f.pol.Workflows["side"] = kernel.Flow{Start: "code", Stations: map[string]kernel.Station{
+		"code": {Agent: "grokperf", Worktree: true, Next: "done"}, "done": {Terminal: true}}}
+	other := filepath.Join(testutil.TempDir(t), "other")
+	if out, err := exec.Command("git", "-C", f.repo, "worktree", "add", "-q", "--detach", other, "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v %s", err, out)
+	}
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.run(t, "answer", "answer", 20*time.Second)
+	if err != nil {
+		t.Fatalf("AC7: want exit 0: %v\n%s", err, out)
+	}
+	for _, want := range []string{"live performer: pass: hook recorded session fake-session", "live performer: pass: unverified: no hook for grok", "summary: 3 pass, 0 fail"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AC5: missing %q in\n%s", want, out)
+		}
+	}
+	list, _ := exec.Command("git", "-C", f.repo, "worktree", "list", "--porcelain").Output()
+	if strings.Contains(string(list), "probe-") {
+		t.Errorf("AC5: a probe worktree was left behind:\n%s", list)
+	}
+	if !strings.Contains(string(list), other) {
+		t.Errorf("AC5: an unrelated worktree was pruned:\n%s", list)
+	}
+}
