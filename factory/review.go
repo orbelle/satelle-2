@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -26,6 +27,25 @@ type ReviewAttempt struct {
 	Reset    string    `json:"reset,omitempty"`
 	Findings []Finding `json:"findings,omitempty"`
 	Reused   bool      `json:"reused,omitempty"`
+	// Unavailable is the agent's declaration, carried in memory to the
+	// runner's transaction for an unavailable attempt's cooldown; it is
+	// not recorded.
+	Unavailable kernel.Unavailability `json:"-"`
+}
+
+// availability is the agent.unavailable cause of a reviewer's failed
+// attempt: a program that cannot run is launch, another failure (an exit
+// that said nothing) error, a timeout or malformed verdict itself; the
+// causes the session reported (quota, busy, rate-limit, expired, auth)
+// stand.
+func availability(cause string) string {
+	switch cause {
+	case "exec":
+		return kernel.CauseLaunch
+	case "launch":
+		return "error"
+	}
+	return cause
 }
 
 // ReviewPresentation carries the last presentation through intervening check
@@ -65,7 +85,7 @@ func (f *Factory) RecordReviews(before *State, id string, results []CheckResult)
 // recordReview records one review gate's result and returns the sequence of
 // the gate.result event that carries its verdict: the event it records, or,
 // for a reused verdict, the earlier event that recorded it.
-func (s *State) recordReview(it *Item, r *CheckResult, final bool) (uint64, error) {
+func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time) (uint64, error) {
 	p, ok := s.ReviewPresentation(it.ID)
 	if !ok || r.Presented != p.Seq {
 		return 0, errChanged
@@ -84,7 +104,12 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) (uint64, erro
 			}))
 		}
 		if a.Result == "wait" {
-			s.record("satelle", "judge.unavailable", it.ID, it.Station, mustJSON(a))
+			// One agent has one quota whether it performs or judges: the
+			// reviewer is recorded unavailable, and cools as a performer
+			// would (SPEC 22.3 decision 2).
+			attempt := *a
+			s.recordUnavailable(Unavailable{Agent: a.Agent, Cause: availability(a.Cause), Reset: a.Reset, Output: a.Output,
+				Exit: a.Exit, Role: "judge", Session: a.Session, Gate: r.Gate, Attempt: &attempt}, a.Unavailable, now, it.ID, it.Station)
 		} else {
 			judge = a
 		}
