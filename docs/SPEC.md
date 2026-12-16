@@ -913,13 +913,13 @@ an item.
   stateless binary and Fly app; the server keeps everything that needs sign-in or the hub (17.4.2).
 - The TUI is the local activity and schedule view; the web UI handles large story lists (1.x had 700+ stories) and
   history.
-- Managed Postgres and the rename to satelle-server come after the owner has validated the service and 1.x
-  features have moved over. So this design works on the current single-volume store first and names what changes
-  with Postgres (17.4.8).
+- The rename to satelle-server comes after the owner has validated the service and 1.x features have moved over.
+  The routes and features of 17.4 work on either ledger store; the hosted satelle-dev moves to Managed Postgres and
+  Tigris under 22.4 (decision 21), sign-in records first (sto_55ac0cc2), and 17.4.8 names what changes.
 
 **Rules that hold for everything below.**
 
-1. One read model. The web UI and MCP read the hub's folded snapshot through the frame package (Appendix J), the
+1. One read model. The web UI and MCP read the hub's snapshot (the state at its head, stored beside the chain, 22.4) through the frame package (Appendix J), the
    same model satelle tui, status --json, story list --json and show --json print. They keep no store of their own.
 2. One write path. A web or MCP write is a hub command (POST /v1/command's handler, called in-process) applied in
    one transaction at the hub. The hub checks the acting principal's roles exactly as it does for the CLI. Each write
@@ -1098,11 +1098,12 @@ frame package that story list --json also prints:
   last activity.
 - ?format=json returns the same page as JSON (the MCP list_items result).
 
-The hub already folds the whole ledger into its snapshot, but today hub.Server calls Factory.Snapshot on every
-request (hub/server.go), which re-reads and decodes state.json, recomputes the integrity digest and re-verifies every
-event hash (factory/store.go). At 10,000 stories and 100,000 events that alone exceeds the page target. So the server
-keeps one **cached verified snapshot** in memory: built and fully verified at start, replaced after each write the
-server's own hub applies (it is the one writer), and compared with disk by state.json's file identity and modification
+The hub already stores the state at its head beside the chain (stored, not folded, 22.4 decision 1), but today
+hub.Server calls Factory.Snapshot on every request (hub/server.go), which re-reads and decodes state.json, recomputes
+the integrity digest and re-verifies every event hash (factory/store.go). At 10,000 stories and 100,000 events that
+alone exceeds the page target. So the server keeps one **cached verified snapshot** in memory. On the volume store
+(22.4 decision 6) it is built and fully verified at start, replaced after each write the server's own hub applies (it
+is the one writer of that file), and compared with disk by state.json's file identity and modification
 time (the check the /v1/events long poll already makes). After each of its own writes the server records the
 identity and time it just wrote, so a steady-state read never re-reads the file; for its own writes only the newly
 appended events are verified against the cached head. An external change (identity or time differing from the
@@ -1110,11 +1111,14 @@ server's own last write: a restore, a hand edit, another process) is never trust
 re-reads state.json and runs the full check a store open runs (ledger.Verify over every event and checkIntegrity)
 before it replaces the cache. If that check fails the cache is not replaced: pages show the last verified snapshot
 marked stale with the fault, and writes fail at the store's own verification, as they do today. The reason is
-that the integrity digest (integrityOf, factory/store.go) hashes the head and the folded state with Events cleared,
+that the integrity digest (integrityOf, factory/store.go) hashes the head and the stored state with Events cleared,
 so an historical event whose evidence was edited on disk, its stored hash left as it was, is caught only by
 ledger.Verify recomputing every hash; verifying only the events after the cached head would load it as verified. Web pages, MCP tools and /v1 reads use the cache; writes still go through the store
-lock, which reads and verifies as today. Beside it the server keeps a sorted index of summaries, updated from each
-event it appends, so a page reads only the rows it shows.
+lock, which reads and verifies as today. On Postgres (22.4) there is no state.json and no one writer: the cache is the
+full State each machine already keeps per factory (22.4 decision 2), verified at first load and brought up to date
+from the hub_heads row and the hub_events after its cached head, before each command and on each LISTEN/NOTIFY wake
+for that factory (decision 3), so writes by another machine reach its pages. Beside the cache the server keeps a
+sorted index of summaries, updated from each event it appends or reads, so a page reads only the rows it shows.
 Target: with 10,000 stories in a fixture ledger, the first page and any filtered page render in under 200 ms of
 server time on the CI runner.
 
@@ -1370,18 +1374,21 @@ live 1.x server is not changed). The import:
   snapshot after a 700-item import stays well under the 32 MiB that hub seed accepts for state.json (maxState, hub/seed.go), since
   1.x history lives in blobs, not in state.json.
 
-#### 17.4.8 Single volume now, Postgres later
+#### 17.4.8 The single volume and Postgres
 
-The site (17.4.2) has no store at all. Everything else above works on today's store: one factory per volume, the ledger and blobs under /data/authority, and
-accounts, bindings, grants and MCP client registrations as files under /data/auth/ (never replicated, never in a
-seed). Limits to watch on the single volume: the snapshot is folded in memory at start, so start time and memory grow
+The site (17.4.2) has no store at all. Everything else above works on either ledger store. On the volume store, kept
+for a self-hosted server with no database or bucket configured (22.4 decision 6): one factory per volume, the ledger
+and blobs under /data/authority, and accounts, bindings, grants and MCP client registrations as files under /data/auth/
+(never replicated, never in a seed). Limits to watch on the single volume: the whole ledger is read and verified into
+memory at start, so start time and memory grow
 with the ledger (the 1.x import adds about one event per story, with history in blobs, not in state.json); the
 list index is rebuilt at start. Story 03 measures both at 10,000 stories.
 
 With Postgres (story 08 of docs/stories-login/), accounts, bindings, grants and MCP registrations move to the
 database, one server serves many factories, and /v1 gains its /f/<factory>/v1 form. The web and MCP routes do not
 change, because they already name the factory. The list index may then live in Postgres so one query can span a
-person's factories. Each ledger stays a single-writer store with its own lock until a separate design moves it.
+person's factories. The hosted satelle-dev keeps each factory's ledger in Postgres and its blob bodies in Tigris
+(22.4, decision 21); the volume layout remains for a self-hosted server with no database or bucket configured.
 
 #### 17.4.9 1.x to Satelle 2
 
@@ -1553,8 +1560,9 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     the story ledger in the hub is also important to enable the self improving factory, both substrate and binary
     development"): the server's factory replaces the workspace; the web UI and MCP read the hub's ledger through the
     frame model and write only through hub commands under the same roles; MCP authorises through the server's own
-    authorization server; 1.x stories are imported once into a factory's ledger; the single volume comes first and
-    Postgres after the owner validates (17.4).
+    authorization server; 1.x stories are imported once into a factory's ledger; the routes and features work on either
+    ledger store, and the hosted satelle-dev moves to Postgres and Tigris under decision 21, sign-in records first
+    (sto_55ac0cc2) (17.4, 22.4).
 17. **The site and the server are two binaries** (2026-12-16, the owner: "Need to choose if the web service and
     authenticated service(s) should be different binaries. Noting, that the split (may) creates a efficient change
     channel"). Decided: two binaries from this one repository, deployed as two Fly apps. cmd/satelle-site is public
@@ -2032,7 +2040,7 @@ table indexes (project, item, name, sha256, size), and the bytes are in a conten
 development or S3-compatible Tigris when SATELLE_SERVER_BLOB_BUCKET is set, keyed <sha[:2]>/<sha> (internal/blob).
 
 **What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
-(the factory-wide hash chain and its folded snapshot, rewritten by atomic rename under the flock on /data/authority/lock),
+(the factory-wide hash chain and the state at its head, rewritten by atomic rename under the flock on /data/authority/lock),
 blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/ (docs/HOSTING.md). That pins the server to
 one machine and one volume, and the volume is the only copy between snapshots. sto_55ac0cc2 moves the sign-in records to
 Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volume.
@@ -2224,10 +2232,11 @@ the rule becomes enforced.
 | item.land, policy.apply naming an item (the land and apply stations' steps, 13) | refused | refused until a story makes the driver perform them; then only under a live lease it holds on that item | role owner (satelle land; policy apply with SATELLE_ITEM) |
 | observe | own item only | yes | yes |
 | story.new | refused | follow-up stories the driver opens (12.1) | role intake |
-| story.done, story.close, story.cancel, request.answer, park, unpark, classify, advisory.accept, policy.apply naming no item (the first apply, 4.4), principal.add, token.add/rm/ls, replica.diverged, hub.retire, invitations, grants | refused | refused (classify only for the screener's verdict, once the screener exists, 15.2) | role as each requires (token.*, hub.retire and policy.apply owner only; replica.diverged any person) |
+| story.done, story.close, story.cancel, request.answer, park, unpark, classify, advisory.accept, policy.apply naming no item (the first apply, 4.4), principal.add, token.add/rm/ls, replica.diverged, hub.retire, invitations, grants, story.import (17.4.7) | refused | refused (classify only for the screener's verdict, once the screener exists, 15.2) | role as each requires (token.*, hub.retire, policy.apply and story.import owner only; replica.diverged any person) |
 
    attach, msg.send, resume and escape are not /v1 operations today (hub/protocol.go); each gets its row in the story
-   that adds it, and until then the default deny refuses it.
+   that adds it, and until then the default deny refuses it. story.import (17.4.7) is not one today either; docs/stories-web/10
+   adds it with the row above.
 
 6. **No direct ledger writes.** At satelle-dev the ledger is in Postgres (22.4), reachable only from satelle-dev on Fly's
    private network; no factory machine holds a database credential, so the only write path is /v1 with the table
@@ -2248,12 +2257,12 @@ the rule becomes enforced.
    (setgid, 2770): serve writes the session's lease file, prompt, generated harness settings and lease credential into
    it (0640), and the session's satelle commands and hooks keep their own replica, outbox and hook state there
    (SATELLE_RUNTIME names it) and talk to the hub with SATELLE_HUB and SATELLE_TOKEN_FILE. Serve's runtime/ and
-   hubs.toml are 0700 and 0600 under serve's user. Story workspaces change shape too. Today each is a linked worktree
+   hubs.toml are 0700 and 0600 under serve's user. Story checkouts change shape too. Today each is a linked worktree
    of the member checkout (gitx.EnsureWorktree runs git worktree add), so a commit in it writes objects, index and refs
    into the member checkout's .git, and serve runs git against that .git (gate runs in detached checkouts,
    gate/command.go; rebase, driver/rebase.go; trains, driver/train.go). The agent user could not commit there unless
    that .git were writable by it, and if it were, the agent could set core.fsmonitor, core.sshCommand or a hook that
-   serve's next git command runs as serve. So with separation each session's workspace is a standalone clone with its
+   serve's next git command runs as serve. So with separation each session's checkout is a standalone clone with its
    own .git, made through run_as as the agent user from the member's origin and brought to the hub's recorded pushed
    revision at each dispatch (as EnsureWorktree does for a worktree today). The member and control checkouts stay
    read-only to the agent user. Serve never runs git in an agent-owned clone (Git's safe.directory check refuses
