@@ -1733,7 +1733,8 @@ driver-post-land-and-self-reload, sto_b1e83108).
      digest is not tried again until the executable changes. A reboot inside the window also rolls back: conservative,
      and the owner reruns the install. The unit (Restart=always, WatchdogSec, ExecStartPre) is the host's Level 1
      setup (docs/RUN.md, Linux first, 20); without it serve warns at reload that rollback is best effort and doctor
-     reports it.
+     reports it. satelle service install generates the unit (amendment below); the upgrade lines (ExecStartPre,
+     Type=notify, WatchdogSec) come with service-04.
    - Hooks run the file their shims name, the same executable, so sessions pick up the new build at their next hook
      call; a broken hook gives no decision and is recorded (9.3).
    - *Standby hosts follow.* A standby that sees driver.upgraded for a build its own is behind runs its member's
@@ -1761,6 +1762,20 @@ driver-post-land-and-self-reload, sto_b1e83108).
    needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-dev is
    deployed with it; satelle-dev accepts the previous protocol version, so a deployment never strands running
    drivers.
+
+**Amendment (2026-12-16): each factory's serve runs as its own user service.** Decision 5 assumed a user unit the owner
+wrote by hand; on 2026-12-16 the factory's serve pane exited 0 at a hand-over and nothing started it again. satelle
+service install, run in a factory's control checkout, writes the systemd user unit satelle-serve-<name>.service
+(<name>: satelle.toml's name) and enables and starts it; satelle service restart, status and uninstall stand beside it
+(docs/RUN.md, satelle help commands). The division of work: the service manager restarts serve whenever it stops
+(Restart=always) and starts it at boot (with lingering, which only the owner enables); serve reloads itself (decision
+5); the install station or an update installs the build. The unit runs serve with KillMode=process: serve hands its
+live sessions over on SIGTERM, and the sessions it launched stay in its cgroup, so the default control-group kill would
+end them at every restart. The environment serve needs (PATH, and the variables the owner names) goes to a 0600 env
+file the unit names, never into the unit. Each factory is supervised on its own: a unit per factory, no host-wide
+supervisor, and no timer or sync pass (the replica syncs on each command; factories on one host already share the
+per-host gate slot). Linux first; macOS (service-05) and Windows later. Before a host relies on the unit while an
+orchestrator can still start serve by hand, one serve per factory is enforced (service-03).
 
 **Migrating satelle-2-factory's ledger to the hub.** satelle hub seed URL uploads a local ledger (events, blobs,
 applied policy, principals; no tokens) to a hub awaiting its owner, retires the local writer and joins the checkout in
@@ -1806,6 +1821,9 @@ is the factory's and the backup is evidence.
 - *Blue/green drivers* (a second serve on the new build takes the driver lease while the old one drains). The driver
   lease makes it possible later; the in-place re-execution keeps sessions as children and is built.
 - *A build step in the kernel.* The kernel names no process; install is a member command.
+- *One host-wide service for every factory, with a sync timer* (satelle 1.x: one satelled unit and satelle-sync.timer
+  running ledger autosync over every registered project every 30 s). The timed pass strained hosts once several
+  factories ran, and one supervisor stops or restarts every factory together; a unit per factory needs neither.
 
 ### 22.2 The constitution
 

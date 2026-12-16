@@ -49,5 +49,8 @@ func doctorCommand(args []string, g globals) error {
 			}
 		}
 	}
+	if s, err := readSettings(project); err == nil && s != nil {
+		serviceDoctor(os.Stdout, repo, s.Name)
+	}
 	return hook.Doctor(os.Stdout, opts, probes)
 }
