@@ -1,0 +1,62 @@
+Constitution: each repository's order-zero context, read from the applied policy and given to every session.
+
+WHAT IT IS
+
+A short Markdown file that tells an agent what the repository is and is not, its domain, its boundaries with
+its neighbours (what belongs here and what elsewhere) and the standing rules an agent there keeps, each in a line
+or two, naming principles for the detail. It names no station, gate, command or role: what must happen and what
+is checked is the workflow's. It is substrate: Satelle ships none, never interprets it, delivers it and lets
+judges cite it (rubric id contradicts-constitution). The distinction it exists to carry: Satelle is the kernel;
+workflows, gates, skills, principles and the constitution are substrate.
+
+WHERE IT LIVES
+
+Only in the control repository, never in a member (members carry no process):
+
+- .satelle/constitution.md is the factory's.
+- .satelle/members/<member>/constitution.md is a member's. It adds to the factory's and cannot drop it.
+- A single-repository factory has only the first; member self is the control repository, so --member self is the
+  factory's.
+
+Format: Markdown with optional TOML front matter between +++ lines, keys title and summary only. Without front
+matter, or without a title in it, the first heading is the title.
+
+~~~markdown
++++
+title = "satelle-2"
+summary = "The Satelle kernel: mechanism that runs any process."
++++
+# satelle-2
+
+satelle-2 is the kernel, not the process: workflows, gates and skills are substrate under .satelle/.
+- Never compile this factory's process into the binary (principle mechanism-vs-substrate).
+~~~
+
+HOW IT REACHES SESSIONS
+
+Always from the applied policy revision, read with git show, never from the working tree: an edit that is not
+applied is inert. A session receives the factory's, then its member's (the item's member for a driven session,
+the checkout's for an interactive one). satelle constitution [--member M] prints exactly that composed text, each
+part under a heading naming its file; with no --member, the factory's only. A joined checkout uploads the
+constitution files with the TOML declarations at policy apply, so the hub checks them as a local validate does.
+
+HOW IT CHANGES
+
+Only through a process item on the substrate workflow, like every file under .satelle/ (satelle help kaikaku):
+propose, validate, review, land, apply. Because it frames every agent, a change to it deserves a second reviewer
+of another model family. An owner ruling that sets a standing rule goes in the constitution when it bounds the
+repository, in a principle when it explains one topic.
+
+DIAGNOSTICS
+
+satelle validate (and policy apply, locally and at the hub) errors, naming file, consequence and repair, on:
+
+- a constitution that is a symlink, a directory or under a symlinked member directory;
+- .satelle/members/<name>/constitution.md where <name> is not a declared member, or is self;
+- a constitution above 8 KB (8192 bytes);
+- front matter with a key other than title and summary, invalid TOML, or no closing +++ line.
+
+It advises (accept with satelle advisory accept KEY --why REASON):
+
+- no-constitution: the policy declares workflows and has no .satelle/constitution.md;
+- long-constitution: a constitution above 4 KB (it is in every prompt).

@@ -80,6 +80,13 @@ type Driver struct {
 	Reload *Reloader
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// Credentials, when set, mints each dispatched session's lease
+	// credential (a driver joined to a sign-in hub with its device grant):
+	// the session gets it as SATELLE_TOKEN_FILE, written to
+	// runtime/credentials/<item>-<epoch>, and never the driver's grant or a
+	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
+	// session's environment as it always was.
+	Credentials LeaseMinter
 
 	mu            sync.Mutex
 	settings      kernel.Driver // the [driver] table the last sweep applied
@@ -440,6 +447,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
+	host, _ := os.Hostname()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -510,9 +518,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			sel := Select(&pol.Process, s, it.Station, st, running, d.installed)
+			sel := SelectCooling(&pol.Process, s, it.Station, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
-				d.wait(it, sel.Why)
+				if reset, cooling := sel.Unavailable(); cooling {
+					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
+				} else {
+					d.wait(it, sel.Why)
+				}
 				continue
 			}
 			if d.halted(ctx) {
@@ -1121,6 +1133,16 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		// never the one it runs (x01 D4).
 		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
+	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
+		path, err := d.writeCredential(ctx, principal, id, epoch)
+		if err != nil {
+			fail("the session's lease credential cannot be minted: " + err.Error())
+			return
+		}
+		// Appended last, so it replaces any SATELLE_TOKEN_FILE the driver
+		// itself inherited: the session's only bearer is its lease's.
+		env = append(env, "SATELLE_TOKEN_FILE="+path)
+	}
 	if k.lost() || ctx.Err() != nil {
 		// Nothing is launched once the lease is gone or the driver stops.
 		if k.lost() && d.fate(id, epoch) == fateExpired {
@@ -1165,6 +1187,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 			if d.fate(id, epoch) == fateExpired {
 				abandon(factory.LapseExpired, "the lease expired before the session launched", nil)
 			}
+		case unrunnable(err):
+			// The agent's program cannot be executed: the agent is
+			// unavailable (cause launch) and cools.
+			abandon(factory.LapseEnded, "the session could not start: "+err.Error(), map[string]any{unrunnableKey: err.Error()})
 		default:
 			fail("the session could not start: " + err.Error())
 		}
@@ -1226,12 +1252,16 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		}
 		if d.fate(id, epoch) != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
+			d.dropCredential(id, epoch)
 			d.logf("%s: session %s ended (%s)", id, name, st)
 			return
 		}
 		extra := map[string]any{"session": st.String()}
 		if exit != nil {
 			extra["exit"] = exit.Error()
+		}
+		if code, ok := exitCode(exit); ok && exited != nil && proc.cmd != nil && proc.cmd.ProcessState != nil {
+			extra[exitKey] = code
 		}
 		abandon(factory.LapseEnded, "the session ended without satelle done", extra)
 	}

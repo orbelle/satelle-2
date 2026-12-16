@@ -11,6 +11,10 @@ type Process struct {
 	Workflows map[string]Flow
 	// Shapes are the item kinds' shapes, from .satelle/kinds/<kind>.toml.
 	Shapes map[string]Shape `json:",omitempty"`
+	// Constitutions are the constitution files, keyed by path relative to
+	// .satelle/: constitution.md (the factory's) and
+	// members/<member>/constitution.md (SPEC 22.2).
+	Constitutions map[string]Constitution `json:",omitempty"`
 }
 
 type Repository struct {
@@ -159,6 +163,10 @@ type Agent struct {
 	ReadOnly    bool `toml:"read_only"`
 	// Launcher overrides the default launcher for this agent.
 	Launcher string `json:",omitempty"`
+	// Unavailable is [agents.X.unavailable]: how a launch that found the
+	// agent's service unavailable is told (output patterns) and how long
+	// the agent then cools (SPEC 22.3 decision 2).
+	Unavailable Unavailability `json:",omitzero"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

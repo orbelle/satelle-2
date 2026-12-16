@@ -219,7 +219,7 @@ func TestJudgeColdReviewReworkAndApproval(t *testing.T) {
 		t.Fatal(r)
 	}
 	s := snapshotOf(t, x.project)
-	if it := s.Items[x.id]; it.Station != "code" || it.Rejections["review"] != 1 || it.Hold != nil || len(eventsOf(s, "judge.unavailable", x.id)) != 1 {
+	if it := s.Items[x.id]; it.Station != "code" || it.Rejections["review"] != 1 || it.Hold != nil || len(eventsOf(s, factory.OpUnavailable, x.id)) != 1 {
 		t.Fatalf("failed to route: %+v", it)
 	}
 	next := x.present(t, "verified", false)

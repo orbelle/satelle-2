@@ -71,8 +71,8 @@ func examples(body string) map[string]string {
 // strictly and validates with no error.
 func TestTopicExamplesValidate(t *testing.T) {
 	advisories := map[string][]string{
-		"start":     {"no-process-route", "no-andon"},
-		"workflows": {"no-process-route", "no-andon"},
+		"start":     {"no-process-route", "no-andon", "no-constitution"},
+		"workflows": {"no-process-route", "no-andon", "no-constitution"},
 	}
 	for _, topic := range Topics() {
 		files := examples(topic.Body)
