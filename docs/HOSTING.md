@@ -76,7 +76,8 @@ owner's act.
 Sign-in mode is delivered in steps. Its first step (story 01a) is the
 `satelle-dev` binary and image: the landing page, `/healthz`, browser sign-in
 at `/auth/login` (the owner binding by `SATELLE_DEV_OWNER_EMAIL` and
-`SATELLE_DEV_OWNER_PRINCIPAL`, kept under `/data/auth/`) and `/v1` for sign-in
+`SATELLE_DEV_OWNER_PRINCIPAL`, kept under `/data/auth/` or, with
+`SATELLE_DEV_DATABASE_URL`, in Postgres) and `/v1` for sign-in
 tokens and, with `--token-files`, existing token files. An empty volume is
 claimed by sign-in and seeded or started with it (story 04, below).
 
@@ -88,12 +89,12 @@ OAuth authorization server:
 | `GET /.well-known/oauth-protected-resource/v1` | RFC 9728 metadata of the resource `<base>/v1`: `resource`, `authorization_servers` = `[<base>]`, `satelle_client_id` = `satelle-cli` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer` = `<base>`, the authorization and token endpoints, `code_challenge_methods_supported` = `["S256"]` |
 | `GET /oauth/authorize` | Public client `satelle-cli` only: `response_type=code`, a non-empty `state`, PKCE `S256`, `resource` = `<base>/v1` and a `redirect_uri` of exactly `http://127.0.0.1:PORT/callback`; anything else answers 400 and never reaches the provider. A valid request starts the upstream sign-in (the same flow cookie and checks as `/auth/login`), and the callback returns a single-use code with `state` unchanged to the CLI's loopback listener |
-| `POST /oauth/device_authorization` | RFC 8628 for `satelle-cli` (story 05): `resource` = `<base>/v1`, `host` (the machine's label) and optionally `principal` (the principal asked for; else the approving person's own). Returns `device_code`, `user_code` (`XXXX-XXXX`), `verification_uri` = `<base>/device`, `expires_in` (600) and `interval` (5). Pending requests are held in memory only |
+| `POST /oauth/device_authorization` | RFC 8628 for `satelle-cli` (story 05): `resource` = `<base>/v1`, `host` (the machine's label) and optionally `principal` (the principal asked for; else the approving person's own). Returns `device_code`, `user_code` (`XXXX-XXXX`), `verification_uri` = `<base>/device`, `expires_in` (600) and `interval` (5). Pending requests are held in memory beside the `/data/auth/` files, or in Postgres with `SATELLE_DEV_DATABASE_URL` (so any machine polls or approves them) |
 | `GET`/`POST /device` | The code-entry page. `GET` only renders (a sign-in link that returns here, or the code form); a code is looked up, approved or denied only by `POST` with the session's CSRF token and `Origin` = `<base>`. The page shows the host label and the principal asked for. A person approves their own principal; only a person with role owner approves an agent principal; nobody approves another person. 5 wrong or unknown codes from one session or account lock it out with 429 for 15 minutes |
 | `POST /oauth/token` | `authorization_code`, and the device code grant (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or once approved a device grant: an access token of kind `device` for the principal, with its host label, lasting 30 days until story 02 adds refresh). `authorization_code`: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`). It returns an opaque access token lasting 12h and `principal`, the principal the account is bound to |
 
-Codes and access tokens are stored under `/data/auth/` only as their SHA-256
-digests and never logged. Access tokens are not refreshed or revoked at the
+Codes and access tokens are stored (under `/data/auth/`, or in Postgres) only
+as their SHA-256 digests and never logged. Access tokens are not refreshed or revoked at the
 server yet (story 02): sign in again after 12 hours. An account bound to no
 principal still receives a token, which `/v1` answers with 403
 `not a member of this factory`; the CLI stores nothing for it.
@@ -247,8 +248,10 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   - `/data/auth/` (sign-in mode) — accounts keyed on (namespace, subject),
     account-to-principal bindings, browser sessions, CLI authorization codes
     (`codes/`, 60 seconds, single use) and access tokens (`tokens/`), each
-    secret stored only as its SHA-256. Never replicated and never in a seed. Moves to
-    Postgres when one satelle-dev serves many factories (SPEC 17.3).
+    secret stored only as its SHA-256. Never replicated and never in a seed.
+    With `SATELLE_DEV_DATABASE_URL` set these records live in Postgres
+    instead (see "Sign-in records in Postgres" below) and `/data/auth/` is
+    not written; the ledger stays on the volume either way.
 - **Compatibility:** pre-existing flat `/data/state.json` volumes are also
   opened directly without migration.
 - **Pre-seed requirement:** a brand-new volume must be empty (only `lost+found`
@@ -272,18 +275,54 @@ which it never reads:
 | `SATELLE_DEV_BASE_URL` | Setting | Public HTTPS origin; the issuer and resource (`<base>/v1`) derive from it |
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
-| `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret; the only secret the image reads |
+| `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
+| `SATELLE_DEV_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`. Unset, satelle-dev uses `/data/auth/` exactly as before. Its password never appears in a log line or error |
 
-Registering the client at the provider and placing the secret are
+Registering the client at the provider and placing the secrets are
 infrastructure's (Level 0). No signing key exists: satelle-dev's tokens are
 opaque and looked up by digest.
+
+#### Sign-in records in Postgres
+
+SPEC 17.3 keeps accounts, bindings, grants, invitations and workspaces in one
+Postgres database, so that more than one machine can serve sign-in. With
+`SATELLE_DEV_DATABASE_URL` set, satelle-dev keeps there: accounts (keyed on
+namespace and subject), account-to-principal bindings (the owner and the
+pending owner included), grants (browser sessions, access tokens and device
+grants, each only as the SHA-256 of its secret), CLI authorization codes,
+pending device requests with the wrong-code counts of `/device`, and
+invitations (the table exists; nothing issues invitations yet). The hub
+ledger stays a single-writer store on the volume; moving it into Postgres is
+a separate design.
+
+- **Start.** satelle-dev connects and applies the versioned schema
+  migrations it lacks (recorded in `auth_migrations`) in one transaction
+  under a Postgres advisory lock, so machines starting together apply each
+  migration once. A database whose schema is newer than the binary is
+  refused. If the database cannot be reached or migrated, satelle-dev does
+  not start: the error names `SATELLE_DEV_DATABASE_URL` (never its
+  password), and it never falls back to the files.
+- **The database user** needs to create tables in its schema (on the Fly
+  Managed Postgres cluster, the `schema_admin` role of `satelle_server`).
+- **Moving an existing volume** (`--import-auth-files`). When
+  `/data/auth/` holds records and the database has none, start once with
+  `satelle-dev serve ... --import-auth-files`: every record (accounts,
+  bindings, tokens, sessions, codes) is copied in one transaction, the counts
+  are logged, and the import is recorded in `auth_imports`. The files are left
+  in place and are never read again; later starts, with or without the flag,
+  do not import again. Without the flag, satelle-dev refuses to start while
+  `/data/auth/` holds records that were never imported, and says to pass the
+  flag or remove the files. An import goes only into an empty database.
+  Pending device requests are not files and are not imported (a device
+  waiting at the switch asks again).
 
 In token-file mode no other environment variables or secrets are read by the hub image:
 
 - No TLS certificate/key secrets in proxy mode (TLS terminates upstream).
-- No database credentials, forge tokens, or model API keys.
+- No forge tokens or model API keys. The only database credential is
+  satelle-dev's optional `SATELLE_DEV_DATABASE_URL` (sign-in mode).
 - Principal bearer tokens are **not** environment variables; they live on
   `/data/authority/tokens/` and on each client machine.
 
