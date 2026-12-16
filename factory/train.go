@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // Trains (SPEC 14, appendix A.6): a train is one run of a contained,
@@ -322,7 +321,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 				return fmt.Errorf("%w: %s is %s's candidate on %s", ErrTrainLocked, id, member, workflow)
 			}
 		}
-		id, err := ledger.NewID(s.Prefix(flow.Kind), func(id string) bool { return s.Items[id] != nil })
+		id, err := s.newID(s.Prefix(flow.Kind))
 		if err != nil {
 			return err
 		}

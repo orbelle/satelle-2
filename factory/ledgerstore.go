@@ -1,0 +1,505 @@
+package factory
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+// Head is a ledger's head: the sequence and hash of its last event (zero
+// and "" for a ledger that does not exist yet).
+type Head struct {
+	Seq  uint64
+	Hash string
+}
+
+// HeadOf is the head of a chain of events.
+func HeadOf(events []Event) Head {
+	seq, hash := ledger.Head(events)
+	return Head{seq, hash}
+}
+
+// ErrStaleHead refuses a commit that names a head the store no longer has:
+// another writer committed first (SPEC 22.4 decision 2). Nothing was written.
+var ErrStaleHead = errors.New("stale head: the ledger moved since it was loaded")
+
+// commitAttempts bounds how often a transaction refused as stale is run
+// again on the new head (AC3; 1.x's appendRetries).
+const commitAttempts = 3
+
+// LedgerStore is where a factory's ledger lives (SPEC 22.4 decisions 1 and
+// 2): the chain of events and the sealed state at its head. Every write of
+// the factory package goes through it. The file store keeps both in
+// state.json; a hosted store keeps them in a database. A store never folds
+// state from events: it keeps what the kernel computed.
+type LedgerStore interface {
+	// LoadHead returns the head and the sealed state at it, without its
+	// events (State.Events is nil, State.Sequence is the head's sequence).
+	LoadHead() (Head, *State, error)
+	// ReadEvents returns the events after sequence after, oldest first, at
+	// most limit of them (limit <= 0: all). after beyond the head is an error.
+	ReadEvents(after uint64, limit int) ([]Event, error)
+	// Commit appends events after expected and replaces the sealed state
+	// with state (without events), only where the head is still expected:
+	// otherwise it writes nothing and returns ErrStaleHead. A zero expected
+	// head creates the ledger. Implementations check the commit with
+	// CheckCommit.
+	Commit(expected Head, events []Event, state *State) error
+}
+
+// fullLoader is a store that reads the whole State at once (the file
+// store, which holds both in one file) or keeps a cached chain.
+type fullLoader interface {
+	loadFull() (*State, Head, error)
+}
+
+// exclusive is a store that serialises whole transactions (the file
+// store's flock): the transaction runs on the store fn is given.
+type exclusive interface {
+	exclusive(fn func(LedgerStore) error) error
+}
+
+// CheckCommit checks that a commit is one a store may accept: events chain
+// onto expected, and state carries no events, the sequence of the new head
+// and the integrity digest bound to its hash. Every store calls it.
+func CheckCommit(expected Head, events []Event, state *State) error {
+	if state == nil || len(state.Events) != 0 {
+		return errors.New("commit: the sealed state is stored without its events")
+	}
+	head := expected
+	for _, e := range events {
+		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || e.Hash != ledger.HashOf(e) {
+			return fmt.Errorf("commit: event %d does not chain onto head %d", e.Sequence, head.Seq)
+		}
+		if !ledger.ValidKind(e.ActorKind) {
+			return fmt.Errorf("commit: event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)
+		}
+		head = Head{e.Sequence, e.Hash}
+	}
+	if head.Seq == 0 {
+		return errors.New("commit: a ledger starts with an event")
+	}
+	if state.Sequence != head.Seq {
+		return fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
+	}
+	if state.Integrity == "" || state.Integrity != integrityAt(state, head.Hash) {
+		return fmt.Errorf("commit: the state is not sealed to head %d", head.Seq)
+	}
+	return nil
+}
+
+// verifyOnto checks that events continue the chain at head.
+func verifyOnto(head Head, events []Event) error {
+	for _, e := range events {
+		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
+			return fmt.Errorf("ledger: event %d does not continue the chain at %d", e.Sequence, head.Seq)
+		}
+		head = Head{e.Sequence, e.Hash}
+	}
+	return nil
+}
+
+// Load reads the full State at the store's head, its events the whole chain
+// to it, and verifies it: the chain, the state's seal and its binding to the
+// head. A factory transaction always runs on such a State (AC2).
+func Load(store LedgerStore) (*State, error) {
+	s, _, err := loadFull(store)
+	return s, err
+}
+
+func loadFull(store LedgerStore) (*State, Head, error) {
+	if l, ok := store.(fullLoader); ok {
+		return l.loadFull()
+	}
+	head, s, err := store.LoadHead()
+	if err != nil {
+		return nil, Head{}, err
+	}
+	events, err := readTo(store, 0, head)
+	if err != nil {
+		return nil, Head{}, err
+	}
+	s.Events = events
+	if err := verifyLoaded(s, head); err != nil {
+		return nil, Head{}, err
+	}
+	return s, head, nil
+}
+
+// readTo reads the events after sequence after up to head, never past it:
+// another writer may commit between reading the head and its events.
+func readTo(store LedgerStore, after uint64, head Head) ([]Event, error) {
+	if head.Seq <= after {
+		return nil, nil
+	}
+	return store.ReadEvents(after, int(head.Seq-after))
+}
+
+// verifyLoaded checks a State assembled from a store: its events end at the
+// store's head, its sequence is the head's, its seal holds and it is valid.
+func verifyLoaded(s *State, head Head) error {
+	if HeadOf(s.Events) != head || s.Sequence != head.Seq {
+		return fmt.Errorf("ledger: the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
+	}
+	if !s.upgraded {
+		if err := checkIntegrity(s); err != nil {
+			return err
+		}
+	}
+	return validateState(s)
+}
+
+// sealedState is s as a store keeps it beside the events: without them,
+// sealed with its integrity digest. It shares s's maps.
+func sealedState(s *State) *State {
+	c := *s
+	c.Events = nil
+	c.Integrity = integrityOf(s)
+	return &c
+}
+
+func sealedBytes(s *State) []byte {
+	c := *s
+	c.Events = nil
+	b, err := json.Marshal(&c)
+	if err != nil {
+		panic(err) // JSON data types only
+	}
+	return b
+}
+
+// transact runs fn as one factory transaction on store: load the full
+// State at the head, run the command, commit its events with the new sealed
+// state after that head. A commit refused as stale runs the command again
+// on the new head, at most commitAttempts times, so its checks always run on
+// the state it commits on (AC3).
+func (f *Factory) transact(store LedgerStore, fn func(*State) error) error {
+	for range commitAttempts {
+		result, err := f.attempt(store, fn)
+		if errors.Is(err, ErrStaleHead) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return result
+	}
+	return fmt.Errorf("the factory kept moving: the command was refused as stale %d times; run it again", commitAttempts)
+}
+
+// attempt returns the command's own result (nil or a refusal that still
+// commits) and an error when nothing was committed.
+func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, error) {
+	s, head, err := loadFull(store)
+	if err != nil {
+		return nil, err
+	}
+	if f.Guard != nil {
+		if err := f.Guard(s); err != nil {
+			return nil, err
+		}
+	}
+	before := sealedBytes(s)
+	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
+	if s.upgraded {
+		if s.HubID == "" {
+			if s.HubID, err = ledger.NewHubID(); err != nil {
+				return nil, err
+			}
+		}
+		s.record("satelle", "ledger.upgrade", s.HubID, "", mustJSON(map[string]any{
+			"from": LegacySchema, "to": Schema, "hub": s.HubID}))
+	}
+	seal(s)
+	result := fn(s)
+	var stop refusal
+	if result != nil && !errors.As(result, &stop) {
+		return nil, result
+	}
+	if err := validateState(s); err != nil {
+		return nil, err
+	}
+	events := s.Events[head.Seq:]
+	next := sealedState(s)
+	if len(events) == 0 && bytes.Equal(sealedBytes(next), before) {
+		return result, nil // nothing to commit
+	}
+	if err := store.Commit(head, events, next); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ledger is the store this factory writes through: Store, or the file
+// store at Dir.
+func (f *Factory) ledger() LedgerStore {
+	if f.Store != nil {
+		return f.Store
+	}
+	return &FileStore{Dir: f.Dir}
+}
+
+// read runs fn on the verified State at the head, under the file store's
+// lock when the factory keeps its ledger in a file.
+func (f *Factory) read(fn func(*State) error) error {
+	run := func(store LedgerStore) error {
+		s, _, err := loadFull(store)
+		if err != nil {
+			return err
+		}
+		if f.Guard != nil {
+			if err := f.Guard(s); err != nil {
+				return err
+			}
+		}
+		return fn(s)
+	}
+	if fs, ok := f.ledger().(*FileStore); ok {
+		return lockDir(fs.Dir, false, func() error { return run(&heldFile{fs: fs}) })
+	}
+	return run(f.ledger())
+}
+
+// FileStore keeps the ledger in Dir/state.json, the chain and the sealed
+// state at its head in one file, replaced by atomic rename under the flock
+// on Dir/lock.
+type FileStore struct{ Dir string }
+
+// NewFileStore is the file store at dir.
+func NewFileStore(dir string) *FileStore { return &FileStore{Dir: dir} }
+
+func (fs *FileStore) path() string { return filepath.Join(fs.Dir, "state.json") }
+
+// read returns the whole file; a schema 2 ledger is upgraded in memory
+// (sealed into a chain), which the next commit writes.
+func (fs *FileStore) read() (*State, error) {
+	s, err := ReadSnapshot(fs.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if s.Schema == LegacySchema {
+		upgradeLegacy(s)
+		s.upgraded = true
+	}
+	return s, nil
+}
+
+func (fs *FileStore) LoadHead() (Head, *State, error) {
+	s, err := fs.read()
+	if err != nil {
+		return Head{}, nil, err
+	}
+	head := HeadOf(s.Events)
+	s.Events = nil
+	return head, s, nil
+}
+
+func (fs *FileStore) ReadEvents(after uint64, limit int) ([]Event, error) {
+	s, err := fs.read()
+	if err != nil {
+		return nil, err
+	}
+	return eventsAfter(s.Events, after, limit)
+}
+
+func eventsAfter(events []Event, after uint64, limit int) ([]Event, error) {
+	if after > uint64(len(events)) {
+		return nil, fmt.Errorf("ledger: no events after %d: the head is at %d", after, len(events))
+	}
+	out := events[after:]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return slices.Clone(out), nil
+}
+
+func (fs *FileStore) loadFull() (*State, Head, error) {
+	s, err := fs.read()
+	if err != nil {
+		return nil, Head{}, err
+	}
+	head := HeadOf(s.Events)
+	if err := verifyLoaded(s, head); err != nil {
+		return nil, Head{}, err
+	}
+	return s, head, nil
+}
+
+// Commit takes the lock, so that of two committers after one head exactly
+// one wins. A zero expected head creates the ledger, refused when it exists.
+func (fs *FileStore) Commit(expected Head, events []Event, state *State) error {
+	if err := CheckCommit(expected, events, state); err != nil {
+		return err
+	}
+	create := expected == Head{}
+	if create {
+		if err := os.MkdirAll(fs.Dir, 0700); err != nil {
+			return err
+		}
+	}
+	return lockDir(fs.Dir, create, func() error {
+		return (&heldFile{fs: fs}).Commit(expected, events, state)
+	})
+}
+
+// exclusive holds the lock for a whole transaction, as the file store has
+// always done, and refuses a retired writer or a joined replica first.
+func (fs *FileStore) exclusive(fn func(LedgerStore) error) error {
+	return lockDir(fs.Dir, false, func() error {
+		f := &Factory{Dir: fs.Dir}
+		if target, err := f.RetiredTo(); err != nil {
+			return err
+		} else if target != "" {
+			return fmt.Errorf("local writer retired to %s; join the hub", target)
+		}
+		// Joining never converts an old local ledger into another authority.
+		// Legacy callers must not write a shadow history beside a replica.
+		if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("joined replica: submit the command to the hub")
+		}
+		return fn(&heldFile{fs: fs})
+	})
+}
+
+// heldFile is the file store under a lock its caller holds: it keeps the
+// file it loaded, which nothing else can replace until the lock is released.
+type heldFile struct {
+	fs     *FileStore
+	loaded *State
+}
+
+func (h *heldFile) LoadHead() (Head, *State, error) { return h.fs.LoadHead() }
+func (h *heldFile) ReadEvents(after uint64, limit int) ([]Event, error) {
+	return h.fs.ReadEvents(after, limit)
+}
+
+func (h *heldFile) loadFull() (*State, Head, error) {
+	s, head, err := h.fs.loadFull()
+	if err != nil {
+		return nil, Head{}, err
+	}
+	// Keep the chain as read: the transaction appends to its own slice.
+	h.loaded = &State{Events: slices.Clip(s.Events)}
+	s.Events = slices.Clip(s.Events)
+	return s, head, nil
+}
+
+func (h *heldFile) Commit(expected Head, events []Event, state *State) error {
+	if err := CheckCommit(expected, events, state); err != nil {
+		return err
+	}
+	var chain []Event
+	switch {
+	case h.loaded != nil:
+		chain = h.loaded.Events
+	case expected == Head{}:
+		if _, err := os.Lstat(h.fs.path()); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("factory %s already exists: %w", h.fs.Dir, ErrStaleHead)
+		}
+	default:
+		current, err := h.fs.read()
+		if err != nil {
+			return err
+		}
+		chain = current.Events
+	}
+	if HeadOf(chain) != expected {
+		return ErrStaleHead
+	}
+	full := *state
+	full.Events = append(slices.Clip(chain), events...)
+	b, err := json.Marshal(&full)
+	if err != nil {
+		return err
+	}
+	if err := install(h.fs.path(), b, false); err != nil {
+		return err
+	}
+	h.loaded = &State{Events: slices.Clip(full.Events)}
+	return nil
+}
+
+// CachedLedger keeps the chain of a store it reads in memory, as a hosted
+// server keeps each factory it serves (SPEC 22.4 decision 2). Before each
+// transaction it reads the head and only the events after its cached head,
+// verifying them onto its chain, so a transaction still runs on the whole
+// chain (AC2). A commit it makes extends the cache.
+type CachedLedger struct {
+	Store LedgerStore
+
+	mu     sync.Mutex
+	events []Event // the verified chain to head
+	head   Head
+	warm   bool
+}
+
+// NewCachedLedger caches the chain of store.
+func NewCachedLedger(store LedgerStore) *CachedLedger { return &CachedLedger{Store: store} }
+
+func (c *CachedLedger) LoadHead() (Head, *State, error) { return c.Store.LoadHead() }
+
+func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
+	return c.Store.ReadEvents(after, limit)
+}
+
+// Drop forgets the cached chain; the next load reads it whole.
+func (c *CachedLedger) Drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events, c.head, c.warm = nil, Head{}, false
+}
+
+func (c *CachedLedger) loadFull() (*State, Head, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	head, s, err := c.Store.LoadHead()
+	if err != nil {
+		return nil, Head{}, err
+	}
+	var chain []Event
+	if c.warm && c.head.Seq <= head.Seq {
+		newer, err := readTo(c.Store, c.head.Seq, head)
+		if err != nil {
+			return nil, Head{}, err
+		}
+		if err := verifyOnto(c.head, newer); err != nil {
+			return nil, Head{}, err
+		}
+		chain = append(slices.Clip(c.events), newer...)
+	} else {
+		if chain, err = readTo(c.Store, 0, head); err != nil {
+			return nil, Head{}, err
+		}
+	}
+	s.Events = slices.Clip(chain)
+	if err := verifyLoaded(s, head); err != nil {
+		c.events, c.head, c.warm = nil, Head{}, false
+		return nil, Head{}, err
+	}
+	c.events, c.head, c.warm = s.Events, head, true
+	return s, head, nil
+}
+
+func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error {
+	err := c.Store.Commit(expected, events, state)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case err == nil && c.warm && c.head == expected:
+		c.events = append(slices.Clip(c.events), events...)
+		c.head = HeadOf(c.events)
+	case err != nil && !errors.Is(err, ErrStaleHead):
+		c.events, c.head, c.warm = nil, Head{}, false
+	}
+	return err
+}

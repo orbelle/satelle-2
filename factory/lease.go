@@ -292,16 +292,7 @@ func (s *State) CheckCachedLease(actor, id string, epoch uint64, now time.Time) 
 // the hub's clock, without writing (a no-op push still proves its lease).
 func (f *Factory) CheckLease(actor, id string, epoch uint64) (*Item, error) {
 	var out *Item
-	err := f.locked(false, func() error {
-		s, _, err := f.snapshot()
-		if err != nil {
-			return err
-		}
-		if f.Guard != nil {
-			if err := f.Guard(s); err != nil {
-				return err
-			}
-		}
+	err := f.read(func(s *State) error {
 		it, err := s.held(actor, id, epoch, f.now().UnixMilli())
 		if err != nil {
 			return err

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -101,7 +100,7 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		if err := ask.capacity(s, actor); err != nil {
 			return err
 		}
-		id, err := ledger.NewID(s.Prefix(RequestKind), func(id string) bool { return s.Items[id] != nil })
+		id, err := s.newID(s.Prefix(RequestKind))
 		if err != nil {
 			return err
 		}

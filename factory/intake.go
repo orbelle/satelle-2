@@ -524,7 +524,7 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	id := st.ID
 	if id == "" {
 		var err error
-		if id, err = ledger.NewID(s.Prefix(StoryKind), func(id string) bool { return s.Items[id] != nil }); err != nil {
+		if id, err = s.newID(s.Prefix(StoryKind)); err != nil {
 			return Result{}, err
 		}
 	} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
