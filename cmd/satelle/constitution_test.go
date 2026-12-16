@@ -1,0 +1,154 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// constitutionFactory commits files under .satelle/ of a new control
+// repository, applies that commit in its ledger and returns the repository,
+// its ledger directory and the applied revision.
+func constitutionFactory(t *testing.T, files map[string]string) (repo, runtime, rev string) {
+	t.Helper()
+	repo = testutil.TempDir(t)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := gitCmd(repo, args...)
+		cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=F", "GIT_AUTHOR_EMAIL=f@example.com", "GIT_COMMITTER_NAME=F", "GIT_COMMITTER_EMAIL=f@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	for name, text := range files {
+		path := filepath.Join(repo, ".satelle", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "policy")
+	rev = git("rev-parse", "HEAD")
+	runtime = filepath.Join(repo, ".satelle", "runtime")
+	f, err := factory.InitOwned(runtime, "press", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p, err := policy.Load(repo, rev)
+		if err != nil {
+			return kernel.Process{}, "", err
+		}
+		return p.Process, rev, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return repo, runtime, rev
+}
+
+// AC1, AC2: satelle constitution --member satelle-2 prints the factory's
+// text then the member's, each under a heading naming its file, read at the
+// applied revision; without --member, the factory's only; an unapplied
+// working-tree edit to either file is not printed.
+func TestConstitutionCommandPrintsTheAppliedText(t *testing.T) {
+	repo, runtime, rev := constitutionFactory(t, map[string]string{
+		"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n",
+		"constitution.md":                   "+++\ntitle = \"Press\"\nsummary = \"The factory.\"\n+++\nApplied factory rules.\n",
+		"members/satelle-2/constitution.md": "# satelle-2\n\nApplied member rules.\n",
+	})
+	for name, text := range map[string]string{"constitution.md": "Edited factory rules.\n", "members/satelle-2/constitution.md": "# Edited\n"} {
+		if err := os.WriteFile(filepath.Join(repo, ".satelle", filepath.FromSlash(name)), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := globals{dir: runtime}
+	out, err := stdout(t, func() error { return constitutionCommand([]string{"--member", "satelle-2"}, g) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# Constitution at applied policy " + rev[:12] + "\n\n" +
+		"## .satelle/constitution.md\n\nTitle: Press\nSummary: The factory.\n\nApplied factory rules.\n\n" +
+		"## .satelle/members/satelle-2/constitution.md\n\nTitle: satelle-2\n\n# satelle-2\n\nApplied member rules.\n"
+	if out != want {
+		t.Fatalf("got\n%s\nwant\n%s", out, want)
+	}
+	out, err = stdout(t, func() error { return constitutionCommand(nil, g) })
+	if err != nil || strings.Contains(out, "members/satelle-2") || !strings.Contains(out, "## .satelle/constitution.md") || strings.Contains(out, "Edited") {
+		t.Fatalf("factory only: %q, %v", out, err)
+	}
+	if _, err := stdout(t, func() error { return constitutionCommand([]string{"--member", "ghost"}, g) }); err == nil || !strings.Contains(err.Error(), `member "ghost" is not declared`) {
+		t.Fatalf("undeclared member: %v", err)
+	}
+	if _, err := stdout(t, func() error { return constitutionCommand([]string{"extra"}, g) }); err == nil || err.Error() != constitutionUsage {
+		t.Fatalf("usage: %v", err)
+	}
+}
+
+// AC6: in a single-repository factory only .satelle/constitution.md
+// applies, and --member self prints the same as no --member.
+func TestConstitutionCommandSingleRepository(t *testing.T) {
+	_, runtime, _ := constitutionFactory(t, map[string]string{
+		"satelle.toml":    "name = 'solo'\n[members.self]\norigin = 'here'\n",
+		"constitution.md": "# Solo\n\nOne repository.\n",
+	})
+	g := globals{dir: runtime}
+	plain, err := stdout(t, func() error { return constitutionCommand(nil, g) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := stdout(t, func() error { return constitutionCommand([]string{"--member", "self"}, g) })
+	if err != nil || self != plain || !strings.Contains(plain, "One repository.") || strings.Count(plain, "## .satelle/") != 1 {
+		t.Fatalf("self %q, plain %q, %v", self, plain, err)
+	}
+}
+
+// AC8: satelle help constitution states what it is, where it lives, how it
+// reaches sessions and how it changes, and help commands lists the command.
+func TestHelpDocumentsConstitution(t *testing.T) {
+	topic, ok := help.Lookup("constitution")
+	if !ok {
+		t.Fatal("no constitution topic")
+	}
+	for _, section := range []string{"WHAT IT IS", "WHERE IT LIVES", "HOW IT REACHES SESSIONS", "HOW IT CHANGES", "DIAGNOSTICS",
+		".satelle/constitution.md", ".satelle/members/<member>/constitution.md", "git show", "no-constitution", "long-constitution"} {
+		if !strings.Contains(topic.Body, section) {
+			t.Errorf("help constitution lacks %q", section)
+		}
+	}
+	commands, _ := help.Lookup("commands")
+	if !strings.Contains(commands.Body, "satelle constitution [--member M]") {
+		t.Fatal("help commands does not list satelle constitution")
+	}
+}
+
+// AC3: satelle validate errors on a constitution for an undeclared member,
+// naming the file, the consequence and the repair.
+func TestValidateRefusesAnUndeclaredMembersConstitution(t *testing.T) {
+	repo, _, _ := constitutionFactory(t, map[string]string{
+		"satelle.toml":                  "name = 'press'\n[members.self]\norigin = 'control'\n",
+		"members/other/constitution.md": "# Other\n",
+	})
+	t.Chdir(repo)
+	_, err := stdout(t, func() error { return validateCommand(nil) })
+	if err == nil {
+		t.Fatal("validate passed")
+	}
+	for _, want := range []string{".satelle/members/other/constitution.md", `member "other" is not declared`, "consequence:", "repair:"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in %v", want, err)
+		}
+	}
+}
