@@ -26,15 +26,22 @@ const (
 	claimHelperPhase = "SATELLE_TEST_CLAIM_PHASE"
 )
 
-// TestServeClaimHelperProcess is the serve the claim tests run in another
-// process: it claims the factory runtime named by SATELLE_TEST_CLAIM_DIR,
-// says so, and on "exec" re-executes itself through Reloader.execImage
-// (the reload's exec), after which it takes the claim up again.
-func TestServeClaimHelperProcess(t *testing.T) {
-	dir := os.Getenv(claimHelperDir)
-	if dir == "" {
-		t.Skip("run by the serve claim tests")
+// TestMain runs the helper serve instead of the tests when the claim tests
+// start this binary as one (SATELLE_TEST_CLAIM_DIR set). The helper is not a
+// test of its own, so a normal run neither runs nor skips it.
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(claimHelperDir); dir != "" {
+		serveClaimHelper(dir)
+		os.Exit(0)
 	}
+	os.Exit(m.Run())
+}
+
+// serveClaimHelper is the serve the claim tests run in another process: it
+// claims the factory runtime dir, says so, and on "exec" re-executes itself
+// through Reloader.execImage (the reload's exec), after which it takes the
+// claim up again.
+func serveClaimHelper(dir string) {
 	c, err := ClaimServe(dir)
 	if err != nil {
 		fmt.Printf("refused %v\n", err)
@@ -62,7 +69,7 @@ func TestServeClaimHelperProcess(t *testing.T) {
 	os.Exit(4)
 }
 
-// claimHelper is a running TestServeClaimHelperProcess.
+// claimHelper is a running serveClaimHelper.
 type claimHelper struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
@@ -72,7 +79,7 @@ type claimHelper struct {
 
 func startClaimHelper(t *testing.T, dir string) *claimHelper {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestServeClaimHelperProcess$")
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), claimHelperDir+"="+dir)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
