@@ -34,7 +34,14 @@ type GrantRecord struct {
 	Host      string    `json:"host,omitempty"`
 	Created   time.Time `json:"created"`
 	LastUsed  time.Time `json:"last_used"`
+	// Expires ends a grant issued without a refresh token (a device grant);
+	// a sign-in grant with a refresh token lives while its tokens do.
+	Expires time.Time `json:"expires,omitzero"`
 }
+
+// actsAsBinding reports whether g acts as its account's bound principal (a
+// sign-in) rather than the principal its approval named (a device grant).
+func (g GrantRecord) actsAsBinding() bool { return g.Kind != KindDevice }
 
 // Refresh is a refresh token's record, named by the token's SHA-256.
 // Rotated is set when it has been redeemed; it is kept so that a second
@@ -87,8 +94,16 @@ func HostLabel(raw string) string {
 
 func (s *Store) grantPath(id string) string { return filepath.Join(s.Dir, "grants", id+".json") }
 
-// newGrant writes a fresh grant record for account. Callers hold s.mu.
+// newGrant writes a fresh grant record for account, acting as the
+// account's bound principal. Callers hold s.mu.
 func (s *Store) newGrant(account, kind, host string) (GrantRecord, error) {
+	return s.newGrantAs(account, kind, host, "", 0)
+}
+
+// newGrantAs writes a fresh grant record for account; a non-empty principal
+// is the one the grant acts as (a device grant), and a non-zero ttl ends it
+// that long after its creation. Callers hold s.mu.
+func (s *Store) newGrantAs(account, kind, host, principal string, ttl time.Duration) (GrantRecord, error) {
 	if !validKey(account) {
 		return GrantRecord{}, errors.New("grant needs an account")
 	}
@@ -97,7 +112,13 @@ func (s *Store) newGrant(account, kind, host string) (GrantRecord, error) {
 		return GrantRecord{}, err
 	}
 	now := s.now().UTC()
-	g := GrantRecord{ID: GrantPrefix + hex.EncodeToString(b[:]), Account: account, Kind: kind, Host: HostLabel(host), Created: now, LastUsed: now}
+	g := GrantRecord{ID: GrantPrefix + hex.EncodeToString(b[:]), Account: account, Principal: principal, Kind: kind, Host: HostLabel(host), Created: now, LastUsed: now}
+	if ttl > 0 {
+		g.Expires = now.Add(ttl)
+	}
+	if principal != "" {
+		return g, s.write(s.grantPath(g.ID), g)
+	}
 	if bind, ok, err := s.Binding(account); err != nil {
 		return g, err
 	} else if ok {
@@ -120,7 +141,11 @@ func (s *Store) readGrant(id string) (GrantRecord, error) {
 
 // issueAccess mints an access token of grant g lasting ttl. Callers hold s.mu.
 func (s *Store) issueAccess(g GrantRecord, ttl time.Duration) (string, error) {
-	return s.issueRecord("tokens", AccessPrefix, Grant{Account: g.Account, Kind: g.Kind, ID: g.ID}, ttl)
+	t := Grant{Account: g.Account, Kind: g.Kind, ID: g.ID}
+	if !g.actsAsBinding() {
+		t.Principal = g.Principal
+	}
+	return s.issueRecord("tokens", AccessPrefix, t, ttl)
 }
 
 // issuePair mints an access token (AccessTTL) and a refresh token
@@ -197,7 +222,7 @@ func (s *Store) Refresh(secret string) (TokenPair, error) {
 	}
 	if b, ok, err := s.Binding(g.Account); err != nil {
 		return TokenPair{}, err
-	} else if ok {
+	} else if ok && g.actsAsBinding() {
 		g.Principal = b.Principal
 	}
 	g.LastUsed = now
@@ -336,9 +361,10 @@ func (s *Store) each(dir string, fn func(path, grant string, expires time.Time))
 	}
 }
 
-// Grants lists every live grant, each naming its account's current
-// principal (the one bound at issue when the binding is gone), oldest
-// first. Lapsed grants are pruned first.
+// Grants lists every live grant, oldest first: a sign-in names its
+// account's current principal (the one bound at issue when the binding is
+// gone), a device grant the principal it acts as. Lapsed grants are pruned
+// first.
 func (s *Store) Grants() ([]GrantRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -360,10 +386,12 @@ func (s *Store) Grants() ([]GrantRecord, error) {
 		if err != nil {
 			return nil, err
 		}
-		if b, ok, err := s.Binding(g.Account); err != nil {
-			return nil, err
-		} else if ok {
-			g.Principal = b.Principal
+		if g.actsAsBinding() {
+			if b, ok, err := s.Binding(g.Account); err != nil {
+				return nil, err
+			} else if ok {
+				g.Principal = b.Principal
+			}
 		}
 		out = append(out, g)
 	}

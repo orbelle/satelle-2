@@ -23,14 +23,19 @@ import (
 type Credential struct {
 	Resource     string    `toml:"resource"`
 	Principal    string    `toml:"principal"`
-	Kind         string    `toml:"kind"` // person (device grants: story 05)
+	Kind         string    `toml:"kind"`           // person or device
+	Host         string    `toml:"host,omitempty"` // a device grant's host label
 	AccessToken  string    `toml:"access_token"`
 	RefreshToken string    `toml:"refresh_token,omitempty"`
 	Expires      time.Time `toml:"expires"`
 }
 
-// KindPerson is the grant kind of a person's sign-in.
-const KindPerson = "person"
+// Grant kinds: a person's browser sign-in, and a device grant (satelle
+// login --device) for an agent principal or a person's own.
+const (
+	KindPerson = "person"
+	KindDevice = "device"
+)
 
 type credentialFile struct {
 	Hub []Credential `toml:"hub"`

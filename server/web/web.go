@@ -1,5 +1,5 @@
-// Package web is satelle-dev's public landing page (SPEC 17.3). It holds
-// no other web UI.
+// Package web is satelle-dev's public pages (SPEC 17.3): the landing page
+// and the /device code-entry page. It holds no other web UI.
 package web
 
 import (
@@ -40,13 +40,79 @@ func Landing(signIn string, principal func(*http.Request) string) http.Handler {
 		if principal != nil {
 			data.Principal = principal(r)
 		}
-		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Cache-Control", "no-store")
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		headers(w, "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 		w.WriteHeader(http.StatusOK)
 		_ = landing.Execute(w, data)
 	})
+}
+
+func headers(w http.ResponseWriter, csp string) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", csp)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+}
+
+// Device steps: sign in first, enter the code, confirm the request, or the
+// outcome (done, or an error with its message).
+const (
+	DeviceSignIn  = "signin"
+	DeviceEnter   = "enter"
+	DeviceConfirm = "confirm"
+	DeviceDone    = "done"
+	DeviceError   = "error"
+)
+
+// DeviceView is one rendering of the /device page. The user code travels
+// only in form bodies, never in a URL.
+type DeviceView struct {
+	Step      string
+	Action    string // the form's action: the /device path
+	SignIn    string // the sign-in URL, which returns to /device
+	Principal string // the signed-in principal
+	CSRF      string // the session's CSRF token
+	UserCode  string // the code entered, carried to the confirm form
+	Host      string // the device's host label
+	Asked     string // the principal the device asks for
+	Message   string
+}
+
+var device = template.Must(template.New("device").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satelle: sign in a device</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}input,button{font-size:1.1rem}</style>
+</head>
+<body>
+<h1>Sign in a device</h1>
+{{if eq .Step "signin"}}<p>Sign in to approve a device, then enter the code it shows.</p>
+<p><a href="{{.SignIn}}">Sign in</a></p>
+{{else}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
+{{if .Message}}<p role="status">{{.Message}}</p>
+{{end}}{{if eq .Step "enter"}}<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Code shown by the device <input name="user_code" autocomplete="off" autofocus required></label>
+<button type="submit">Continue</button>
+</form>
+{{else if eq .Step "confirm"}}<p>The machine <strong>{{.Host}}</strong> asks to act as <strong>{{.Asked}}</strong>.</p>
+<p>Approve it only if you started this sign-in on that machine.</p>
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="user_code" value="{{.UserCode}}">
+<button type="submit" name="decision" value="approve">Approve</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</form>
+{{end}}{{end}}</body>
+</html>
+`))
+
+// Device renders the /device page with status.
+func Device(w http.ResponseWriter, status int, v DeviceView) {
+	headers(w, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.WriteHeader(status)
+	_ = device.Execute(w, v)
 }

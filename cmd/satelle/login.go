@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
@@ -18,7 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/worktree"
 )
 
-const loginUsage = "usage: satelle login [URL] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
+const loginUsage = "usage: satelle login [URL] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
 
 // splitURL takes an optional leading URL argument, so flags may follow it.
 func splitURL(args []string) (string, []string) {
@@ -49,7 +50,8 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	fs.SetOutput(io.Discard)
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in URL instead of opening a browser")
 	ca := fs.String("ca", "", "private CA certificate file")
-	as := fs.String("as", "", "the principal whose entry logout deletes")
+	as := fs.String("as", "", "the principal a device sign-in asks for, or whose entry logout deletes")
+	device := fs.Bool("device", false, "sign in with a code approved from a browser on any machine (RFC 8628)")
 	if fs.Parse(rest) != nil {
 		return errors.New(loginUsage)
 	}
@@ -58,7 +60,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	} else if fs.NArg() != 0 {
 		return errors.New(loginUsage)
 	}
-	if op == "login" && *as != "" || op != "login" && *noBrowser || op == "whoami" && *as != "" {
+	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device) {
 		return errors.New(loginUsage)
 	}
 	project, settings, err := checkoutHub()
@@ -103,21 +105,32 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 			return err
 		}
 	}
-	login := hub.Login{Hub: url, CA: *ca, Open: func(authorize string) error {
-		fmt.Fprintf(os.Stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
-		if !*noBrowser {
-			openBrowser(authorize)
-		}
-		return nil
-	}}
-	cred, err := login.Run(ctx)
+	var cred hub.Credential
+	if *device {
+		cred, err = hub.DeviceLogin{Hub: url, CA: *ca, Principal: *as, Show: func(p hub.DevicePrompt) {
+			fmt.Fprint(os.Stderr, devicePrompt(url, p))
+		}}.Run(ctx)
+	} else {
+		cred, err = hub.Login{Hub: url, CA: *ca, Open: func(authorize string) error {
+			fmt.Fprintf(os.Stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
+			fmt.Fprintf(os.Stderr, "If the browser is on another machine, run satelle login %s --device instead.\n\n", url)
+			if !*noBrowser {
+				openBrowser(authorize)
+			}
+			return nil
+		}}.Run(ctx)
+	}
 	if err != nil {
 		return refused(err)
 	}
 	if err := hub.SaveCredential(cred); err != nil {
 		return err
 	}
-	fmt.Printf("Signed in to %s as %s\n", url, cred.Principal)
+	if cred.Kind == hub.KindDevice {
+		fmt.Printf("Signed in to %s as %s (device grant for %s)\n", url, cred.Principal, cred.Host)
+	} else {
+		fmt.Printf("Signed in to %s as %s\n", url, cred.Principal)
+	}
 	// In a control checkout not yet joined, join it in sign-in mode. A
 	// checkout already joined keeps its settings and token file untouched.
 	if project == "" || settings.Hub != "" {
@@ -204,6 +217,19 @@ func runtimeDir(g globals) (string, error) {
 	}
 	dir, _, err := ledgerPaths(g.dir)
 	return dir, err
+}
+
+// devicePrompt is what satelle login --device prints: the host label, the
+// principal asked for, the page and the code.
+func devicePrompt(url string, p hub.DevicePrompt) string {
+	asked := "your own principal"
+	if p.Principal != "" {
+		asked = p.Principal
+	}
+	minutes := int(p.ExpiresIn / time.Minute)
+	return fmt.Sprintf("To sign in this machine (%s) to %s as %s, open\n\n    %s\n\n"+
+		"in a browser on any machine, sign in, and enter the code\n\n    %s\n\n"+
+		"The code expires in %d minutes. Waiting for approval...\n", p.Host, url, asked, p.VerificationURI, p.UserCode, minutes)
 }
 
 // openBrowser starts the platform's URL opener and does not wait for it;

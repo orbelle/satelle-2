@@ -19,8 +19,8 @@ import (
 
 // client picks the credential (SPEC 17.3): SATELLE_TOKEN_FILE (a lease
 // credential from the driver), then the sign-in credential in hubs.toml
-// (which refreshes itself once on HTTP 401), then hub.local.toml's token
-// file.
+// (signIn; it refreshes itself once on HTTP 401), then hub.local.toml's
+// token file.
 func (r *remote) client() (*hub.Client, error) {
 	readFile := func(path string) (*hub.Client, error) {
 		token, err := os.ReadFile(path)
@@ -32,7 +32,7 @@ func (r *remote) client() (*hub.Client, error) {
 	if r.leaseFile != "" {
 		return readFile(r.leaseFile)
 	}
-	c, _, err := hub.SignInClient(r.url, "", r.ca)
+	c, _, err := r.signIn()
 	if err == nil {
 		return c, nil
 	}
@@ -44,6 +44,18 @@ func (r *remote) client() (*hub.Client, error) {
 	}
 	url := hub.HubURL(r.url)
 	return nil, fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+}
+
+// signIn is the sign-in client of hubs.toml: the entry of the principal
+// this replica joined as when there is one, else the resource's default
+// entry (its one person entry, or its only entry, such as a headless box's
+// one device grant).
+func (r *remote) signIn() (*hub.Client, hub.Credential, error) {
+	c, cred, err := hub.SignInClient(r.url, r.principal, r.ca)
+	if r.principal != "" && errors.Is(err, hub.ErrNotSignedIn) {
+		c, cred, err = hub.SignInClient(r.url, "", r.ca)
+	}
+	return c, cred, err
 }
 
 // Client is a hub client of the checkout whose runtime is dir, with the

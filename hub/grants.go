@@ -18,11 +18,9 @@ import (
 // /v1/grants/ID. The hub decides roles from the ledger; the grant store
 // (satelle-dev's) only knows which grants exist.
 
-// Grant kinds a sign-in credential may carry.
-const (
-	KindDevice = "device"
-	KindLease  = "lease"
-)
+// KindLease is the grant kind of a lease credential (story 06); KindPerson
+// and KindDevice are in credentials.go.
+const KindLease = "lease"
 
 // GrantInfo is one sign-in grant as hub grants ls shows it.
 type GrantInfo struct {

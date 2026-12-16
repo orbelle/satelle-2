@@ -67,7 +67,8 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint":                             s.Base + TokenPath,
 		"revocation_endpoint":                        s.Base + RevokePath,
 		"response_types_supported":                   []string{"code"},
-		"grant_types_supported":                      []string{"authorization_code", "refresh_token"},
+		"grant_types_supported":                      []string{"authorization_code", "refresh_token", DeviceGrantType},
+		"device_authorization_endpoint":              s.Base + DeviceAuthorizationPath,
 		"code_challenge_methods_supported":           []string{"S256"},
 		"token_endpoint_auth_methods_supported":      []string{"none"},
 		"revocation_endpoint_auth_methods_supported": []string{"none"},
@@ -171,6 +172,8 @@ type TokenResponse struct {
 	ExpiresIn    int64  `json:"expires_in"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	Principal    string `json:"principal,omitempty"`
+	Kind         string `json:"kind,omitempty"` // person or device
+	Host         string `json:"host,omitempty"` // a device grant's host label
 }
 
 // tokenForm checks the method and parses a single-valued form, answering
@@ -213,8 +216,11 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		s.refresh(w, form)
 		return
+	case DeviceGrantType:
+		s.deviceToken(w, form)
+		return
 	default:
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token")
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code, refresh_token and "+DeviceGrantType)
 		return
 	}
 	invalid := func(reason string) {
@@ -242,7 +248,7 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 		invalid("code_verifier does not match the challenge")
 		return
 	}
-	pair, err := s.Store.IssueGrant(c.Account, "person", form.Get("host_label"))
+	pair, err := s.Store.IssueGrant(c.Account, KindPerson, form.Get("host_label"))
 	if err != nil {
 		s.logf("token request failed: issue grant: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -259,7 +265,7 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 func (s *SignIn) writePair(w http.ResponseWriter, pair TokenPair) {
 	writeJSON(w, http.StatusOK, TokenResponse{
 		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second),
-		RefreshToken: pair.RefreshToken, Principal: pair.Grant.Principal,
+		RefreshToken: pair.RefreshToken, Principal: pair.Grant.Principal, Kind: pair.Grant.Kind,
 	})
 }
 

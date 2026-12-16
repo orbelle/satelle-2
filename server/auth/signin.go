@@ -44,15 +44,21 @@ type SignIn struct {
 	AwaitingOwner func() bool
 	Log           *log.Logger
 	Now           func() time.Time
+	// DeviceInterval is the polling interval device requests return;
+	// DefaultDeviceInterval when zero.
+	DeviceInterval time.Duration
 
-	mu    sync.Mutex
-	flows map[string]flow // by SHA-256 of the state
+	mu      sync.Mutex
+	flows   map[string]flow           // by SHA-256 of the state
+	devices map[string]*deviceRequest // by SHA-256 of the device code
+	failed  map[string]*failures      // wrong codes at /device, by session or account
 }
 
 type flow struct {
 	verifier, nonce  string
 	started, expires time.Time
 	cli              *cliRequest // a CLI /oauth/authorize flow, or nil for the browser
+	next             string      // where a browser sign-in returns: "/" or /device
 }
 
 func (s *SignIn) now() time.Time {
@@ -99,14 +105,20 @@ func stateKey(state string) string {
 
 func (s *SignIn) redirectURI() string { return s.Base + CallbackPath }
 
-// Login starts a browser sign-in (GET /auth/login).
+// Login starts a browser sign-in (GET /auth/login). With next=/device,
+// the only other page it returns to, the browser comes back to the device
+// page; otherwise to /.
 func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.start(w, r, nil)
+	next := "/"
+	if r.URL.Query().Get("next") == DevicePath {
+		next = DevicePath
+	}
+	s.startNext(w, r, nil, next)
 }
 
 // start begins an upstream sign-in: a fresh single-use state (10 minutes),
@@ -116,6 +128,10 @@ func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 // cli, when set, is the CLI authorization request
 // the callback answers with a code instead of a browser session.
 func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) {
+	s.startNext(w, r, cli, "/")
+}
+
+func (s *SignIn) startNext(w http.ResponseWriter, r *http.Request, cli *cliRequest, next string) {
 	p, err := s.RP.Discover(r.Context())
 	if err != nil {
 		s.logf("sign-in unavailable: %v", err)
@@ -140,7 +156,7 @@ func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) 
 			delete(s.flows, k)
 		}
 	}
-	s.flows[stateKey(state)] = flow{verifier: verifier, nonce: nonce, started: now, expires: now.Add(FlowTTL), cli: cli}
+	s.flows[stateKey(state)] = flow{verifier: verifier, nonce: nonce, started: now, expires: now.Add(FlowTTL), cli: cli, next: next}
 	s.mu.Unlock()
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
@@ -278,7 +294,11 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: session, Path: "/",
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	next := "/"
+	if f.next == DevicePath {
+		next = DevicePath
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // checkIss applies RFC 9207 section 2.4 to the callback's iss parameters

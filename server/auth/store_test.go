@@ -204,3 +204,34 @@ func TestGrantLifecycle(t *testing.T) {
 		t.Errorf("unknown grant: %v", err)
 	}
 }
+
+// Story 02 AC7 with story 05's device grants: a device grant is a grant
+// like any sign-in, listed as the principal it acts as (not its approving
+// account's binding) with its host label, and revoking it refuses its token.
+func TestDeviceGrantListedAndRevoked(t *testing.T) {
+	s, _ := newStore(t)
+	bob := AccountKey("ns", "bob")
+	if ok, err := s.BindOwner(bob, "bob"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	token, err := s.IssueDeviceToken(bob, "worker", "nuc-agents", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, kind, err := s.AuthenticateKind(token); err != nil || p != "worker" || kind != KindDevice {
+		t.Fatalf("device token: %q %q %v", p, kind, err)
+	}
+	all, err := s.ListGrants()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("AC7: grants %+v %v", all, err)
+	}
+	if g := all[0]; g.Principal != "worker" || g.Kind != KindDevice || g.Host != "nuc-agents" || !strings.HasPrefix(g.ID, GrantPrefix) {
+		t.Errorf("AC7: device grant listed as %+v", g)
+	}
+	if err := s.RevokeGrant(all[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(token); !errors.Is(err, hub.ErrUnauthenticated) {
+		t.Errorf("AC7: a revoked device grant's token: %v", err)
+	}
+}

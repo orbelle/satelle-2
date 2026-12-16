@@ -408,9 +408,9 @@ func TestWhoami(t *testing.T) {
 	}
 }
 
-// bind binds the account of subject to principal (invitations, story 03,
+// bindGrant binds the account of subject to principal (invitations, story 03,
 // will do this through the hub) and starts a grant of kind for it.
-func (e *env) bind(subject, principal, kind string) auth.TokenPair {
+func (e *env) bindGrant(subject, principal, kind string) auth.TokenPair {
 	e.t.Helper()
 	acct := auth.AccountKey(namespace, subject)
 	b, _ := json.Marshal(auth.Binding{Account: acct, Principal: principal, Created: time.Now().UTC()})
@@ -443,12 +443,12 @@ func TestGrantsAdministration(t *testing.T) {
 	e := newEnv(t, volume(t), nil)
 	bobAccess, bobRefresh := e.pair(bob)
 	bobGrant := e.grantRecords()[0]
-	carol := e.bind("sub-carol", "carol", "person")
+	carol := e.bindGrant("sub-carol", "carol", "person")
 	carolOther, err := e.srv.Store.IssueGrant(auth.AccountKey(namespace, "sub-carol"), "person", "carol-desktop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := e.bind("sub-worker", "worker", "device")
+	worker := e.bindGrant("sub-worker", "worker", "device")
 	lease, err := e.srv.Store.IssueGrant(auth.AccountKey(namespace, bob.Subject), hub.KindLease, "build-box")
 	if err != nil {
 		t.Fatal(err)

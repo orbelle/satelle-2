@@ -1,6 +1,7 @@
 // Package server assembles satelle-dev (SPEC 17.1, 17.3): the landing page,
 // /healthz, the upstream OIDC sign-in, the CLI's OAuth authorization server
-// (metadata, /oauth/authorize, /oauth/token, /oauth/revoke) and the /v1 hub of one factory,
+// (metadata, /oauth/authorize, /oauth/token, /oauth/revoke, the device
+// authorization grant and its /device page) and the /v1 hub of one factory,
 // whose bearers are sign-in tokens and, with TokenFiles, today's token files.
 // It imports no driver, gate, hook, gitx or tui package.
 package server
@@ -270,6 +271,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
+	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
+	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.Handle("/v1/", v1)
 	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn, Claim: claim}, nil
 }

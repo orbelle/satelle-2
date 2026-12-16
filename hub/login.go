@@ -70,6 +70,9 @@ type Discovery struct {
 	AuthorizationEndpoint string
 	TokenEndpoint         string
 	RevocationEndpoint    string // RFC 7009; empty when not advertised
+	// DeviceAuthorizationEndpoint is RFC 8628's, empty when the
+	// authorization server offers no device sign-in.
+	DeviceAuthorizationEndpoint string
 }
 
 func getJSON(ctx context.Context, c *http.Client, endpoint string, v any) error {
@@ -124,6 +127,7 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		AuthorizationEndpoint string   `json:"authorization_endpoint"`
 		TokenEndpoint         string   `json:"token_endpoint"`
 		RevocationEndpoint    string   `json:"revocation_endpoint"`
+		DeviceEndpoint        string   `json:"device_authorization_endpoint"`
 		Methods               []string `json:"code_challenge_methods_supported"`
 	}
 	if err := getJSON(ctx, c, asURL, &as); err != nil {
@@ -145,6 +149,12 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		}
 	}
 	d.AuthorizationEndpoint, d.TokenEndpoint, d.RevocationEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint, as.RevocationEndpoint
+	if as.DeviceEndpoint != "" {
+		if _, err := CheckLoginURL(as.DeviceEndpoint); err != nil {
+			return d, fmt.Errorf("authorization server endpoint: %w", err)
+		}
+		d.DeviceAuthorizationEndpoint = as.DeviceEndpoint
+	}
 	return d, nil
 }
 
@@ -290,7 +300,11 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	select {
 	case res = <-cb.done:
 	case <-wait.Done():
-		return Credential{}, fmt.Errorf("sign-in not completed: %w", wait.Err())
+		if ctx.Err() != nil {
+			return Credential{}, fmt.Errorf("sign-in not completed: %w", ctx.Err())
+		}
+		return Credential{}, fmt.Errorf("sign-in not completed: the browser did not reach this machine's loopback callback within %s; "+
+			"to sign in from a machine whose browser is elsewhere, run satelle login %s --device", timeout, HubURL(l.Hub))
 	}
 	if res.err != nil {
 		return Credential{}, res.err
@@ -335,6 +349,8 @@ type tokenReply struct {
 	ExpiresIn    int64  `json:"expires_in"`
 	RefreshToken string `json:"refresh_token"`
 	Principal    string `json:"principal"`
+	Kind         string `json:"kind"` // person or device
+	Host         string `json:"host"` // a device grant's host label
 }
 
 // expiry is when the access token lapses; zero when the reply names none.
@@ -398,11 +414,20 @@ func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, 
 	if err != nil {
 		return Credential{}, err
 	}
+	return tr.credential(d.Resource, KindPerson)
+}
+
+// credential is the hubs.toml entry of a successful reply for a grant of
+// kind.
+func (tr tokenReply) credential(resource, kind string) (Credential, error) {
 	if tr.Principal == "" {
 		return Credential{}, errors.New("signed in, but this account is " + ErrNotMember.Error())
 	}
+	if tr.Kind != "" && tr.Kind != kind {
+		return Credential{}, fmt.Errorf("token request: a grant of kind %q, want %q", tr.Kind, kind)
+	}
 	return Credential{
-		Resource: d.Resource, Principal: tr.Principal, Kind: KindPerson,
+		Resource: resource, Principal: tr.Principal, Kind: kind, Host: tr.Host,
 		AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken, Expires: tr.expiry(),
 	}, nil
 }

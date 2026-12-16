@@ -316,7 +316,7 @@ func TestCLICallbackRefusals(t *testing.T) {
 
 // AC4: a code redeems once, within 60 seconds, with its verifier and the
 // redirect_uri, client_id and resource of its request; the access token is
-// opaque, lasts 12h, is stored only as its SHA-256, never logged, and comes
+// opaque, lasts 1h, is stored only as its SHA-256, never logged, and comes
 // with the bound principal.
 func TestTokenEndpoint(t *testing.T) {
 	data := volume(t)
