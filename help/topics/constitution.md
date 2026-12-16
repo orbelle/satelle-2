@@ -37,7 +37,8 @@ HOW IT REACHES SESSIONS
 Always from the applied policy revision, read with git show, never from the working tree: an edit that is not
 applied is inert. A session receives the factory's, then its member's (the item's member for a driven session,
 the checkout's for an interactive one). satelle constitution [--member M] prints exactly that composed text, each
-part under a heading naming its file; with no --member, the factory's only. A joined checkout uploads the
+part under a heading naming its file; with no --member, the factory's only. Its last line states the composed
+text's size in bytes and how many constitution-overlap advisories the member's constitution draws. A joined checkout uploads the
 constitution files with the TOML declarations at policy apply, so the hub checks them as a local validate does.
 
 HOW IT CHANGES
@@ -59,4 +60,11 @@ satelle validate (and policy apply, locally and at the hub) errors, naming file,
 It advises (accept with satelle advisory accept KEY --why REASON):
 
 - no-constitution: the policy declares workflows and has no .satelle/constitution.md;
-- long-constitution: a constitution above 4 KB (it is in every prompt).
+- long-constitution: a constitution above 4 KB (it is in every prompt);
+- constitution-overlap: a bullet or sentence of a member's constitution repeats one of the factory's (remove it
+  from the member's: a session receives both), or one of another member's (it belongs in the factory's). Lines
+  are compared lower-cased with whitespace and punctuation collapsed; headings, fenced code, front matter and
+  lines under 40 characters are not. The advisory names both files, both lines and the text.
+
+The two levels are a strict split: the factory's owns the process and the rulings that span members; a member's
+says only what that repository is and is not, its own invariants and what to read first.

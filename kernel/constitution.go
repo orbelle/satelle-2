@@ -19,7 +19,8 @@ const FactoryConstitution = "constitution.md"
 // Constitution is one constitution file read from the policy: the factory's
 // (.satelle/constitution.md) or a member's
 // (.satelle/members/<member>/constitution.md). It is substrate: the kernel
-// never interprets the text, it checks the file and delivers it.
+// never interprets the text, it checks the file (its size, its front matter,
+// lines repeated across files) and delivers it.
 type Constitution struct {
 	// File is the file's path in the control repository, such as
 	// .satelle/constitution.md.
@@ -31,6 +32,9 @@ type Constitution struct {
 	Title, Summary string
 	// Text is the Markdown after the front matter.
 	Text string
+	// Line is the file's line on which Text begins, after the front matter
+	// and blank lines; zero (a record from before it was kept) reads as 1.
+	Line int `json:",omitempty"`
 	// Size is the file's size in bytes, front matter included.
 	Size int
 	// Invalid is the front matter's error, reported by Diagnose.
@@ -112,5 +116,5 @@ func (p Process) diagnoseConstitutions() Diagnostics {
 				"it is carried in every prompt, so its length costs every session", "shorten it below 4 KB, moving detail into principles it names"))
 		}
 	}
-	return out
+	return append(out, p.ConstitutionOverlaps()...)
 }
