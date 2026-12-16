@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -178,8 +179,14 @@ func printPlan(p *policy.Policy) {
 			for _, key := range s.Gates {
 				gates = append(gates, key+":"+string(kernel.EffectiveMode(mode, p.Gates[key].Mode)))
 			}
-			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q\n",
-				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates)
+			// An approval that needs a second reviewer when the weakening
+			// check before it reports findings (SPEC 13).
+			second := ""
+			if approvals := gate.SecondApprovals(p.Gates, f, station); len(approvals) > 0 {
+				second = fmt.Sprintf(" second-approval=%q (when weakening reports findings: a second reviewer of another family than the author's)", approvals)
+			}
+			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q%s\n",
+				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates, second)
 		}
 	}
 }
