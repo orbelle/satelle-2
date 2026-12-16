@@ -9,11 +9,13 @@ import (
 	"testing"
 )
 
-// TestSiteImportBoundary is AC1 (sto_eb06a162; SPEC 17.1, Appendix J): by
+// TestSiteImportBoundary is AC1 (sto_de0f854e; SPEC 17.1, Appendix J): by
 // go list -deps, cmd/satelle-site imports only site/, web/assets/ and the
-// standard library (no ledger, hub, server, session or secret package, and
-// nothing outside the standard library); satelle and satelle-dev import
-// nothing under site/; satelle-dev embeds web/assets as the site does.
+// standard library, plus help, the one embedded source of the help text AC4
+// renders, which itself imports only the standard library (so no ledger,
+// hub, server, session or secret package, and nothing outside the standard
+// library); satelle and satelle-dev import nothing under site/; satelle-dev
+// embeds web/assets as the site does.
 func TestSiteImportBoundary(t *testing.T) {
 	root := repoRoot(t)
 	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}} {{.Standard}}", "./cmd/satelle-site")
@@ -35,13 +37,24 @@ func TestSiteImportBoundary(t *testing.T) {
 		}
 		seen[rel] = true
 		switch {
-		case rel == "cmd/satelle-site", rel == "site", strings.HasPrefix(rel, "site/"), rel == "web/assets", strings.HasPrefix(rel, "web/assets/"):
+		case rel == "cmd/satelle-site", rel == "site", strings.HasPrefix(rel, "site/"), rel == "web/assets", strings.HasPrefix(rel, "web/assets/"), rel == "help":
 		default:
 			t.Errorf("AC1: cmd/satelle-site imports %s", path)
 		}
+		for _, banned := range []string{"ledger", "hub", "server", "session", "secret", "auth"} {
+			if strings.Contains(rel, banned) {
+				t.Errorf("AC1: cmd/satelle-site imports %s", path)
+			}
+		}
 	}
-	if !seen["site"] || !seen["web/assets"] {
-		t.Errorf("AC1: cmd/satelle-site should import site and web/assets: %v", seen)
+	if !seen["site"] || !seen["web/assets"] || !seen["help"] {
+		t.Errorf("AC1: cmd/satelle-site should import site, web/assets and help: %v", seen)
+	}
+	// help is admitted only as text: it must stay a standard-library leaf.
+	for _, p := range deps(t, root, "./help") {
+		if rel, ok := strings.CutPrefix(p, modulePath); ok && rel != "help" {
+			t.Errorf("AC1: help imports %s; the site may take help only while it imports nothing but the standard library", p)
+		}
 	}
 	for _, bin := range []string{"./cmd/satelle", "./cmd/satelle-dev"} {
 		sawAssets := false

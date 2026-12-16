@@ -140,8 +140,10 @@ func TestProduct(t *testing.T) {
 var helpBlock = regexp.MustCompile(`(?s)<pre class="help">(.*?)</pre>`)
 
 // TestDocs is AC4: /docs lists every satelle help topic, /docs/<topic>
-// renders the same text satelle help TOPIC prints, and the pages link the
-// repository's RUN.md, HOSTING.md and SPEC.md.
+// equals the help text of this build (what satelle help TOPIC prints, read
+// from the same embedded help/topics), and the pages link the repository's
+// RUN.md, HOSTING.md and SPEC.md. It compares against help at run time, so
+// another story's change to a topic changes both sides and cannot fail it.
 func TestDocs(t *testing.T) {
 	h := newSite(t)
 	rec := get(t, h, "/docs", nil)
@@ -152,7 +154,7 @@ func TestDocs(t *testing.T) {
 	repoLinks := []string{`href="` + site.DocsURL + `RUN.md"`, `href="` + site.DocsURL + `HOSTING.md"`, `href="` + site.DocsURL + `SPEC.md"`}
 	mustContain(t, "AC4", docs, repoLinks...)
 	if len(site.Topics()) != len(help.Order) {
-		t.Fatalf("AC4: %d generated topics, satelle help has %d", len(site.Topics()), len(help.Order))
+		t.Fatalf("AC4: the site has %d topics, satelle help has %d", len(site.Topics()), len(help.Order))
 	}
 	for _, name := range help.Order {
 		want, _ := help.Lookup(name)
@@ -174,6 +176,40 @@ func TestDocs(t *testing.T) {
 	}
 	if rec := get(t, h, "/docs/nope", nil); rec.Code != 404 {
 		t.Errorf("AC4: GET /docs/nope = %d, want 404", rec.Code)
+	}
+}
+
+// TestOneHelpSource is AC4: the site holds no copy of the help text. No
+// file in site/ (or under it) is generated or carries a go:generate step,
+// and site.Topics is help.Topics, topic for topic, so a change to a help
+// topic needs no regeneration here.
+func TestOneHelpSource(t *testing.T) {
+	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, mark := range []string{"Code generated", "go:generate"} {
+			if strings.Contains(string(src), mark) {
+				t.Errorf("AC4: site/%s holds %q: the help text must have one source, help/topics", path, mark)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := site.Topics(), help.Topics()
+	if len(got) != len(want) {
+		t.Fatalf("AC4: the site has %d topics, satelle help has %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("AC4: topic %d is %q on the site, %q in satelle help", i, got[i].Name, want[i].Name)
+		}
 	}
 }
 

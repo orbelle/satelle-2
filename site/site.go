@@ -2,11 +2,11 @@
 // public landing, product and docs pages of satelle.dev. It is stateless:
 // no secrets, no database, no sessions and no cookies, and every page is
 // rendered once at start, so no page differs by who asks. It imports only
-// web/assets and the standard library; the help topics are generated into
-// help_gen.go at build time (go generate), not imported.
+// web/assets, help and the standard library. The help topics come from the
+// help package, whose go:embed of help/topics is the one source satelle help
+// TOPIC prints too: there is no generated copy to keep in step, so a change
+// to a topic changes the site's pages in the same build.
 package site
-
-//go:generate go run ./helpgen
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -71,19 +72,14 @@ type Config struct {
 	Version string // the footer's version stamp
 }
 
-// Topic is one help topic as satelle help prints it.
-type Topic struct {
-	Name, Summary, Body string
-}
-
-// Topics returns the help topics generated into help_gen.go, in the order
-// satelle help lists them.
-func Topics() []Topic { return append([]Topic(nil), helpTopics...) }
+// Topics returns the help topics as satelle help lists them, read from the
+// help package's embedded text (the source satelle help TOPIC prints).
+func Topics() []help.Topic { return help.Topics() }
 
 // Paths returns the path of every page the site serves, in nav order.
 func Paths() []string {
 	out := []string{"/", "/product", "/docs"}
-	for _, t := range helpTopics {
+	for _, t := range Topics() {
 		out = append(out, "/docs/"+t.Name)
 	}
 	return out
@@ -102,8 +98,9 @@ func New(cfg Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	helpTopics := Topics()
 	if len(helpTopics) == 0 {
-		return nil, errors.New("no help topics generated (go generate ./site)")
+		return nil, errors.New("no help topics in this build")
 	}
 	pages := map[string]page{}
 	render := func(path string, status int, t *template.Template, active, title string, data map[string]any) error {

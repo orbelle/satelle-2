@@ -13,11 +13,11 @@ build:
 build-server: build
 
 # build-site builds satelle-site, the public site (SPEC 17.4.2), stamped from
-# satelle-site.version; go generate ./site first refreshes its help pages.
+# satelle-site.version. Its docs pages read the help package directly, so
+# there is nothing to generate first.
 SITE_VERSION := $(shell sed -n 's/^satelle-site\.version:[[:space:]]*//p' .version)
 build-site:
 	@test -n "$(SITE_VERSION)" || { echo "no satelle-site.version in .version" >&2; exit 1; }
-	go generate ./site
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(SITE_VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-site
 
 dist:
