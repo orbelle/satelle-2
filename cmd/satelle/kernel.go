@@ -48,6 +48,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":   showCommand, "constitution": constitutionCommand,
+		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil

@@ -811,6 +811,11 @@ Numbers in parentheses are SPEC sections.
     Setup      satelle init | install --harness LIST | member add NAME --checkout P --worktrees W
                satelle pack list | show NAME | add NAME... [--set K=V] [--dry-run]
                satelle validate [--rev REV] [--plan] | doctor [--live] [--agents] [--fix] | help [TOPIC] [--json]
+               satelle factory doctor [--json] [--root DIR]   read-only: this host's control checkout, substrate,
+                                                              members, agent CLIs and hub, each with its fix
+               satelle factory setup [--clone] [--root DIR]   an existing factory on a new host: member entries and
+                                                              clones, harness rules; prints what needs a person.
+                                                              init creates a new factory; setup never does (4.1)
                satelle policy apply REV [--branch B]   the owner; refused once a workflow with an apply station is applied
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
