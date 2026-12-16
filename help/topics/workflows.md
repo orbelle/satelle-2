@@ -52,7 +52,7 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
-      reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: never), restart = "2026-12-16"
+      reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
       (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
       (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
 
@@ -173,7 +173,11 @@ release, POST-LAND COMMANDS) takes effect without a person restarting it. The ap
     restart = "2026-12-16"          # change it (with "policy" in reload) to ask serve to re-execute
     member = "app"                  # optional: whose main satelle status compares with the running build
 
-Unset reload never re-executes (the default). The check runs strictly between sweeps, never during a sweep or a
+Unset reload means reload = ["binary", "policy"] (the default), so a rebuilt or updated satelle takes effect with no
+one restarting serve, and serve never runs an older build than the CLI and hooks that share its executable. Set
+reload = [] to opt out: serve then never re-executes. An explicit list is taken as written. satelle doctor and satelle
+status print the effective reload and whether it is the default or declared (reload: binary, policy (default)); doctor
+warns when binary is not in it. The check runs strictly between sweeps, never during a sweep or a
 train step. The executable is the file serve was started from, compared by its content digest; nothing names a
 repository, member, station or build command. Before re-executing, serve verifies the replacement: a regular,
 executable, non-empty file whose "satelle version" answers as Satelle 2. A missing, non-executable, truncated or
@@ -227,7 +231,8 @@ launcher does not expand; any station type this build cannot perform (below); a 
 than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station; [driver] restart set without "policy" in reload.
+no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
+[driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)
 

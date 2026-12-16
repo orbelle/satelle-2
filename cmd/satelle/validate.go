@@ -11,7 +11,9 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
@@ -177,8 +179,14 @@ func printPlan(p *policy.Policy) {
 			for _, key := range s.Gates {
 				gates = append(gates, key+":"+string(kernel.EffectiveMode(mode, p.Gates[key].Mode)))
 			}
-			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q\n",
-				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates)
+			// An approval that needs a second reviewer when the weakening
+			// check before it reports findings (SPEC 13).
+			second := ""
+			if approvals := gate.SecondApprovals(p.Gates, f, station); len(approvals) > 0 {
+				second = fmt.Sprintf(" second-approval=%q (when weakening reports findings: a second reviewer of another family than the author's)", approvals)
+			}
+			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q%s\n",
+				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates, second)
 		}
 	}
 }
@@ -252,4 +260,35 @@ func permissionMode(argv []string) string {
 		}
 	}
 	return "default"
+}
+
+// validationChecks runs satelle validate's checks of the policy at rev (""
+// for the working tree) and returns what they find as diagnostics (satelle
+// factory doctor): the policy files' errors and the advisories the owner has
+// not accepted, the hook promotion evidence in ledger, and the claude harness
+// files' drift. p is nil when the policy has errors; err is set only when rev
+// cannot be read at all. It writes nothing.
+func validationChecks(repo, rev string, auth kernel.Authority, ledger *factory.State) (p *policy.Policy, ds kernel.Diagnostics, err error) {
+	p, ds, err = policy.Validate(repo, rev, auth)
+	var isAccepted func(string) bool
+	if ledger != nil {
+		isAccepted = ledger.IsAccepted
+	}
+	ds, _ = ds.Unaccepted(isAccepted)
+	if err != nil {
+		var d kernel.Diagnostic
+		switch {
+		case ds.HasErrors():
+			return nil, ds, nil
+		case errors.As(err, &d):
+			return nil, append(ds, d), nil
+		}
+		return nil, ds, err
+	}
+	ds = append(ds, factory.CheckHookPromotion(ledger, p.Process)...)
+	if err := validateHarness(repo, rev, p); err != nil {
+		ds = append(ds, kernel.Diagnostic{Severity: kernel.SeverityError, File: hook.SettingsFile, Location: "file", Message: err.Error(),
+			Consequence: "satelle validate and policy apply refuse this revision", Suggestion: harnessFix + " in a process story"})
+	}
+	return p, ds, nil
 }

@@ -74,29 +74,50 @@ func memberCommand(args []string, g globals) error {
 	if !slices.Contains(declared, name) {
 		return refused(fmt.Errorf("member %q is not declared (members: %s)", name, strings.Join(declared, ", ")))
 	}
-	co, err := filepath.Abs(*checkout)
+	top, wt, err := placeMember(*checkout, *worktrees)
 	if err != nil {
 		return err
 	}
-	top, err := gitx.TopLevel(co)
-	if err != nil {
-		return refused(fmt.Errorf("%s is not a git checkout: %w", co, err))
-	}
-	wt, err := filepath.Abs(*worktrees)
+	path, err := writeMemberEntry(project, name, top, wt)
 	if err != nil {
 		return err
+	}
+	fmt.Printf("member %s: checkout %s, worktrees under %s (%s)\n", name, top, wt, path)
+	return nil
+}
+
+// placeMember checks a member's place on this host as member add does: the
+// checkout is a Git top level and the worktree root is outside it. It returns
+// the checkout's physical top level and the absolute worktree root.
+func placeMember(checkout, worktrees string) (top, wt string, err error) {
+	co, err := filepath.Abs(checkout)
+	if err != nil {
+		return "", "", err
+	}
+	if top, err = gitx.TopLevel(co); err != nil {
+		return "", "", refused(fmt.Errorf("%s is not a git checkout: %w", co, err))
+	}
+	if wt, err = filepath.Abs(worktrees); err != nil {
+		return "", "", err
 	}
 	if rel, err := filepath.Rel(top, wt); err == nil && filepath.IsLocal(rel) {
-		return refused(fmt.Errorf("the worktree root %s is inside the checkout %s; put it beside it (for example %s-wt)", wt, top, top))
+		return "", "", refused(fmt.Errorf("the worktree root %s is inside the checkout %s; put it beside it (for example %s-wt)", wt, top, top))
 	}
+	return top, wt, nil
+}
+
+// writeMemberEntry records member name's checkout and worktree root in the
+// project's machine-local members.local.toml, keeping every other entry, and
+// returns the file's path (satelle member add and satelle factory setup).
+func writeMemberEntry(project, name, top, wt string) (string, error) {
 	path := filepath.Join(project, "members.local.toml")
 	file := map[string]any{}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := toml.Unmarshal(data, &file); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			return "", fmt.Errorf("%s: %w", path, err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
 	members, _ := file["members"].(map[string]any)
 	if members == nil {
@@ -106,13 +127,12 @@ func memberCommand(args []string, g globals) error {
 	file["members"] = members
 	data, err := toml.Marshal(file)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.WriteFile(path, append([]byte("# Machine-local: where members live on this host (satelle member add). Not tracked.\n"), data...), 0o644); err != nil {
-		return err
+		return "", err
 	}
-	fmt.Printf("member %s: checkout %s, worktrees under %s (%s)\n", name, top, wt, path)
-	return nil
+	return path, nil
 }
 
 // declaredMembers are the members of the applied policy, or before the first

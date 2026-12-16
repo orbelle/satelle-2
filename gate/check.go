@@ -222,6 +222,9 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 		case "fields":
 		case "scope":
 			c.scope = writerScope(flow, it.Station)
+		case "weakening":
+			// Compares the applied policy with the revision's (weakening.go).
+			c.applied = p
 		case "":
 			c.command = p.Members[it.Member].Commands[g.Command]
 			if strings.TrimSpace(c.command) == "" {
@@ -242,7 +245,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 }
 
 // Only command checks queue, each on its resource's slot (the default host
-// check slot when it names none). Builtin checks (fields, scope) are quick and
+// check slot when it names none). Builtin checks (fields, scope, weakening) are quick and
 // read-only, so they run without holding any slot. Consecutive command checks
 // on one resource share one admission and report that same delay, outside their
 // timeout; a suite holds at most one slot at a time, so suites taking
@@ -346,6 +349,7 @@ type check struct {
 	mode          kernel.Mode
 	scope         kernel.Scope
 	timeout       time.Duration
+	applied       *policy.Policy // the applied policy, for the weakening builtin
 }
 
 func (c check) digest() string {
@@ -371,6 +375,9 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 			return unavailable(r, "launch", err)
 		}
 		return scopeOutput(r, c.scope, paths)
+	}
+	if c.definition.Builtin == "weakening" {
+		return weakeningOutput(r, c.applied, repo)
 	}
 	return c.detached(ctx, control, repo, r)
 }

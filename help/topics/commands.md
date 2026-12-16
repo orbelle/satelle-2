@@ -10,7 +10,46 @@ Every command, grouped; global flags go before the command.
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
-    satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner
+    satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
+                                                   init creates a new factory (a new ledger); in a clone of an
+                                                   existing factory (tracked satelle.toml, no runtime/) it refuses
+                                                   and names satelle login and satelle factory setup instead
+    satelle factory doctor [--json] [--root DIR]   check, read-only, everything this host needs to run the factory
+                                                   whose control checkout this is; one line per check: pass, warn
+                                                   or fail, its subject and, for warn and fail, the command that
+                                                   fixes it. Checks: control (origin = [members.self] origin, the
+                                                   applied revision is a commit here, HEAD is it, .satelle/ has no
+                                                   uncommitted change); substrate (satelle validate's checks at the
+                                                   applied revision, or HEAD before the first apply, and absolute
+                                                   paths in member commands this host lacks: use {scripts}); member
+                                                   (each member's members.local.toml entry, checkout, origin and
+                                                   worktree root; uncommitted changes, main ahead of origin's);
+                                                   agent (each agent a station or roster names: its launch program
+                                                   found, or missing with or without another installed agent);
+                                                   hub (answers a HEAD request within 10s, the checkout's sign-in or
+                                                   token file, the driver principal's device grant; or "local hub:
+                                                   this host is the hub"; or "not joined"); harness and service
+                                                   print "not checked" until their stories land. Writes nothing.
+                                                   Exits 1 when a check fails, else 0. --json prints one object
+                                                   with host, os, arch, version, commit and checks, each check
+                                                   with check, subject, status, detail, fix (status pass, warn or
+                                                   fail; fix "" on a pass), and exits as the text form does
+    satelle factory setup [--clone] [--root DIR]   prepare this host for an existing factory (never creates a ledger,
+                                                   policy or principal: init creates a new factory, setup prepares
+                                                   an existing one on a new host). For each member missing from
+                                                   members.local.toml: a checkout at ROOT/NAME whose origin matches
+                                                   is recorded (worktrees ROOT/NAME-wt, created); otherwise it prints
+                                                   git clone ORIGIN ROOT/NAME, or with --clone clones it at its main
+                                                   (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode; never into a
+                                                   non-empty directory). An entry pointing elsewhere is kept and
+                                                   reported. ROOT defaults to the control checkout's parent. With
+                                                   an applied policy it runs satelle install --harness for each
+                                                   harness the agents use whose CLI is installed. It prints, never
+                                                   runs, what needs a person: satelle login, the driver's device
+                                                   grant, Git credentials, satelle service install, lingering and
+                                                   policy apply; then the doctor's summary. Exits 1 when a clone or
+                                                   install failed, 2 when the doctor still fails, 0 when it passes;
+                                                   a second run changes nothing
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
@@ -60,6 +99,9 @@ Harness (satelle help hooks)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
+    satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
+                                                   holds (one line each; writes no ledger; commit the removal)
+    satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON
                                                    the owner closes a parked or waiting story whose work reached
@@ -97,11 +139,20 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    it starts nothing new, renews each live session's lease once,
                                                    leaves the sessions running for the next serve to adopt and
                                                    exits 0.
-                                                   With [driver] reload it re-executes itself between sweeps
+                                                   By default ([driver] reload unset: binary and policy; reload
+                                                   = [] opts out) it re-executes itself between sweeps
                                                    when its executable's content changes (binary) or the applied
                                                    restart changes (policy), after verifying the new file and
                                                    letting the train pass and reviews settle; live sessions are
-                                                   handed over, not stopped (satelle help workflows)
+                                                   handed over, not stopped (satelle help workflows).
+                                                   One serve runs per factory per host: it claims runtime
+                                                   serve.lock (a lock the kernel releases however serve ends, so a
+                                                   killed serve's files never block the next). A second satelle
+                                                   serve, with or without --once, exits non-zero before its first
+                                                   sweep, naming the running serve's pid; that serve and its
+                                                   sessions carry on. To restart a serve use satelle serve --drain,
+                                                   or satelle service restart when a unit runs it. A reload keeps
+                                                   the claim through the re-execution
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
                                                    exits 0 once its sessions, reviews and train pass finish (an

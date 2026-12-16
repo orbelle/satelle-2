@@ -139,6 +139,49 @@ blank install's manifest (no rules generated yet) is regenerated in place at
 the first apply, for the owner to commit with the bootstrap. See `satelle
 help policy`.
 
+## Add a host to a factory
+
+Use `satelle init` only to create a new factory: it starts a new ledger
+owned by the person running it. To run an existing factory on another host
+(a remote machine such as nuc-agents, set up over ssh), clone its control
+repository and use `satelle factory setup`, which never creates a ledger,
+policy or principal. In such a clone `satelle init` refuses and points here.
+
+```bash
+git clone git@github.com:ORG/FACTORY.git && cd FACTORY   # the control repository
+satelle login URL                       # sign in and join this checkout to the factory's hub
+satelle factory setup --clone           # clone the members beside it, write members.local.toml, install the harness rules
+satelle login URL --device --as PRINCIPAL   # the driver principal's device grant; a person with role owner approves it
+satelle service install                 # run satelle serve as a user service (service-01; until then start it yourself)
+satelle factory doctor                  # every check passes before this host claims a story
+```
+
+`satelle factory setup` makes only the fixes that need no person: for each
+member it records a checkout at `ROOT/NAME` whose origin matches (ROOT is
+`--root DIR`, by default the control checkout's parent; story worktrees go
+under `ROOT/NAME-wt`), and with `--clone` it clones a missing member from
+its declared origin at its main. Git never prompts (`GIT_TERMINAL_PROMPT=0`,
+ssh in batch mode), so a clone that needs credentials fails and is reported
+with its command; clone it yourself and run setup again. It never clones into
+a non-empty directory and never changes an entry that points elsewhere. Once
+the checkout has joined a hub with an applied policy, setup also runs
+`satelle install --harness claude` when the claude CLI is installed. Everything
+that needs a person (sign-in, the device grant, joining a hub, Git
+credentials, the service, `loginctl enable-linger USER`, policy apply) is
+printed as the exact command. Setup ends with the doctor's summary and exits
+0 when the doctor passes, 2 when it still fails on a step left for a person
+and 1 when a clone failed; running it again changes nothing.
+
+`satelle factory doctor` is read-only: it checks the control checkout
+(origin, applied revision, HEAD, uncommitted substrate changes), the
+substrate at the applied revision (`satelle validate`'s checks and absolute
+host paths in member commands), each member's checkout, origin and worktree
+root, the agent CLIs the stations and rosters name, and the hub (reachable,
+signed in, the driver's device grant). Each warn or fail names the command
+that fixes it. `--json` prints the same report for a program, such as the
+hub's registered hosts. Nothing runs on a timer: run the doctor when the host
+or the factory changes.
+
 ## Adapter and operating limits
 
 The station executable reads one JSON `factory.Item` on stdin and writes one

@@ -170,6 +170,37 @@ func cachedDriverBuild(s *factory.State, project string) *frame.Driver {
 	return &c
 }
 
+// reloadCache keeps the effective reload of the last applied revision read:
+// a committed revision never changes, and satelle tui builds a frame every
+// second.
+var reloadCache struct {
+	sync.Mutex
+	key, summary string
+}
+
+// appliedReload is the applied policy's effective [driver] reload and
+// whether it is the default or declared ("binary, policy (default)"), read
+// at the applied revision in the control checkout; empty with no project,
+// no applied policy, or a policy that cannot be read.
+func appliedReload(s *factory.State, project string) string {
+	if project == "" || s == nil || s.Policy == nil || s.Policy.Revision == "" {
+		return ""
+	}
+	control := filepath.Dir(project)
+	key := control + " " + s.Policy.Revision
+	reloadCache.Lock()
+	defer reloadCache.Unlock()
+	if reloadCache.key == key {
+		return reloadCache.summary
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return ""
+	}
+	reloadCache.key, reloadCache.summary = key, pol.Driver.ReloadSummary()
+	return reloadCache.summary
+}
+
 // landings is the last landed revision of each member's release
 // candidates, and the member of the last landing overall.
 type landings struct {
