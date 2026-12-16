@@ -3,6 +3,7 @@ package help
 import (
 	"io/fs"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -430,6 +431,49 @@ func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
 		for _, want := range wants {
 			if !strings.Contains(flat, strings.Join(strings.Fields(want), " ")) {
 				t.Errorf("satelle help %s lacks %q", topic, want)
+			}
+		}
+	}
+}
+
+// sto_10b5dbf6 AC7: satelle help workflows (DRIVER SELF-RELOAD), the
+// kernel/process.go comment on Driver.Reload and docs/SPEC.md 22.1 state the
+// new default (unset reload means binary and policy) and reload = [] as the
+// opt-out, and no longer say unset never re-executes.
+func TestReloadDefaultAndOptOutAreDocumented(t *testing.T) {
+	topic, ok := Lookup("workflows")
+	if !ok {
+		t.Fatal("no workflows topic")
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	_, after, _ := strings.Cut(topic.Body, "DRIVER SELF-RELOAD\n")
+	section, _, _ := strings.Cut(after, "DIAGNOSTICS")
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	_, spec, _ := strings.Cut(read("../docs/SPEC.md"), "### 22.1 ")
+	spec, _, _ = strings.Cut(spec, "\n### ")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help workflows":    {section, []string{`Unset reload means reload = ["binary", "policy"] (the default)`, "reload = [] to opt out: serve then never re-executes", "reload: binary, policy (default)"}},
+		"kernel/process.go": {strings.ReplaceAll(read("../kernel/process.go"), "//", ""), []string{`Unset (nil, the default) reads as ["binary", "policy"]`, "reload = [] (empty, not nil) opts out and never re-executes"}},
+		"docs/SPEC.md 22.1": {spec, []string{"*Reload is on by default.*", `An unset [driver] reload reads as ["binary", "policy"]`, "reload = [] opts out (serve never re-executes)", "reload: binary, policy (default)"}},
+	} {
+		body := flat(c.body)
+		for _, want := range c.wants {
+			if !strings.Contains(body, flat(want)) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+		for _, stale := range []string{"Unset reload never re-executes", "Empty (the default) never re-executes", "leave reload unset to never re-execute"} {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s still says %q", where, stale)
 			}
 		}
 	}
