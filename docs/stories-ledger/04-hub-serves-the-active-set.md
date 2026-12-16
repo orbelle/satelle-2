@@ -13,8 +13,9 @@ event and is used to join (replica/sync.go initial).
 ## Acceptance criteria
 
 1. Given a protocol 2 client, when it asks GET /v1/events?after=N&fold=active and the page reaches the head, then the
-   reply carries the active fold: the header, the active set's items in full, a stub per other item (ID, station, title,
-   done or cancelled), the manifest, Pinned(s) and the seal 2 integrity, and VerifyPartial (02) accepts it.
+   reply carries the active fold: the header, the active set's items in full, a stub per other item (ID, kind, station as
+   SPEC 7.1 decision 1 defines it, title, done or cancelled), the manifest, Pinned(s) and the seal 2 integrity, and VerifyPartial (02) accepts it, each stub
+   against its stub digest.
 2. Given GET /v1/items/<id>?at=N, then the reply carries the item at the hub's head, its manifest digest, every event
    whose subject it is (envelope and hash, oldest first) and the blob digests its fields and events cite with their
    sizes; an unknown item is 404, and a principal that cannot pull is refused as for a pull.

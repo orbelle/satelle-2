@@ -305,9 +305,12 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
    whose subject it is, and its blobs. Blobs come from the hub on first read and are kept while the item is in the
    active set; a replica that runs a driver (satelle serve or satelle work, joined) fetches them at pull, so gates,
    judges and prompts work offline (decision 5). Every other item is held **only as a stub: its ID, station, title and
-   item digest** (decision 4), with whether it is done or cancelled (a bootstrap story is done at station backlog) and
-   the chain index rows of its events (decision 3). Beside items, a replica holds the ledger's header (schema, hub ID,
-   sequence, config, authority, applied policy, accepted advisories, and a v2 ledger's requests, candidates and goals)
+   item digest** (decision 4), with its kind (story, candidate, request: State.Stories and the frame select by it) and
+   whether it is done or cancelled (a bootstrap story is done at station backlog), and the chain index rows of its
+   events (decision 3). The stub's station is the one the item finished at as the frame shows it: a done item's
+   route's final station (empty without a route), a cancelled item's station. Nothing else of a finished item is held:
+   its member, labels, criteria, rejections and route are fields, fetched with the rest (decision 5). Beside items, a
+   replica holds the ledger's header (schema, hub ID, sequence, config, authority, applied policy, accepted advisories, and a v2 ledger's requests, candidates and goals)
    and, in full, the *pinned* events: every event whose subject is not an item (init, principal.add, policy.apply,
    store.seal, advisory.accept, ledger.upgrade, replica.diverged) except observe.anchor, of which only the latest
    (decision 6), escape
@@ -332,11 +335,11 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
 
    | Reader | Reads today | Under the active set |
    |---|---|---|
-   | frame.Build (frame/frame.go; satelle status, tui, story list) | every story and legacy item, finished included; session.seen on a blank install; would_refuse count per subject; last claim per subject; story.new and submit by actor for --mine; up to five recent events per row not done | finished rows from stubs (ID, title, station, done or cancelled); a finished row carries no events (a cancelled row loses the recent events it shows today); would_refuse counts from the chain, which keeps only gate and commit would-refuse, all item-bound (decision 6); last claim and --mine from index rows (op, item, actor); recent events from active items' bodies, now kernel events only since hook.run and tripwire leave the chain; a blank install is its own hub and reads session.seen from the log |
+   | frame.Build (frame/frame.go; satelle status, tui, story list) | every story and legacy item, finished included, with its Member, Tags, Category, Criteria count, Rejections (Round and the total), Route (for a done item, Station is the route's final station or empty, frame/frame.go:519-534); session.seen on a blank install; would_refuse count per subject; the last claim's Host, Session and ActorKind for a leased row's Who; story.new and submit by actor for --mine; up to five recent events per row not done | an active row exactly as today. A finished row from its stub: ID, kind, title, done or cancelled, and the station it finished at, which the hub puts in the stub as frame shows it today (a done item's route's final station or empty, a cancelled item's station), so the STATE and STATION columns are unchanged; Progress 1 for done. A finished row has no Member, Tags, Category, Criteria count, Round, Rejections or Route (zero or empty) and no events (a cancelled row loses the recent events it shows today); these are the stated differences, and satelle story list --all (cmd/satelle/stories.go; ledger story 03) builds the rows from the hub's full fold (GET /v1/snapshot, kept for such reads) for a listing or a --tag or --category filter over finished stories; on the hub host the store holds everything and the rows are as today. would_refuse counts per subject from the chain index rows (op, item), in the chain only: after ledger-07 that is gate and commit would-refuses, all item-bound, plus the hook would-refuses chained before it (decision 6); this count never reads the observation log, on the hub host or a replica. The last claim's Host, Session and ActorKind are read only for a row whose lease is live, which is an active item, so from that item's held claim event bodies; --mine from index rows (op, item, actor). Recent events from active items' bodies, now kernel events only since hook.run and tripwire leave the chain. A blank install is its own hub and lists its sessions from the log |
    | frame.candidates, frame.approvals | train.open and request.new of unfinished items | active set suffices |
    | State.Stories (factory/intake.go) | every story, ordered by story.new | stubs plus active items, ordered by the story.new index row |
    | tui/render.go | the frame's Story.Events only | active set suffices |
-   | hook context (hook/claude.go; SessionStart, prompt) | count of session.seen; len(Stories) | session count from the latest observe.anchor's running totals (decision 6); stories from items and stubs |
+   | hook context (hook/claude.go; SessionStart, prompt) | count of session.seen; len(Stories) | session count: the session.seen index rows chained before ledger-07 plus the latest observe.anchor's running total of session.seen (decision 6), so it is the count as of the latest anchor; stories from items and stubs (kind) |
    | State.Escaped via hook mode (PreToolUse) | escape events by a person | pinned while the window is open |
    | hook bind, attribute, lease checks (hook/lease.go) | the leased item | active set suffices |
    | State.Evidence, CheckHookPromotion via satelle validate (cmd/satelle/validate.go) | classify, hook.run, would_refuse, refused per harness, distinct items including finished | the hub computes the evidence from the chain and the log; validate on a replica asks the hub (GET /v1/observations); offline it says the evidence is unavailable and leaves the check to apply at the hub, which runs it in the transaction as today |
@@ -359,7 +362,7 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
    SQLite database (decision 7; measured by building that schema from the copy, with hook observations moved to the
    log): items 540,672 (active bodies and 84 stubs), held event bodies 1,204,224, chain index 544,768 (5,218 rows with
    its item index; the pinned events and the two last landed candidates with the stories they carried, about 140 KB,
-   are not in the model). Today's full copy is about 6.69 MB, and 63.6 MB of blobs would be on top if it held them. Without decision
+   are not in the model; nor are decision 4's stub digests, about 9 KB more in the manifest). Today's full copy is about 6.69 MB, and 63.6 MB of blobs would be on top if it held them. Without decision
    6 it would be 2,732,032 (7,568 index rows). Join, compaction and the fetch keep it there as the factory
    ages: it grows with the work in flight and by about 104 bytes per chain event.
 
@@ -395,21 +398,24 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
 4. **The seal binds a manifest of item digests (seal 2).** Today's seal is sha256(head hash || JSON of the state
    without events) (factory/store.go integrityOf, snapshotDigest), so it can be checked only with every item. Seal 2:
    - item digest = "sha256:" + hex(sha256(JSON of the Item as stored));
-   - manifest = every item's ID and digest, sorted by ID, held as State.Manifest;
+   - stub digest = "sha256:" + hex(sha256(JSON of the item's stub {id, kind, station, title, finished})), where
+     finished is done, cancelled or empty and station is an active item's station or, for a finished one, the station
+     decision 1 defines; every item has one, so a stub is bound by the seal as a held item is;
+   - manifest = every item's ID, item digest and stub digest, sorted by ID, held as State.Manifest;
    - header = the state without Items, Events, Integrity and Manifest;
    - Integrity = "sha256:" + hex(sha256("seal 2\n" || head hash || "\n" || JSON of the header || "\n" || one line
-     "<id> <digest>\n" per manifest entry)).
+     "<id> <item digest> <stub digest>\n" per manifest entry)).
 
-   A replica checks the seal over the header and manifest it holds, each held item against its manifest digest when it
-   reads it, and any item it fetches later against the manifest at its head. The first write of a binary that knows
-   seal 2 records store.seal with {"seal":2} and seals every later state with it; checkIntegrity reads the version from
+   A replica checks the seal over the header and manifest it holds, each held item against its item digest and each
+   stub against its stub digest when it reads it, and any item it fetches later against the manifest at its head. The
+   first write of a binary that knows seal 2 records store.seal with {"seal":2} and seals every later state with it; checkIntegrity reads the version from
    State.Seal (absent: seal 1) and checks either, so ledgers written before stay readable. Cost per write: a transaction
    already marshals the whole state to detect a no-op (factory/ledgerstore.go attempt, sealedBytes), so the bytes
    hashed are the same as today's (about 1.05 MB of items here), hashed per item; the stored state grows by the
-   manifest (127 entries, about 11 KB here). Hashing only the items a transaction changed is an optimisation behind the
-   parity suite, not part of the design. A replica's check on load falls from parsing 6.7 MB and hashing 7,568 events
-   (41 to 49 ms measured at the hub for 5.4 MB) to the seal over about 20 KB of header and manifest, plus each held item
-   as it is read.
+   manifest (127 entries of about 157 bytes, about 20 KB here). Hashing only the items a transaction changed is an
+   optimisation behind the parity suite, not part of the design. A replica's check on load falls from parsing 6.7 MB and hashing 7,568 events
+   (41 to 49 ms measured at the hub for 5.4 MB) to the seal over about 29 KB of header and manifest, plus each held item
+   or stub as it is read.
 
 5. **The fetch.** GET /v1/items/<id>?at=<seq>, under the same credentials as a pull, returns {protocol, hub, head,
    item, digest, events, blobs}: the item's fields as stored, its manifest digest, every event whose subject it is
@@ -431,12 +437,12 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
    held at the hub; run online for fields, gates and evidence"; it exits 0, and --json carries "held": "stub". An
    active item's blobs not yet fetched print as "at the hub" offline, as "not on this machine" today.
 
-6. **Hook observations leave the chain for a hub-side observation log** (ledger-07, adopted with two revisions). Per
+6. **Hook observations leave the chain for a hub-side observation log** (ledger-07, adopted with three revisions). Per
    operation, with counts at head 7,568 (the story's at 6,714 in brackets) and what reads it:
 
    | Operation | Count, bytes | Binding | Readers | Decision |
    |---|---|---|---|---|
-   | would_refuse from hooks | 1,731, 1.53 MB (1,649, 1.45 MB) | a harness session: 1,647 of the story's 1,649 name no item, from 47 sessions none bound to a lease; 1,519 are the outside-checkout rule on operator sessions | promotion, observe report, classify, frame count | log |
+   | would_refuse from hooks | 1,731, 1.53 MB (1,649, 1.45 MB) | a harness session: 1,647 of the story's 1,649 name no item, from 47 sessions none bound to a lease; 1,519 are the outside-checkout rule on operator sessions | promotion, observe report, classify; the frame's count today (2 of the 1,649 name an item), which reads the chain only after (revision c) | log |
    | would_refuse from gates and satelle commit | 23 (21) | the item | the same; it would hold or return the item | chain, unchanged |
    | refused (enforce) bound to a lease | 0 | the lease's item | 9.5's hold after jidoka.refusals refusals | chain, on the item |
    | refused from an unbound session | 0 | a session | promotion, observe report | log |
@@ -463,19 +469,25 @@ facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compac
    SQLite store as an append-only table, Postgres as hub_observations (22.4).
 
    **Every would-refuse stays countable.** Promotion (State.Evidence and CheckHookPromotion, in policy apply's
-   transaction at the hub), satelle status --observe (observe.Report) and the frame's counts read the chain events
-   recorded before the change and the log after, as one sequence (ledger-07 AC 6). satelle classify takes an
-   observation ID for a logged would-refuse (a classify event in the chain naming the ID and line hash) and a chain
-   sequence for one in the chain, as today; classification stays one by one. Off the hub host, status --observe,
+   transaction at the hub) and satelle status --observe (observe.Report) read the chain events recorded before the
+   change and the log after, as one sequence (ledger-07 AC 6). The frame's per-story would-refuse count does not: it
+   counts would_refuse in the chain only, on the hub host and on a replica alike (decision 2), so it shows the gate and
+   commit would-refuses that hold or return an item and the hook ones chained before the change; of the story's 1,649
+   hook would-refuses only 2 named an item, so a story row loses almost nothing, and the full count per item is in
+   satelle status --observe ID. satelle classify takes an observation ID for a logged would-refuse (a classify event
+   in the chain naming the ID and line hash) and a chain sequence for one in the chain, as today; classification stays
+   one by one. Off the hub host, status --observe,
    validate's promotion check and classify go to the hub: GET /v1/observations returns the observe report and each
    harness's promotion evidence, computed at the hub, and classify is the existing hub command. **Replicas and agent
    sessions never hold the log**: the outbox only carries observations to it, and a replica keeps only the latest
-   anchor, whose running totals give the SessionStart "sessions recorded" count and the tui's totals.
+   anchor (a pinned event), whose running total of session.seen, added to the session.seen rows chained before the
+   change, gives the SessionStart "sessions recorded" count. Nothing else on a replica reads the anchor's totals.
 
-   **ledger-07 (sto_dc54c163) is adopted, with two revisions** to make before it is picked, or to carry in ledger story
-   08 if it lands as written: (a) observe.anchor also carries the running total per operation (its AC 4 has only the
-   count since the previous anchor); (b) a late refused from the outbox under a lease goes to the chain on that item
-   (its AC 3 sends every outbox observation to the log). The parts it leaves out of scope, the log in the SQLite and
+   **ledger-07 (sto_dc54c163) is adopted, with three revisions** to make before it is picked, or, if it lands as
+   written, to carry in ledger story 03 (revision c, its AC 5) and story 08 (a and b): (a) observe.anchor also carries the running total per operation (its AC 4 has only
+   the count since the previous anchor); (b) a late refused from the outbox under a lease goes to the chain on that
+   item (its AC 3 sends every outbox observation to the log); (c) the frame's per-story would-refuse count reads the
+   chain only, so it is the same on a replica as at the hub (its AC 6 has the frame read the chain and the log). The parts it leaves out of scope, the log in the SQLite and
    Postgres stores and reading it from a machine other than the hub host, are ledger story 08.
 
 7. **A replica's store becomes SQLite, verified from its checkpoint.** runtime/replica/replica.db, through ledger-01's

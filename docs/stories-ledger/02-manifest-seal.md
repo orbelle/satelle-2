@@ -12,17 +12,20 @@ already marshals the whole state to detect a no-op (factory/ledgerstore.go attem
 
 ## Acceptance criteria
 
-1. Given a state, then its item digest for each item is "sha256:" + hex(sha256(JSON of the Item as stored)), State.Manifest
-   maps every item ID to its digest, and seal 2 is "sha256:" + hex(sha256("seal 2\n" || head hash || "\n" || JSON of the
-   header || "\n" || "<id> <digest>\n" per item sorted by ID)), where the header is the state without Items, Events,
-   Integrity and Manifest; a test fixes the bytes for a small state.
+1. Given a state, then its item digest for each item is "sha256:" + hex(sha256(JSON of the Item as stored)), its stub
+   digest is "sha256:" + hex(sha256(JSON of {id, kind, station, title, finished})) with station and finished as SPEC 7.1
+   decision 1 defines them (a done item's route's final station or empty; finished done, cancelled or empty), State.Manifest
+   maps every item ID to both digests, and seal 2 is "sha256:" + hex(sha256("seal 2\n" || head hash || "\n" || JSON of
+   the header || "\n" || "<id> <item digest> <stub digest>\n" per item sorted by ID)), where the header is the state
+   without Items, Events, Integrity and Manifest; a test fixes the bytes for a small state.
 2. Given a ledger sealed with seal 1, when a binary with this change first commits to it, then the same transaction
    records store.seal with {"seal": 2}, sets State.Seal to 2 and seals the new state with seal 2; and given a ledger never
    written since, when it is read, then seal 1 is checked as today.
 3. Given a sealed state, when an item's fields, the header or the manifest are changed outside Satelle, then
    checkIntegrity refuses it as tampering for either seal, naming the item whose digest no longer matches when it is one.
 4. Given a state's header, manifest and seal and a subset of its items, when VerifyPartial runs, then it accepts the
-   subset, and refuses an item whose digest is not its manifest entry or a header that does not match the seal.
+   subset, and refuses an item whose digest is not its manifest entry, a stub whose stub digest is not, or a header that
+   does not match the seal.
 5. Given the parity suite of self-17, when it runs against every store that exists (file, and SQLite and Postgres when
    landed), then seal 2 and the manifest are byte-identical after every command, and the contract suite's integrity
    cases pass for seal 2.

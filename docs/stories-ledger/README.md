@@ -15,9 +15,9 @@ Raised before these, in satelle-2-factory's .satelle/stories, and read by them:
 - ledger-02-hub-wakes-waiters-once.md and ledger-03-replica-pulls-on-trigger.md: one hub read per head, and replicas
   that pull only when the head moves, appending what is new.
 - ledger-07-hook-observations-outside-the-chain.md (sto_dc54c163): the observation log at the hub, adopted by SPEC 7.1
-  decision 6 with two revisions: observe.anchor also carries the running total per operation, and a late refused under
-  a lease goes to the chain on that item. Make them in the story before it is picked; if it lands as written, story 08
-  carries them.
+  decision 6 with three revisions: observe.anchor also carries the running total per operation, a late refused under
+  a lease goes to the chain on that item, and the frame's per-story would-refuse count reads the chain only. Make them
+  in the story before it is picked; if it lands as written, story 03 carries the third and story 08 the first two.
 - self-18-postgres-ledger.md: the Postgres store; story 08 adds the observation log to it.
 
 Why this order: the seed (01) is on a clock, since this factory's state.json reaches the 32 MiB seed limit within days

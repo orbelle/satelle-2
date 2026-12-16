@@ -8,8 +8,9 @@ report without holding the log.
 
 SPEC 7.1 decision 6 and 22.4 (hub_observations). Facts: ledger-07 (sto_dc54c163) puts the log under
 .satelle/runtime/observations/ for the file store and leaves the SQLite and Postgres stores and reads from another
-machine out of scope; SPEC 7.1 adopts it with two revisions: observe.anchor also carries the running total per
-operation, and a late refused under a lease goes to the chain on that item. satelle status --observe
+machine out of scope; SPEC 7.1 adopts it with three revisions: observe.anchor also carries the running total per
+operation, a late refused under a lease goes to the chain on that item, and the frame's per-story would-refuse count
+reads the chain only. satelle status --observe
 (observe/report.go), State.Evidence and CheckHookPromotion (factory/promotion.go, behind satelle validate and policy
 apply) and satelle classify read hook observations today.
 
@@ -21,8 +22,9 @@ apply) and satelle classify read hook observations today.
 2. Given the Postgres store (self-18), then the log is hub_observations as SPEC 22.4 lists it, append-only by trigger,
    an append sends no notice, and the contract and parity suites show the same lines and anchors as the file store.
 3. Given observe.anchor, then it names the last line and its hash, the count per operation since the previous anchor and
-   the running total per operation; and the SessionStart context's sessions count and the tui's totals on a replica read
-   the latest anchor (a pinned event).
+   the running total per operation; and on a replica the SessionStart context's "sessions recorded" count is the
+   session.seen index rows chained before ledger-07 plus the latest anchor's (a pinned event's) running total of
+   session.seen, equal to the hub host's count at that anchor; no other replica reader reads the totals.
 4. Given a late refused from a replica's outbox under a lease, when the hub records it, then it is a refused event in the
    chain on that item, late, and stale if the epoch is fenced; other late observations go to the log.
 5. Given a machine joined to a hub, when satelle status --observe [ID] runs, then it prints the report GET
@@ -32,7 +34,8 @@ apply) and satelle classify read hook observations today.
    the classify event naming the observation ID and its line hash, and the report shows the class.
 7. Given a replica, then it never stores a log line: a test runs hooks on a joined machine and finds observations only at
    the hub.
-8. If ledger-07 landed without its two revisions, this story makes them (criteria 3 and 4).
+8. If ledger-07 landed without revisions (a) and (b), this story makes them (criteria 3 and 4); revision (c), the
+   frame's chain-only count, is story 03's AC 5.
 9. `go test -race -count=1 ./...` and `go vet ./...` pass.
 
 ## Depends on
