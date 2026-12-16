@@ -1,10 +1,14 @@
 // Package web is satelle-dev's public pages (SPEC 17.3): the landing page
-// and the /device code-entry page. It holds no other web UI.
+// and the /device code-entry page. It holds no other web UI. /device renders
+// with the layout partials shared with satelle-site (web/assets, SPEC
+// 17.4.2); Static serves their files.
 package web
 
 import (
 	"html/template"
 	"net/http"
+
+	"github.com/orbelle/satelle/v2/web/assets"
 )
 
 var landing = template.Must(template.New("landing").Parse(`<!doctype html>
@@ -79,15 +83,10 @@ type DeviceView struct {
 	Message   string
 }
 
-var device = template.Must(template.New("device").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Satelle: sign in a device</title>
-<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}input,button{font-size:1.1rem}</style>
-</head>
+var device = assets.Page("device", `{{template "head" .Layout}}
 <body>
+{{template "header" .Layout}}
+<main class="prose">
 <h1>Sign in a device</h1>
 {{if eq .Step "signin"}}<p>Sign in to approve a device, then enter the code it shows.</p>
 <p><a href="{{.SignIn}}">Sign in</a></p>
@@ -106,13 +105,25 @@ var device = template.Must(template.New("device").Parse(`<!doctype html>
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>
-{{end}}{{end}}</body>
+{{end}}{{end}}</main>
+{{template "footer" .Layout}}
+</body>
 </html>
-`))
+`)
+
+// deviceLayout frames the /device page: the shared header and footer
+// (web/assets), with no navigation of its own.
+var deviceLayout = assets.Layout{Title: "Satelle: sign in a device", Home: "/"}
 
 // Device renders the /device page with status.
 func Device(w http.ResponseWriter, status int, v DeviceView) {
-	headers(w, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	headers(w, assets.CSP+"; form-action 'self'")
 	w.WriteHeader(status)
-	_ = device.Execute(w, v)
+	_ = device.Execute(w, struct {
+		Layout assets.Layout
+		DeviceView
+	}{deviceLayout, v})
 }
+
+// Static serves the shared assets under /static/ (assets.Handler).
+func Static() http.Handler { return assets.Handler() }

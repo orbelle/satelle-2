@@ -191,6 +191,16 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   by satelle-2-infra's `scripts/build-image.sh`, pinned there to
   `registry.fly.io/<app>@sha256:<digest>` and deployed by its
   `scripts/deploy.sh`. This repository deploys nothing.
+- **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
+  `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
+  call), stamped from `satelle-site.version` in `.version` and released as
+  `satelle-site/vX.Y.Z`, with its own image digest. It runs as `10001:10001`
+  with `ENTRYPOINT ["/satelle-site", "serve"]` and
+  `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200`, and
+  takes one setting, `SATELLE_SITE_SERVER_URL` (the server's origin, checked
+  like `SATELLE_DEV_BASE_URL`; a missing or malformed value stops it). It has
+  no volume, no secret and no cookie, so it binds every IPv4 address: what it
+  serves is public. Its Fly app and DNS are infrastructure's (story web-01b).
 
 ### Process, user, and flags
 

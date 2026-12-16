@@ -1,4 +1,4 @@
-.PHONY: build build-server dist dist-server test test-postgres release-check check
+.PHONY: build build-server build-site dist dist-server test test-postgres release-check check
 .DEFAULT_GOAL := test
 
 VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -11,6 +11,14 @@ build:
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle
 
 build-server: build
+
+# build-site builds satelle-site, the public site (SPEC 17.4.2), stamped from
+# satelle-site.version; go generate ./site first refreshes its help pages.
+SITE_VERSION := $(shell sed -n 's/^satelle-site\.version:[[:space:]]*//p' .version)
+build-site:
+	@test -n "$(SITE_VERSION)" || { echo "no satelle-site.version in .version" >&2; exit 1; }
+	go generate ./site
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(SITE_VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-site
 
 dist:
 	go run ./cmd/dist
