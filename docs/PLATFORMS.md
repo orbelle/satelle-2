@@ -15,7 +15,11 @@ Compare the archive digest to `SHA256SUMS` using `sha256sum` on Linux,
 `shasum -a 256` on macOS or `Get-FileHash` in PowerShell. These local builds
 are not developer-signed or notarised. Follow your organisation's software
 distribution policy. Extract into a new directory alongside any older tools.
-No service installation, shell integration or agent configuration is required.
+No shell integration or agent configuration is required. A factory host
+keeps each factory's `satelle serve` running as a user service: on Linux,
+`satelle service install` in the factory's control checkout (see
+[Keep a factory's serve running](RUN.md#keep-a-factorys-serve-running-linux)).
+macOS and Windows have no service command yet; run `satelle serve` there by hand.
 
 ## Install once per host
 

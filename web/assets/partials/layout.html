@@ -1,0 +1,42 @@
+{{/* The layout partials shared by satelle-site and satelle-dev. Each reads
+     an assets.Layout: {{template "head" .Layout}} opens the document,
+     {{template "header" .Layout}} and {{template "footer" .Layout}} frame the
+     page's <main>. Every file is same-origin, under /static/ at its hashed
+     path; nothing is inline but the mark's SVG, and nothing needs script. */}}
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="icon" type="image/svg+xml" href="{{asset "favicon.svg"}}">
+<link rel="stylesheet" href="{{asset "css/tokens.css"}}">
+<link rel="stylesheet" href="{{asset "css/page.css"}}">
+<link rel="stylesheet" href="{{asset "css/header.css"}}">
+<link rel="stylesheet" href="{{asset "css/footer.css"}}">
+<script src="{{asset "js/site.js"}}"></script>
+</head>{{end}}
+
+{{define "header"}}<header class="site-header"><div class="site-header-inner">
+<a class="brand" href="{{.Home}}"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>
+<nav>
+{{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}>{{.Label}}</a>
+{{end}}<button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle colour theme" title="Toggle theme" hidden><span class="theme-icon-moon">&#9790;</span><span class="theme-icon-sun">&#9728;</span></button>
+</nav>
+</div></header>{{end}}
+
+{{define "footer"}}<footer class="site-footer">
+<a href="{{repository}}">source</a>
+{{if .Version}}<span class="footer-version">v{{.Version}}</span>{{end}}
+</footer>{{end}}
+
+{{/* The ◐ mark with its terminator sweep (SMIL, no script); reduced motion
+     shows the static half (header.css). Classes only: it renders more than
+     once per page. */}}
+{{define "mark"}}<svg class="mark-sweep" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+<circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" stroke-width="3"/>
+<path class="sweep-anim" fill="currentColor" d="M50 11 C-2 11 -2 89 50 89 C50 89 50 11 50 11 Z">
+<animate attributeName="d" dur="12s" repeatCount="indefinite" calcMode="linear" keyTimes="0;0.25;0.2501;0.5;0.75;1" values="M50 11 C-2 11 -2 89 50 89 C50 89 50 11 50 11 Z;M50 11 C-2 11 -2 89 50 89 C-2 89 -2 11 50 11 Z;M50 11 C102 11 102 89 50 89 C102 89 102 11 50 11 Z;M50 11 C50 11 50 89 50 89 C102 89 102 11 50 11 Z;M50 11 C-2 11 -2 89 50 89 C102 89 102 11 50 11 Z;M50 11 C-2 11 -2 89 50 89 C50 89 50 11 50 11 Z"/>
+</path>
+<path class="sweep-static" fill="currentColor" d="M50 11 A39 39 0 0 0 50 89 Z"/>
+</svg>{{end}}

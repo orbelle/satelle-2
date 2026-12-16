@@ -228,6 +228,14 @@ func (s *Store) Classify(actor string, seq uint64, class string) error {
 	return err
 }
 
+// ClassifyObservation classifies a would_refuse in the hub's observation
+// log by its observation ID (factory.ClassifyObservation): the hub command
+// classify naming the ID as its item and no event.
+func (s *Store) ClassifyObservation(actor, id, class string) error {
+	_, err := s.run(actor, hub.Command{Op: "classify", Item: id, Evidence: class})
+	return err
+}
+
 func (s *Store) AcceptAdvisory(actor, key, why string) error {
 	_, err := s.run(actor, hub.Command{Op: "advisory.accept", Item: key, Evidence: why})
 	return err
@@ -405,6 +413,12 @@ func (s *Store) Park(actor, id, why string) error {
 
 func (s *Store) Unpark(actor, id, why string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpUnpark, Item: id, Evidence: why})
+	return err
+}
+
+// Return is satelle return: an owner moves an item back to an earlier station.
+func (s *Store) Return(actor, id, to, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpReturn, Item: id, To: to, Evidence: why})
 	return err
 }
 
