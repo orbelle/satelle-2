@@ -35,7 +35,7 @@ import (
 const trainCheck = "#!/bin/sh\n" +
 	"if [ -e broken ]; then echo 'SATELLE-FINDING broken-file the tree holds broken'; exit 1; fi\n" +
 	"if [ -e left ] && [ -e right ]; then echo 'SATELLE-FINDING pair left and right clash'; exit 1; fi\n" +
-	"if [ -e slow ]; then sleep 5; fi\n"
+	"if [ -e slow ]; then sleep 30; fi\n"
 
 type trainFixture struct {
 	t                  *testing.T

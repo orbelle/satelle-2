@@ -496,6 +496,9 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		if err := checkPresentations(s, rev); err != nil {
 			return err
 		}
+		if ds := CheckHookPromotion(s, proc); len(ds) != 0 {
+			return ds
+		}
 		kinds, err := declaredKinds(proc, s.Items)
 		if err != nil {
 			return err
@@ -528,7 +531,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Gates: proc.Gates, Requests: proc.RequestDeclarations}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
