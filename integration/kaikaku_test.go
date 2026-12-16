@@ -24,6 +24,7 @@ import (
 // either: the item is not at the apply station yet. Requests show in the frame and the TUI, and a repeated fault opens
 // one correction story on substrate.
 func TestKaikakuAndonThroughTheCLI(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0700); err != nil {

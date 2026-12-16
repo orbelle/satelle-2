@@ -13,6 +13,7 @@ import (
 )
 
 func TestBlankInstallAndOptInHostHook(t *testing.T) {
+	t.Parallel()
 	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin := testutil.Executable(root, "satelle")

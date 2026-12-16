@@ -130,3 +130,22 @@ To stop, interrupt workers, let active checks finish and stop the service.
 Back up the authority and all matching forges together while offline.
 Restore them as a set with the same paths and compatible binaries. Do not
 point this example at an existing installation.
+
+## Checking a revision with make check
+
+`make check` runs gofmt, `go vet`, the whole test suite under the race
+detector (`go test -race -count=1 -timeout 15m -json ./...`) and
+`check-goals` on that run. The train may use `make check` as is: it no
+longer needs to drop `-race` to stay inside its time limit.
+
+On a 16-thread host the race run takes under two minutes, measured while
+other stories were testing on it (load average around 15). It took about
+four minutes before the integration suite ran its tests in parallel. The
+15 minute timeout leaves room for a host that is busier still. The integration package is the longest:
+its tests run in parallel (`t.Parallel()`), each with its own temporary
+directories, gate slot and ports. A test that must change the process
+environment (`t.Setenv`) or that measures a wall-clock budget runs before
+them, on its own. A new integration test should be parallel unless it needs
+one of those, should take its environment through the command it runs
+(`cli.env`), and should poll for a condition rather than sleep for a fixed
+time.

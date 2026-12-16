@@ -14,6 +14,7 @@ import (
 // Run the actual checker against a throwaway module. Its synthetic passing
 // tests exercise the tool only; they never count as product acceptance.
 func TestReleaseChecker(t *testing.T) {
+	t.Parallel()
 	root := testutil.TempDir(t)
 	bin := testutil.Executable(root, "check-goals")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/check-goals").CombinedOutput(); err != nil {

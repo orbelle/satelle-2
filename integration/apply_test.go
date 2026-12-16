@@ -82,6 +82,7 @@ next = "review"
 // the hub's grants, places waiting stories, and story new then places at
 // once; once a substrate workflow is applied, apply is refused.
 func TestPolicyApplyPlacesStories(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0700); err != nil {
@@ -218,6 +219,7 @@ func appliedRepo(t *testing.T, c *cli) (repo, project, story string) {
 // Until landing is automated, only the merged main tip is applied: a side
 // branch changes nothing, and the same commit applies once merged.
 func TestApplyNeedsTheMergedMainTip(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, story := appliedRepo(t, c)
 	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "base")
@@ -244,6 +246,7 @@ func TestApplyNeedsTheMergedMainTip(t *testing.T) {
 // points members.self.main at its own unmerged branch is refused at the
 // first apply and on reapply, and the ledger is unchanged.
 func TestCandidateCannotMoveTheControlBranch(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, _ := appliedRepo(t, c)
 	commit(t, repo, "delivery policy") // on main, not yet applied
@@ -290,6 +293,7 @@ func TestCandidateCannotMoveTheControlBranch(t *testing.T) {
 // intake checks the applied members and status shows the applied name and
 // mode, through a dirty and then a malformed satelle.toml.
 func TestAppliedPolicyIgnoresTheWorkingTree(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, _ := appliedRepo(t, c)
 	rev := commit(t, repo, "delivery policy")
@@ -316,6 +320,7 @@ func TestAppliedPolicyIgnoresTheWorkingTree(t *testing.T) {
 // by a relative -dir: the source is repository-relative either way, so the
 // second intake of the same path is refused in both orders (appendix A.2).
 func TestStorySourceIsRepositoryRelativeWithRelativeDir(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	byDir := []string{"-dir", filepath.Join(".satelle", "runtime"), "story", "new", "stories/a.md"}
 	byDiscovery := []string{"story", "new", "stories/a.md"}
@@ -345,6 +350,7 @@ func TestStorySourceIsRepositoryRelativeWithRelativeDir(t *testing.T) {
 
 // story new refuses a symlinked file and an empty id before raising.
 func TestStoryNewRefusesUnsafeFiles(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q")
@@ -378,6 +384,7 @@ func writeTemp(t *testing.T, content string) string {
 
 // init on a stale .satelle/ says what blocks it and what to do.
 func TestInitExplainsAnExistingDirectory(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q")
@@ -401,6 +408,7 @@ func TestInitExplainsAnExistingDirectory(t *testing.T) {
 // The start topic's example session, run line by line in a blank repository
 // holding its FORMAT files, takes the repository to an applied policy.
 func TestStartExampleSessionRuns(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "my-repo")
 	if err := os.Mkdir(repo, 0700); err != nil {
@@ -446,6 +454,7 @@ func TestStartExampleSessionRuns(t *testing.T) {
 
 // satelle and satelle help lead with the schema 3 commands and the topics.
 func TestHelpIsWrittenForAgents(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	dir := testutil.TempDir(t)
 	out := c.expect(0, dir)
@@ -480,6 +489,7 @@ func TestHelpIsWrittenForAgents(t *testing.T) {
 
 // validate reports a members.local.toml whose checkout is not on this machine.
 func TestValidateReportsMissingLocalCheckout(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q")

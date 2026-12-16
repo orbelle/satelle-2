@@ -91,6 +91,7 @@ func reviewGates(t *testing.T, s *factory.State, id string) []string {
 // without max_parallel), never more, and the results are recorded in the
 // station's declared gate order.
 func TestReviewersTakeNoPerformerSlot(t *testing.T) {
+	t.Parallel()
 	for _, reviewers := range []int{2, 0} {
 		t.Run(map[int]string{2: "declared", 0: "default"}[reviewers], func(t *testing.T) {
 			x := driverRepo(t, false)
@@ -133,6 +134,8 @@ func TestReviewersTakeNoPerformerSlot(t *testing.T) {
 			// reviews, and no more: max_reviewers bounds sessions too.
 			calls := func() int { return len(reviewCalls(x, a)) + len(reviewCalls(x, b)) }
 			waitFor(t, "the review sessions", p.log.String, func() bool { return calls() == 2*2 })
+			// A fixed window, not a poll: the assertion is that no THIRD
+			// session starts, which no condition can signal.
 			time.Sleep(300 * time.Millisecond)
 			if n := calls(); n != 2*2 {
 				t.Fatalf("%d reviewer sessions ran at once, want 2\n%s", n/2, p.log.String())
@@ -156,6 +159,7 @@ func TestReviewersTakeNoPerformerSlot(t *testing.T) {
 // gates' sessions one at a time, and neither review takes the performer
 // slot (a story at code is dispatched beside them).
 func TestMaxReviewersBoundsReviewsAcrossTheDriver(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setParallel(t, 1)
 	x.setReviewers(t, 1)
@@ -180,6 +184,8 @@ func TestMaxReviewersBoundsReviewsAcrossTheDriver(t *testing.T) {
 		if err := p.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
 		}
+		// A fixed window, not a poll: the assertion is that b's review does
+		// NOT start over five sweeps, which no condition can signal.
 		time.Sleep(100 * time.Millisecond)
 	}
 	if reviewing(b) || len(reviewCalls(x, a)) != 2 {
@@ -204,6 +210,7 @@ func TestMaxReviewersBoundsReviewsAcrossTheDriver(t *testing.T) {
 // AC3: satelle validate fails on a negative [driver] max_reviewers and
 // names driver.max_reviewers.
 func TestValidateRefusesANegativeMaxReviewers(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q")

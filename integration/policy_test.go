@@ -13,6 +13,7 @@ import (
 )
 
 func TestValidatePolicyAtRevision(t *testing.T) {
+	t.Parallel()
 	clearSatelleEnv(t)
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	buildSatelle(t, bin)
@@ -145,6 +146,7 @@ next = "unit"
 
 // D2, D5, D11, D12 through the satelle validate CLI.
 func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0o700); err != nil {

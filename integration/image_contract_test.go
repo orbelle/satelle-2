@@ -45,6 +45,7 @@ func executableYAML(s string) string {
 // TestNoFlyConfigInRepo pins the boundary: satelle-2 owns the hub Dockerfile
 // and never carries fly.toml or other Fly deployment configuration.
 func TestNoFlyConfigInRepo(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -85,6 +86,7 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 // TestVersionFileContract pins .version as the single version source for the
 // satelle-hub image and build targets (Makefile, Dockerfile).
 func TestVersionFileContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".version"))
 	if err != nil {
@@ -204,6 +206,7 @@ func yamlConcurrencyGroup(block string) string {
 // that never applies config or secrets, and an unauthenticated /healthz smoke
 // check after the swap.
 func TestHubImageWorkflowContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "image.yml"))
 	if err != nil {
@@ -372,6 +375,7 @@ func TestHubImageWorkflowContract(t *testing.T) {
 // pull_request and workflow_dispatch only (no push trigger), ubuntu-only, and
 // cancelling concurrency.
 func TestPlatformChecksWorkflowContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "platforms.yml"))
 	if err != nil {
@@ -437,6 +441,7 @@ func assertOnlyGHCR(t *testing.T, name, text string, allowed ...string) {
 // name ghcr.io/orbelle/satelle-dev, the sign-in mode image (SPEC 17.3); README.md
 // stays pinned to satelle-hub alone.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
 	if err != nil {

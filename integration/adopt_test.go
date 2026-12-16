@@ -174,6 +174,7 @@ func within(t *testing.T, d time.Duration, what string, log func() string, cond 
 // adoption is logged and recorded, nothing lapses or is dispatched again,
 // and the session is followed until it ends.
 func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false) // [driver] max_parallel = 2
 	p, launch := x.adopter(t)
 	p.d.Tick = 3 * time.Second // the first renewal must not wait for a tick
@@ -267,6 +268,7 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 // expired leases are settled by the lapse and reconcile path, which stops
 // this host's session but never another host's.
 func TestRestartedDriverSettlesTheDeadAndLeavesAloneWhatItCannotAdopt(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setParallel(t, 8) // the live leases left alone must not hold up the others' reconcile
 	p, launch := x.adopter(t)
@@ -435,6 +437,7 @@ func (x *driverFixture) presentedOnce(t *testing.T, id, log string) {
 // start no new work and keep renewing the live lease until the session has
 // presented and exited, and exit 0; with no serve running, --drain fails.
 func TestServeHandsOverAdoptsAndDrains(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "handed over", "await")
 	srv := x.startServe(t, "--adopt-existing", "--interval", "100ms", "--tick", "200ms")
@@ -504,6 +507,7 @@ func TestServeHandsOverAdoptsAndDrains(t *testing.T) {
 // running), and the next serve adopts the manager's session by its probe;
 // it presents under the same epoch with no lapse.
 func TestServeTerminatedWhileDrainingHandsOverAndTheNextServeAdopts(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	id := x.story(t, "drain then stop", "await")
 	srv := x.startServe(t, "--adopt-existing", "--interval", "100ms", "--tick", "200ms")
@@ -535,6 +539,7 @@ func TestServeTerminatedWhileDrainingHandsOverAndTheNextServeAdopts(t *testing.T
 // the running review has ended, then returns; the queued story is never
 // reviewed.
 func TestDrainWaitsForTheRunningReviewAndStartsNoOther(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1)
 	a := x.story(t, "in review when drained", "")
@@ -556,6 +561,9 @@ func TestDrainWaitsForTheRunningReviewAndStartsNoOther(t *testing.T) {
 	}
 	waitFor(t, "the first review session", p.log.String, func() bool { return len(reviewCalls(x, first)) >= 1 })
 	p.d.Drain()
+	// A fixed window, not a poll: the assertion is that serve does NOT
+	// return while the review runs, which no condition can signal. It spans
+	// ten of serve's 50ms sweeps.
 	time.Sleep(500 * time.Millisecond)
 	select {
 	case err := <-served:
@@ -579,6 +587,7 @@ func TestDrainWaitsForTheRunningReviewAndStartsNoOther(t *testing.T) {
 // AC6: satelle serve --drain fails cleanly when serve.pid names a process
 // that has gone (a serve that died without removing it).
 func TestServeDrainWithAStaleServePidFails(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {

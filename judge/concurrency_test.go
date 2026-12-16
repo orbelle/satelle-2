@@ -48,6 +48,8 @@ func (l *overlapLauncher) Launch(ctx context.Context, s Session) ([]byte, int, e
 			break
 		}
 	}
+	// Not a wait on a condition: it is the fake session's own running time
+	// (with an agent's delay, up to 120ms), so sessions overlap as real ones do.
 	time.Sleep(20*time.Millisecond + l.delay[s.Agent])
 	l.mu.Lock()
 	l.running--
@@ -131,7 +133,10 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 			if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
 				t.Fatal(err)
 			}
-			if l.peak != 2 || time.Since(start) > 4*time.Second {
+			// Run one after the other, each session would wait out hold for a
+			// peer (two holds in all) and the peak would be 1; the bound is
+			// that, not a fixed figure a loaded host can miss.
+			if l.peak != 2 || time.Since(start) >= 2*l.hold {
 				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d, %s)", l.peak, time.Since(start))
 			}
 			if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {

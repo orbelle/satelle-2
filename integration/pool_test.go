@@ -14,6 +14,7 @@ import (
 )
 
 func TestPoolRemoteAuthorityTransport(t *testing.T) {
+	t.Parallel()
 	cfg := factory.DefaultConfig("pool-remote", testutil.TempDir(t))
 	cfg.LeaseSeconds = 1
 	if cfg.Policies == nil {
@@ -52,7 +53,7 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.SetBasicAuth("worker", "worker-token")
-	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,10 +93,17 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 		t.Fatalf("independent story-b claim failed: %v", err)
 	}
 
-	time.Sleep(1100 * time.Millisecond)
-	reclaimedA, err := worker2.Do("worker2", factory.Command{Op: "claim", ID: "story-a"})
-	if err != nil {
-		t.Fatalf("claim after expiry: %v", err)
+	// Poll the claim until worker's one second lease on story-a expires: it
+	// is refused as idle while the lease holds.
+	var reclaimedA factory.Result
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		reclaimedA, err = worker2.Do("worker2", factory.Command{Op: "claim", ID: "story-a"})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, factory.ErrIdle) || time.Now().After(deadline) {
+			t.Fatalf("claim after expiry: %v", err)
+		}
 	}
 	if reclaimedA.Item.Lease.Epoch == claimedA.Item.Lease.Epoch {
 		t.Fatalf("expected new epoch after expiry, still have %d", reclaimedA.Item.Lease.Epoch)
@@ -161,7 +169,9 @@ func mustPoolClient(t *testing.T, endpoint, actor, token string) *pool.Client {
 	client, err := pool.NewClient(endpoint,
 		pool.WithClientCredentials(actor, token),
 		pool.WithHTTPClient(&http.Client{
-			Timeout: 2 * time.Second,
+			// Bounds a hung call; a race build on a loaded host can take
+			// over two seconds to fsync a command.
+			Timeout: 30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

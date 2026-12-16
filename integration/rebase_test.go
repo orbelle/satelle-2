@@ -52,10 +52,8 @@ func rebaseRepo(t *testing.T) *rebaseFixture {
 // and principals (added before the policy is applied).
 func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, principals map[string]kernel.Principal) *rebaseFixture {
 	t.Helper()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain); the train runs in
+	// process under the suite's own gate slot, so the test may run in parallel.
 	x := &rebaseFixture{t: t, root: t.TempDir(), log: &strings.Builder{}}
 	x.origin = filepath.Join(x.root, "origin.git")
 	git(t, x.root, "init", "-q", "--bare", "-b", "main", x.origin)
@@ -217,6 +215,7 @@ func (x *rebaseFixture) remoteTip(branch string) string {
 // presentation, runs the station's gate on the updated revision and moves
 // the story on, its review bound to the updated revision and new main.
 func TestRebaseMergesMainIntoTheStoryBranch(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	id, from := x.coded("Add a feature", map[string]string{"feature.txt": "feature\n"})
 	main := x.advanceMain("NEWS.md", "news\n")
@@ -270,6 +269,7 @@ func TestRebaseMergesMainIntoTheStoryBranch(t *testing.T) {
 // AC3: a branch that already contains main is not merged again: no merge
 // commit, the tip stays and the story moves on once its gate passes.
 func TestRebaseLeavesAnUpToDateBranch(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	id, from := x.coded("Up to date", map[string]string{"fresh.txt": "fresh\n"})
 	x.sweep()
@@ -291,6 +291,7 @@ func TestRebaseLeavesAnUpToDateBranch(t *testing.T) {
 // with a finding naming each conflicting path exactly (one holding a
 // space too); nothing is reviewed.
 func TestRebaseReturnsAConflictToCode(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	spaced := "docs/read me.md"
 	id, from := x.coded("Rename the app", map[string]string{"README.md": "the story's app\n", spaced: "the story's notes\n"})
@@ -349,6 +350,7 @@ func TestRebaseReturnsAConflictToCode(t *testing.T) {
 // AC6: a fetch or push that fails is a driver.wait: no round, no return,
 // no hold, and a later sweep updates the story.
 func TestRebaseWaitsOnTransientGitFailures(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	id, from := x.coded("Survive outages", map[string]string{"outage.txt": "outage\n"})
 	main := x.advanceMain("NEWS.md", "news\n")

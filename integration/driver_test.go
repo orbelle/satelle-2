@@ -106,6 +106,7 @@ fi
 const fakeManager = `#!/bin/sh
 name=$1
 shift
+touch %[1]s/manager-entered
 while [ -f %[1]s/manager-block ]; do sleep 0.05; done
 touch ".running-$name"
 "$@" > %[1]s/$name.out 2>&1 &
@@ -191,11 +192,10 @@ type driverFixture struct {
 // missing (headless is the fallback).
 func driverRepo(t *testing.T, manager bool) *driverFixture {
 	t.Helper()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain); the cache travels in
+	// the command environment so the test may run in parallel.
 	c := newCLI(t)
+	c.env = append(c.env, "XDG_CACHE_HOME="+t.TempDir())
 	x := &driverFixture{c: c, repo: filepath.Join(testutil.TempDir(t), "app"), agentDir: testutil.TempDir(t)}
 	x.project = filepath.Join(x.repo, ".satelle")
 	x.wtRoot = filepath.Join(filepath.Dir(x.repo), "app-wt")
@@ -419,6 +419,7 @@ func atJudge(id string) func(*factory.State) bool {
 // prompt recorded, and the reviewer's quota wait recorded once and shown in
 // the frame.
 func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "the lease holder", "")
 	before := len(snapshotOf(t, x.project).Events)
@@ -517,6 +518,7 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 // Two stories run at once, each in its own worktree: each fake session
 // waits until the other has started, so both must be running together.
 func TestServeRunsStoriesInParallel(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	a := x.story(t, "first", "wait-peer")
 	b := x.story(t, "second", "wait-peer")
@@ -536,6 +538,7 @@ func TestServeRunsStoriesInParallel(t *testing.T) {
 // code with the finding, the next session's prompt carries it (rework),
 // and the corrected presentation reaches the judge station.
 func TestServeReturnsARejectedStoryWithFindings(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "rework", "broken-once")
 	s, log := x.until(t, 10, atJudge(id))
@@ -586,6 +589,7 @@ func (x *driverFixture) claimLapsed(t *testing.T, id string) {
 // start command; a second lapse (the session ends without done) holds the
 // story as abandoned, and the frame shows it held.
 func TestServeRedispatchesALapsedLeaseThenHolds(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	ok := x.story(t, "resumed", "")
 	x.claimLapsed(t, ok)

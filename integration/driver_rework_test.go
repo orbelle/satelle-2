@@ -169,6 +169,7 @@ func claimsOf(s *factory.State, id string) int {
 // asked by session; the session lives, so it is the session, and the
 // headless fallback is never started beside it.
 func TestServeKeepsOneSessionWhenTheManagerFailsAfterStarting(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	writeFile(t, filepath.Join(x.agentDir, "manager-exit"), "1")
 	id := x.story(t, "one writer", "slow")
@@ -188,6 +189,7 @@ func TestServeKeepsOneSessionWhenTheManagerFailsAfterStarting(t *testing.T) {
 // Item 1: a probe that fails to run (unknown) is not a session's death:
 // the session is kept, its lease renewed, and nothing is launched beside it.
 func TestServeToleratesATransientProbeFailure(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	writeFile(t, filepath.Join(x.agentDir, "probe-fail"), "3")
 	id := x.story(t, "flaky probe", "slow")
@@ -211,6 +213,7 @@ func TestServeToleratesATransientProbeFailure(t *testing.T) {
 // lapse is recorded for the epoch, and only then is the story dispatched
 // again.
 func TestDriverStopsALiveSessionWhenItsLeaseExpires(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "hangs", "hang")
 	p := x.inProcess(t, nil)
@@ -246,6 +249,7 @@ func TestDriverStopsALiveSessionWhenItsLeaseExpires(t *testing.T) {
 // session still running in the tree and stops it before the new epoch's
 // session starts there.
 func TestARestartedDriverStopsTheOldSessionBeforeRedispatch(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "survives a restart", "hang")
 	first := x.inProcess(t, nil)
@@ -291,6 +295,7 @@ func TestARestartedDriverStopsTheOldSessionBeforeRedispatch(t *testing.T) {
 // stale once the story was returned and came back with revision B: its run
 // is refused and records nothing, and B is checked on its own (and fails).
 func TestAStaleSweepCannotAdvanceANewerRevision(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "stale", "break-on-rework")
 	f, err := factory.Open(filepath.Join(x.project, "runtime"))
@@ -373,6 +378,7 @@ func TestTheJudgeSeamCannotPassAStation(t *testing.T) {
 // not-built hold (it was a wait repeated every sweep); a person unparks the
 // item to work it by hand.
 func TestStationsWithOutputsWait(t *testing.T) {
+	t.Parallel()
 	applyLegacy := func(t *testing.T, x *driverFixture, edit func(string) string) {
 		t.Helper()
 		path := filepath.Join(x.project, "workflows", "delivery.toml")
@@ -474,6 +480,7 @@ func TestStationsWithOutputsWait(t *testing.T) {
 // findings in the rework prompt; the rework is reviewed and approved, and
 // the story is done.
 func TestServeDrivesAStoryThroughReviewAndReworkToDone(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "reviewed end to end", "")

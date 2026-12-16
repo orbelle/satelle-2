@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,15 +74,25 @@ func (c *claudeRepo) satelle(stdin []byte, args ...string) string {
 // and fails the test unless the exit status is 0.
 func (c *claudeRepo) shim(event, fixture string, env ...string) string {
 	c.t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "claude", fixture))
+	out, err := c.shimRun(event, fixture, env...)
 	if err != nil {
 		c.t.Fatal(err)
+	}
+	return out
+}
+
+// shimRun is shim that returns its failure instead of failing the test, so
+// it may run off the test's goroutine.
+func (c *claudeRepo) shimRun(event, fixture string, env ...string) (string, error) {
+	b, err := os.ReadFile(filepath.Join("testdata", "claude", fixture))
+	if err != nil {
+		return "", err
 	}
 	in := strings.ReplaceAll(string(b), "__CWD__", jsonEscaped(c.root))
 	cfg := map[string]any{}
 	data, err := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
 	if err != nil {
-		c.t.Fatal(err)
+		return "", err
 	}
 	json.Unmarshal(data, &cfg)
 	command := cfg["hooks"].(map[string]any)[event].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
@@ -91,9 +102,9 @@ func (c *claudeRepo) shim(event, fixture string, env ...string) string {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		c.t.Fatalf("%s hook must exit 0, got %v (stderr %s)", event, err, stderr.String())
+		return "", fmt.Errorf("%s hook must exit 0, got %v (stderr %s)", event, err, stderr.String())
 	}
-	return stdout.String()
+	return stdout.String(), nil
 }
 
 // jsonEscaped returns s as it must appear inside a JSON string literal, so a
@@ -119,6 +130,7 @@ func (c *claudeRepo) events(op string) []factory.Event {
 }
 
 func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	out := c.satelle(nil, "install", "--harness", "claude")
 	if !strings.Contains(out, "Blank install") {
@@ -166,6 +178,7 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 }
 
 func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
@@ -213,6 +226,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 }
 
 func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
@@ -261,6 +275,7 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 // revision and regenerates them, and SessionStart names it, with no
 // runtime/applied-policy file anywhere.
 func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	settings := func() map[string]any {
@@ -331,6 +346,7 @@ func array(v any) []any {
 
 // A Write whose body exceeds the old 4 MiB read limit is judged on its path.
 func TestClaudeHookJudgesLargeWrite(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\nnext = \"done\"\n[stations.done]\nterminal = true\n"
