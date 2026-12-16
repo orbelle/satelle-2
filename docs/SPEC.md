@@ -235,6 +235,21 @@ the verified chain index of every event and the hub's seal at that head (runtime
 file per live worktree (item, epoch, expiry, session); an outbox of observations; evidence blobs not yet uploaded.
 Reads (status, tui, context, help, hooks) use only these, so they are fast and work without the network.
 
+**Hook observations live in an observation log at the hub, outside the hash chain** (amended 2026-12-17,
+sto_dc54c163). would_refuse and hook.run from hooks, tripwire hits, session.seen, hook.gap, and an enforce refusal
+from a session no lease binds are appended as one JSON line each to runtime/observations/log.jsonl on the hub host
+(appendix D), under the log's own lock: an observation never reads, verifies or rewrites the ledger. Each line
+carries the hash of the line before it, and the chain binds the log by **observe.anchor** events: the hub's next
+command, when the last anchor is older than 15 minutes or 500 or more lines behind, appends one in its own
+transaction naming the log's last line, that line's hash and the count per operation since the anchor before; no
+anchor is written while nothing is unanchored. **What moves or would hold an item stays in the chain:** an enforce
+refusal (refused) on a bound item (the input to 9.5's hold), would_refuse from gates and from satelle commit, and
+every classification (a classify event names a chain sequence, or an observation ID with its line hash).
+Observations recorded in the chain before the log stay there (the chain is immutable), and every reader folds both.
+**Replicas and agent sessions do not pull the log**: it is not on /v1/events, a replica's reads see the chain's
+observations only, and satelle status --observe reads the log on the hub host. A store other than the file store
+keeps hook observations in the chain until it builds the same log.
+
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
 checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
@@ -663,7 +678,11 @@ hook events within its first minute is a fault with cause hook-silent.
 ### 9.3 One fail-open rule
 
 **A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
-a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
+a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap.
+What a hook records (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the hub's observation
+log (7), not to the chain, so a hook call costs one appended line, not a ledger rewrite; an enforce refusal on a bound
+item is still appended to the chain on that item. A record the log cannot take is a gap like any other: the hook
+allows. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
 Grok has failClosed false; pi's extension allows on spawn error, a 2s timeout or unparsable output; Cursor proceeds
 on command failure.
 
@@ -683,7 +702,10 @@ Goals state them as hook-dependent.
   observation log, outside the chain (7.1 decision 6). A change in a checkout no lease covers is attributed to the one
   lease live on the host if there is exactly one, else recorded as a host fault.
 - **Store integrity.** The hub keeps the digest of what it last wrote; a ledger file changed by anything else is
-  recorded as tampering and the store refuses writes until a person runs satelle doctor --fix.
+  recorded as tampering and the store refuses writes until a person runs satelle doctor --fix. satelle doctor also
+  checks the observation log (7): a line changed, removed or reordered after an observe.anchor covered it no longer
+  hashes to the anchored chain, and doctor reports the log as tampered, naming the first such line, and exits
+  non-zero. Lines not yet anchored are covered only by the hash of the line after them.
 - **Diff verification.** The scope gate checks git diff --name-only base..revision against the station scope.
 - **Clean-checkout gates.** Checks run on the committed revision in a fresh detached worktree.
 - **Main moves only by landing.** An origin/main move without a recorded land is recorded as untracked work and
@@ -728,9 +750,11 @@ enforce would refuse, hold or return, a would_refuse with obligation and evidenc
 satelle commit's would_refuse is a chain event on its item; a hook's is a line in the hub's observation log, outside
 the chain, as are hook.run, tripwire, session.seen and hook.gap (7.1 decision 6). Hook refusals have a mode per
 harness. satelle status --observe lists runs and would-refuse events per gate and hook check from the chain and the
-log, computed at the hub (GET /v1/observations off the hub host), each classified true positive, false positive or
-unclassified (classified in satelle tui or with satelle classify, by a person or the screener, naming a chain sequence
-or an observation ID).
+log, computed at the hub (on the hub host today; GET /v1/observations off it is ledger story 08), each classified
+true positive, false positive or unclassified (classified in satelle tui or with satelle classify EVENT|OBSERVATION
+tp|fp, by a person or the screener, naming a chain sequence or an observation ID). Promotion's evidence (10.2) folds
+the chain and the log alike; the frame's per-story would-refuse count folds both too until ledger story 03 makes it
+read the chain only (7.1 decision 6, revision c).
 
 ### 10.2 Promotion
 
@@ -969,8 +993,8 @@ cmd/satelle-server-2 is folded into the two servers below.
   alone opens the local store and does everything except unattended work (dispatch, gate runs after done, timed
   sweeps of waits and leases, the candidate trigger), which runs only while serve runs. With several machines,
   serve runs on the factory host.
-- **satelle-site, the public site** (its own binary, decision 17): landing, product and docs pages generated from
-  the satelle help topics at build time, and a sign-in link to the server. Public and stateless: no secrets, no
+- **satelle-site, the public site** (its own binary, decision 17): landing, product and docs pages, the docs
+  rendered from the satelle help topics' embedded text, and a sign-in link to the server. Public and stateless: no secrets, no
   database, no sessions, no cookies. Its own Fly app (satelle-2-site) and its own lightweight workflow (build, link
   check, page render check, deploy on land), so a public-page change never restarts the hub. Final domain
   satelle.dev (17.4.2).
@@ -985,7 +1009,7 @@ cmd/satelle-server-2 is folded into the two servers below.
   single repository is a factory of one, so there is no second model (17.4.1).
 
 Appendix J gives the packages and binaries; a test keeps server-only packages out of satelle and the driver, gate and
-hook packages out of satelle-dev, and everything but web/assets and the rendered help topics out of satelle-site.
+hook packages out of satelle-dev, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
 Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-dev on
 satelle-dev/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
 version; an incompatible major is refused with the reason, and CI runs each binary against the other at this commit
@@ -1310,7 +1334,7 @@ cutover.
 |---|---|---|
 | / | Landing | What Satelle does in two sentences (gates and the ledger; Jidoka and Kaikaku in one line each); the install command with a copy button; the MCP URL (<server>/mcp) for an AI client; a Sign in link to the server; links to Product, Docs and GitHub |
 | /product | Product | How a factory works: members, workflows, stations and gates, the ledger, the Andon cord, satelle tui for local activity and the web for lists and history; what changed from 1.x |
-| /docs, /docs/<topic> | Docs | The satelle help topics (help/), generated at build time from the same text satelle help prints, so there is one source; links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
+| /docs, /docs/<topic> | Docs | The satelle help topics (help/), rendered from the same embedded text satelle help prints (the site imports help/, a standard-library-only package, so there is one source and no generated copy); links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
 
 The site knows the server's base URL only as start configuration (SATELLE_SITE_SERVER_URL), checked at start by the
 rule server.Base applies to SATELLE_DEV_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
@@ -1712,7 +1736,7 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 |---|---|---|---|
 | Landing page | satelle.dev home with install command, MCP URL, recorded session replay | The site (satelle-site, decision 17): / with install, MCP URL, a sign-in link to the server; /product | Designed (01, 01b) |
 | Install page | /install | Folded into the site's /docs (start topic) and the landing install command | Designed (01) |
-| Docs | /docs page | The site's /docs, generated at build time from satelle help topics, links repository docs | Designed (01) |
+| Docs | /docs page | The site's /docs, rendered from the satelle help topics (help/), links repository docs | Designed (01) |
 | Blog | /blog with six posts | Not carried in the first version | Later |
 | Sign-in | WorkOS, /login, browser session | Clerk through the server's own authorization server; /sign-in with a checked return path | Kept (17.3); return path designed (01c) |
 | Sign-out | /logout | POST /sign-out with CSRF and Origin checks, revoking the browser session | Designed (01c) |
@@ -2076,7 +2100,8 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
      digest is not tried again until the executable changes. A reboot inside the window also rolls back: conservative,
      and the owner reruns the install. The unit (Restart=always, WatchdogSec, ExecStartPre) is the host's Level 1
      setup (docs/RUN.md, Linux first, 20); without it serve warns at reload that rollback is best effort and doctor
-     reports it.
+     reports it. satelle service install generates the unit (amendment below); the upgrade lines (ExecStartPre,
+     Type=notify, WatchdogSec) come with service-04.
    - Hooks run the file their shims name, the same executable, so sessions pick up the new build at their next hook
      call; a broken hook gives no decision and is recorded (9.3).
    - *Standby hosts follow.* A standby that sees driver.upgraded for a build its own is behind runs its member's
@@ -2104,6 +2129,23 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
    needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-dev is
    deployed with it; satelle-dev accepts the previous protocol version, so a deployment never strands running
    drivers.
+
+**Amendment (2026-12-16): each factory's serve runs as its own user service.** Decision 5 assumed a user unit the owner
+wrote by hand; on 2026-12-16 the factory's serve pane exited 0 at a hand-over and nothing started it again. satelle
+service install, run in a factory's control checkout, writes the systemd user unit satelle-serve-<name>.service
+(<name>: satelle.toml's name) and enables and starts it; satelle service restart, status and uninstall stand beside it
+(docs/RUN.md, satelle help commands). The division of work: the service manager restarts serve whenever it stops
+(Restart=always) and starts it at boot (with lingering, which only the owner enables); serve reloads itself (decision
+5); the install station or an update installs the build. The unit runs serve with KillMode=process: serve hands its
+live sessions over on SIGTERM, and the sessions it launched stay in its cgroup, so the default control-group kill would
+end them at every restart. The environment serve needs (PATH, and the variables the owner names) goes to a 0600 env
+file the unit names, never into the unit. Each factory is supervised on its own: a unit per factory, no host-wide
+supervisor, and no timer or sync pass (the replica syncs on each command; factories on one host already share the
+per-host gate slot). Linux first; macOS (service-05) and Windows later. One serve runs per factory per host
+(service-03, the runtime serve.lock): a serve started by hand beside the unit is refused before its first sweep, and
+while a hand-started serve holds the factory the unit's serve is refused and retried every RestartSec until it stops,
+then takes over and adopts its sessions. Serve's self-reload (decision 5, reload by default) re-executes in place, so
+the unit's main PID and the claim it holds survive a reload.
 
 **Migrating satelle-2-factory's ledger to the hub.** satelle hub seed URL uploads a local ledger (events, blobs,
 applied policy, principals; no tokens) to a hub awaiting its owner, retires the local writer and joins the checkout in
@@ -2149,6 +2191,9 @@ is the factory's and the backup is evidence.
 - *Blue/green drivers* (a second serve on the new build takes the driver lease while the old one drains). The driver
   lease makes it possible later; the in-place re-execution keeps sessions as children and is built.
 - *A build step in the kernel.* The kernel names no process; install is a member command.
+- *One host-wide service for every factory, with a sync timer* (satelle 1.x: one satelled unit and satelle-sync.timer
+  running ledger autosync over every registered project every 30 s). The timed pass strained hosts once several
+  factories ran, and one supervisor stops or restarts every factory together; a unit per factory needs neither.
 
 ### 22.2 The constitution
 

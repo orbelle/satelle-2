@@ -214,6 +214,9 @@ type AgentDeclarations struct {
 	// Launchers is the [launchers] table as decoded: default and fallback
 	// name launchers, every other key declares one (see Process.LauncherSet).
 	Launchers map[string]any `json:",omitempty"`
+	// Selection is the [selection] table: rules that raise the effective
+	// risk an agent must be allowed (SPEC 22.3 decision 1, kernel/risk.go).
+	Selection SelectionRules `json:",omitzero"`
 }
 
 type Agent struct {
@@ -222,7 +225,8 @@ type Agent struct {
 	// (the default) or high.
 	Model, Cost string
 	// SuitedTo lists the task types a station may declare that this agent
-	// performs; MaxRisk is the highest station risk it may take (default low).
+	// performs; MaxRisk is the highest effective risk it may take (default
+	// low): the station's, raised by the story and [selection] (risk.go).
 	SuitedTo    []string `toml:"suited_to"`
 	MaxRisk     string   `toml:"max_risk"`
 	MaxParallel int      `toml:"max_parallel"`

@@ -83,12 +83,18 @@ type HookEvidence struct {
 	// FalsePositives counts would_refuse events classified fp among the last
 	// PromotionWindow of them.
 	FalsePositives int
+	// Err is why the observation log could not be read: the evidence is
+	// then incomplete and promotion is refused.
+	Err error
 }
 
 // Shortfalls names each way the evidence falls short of SPEC 10.2, with the
 // count; none when the harness may be promoted.
 func (e HookEvidence) Shortfalls() []string {
 	var out []string
+	if e.Err != nil {
+		out = append(out, fmt.Sprintf("the observation log could not be read (%v)", e.Err))
+	}
 	if e.Runs < PromotionRuns {
 		out = append(out, fmt.Sprintf("%d runs recorded, at least %d needed", e.Runs, PromotionRuns))
 	}
@@ -96,7 +102,7 @@ func (e HookEvidence) Shortfalls() []string {
 		out = append(out, fmt.Sprintf("runs cover %d items, at least %d needed", e.Items, PromotionItems))
 	}
 	if e.Unclassified > 0 {
-		out = append(out, fmt.Sprintf("%d of %d would-refuse events unclassified (satelle classify EVENT tp|fp)", e.Unclassified, e.WouldRefuse))
+		out = append(out, fmt.Sprintf("%d of %d would-refuse events unclassified (satelle classify EVENT|OBSERVATION tp|fp)", e.Unclassified, e.WouldRefuse))
 	}
 	if e.FalsePositives > 0 {
 		out = append(out, fmt.Sprintf("%d false positives among the last %d would-refuse events", e.FalsePositives, PromotionWindow))
@@ -104,21 +110,26 @@ func (e HookEvidence) Shortfalls() []string {
 	return out
 }
 
-// Evidence folds one harness's observe evidence from the ledger's events.
+// Evidence folds one harness's observe evidence from the ledger's events
+// and the hub's observation log (State.Observations): hook observations
+// recorded in the chain before the log and those in the log count alike.
+// A log that cannot be read is a shortfall (Err), never missing evidence.
 func (s *State) Evidence(harness string) HookEvidence {
 	ev := HookEvidence{Harness: harness}
-	classes := map[uint64]string{}
-	for _, e := range s.Events {
+	obs, err := s.Observations(OpClassify, OpHookRun, OpWouldRefuse, OpRefused)
+	ev.Err = err
+	classes := map[string]string{}
+	for _, e := range obs {
 		if e.Operation == OpClassify {
 			var c Classification
 			if json.Unmarshal([]byte(e.Evidence), &c) == nil {
-				classes[c.Event] = c.Class // a later classification supersedes
+				classes[c.Ref()] = c.Class // a later classification supersedes
 			}
 		}
 	}
 	items := map[string]bool{}
-	var refusals []uint64
-	for _, e := range s.Events {
+	var refusals []string
+	for _, e := range obs {
 		switch e.Operation {
 		case OpHookRun, OpWouldRefuse, OpRefused:
 		default:
@@ -134,15 +145,15 @@ func (s *State) Evidence(harness string) HookEvidence {
 		}
 		if e.Operation == OpWouldRefuse {
 			ev.WouldRefuse++
-			refusals = append(refusals, e.Sequence)
-			if classes[e.Sequence] == "" {
+			refusals = append(refusals, e.Ref())
+			if classes[e.Ref()] == "" {
 				ev.Unclassified++
 			}
 		}
 	}
 	ev.Items = len(items)
-	for _, seq := range refusals[max(0, len(refusals)-PromotionWindow):] {
-		if classes[seq] == "fp" {
+	for _, ref := range refusals[max(0, len(refusals)-PromotionWindow):] {
+		if classes[ref] == "fp" {
 			ev.FalsePositives++
 		}
 	}
