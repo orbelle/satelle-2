@@ -265,10 +265,31 @@ func TestStoryArchiveNamedIDs(t *testing.T) {
 	if r.exists(".satelle/stories/cancelled.md") || !r.exists(".satelle/stories/done.md") {
 		t.Fatal("AC4: archive went beyond the named story")
 	}
-	// A named story with no file left says so.
+	// A named story with no file left says so, by its ID.
 	out, err = stdout(t, func() error { return storyArchive([]string{ids["cancelled"]}, g) })
-	if err != nil || !strings.Contains(out, ids["cancelled"]+" has nothing to archive: its file .satelle/stories/cancelled.md is not in the working tree") {
-		t.Fatalf("AC4 again: %v\n%s", err, out)
+	if want := "keep " + ids["cancelled"] + ": nothing to archive: its file .satelle/stories/cancelled.md is not in the working tree\narchived 0 story files\n"; err != nil || out != want {
+		t.Fatalf("AC4 again: %v\n%s\nwant:\n%s", err, out, want)
+	}
+
+	// A named story whose file is still there but no longer parses, or is
+	// not a regular file, gets one line for that file and no second line
+	// claiming the file is missing.
+	r.write(".satelle/stories/edited.md", "+++\nnot toml\n")
+	out, err = stdout(t, func() error { return storyArchive([]string{ids["edited"]}, g) })
+	if err != nil || strings.Count(out, "\n") != 2 || !strings.HasPrefix(out, "keep .satelle/stories/edited.md: does not parse as a story: ") ||
+		strings.Contains(out, "not in the working tree") {
+		t.Fatalf("AC3/AC4 unparseable: %v\n%s", err, out)
+	}
+	moved := filepath.Join(r.repo, ".satelle", "stories", "moved.md")
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(moved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err = stdout(t, func() error { return storyArchive([]string{ids["moved"]}, g) })
+	if want := "keep .satelle/stories/moved.md: not a regular file\narchived 0 story files\n"; err != nil || out != want {
+		t.Fatalf("AC3/AC4 not a regular file: %v\n%s\nwant:\n%s", err, out, want)
 	}
 }
 
@@ -349,6 +370,33 @@ func TestStoryExportRoundTrip(t *testing.T) {
 	delete(fields, "body")
 	if !reflect.DeepEqual(fields, bodyless.Fields) || !reflect.DeepEqual(factory.Criteria(storyShape, fields), bodyless.Criteria) {
 		t.Fatalf("bodyless round trip: %v", fields)
+	}
+
+	// A story never placed under the shape holds no criteria (a bootstrap
+	// story recorded as done, one cancelled in backlog, one raised before
+	// the shape was applied): it exports from its body, which keeps the
+	// criteria text, and is not refused for criteria it never had.
+	landed := r.raise(".satelle/stories/landed.md", "title = \"Landed\"\norigin = \"bootstrap\"\nstate = \"done\"\nrevision = \"abc1234\"\n", fullBody, true)
+	raised, err := factory.ParseStory([]byte("+++\ntitle = \"Unplaced\"\n+++\n" + fullBody + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unplaced := &factory.Item{ID: "sto_0000cafe", Kind: "story", Member: "self", Workflow: "delivery", Fields: raised.Fields()}
+	if s, err = r.f.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	s.Items[unplaced.ID] = unplaced
+	for _, sid := range []string{landed, unplaced.ID} {
+		if len(s.Items[sid].Criteria) != 0 {
+			t.Fatalf("%s holds criteria; the case needs an unplaced story", sid)
+		}
+		data, err := exportStory(s, sid)
+		if err != nil {
+			t.Fatalf("AC5 unplaced %s: %v", sid, err)
+		}
+		if !strings.Contains(string(data), "## Acceptance criteria\n1. Given a done story") {
+			t.Fatalf("AC5 unplaced %s lost its criteria:\n%s", sid, data)
+		}
 	}
 
 	// --out writes a new file, and never overwrites one.

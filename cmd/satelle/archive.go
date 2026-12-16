@@ -27,7 +27,7 @@ const (
 // archiveLine is what story archive decides for one file: archive it (Keep
 // empty) or leave it, and why.
 type archiveLine struct {
-	Path  string // repository-relative, slash-separated
+	Path  string // repository-relative, slash-separated; "" when no file is in the working tree
 	ID    string // the item the file is or would be; "" when none
 	State string // the item's state
 	Keep  string // why the file stays; "" to archive it
@@ -38,7 +38,8 @@ func (l archiveLine) String() string {
 	if l.Keep == "" {
 		return fmt.Sprintf("%s %s %s", l.ID, l.State, l.Path)
 	}
-	return fmt.Sprintf("keep %s: %s", l.Path, l.Keep)
+	// A named story with no file in the working tree is kept by its ID.
+	return fmt.Sprintf("keep %s: %s", cmp.Or(l.Path, l.ID), l.Keep)
 }
 
 // planArchive decides, without changing anything, which story files in the
@@ -104,7 +105,12 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 		if len(named) > 0 && !named[l.ID] && (bySource[p] == nil || !named[bySource[p].ID]) {
 			continue
 		}
+		// The file answers for the item raised from it too, even when it no
+		// longer parses (l.ID empty), so that item gets no second line.
 		seen[l.ID] = true
+		if it := bySource[p]; it != nil {
+			seen[it.ID] = true
+		}
 		out = append(out, l)
 	}
 	for _, id := range ids {
@@ -119,7 +125,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 		} else if it.Source != "" && it.Source != "-" {
 			where = "it was raised from " + it.Source + ", outside this checkout"
 		}
-		out = append(out, archiveLine{ID: id, State: it.Finished(), Keep: id + " has nothing to archive: " + where})
+		out = append(out, archiveLine{ID: id, State: it.Finished(), Keep: "nothing to archive: " + where})
 	}
 	return out, nil
 }
@@ -351,15 +357,19 @@ func exportStory(s *factory.State, id string) ([]byte, error) {
 
 // sameStory checks that a story file parses back to the item's fields and
 // criteria. Only the criteria section of an item raised without a body may
-// differ in text: it is written numbered from the item's criteria.
+// differ in text: it is written numbered from the item's criteria. An item
+// that holds no criteria (one never placed under the shape: a bootstrap story
+// recorded as done, one raised before the shape was applied, one cancelled
+// in backlog) is checked by its fields alone, which keep its criteria text.
 func sameStory(it *factory.Item, shape kernel.Shape, data []byte) error {
 	back, err := factory.ParseStory(data)
 	if err != nil {
 		return fmt.Errorf("the story file does not parse: %w", err)
 	}
 	fields := back.Fields()
+	hasCriteria := shape.Criteria != "" && len(it.Criteria) > 0
 	criteria := ""
-	if _, raw := it.Fields["body"]; !raw && shape.Criteria != "" {
+	if _, raw := it.Fields["body"]; !raw && hasCriteria {
 		criteria = kernel.SectionField(shape.Criteria)
 	}
 	for k, v := range it.Fields {
@@ -371,7 +381,7 @@ func sameStory(it *factory.Item, shape kernel.Shape, data []byte) error {
 		back.Category != it.Category || !slices.Equal(back.Tags, it.Tags) {
 		return errors.New("the story file does not keep the front matter")
 	}
-	if shape.Criteria != "" && !slices.Equal(factory.Criteria(shape, fields), it.Criteria) {
+	if hasCriteria && !slices.Equal(factory.Criteria(shape, fields), it.Criteria) {
 		return errors.New("the story file does not keep the criteria")
 	}
 	return nil
