@@ -140,10 +140,13 @@ func (s Scope) Permit(c Command) error {
 		}
 		item, epoch = c.Observation.Item, c.Observation.Epoch
 	case "request.ask":
-		if c.Ask != nil {
-			item = cmp.Or(c.Ask.Item, item)
-			epoch = cmp.Or(c.Ask.Epoch, epoch)
+		// Apply files the request under c.Ask.Item (not c.Item) at
+		// c.Ask.Epoch, or c.Epoch when the request carries none, so those
+		// are what the scope is checked against.
+		if c.Ask == nil {
+			return fmt.Errorf("%w: missing request", ErrScoped)
 		}
+		item, epoch = c.Ask.Item, cmp.Or(c.Ask.Epoch, epoch)
 	}
 	switch {
 	case item != s.Item:

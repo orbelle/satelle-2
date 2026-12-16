@@ -282,6 +282,11 @@ func TestLeaseCredentialScope(t *testing.T) {
 		"a renewal of another":    {Op: factory.OpRenew, Item: l.y, Epoch: 1},
 		"an ask on another item":  {Op: "request.ask", Item: l.y, Epoch: 1, Ask: &factory.AskFile{Item: l.y, Epoch: 1}},
 		"a fault on another item": {Op: "fault.record", Item: l.y, Cause: "satelle"},
+		// The request is filed under Ask.Item, so naming X only on the
+		// command must not pass for an unlinked request or none at all.
+		"an ask naming no item":   {Op: "request.ask", Item: l.x, Epoch: epoch, Ask: &factory.AskFile{}},
+		"an ask with no request":  {Op: "request.ask", Item: l.x, Epoch: epoch},
+		"an ask at another epoch": {Op: "request.ask", Item: l.x, Epoch: epoch, Ask: &factory.AskFile{Item: l.x, Epoch: epoch + 1}},
 	} {
 		if status, rep := l.command(cred, c); status != 403 {
 			t.Errorf("AC2: %s: %d %s, want 403", name, status, rep.Error)
