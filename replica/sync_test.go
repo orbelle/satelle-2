@@ -214,10 +214,23 @@ func TestNoNetworkOnFreshRead(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count.Add(1); h.ServeHTTP(w, r) }))
 	defer srv.Close()
 	s := join(t, f, srv.URL, "bob")
+	// Join stamps the replica as checked, but under a loaded race run more
+	// than the 2 s freshness window can pass before Refresh. Stamp it ahead so
+	// the read is inside the window whatever the scheduler does, and count
+	// only the requests of the fresh read.
+	check(t, s.remote.disk(func() error {
+		var m metadata
+		if err := get(s.remote.path("replica/hub.json"), &m); err != nil {
+			return err
+		}
+		m.Checked = time.Now().Add(time.Minute)
+		return put(s.remote.path("replica/hub.json"), m)
+	}))
+	count.Store(0)
 	check(t, s.Refresh(time.Second, false))
 	_, err := s.Snapshot()
 	check(t, err)
-	if count.Load() != 1 {
+	if count.Load() != 0 {
 		t.Fatal(count.Load())
 	}
 }
