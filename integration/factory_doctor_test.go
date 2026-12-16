@@ -425,6 +425,45 @@ func TestFactoryDoctorOnTheHubHost(t *testing.T) {
 	if d := diffStates(before, treeState(t, true, host, xdg)); len(d) != 0 {
 		t.Fatalf("a failing doctor wrote: %v", d)
 	}
+	f.git(app, "remote", "set-url", "origin", filepath.Join(f.remotes, "app.git"))
+	f.expect(0, repo, "factory", "doctor")
+
+	// AC4, AC6: the two machine-local files are read apart. A corrupt
+	// hub.local.toml fails the hub check alone and the members are still
+	// checked; a corrupt members.local.toml fails the member check alone and
+	// the hub is still checked.
+	hubLocal := filepath.Join(repo, ".satelle", "hub.local.toml")
+	writeFile(t, hubLocal, "hub = [not toml\n")
+	report = f.doctorJSON(repo, 1)
+	if c := report.find("hub", ".satelle/hub.local.toml"); len(c) != 1 || c[0].Status != "fail" || !strings.Contains(c[0].Fix, "join again") {
+		t.Errorf("corrupt hub.local.toml: %+v", c)
+	}
+	if c := report.find("member", "app"); len(c) == 0 || c[0].Status != "pass" {
+		t.Errorf("members unchecked beside a corrupt hub.local.toml: %+v", c)
+	}
+	if c := report.find("member", ".satelle/members.local.toml"); len(c) != 0 {
+		t.Errorf("a corrupt hub.local.toml blamed members.local.toml: %+v", c)
+	}
+	if err := os.Remove(hubLocal); err != nil {
+		t.Fatal(err)
+	}
+	membersLocal := filepath.Join(repo, ".satelle", "members.local.toml")
+	kept, err := os.ReadFile(membersLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, membersLocal, "[members.app\n")
+	report = f.doctorJSON(repo, 1)
+	if c := report.find("member", ".satelle/members.local.toml"); len(c) != 1 || c[0].Status != "fail" {
+		t.Errorf("corrupt members.local.toml: %+v", c)
+	}
+	if c := report.find("hub", "local hub"); len(c) != 2 || c[0].Status != "pass" {
+		t.Errorf("hub unchecked beside a corrupt members.local.toml: %+v", c)
+	}
+	if c := report.find("hub", ".satelle/hub.local.toml"); len(c) != 0 {
+		t.Errorf("a corrupt members.local.toml blamed hub.local.toml: %+v", c)
+	}
+	writeFile(t, membersLocal, string(kept))
 }
 
 // AC2: the control checkout's origin, the applied revision, HEAD and the

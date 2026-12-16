@@ -151,6 +151,14 @@ func TestHubChecks(t *testing.T) {
 	if c := got["device grant m1"]; c.Status != statusWarn || c.Fix != "satelle login "+srv.URL+" --device --as m1 (a person with role owner approves it)" {
 		t.Fatalf("no device grant: %+v", c)
 	}
+	// An expired device grant is no grant: serve cannot drive with it.
+	if err := hub.SaveCredential(hub.Credential{Resource: resource, Principal: "m1", Kind: hub.KindDevice, Host: "nuc", AccessToken: "t0", Expires: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if c := byStatus(joined.hubChecks(ctx))["device grant m1"]; c.Status != statusWarn || !strings.Contains(c.Detail, "expired") ||
+		c.Fix != "satelle login "+srv.URL+" --device --as m1 (a person with role owner approves it)" {
+		t.Fatalf("expired device grant: %+v", c)
+	}
 	if err := hub.SaveCredential(hub.Credential{Resource: resource, Principal: "m1", Kind: hub.KindDevice, Host: "nuc", AccessToken: "t2"}); err != nil {
 		t.Fatal(err)
 	}

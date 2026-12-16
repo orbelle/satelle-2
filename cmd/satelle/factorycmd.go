@@ -122,8 +122,11 @@ type factoryHost struct {
 	declErr error
 	diags   kernel.Diagnostics
 	local   policy.Local
-	// localErr is a members.local.toml or hub.local.toml that cannot be read.
-	localErr error
+	// membersErr is a members.local.toml and hubErr a hub.local.toml that
+	// cannot be read. They are loaded apart, so each check reports only its
+	// own file and still checks the other.
+	membersErr error
+	hubErr     error
 }
 
 func openFactoryHost(g globals, root string) (*factoryHost, error) {
@@ -153,7 +156,8 @@ func openFactoryHost(g globals, root string) (*factoryHost, error) {
 	if h.root, err = filepath.Abs(root); err != nil {
 		return nil, err
 	}
-	h.local, h.localErr = policy.LoadLocal(h.control)
+	h.local.MemberPaths, h.membersErr = policy.LoadMemberPaths(h.control)
+	h.local.HubSettings, h.hubErr = policy.LoadHubSettings(h.control)
 	if _, err := os.Lstat(h.runtime); err == nil {
 		h.state, h.principal, h.stateErr = replica.Peek(h.runtime)
 		if errors.Is(h.stateErr, os.ErrNotExist) && h.local.Hub == "" {
@@ -399,8 +403,8 @@ func (h *factoryHost) memberChecks() []hostCheck {
 	if h.decl == nil {
 		return []hostCheck{fail("member", "members", "not checked: the policy that declares them cannot be read", "fix the substrate check first")}
 	}
-	if h.localErr != nil {
-		return []hostCheck{fail("member", ".satelle/members.local.toml", h.localErr.Error(), "correct it, or move it aside and run satelle factory setup")}
+	if h.membersErr != nil {
+		return []hostCheck{fail("member", ".satelle/members.local.toml", h.membersErr.Error(), "correct it, or move it aside and run satelle factory setup")}
 	}
 	var out []hostCheck
 	for _, name := range h.members() {
@@ -607,8 +611,8 @@ func (h *factoryHost) driverPrincipals() []string {
 func (h *factoryHost) hubChecks(ctx context.Context) []hostCheck {
 	const c = "hub"
 	url := h.hubURL()
-	if h.localErr != nil && h.local.Hub == "" {
-		return []hostCheck{fail(c, ".satelle/hub.local.toml", h.localErr.Error(), "correct it, or move it aside and join again: satelle login "+url)}
+	if h.hubErr != nil {
+		return []hostCheck{fail(c, ".satelle/hub.local.toml", h.hubErr.Error(), "correct it, or move it aside and join again: satelle login "+url)}
 	}
 	if h.stateErr != nil {
 		return []hostCheck{fail(c, h.runtime, "the ledger cannot be read: "+h.stateErr.Error(),
@@ -647,23 +651,30 @@ func (h *factoryHost) hubChecks(ctx context.Context) []hostCheck {
 		return append(out, fail(c, "hubs.toml", err.Error(), "correct or remove it, then satelle login "+url))
 	}
 	resource := hub.ResourceOf(url)
+	now := time.Now()
 	if cred, err := hub.SelectCredential(all, resource, h.principal); err != nil {
 		out = append(out, fail(c, "sign-in", err.Error(), "satelle login "+url))
-	} else if !cred.Expires.IsZero() && !time.Now().Before(cred.Expires) {
+	} else if !cred.Expires.IsZero() && !now.Before(cred.Expires) {
 		out = append(out, fail(c, "sign-in", fmt.Sprintf("the sign-in to %s as %s expired", url, cred.Principal), "satelle login "+url))
 	} else {
 		out = append(out, pass(c, "sign-in", fmt.Sprintf("hubs.toml holds a %s sign-in as %s", cred.Kind, cred.Principal)))
 	}
 	for _, principal := range h.driverPrincipals() {
-		found := slices.ContainsFunc(all, func(c hub.Credential) bool {
-			return c.Resource == resource && c.Principal == principal && c.Kind == hub.KindDevice
+		fix := fmt.Sprintf("satelle login %s --device --as %s (a person with role owner approves it)", url, principal)
+		grants := slices.DeleteFunc(slices.Clone(all), func(c hub.Credential) bool {
+			return c.Resource != resource || c.Principal != principal || c.Kind != hub.KindDevice
 		})
-		if found {
+		live := slices.ContainsFunc(grants, func(c hub.Credential) bool {
+			return c.Expires.IsZero() || now.Before(c.Expires)
+		})
+		switch {
+		case live:
 			out = append(out, pass(c, "device grant "+principal, "hubs.toml holds the driver principal's device grant"))
-			continue
+		case len(grants) > 0:
+			out = append(out, warn(c, "device grant "+principal, fmt.Sprintf("the device grant to %s for the driver principal %s expired, so satelle serve cannot drive from this host", url, principal), fix))
+		default:
+			out = append(out, warn(c, "device grant "+principal, fmt.Sprintf("hubs.toml holds no device grant for the driver principal %s, so satelle serve cannot drive from this host", principal), fix))
 		}
-		out = append(out, warn(c, "device grant "+principal, fmt.Sprintf("hubs.toml holds no device grant for the driver principal %s, so satelle serve cannot drive from this host", principal),
-			fmt.Sprintf("satelle login %s --device --as %s (a person with role owner approves it)", url, principal)))
 	}
 	return out
 }
@@ -737,8 +748,8 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	if h.decl == nil {
 		return fmt.Errorf("the policy at %s cannot be read (%v); run satelle factory doctor", cmp.Or(short(h.rev), "HEAD"), h.declErr)
 	}
-	if h.localErr != nil {
-		return fmt.Errorf("%v; correct it, then run satelle factory setup again", h.localErr)
+	if h.membersErr != nil {
+		return fmt.Errorf("%v; correct it, then run satelle factory setup again", h.membersErr)
 	}
 	var steps []string
 	broke := false
