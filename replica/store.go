@@ -369,6 +369,41 @@ func (s *Store) RecordTrain(actor, id string, n uint64, step factory.TrainStep) 
 	return err
 }
 
+// Upgraded records driver.upgraded at the hub (factory.Upgraded).
+func (s *Store) Upgraded(actor string, u factory.Upgrade) error {
+	b, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpDriverUpgraded, Item: u.Candidate, Evidence: string(b)})
+	return err
+}
+
+// RolledBack records driver.rolled-back at the hub (factory.RolledBack).
+func (s *Store) RolledBack(actor string, u factory.Upgrade) error {
+	b, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpDriverRolledBack, Item: u.Candidate, Evidence: string(b)})
+	return err
+}
+
+// HoldOverdueUpgrade asks the hub to hold a candidate whose upgrade is
+// overdue (factory.HoldOverdueUpgrade). It reports whether the candidate
+// is held now.
+func (s *Store) HoldOverdueUpgrade(actor, id string) (bool, error) {
+	if _, err := s.run(actor, hub.Command{Op: hub.OpUpgradeOverdue, Item: id}); err != nil {
+		return false, err
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	it := st.Items[id]
+	return it != nil && it.Hold != nil, nil
+}
+
 // PutBlob stores evidence: at the hub for a joined replica, else locally.
 func (s *Store) PutBlob(data []byte) (string, error) {
 	if s.Local != nil {
@@ -420,13 +455,8 @@ func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, e
 // factory.Open reads it ("" principal). A replica being published at the same
 // moment may fail to read; the caller reports that and may run again.
 func Peek(dir string) (state *factory.State, principal string, err error) {
-	var cfg policy.HubSettings
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "hub.local.toml"))
-	if err == nil {
-		if err := toml.Unmarshal(b, &cfg); err != nil {
-			return nil, "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	cfg, err := hubSettings(dir)
+	if err != nil {
 		return nil, "", err
 	}
 	if cfg.Hub == "" {

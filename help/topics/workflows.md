@@ -213,6 +213,18 @@ calls exec with its original argv and environment. The process ID stays the same
 children: the new build adopts each handed-over session (renews its lease, supervises and reaps it), records itself
 in .satelle/runtime/driver.json and resumes sweeping. If exec fails, serve logs it and keeps supervising them.
 
+A binary reload is an upgrade guarded from outside the binary. Before exec serve writes
+.satelle/runtime/driver-upgrade.json (from and to digests, the previous build satelle.prev beside the executable,
+the candidate whose install step recorded the to digest, and a deadline: now plus [driver] health, default 2m;
+health = "90s" sets it). The new build must complete three sweeps that reach the hub by the deadline: ticks at
+which the hub is unreachable do not count and the deadline moves by the outage; then it records driver.upgraded and
+removes the file. Otherwise it exits with status 75, and the user unit's watchdog (WatchdogSec, pinged once per
+completed sweep) kills a build that stops sweeping; the unit's guard script then restores satelle.prev at the next
+service start without running the new build, and the restored serve records driver.rolled-back and does not try
+that build again until the executable's content changes. A re-execution due while the hub is unreachable, or while
+this build's own window is open, waits. Without the unit (docs/RUN.md) serve warns at reload that rollback is best
+effort and satelle doctor reports it. satelle help release (SETTLE ON THE UPGRADE, INSTALL CONTRACT).
+
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
@@ -222,7 +234,9 @@ before the next writer or review; a station with gates and a return but no posit
 approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
 harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
 launcher does not expand; any station type this build cannot perform (below); a [driver] reload trigger other
-than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
+than binary or policy (or one listed twice), a malformed restart, a member that is not declared, a health that is
+not a positive duration; a station settle other than "upgrade", settle on a station that is not a post-land run
+station, or settle = "upgrade" while [driver] reload lacks "binary". With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
 no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
