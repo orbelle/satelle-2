@@ -99,3 +99,100 @@ func TestRunFromFile(t *testing.T) {
 		t.Fatalf("expected fail error, got %v", err)
 	}
 }
+
+// TestReportsEveryProblem covers AC1-AC4: check names every skipped and failed
+// package and test in one run, sorted by package with the count, keeps the
+// PASS and MISSING report for a clean stream, and reports problems and
+// MISSING lines together.
+func TestReportsEveryProblem(t *testing.T) {
+	const unit = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/kernel","Test":"TestRule"}` + "\n"
+	const integration = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/integration","Test":"TestFlow"}` + "\n"
+	const goal = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/acceptance","Test":"TestG01"}` + "\n"
+	const all = unit + integration + goal
+	skip := func(pkg string) string {
+		return `{"Action":"skip","Package":"github.com/orbelle/satelle/v2/` + pkg + `"}` + "\n"
+	}
+	fail := func(pkg, test string) string {
+		return `{"Action":"fail","Package":"github.com/orbelle/satelle/v2/` + pkg + `","Test":"` + test + `"}` + "\n"
+	}
+	for _, tc := range []struct {
+		name, input string
+		wantErr     []string // lines the error must hold, in order
+		wantReport  []string // lines the report must hold, in order
+		ok          bool
+	}{
+		{
+			// AC1, AC4 multi-skip: three skipped packages and one failed test, all listed.
+			name:  "multi-skip",
+			input: all + skip("intake") + fail("kernel", "TestRule") + skip("cmd/satelle") + skip("forge"),
+			wantErr: []string{
+				"4 skipped or failed:",
+				"skip: github.com/orbelle/satelle/v2/cmd/satelle",
+				"skip: github.com/orbelle/satelle/v2/forge",
+				"skip: github.com/orbelle/satelle/v2/intake",
+				"fail: github.com/orbelle/satelle/v2/kernel TestRule",
+			},
+			wantReport: []string{"PASS unit", "PASS integration", "PASS TestG01"},
+		},
+		{
+			// AC4 multi-fail: every failed test and package is listed, sorted by package then test.
+			name:  "multi-fail",
+			input: all + fail("store", "TestWrite") + fail("kernel", "TestB") + fail("kernel", "TestA") + fail("kernel", ""),
+			wantErr: []string{
+				"4 skipped or failed:",
+				"fail: github.com/orbelle/satelle/v2/kernel",
+				"fail: github.com/orbelle/satelle/v2/kernel TestA",
+				"fail: github.com/orbelle/satelle/v2/kernel TestB",
+				"fail: github.com/orbelle/satelle/v2/store TestWrite",
+			},
+		},
+		{
+			// AC2, AC4 clean: no fail or skip, all required results pass.
+			name:       "clean",
+			input:      all,
+			ok:         true,
+			wantReport: []string{"PASS unit", "PASS integration", "PASS TestG01"},
+		},
+		{
+			// AC2 clean but incomplete: the MISSING lines and error are as before.
+			name:       "clean missing",
+			input:      unit + integration,
+			wantErr:    []string{"1 required results missing"},
+			wantReport: []string{"PASS unit", "PASS integration", "MISSING TestG01"},
+		},
+		{
+			// AC3: skips, failures and MISSING results all reported in the same run.
+			name:  "skips and missing",
+			input: unit + skip("intake") + fail("kernel", "TestRule"),
+			wantErr: []string{
+				"2 skipped or failed:",
+				"skip: github.com/orbelle/satelle/v2/intake",
+				"fail: github.com/orbelle/satelle/v2/kernel TestRule",
+				"2 required results missing",
+			},
+			wantReport: []string{"PASS unit", "MISSING integration", "MISSING TestG01"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var report bytes.Buffer
+			err := check([]string{"G01"}, strings.NewReader(tc.input), &report)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("expected success, got %v", err)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if got := strings.Split(err.Error(), "\n"); strings.Join(got, "\n") != strings.Join(tc.wantErr, "\n") {
+					t.Fatalf("error:\n%s\nwant:\n%s", err, strings.Join(tc.wantErr, "\n"))
+				}
+			}
+			if tc.wantReport != nil {
+				if got := strings.TrimSpace(report.String()); got != strings.Join(tc.wantReport, "\n") {
+					t.Fatalf("report:\n%s\nwant:\n%s", got, strings.Join(tc.wantReport, "\n"))
+				}
+			}
+		})
+	}
+}
