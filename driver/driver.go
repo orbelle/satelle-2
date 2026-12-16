@@ -1130,8 +1130,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	if d.Bin != "" {
 		// The session's satelle is this driver's binary, first on PATH, so
 		// a satelle of another major version earlier on the host's PATH is
-		// never the one it runs (x01 D4).
-		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// never the one it runs (x01 D4), even when this binary is named
+		// satelle-2 beside a 1.x satelle (SessionPATH).
+		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+SessionPATH(d.Control, d.Bin, os.Getenv("PATH")))
 	}
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)

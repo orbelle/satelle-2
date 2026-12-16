@@ -1,5 +1,70 @@
 # Running a disposable factory
 
+## Install a release
+
+A host joins a factory without a source checkout or a Go toolchain. On Linux
+or macOS (amd64 or arm64) with curl or wget:
+
+```bash
+curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
+```
+
+What it verifies and does:
+
+- It downloads `satelle-<os>-<arch>` and `SHA256SUMS` from the release, checks
+  the binary's SHA-256 against `SHA256SUMS` and runs it once (`version`) before
+  installing. A checksum mismatch, an unsupported OS or architecture, a failed
+  download or a binary that does not run as Satelle 2 exits non-zero and
+  installs nothing.
+- It prints the installed path and its `satelle version` line: the version, the
+  commit and `release`. A `make build` binary prints `dev` instead.
+
+Coexistence with Satelle 1.x (names keep the `-2` suffix until 1.x is parked):
+
+- When `satelle` on PATH reports a 1.x version (or no 2.x version), that file
+  is left untouched and Satelle 2 is installed as `satelle-2` in the same
+  directory. Use it as `satelle-2` (for example `satelle-2 help start`).
+- With no `satelle` on PATH (it then installs into `~/.local/bin`), or one that
+  reports 2.x, it installs or replaces `satelle` and keeps the replaced file as
+  `satelle.prev` beside it. Any replaced file is kept as `<name>.prev`.
+- `satelle-2 install --harness claude` pins that file in
+  `.satelle/runtime/hook-binary`, so the hooks run it; `satelle-2 serve` gives
+  each session `SATELLE_BIN` naming it and puts a `satelle` link to it first on
+  the session's PATH (`.satelle/runtime/bin`), so hooks, gates and sessions
+  never fall back to the 1.x `satelle`.
+
+Pin a release, a name or a directory by setting these in front of `sh`:
+
+```bash
+curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh |
+  SATELLE_VERSION=2.2.0 SATELLE_INSTALL_NAME=satelle-2 SATELLE_INSTALL_DIR=/opt/satelle/bin sh
+```
+
+`SATELLE_VERSION` takes `X.Y.Z` or `vX.Y.Z`; without it the latest release is
+installed. `SATELLE_RELEASE_BASE` points the script at a mirror of the
+releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
+
+## Publish a release
+
+Releases are published only on request: a person or the release station
+dispatches the `Release` workflow (`.github/workflows/release.yml`) on a
+commit of main, for example `gh workflow run release.yml --ref main`. A push
+to main publishes nothing, and the workflow runs no test suite (the tests run
+locally and in the factory's gates first).
+
+1. Raise `satelle-hub.version` in `.version` to the new plain `X.Y.Z` on main.
+2. Dispatch the workflow. It runs `go run ./cmd/dist -release`, which fails
+   before building when `.version` is not `X.Y.Z` or tag `vX.Y.Z` already
+   exists (the version must be raised), then builds `satelle` for linux and
+   darwin, amd64 and arm64, with the version, commit and `release` stamped,
+   adds `install.sh` and writes `SHA256SUMS` over every asset.
+3. The workflow tags the commit `vX.Y.Z` and publishes the release, marked
+   latest, with those assets.
+
+`make dist-release` builds the same assets locally into `dist-release/`
+(`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
+publishes.
+
 ## Finish the greeting example
 
 Continue in the same Bash session as the [delivery example](../README.md#optional-delivery-example).

@@ -1,4 +1,4 @@
-.PHONY: build build-server dist dist-server test test-postgres release-check check
+.PHONY: build build-server dist dist-server dist-release test test-postgres release-check check
 .DEFAULT_GOAL := test
 
 VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -17,6 +17,13 @@ dist:
 
 dist-server:
 	go run ./cmd/dist -server
+
+# dist-release builds what the release workflow publishes (raw satelle
+# binaries for linux and darwin, amd64 and arm64, stamped "release", plus
+# install.sh and SHA256SUMS) into dist-release/. It checks .version and its
+# tag first and never publishes (docs/RUN.md, Publish a release).
+dist-release:
+	go run ./cmd/dist -release -out dist-release
 
 test:
 	go test -count=1 ./...

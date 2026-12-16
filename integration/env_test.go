@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(lockDir)
 	os.RemoveAll(binDir)
+	if releaseFixture != "" {
+		os.RemoveAll(releaseFixture)
+	}
 	os.Exit(code)
 }
 
