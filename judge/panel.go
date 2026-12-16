@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -202,7 +203,15 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		return true
 	}
+	// seated marks the roster entries whose seat a vote filled: a backup
+	// judges only in place of an entry that gave none (SPEC 22.3 decision
+	// 3), and its entry is not asked after it.
+	seated := map[string]bool{}
+	seat := func(agent string) string { return cmp.Or(review.backupOf[agent], agent) }
 	for _, agent := range agents {
+		if seated[seat(agent)] {
+			continue
+		}
 		vote, ok := votes[agent]
 		if !ok {
 			if cooling(agent) {
@@ -256,6 +265,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 			}
 			continue
 		}
+		seated[seat(agent)] = true
 		blocking, deferred := scopeFindings(r.Round, vote.Findings)
 		r.Findings = append(r.Findings, blocking...)
 		r.Deferred = append(r.Deferred, deferred...)
@@ -317,6 +327,9 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	a := x.p.Agents[agent]
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1,
 		Unavailable: a.Unavailable}
+	if of := r.backupOf[agent]; of != "" {
+		v.Fallback, v.InsteadOf = true, of
+	}
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)

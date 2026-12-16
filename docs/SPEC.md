@@ -217,6 +217,9 @@ prints, per station, scope, commands, harness permission mode and gates.
 ## 7. Machines, the hub and sync
 
 Many machines work for one factory, each with fresh state and a fast local CLI; only the hub host runs serve.
+With a hub over /v1, several hosts may run serve for one factory: each registers with the hub, proves its setup, and
+drives the stories it takes to their terminal station; the hub is also the factory's one inbox, where a submitted
+story can be revised until it is placed (22.6).
 
 **One hub writes.** Every factory has exactly one hub: satelle serve on the factory host (pool.NewHandler over
 factory.Factory, the store's flock and atomic rename as the transaction), or satelle.dev for a hosted factory
@@ -227,15 +230,15 @@ story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resu
 per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
 token-file mode), never from the command body.
 
-**Each machine holds, locally:** a replica of the event log up to sequence N with its head hash, and the hub's
-sealed snapshot at that head (runtime/replica/); the control repo at the applied policy revision (an ordinary git fetch); a lease
+**Each machine holds, locally:** a replica at the hub's head N: the active set in full, every other item as a stub,
+the verified chain index of every event and the hub's seal at that head (runtime/replica/; 7.1); the control repo at the applied policy revision (an ordinary git fetch); a lease
 file per live worktree (item, epoch, expiry, session); an outbox of observations; evidence blobs not yet uploaded.
 Reads (status, tui, context, help, hooks) use only these, so they are fast and work without the network.
 
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
-(each event carries the hash of its predecessor) and takes the hub's sealed snapshot at the new head, checking its seal
-and head (story and policy events carry digests, not bodies, so a client verifies the hub's state rather than folding
-its own; 22.4). The CLI pulls before any command that reads state
+(each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
+checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
+rather than folding its own; 22.4, 7.1). The CLI pulls before any command that reads state
 when the replica is older than 2s; satelle tui long-polls (wait=25s). Hooks never pull, except SessionStart, which
 pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); its result names the new head, so
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
@@ -254,9 +257,10 @@ the agent (8.2); an interactive session's hooks renew once a third has elapsed (
 
 **Offline**, a machine can read its replica (shown with its age), commit in a worktree, run named commands (advisory),
 and keep editing under its lease until the cached expiry. It cannot claim, push, present, ask, answer, raise stories,
-apply policy or renew. Hook observations (would-refuse, tripwire hits, session.seen) go to the outbox with the lease
+apply policy or renew. A story written offline is a draft file, submitted with satelle story new at reconnection; no
+story.new is queued for replay (22.6 decision 4). Hook observations (would-refuse, tripwire hits, session.seen) go to the outbox with the lease
 epoch and are pushed by the next command that reaches the hub; the hub records them as late, and as stale if the epoch
-has been fenced. When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
+has been fenced, in its observation log (a late enforce refusal under a lease in the chain on that item; 7.1 decision 6). When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
 reconnection unpushed commits are kept as the branch orphan/<id>-<epoch> and recorded, never merged.
 
 **Divergence is detected, not merged.** The hub has an ID, hub_<16 hex>, minted at init. A replica whose hub ID differs, or whose
@@ -268,6 +272,291 @@ revision is a fault with cause diverged. A machine whose fetched policy revision
 claim until it has fetched.
 
 Appendix D gives the protocol; appendix B what is reused from pool/ and store.go.
+
+### 7.1 The active set: what machines hold, and what stays at the hub
+
+Owner's rule (2026-12-16): "All agents need active and backlog (prove out) but completed/cancelled stories are online
+unless required." Machines and agent sessions hold the work in flight and the backlog; done and cancelled items stay at
+the hub and are fetched when a command needs one. This section decides how, and proves the rule against every reader.
+It supersedes sto_0b926efd (ledger-04) and was written by sto_e5082044.
+
+**Today a replica is a full copy.** A join takes GET /v1/snapshot, the whole State with every event; every pull that
+moves the head takes the whole fold and rewrites replica/events.jsonl with every event (replica/disk.go publish); every
+read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
+count differs from its sequence). The hub loads and verifies its whole ledger on every /v1 request (hub/server.go
+ServeHTTP). A replica holds no blobs: nothing calls hub.Client.Blob, and readers that need blob text read the local
+runtime/blobs, so on a joined machine they find none.
+
+**This factory, measured** on a copy of .satelle/runtime/state.json at head 7,568 (2026-12-16T13:41Z; the story's
+facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compact JSON as stored.
+
+| What | Count | Bytes |
+|---|---|---|
+| state.json (a full replica holds about the same in events.jsonl and snapshot.json) | | 6,692,576 |
+| Items | 127: 43 active (backlog 16, code 13, approval 8, unit 2, update 2, approved 1, integration-tests 1), 84 finished (79 done, 5 cancelled) | 1,045,173: active 481,180, finished 563,993 |
+| State beside items and events (config, authority, policy, accepted advisories) | | 8,593 |
+| Events | 7,568 | 5,627,009 |
+| of which: subject an active item, not a hook observation | 1,489 | 1,039,875 |
+| subject a finished item, not a hook observation | 3,699 | 2,447,442 |
+| ledger-level (init, principal.add, policy.apply, store.seal, advisory.accept) | 30 | 20,418 |
+| hook observations (decision 6): would_refuse from hooks 1,731, tripwire 270, hook.run 176, session.seen 169, hook.gap 4, refused 0 | 2,350 | 2,119,274 (38%) |
+| Blobs at the hub (none on a replica) | 931 | 63,605,218: cited by active items' events 268 (14,060,509), only by finished items' 657 (39,993,066), by no event 27 (9,551,643) |
+
+**Decisions.**
+
+1. **The active set.** An item is *active* when it is neither done nor cancelled (Item.Done, Item.Cancelled), whether
+   placed on a station, in backlog or not yet placed (wider than factory/policy.go active, which also requires a
+   station). The *active set* is every active item; for each member, the candidate that landed last (status and tui
+   report the driver's build against it, cmd/satelle/driverbuild.go lastLanded); every landed candidate until its refs
+   and worktrees are cleaned (decision 2, Train.cleanup); and every item one of those names through a structured
+   field: Train.Stories and the keys of Train.Revisions of a candidate, Andon.Item of a request, and in a v2 compiled
+   ledger Candidate.Items, Goal.Items and Goal.Coverage and Request.Subject. Text that mentions an ID (a description,
+   superseded_by in evidence) names nothing. Here the active set is the 43 active items, the two members' last landed
+   candidates and the two stories they carried; no active item names a finished one. A candidate that landed before
+   train.cleaned existed is cleaned once more by the first driver sweep after the upgrade, as every driver start does
+   today, and leaves the active set when that is recorded.
+
+   **A replica, the driver and every agent session hold the active set in full**: each item's fields, every event
+   whose subject it is, and its blobs. Blobs come from the hub on first read and are kept while the item is in the
+   active set; a replica that runs a driver (satelle serve or satelle work, joined) fetches them at pull, so gates,
+   judges and prompts work offline (decision 5). Every other item is held **only as a stub: its ID, station, title and
+   item digest** (decision 4), with its kind (story, candidate, request: State.Stories and the frame select by it) and
+   whether it is done or cancelled (a bootstrap story is done at station backlog), and the chain index rows of its
+   events (decision 3). The stub's station is the one the item finished at as the frame shows it: a done item's
+   route's final station (empty without a route), a cancelled item's station. Nothing else of a finished item is held:
+   its member, labels, criteria, rejections and route are fields, fetched with the rest (decision 5). Beside items, a
+   replica holds the ledger's header (schema, hub ID, sequence, config, authority, applied policy, accepted advisories, and a v2 ledger's requests, candidates and goals)
+   and, in full, the *pinned* events: every event whose subject is not an item (init, principal.add, policy.apply,
+   store.seal, advisory.accept, ledger.upgrade, replica.diverged) except observe.anchor, of which only the latest
+   (decision 6), escape
+   events whose window is open, and the events the driver's rules read across items: the latest agent.selected per
+   agent (driver/select.go lastSelected) and every agent.unavailable or judge.unavailable record still cooling
+   (factory/unavailable.go Cooling). The hub computes the pinned set with one function, Pinned(s), and names it in the
+   fold, so the replica never decides on its own what a rule needs. An agent session reads through its machine's
+   replica (hooks open replica.Store), or through its own when sessions run as a separate OS user (22.5), and holds
+   no more than it.
+
+   **Done and cancelled items stay at the hub**: their fields, event bodies and blobs, fetched only when a command
+   needs one (decision 5). When an item leaves the active set, the next pull compacts it to its stub; when one
+   re-enters it (a cancelled story resumed, a finished story named by a new train), the fold carries its fields and
+   the replica fetches its events before publishing. The hub itself keeps everything, as today: every event,
+   observation and blob, never expired.
+
+2. **The rule proved, reader by reader.** Kernel transactions (self-17 AC 2) run only at the hub, which holds the full
+   chain; they are unchanged. Every reader that runs on a replica (or on the driver or in a session) and reads
+   State.Events or a finished item reads instead through a History view (ledger story 03) that a full State implements
+   at the hub and the replica store implements on a replica: an item's events, an item's index rows, the pinned
+   events, and the index by operation.
+
+   | Reader | Reads today | Under the active set |
+   |---|---|---|
+   | frame.Build (frame/frame.go; satelle status, tui, story list) | every story and legacy item, finished included, with its Member, Tags, Category, Criteria count, Rejections (Round and the total), Route (for a done item, Station is the route's final station or empty, frame/frame.go:519-534); session.seen on a blank install; would_refuse count per subject; the last claim's Host, Session and ActorKind for a leased row's Who; story.new and submit by actor for --mine; up to five recent events per row not done | an active row exactly as today. A finished row from its stub: ID, kind, title, done or cancelled, and the station it finished at, which the hub puts in the stub as frame shows it today (a done item's route's final station or empty, a cancelled item's station), so the STATE and STATION columns are unchanged; Progress 1 for done. A finished row has no Member, Tags, Category, Criteria count, Round, Rejections or Route (zero or empty) and no events (a cancelled row loses the recent events it shows today); these are the stated differences, and satelle story list --all (cmd/satelle/stories.go; ledger story 03) builds the rows from the hub's full fold (GET /v1/snapshot, kept for such reads) for a listing or a --tag or --category filter over finished stories; on the hub host the store holds everything and the rows are as today. would_refuse counts per subject from the chain index rows (op, item), in the chain only: after ledger-07 that is gate and commit would-refuses, all item-bound, plus the hook would-refuses chained before it (decision 6); this count never reads the observation log, on the hub host or a replica. The last claim's Host, Session and ActorKind are read only for a row whose lease is live, which is an active item, so from that item's held claim event bodies; --mine from index rows (op, item, actor). Recent events from active items' bodies, now kernel events only since hook.run and tripwire leave the chain. A blank install is its own hub and lists its sessions from the log |
+   | frame.candidates, frame.approvals | train.open and request.new of unfinished items | active set suffices |
+   | State.Stories (factory/intake.go) | every story, ordered by story.new | stubs plus active items, ordered by the story.new index row |
+   | tui/render.go | the frame's Story.Events only | active set suffices |
+   | hook context (hook/claude.go; SessionStart, prompt) | count of session.seen; len(Stories) | session count: the session.seen index rows chained before ledger-07 plus the latest observe.anchor's running total of session.seen (decision 6), so it is the count as of the latest anchor; stories from items and stubs (kind) |
+   | State.Escaped via hook mode (PreToolUse) | escape events by a person | pinned while the window is open |
+   | hook bind, attribute, lease checks (hook/lease.go) | the leased item | active set suffices |
+   | State.Evidence, CheckHookPromotion via satelle validate (cmd/satelle/validate.go) | classify, hook.run, would_refuse, refused per harness, distinct items including finished | the hub computes the evidence from the chain and the log; validate on a replica asks the hub (GET /v1/observations); offline it says the evidence is unavailable and leaves the check to apply at the hub, which runs it in the transaction as today |
+   | observe.Report via satelle status --observe [ID] | classify, gate.result, hook.run, would_refuse, refused over the whole history | computed at the hub over chain and log and returned by GET /v1/observations; on the hub host read directly |
+   | satelle status --raw | the whole State | prints what the replica holds and says so; --hub prints the hub's full State |
+   | satelle report (cmd/satelle/views.go) | every item's fields, cancelled included | stubs for finished items; the report marks them held at the hub |
+   | satelle show ID (cmd/satelle/show.go buildShow, showTrain, showState) | the item's fields, gate.result events and blob citations; a landed candidate's train.step | active set suffices for an active item; a finished item is fetched (decision 5) |
+   | lastLanded (driverbuild.go), cachedDriverBuild | train.step landed events; len(Events) as a cache key | each member's last landed candidate is in the active set; the cache key is the head sequence |
+   | storyDoneWriteBack (cmd/satelle/advisory.go) | the just-closed item's Source and SourceDigest | the item in the story.done command's result; a fetch otherwise |
+   | satelle land (ReviewPresentation) | present events of the active item | active set suffices |
+   | driver sweep, items, takesSlot (driver/driver.go) | every item, acting on active ones | stubs for listing; active set for acting |
+   | Driver.fate, lastReturn (driver/prompt.go), Interrupted, launchedAgent (driver/adopt.go), driver/review.go | events of the item being launched or adopted, which is leased and active | active set suffices |
+   | lastSelected (driver/select.go), State.Cooling | agent.selected and unavailable records across items | pinned events (decision 1) |
+   | Train.Sweep, Train.cleanup, Train.work, landEnded (driver/train.go) | a landed candidate's Train fields and its stories' branches, once per driver process | a landed candidate stays in the active set until a driver records train.cleaned after cleanup (a new driver command), so cleanup reads it in full; pick, Arrived, step.build and step.failure read active items only |
+   | judge (judge/run.go, panel.go) | ReviewPresentation, claims and gate results of the item under review; unavailable records | active set and pinned events suffice |
+   | hub.At, Position.Check on a replica (replica/sync.go pull) | the hash at the replica's head and at a position a reply names | the chain index (decision 3) |
+   | replica preserve (replica/orphan.go), intake.Run, server/ | leased or active items; authority | active set suffices (intake runs at the hub) |
+
+   With the active set, the stubs, the chain index and the pinned events, a replica of this factory is a 2,310,144-byte
+   SQLite database (decision 7; measured by building that schema from the copy, with hook observations moved to the
+   log): items 540,672 (active bodies and 84 stubs), held event bodies 1,204,224, chain index 544,768 (5,218 rows with
+   its item index; the pinned events and the two last landed candidates with the stories they carried, about 140 KB,
+   are not in the model; nor are decision 4's stub digests, about 9 KB more in the manifest). Today's full copy is about 6.69 MB, and 63.6 MB of blobs would be on top if it held them. Without decision
+   6 it would be 2,732,032 (7,568 index rows). Join, compaction and the fetch keep it there as the factory
+   ages: it grows with the work in flight and by about 104 bytes per chain event.
+
+3. **The chain stays verifiable without every body: a verified chain index, no schema 4.** Today's hash covers the
+   evidence (ledger.HashOf is sha256(prev || canonical JSON with evidence)), so a link can be checked only with the
+   whole event. The options, with what a replica of this factory keeps of the chain (hook observations in the log):
+
+   | Option | Kept for events | Bytes |
+   |---|---|---|
+   | A. Schema 4: the hash covers a digest of the evidence; replicas keep every envelope with its evidence digest and drop finished items' evidence | every envelope, evidence bodies for the active set | 2,371,641 of envelopes plus 371,778 of held evidence: 2.74 MB |
+   | B. Keep every envelope as today, drop only blobs | every event in full | 3,507,735; no saving over today's replica, which holds no blobs |
+   | C. **Chosen.** A chain index verified at pull: every event's sequence, hash, operation, subject, actor and time; full bodies only for the active set and pinned events | index rows for all, bodies for some | 544,768 of index plus 1,204,224 of held bodies (SQLite pages) |
+
+   A replica verifies each event's link with its full body when the event first arrives, at join or at pull, exactly as
+   today, and then keeps its index row. A first join streams every event once through GET /v1/events pages (5.6 MB here
+   today; 3.5 MB with hook observations in the log), verifying the chain from sequence 1 and keeping only index rows and
+   held bodies; the snapshot endpoint is no longer used for a join. An event fetched later (decision 5) is accepted only
+   if ledger.HashOf of its body equals the hash the index holds at its sequence: since the replica verified that hash
+   as a link of the chain, the body is exactly the event it verified. Divergence is checked as today, against the
+   index row at the replica's own sequence.
+
+   Why C: the event, its hash and appendix D's canonical form stay schema 3, so no hash already cited anywhere
+   (classify by sequence, orphan records, evidence, 1.x imports) changes and nothing needs a second hash rule. A cannot
+   rehash the 7,568 events already chained, so a schema 4 replica would still need every pre-migration body or would
+   trust a checkpoint for them, and it saves little: replacing each evidence with its digest shrinks the chain's events only from 3.51 MB to
+   2.37 MB, because the envelope's fields, not the evidence, are most of an event. B saves nothing. C is as strong as today for every event
+   the replica verified itself and costs about 104 bytes per event. The index grows with history (satelle 1.x's
+   satelle-factory, 95,681 events, would hold about 10 MB of it); cutting it below a checkpoint the hub attests is a
+   later design, taken when measured to matter. What the chain proves is unchanged: it detects a restored backup, a
+   second hub and corruption; it does not protect against a hub that rewrites its own history, which no replica can
+   detect today either.
+
+4. **The seal binds a manifest of item digests (seal 2).** Today's seal is sha256(head hash || JSON of the state
+   without events) (factory/store.go integrityOf, snapshotDigest), so it can be checked only with every item. Seal 2:
+   - item digest = "sha256:" + hex(sha256(JSON of the Item as stored));
+   - stub digest = "sha256:" + hex(sha256(JSON of the item's stub {id, kind, station, title, finished})), where
+     finished is done, cancelled or empty and station is an active item's station or, for a finished one, the station
+     decision 1 defines; every item has one, so a stub is bound by the seal as a held item is;
+   - manifest = every item's ID, item digest and stub digest, sorted by ID, held as State.Manifest;
+   - header = the state without Items, Events, Integrity and Manifest;
+   - Integrity = "sha256:" + hex(sha256("seal 2\n" || head hash || "\n" || JSON of the header || "\n" || one line
+     "<id> <item digest> <stub digest>\n" per manifest entry)).
+
+   A replica checks the seal over the header and manifest it holds, each held item against its item digest and each
+   stub against its stub digest when it reads it, and any item it fetches later against the manifest at its head. The
+   first write of a binary that knows seal 2 records store.seal with {"seal":2} and seals every later state with it; checkIntegrity reads the version from
+   State.Seal (absent: seal 1) and checks either, so ledgers written before stay readable. Cost per write: a transaction
+   already marshals the whole state to detect a no-op (factory/ledgerstore.go attempt, sealedBytes), so the bytes
+   hashed are the same as today's (about 1.05 MB of items here), hashed per item; the stored state grows by the
+   manifest (127 entries of about 157 bytes, about 20 KB here). Hashing only the items a transaction changed is an
+   optimisation behind the parity suite, not part of the design. A replica's check on load falls from parsing 6.7 MB and hashing 7,568 events
+   (41 to 49 ms measured at the hub for 5.4 MB) to the seal over about 29 KB of header and manifest, plus each held item
+   or stub as it is read.
+
+5. **The fetch.** GET /v1/items/<id>?at=<seq>, under the same credentials as a pull, returns {protocol, hub, head,
+   item, digest, events, blobs}: the item's fields as stored, its manifest digest, every event whose subject it is
+   (envelope and hash, oldest first) and the blob digests its fields and events cite, with sizes. The hub answers at
+   its own head; when that is past at, the client pulls to it first and verifies against the new head. Before any
+   use, the client checks: the hub ID; sha256 of the item equals the manifest entry at its head; every event's subject
+   is the item and ledger.HashOf of its body equals the index hash at its sequence; the event sequences are exactly the
+   index rows naming the item (none missing, none extra); every blob digest cited is listed. A failed check is a
+   divergence and quarantines the replica, as a failed pull does. Blob bodies follow on demand from GET
+   /v1/blobs/<digest>, checked against the digest. An item named by an active item and not yet held, or one re-entering
+   the active set, is fetched the same way.
+
+   **satelle show of a finished item fetches it, with no local cache**: the verified reply lives for the command only.
+   A finished item is read rarely, a fetch is one request (about 36 KB here on average: 6.7 KB of fields and 29 KB of
+   events), and a cache would bring finished bodies back onto the machine and need eviction. satelle story export
+   (ledger-05) and storyDoneWriteBack use the same fetch. **Offline**, satelle show of a finished item prints what the
+   replica holds: ID, kind, title, station, done or cancelled, its item digest, the number of its events with the first
+   and last sequence and time and the count per operation from the index, the replica's head and age, and "finished:
+   held at the hub; run online for fields, gates and evidence"; it exits 0, and --json carries "held": "stub". An
+   active item's blobs not yet fetched print as "at the hub" offline, as "not on this machine" today.
+
+6. **Hook observations leave the chain for a hub-side observation log** (ledger-07, adopted with three revisions). Per
+   operation, with counts at head 7,568 (the story's at 6,714 in brackets) and what reads it:
+
+   | Operation | Count, bytes | Binding | Readers | Decision |
+   |---|---|---|---|---|
+   | would_refuse from hooks | 1,731, 1.53 MB (1,649, 1.45 MB) | a harness session: 1,647 of the story's 1,649 name no item, from 47 sessions none bound to a lease; 1,519 are the outside-checkout rule on operator sessions | promotion, observe report, classify; the frame's count today (2 of the 1,649 name an item), which reads the chain only after (revision c) | log |
+   | would_refuse from gates and satelle commit | 23 (21) | the item | the same; it would hold or return the item | chain, unchanged |
+   | refused (enforce) bound to a lease | 0 | the lease's item | 9.5's hold after jidoka.refusals refusals | chain, on the item |
+   | refused from an unbound session | 0 | a session | promotion, observe report | log |
+   | hook.run | 176, 101 KB (152, 87 KB) | an item, all of them (86 active) | promotion's runs and items per harness | log |
+   | tripwire | 270, 268 KB (238, 235 KB) | 80 an item (52 active), 190 the host; every one the control rule | 9.5's control hold, not built | log; the hold, when built, is a chain event on the item citing the observation ID and line hash |
+   | session.seen | 169, 215 KB (143, 180 KB) | a session, never an item | SessionStart count, a blank install's frame | log |
+   | hook.gap | 4, 3 KB | none | doctor | log |
+   | any of these late through a replica's outbox (none yet) | 0 | as its operation, with late, stale, observed_at and observation_id | as its operation | as its operation: a late refused under a lease goes to the chain on that item, stale if fenced; the rest to the log |
+
+   **Neither sampled nor dropped.** Promotion needs every would-refuse classified and no false positive in the last 10
+   (10.2), which no sample can show; the 1,519 outside-checkout would-refuses are exactly the false positives enforce
+   would cause for the orchestrator, so dropping them would remove the evidence that keeps that check in observe.
+   No agent needs them to progress a story: in observe mode a session never sees a would-refuse, and in enforce it
+   sees the refusal from the harness at the moment of the write, not from the ledger. Satelle 1.x recorded none in
+   its ledger at all (its edit gate answered the harness and appended nothing).
+
+   **The log.** Each observation is one line appended to the hub's observation log (observation ID, time, host,
+   session, operation, subject, epoch, evidence, hash of the previous line) under the log's own lock, so a hook no
+   longer rewrites the ledger under the store's exclusive lock. When the hub next commits a command and the last
+   anchor is older than 15 minutes or 500 or more observations behind, the same transaction appends one ledger-level
+   observe.anchor event naming the log's last line, that line's hash, the count per operation since the previous
+   anchor and (revision a) the running total per operation since the log began. A line changed, removed or reordered
+   under an anchor is tampering that doctor reports. The file store keeps the log as runtime/observations/*.jsonl, the
+   SQLite store as an append-only table, Postgres as hub_observations (22.4).
+
+   **Every would-refuse stays countable.** Promotion (State.Evidence and CheckHookPromotion, in policy apply's
+   transaction at the hub) and satelle status --observe (observe.Report) read the chain events recorded before the
+   change and the log after, as one sequence (ledger-07 AC 6). The frame's per-story would-refuse count does not: it
+   counts would_refuse in the chain only, on the hub host and on a replica alike (decision 2), so it shows the gate and
+   commit would-refuses that hold or return an item and the hook ones chained before the change; of the story's 1,649
+   hook would-refuses only 2 named an item, so a story row loses almost nothing, and the full count per item is in
+   satelle status --observe ID. satelle classify takes an observation ID for a logged would-refuse (a classify event
+   in the chain naming the ID and line hash) and a chain sequence for one in the chain, as today; classification stays
+   one by one. Off the hub host, status --observe,
+   validate's promotion check and classify go to the hub: GET /v1/observations returns the observe report and each
+   harness's promotion evidence, computed at the hub, and classify is the existing hub command. **Replicas and agent
+   sessions never hold the log**: the outbox only carries observations to it, and a replica keeps only the latest
+   anchor (a pinned event), whose running total of session.seen, added to the session.seen rows chained before the
+   change, gives the SessionStart "sessions recorded" count. Nothing else on a replica reads the anchor's totals.
+
+   **ledger-07 (sto_dc54c163) is adopted, with three revisions** to make before it is picked, or, if it lands as
+   written, to carry in ledger story 03 (revision c, its AC 5) and story 08 (a and b): (a) observe.anchor also carries the running total per operation (its AC 4 has only
+   the count since the previous anchor); (b) a late refused from the outbox under a lease goes to the chain on that
+   item (its AC 3 sends every outbox observation to the log); (c) the frame's per-story would-refuse count reads the
+   chain only, so it is the same on a replica as at the hub (its AC 6 has the frame read the chain and the log). The parts it leaves out of scope, the log in the SQLite and
+   Postgres stores and reading it from a machine other than the hub host, are ledger story 08.
+
+7. **A replica's store becomes SQLite, verified from its checkpoint.** runtime/replica/replica.db, through ledger-01's
+   driver (modernc.org/sqlite, CGO_ENABLED=0), pragmas and migration code: meta (hub ID, URL, principal, schema,
+   protocol, last checked), head (one row: sequence, hash, header, manifest, pinned sequences, seal), chain (the index:
+   sequence primary key, hash, operation, item, actor, time; indexed by item; a trigger refuses UPDATE and DELETE),
+   events (sequence, canonical bytes, hash: held bodies only) and items (ID, digest, kind, station, title, finished,
+   fields; fields empty for a stub). Unlike the hub's store, events and item fields are deleted by compaction; the index
+   only grows. Blobs stay files under runtime/blobs. A pull of k events is one transaction: k index rows, the held
+   bodies, the changed items and the head row, with compaction of items that left the active set; a crash leaves the
+   old head or the new one. Readers read through History (decision 2) and never assemble a State.Events: a replica's
+   State has the header, held items and stubs and no events, and validateState's full-chain checks run only where a
+   full chain is held. **On load** the replica checks its checkpoint, the head row it wrote after verifying a pull:
+   the seal over header and manifest, that the last index row is the head, and each held item against the manifest
+   when read; it does not re-verify events. satelle doctor --replica re-hashes every held body against the index and
+   compares the index tail with the hub. Files were rejected because dropping finished bodies would rewrite
+   events.jsonl, which is what ledger-03 removes.
+
+8. **Stores, parity, migration and the seed.**
+   - *File store* (state.json, the local hub until ledger-01): keeps everything; the state gains Seal and Manifest;
+     the observation log is runtime/observations/; it serves the active fold and the fetch from its loaded state.
+   - *SQLite hub store* (ledger-01): the head row's state carries Seal and Manifest; an observations table, append-only
+     by trigger, holds the log; the seed renders from both.
+   - *Postgres* (self-18): hub_heads' state carries Seal and Manifest; hub_observations (factory, line, observation ID,
+     hash, prev, at, host, session, operation, subject, epoch, evidence; UNIQUE (factory, observation ID); append-only
+     by trigger) holds the log. Appending an observation sends no notice: replicas do not hold the log.
+   - *Parity suite* (self-17): also checks that seal 2 and the manifest are byte-identical across stores; that the
+     active fold each store serves verifies against its seal; that a finished item fetched from each verifies against
+     the manifest and an index built by a replica; that log lines and anchors are identical; and, by building a
+     replica from each store, that it holds the same active set, stubs, pinned events and index.
+   - *An existing full replica* migrates on the first open by the new binary: it verifies events.jsonl and
+     snapshot.json as today (the last full verification), writes replica.db with an index row for every event and
+     bodies for the active set and pinned events, then pulls the active fold; on success it removes the old files, and
+     a crash before that starts over. A hub at protocol 2 still answers protocol 1 clients for one release with the
+     full fold sealed with seal 1, computed per reply, so hub and replicas need not upgrade at once; the release after
+     refuses protocol 1, naming the upgrade.
+   - *The 32 MiB seed limit* (hub/seed.go maxState) limits state.json in the seed archive, and state.json holds every
+     event, so this factory, at about 4 MB a day with hook observations or 2.5 MB without, reaches it within days.
+     The seed becomes format 2: state.json holds the sealed state without events (maxState stays, now bounded by items:
+     1.05 MB here), events.jsonl and observations.jsonl follow as streams verified line by line on import (the chain
+     onto its head and state's seal; the log's line hashes onto its last anchor), limited only by maxSeed (1 GiB), with
+     blobs and tokens as today. The import still accepts format 1 for archives written before.
+
+**Ledger stories, in build order** (docs/stories-ledger/README.md; each is one coding session in satelle-2). Raised
+before them and read by them: self-17 (landed), ledger-01, ledger-02, ledger-03 and ledger-07.
+
+1. [01-seed-in-parts.md](stories-ledger/01-seed-in-parts.md): seed format 2, so the factory's history never meets maxState.
+2. [02-manifest-seal.md](stories-ledger/02-manifest-seal.md): seal 2 over the header and a per-item digest manifest, in every store that exists.
+3. [03-history-readers.md](stories-ledger/03-history-readers.md): the History view, every replica reader moved onto it, Pinned(s), and train.cleaned.
+4. [04-hub-serves-the-active-set.md](stories-ledger/04-hub-serves-the-active-set.md): protocol 2, the active fold, the item fetch and protocol 1 for one release.
+5. [05-sqlite-replica.md](stories-ledger/05-sqlite-replica.md): replica.db holding the active set, the verified index and the checkpoint load, and migration of full replicas.
+6. [06-fetch-finished-items.md](stories-ledger/06-fetch-finished-items.md): satelle show, story export and write-back fetch a finished item; offline show prints the stub.
+7. [07-active-set-blobs.md](stories-ledger/07-active-set-blobs.md): replicas fetch the active set's blobs, drivers at pull, and drop them at compaction.
+8. [08-observation-log-in-every-store.md](stories-ledger/08-observation-log-in-every-store.md): the log in SQLite and Postgres, GET /v1/observations, classify by observation ID off the hub, and ledger-07's revisions if needed.
 
 ## 8. The driver
 
@@ -287,8 +576,10 @@ only the driver) and runs a sweep every 5s and on every hub event:
 satelle work --hub URL runs the same loop on another machine for agent stations only (worker.Once's claim, renew,
 fence and run, without the adapter executable). A person starts and stops it; leases it held lapse and are
 re-dispatched. Gates and candidates run only on the serve host, so evidence has one environment (decision 9). With
-a remote hub, every serve drives stories and the driver lease names the one primary that runs gates, judges,
-sweeps and candidates; the others are standbys (22.1).
+a remote hub, every serve drives stories and the driver lease names the one primary (22.1). Each serve is a
+registered host (22.6): the first host to claim a placed story is bound to it and runs every station of it, its gates,
+judges and release included, to the terminal station; the primary keeps only the factory-wide acts (host expiry and
+the lapses of an expired host's leases), and a host wakes on the hub's head, not on a timer (22.6 decisions 2 and 10).
 
 ### 8.2 Dispatch, binding and context
 
@@ -372,7 +663,7 @@ hook events within its first minute is a fault with cause hook-silent.
 ### 9.3 One fail-open rule
 
 **A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
-a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log, and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
+a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
 Grok has failClosed false; pi's extension allows on spawn error, a 2s timeout or unparsable output; Cursor proceeds
 on command failure.
 
@@ -388,8 +679,9 @@ Goals state them as hook-dependent.
 
 - **Tripwire.** At each after-action point Satelle runs git status in the worktree, and git status --ignored
   limited to .satelle/ in the control checkout and in each member checkout declared on this host. Out-of-scope
-  worktree changes and any control-checkout change are recorded against the lease. A change in a checkout no lease
-  covers is attributed to the one lease live on the host if there is exactly one, else recorded as a host fault.
+  worktree changes and any control-checkout change are recorded against the lease, as tripwire lines in the hub's
+  observation log, outside the chain (7.1 decision 6). A change in a checkout no lease covers is attributed to the one
+  lease live on the host if there is exactly one, else recorded as a host fault.
 - **Store integrity.** The hub keeps the digest of what it last wrote; a ledger file changed by anything else is
   recorded as tampering and the store refuses writes until a person runs satelle doctor --fix.
 - **Diff verification.** The scope gate checks git diff --name-only base..revision against the station scope.
@@ -403,7 +695,10 @@ Satelle runs. Only OS isolation stops them; the prototype has none (decision 11)
 ### 9.5 Refusal
 
 An enforce refusal says what was refused, why and what to do instead. After jidoka.refusals refusals in one lease,
-or a control-checkout tripwire hit, the item is held (cause scope or control) and the worktree kept as evidence.
+or a control-checkout tripwire hit, the item is held (cause scope or control) and the worktree kept as evidence. A
+refusal bound to a lease is a refused event in the chain on the lease's item, so the count is the item's own history;
+a tripwire hit is a line in the observation log, and the hold it causes is a chain event on the item citing the
+observation ID and line hash (7.1 decision 6).
 
 ### 9.6 Auto mode and harness permissions
 
@@ -429,15 +724,19 @@ whether a session started outside Satelle sees the rules (it does not; doctor pr
     unit = { kind = "check", command = "test", mode = "enforce" }   # in gates.toml; the most specific wins
 
 Observe does everything enforce does (items, worktrees, leases, dispatch, gates, tripwire) and records, where
-enforce would refuse, hold or return, a would_refuse event with obligation and evidence; work continues. Hook
-refusals have a mode per harness. satelle status --observe lists runs and would-refuse events per gate and hook
-check, each classified true positive, false positive or unclassified (classified in satelle tui or with satelle
-classify, by a person or the screener).
+enforce would refuse, hold or return, a would_refuse with obligation and evidence; work continues. A gate's or
+satelle commit's would_refuse is a chain event on its item; a hook's is a line in the hub's observation log, outside
+the chain, as are hook.run, tripwire, session.seen and hook.gap (7.1 decision 6). Hook refusals have a mode per
+harness. satelle status --observe lists runs and would-refuse events per gate and hook check from the chain and the
+log, computed at the hub (GET /v1/observations off the hub host), each classified true positive, false positive or
+unclassified (classified in satelle tui or with satelle classify, by a person or the screener, naming a chain sequence
+or an observation ID).
 
 ### 10.2 Promotion
 
 A gate or hook check moves to enforce by a process item whose evidence is its observe report. Proposed default: at
-least 10 runs over 3 items, every would-refuse classified, no false positive in the last 10. **A hook check is
+least 10 runs over 3 items, every would-refuse classified, no false positive in the last 10, counted over the chain
+and the observation log at the hub and never sampled (7.1 decision 6). **A hook check is
 promoted per harness, and only with observe evidence from that harness**: validate refuses enforce for a harness
 with too few observed runs. Demotion is also a process item.
 
@@ -458,7 +757,7 @@ untracked at the next run; escaped and untracked items rerun skipped enforce gat
 
 Using jidoka-delivery (A.3: backlog → plan → code → unit → pr → approval, rework to code): satelle story new
 story.md creates sto_<8 hex> in backlog (a file already raised is refused, A.2) and runs its story-shape gate at once from stage 5, so a malformed story is held (observe: flagged) before any worktree exists. Before any policy is applied (or when the applied policy has no
-workflow for the item's kind) a story is recorded **unplaced**, with no station, and the next policy apply places it at its workflow's start: the named workflow, else the member's default_workflow, else the only workflow of the kind, and only one whose commands the member declares; no gate runs at placement; this includes stories recorded with origin bootstrap (20); acceptance is frozen and changing it needs a superseding story. The
+workflow for the item's kind) a story is recorded **unplaced**, with no station, and the next policy apply places it at its workflow's start: the named workflow, else the member's default_workflow, else the only workflow of the kind, and only one whose commands the member declares; no gate runs at placement; this includes stories recorded with origin bootstrap (20). **Acceptance is frozen once placed** (22.6 decisions 5 and 6): once the inbox is built, a submitted story waits in the inbox, where satelle story revise records a new revision, and the kernel places it (item.place, which mints the criteria IDs and digests) when its revision passes the start gates and no person has parked it; after placement changing it needs a superseding story. Until then a story is placed when it is raised, as above. The
 planner attaches a plan; the developer commits in the story worktree at code and presents; unit runs the named
 checks on the clean revision. **The pr station rebases** the branch onto the member's current main (kernel action
 rebase), records that as the base, reruns the checks on the new revision and opens or updates the story's pull
@@ -1276,7 +1575,7 @@ same way for a web write.
 | create_item | create_story | Writes: story.new | create_story(factory, title, sections, member?, workflow?, tags?, category?), sections keyed by heading; needs scope satelle.write and role intake (17.4.6) |
 | list_requests, get_request, list_inbox | list_requests | Reads | Forwarded requests with screening; answering is not an MCP tool (open question 2 of docs/stories-web/README.md) |
 | answer_request | (not offered) | | A request's answer is a person's word (15.4); the web UI, tui and CLI answer |
-| update_item | (not offered) | | Acceptance is frozen once placed (section 11). A change is a new story: create_story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW, which records the link on the cancel event (factory/close.go) |
+| update_item | revise_story (inbox stories only; docs/stories-inbox/09) | Writes: story.revise | revise_story(factory, id, title, sections, member?, workflow?, tags?, category?, why) for a story still in the inbox (22.6 decision 5); needs scope satelle.write and role intake or operator. Acceptance is frozen once placed (section 11): for a placed story it is refused, and a change is a new story: create_story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW, which records the link on the cancel event (factory/close.go) |
 | attach | (not offered yet) | | No CLI verb lets a person attach a note to an item (open question 3 of docs/stories-web/README.md) |
 | migrate_items | (not offered) | | Items never move between factory ledgers (one chain each). 1.x items are imported (17.4.7) |
 | bind_repository, unbind_repository, move_project, delete_project, archive_project, set_intake_project | (not offered) | | Members change only by a process item (section 13) |
@@ -1295,6 +1594,7 @@ a confirmation page; a GET never writes.
 | Action | CLI verb | Hub command (hub/protocol.go) | Who (as factory/ checks it) | Web | MCP |
 |---|---|---|---|---|---|
 | Raise a story | satelle story new | story.new | role intake (requireIntake) | Yes (story 06) | create_story (story 09) |
+| Revise a story in the inbox (22.6) | satelle story revise | story.revise | role intake or operator, a person's sign-in; refused once placed | Yes (docs/stories-inbox/09) | revise_story (docs/stories-inbox/09) |
 | Answer a request | satelle answer | request.answer | a person with the request's role (requirePerson) | Yes (story 06) | No |
 | Park and unpark | satelle park, unpark | park, unpark | any person principal (State.person, factory/park.go); no role | Later (a web-only story; the commands exist) | No |
 | Cancel a story | satelle story cancel | story.cancel | a person with role owner (closable, factory/close.go) | Later (a web-only story; the command exists) | No |
@@ -1351,7 +1651,10 @@ because its member is not declared.
 
 Then exactly what satelle story new does happens: with an applied policy the kernel places the story at its
 workflow's start inside story.new and its fields-only start gate runs at the hub (intake.Run), so a malformed story
-is held (in observe, flagged); with none it is recorded unplaced and the kernel places it at the next apply. The
+is held (in observe, flagged); with none it is recorded unplaced and the kernel places it at the next apply. Once
+the inbox is built (22.6 decisions 5 and 7) the story enters the inbox instead: it is placed in the same transaction
+when its start gates pass and it was not submitted parked, and otherwise waits there, returned with its findings in
+enforce, for a revision from the web, MCP or the CLI. The
 driver on the factory host picks it up as usual. The answer names the id, state, station and any shape findings.
 
 #### 17.4.7 Importing 1.x stories
@@ -1551,7 +1854,9 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
    in 14 days, holding only affected items; 3 refusals per lease; 3 open requests and 2 request rounds per item;
    6h judge wait; 300s leases; rounds as in A.3; rosters as in A.1; offline file-tool refusal as in 7.
 8. **Exit test** approval is by an agent of another model family, not the operator's word.
-9. **Gates** run on the serve host only.
+9. **Gates** run on the serve host only. Amended by 22.6 decision 2 (the owner, 2026-12-16: "a machine drives a story
+   to terminal"): with several hosts, a story's gates, judges and release run on the host the story is bound to, and
+   every result records where it ran.
 10. **Packs** are embedded in the binary; Git URL packs come later.
 11. **Known limit:** agents run headless with edits accepted and without OS isolation during the prototype; writes
     outside declared checkouts are unseen (9.4).
@@ -1615,6 +1920,12 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     command is authorised by a default-deny table; OS separation of sessions from serve's credentials closes the last
     hole (22.5).
 
+23. **Replicas hold the active set** (sto_e5082044, the owner: "All agents need active and backlog (prove out) but
+    completed/cancelled stories are online unless required"): a replica, the driver and every agent session hold
+    active and backlog items in full and finished items as stubs, fetched from the hub when a command needs one; the
+    chain stays verifiable through an index verified at pull, the seal binds a per-item digest manifest, and hook
+    observations live in a hub-side log outside the chain (7.1).
+
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
 users, isolation, grants); external accounts (forge, hosting, DNS, model providers). The rest is settled without one.
@@ -1623,7 +1934,9 @@ users, isolation, grants); external accounts (forge, hosting, DNS, model provide
 
 Three owner requirements (December 2026) extend sections 7, 8, 12.2 and 13; 22.4 places the hosted hub's ledger
 and blobs (an owner fact of the same day), and 22.5 makes the owner's rule that only the kernel moves a story an
-enforced, tested requirement. Each subsection states what exists, the
+enforced, tested requirement. 22.6 makes the hub every story's inbox and decides the hosts that register with it and
+pull and execute its stories (owner answers of the same month; its stories are in docs/stories-inbox/). Each
+subsection states what exists, the
 decisions and the alternatives rejected; the stories that deliver them are in docs/stories-self-hosting/, and open
 questions with recommendations are in its README.
 
@@ -1682,6 +1995,12 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
    and keeps supervising the sessions it launched: their item leases are theirs, not the driver lease's. A gate or
    judge run whose result is refused as fenced is discarded, and the new primary runs it again on the same revision.
    With one machine nothing changes: its serve is the primary.
+   **Amended by 22.6 decision 2** (the owner, 2026-12-16: "a machine drives a story to terminal"): the first host to
+   claim a placed story is bound to it and runs its agent stations, gates, judges, approvals and its release to the
+   terminal station; standbys no longer dispatch only, and the primary no longer runs every story's gates, judges and
+   trains. The driver lease stays for the factory-wide acts (host.expired and the lapses of an expired host's leases)
+   and as the reference build a host must not be behind; one environment per story replaces one environment per
+   factory.
 4. **An unreachable hub stops new work, not running work.** The driver tells unreachable (a connection error, a
    timeout, 502 to 504, 503) from refusal (401: refresh once, 17.3; 403: role or grant revoked, so the driver stops
    and says why; 409 fenced: demote, or give up that item's work). While the hub is unreachable the driver claims
@@ -2081,6 +2400,12 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    - hub_events: (factory, seq) primary key, hash, prev_hash, at, actor, actor kind, session, host, operation, item,
      the canonical event bytes; UNIQUE (factory, prev_hash) and UNIQUE (factory, hash).
    - hub_blobs: (factory, sha256, size, stored): which blobs a factory holds.
+   - hub_observations (7.1 decision 6): the factory's hook observation log, outside the chain, one row per line
+     (factory, line, observation ID, hash, prev, at, host, session, operation, subject, epoch, evidence), UNIQUE
+     (factory, observation ID), append-only by trigger, bound to the chain by observe.anchor events.
+
+   The head row's state is sealed with seal 2 and carries its per-item digest manifest (7.1 decision 4), so the hub
+   serves a replica the active set and any finished item verifiably without the rest of the state.
 
    **Why the state is stored, not folded.** The events cannot rebuild the state today: story.new records a digest of
    the story's fields (factory/intake.go), policy.apply a digest of the process (factory/policy.go), and factory/ has
@@ -2256,7 +2581,15 @@ the rule becomes enforced.
 | item.land, policy.apply naming an item (the land and apply stations' steps, 13) | refused | refused until a story makes the driver perform them; then only under a live lease it holds on that item | role owner (satelle land; policy apply with SATELLE_ITEM) |
 | observe | own item only | yes | yes |
 | story.new | refused | follow-up stories the driver opens (12.1) | role intake |
+| story.revise (22.6 decision 5: inbox stories only, refused once placed) | refused | refused | role intake or operator |
+| host.register, host.renew, host.leave (22.6 decision 8) | refused | for its own host ID only | refused |
+| item.take (22.6 decision 2), host.expired and the lapse of an expired host's lease (22.6 decision 2c) | refused | item.take from an available host for a placed story that is unbound or whose host expired past [driver] rehost; host.expired and those lapses by the primary only, with the driver epoch | refused |
 | story.done, story.close, story.cancel, request.answer, park, unpark, classify, advisory.accept, policy.apply naming no item (the first apply, 4.4), principal.add, token.add/rm/ls, replica.diverged, hub.retire, invitations, grants, story.import (17.4.7) | refused | refused (classify only for the screener's verdict, once the screener exists, 15.2) | role as each requires (token.*, hub.retire, policy.apply and story.import owner only; replica.diverged any person) |
+
+   With several hosts (22.6) the driver-credential rows above are further limited by the host binding: a claim, gate
+   result, verdict, rebase record, wait, hold or train step for a story bound to another host is refused with 409,
+   and a host whose registration is missing, expired or failing a required doctor check can claim nothing (22.6
+   decisions 2 and 3).
 
    attach, msg.send, resume and escape are not /v1 operations today (hub/protocol.go); each gets its row in the story
    that adds it, and until then the default deny refuses it. story.import (17.4.7) is not one today either; docs/stories-web/10
@@ -2324,3 +2657,387 @@ the rule becomes enforced.
 - *Refusing land and the station's apply to a person* (round 1's table). The driver performs neither yet, so Kaikaku
   would stop; they stay the owner's acts until a story moves them to the driver under a lease.
 - *Requiring every agent fault to name a gate* (round 1). Stations with no gates could report nothing.
+
+### 22.6 Hosts of a factory: the hub as inbox, registration and pulling work
+
+Owner (2026-12-16): "the hub or (online) factory/workspace, is effectively an inbox for all stories (see v1). They can
+be created locally however the stories need to be pulled by the factory-serve binaries running." "All available and
+correctly set up factories are registered with the hub, and can pull and execute stories."
+
+This section decides the hub as the one inbox of a factory's stories (drafted anywhere, submitted, revised in the
+inbox, frozen at placement) and the hosts that register with the hub, prove their setup, and pull and execute stories
+when the hub's head moves. It supersedes the design story sto_0e79cc49 (inbox-01) and keeps everything of it that this
+section does not change. The stories that deliver it are in docs/stories-inbox/, listed in build order at the end.
+A **host** here is one machine running one factory's satelle serve under one OS user; a machine with three factories
+is three hosts of three factories that share one host ID (decision 1).
+
+**Today.** Satelle 2 already has one inbox per factory: the hub is the only writer and story new is a hub command
+(7); the web and MCP raise stories as story.new on the factory's ledger (17.4.1, 17.4.6); an offline machine raises
+nothing (7). With an applied policy factory.NewStory places the story at its workflow's start inside story.new and the
+hub runs its fields-only start gate at once (intake.Run), so there is no state between submitted and placed; "unplaced"
+exists only while no applied workflow takes the story (11). Acceptance is frozen from story new; item.place gives each
+criterion an ID and digest that plans, findings and verdicts cite; MCP has no update_item; a change is a new story
+linked by the owner's story cancel --superseded-by. Satelle 2 keeps no record of hosts: a host shows only as
+Event.Host, Run.Driver (host:pid:token) and a device grant's host label. Selection drops an agent whose launch program
+is not on PATH (driver/select.go Installed), but the member's checkout is looked up only after the claim
+(driver/driver.go memberPlace), so a host without that member claims the item and abandons it. Gate and review slots
+are files in os.UserCacheDir()/satelle/ (gate/queue.go LockPath, ReviewLockPaths), shared by every serve the same OS
+user runs on the host; performer slots ([driver] max_parallel and each agent's max_parallel) come from each factory's
+policy. Satelle 1.x had no draft or inbox state (an item started at its workflow's start, internal/kernel/ops.go
+Create), let title, body and criteria change in any state (ops.go Update), recorded claims as seats on the local
+machine and pushed them later, and picked work up with satelle-sync.timer every 30 s over every project, which the
+owner reports strained once several factories ran.
+
+#### Owner's answers
+
+The owner answered sto_0e79cc49's questions on 2026-12-16:
+
+1. "the hub or (online) factory/workspace, is effectively an inbox for all stories (see v1). They can be created
+   locally however the stories need to be pulled by the factory-serve binaries running." "All available and correctly
+   set up factories are registered with the hub, and can pull and execute stories."
+2. "'Who runs gates: SPEC 22.1' do you mean if a single factory-serve is present? the issue is if a machine has
+   multiple factories, with multiple repos, the substrate/configuration is all different. Who runs the gates, each
+   factory-serve does? This is an architectural choice?"
+3. "'Offline stories' stories are a draft yes, and then submitted to the inbox as committed, however can be changed in
+   the inbox, and re-submitted by the agent or operator."
+4. "Services: just linux first, prove the install/operation and then move to Mac and windows. Note: satelle v1
+   accommodated mac/windows, however the structure of the sync is different in v2."
+
+And decided, the same day: "a single machine completes the workflow. The issue is the release workflow is a task,
+outside the workflow, but that is the distributed CI/CD model, and hence should also be executed on that machine. So,
+a machine drives a story to terminal."
+
+The orchestrator's starting position, point by point:
+
+1. *Every factory has its own substrate and serve; a host with several factories runs one serve per factory, each
+   runs only its own gates under its own policy and max_parallel, and the factories share only the host's check
+   slots.* **Confirmed, with one precision:** what they share is the host's gate slots (the default slot and any named
+   resource slot) and its review slots (gate/queue.go, since gate-slot-scope), not check slots alone. Decision 1
+   divides them.
+2. *The architectural choice is only for one factory driven from several hosts: gates on one primary host (22.1
+   decision 3) or on any registered capable host.* **Corrected.** The owner's decision settles it per story, not per
+   gate run: the host that first claims a story runs every station of it, and its release, to the terminal station
+   (decision 2). Neither alternative stands: one primary running every story's gates is withdrawn, and "any capable
+   host" per gate run is rejected because one story's evidence would come from several environments. The driver lease
+   stays, with narrower duties.
+3. *Draft, submitted (an id), revised in the inbox by intake or an operator, frozen when the kernel places it and work
+   starts; reconcile with "acceptance is frozen at story new"; decide what a story failing story-shape does.*
+   **Confirmed, with a correction to the freeze:** the inbox is a state before placement, and the freeze is placement
+   itself, which moves out of story.new: a story is placed when its submitted revision passes its start gates and no
+   person has parked it (decision 5). Work starts only after placement, so a story never changes under work. A
+   failing story stays in the inbox for revision in enforce (decision 7).
+4. *Linux first.* **Confirmed.** Decision 11 says what proven means and what a macOS or Windows host does meanwhile.
+
+#### Decisions
+
+1. **Each factory on a host stands alone; the host's slots are one pool.** Settled, not a choice: each factory on a
+   host has its own control checkout, applied policy, runtime, satelle serve (one per factory per host,
+   service-03) and gates. No serve reads another factory's substrate, ledger or replica, or runs its gates. The host's
+   gate slots and review slots (gate/queue.go) are the only thing factories on one host share; performer slots come
+   from each factory's own policy. **The slots are one host pool served in arrival order**, as fair-gate-queue orders
+   waiters (tickets in arrival order, the train class ahead of stories, a keyed waiter keeping its place for
+   QueueKeep), with no share per factory. A share would idle a slot while another factory waits, and the arrival
+   order already stops one factory starving another. A factory whose command must not queue behind other factories
+   names its own resource (gate-slot-scope) or a machine-local SATELLE_GATE_LOCK scope, as this factory's integration
+   command does. **A host's registration reports its slots split by owner:** gate and review slots once per host, the
+   same values in every factory's record under the same host ID and marked host-wide, with the number of factories
+   registered from that host; performer slots per factory. The host ID is minted once per OS user per machine
+   (decision 8), so a server holding several factories can see that two records share a pool.
+
+2. **A machine drives a story to terminal.** The owner's decision (above), recorded as decided. The first claim of a
+   placed story by a host **binds** the story to that host (the claim records host = the claiming host's ID; for a
+   story whose first station after the fields-only start gates is a driver station, the host binds it with item.take
+   before running that station). From then on only that host claims the story's agent stations and runs its check
+   gates, judges and agent approvals, and the release of that story runs there too: the candidate that carries it,
+   merge, integration tests, land and any post-land command station (install, 22.1 decision 5). The hub refuses with
+   409 (bound to another host) a claim, item.take, gate result, verdict, rebase record, driver.wait, driver.hold or
+   train step for the story from any other host. Builtin fields gates stay the kernel's at the hub (intake.Run); a
+   person's approval or answer is a person's act from anywhere. This **amends 22.1 decision 3**: the primary no longer
+   runs the gates, judges and trains of every story, and standbys no longer dispatch only; every host drives the
+   stories bound to it. The driver lease stays: its holder, the primary, records the factory-wide acts that need one
+   authority (host.expired, decision 8, and the lapses of leases whose dispatching host has expired) and its build is
+   the reference a host must not be behind (decision 3). With one host nothing changes: its serve holds the driver
+   lease and binds every story. It also **amends 21 decision 9** ("Gates run on the serve host only"): gates run on
+   the host the story is bound to. What this needs:
+   - (a) **Provenance.** Every gate result, verdict, rebase record and train step carries a host stamp: host ID and
+     label, OS and architecture, the satelle build version and commit, and the digest of the registration record the
+     host last sent (decision 8), which lists the agent CLIs with their versions and each program the member's commands
+     run with its resolved name, digest and version line. So any result says where and with what it ran. Test:
+     docs/stories-inbox/05 AC "stamp".
+   - (b) **One candidate per member main across hosts, and extraction back to its host.** The train lock (one
+     candidate per member main, 14) is held at the hub as today, now with a queue: a host that wants the lock while
+     another holds it is recorded as waiting, and the lock goes to the longest-waiting host when released. A host
+     builds a candidate only from approved stories bound to it, and the candidate is bound to that host; a host with
+     more approved stories when it releases the lock goes behind the hosts already waiting. A story extracted from a
+     candidate returns to code on its own host (its binding does not change), and a replacement candidate is built by
+     the same host. The cost is smaller batches when hosts interleave; open question 8. Test: docs/stories-inbox/06 AC
+     "train lock".
+   - (c) **A host that goes away.** A host whose registration is not renewed for 300 s is recorded host.expired by the
+     primary; it claims nothing and its item leases lapse as any lease does (the primary records the lapse). Its bound
+     stories wait for it for [driver] rehost (default 15m, a duration in satelle.toml) after host.expired, so a reboot
+     or a service restart costs nothing. After that any capable host may take a story over: its claim (or item.take)
+     records the new binding with from, to, station and reason host-expired, and the story resumes at its last recorded
+     station. A presented story's gates run again on the new host on the same presented revision (the old host's
+     results for an unfinished station are discarded; results of finished stations stand with their stamps); an agent
+     station is redispatched with orphan rules (22.1 decision 2). A candidate bound to the expired host, before land, is
+     held as infrastructure (cause host-gone), which releases the train lock; its stories stay approved and are taken
+     over with the rest, and the new host builds its own candidate. A candidate past land is taken over at its
+     post-land station. A host that returns after a takeover finds its leases fenced and its bindings moved: it stops
+     its sessions through its launchers and keeps unpushed commits as orphan/<id>-<epoch>. Test: docs/stories-inbox/07
+     AC "takeover".
+   - (d) **Fair shares, no host starving.** The hub assigns nothing (rejected below). Every host woken by a placement
+     may claim; the hub's lock gives the story to the first claim. So that a fast host does not win every race, a host
+     delays its first claim of an unbound story by its load: 0 when it has no bound story in flight, otherwise 2 s
+     times its bound stories in flight divided by its performer slots, plus 1 s if it bound the previous story; a host
+     with no free performer slot does not claim. Stories are claimed oldest placement first among those the host can
+     do, so no story starves while a capable host has room; a story only one host can do waits for that host. The train
+     lock queue of (b) gives each host its turn at release. Test: docs/stories-inbox/04 AC "fair share".
+
+3. **What a host proves before it takes work.** A host may take the driver lease, bind a story or claim one only
+   when its last `satelle factory doctor` result (factory-01, sent in its registration) passes each of these checks,
+   named as in doctor's --json output:
+   - control.origin: the control checkout's origin is the declared one;
+   - control.applied: the applied revision is present in the control checkout;
+   - member.<name>, for each member: checked out at its declared origin, with a usable worktree root;
+   - validate: satelle validate passes at the applied revision;
+   - programs: every program the member gate commands run resolves on this host (no missing absolute path, every bare
+     name found by exec.LookPath);
+   - hub.signin: a device grant for the driver principal in hubs.toml;
+   - build: the build is not behind the primary's (the driver lease's build; self-16);
+   - service: on Linux, the factory's user unit is active (service-01).
+   **The hub refuses, not only shows.** driver.claim, item.take and a claim from a host whose registration is missing,
+   expired, or whose last doctor result lacks one of these checks are refused with 409 naming the failing checks, and
+   status and tui show the host unavailable with them. A claim the host cannot serve costs a redispatch, and a gate run
+   in an unproven environment is evidence of the wrong thing. A gate result from a host whose registration is live and
+   to which the story is bound is accepted even if a doctor run since has failed: the host was proven when it took the
+   work and the stamp (decision 2a) names the record. On a local file hub (one host by construction, no /v1) the
+   checks are shown, not refused. Doctor runs at serve start, after each apply the host fetches, after an upgrade and
+   on `satelle factory doctor --register`; never on a timer.
+
+4. **The inbox.** A draft is not in the ledger and has no id: a story file anywhere (the control checkout's
+   .satelle/stories/, a laptop, a branch) or a web or MCP form not yet sent. A story exists only once submitted as
+   story.new at the factory's hub, from the CLI on any joined machine (a person's sign-in with role intake, or their
+   agent under it, 4.4), the web, MCP, a story file in a control checkout, or the driver for a follow-up story (12.1).
+   SPEC 7's rule stands: an offline machine raises nothing. A draft waits as a file and a person or an intake agent
+   submits it at reconnection with satelle story new. A story.new outbox replayed later is rejected (below). A draft
+   submitted twice is refused at the hub as today: an id in the file is minted by Satelle only (improve-09), so a
+   file carrying an id names a story the ledger has, and is told to use satelle story revise while that story is in
+   the inbox; a file whose repository path or content digest is already raised is refused naming the story.
+
+5. **States before work, and the freeze.** A story is **submitted** (in the inbox: it has an id and every revision is
+   recorded) and then **placed**, which freezes it.
+   - (a) **The inbox is a state before placement**, not the start station while no agent station has claimed the
+     story. An inbox story has no station, no workflow version and no criteria IDs; "unplaced" (11) becomes the inbox
+     case of a story no applied workflow takes. The start station cannot be the inbox: its gates count rounds and
+     return within the workflow, its version is pinned at placement, it may be an agent station (claimed at once), and
+     a revision would change an item whose start gate results are recorded.
+   - (b) **The freeze is placement (item.place)**, performed by the kernel inside the hub transaction of the act that
+     submits or releases the story: story.new, story.revise, unpark, or the policy.apply that first gives its kind a
+     workflow. The kernel places the story when (1) an applied workflow takes it, (2) its revision passes the
+     workflow's fields-only start gates (in enforce; in observe a failure is recorded would_refuse and does not stop
+     placement, decision 7), and (3) it is not parked. A person or their intake agent who wants a story to stay in the
+     inbox for revision raises it parked (satelle story new --park FILE, a checkbox on the web form, park on MCP's
+     create_story) or parks it before it is placed; unpark submits it again. No host places a story and the hub
+     assigns nothing; placement wakes the hosts (decision 10), and the first host's claim binds it (decision 2).
+   - (c) **The revise command is story.revise** (satelle story revise FILE --why REASON, the file carrying the story's
+     id; revise_story on MCP; a revise form on the web). Who: role intake under a person's sign-in (the person's agent
+     included) and role operator; the driver principal and a lease credential are refused. It records actor, reason,
+     the revision number, the previous and new content digests and the new fields digest; the previous revision's body
+     is kept as a blob named on the event, so every revision stays readable. It may change title, body, criteria,
+     member, workflow, tags and category; the content digest rule of A.2 holds for each revision. It re-submits: the
+     transaction runs the start gates on the new revision and places the story when (b) holds. It is refused for a
+     placed story with the superseding route: "acceptance is frozen once placed; raise a new story and cancel this one
+     with satelle story cancel ID --superseded-by NEW". **So no plan, finding or verdict can cite a criterion that
+     later changes:** criteria IDs and digests exist only from placement, nothing but the kernel's start gates reads an
+     inbox story, and their findings name the revision's content digest and the criterion's ordinal, not an ID.
+
+6. **The frozen rule, amended.** Section 11's "acceptance is frozen once raised" becomes "frozen once placed",
+   help/topics/stories.md says the same, criteria IDs and digests (item.place) are minted at placement, not before,
+   17.4.5's update_item row becomes revise_story for inbox stories only (a placed story is refused as above), and the
+   17.4.6 table and the 22.5 authority table gain a row for story.revise.
+
+7. **A submitted story that fails story-shape.** In enforce it is **returned to the inbox** with the findings: it
+   stays submitted and unplaced, and status, tui and the web show it as returned with the findings and the revision
+   they concern. Each failing submission (story.new or story.revise) counts one round of the start station's rounds
+   (2 for this factory's backlog); when rounds are spent the story is **held in the inbox**: story.revise is refused
+   until a person with role operator or owner runs satelle resume ID, which grants one more set of rounds, or the owner
+   cancels it. A failing story cannot be frozen in enforce. In observe the failure is recorded as would_refuse (and a
+   spent round as would_hold), the story is placed and frozen as today, and its findings are shown on the item; the
+   author's route is a superseding story. satelle story list gains --state inbox (submitted, unplaced; returned,
+   parked and held shown as such), status counts the inbox (returned, parked, held), the tui shows it in the schedule,
+   and the web item page shows the state, the findings and, to a principal allowed to send story.revise, the revise
+   form.
+
+8. **The registration record.** A host registers with each factory's hub it serves (one record per host per factory).
+   The record holds: host ID (host_<16 hex>, minted by satelle once per OS user per machine and kept in
+   $XDG_CONFIG_HOME/satelle/host.toml) and label (the device grant's host label); the principal and grant it acts with
+   (taken from the credential, never the body); OS and architecture; the satelle build version and commit; the
+   factory and its members it serves, by name, each with its state (checked out at origin, behind, missing), never a
+   path; the agent CLIs installed with their versions (the CLI registry of agents-01, which took over harness-02's);
+   performer, gate and review slots (decision 1); the service state (active, inactive, absent, or none on this OS);
+   the last factory doctor result (each check's name and status, its time and digest); and the separation verdict
+   (22.5 decision 7: enforced or attributable only). **The record is hub state outside the chain, with change events
+   in it.** The hub keeps the current record and its renewal time beside bindings and grants (22.4's sign-in tables at
+   satelle-dev; a hosts file beside the store on a local hub). The chain records host.registered when a host first
+   registers and whenever the record changes in a way evidence cites (build, OS, members, CLIs or their versions,
+   service state, doctor passing or failing), host.left and host.expired. That is one to five events per host per day
+   (an upgrade, a doctor change). Renewals as ledger events would add 864 per host per day (one every 100 s), against
+   983 lease renewals in this factory's whole ledger (ledger-04's figure): two hosts would pass that in under a day.
+   A host registers when serve starts, after its doctor run; it sends the record again when anything in it changes;
+   it renews every 100 s (a third of a 300 s bound, like leases) with host.renew, which carries only the host ID and
+   its free performer slots and writes no event. It leaves with satelle host leave or satelle service uninstall
+   (host.left); a serve stopping for a restart or reload does not leave. A host that stops renewing expires after 300
+   s, recorded by the primary (decision 2c). A host ID is bound at the hub to the grant that first registered it;
+   another grant registering it is refused until the first is revoked.
+
+9. **Health and capability.** A host is **available** when its last doctor run passed (decision 3), it renews within
+   300 s, it reaches the hub (its renewals arrive) and its build is not behind the primary's. An unavailable host
+   claims nothing, and status and tui list each host with its state and why. **The hub trusts the host's report for
+   what only the host can see** (checkouts, programs, CLIs, the unit) and checks what it can: identity and grant from
+   the credential, renewal times from its own clock, the build against the driver lease's build, members against the
+   applied policy. **Capability is checked twice before a claim.** The host filters itself first: it claims only items
+   whose member it has (memberPlace before the claim, ending the claim-then-abandon in driver/driver.go) and agents
+   whose CLI is installed (Installed). The hub then refuses a claim whose host is unavailable, whose record lacks the
+   item's member or the selected agent's harness, or which the story is not bound to. One of several eligible hosts
+   gets a story by decision 2d, inside 22.5's claim: the claim names the agent principal it is for, the hub checks that
+   principal's station role and records the driver principal and its host as dispatcher.
+
+10. **Pulling work: the long poll, no timer.** A host learns of work from one long poll on its factory's hub head
+    (GET /v1/events with wait=25, answered from one cached state per head, ledger-02) and applies its reply without a
+    second request (ledger-03). It sweeps when the reply holds an event that wakes it: the placement of a story
+    (item.place: the freeze), present (on a story bound to it), lease.lapse, release, driver.release, host.expired, a
+    train lock released to it, a request answered on its story; or when a deadline it holds falls due: its item lease
+    renewals, host.renew, the driver lease's expiry (a standby claims it then), a gate's time limit, a typed wait's
+    reset, the health window. A revision in the inbox (story.new or story.revise that does not place) wakes no host.
+    **Idle cost:** per serve, 2.4 long polls a minute plus 0.6 host.renew a minute, plus 0.6 driver.renew a minute for
+    the primary of each factory; so N hosts each serving M factories send M(3.0N + 0.6) requests a minute in all
+    (3 hosts and 4 factories: 38.4), none of which reads the ledger at the hub while the head stands still (ledger-02)
+    or writes a replica file (ledger-03), against 1.x's pass every 30 s over every item of every project.
+
+11. **Linux first.** Services and host registration are specified and proven on Linux: the systemd user unit of
+    service-01, with OS and architecture in the registration record. The applied policy lists the platforms that may
+    take work, [hosts] platforms in satelle.toml (default ["linux"]); adding darwin or windows is a process item.
+    **Proven means**, before service-05 (macOS) or any Windows story starts: a second Linux host (nuc-agents) set up
+    from a fresh clone with satelle factory setup, passing satelle factory doctor, registered, and running at least
+    five stories from placement to approved through its service, including one across a reload (a binary upgrade or a
+    service restart) with no person restarting anything, while this workstation drives its own; the owner records the
+    run as the evidence of docs/stories-inbox/10's process item. **Meanwhile a macOS or Windows host registers and is
+    never dispatched to:** its record is kept and shown ("platform darwin is not in [hosts] platforms"), and the hub
+    refuses its driver.claim, item.take and claims. Refusing registration outright would hide the host and its doctor
+    result, which are what the macOS work needs first.
+
+12. **Commands.** New /v1 commands, each in the default-deny table of 22.5 and appendix D: host.register, host.renew,
+    host.leave (the driver credential, for its own host ID), host.expired and the lapse of an expired host's lease
+    (the primary only, with the driver epoch), item.take (the driver credential, for a placed story that is unbound or
+    whose host expired past [driver] rehost), story.revise (a person's sign-in with role intake or operator; refused
+    to the driver and to a lease credential). claim gains the binding (decision 2). New CLI: satelle story revise,
+    satelle story new --park, satelle hosts (the registered hosts with health), satelle host leave.
+
+#### Relation to other stories
+
+Statuses as of 2026-12-17. A raised story's acceptance is frozen, so its change is carried by the docs/stories-inbox/
+story named; an unraised story's file is edited before it is raised.
+
+| Story | Status | Relation | Change |
+|---|---|---|---|
+| self-09-driver-commands-at-the-hub | not raised | Build on | None: the host commands and item.take are added by inbox 01 and 04 through its driver-ledger interface |
+| self-10-joined-serve-drives-stories | not raised | Amend | AC 6: "machine B claims X at E+1 without waiting for A" becomes "the primary records the lapse; X waits for A for [driver] rehost after A's host.expired, then B takes X over (22.6 decision 2c)" |
+| self-11-driver-lease | not raised | Amend | Description and AC 1: standbys dispatch only becomes every host drives its bound stories; AC 2: "only the primary runs its gates and judges" becomes "only the host the story is bound to"; AC 3: the new primary takes over host.expired and expired hosts' lapses, not the gates waiting; AC 5: the bound host (or the host that takes it over) runs the gate again |
+| self-12-hub-unreachable | not raised | Amend | AC 4: a result sent at reconnection is accepted if the story is still bound to this host and its presentation unchanged (the driver epoch applies only to primary-only commands) |
+| self-13-upgrade-self-test-and-rollback | not raised | Build on | None: the post-land install runs on the host the candidate is bound to (decision 2b) |
+| self-14-substrate-never-ahead-of-binary | not raised | Build on | None: the primary's build in the driver lease stays the reference; a host behind it takes nothing (decision 3) |
+| self-15-seed-check-and-replace-blank | not raised | Build on | None: the seeding host registers at its first serve |
+| self-16-standby-follows-build | not raised | Amend | Title and AC 1: "standby" becomes "every host other than the primary"; AC 4 adds: a host behind the primary is unavailable, takes no new story and the hub refuses its claims (decision 3) |
+| self-24-sessions-as-separate-os-user | not raised | Build on | None: doctor's verdict (enforced or attributable only) is carried in the record, not required |
+| ledger-02-hub-wakes-waiters-once | not raised | Build on | None: one read per head keeps N x M long polls cheap |
+| ledger-03-replica-pulls-on-trigger | not raised | Amend | AC 1: a joined serve sweeps (dispatch, gates, trains) on the waking events of decision 10 or a deadline it holds (item lease renewals, host.renew, the driver lease's expiry, gate time limits, typed waits), not trains alone |
+| ledger-04-active-set-locally-history-at-hub | cancelled, superseded by ledger-06 (sto_e5082044) | Build on (ledger-06) | None: registration renewals stay outside the chain; host events are counted in its figures |
+| service-01-user-service-linux | in progress (sto_b391e5b3) | Build on | None: its doctor report is the service check (decision 3) |
+| service-03-one-serve-per-factory | approved (sto_d93bc230) | Build on | None: one serve per factory per host is one registration per host per factory |
+| service-05-macos-launch-agent | not raised | Amend | Depends on adds docs/stories-inbox/10 (the Linux proof); a criterion is added: a macOS host registers with os darwin and takes work only once [hosts] platforms lists darwin (inbox 11) |
+| harness-02-orchestrate-every-harness | cancelled, superseded by harness-05 (sto_f73d337c); its CLI registry moved to agents-01 (sto_48779534) | Build on (agents-01) | None: the record's CLI list and versions come from that registry |
+| factory-01-factory-doctor-and-setup | in progress (sto_ca6ecd82) | Amend (follow-up: inbox 02) | AC 3: a missing program of a gate command (absolute path absent, or bare name not on PATH) fails the check programs instead of warning; AC 6 adds the check build (not behind the driver lease's build); AC 7: each check carries the stable name of decision 3; Out of scope: registration is 22.6, not inbox-01 |
+| improve-09-story-id-minting | approval (sto_a87bea94) | Amend (follow-up: inbox 03) | AC 3: the message for an id the ledger has also names satelle story revise FILE while that story is in the inbox |
+| web-06-web-actions | not raised | Amend | AC 5: the story enters the inbox and is placed when decision 5b holds, else shown returned with its findings; AC 10: no control edits a placed story; a revise form for inbox stories comes with inbox 09 |
+| web-09-mcp-create-story | not raised | Amend | AC 4: placement as in web-06 AC 5, and create_story takes park; AC 9: revise_story (inbox stories only, inbox 09) is the one other writing tool |
+| gate-slot-scope | done (sto_e7ee8fec) | Build on | None: its resource and review slots are the host-wide pool of decision 1, with fair-gate-queue's order (sto_d55206a7, done) |
+
+#### Rejected
+
+- *The hub dispatching or assigning work* (22.1). satelle-dev never dispatches or runs gates; hosts claim, and the hub
+  only serialises. A hub preference by free slots would need live slot counts at the hub and is assignment by another
+  name; the host-side delay of decision 2d gives fair shares without it.
+- *A ledger per host, synchronised* (1.x). Merging divergent ledgers is a non-goal (1); 1.x's local seats let two
+  machines seat one item, seen only at the next pass.
+- *An intake project or workspace above the factory* (17.4.1). The factory's ledger is its inbox; there is no second
+  place a story waits.
+- *A timer pull.* 1.x's satelle-sync.timer ran every 30 s over every item of every project, with doctor fixes and
+  service restarts in the pass, and strained once several factories ran (the owner). The long poll costs nothing
+  while the head stands still.
+- *A story.new outbox replayed offline.* A replayed raise against a moved ledger is the divergence the hub prevents
+  (22.1 decision 4); an idempotency key would still raise a story nobody could see or revise until reconnection. The
+  draft file is the offline form.
+- *Stories editable in every state* (1.x's Update). A story could change under the agent working it and under the
+  findings that cite it; revision stops at placement.
+- *One primary running every story's gates* (22.1 decision 3 as first written). The owner's decision: a machine
+  drives a story to terminal.
+- *Gates on any capable host per gate run.* One story's evidence would come from several environments.
+- *The inbox as the start station while unclaimed, and the freeze at the first claim.* Start gate rounds would mix
+  with revisions, criteria IDs would be minted and then change, and an agent start station is claimed at once.
+- *An explicit accept by a person for every story.* It puts a person in every story's path; parking a story at
+  submission keeps it in the inbox when someone wants to.
+- *A share of the host's slots per factory.* A share idles slots while another factory waits; arrival order is fair.
+- *Registration renewals as ledger events.* 864 events per host per day.
+- *Refusing registration of macOS and Windows hosts.* It hides the host and its doctor result.
+
+#### Open questions, with recommendations
+
+1. **What does "factory" name in "all available and correctly set up factories are registered"?** Recommendation:
+   SPEC 3.3's meaning stays (one hub ledger and the process in one control repository); what registers is one host's
+   serve of a factory, called a host of the factory.
+2. **Does a host serving several factories register once per factory or once?** Recommendation: once per factory,
+   with one host ID shared by its records, because each factory's hub is its own writer; a server holding many
+   factories (docs/stories-login/08) can join records by host ID later.
+3. **How long do a gone host's stories wait before another host takes them over?** Recommendation: [driver] rehost =
+   "15m"; lower it by a process item if records show hosts away longer without returning.
+4. **Must the service unit be active on a hub over /v1 before service-01 lands?** Recommendation: the service check
+   warns until service-01 has landed and then is required, so a serve in a terminal keeps working meanwhile.
+5. **Should a story be pinnable to a host** (a tag such as host:nuc-agents)? Recommendation: not now; decision 2d and
+   capability checks place work well enough; revisit when a host has hardware others lack.
+6. **Is a person accept step wanted for some factories?** Recommendation: no; park at submission covers it. If wanted,
+   a later [intake] accept = "operator" setting adds it without changing the freeze.
+7. **The fair-share delays (2 s per load unit, 1 s after a bind).** Recommendation: keep them as constants and
+   measure with inbox 04's test; make them settings only if a factory needs other values.
+8. **Smaller release batches when hosts interleave at the train lock.** Recommendation: accept; revisit if the
+   landing rate falls.
+9. **Which tool versions does the stamp carry?** Recommendation: the version line of each program the member
+   commands run (its --version or version output within 2 s, else its digest only); no new declaration.
+10. **May a revision change member and workflow?** Recommendation: yes, in the inbox; routing happens at placement.
+11. **Windows hosts.** Recommendation: a design story after s17 and the Linux proof; the driver does not build for
+    Windows today (service-05's out of scope).
+
+#### Stories, in build order
+
+Linux first; each story is one coding session in satelle-2 (10 adds a process item in the control repository) and
+leaves the factory working. docs/stories-inbox/README.md gives the reasons and the preconditions.
+
+1. docs/stories-inbox/01-host-registration.md: host ID, host.register, host.renew, host.leave, host.expired; the
+   record outside the chain with change events; satelle hosts, status and tui.
+2. docs/stories-inbox/02-host-health-and-capability.md: the required doctor checks with stable names; the hub refuses
+   unavailable or incapable hosts; the host filters itself before a claim.
+3. docs/stories-inbox/03-inbox-and-revise.md: story.new submits to the inbox; story.revise; returned, held and
+   parked inbox stories; placement when the start gates pass.
+4. docs/stories-inbox/04-bind-on-first-claim.md: the first claim binds a story to its host; item.take; fair shares.
+5. docs/stories-inbox/05-host-drives-to-terminal.md: only the bound host claims, gates and judges a story; the stamp;
+   the primary's narrowed duties.
+6. docs/stories-inbox/06-trains-per-host.md: candidates per host under the hub's queued train lock; extraction back
+   to its host; post-land on that host.
+7. docs/stories-inbox/07-takeover-after-host-expiry.md: a gone host's stories taken over from the last recorded
+   station after [driver] rehost.
+8. docs/stories-inbox/08-serve-wakes-on-head.md: serve sweeps on waking events and deadlines, no timer; idle cost
+   measured for N hosts and M factories.
+9. docs/stories-inbox/09-revise-from-web-and-mcp.md: revise_story on MCP and the revise form on the web, inbox
+   stories only; park at submission.
+10. docs/stories-inbox/10-second-linux-host-proof.md: a two-host Linux integration test, the "Add a host" runbook,
+    and the owner's run with nuc-agents as the proof.
+11. docs/stories-inbox/11-macos-hosts.md: [hosts] platforms admits darwin after service-05 and the Linux proof.
