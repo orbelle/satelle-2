@@ -56,10 +56,24 @@ type Grant struct {
 	Expires time.Time `json:"expires"`
 }
 
-// Token prefixes: an access token, and a browser session.
+// Code is a CLI authorization code's record: its account and the request it
+// answers. Only the code's SHA-256 names it.
+type Code struct {
+	Account     string    `json:"account"`
+	ClientID    string    `json:"client_id"`
+	RedirectURI string    `json:"redirect_uri"`
+	Resource    string    `json:"resource"`
+	Challenge   string    `json:"code_challenge"`
+	Created     time.Time `json:"created"`
+	Expires     time.Time `json:"expires"`
+}
+
+// Token prefixes: an access token, a browser session and a CLI
+// authorization code.
 const (
 	AccessPrefix  = "sdat_"
 	SessionPrefix = "sdss_"
+	CodePrefix    = "sdac_"
 )
 
 // AccessTTL is how long a sign-in access token lasts (not refreshed in
@@ -79,7 +93,7 @@ type Store struct {
 
 // Open creates the store's directories (mode 0700) under dir.
 func Open(dir string) (*Store, error) {
-	for _, sub := range []string{"accounts", "bindings", "tokens", "sessions"} {
+	for _, sub := range []string{"accounts", "bindings", "tokens", "sessions", "codes"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			return nil, err
 		}
@@ -232,9 +246,49 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 }
 
 // IssueToken mints an opaque access token for an account, stored only as
-// its SHA-256. The CLI's token endpoint (story 01b) issues through it.
+// its SHA-256. The CLI's token endpoint (/oauth/token) issues through it.
 func (s *Store) IssueToken(account, kind string, ttl time.Duration) (string, error) {
 	return s.issue("tokens", AccessPrefix, account, kind, ttl)
+}
+
+// IssueCode mints a single-use CLI authorization code for c (CodeTTL),
+// stored only as its SHA-256 under codes/.
+func (s *Store) IssueCode(c Code) (string, error) {
+	if !validKey(c.Account) {
+		return "", errors.New("code needs an account")
+	}
+	secret, err := newSecret(CodePrefix)
+	if err != nil {
+		return "", err
+	}
+	now := s.now().UTC()
+	c.Created, c.Expires = now, now.Add(CodeTTL)
+	if err := s.write(filepath.Join(s.Dir, "codes", digest(secret)+".json"), c); err != nil {
+		return "", err
+	}
+	return secret, nil
+}
+
+// RedeemCode spends a code: whatever happens next, the code never redeems
+// again. It fails for an unknown, already used or expired code.
+func (s *Store) RedeemCode(secret string) (Code, error) {
+	var c Code
+	if !strings.HasPrefix(secret, CodePrefix) || len(secret) != len(CodePrefix)+64 {
+		return c, errors.New("unknown authorization code")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := filepath.Join(s.Dir, "codes", digest(secret)+".json")
+	if err := read(path, &c); err != nil {
+		return c, errors.New("unknown or already used authorization code")
+	}
+	if err := os.Remove(path); err != nil {
+		return c, errors.New("unknown or already used authorization code")
+	}
+	if !s.now().Before(c.Expires) {
+		return c, errors.New("expired authorization code")
+	}
+	return c, nil
 }
 
 // StartSession mints a browser session for an account.

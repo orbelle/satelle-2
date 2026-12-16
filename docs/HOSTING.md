@@ -66,8 +66,44 @@ at `/auth/login` (the owner binding by `SATELLE_DEV_OWNER_EMAIL` and
 `SATELLE_DEV_OWNER_PRINCIPAL`, kept under `/data/auth/`) and `/v1` for sign-in
 tokens and, with `--token-files`, existing token files. It serves an existing
 ledger only: it refuses an empty volume until claiming by sign-in (story 04)
-lands, and `satelle login` arrives with story 01b. Until then machines reach
-the hub with token files.
+lands.
+
+Its second step (story 01b) is `satelle login`. satelle-dev is the CLI's
+OAuth authorization server:
+
+| Endpoint | What it does |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/v1` | RFC 9728 metadata of the resource `<base>/v1`: `resource`, `authorization_servers` = `[<base>]`, `satelle_client_id` = `satelle-cli` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer` = `<base>`, the authorization and token endpoints, `code_challenge_methods_supported` = `["S256"]` |
+| `GET /oauth/authorize` | Public client `satelle-cli` only: `response_type=code`, a non-empty `state`, PKCE `S256`, `resource` = `<base>/v1` and a `redirect_uri` of exactly `http://127.0.0.1:PORT/callback`; anything else answers 400 and never reaches the provider. A valid request starts the upstream sign-in (the same flow cookie and checks as `/auth/login`), and the callback returns a single-use code with `state` unchanged to the CLI's loopback listener |
+| `POST /oauth/token` | `authorization_code` only: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`). It returns an opaque access token lasting 12h and `principal`, the principal the account is bound to |
+
+Codes and access tokens are stored under `/data/auth/` only as their SHA-256
+digests and never logged. Access tokens are not refreshed or revoked at the
+server yet (story 02): sign in again after 12 hours. An account bound to no
+principal still receives a token, which `/v1` answers with 403
+`not a member of this factory`; the CLI stores nothing for it.
+
+On a person's machine:
+
+    satelle login "$URL" [--no-browser] [--ca FILE]   # opens the browser (or prints the URL); HTTPS unless loopback
+    satelle sync
+    satelle logout "$URL"                             # deletes this machine's entry
+
+`satelle login` reads the hub's metadata from the RFC 9728 well-known URI
+(computed by inserting `/.well-known/oauth-protected-resource` between the
+hub URL's origin and its resource path), runs PKCE `S256` with a loopback
+listener on `127.0.0.1` (which refuses a callback whose `state` is missing or
+differs, without a token request), and stores the credential in
+`$XDG_CONFIG_HOME/satelle/hubs.toml` (mode `0600`; not 1.x's
+`credentials.toml`), one `person` entry per (resource, principal), printing
+`Signed in to URL as PRINCIPAL`. In a control checkout not yet joined it also
+joins: `.satelle/hub.local.toml` records the URL with `auth = "login"` and no
+`token_file`, and no file under `.satelle/` holds the bearer. A checkout
+already joined with a token file keeps its settings and token file untouched.
+For a remote hub every command uses, in order, `SATELLE_TOKEN_FILE`, the
+sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file; after
+`satelle logout` a sign-in checkout's commands fail naming `satelle login URL`.
 
 ## Image contract (consumed by infrastructure)
 
@@ -168,8 +204,9 @@ the hub with token files.
   - `/data/authority/blobs/<sha256>` — content-addressed evidence, attachments,
     and uploaded policy trees (up to 16 MiB per blob).
   - `/data/auth/` (sign-in mode) — accounts keyed on (namespace, subject),
-    account-to-principal bindings, invitations and grants, each token stored
-    only as its SHA-256. Never replicated and never in a seed. Moves to
+    account-to-principal bindings, browser sessions, CLI authorization codes
+    (`codes/`, 60 seconds, single use) and access tokens (`tokens/`), each
+    secret stored only as its SHA-256. Never replicated and never in a seed. Moves to
     Postgres when one satelle-dev serves many factories (SPEC 17.3).
 - **Compatibility:** pre-existing flat `/data/state.json` volumes are also
   opened directly without migration.
@@ -363,7 +400,7 @@ discard the seed token (it is a one-time bootstrap secret, not a login).
     satelle login "$URL" --device                              # on a build box; a person approves in a browser
     satelle hub grants ls                                      # owner: every sign-in, device and lease grant
     satelle hub grants rm GRANT_ID                             # revoke; effective at the next request
-    satelle logout "$URL"                                      # revoke this machine's grant and forget it
+    satelle logout "$URL"                                      # forget this machine's entry (server-side revocation: story 02)
 
 An owner approves a device for an agent principal (for example `worker`); the
 driver on that machine then gives each agent session a lease credential that

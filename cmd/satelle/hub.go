@@ -76,14 +76,21 @@ type directReader struct {
 }
 
 func directHub(ctx context.Context, url, path, actor string) (*directReader, string, error) {
+	var bearer string
 	if path == "" {
-		return nil, "", errors.New("--hub requires --token-file")
+		cred, err := hub.SignedIn(url, actor)
+		if err != nil {
+			return nil, "", fmt.Errorf("--hub requires --token-file or satelle login %s: %w", hub.HubURL(url), err)
+		}
+		bearer = cred.AccessToken
+	} else {
+		token, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		bearer = strings.TrimSpace(string(token))
 	}
-	token, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "", err
-	}
-	c, err := hub.NewClient(url, strings.TrimSpace(string(token)))
+	c, err := hub.NewClient(url, bearer)
 	if err != nil {
 		return nil, "", err
 	}

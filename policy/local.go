@@ -17,11 +17,18 @@ type MemberPaths struct {
 	Members map[string]struct{ Checkout, Worktrees string }
 }
 
+// HubSettings is hub.local.toml. Auth is "login" for a checkout joined by
+// satelle login: it then has no token file, and its bearer is the sign-in
+// credential in $XDG_CONFIG_HOME/satelle/hubs.toml.
 type HubSettings struct {
 	Hub       string
 	CA        string `toml:"ca,omitempty"`
-	TokenFile string `toml:"token_file"`
+	Auth      string `toml:"auth,omitempty"`
+	TokenFile string `toml:"token_file,omitempty"`
 }
+
+// AuthLogin is HubSettings.Auth for a checkout joined by sign-in.
+const AuthLogin = "login"
 
 // LoadLocal reads the two optional machine files, not the token itself.
 func LoadLocal(repo string) (Local, error) {

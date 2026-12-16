@@ -29,6 +29,8 @@ Hub (satelle help sync)
     satelle hub token add PRINCIPAL | rm ID | ls  local or joined owner; add prints the bearer once
     satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
+    satelle login [URL] [--no-browser] [--ca FILE]  sign in to a hosted hub (hubs.toml); joins an unjoined checkout
+    satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
