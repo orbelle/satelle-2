@@ -49,5 +49,9 @@ func doctorCommand(args []string, g globals) error {
 			}
 		}
 	}
-	return hook.Doctor(os.Stdout, opts, probes)
+	err = hook.Doctor(os.Stdout, opts, probes)
+	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
+		fmt.Println(line)
+	}
+	return err
 }
