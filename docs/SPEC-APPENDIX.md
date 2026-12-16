@@ -518,8 +518,10 @@ rules in its settings, manifest or inline block. Uninstall removes only manifest
 | Endpoint | Purpose |
 |---|---|
 | POST /v1/command | Every write (existing). The result names the new head {seq, hash}. |
-| GET /v1/snapshot | Full folded state at a head (existing); used for a first pull and after --reset. |
-| GET /v1/events?after=N[&wait=S] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. |
+| GET /v1/snapshot | Full folded state at a head (existing). Protocol 2: no longer used by replicas (a join streams /v1/events from 0, SPEC 7.1); kept for --hub reads. |
+| GET /v1/events?after=N[&wait=S][&fold=active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. Protocol 2: on the last page fold=active carries the active fold: the header, the active set's items in full, a stub (ID, kind, station, title, done or cancelled) per other item, the manifest (each item's ID, item digest and stub digest), the pinned sequences and the seal 2 integrity (SPEC 7.1). |
+| GET /v1/items/<id>?at=N | Protocol 2: one item at the hub's head: its fields, manifest digest, every event naming it (envelope and hash) and the blob digests it cites; the client verifies it against the manifest and its chain index before use (SPEC 7.1 decision 5). |
+| GET /v1/observations[?item=ID] | Protocol 2: the observe report and each harness's promotion evidence, computed at the hub over the chain and the observation log (SPEC 7.1 decision 6). The log itself is never served to replicas. |
 | PUT /v1/blobs/sha256:<hex> | Upload a blob (default limit 16 MiB); idempotent; the hub verifies the digest. |
 | GET /v1/blobs/sha256:<hex> | Read a blob (evidence output, attachments, logs). |
 
@@ -539,9 +541,15 @@ take their actor kind from the current authority; time, session and host stay em
 The first write upgrades the file to schema 3, mints a hub ID and records ledger.upgrade. Schema 1 still needs
 adoption.
 
-**Replica layout** (runtime/, machine-local): replica/hub.json (hub ID, URL), replica/events.jsonl, replica/
-snapshot.json, replica/head; leases/<item>.json (item, epoch, until, base, policy, session); outbox.jsonl;
-blobs/<sha256>. On the hub host the ledger itself is the store directory and the replica is the store.
+**Replica layout** (runtime/, machine-local): replica/replica.db (SPEC 7.1 decision 7: meta, head with header,
+manifest, pinned sequences and seal, the chain index of every event, held event bodies, items in full or as stubs);
+before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head, which
+the first open by a protocol 2 binary migrates; leases/<item>.json (item, epoch, until, base, policy, session);
+outbox.jsonl; blobs/<sha256> (the active set's blobs, fetched on read, or at pull by a driver). On the hub host the
+ledger itself is the store directory and the replica is the store.
+
+**Protocol 2** (SPEC 7.1). Hub.Protocol becomes 2. A protocol 2 hub answers a protocol 1 client for one release with
+the full fold, sealed with seal 1 computed for that reply; the release after refuses protocol 1 naming the upgrade.
 
 **When the CLI and hooks move data:**
 
@@ -566,7 +574,9 @@ to launch if its fetched control repo is not at the returned policy, and release
 written before launch and removed on release.
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
-true, and stale: true if the epoch is fenced. A late tripwire hit under the current epoch has its normal effect.
+true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
+a refused event in the chain on that item (SPEC 7.1 decision 6). A late tripwire hit under the current epoch has its
+normal effect.
 
 **Quarantine.** On a hub ID mismatch, or a hash at the replica's own sequence that differs from the hub's, the CLI
 writes replica/QUARANTINED with both heads, refuses every command but read-only ones (marked stale) and satelle
@@ -574,8 +584,9 @@ pull --reset, and flushes no outbox. pull --reset, which a person runs, archives
 replica-<time>, pulls a snapshot, and records replica.diverged at the hub with both heads, the archived path and the
 outbox digest; archived observations are never merged as events.
 
-**Scale note.** Events live inside state.json today and every save rewrites the file. That is kept until it is
-measured to matter; the events then move to an append-only file beside the snapshot without changing the protocol.
+**Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
+(ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
+observations leave the chain (SPEC 7.1 decision 6) and replicas hold only the active set (SPEC 7.1).
 
 **Credentials.** Each machine holds one token per principal it acts for. The driver passes the agent principal's
 token file to the session it launches (SATELLE_TOKEN_FILE). A person's token on the same OS user is readable by an
