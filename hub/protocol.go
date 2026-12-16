@@ -78,11 +78,14 @@ type Command struct {
 	Origin factory.Origin    `json:"origin"`
 	Base   *Position         `json:"base,omitempty"`
 	// Expected is a precondition, never the source of identity.
-	Expected    string               `json:"expected,omitempty"`
-	Story       *factory.StoryFile   `json:"story,omitempty"`
-	Member      string               `json:"member,omitempty"`
-	Station     string               `json:"station,omitempty"`
-	Interactive bool                 `json:"interactive,omitempty"`
+	Expected    string             `json:"expected,omitempty"`
+	Story       *factory.StoryFile `json:"story,omitempty"`
+	Member      string             `json:"member,omitempty"`
+	Station     string             `json:"station,omitempty"`
+	Interactive bool               `json:"interactive,omitempty"`
+	// For names the agent principal a driver claims for (claim): the lease's
+	// owner, with the claiming driver principal as its dispatcher.
+	For         string               `json:"for,omitempty"`
 	Policy      string               `json:"policy,omitempty"`
 	Branch      string               `json:"branch,omitempty"`
 	Revision    string               `json:"revision,omitempty"`
@@ -134,7 +137,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpStoryCancel:
 		err = f.CancelStory(actor, id, c.Evidence, c.SupersededBy)
 	case factory.OpClaim:
-		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For})
 		if err == nil {
 			r.ID = r.Item.ID
 			r.LeaseSeconds = factory.LeaseSeconds

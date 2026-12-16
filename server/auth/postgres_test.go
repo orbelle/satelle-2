@@ -7,12 +7,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
 
@@ -159,6 +161,10 @@ func TestImportFiles(t *testing.T) {
 	}
 	tok, _ := files.IssueToken(acct.Key(), KindPerson, time.Hour)
 	dev, _ := files.IssueDeviceToken(acct.Key(), "worker", "build-1", time.Hour)
+	lease, err := files.IssueLeaseToken(dev, "claude", "sto_x", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sess := mustSession(t, files, acct.Key())
 	code, _ := files.IssueCode(Code{Account: acct.Key(), ClientID: CLIClientID, RedirectURI: "r", Resource: "x", Challenge: "c"})
 	if ok, err := HasFiles(files.Dir); !ok || err != nil {
@@ -172,10 +178,10 @@ func TestImportFiles(t *testing.T) {
 		t.Fatal("imported before the import", ok, err)
 	}
 	n, err := s.ImportFiles(files.Dir)
-	if err != nil || n != (ImportCounts{Accounts: 1, Bindings: 1, Tokens: 2, Sessions: 1, Codes: 1}) {
+	if err != nil || n != (ImportCounts{Accounts: 1, Bindings: 1, Tokens: 3, Sessions: 1, Codes: 1}) {
 		t.Fatalf("AC4: import: %+v %v", n, err)
 	}
-	if n.String() != "1 accounts, 1 bindings, 2 tokens, 1 sessions, 1 codes" {
+	if n.String() != "1 accounts, 1 bindings, 3 tokens, 1 sessions, 1 codes" {
 		t.Errorf("AC4: counts %q", n)
 	}
 	if at, ok, err := s.Imported(); !ok || err != nil || !at.Equal(c.t) {
@@ -193,6 +199,24 @@ func TestImportFiles(t *testing.T) {
 	}
 	if p, err := s.Authenticate(dev); err != nil || p != "worker" {
 		t.Fatalf("imported device grant: %q %v", p, err)
+	}
+	// login-06 AC1: a lease credential keeps its item, epoch, dispatcher
+	// and parent device grant through the import.
+	if p, scope, err := s.AuthenticateScoped(lease); err != nil || p != "claude" || scope == nil || *scope != (hub.Scope{Item: "sto_x", Epoch: 3}) {
+		t.Fatalf("imported lease credential: %q %+v %v", p, scope, err)
+	}
+	fileGrants, _ := files.Grants()
+	pgGrants, err := s.Grants()
+	if err != nil || len(pgGrants) != len(fileGrants) {
+		t.Fatalf("imported grants: %d of %d, %v", len(pgGrants), len(fileGrants), err)
+	}
+	for _, want := range fileGrants {
+		if !slices.ContainsFunc(pgGrants, func(g GrantRecord) bool {
+			return g.ID == want.ID && g.Kind == want.Kind && g.Item == want.Item && g.Epoch == want.Epoch &&
+				g.Dispatcher == want.Dispatcher && g.Parent == want.Parent
+		}) {
+			t.Errorf("imported grant %s lost its fields: %+v", want.ID, want.Grant)
+		}
 	}
 	if a, err := s.Session(sess); err != nil || a != acct.Key() {
 		t.Fatalf("imported session: %q %v", a, err)
