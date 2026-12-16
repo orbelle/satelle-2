@@ -195,15 +195,23 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 // redact replaces every password connURL carries, and PGPASSWORD's, in msg.
 func redact(msg, connURL string) string {
 	var secrets []string
-	if u, err := url.Parse(connURL); err == nil && u.User != nil {
-		if p, ok := u.User.Password(); ok {
+	if u, err := url.Parse(connURL); err == nil {
+		if u.User != nil {
+			if p, ok := u.User.Password(); ok {
+				secrets = append(secrets, p, url.QueryEscape(p), url.PathEscape(p))
+			}
+			if _, raw, ok := strings.Cut(u.User.String(), ":"); ok {
+				secrets = append(secrets, raw)
+			}
+		}
+		// A password in the query is a secret with or without userinfo.
+		for _, p := range u.Query()["password"] {
 			secrets = append(secrets, p, url.QueryEscape(p), url.PathEscape(p))
 		}
-		if _, raw, ok := strings.Cut(u.User.String(), ":"); ok {
-			secrets = append(secrets, raw)
-		}
-		for _, p := range u.Query()["password"] {
-			secrets = append(secrets, p, url.QueryEscape(p))
+		for _, kv := range strings.Split(u.RawQuery, "&") {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == "password" {
+				secrets = append(secrets, v)
+			}
 		}
 	}
 	for _, m := range keywordPassword.FindAllStringSubmatch(connURL, -1) {

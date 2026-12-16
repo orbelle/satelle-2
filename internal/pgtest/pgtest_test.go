@@ -82,3 +82,17 @@ func TestSchemaIsOwnAndDropped(t *testing.T) {
 		t.Fatalf("AC5: test schemas not dropped: %d %v", n, err)
 	}
 }
+
+// AC5: a host port docker picked but another container took is retried;
+// any other docker failure is not.
+func TestPortCollisionIsRetried(t *testing.T) {
+	for msg, want := range map[string]bool{
+		": docker: Error response from daemon: ... listen tcp4 127.0.0.1:32860: bind: address already in use": true,
+		": Bind for 127.0.0.1:5432 failed: port is already allocated":                                         true,
+		": Unable to find image 'postgres:17-alpine' locally":                                                 false,
+	} {
+		if got := portCollision(msg); got != want {
+			t.Errorf("AC5: portCollision(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}

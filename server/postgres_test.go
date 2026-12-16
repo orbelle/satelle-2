@@ -57,7 +57,8 @@ func passwordOf(t *testing.T, u string) string {
 func TestDatabaseKeepsSignInRecords(t *testing.T) {
 	u := pgtest.Schema(t)
 	e := newEnv(t, deviceVolume(t), withDatabase(u))
-	t.Cleanup(func() { e.srv.Close() })
+	first := e.srv // e.restart replaces e.srv and closes its own servers
+	t.Cleanup(func() { first.Close() })
 	if e.srv.Store.Dir != "" {
 		t.Fatalf("AC2: a file store: %s", e.srv.Store.Dir)
 	}
@@ -106,7 +107,8 @@ func TestDatabaseKeepsSignInRecords(t *testing.T) {
 func TestDatabasePendingOwner(t *testing.T) {
 	u := pgtest.Schema(t)
 	e := newEnv(t, emptyVolume(t), withDatabase(u))
-	t.Cleanup(func() { e.srv.Close() })
+	first := e.srv // e.restart replaces e.srv and closes its own servers
+	t.Cleanup(func() { first.Close() })
 	if !e.srv.AwaitingOwner() {
 		t.Fatal("not awaiting its owner")
 	}

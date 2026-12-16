@@ -127,11 +127,29 @@ func Start(ctx context.Context) (string, func(), error) {
 		return "", nil, err
 	}
 	password := hex.EncodeToString(b[:])
-	out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--label", "satelle-test-postgres=1",
-		"-e", "POSTGRES_PASSWORD="+password, "-p", "127.0.0.1::5432", Image,
-		"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
-	if err != nil {
-		return "", nil, fmt.Errorf("docker run %s: %v%s", Image, err, stderr(err))
+	var out []byte
+	var err error
+	// Docker picks the host port. Rootless docker can pick one another
+	// process (another test package's container) is taking at that moment,
+	// so a port collision is tried again with a fresh container.
+	for attempt := 1; ; attempt++ {
+		var n [6]byte
+		if _, err := rand.Read(n[:]); err != nil {
+			return "", nil, err
+		}
+		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
+		out, err = exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
+			"-e", "POSTGRES_PASSWORD="+password, "-p", "127.0.0.1::5432", Image,
+			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
+		if err == nil {
+			break
+		}
+		_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
+		msg := stderr(err)
+		if attempt >= 5 || !portCollision(msg) || ctx.Err() != nil {
+			return "", nil, fmt.Errorf("docker run %s: %v%s", Image, err, msg)
+		}
+		time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
 	}
 	id := strings.TrimSpace(string(out))
 	stop := func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }
@@ -160,6 +178,12 @@ func Start(ctx context.Context) (string, func(), error) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// portCollision reports whether docker run's error is a host port that
+// was already taken.
+func portCollision(msg string) bool {
+	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
 
 func stderr(err error) string {

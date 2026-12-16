@@ -135,6 +135,9 @@ func TestRedact(t *testing.T) {
 		{"postgres://u:p%40ss@h/db", "failed for p@ss and p%40ss"},
 		{"postgres://u@h/db?password=p@ss", "failed for p@ss"},
 		{"host=h password='p ss'", "failed for p ss"},
+		// AC6: a query password is redacted without userinfo too.
+		{"postgres://h/db?password=p@ss&sslmode=require", "failed for p@ss"},
+		{"postgres://h/db?password=p%40ss&sslmode=require", "failed for p@ss and p%40ss"},
 	} {
 		if got := redact(tc.msg, tc.url); strings.Contains(got, "ss") {
 			t.Errorf("AC6: %q from %q: %q", tc.msg, tc.url, got)
