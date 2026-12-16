@@ -412,6 +412,29 @@ func TestWeakeningsReportConstitutionChanges(t *testing.T) {
 	if got := Weakenings(applied, front); len(got) != 2 || got[0].Location != ".satelle/constitution.md" || got[1].Location != ".satelle/members/web/constitution.md" {
 		t.Fatalf("front matter and size changes: %+v", got)
 	}
+	// A byte change the parsed fields hide, keeping the same size, title,
+	// summary and text, is still a change: a front matter comment replaced
+	// by another of equal length, title and summary reordered, quote style
+	// changed, whitespace shifted.
+	base := "+++\n# one\ntitle = \"F\"\nsummary = \"S\"\n+++\n\nBody.\n"
+	hidden := map[string]string{
+		"comment":    "+++\n# two\ntitle = \"F\"\nsummary = \"S\"\n+++\n\nBody.\n",
+		"reordered":  "+++\n# one\nsummary = \"S\"\ntitle = \"F\"\n+++\n\nBody.\n",
+		"quotes":     "+++\n# one\ntitle = 'F'\nsummary = 'S'\n+++\n\nBody.\n",
+		"whitespace": "+++\n# one\ntitle = \"F\"\nsummary = \"S\"\n+++\nBody.\n\n",
+	}
+	was := withConstitutions(weakeningPolicy(), map[string]string{"constitution.md": base})
+	for what, text := range hidden {
+		now := withConstitutions(was, map[string]string{"constitution.md": text})
+		b, a := was.Constitutions["constitution.md"], now.Constitutions["constitution.md"]
+		if b.Size != a.Size || b.Title != a.Title || b.Summary != a.Summary || b.Text != a.Text || b.Invalid != a.Invalid {
+			t.Fatalf("%s: the case must keep the parsed fields: %+v vs %+v", what, b, a)
+		}
+		want := []factory.Finding{{ID: ConstitutionChanged, Location: ".satelle/constitution.md", Text: "constitution .satelle/constitution.md changed"}}
+		if got := Weakenings(was, now); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: got %+v, want %+v", what, got, want)
+		}
+	}
 }
 
 // Story sto_74c26ae0 AC2: a candidate that changes no constitution file

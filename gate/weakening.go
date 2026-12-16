@@ -40,9 +40,10 @@ func Weakenings(applied, candidate *policy.Policy) []factory.Finding {
 }
 
 // constitutionChanges reports each constitution file (.satelle/constitution.md
-// or .satelle/members/<member>/constitution.md) whose text as read (title,
-// summary, body and size) differs between applied and candidate, or that
-// only one of them carries.
+// or .satelle/members/<member>/constitution.md) whose bytes differ between
+// applied and candidate (by digest, so a change the parsed fields hide, such
+// as a front matter comment or whitespace, still counts), or that only one
+// of them carries.
 func constitutionChanges(applied, candidate *policy.Policy) []factory.Finding {
 	var out []factory.Finding
 	names := slices.Sorted(maps.Keys(applied.Constitutions))
@@ -61,7 +62,7 @@ func constitutionChanges(applied, candidate *policy.Policy) []factory.Finding {
 			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " added"})
 		case !has:
 			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " removed"})
-		case before != after:
+		case before.Digest != after.Digest || before != after:
 			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " changed"})
 		}
 	}

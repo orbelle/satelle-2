@@ -33,6 +33,10 @@ type Constitution struct {
 	Text string
 	// Size is the file's size in bytes, front matter included.
 	Size int
+	// Digest is the SHA-256 of the file's bytes, in hex: two revisions of a
+	// file differ exactly when their digests do, whatever the parsed fields
+	// make of the difference (the weakening builtin compares it).
+	Digest string `json:",omitempty"`
 	// Invalid is the front matter's error, reported by Diagnose.
 	Invalid string `json:",omitempty"`
 }
