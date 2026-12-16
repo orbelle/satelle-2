@@ -62,10 +62,31 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     GitHub App token; Satelle provisions none). Driver-opened pull requests take the story title, not the last
     commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
-    The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
+    Effective risk: a station's risk is raised by the story's own risk (front matter risk = "low|medium|high"),
+    by every agents.toml [[selection.risk]] rule whose when matches the story (member, category, kind: a name
+    or a list; tags_any: a list; every condition must hold), and, with [selection] escalate_on_rework = true,
+    by one level for each rejected round recorded at a station that returns the story to this one, up to high.
+    Nothing lowers it below the station's. satelle validate names a rule with an unknown when key or risk as
+    selection.risk[N]. For example, so that infra and kernel stories, and reworks, go to the most capable model:
+
+      [selection]
+      escalate_on_rework = true
+      [[selection.risk]]
+      when = { member = "satelle-2-infra" }
+      risk = "high"
+      [[selection.risk]]
+      when = { tags_any = ["surface:kernel", "surface:hub", "surface:auth"] }
+      risk = "high"
+
+    One harness with several models is several pool entries (claude-opus max_risk high cost high,
+    claude-sonnet max_risk medium cost medium): the cheapest allowed at the effective risk wins.
+
+    The driver selects: suited to the task, max_risk at least the effective risk, not read-only at a tree
     station, not cooling after an unavailable launch, installed, an agent principal with the station's role,
     under max_parallel; then the cheapest, then the least recently used. It records agent.selected with every
-    candidate and why it was dropped.
+    candidate and why it was dropped, the effective risk, risk_from (station, story or selection.risk[N], with
+    " + rework" when escalation raised it) and risk_parts. A pinned agent stands; one whose max_risk is below
+    the effective risk is a wait with that reason.
 
     Unavailable agents: a launch is unavailable when its session exits 75, prints a first line SATELLE-WAIT
     quota|busy|rate-limit|expired|auth [RESET], cannot be executed (cause launch; also a shell exit 126 or 127

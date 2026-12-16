@@ -16,7 +16,7 @@ import (
 
 // Rule is the selection rule recorded with every agent.selected event
 // (SPEC 8.2, appendix A.1).
-const Rule = "suited to the task, risk allowed, not read-only at a tree-writing station, not cooling after an unavailable launch, installed, an agent principal with the station's role, under max_parallel; then the cheapest, then the least recently used, then by name"
+const Rule = "suited to the task, max_risk at least the effective risk, not read-only at a tree-writing station, not cooling after an unavailable launch, installed, an agent principal with the station's role, under max_parallel; then the cheapest, then the least recently used, then by name"
 
 // Candidate is one agent considered for a station and why it was dropped
 // ("" for an eligible one).
@@ -32,12 +32,18 @@ type Candidate struct {
 
 // Selection is the agent.selected evidence.
 type Selection struct {
-	Station    string      `json:"station"`
-	Task       string      `json:"task,omitempty"`
-	Risk       string      `json:"risk,omitempty"`
-	Pinned     string      `json:"pinned,omitempty"`
-	Candidates []Candidate `json:"candidates"`
-	Chosen     string      `json:"chosen,omitempty"`
+	Station string `json:"station"`
+	Task    string `json:"task,omitempty"`
+	// Risk is the effective risk the station was dispatched at (SPEC 22.3
+	// decision 1): the station's, or higher. RiskFrom names the source that
+	// set it (station, story, selection.risk[N], with " + rework" when
+	// escalation raised it) and RiskParts every part considered.
+	Risk       string            `json:"risk,omitempty"`
+	RiskFrom   string            `json:"risk_from,omitempty"`
+	RiskParts  []kernel.RiskPart `json:"risk_parts,omitempty"`
+	Pinned     string            `json:"pinned,omitempty"`
+	Candidates []Candidate       `json:"candidates"`
+	Chosen     string            `json:"chosen,omitempty"`
 	// Principal is the principal the chosen agent claims as
 	// (kernel.AgentPrincipal).
 	Principal string `json:"principal,omitempty"`
@@ -148,6 +154,42 @@ func SelectCooling(p *kernel.Process, s *factory.State, station string, st kerne
 		sel.Why = fmt.Sprintf("cheapest eligible (cost %s), then least recently used, of %d eligible", best.Cost, len(eligible))
 	}
 	return sel
+}
+
+// Reworks counts the rejected rounds that returned it to station: the
+// rejections recorded at every station of flow whose return is station
+// (the station's own included when it returns to itself).
+func Reworks(flow kernel.Flow, it *factory.Item, station string) int {
+	n := 0
+	for name, count := range it.Rejections {
+		if st, ok := flow.Stations[name]; ok && st.Failure == station {
+			n += count
+		}
+	}
+	return n
+}
+
+// RiskFor is the effective risk station st of flow is dispatched at for it
+// (kernel.Process.EffectiveRisk): the station's risk raised by the story's
+// own, by every matching [[selection.risk]] rule and, with [selection]
+// escalate_on_rework, by the rejected rounds that returned it there.
+func RiskFor(p *kernel.Process, flow kernel.Flow, it *factory.Item, st kernel.Station) kernel.EffectiveRisk {
+	return p.EffectiveRisk(st, kernel.RiskSubject{Member: it.Member, Category: it.Category, Kind: it.Kind,
+		Tags: it.Tags, Risk: it.Risk, Reworks: Reworks(flow, it, it.Station)})
+}
+
+// SelectItem selects the agent for item it at its station st of flow
+// (SelectCooling) at the item's effective risk (RiskFor), and records the
+// effective risk and its parts on the selection. It returns the station
+// with its risk set to the effective risk, for the dispatch and its prompt.
+// A pinned agent stands; one whose max_risk is below the effective risk is
+// dropped, so the selection is a wait naming that reason.
+func SelectItem(p *kernel.Process, s *factory.State, flow kernel.Flow, it *factory.Item, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable) (Selection, kernel.Station) {
+	eff := RiskFor(p, flow, it, st)
+	st.Risk = eff.Risk
+	sel := SelectCooling(p, s, it.Station, st, running, installed, cooling)
+	sel.RiskFrom, sel.RiskParts = eff.Source, eff.Parts
+	return sel, st
 }
 
 // lastSelected maps each agent to the sequence of its last selection.

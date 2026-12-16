@@ -30,14 +30,15 @@ func (s Station) Performed() bool { return s.Agent != "" || s.Task != "" }
 
 // Suits reports why agent a cannot take station st by declaration ("" when
 // it can): the task it suits, the risk it may take and, at a tree-writing
-// station, that it is not read-only. Installation, principals and load are
-// the driver's to check.
+// station, that it is not read-only. The driver passes the station with its
+// effective risk for the item (Process.EffectiveRisk) in st.Risk.
+// Installation, principals and load are the driver's to check.
 func (a Agent) Suits(st Station) string {
 	switch {
 	case st.Agent == "" && !slices.Contains(a.SuitedTo, st.Task):
 		return fmt.Sprintf("not suited to task %q", st.Task)
 	case Level(a.MaxRisk, "low") < Level(st.Risk, "low"):
-		return fmt.Sprintf("max_risk %s is below the station's risk %s", orDefault(a.MaxRisk, "low"), orDefault(st.Risk, "low"))
+		return fmt.Sprintf("max_risk %s is below the effective risk %s", orDefault(a.MaxRisk, "low"), orDefault(st.Risk, "low"))
 	case st.Worktree && a.ReadOnly:
 		return "read-only, and the station writes the tree"
 	}
