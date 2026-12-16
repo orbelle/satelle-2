@@ -91,7 +91,7 @@ func rubricIDs(skill string) ([]string, error) {
 
 func scopeFindings(round int, findings []factory.Finding) (blocking, deferred []factory.Finding) {
 	for _, f := range findings {
-		if round > 1 && f.Scope == "unchanged" {
+		if factory.Deferred(round, f) {
 			deferred = append(deferred, f)
 		} else {
 			blocking = append(blocking, f)
