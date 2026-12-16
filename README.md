@@ -52,9 +52,9 @@ to build from source and Git for the integration tests. To evaluate alongside
 
 `make build` and `make dist` produce only the CLI. The [self-hosted
 server](docs/SERVER.md) has independent build and packaging targets.
-[Hosted releases](docs/HOSTING.md) publish `ghcr.io/orbelle/satelle-hub`
-(versioned from `.version`) and separate image delivery (this repository) from
-Fly configuration and first deploys (`satelle-server-infra`).
+[Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
+the Dockerfiles (versioned from `.version`) and deploys nothing: the hosted
+server image is built, pinned and deployed by `satelle-2-infra`.
 
 Linux and macOS:
 
