@@ -131,7 +131,10 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 			if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
 				t.Fatal(err)
 			}
-			if l.peak != 2 || time.Since(start) > 4*time.Second {
+			// Run serially, each session would hold for its peer and the
+			// pair would take at least 2*hold (10s); the bound sits well
+			// below that and well above a loaded -race run's setup time.
+			if l.peak != 2 || time.Since(start) > 2*l.hold-2*time.Second {
 				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d, %s)", l.peak, time.Since(start))
 			}
 			if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {
