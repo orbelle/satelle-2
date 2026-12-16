@@ -107,6 +107,11 @@ type Claim struct {
 	// Selection, when set, is the driver's agent.selected evidence (JSON),
 	// recorded in the claim's transaction just before the claim.
 	Selection string
+	// For names the agent principal a driver principal claims for: the
+	// claimant must hold role driver, For must be able to claim the item
+	// (its station's role), and the lease records For as its owner and the
+	// claimant as its dispatcher (SPEC 22.5 decision 3).
+	For string
 }
 
 // stationOf returns an item's current station in the applied policy.
@@ -186,10 +191,20 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		if !s.Blank || s.Policy == nil {
 			return errors.New("claims need a ledger created by satelle init with an applied policy")
 		}
+		owner, dispatcher := actor, ""
+		if c.For != "" {
+			if c.Interactive {
+				return errors.New("an interactive lease is the operator's own; nobody claims one for another")
+			}
+			if err := s.dispatcher(actor); err != nil {
+				return err
+			}
+			owner, dispatcher = c.For, actor
+		}
 		var it *Item
 		if c.Item != "" {
 			it = s.Items[c.Item]
-			if why := s.claimable(actor, it, c.Interactive, now); why != "" {
+			if why := s.claimable(owner, it, c.Interactive, now); why != "" {
 				if it != nil && it.Lease != nil && it.Lease.Until > now {
 					return fmt.Errorf("%w: %s", ErrLeased, why)
 				}
@@ -199,7 +214,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 				cand := s.Items[id]
 				if c.Member != "" && cand.Member != c.Member || c.Station != "" && cand.Station != c.Station ||
-					s.claimable(actor, cand, c.Interactive, now) != "" {
+					s.claimable(owner, cand, c.Interactive, now) != "" {
 					continue
 				}
 				if it == nil || cand.Epoch < it.Epoch {
@@ -215,18 +230,39 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		}
 		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
 		it.Epoch++
-		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive, Dispatched: c.Selection != ""}
+		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
+			Dispatched: c.Selection != "", Dispatcher: dispatcher}
 		if it.Git == nil {
 			it.Git = &StoryGit{Branch: "story/" + it.ID}
 		}
 		it.Git.Pending = ""
-		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(map[string]any{
+		claim := map[string]any{
 			"epoch": it.Epoch, "until": it.Lease.Until, "interactive": c.Interactive,
-			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}))
+			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}
+		if dispatcher != "" {
+			claim["for"] = owner
+		}
+		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(claim))
 		out = cloneItem(it)
 		return nil
 	})
 	return out, err
+}
+
+// dispatcher refuses a claimant that may not claim for another principal:
+// only an agent principal holding role driver dispatches (SPEC 22.5
+// decision 3).
+func (s *State) dispatcher(actor string) error {
+	p, ok := s.Authority[actor]
+	switch {
+	case !ok:
+		return fmt.Errorf("principal %q is not declared", actor)
+	case p.Person:
+		return errors.New("a person does not claim for another principal; the driver dispatches")
+	case !slices.Contains(p.Roles, DriverRole):
+		return fmt.Errorf("principal %q lacks role %s, which claiming for another principal needs", actor, DriverRole)
+	}
+	return nil
 }
 
 func cloneItem(it *Item) *Item {

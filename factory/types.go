@@ -205,6 +205,11 @@ type Lease struct {
 	// launches: once expired it is settled with one lapse (Lapse) before
 	// the item is claimed again.
 	Dispatched bool `json:",omitempty"`
+	// Dispatcher is the driver principal that claimed the lease for its
+	// owner (Claim.For); only it may exchange its grant for the owner's
+	// lease credential (SPEC 17.3, 22.5 decision 3). "" when the owner
+	// claimed for itself.
+	Dispatcher string `json:",omitempty"`
 	// Train marks a release train's lease (ClaimTrain): the driver holding
 	// it works the candidate, and an expired one is simply claimed again.
 	Train bool `json:",omitempty"`

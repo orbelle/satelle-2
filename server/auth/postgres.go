@@ -113,6 +113,14 @@ var migrations = []string{
 		sessions integer NOT NULL,
 		codes    integer NOT NULL
 	);`,
+	// 2: lease credentials (SPEC 17.3): the item and epoch a lease grant is
+	// bound to, the driver principal that dispatched it and the device
+	// grant it was minted from.
+	`ALTER TABLE auth_grants
+		ADD COLUMN item       text   NOT NULL DEFAULT '',
+		ADD COLUMN epoch      bigint NOT NULL DEFAULT 0,
+		ADD COLUMN dispatcher text   NOT NULL DEFAULT '',
+		ADD COLUMN parent     text   NOT NULL DEFAULT '';`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -325,16 +333,18 @@ func (p *pg) bindOwner(b Binding) (bool, error) {
 func (p *pg) putGrant(bucket, id string, g Grant) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		id, bucket, g.Account, g.Kind, g.Principal, g.Host, ts(g.Created), ts(g.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		id, bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, ts(g.Created), ts(g.Expires))
 	return err
 }
 
-const grantColumns = `digest, account, kind, principal, host, created, expires`
+const grantColumns = `digest, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires`
 
 func scanGrant(row pgx.Row) (GrantRecord, error) {
 	var r GrantRecord
-	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Created, &r.Expires)
+	var epoch int64
+	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Item, &epoch, &r.Dispatcher, &r.Parent, &r.Created, &r.Expires)
+	r.Epoch = uint64(epoch)
 	r.Created, r.Expires = r.Created.UTC(), r.Expires.UTC()
 	return r, err
 }

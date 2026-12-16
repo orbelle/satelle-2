@@ -533,6 +533,7 @@ func (d *Driver) setSettings(s kernel.Driver) {
 func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, why string, extra map[string]any) {
 	return func(cause, why string, extra map[string]any) {
 		_ = worktree.Remove(d.runtime(), id, epoch)
+		d.dropCredential(id, epoch)
 		if extra == nil {
 			extra = map[string]any{}
 		}
