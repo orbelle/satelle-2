@@ -34,6 +34,7 @@ func (f *Factory) Observe(op, subject string, evidence any, once bool) (bool, er
 	}
 	written := false
 	err = f.update(func(s *State) error {
+		written = false // a stale-head retry starts over (transact)
 		if once {
 			for _, e := range s.Events {
 				if e.Operation == op && e.Session == s.origin.Session && e.Subject == subject {
