@@ -26,8 +26,11 @@ func (r *remote) client() (*hub.Client, error) {
 }
 
 // bearer picks the credential (SPEC 17.3): SATELLE_TOKEN_FILE (a lease
-// credential from the driver), then the sign-in credential in hubs.toml,
-// then hub.local.toml's token file.
+// credential from the driver), then the sign-in credential in hubs.toml
+// (the entry of the principal this replica joined as when there is one,
+// else the resource's default entry: its one person entry, or its only
+// entry, such as a headless box's one device grant), then hub.local.toml's
+// token file.
 func (r *remote) bearer() (string, error) {
 	readFile := func(path string) (string, error) {
 		token, err := os.ReadFile(path)
@@ -39,7 +42,10 @@ func (r *remote) bearer() (string, error) {
 	if r.leaseFile != "" {
 		return readFile(r.leaseFile)
 	}
-	c, err := hub.SignedIn(r.url, "")
+	c, err := hub.SignedIn(r.url, r.principal)
+	if r.principal != "" && errors.Is(err, hub.ErrNotSignedIn) {
+		c, err = hub.SignedIn(r.url, "")
+	}
 	if err == nil {
 		return c.AccessToken, nil
 	}

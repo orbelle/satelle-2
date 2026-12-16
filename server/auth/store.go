@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +50,24 @@ type Binding struct {
 }
 
 // Grant is what a bearer or session stands for. Only its SHA-256 names it.
+// A device grant (kind device) names the principal it acts as and the host
+// label of the machine holding it; Account is then the person who approved
+// it, and the grant acts as Principal whatever that account is bound to.
 type Grant struct {
-	Account string    `json:"account"`
-	Kind    string    `json:"kind"`
-	Created time.Time `json:"created"`
-	Expires time.Time `json:"expires"`
+	Account   string    `json:"account"`
+	Kind      string    `json:"kind"`
+	Principal string    `json:"principal,omitempty"`
+	Host      string    `json:"host,omitempty"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
 }
+
+// Grant kinds: a person's sign-in, a browser session and a device grant.
+const (
+	KindPerson  = "person"
+	KindBrowser = "browser"
+	KindDevice  = "device"
+)
 
 // Code is a CLI authorization code's record: its account and the request it
 // answers. Only the code's SHA-256 names it.
@@ -248,7 +261,36 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 // IssueToken mints an opaque access token for an account, stored only as
 // its SHA-256. The CLI's token endpoint (/oauth/token) issues through it.
 func (s *Store) IssueToken(account, kind string, ttl time.Duration) (string, error) {
-	return s.issue("tokens", AccessPrefix, account, kind, ttl)
+	return s.issue("tokens", AccessPrefix, Grant{Account: account, Kind: kind}, ttl)
+}
+
+// GrantRecord is a stored access grant as a listing shows it: ID is the
+// SHA-256 of its token (the file name), never the token itself.
+type GrantRecord struct {
+	ID string `json:"id"`
+	Grant
+}
+
+// Grants lists the stored access grants, live or not, by creation time.
+func (s *Store) Grants() ([]GrantRecord, error) {
+	entries, err := os.ReadDir(filepath.Join(s.Dir, "tokens"))
+	if err != nil {
+		return nil, err
+	}
+	var out []GrantRecord
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !validKey(name) {
+			continue
+		}
+		var g Grant
+		if err := read(filepath.Join(s.Dir, "tokens", e.Name()), &g); err != nil {
+			return nil, err
+		}
+		out = append(out, GrantRecord{ID: name, Grant: g})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out, nil
 }
 
 // IssueCode mints a single-use CLI authorization code for c (CodeTTL),
@@ -293,11 +335,20 @@ func (s *Store) RedeemCode(secret string) (Code, error) {
 
 // StartSession mints a browser session for an account.
 func (s *Store) StartSession(account string) (string, error) {
-	return s.issue("sessions", SessionPrefix, account, "browser", SessionTTL)
+	return s.issue("sessions", SessionPrefix, Grant{Account: account, Kind: KindBrowser}, SessionTTL)
 }
 
-func (s *Store) issue(dir, prefix, account, kind string, ttl time.Duration) (string, error) {
-	if !validKey(account) {
+// IssueDeviceToken mints the access token of a device grant (SPEC 17.3):
+// it acts as principal, on the machine labelled host, approved by account.
+func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Duration) (string, error) {
+	if principal == "" {
+		return "", errors.New("a device grant needs a principal")
+	}
+	return s.issue("tokens", AccessPrefix, Grant{Account: account, Kind: KindDevice, Principal: principal, Host: host}, ttl)
+}
+
+func (s *Store) issue(dir, prefix string, g Grant, ttl time.Duration) (string, error) {
+	if !validKey(g.Account) {
 		return "", errors.New("grant needs an account")
 	}
 	secret, err := newSecret(prefix)
@@ -305,7 +356,7 @@ func (s *Store) issue(dir, prefix, account, kind string, ttl time.Duration) (str
 		return "", err
 	}
 	now := s.now().UTC()
-	g := Grant{Account: account, Kind: kind, Created: now, Expires: now.Add(ttl)}
+	g.Created, g.Expires = now, now.Add(ttl)
 	if err := s.write(filepath.Join(s.Dir, dir, digest(secret)+".json"), g); err != nil {
 		return "", err
 	}
@@ -332,13 +383,22 @@ func (s *Store) Session(secret string) (string, error) {
 	return g.Account, err
 }
 
-// Authenticate is the hub.Authenticator of sign-in tokens: a live token
-// whose account is bound authenticates as its principal; a live token of an
+// Authenticate is the hub.Authenticator of sign-in tokens: a live device
+// grant authenticates as its principal; a live token whose account is bound
+// authenticates as its principal; a live token of an
 // unbound account is hub.ErrNotMember; anything else hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
 	g, err := s.grant("tokens", AccessPrefix, bearer)
 	if err != nil {
 		return "", err
+	}
+	if g.Kind == KindDevice {
+		// A device grant acts as the principal its approval named; an agent
+		// principal is never bound to an account.
+		if g.Principal == "" {
+			return "", hub.ErrUnauthenticated
+		}
+		return g.Principal, nil
 	}
 	b, ok, err := s.Binding(g.Account)
 	if err != nil {

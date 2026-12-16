@@ -35,6 +35,9 @@ type view struct {
 type remote struct {
 	dir, url, tokenFile, ca string
 	leaseFile, auth         string
+	// principal is the principal this replica joined as: its hubs.toml
+	// entry is preferred over the resource's default entry.
+	principal string
 }
 
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
