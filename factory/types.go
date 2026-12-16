@@ -3,6 +3,7 @@
 package factory
 
 import (
+	"io"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -111,6 +112,13 @@ type State struct {
 	Accepted map[string]Acceptance `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
+	// upgraded marks a schema 2 file upgraded in memory on load: the next
+	// transaction records ledger.upgrade. Never stored.
+	upgraded bool
+	// clock and entropy are the factory's EventClock and Entropy for this
+	// transaction. Never stored.
+	clock   func() time.Time
+	entropy io.Reader
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -246,4 +254,13 @@ type Factory struct {
 	Clock func() time.Time
 	// Guard checks a remote command against the current history under the store lock.
 	Guard func(*State) error
+	// Store is where the ledger lives; nil is the file store at Dir
+	// (state.json). Dir still holds blobs and tokens.
+	Store LedgerStore
+	// EventClock and Entropy replace the wall clock for event times and
+	// crypto/rand for minted item IDs, so that one command sequence run
+	// against two stores commits byte-identical states (the parity suite in
+	// factory/storetest). Nil in production.
+	EventClock func() time.Time
+	Entropy    io.Reader
 }
