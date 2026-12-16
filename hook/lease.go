@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/worktree"
 )
@@ -166,10 +167,12 @@ func (h *handler) tripwire(pol applied) error {
 		if seen[key] {
 			continue
 		}
+		// The tripwire records; it holds nothing in this build (the hold of
+		// SPEC 9.5 is not built), so its record says observe in either mode.
 		if _, err := h.f.Observe(factory.OpTripwire, subject, map[string]any{
 			"harness": "claude", "checkout": x.Checkout, "path": x.Path, "status": x.Status, "rule": x.Rule,
-			"reason": x.Reason, "attributed": attributed, "epoch": epoch, "policy": pol.rev, "mode": string(h.mode()),
-			"sees": "git status after the action"}, false); err != nil {
+			"reason": x.Reason, "attributed": attributed, "epoch": epoch, "policy": pol.rev, "mode": string(kernel.Observe),
+			"hook_mode": string(hookMode(pol.p)), "sees": "git status after the action"}, false); err != nil {
 			return err
 		}
 		seen[key] = true

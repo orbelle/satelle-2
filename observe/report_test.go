@@ -22,3 +22,15 @@ func TestHookRunsByHarnessAndLatestClassification(t *testing.T) {
 		t.Fatal("ignored subject filter")
 	}
 }
+
+// AC1: an enforce refusal is a run of its rule (result refused), not observe
+// evidence to classify.
+func TestRefusedIsARunNotAWouldRefuse(t *testing.T) {
+	events := []factory.Event{
+		{Sequence: 1, Subject: "s", Operation: factory.OpRefused, Evidence: `{"harness":"claude","checks":["outside-checkout","protected-path"],"rule":"protected-path"}`},
+	}
+	all := Report(events, "")
+	if len(all) != 2 || all[1].Rule != "protected-path" || all[1].Runs[0].Result != "refused" || len(all[1].Refusals) != 0 || all[0].Runs[0].Result != "pass" {
+		t.Fatalf("%+v", all)
+	}
+}

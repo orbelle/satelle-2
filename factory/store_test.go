@@ -23,7 +23,8 @@ func TestTrialVolumeSeal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Policy.Gates = nil
+	// A ledger from before Gates and hook modes were recorded has neither.
+	s.Policy.Gates, s.Policy.Hooks = nil, nil
 	s.Accepted = map[string]Acceptance{"test": {}}
 	// Reproduce the old on-disk policy bytes independently of trialSeal.
 	p, err := json.Marshal(s.Policy)

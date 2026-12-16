@@ -434,3 +434,21 @@ func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
 		}
 	}
 }
+
+// AC7: satelle help hooks describes enforce, promotion and the refusal text,
+// and no longer says the hooks run in observe mode only.
+func TestHooksTopicDescribesPromotionAndRefusal(t *testing.T) {
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
+	}
+	if strings.Contains(topic.Body, "observe mode only") {
+		t.Fatal("hooks help still says observe mode only")
+	}
+	for _, want := range []string{"PROMOTION", "10 runs over 3 items", "every would-refuse classified", "no false positive",
+		"Satelle refused this write (rule no-lease)", "Why:", "Instead:", "satelle open ITEM", "refused", "hook-promotion"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("hooks help lacks %q", want)
+		}
+	}
+}

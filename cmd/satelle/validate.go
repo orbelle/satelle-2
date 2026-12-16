@@ -11,9 +11,11 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
 func validateCommand(args []string) error {
@@ -57,6 +59,19 @@ func validateCommand(args []string) error {
 		}
 		return err
 	}
+	// A harness moved to enforce needs its observe evidence in the factory's
+	// ledger (SPEC 10.2); policy apply runs the same check inside its
+	// transaction. A story or check worktree has no ledger of its own: the
+	// evidence is the control repository's.
+	evidence := ledgerState
+	if evidence == nil {
+		if evidence, err = controlLedger(repo); err != nil {
+			return err
+		}
+	}
+	if ds := factory.CheckHookPromotion(evidence, p.Process); len(ds) != 0 {
+		return fmt.Errorf("%w: %w", errAgentStopped, ds)
+	}
 	for _, d := range localDiagnostics(repo, p) {
 		fmt.Println(d)
 	}
@@ -71,6 +86,33 @@ func validateCommand(args []string) error {
 	}
 	fmt.Printf("valid: %d workflows, %d advisories%s\n", len(p.Workflows), shown, acceptedNote(accepted))
 	return nil
+}
+
+// controlLedger reads the factory ledger for a checkout that has none of its
+// own: a story worktree's pointer names its factory, and a detached check
+// worktree (gate.Detached) shares the control repository's git directory.
+// No ledger found is nil, not an error.
+func controlLedger(repo string) (*factory.State, error) {
+	var candidates []string
+	if ptr, _, ok := worktree.ReadPointer(repo); ok {
+		candidates = append(candidates, filepath.Join(ptr.Project, "runtime"))
+	}
+	if common, err := gitx.CommonDir(repo); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(common), ".satelle", "runtime"))
+	}
+	for _, dir := range candidates {
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		state, err := replica.Snapshot(dir)
+		if err == nil {
+			return state, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return nil, nil
 }
 
 // localDiagnostics checks this machine's members.local.toml against the
