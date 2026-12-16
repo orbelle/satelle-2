@@ -63,8 +63,25 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
     The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
-    station, installed, an agent principal with the station's role, under max_parallel; then the cheapest,
-    then the least recently used. It records agent.selected with every candidate and why it was dropped.
+    station, not cooling after an unavailable launch, installed, an agent principal with the station's role,
+    under max_parallel; then the cheapest, then the least recently used. It records agent.selected with every
+    candidate and why it was dropped.
+
+    Unavailable agents: a launch is unavailable when its session exits 75, prints a first line SATELLE-WAIT
+    quota|busy|rate-limit|expired|auth [RESET], cannot be executed (cause launch; also a shell exit 126 or 127
+    before the session binds), or exits before its session binds with output matching one of the agent's
+    [agents.X.unavailable] output patterns (Go regular expressions; the cause, expired, quota, rate-limit or
+    auth, is read from what matched). The driver records agent.unavailable (agent, cause, reset, until, host,
+    scope, the output as a blob) and the agent cools until the reset, else for its cooldown (default 30m,
+    doubling at each consecutive unavailable launch up to 4h; its next successful launch resets the doubling).
+    The lapse that follows has cause unavailable: it counts toward no abandonment (redispatch) and no round,
+    the worktree is kept and the next session starts in situation resume. A cooling agent is dropped from
+    selection as "unavailable until T (cause)"; with none eligible the item waits (driver.wait cause quota)
+    until the earliest reset. After 6 unavailable lapses of one item within 24h, and then 6h with no agent that
+    suits it available, the item holds with obligation infrastructure naming them (satelle unpark it once one
+    is back). A quota, busy or rate-limit cools the agent on every host (a shared account); expired, auth and
+    launch cool it only on the host where they happened. Judges record the same agent.unavailable (satelle help
+    judges). validate errors on a pattern that does not compile or a cooldown that is not a positive duration.
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
@@ -88,6 +105,10 @@ proofread = "vale docs/"
 harness = "claude"
 family = "anthropic"
 launch = ["claude", "-p", "{prompt}"]
+
+[agents.writer.unavailable]       # output that means the service, not the work, failed; cooling after it
+output = ["(?i)usage limit reached", "(?i)oauth token has expired|please run /login"]
+cooldown = "30m"
 
 [agents.editor]
 harness = "agy"
