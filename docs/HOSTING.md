@@ -64,9 +64,8 @@ Sign-in mode is delivered in steps. Its first step (story 01a) is the
 `satelle-dev` binary and image: the landing page, `/healthz`, browser sign-in
 at `/auth/login` (the owner binding by `SATELLE_DEV_OWNER_EMAIL` and
 `SATELLE_DEV_OWNER_PRINCIPAL`, kept under `/data/auth/`) and `/v1` for sign-in
-tokens and, with `--token-files`, existing token files. It serves an existing
-ledger only: it refuses an empty volume until claiming by sign-in (story 04)
-lands.
+tokens and, with `--token-files`, existing token files. An empty volume is
+claimed by sign-in and seeded or started with it (story 04, below).
 
 Its second step (story 01b) is `satelle login`. satelle-dev is the CLI's
 OAuth authorization server:
@@ -104,6 +103,44 @@ already joined with a token file keeps its settings and token file untouched.
 For a remote hub every command uses, in order, `SATELLE_TOKEN_FILE`, the
 sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file; after
 `satelle logout` a sign-in checkout's commands fail naming `satelle login URL`.
+
+Its fourth step (story 04) claims an empty volume by sign-in; no seed token
+is generated, staged, delivered or unset, and satelle-dev never reads
+`SATELLE_SEED_TOKEN`. A volume is empty when it holds nothing but
+`lost+found`, transient `.incoming-seed-*` directories and `auth/` (the
+sign-in store, which the owner's sign-in writes before the seed). On an empty
+volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
+`SATELLE_DEV_OWNER_PRINCIPAL` are set, and then:
+
+- `/healthz` answers `200`, and every `/v1` route but seed and init answers
+  `503` `awaiting owner`.
+- The first sign-in (browser or `satelle login`) whose verified email equals
+  `SATELLE_DEV_OWNER_EMAIL` (compared case-insensitively) binds that account
+  to `SATELLE_DEV_OWNER_PRINCIPAL` as the **pending owner**. Another account,
+  or the owner email unverified, binds nothing. `POST /oauth/token` names
+  the pending owner's principal in `principal`, so `satelle login` stores the
+  credential under (`<base>/v1`, that principal) although `/v1` still
+  answers `503`; it does not join, and says the hub awaits its owner.
+- Seed (`GET /v1/seed`, `POST /v1/seed/sha256:<digest>`) and init
+  (`POST /v1/init`) answer `401` without a valid bearer and `403` to any
+  account but the pending owner.
+- `satelle hub seed "$URL"` (no `--token-file`) uploads the control
+  checkout's ledger with the sign-in credential. The archive carries no
+  `tokens/` directory, so no `hub token add` comes first. The hub accepts it
+  only if the pending owner's principal is a person with role `owner` on the
+  seeded ledger, and refuses an archive with a `tokens/` entry unless
+  satelle-dev was started with `--token-files`. The local writer is retired
+  as in token-file mode, then `hub seed` joins the checkout
+  (`.satelle/hub.local.toml` with `auth = "login"` and no token file, the
+  initial replica pulled).
+- `satelle hub init "$URL"`, in a control checkout with no local ledger, has
+  the hub start a blank schema 3 ledger whose owner is the pending owner's
+  principal, a person with roles `owner`, `operator` and `intake`, and joins
+  the checkout the same way.
+- Once seeded or initialised the volume is no longer empty: seed and init are
+  unknown endpoints (`404`), seeding never reopens, and because an owner is
+  bound the owner settings never bind anyone again (changing or emptying them
+  binds no one). A pending owner bound before a restart stays bound.
 
 ## Image contract (consumed by infrastructure)
 
@@ -185,8 +222,8 @@ sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file; after
 - **Response:** unauthenticated HTTP `200 OK` with an empty body and no
   `Satelle-Hub` or `Satelle-Protocol` headers.
 - **Pre-seed behaviour:** returns `200 OK` even when `/data` is empty and
-  awaiting its one-time seed, so the first deploy becomes healthy before
-  seeding.
+  awaiting its one-time seed (token-file mode) or its owner (sign-in mode), so
+  the first deploy becomes healthy before seeding.
 - **Recommended probe:** `GET /healthz`, interval `15s`, timeout `3s`, grace
   period `10s`. `/healthz` checks process liveness only; verify ledger
   continuity with an authenticated `satelle sync` and `satelle status --json`.
@@ -223,7 +260,8 @@ sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file; after
 |---|---|---|---|
 | `SATELLE_SEED_TOKEN` | Secret (64 lowercase hex chars, e.g. `openssl rand -hex 32`) | Only at first boot on an empty `/data` volume; without it, startup fails on an empty volume. | **Immediately after `satelle hub seed` succeeds** and the operator confirms the synced head. Once `/data/authority` (or `/data/state.json`) exists, the image ignores `SATELLE_SEED_TOKEN` and seeding cannot be reopened. |
 
-In sign-in mode `satelle-dev serve` reads these instead of `SATELLE_SEED_TOKEN`:
+In sign-in mode `satelle-dev serve` reads these instead of `SATELLE_SEED_TOKEN`,
+which it never reads:
 
 | Name | Kind | Meaning |
 |---|---|---|
@@ -232,7 +270,7 @@ In sign-in mode `satelle-dev serve` reads these instead of `SATELLE_SEED_TOKEN`:
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret; the only secret the image reads |
 | `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
-| `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim) |
+| `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
 
 Registering the client at the provider and placing the secret are
 infrastructure's (Level 0). No signing key exists: satelle-dev's tokens are
@@ -354,12 +392,19 @@ empty volume unless `SATELLE_DEV_OWNER_EMAIL` and
 owner reaches the seed and init endpoints (every other `/v1` route answers
 503 `awaiting owner`):
 
-    satelle login "$URL"       # stores the credential; the hub awaits its owner, so it does not join
-    satelle hub seed "$URL"    # no token files in the archive; retires the local writer and joins with the sign-in
+    satelle login "$URL" [--ca FILE]     # stores the credential; the hub awaits its owner, so it does not join
+    satelle hub seed "$URL" [--ca FILE]  # no token files in the archive; retires the local writer and joins with the sign-in
     satelle sync
     satelle status --json
 
-For a new factory with no local ledger, `satelle hub init "$URL"` replaces
+Run them in the control checkout whose local ledger's owner (the principal
+mapped to your OS user, a person with role `owner`) is
+`SATELLE_DEV_OWNER_PRINCIPAL`; `hub seed` checks this before it retires the
+local writer. If the upload fails after retirement, retry `satelle hub seed`
+at the **same URL**, as in token-file mode.
+
+For a new factory with no local ledger (a fresh clone of the control
+repository, without `.satelle/runtime/`), `satelle hub init "$URL"` replaces
 `hub seed` and joins the same way.
 
 On an existing token-file volume, start satelle-dev with `--token-files`; the
@@ -396,7 +441,9 @@ discard the seed token (it is a one-time bootstrap secret, not a login).
 
 ### 3. Join a machine, add machines, and administer *(Operator)*
 
-**Sign-in mode:** a person is invited, a machine is approved:
+**Sign-in mode** (target; invitations, device sign-in and grants arrive with
+stories 03, 05 and 02 and are not in this build): a person is invited, a
+machine is approved:
 
     satelle hub invite ada --person --roles operator,intake   # owner; prints a one-time code and $URL/invite
     satelle login "$URL" --invite CODE                         # ada, in a fresh control clone

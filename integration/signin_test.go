@@ -54,6 +54,7 @@ type devHub struct {
 	iss     *oidctest.Issuer
 	data    string
 	ca      string
+	owner   string // SATELLE_DEV_OWNER_PRINCIPAL
 	logs    *lockedBuffer
 	srv     *server.Server
 	handler atomic.Pointer[http.Handler]
@@ -65,7 +66,14 @@ func startDevHub(t *testing.T) *devHub {
 	if _, err := factory.InitOwned(data, "test", factory.Owner{Name: "bob"}); err != nil {
 		t.Fatal(err)
 	}
-	d := &devHub{t: t, data: data, logs: &lockedBuffer{}}
+	return startDevHubOn(t, data, "bob")
+}
+
+// startDevHubOn serves satelle-dev on the volume data, with owner as
+// SATELLE_DEV_OWNER_PRINCIPAL and bob@example.com as the owner email.
+func startDevHubOn(t *testing.T, data, owner string) *devHub {
+	t.Helper()
+	d := &devHub{t: t, data: data, owner: owner, logs: &lockedBuffer{}}
 	d.iss = oidctest.New(t, "satelle-dev-test", "fixture-secret")
 	d.ts = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*d.handler.Load()).ServeHTTP(w, r)
@@ -84,7 +92,7 @@ func (d *devHub) serve(tokenFiles bool) {
 	srv, err := server.New(server.Config{
 		Data: d.data, TokenFiles: tokenFiles, BaseURL: d.ts.URL, Issuer: d.iss.URL,
 		ClientID: "satelle-dev-test", ClientSecret: "fixture-secret", Namespace: "fixture",
-		OwnerEmail: "bob@example.com", OwnerPrincipal: "bob", Log: log.New(d.logs, "", 0),
+		OwnerEmail: "bob@example.com", OwnerPrincipal: d.owner, Log: log.New(d.logs, "", 0),
 	})
 	if err != nil {
 		d.t.Fatal(err)

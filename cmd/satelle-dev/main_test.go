@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,5 +53,53 @@ func TestServeRefusesWithoutOwnerSettings(t *testing.T) {
 	}
 	if err := run(context.Background(), []string{"version"}, nil, &out, &out); err != nil || !strings.HasPrefix(out.String(), "satelle-dev ") {
 		t.Errorf("version: %v %q", err, out.String())
+	}
+}
+
+// AC1: on an empty volume satelle-dev never asks for SATELLE_SEED_TOKEN and
+// gets as far as serving (here it stops loading the missing certificate);
+// with either owner setting empty it refuses to start on the empty volume.
+func TestServeEmptyVolume(t *testing.T) {
+	settings := map[string]string{
+		"SATELLE_DEV_BASE_URL":           "https://hub.example",
+		"SATELLE_DEV_OIDC_ISSUER":        "https://issuer.example",
+		"SATELLE_DEV_OIDC_CLIENT_ID":     "client",
+		"SATELLE_DEV_OIDC_CLIENT_SECRET": "secret",
+		"SATELLE_DEV_OIDC_NAMESPACE":     "ns",
+		"SATELLE_DEV_OWNER_EMAIL":        "bob@example.com",
+		"SATELLE_DEV_OWNER_PRINCIPAL":    "bob",
+		"SATELLE_SEED_TOKEN":             strings.Repeat("d", 64),
+	}
+	args := func(data string) []string {
+		return []string{"serve", "--addr", "127.0.0.1:0", "--tls-cert", "missing-cert", "--tls-key", "missing-key", "--data", data}
+	}
+	var read []string
+	getenv := func(k string) string {
+		read = append(read, k)
+		return settings[k]
+	}
+	var stderr bytes.Buffer
+	data := t.TempDir()
+	err := run(context.Background(), args(data), getenv, &stderr, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "missing-cert") {
+		t.Fatalf("AC1: serve on an empty volume stopped before serving: %v\n%s", err, stderr.String())
+	}
+	if slices.Contains(read, "SATELLE_SEED_TOKEN") {
+		t.Error("AC1: satelle-dev read SATELLE_SEED_TOKEN")
+	}
+	if !strings.Contains(stderr.String(), "empty volume awaiting its owner") {
+		t.Errorf("AC1: no awaiting-owner log line:\n%s", stderr.String())
+	}
+	for _, empty := range []string{"SATELLE_DEV_OWNER_EMAIL", "SATELLE_DEV_OWNER_PRINCIPAL"} {
+		getenv := func(k string) string {
+			if k == empty {
+				return ""
+			}
+			return settings[k]
+		}
+		err := run(context.Background(), args(t.TempDir()), getenv, &stderr, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "an empty volume awaits its owner") {
+			t.Errorf("AC1: started on an empty volume with %s empty: %v", empty, err)
+		}
 	}
 }

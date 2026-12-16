@@ -124,7 +124,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL --token-file FILE [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--token-file FILE] [--ca FILE] | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -165,12 +165,25 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 	if len(args) == 0 {
 		return errors.New(hubUsage)
 	}
-	if (args[0] == "join" || args[0] == "seed") && len(args) > 1 && !strings.HasPrefix(strings.ToLower(args[1]), "https://") {
-		return errors.New("hub join and seed require HTTPS")
+	if (args[0] == "join" || args[0] == "seed" || args[0] == "init") && len(args) > 1 && !strings.HasPrefix(strings.ToLower(args[1]), "https://") {
+		return errors.New("hub join, seed and init require HTTPS")
 	}
 	switch args[0] {
+	case "init":
+		if len(args) < 2 {
+			return errors.New(hubUsage)
+		}
+		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
+			return refused(errors.New("hub init requires the pending owner, a person"))
+		}
+		fs := flag.NewFlagSet("hub init", flag.ContinueOnError)
+		ca := fs.String("ca", "", "private CA certificate file")
+		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 {
+			return errors.New(hubUsage)
+		}
+		return hubInit(ctx, args[1], *ca)
 	case "seed":
-		if len(args) < 3 {
+		if len(args) < 2 {
 			return errors.New(hubUsage)
 		}
 		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
@@ -179,8 +192,11 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		fs := flag.NewFlagSet("hub seed", flag.ContinueOnError)
 		path := fs.String("token-file", "", "deployment seed token file")
 		ca := fs.String("ca", "", "private CA certificate file")
-		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 || *path == "" {
+		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 {
 			return errors.New(hubUsage)
+		}
+		if *path == "" {
+			return seedSignedIn(ctx, args[1], *ca, g.dir)
 		}
 		token, err := os.ReadFile(*path)
 		if err != nil {
@@ -296,6 +312,92 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 	default:
 		return errors.New(hubUsage)
 	}
+}
+
+// seedSignedIn is hub seed URL without --token-file (SPEC 17.3): it seeds a
+// sign-in hub awaiting its owner with the owner's sign-in credential from
+// hubs.toml (satelle login URL first), uploads no token files, retires the
+// local writer as token-file seeding does, then joins this checkout in
+// sign-in mode (auth = "login") and pulls the initial replica.
+func seedSignedIn(ctx context.Context, url, ca, dir string) error {
+	f, project, err := hubFactory(dir)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("hub seed with a sign-in runs in a control checkout with .satelle, which it then joins")
+	}
+	runtime, err := filepath.Abs(f.Dir)
+	if err != nil {
+		return err
+	}
+	if err := checkJoinPaths(runtime); err != nil {
+		return err
+	}
+	actor, err := principalForOSUser(f)
+	if err != nil {
+		return refused(err)
+	}
+	cred, err := hub.SignedIn(url, actor)
+	if err != nil {
+		return refused(fmt.Errorf("%w; sign in first: satelle login %s (or seed a token-file hub with --token-file)", err, hub.HubURL(url)))
+	}
+	client, err := hub.NewClientCA(url, cred.AccessToken, ca)
+	if err != nil {
+		return err
+	}
+	pos, err := client.SeedSignedIn(ctx, f, actor)
+	if err != nil {
+		return refused(err)
+	}
+	fmt.Printf("seeded %s at %d %s; local writer retired\n", pos.Hub, pos.Head.Seq, pos.Head.Hash)
+	if err := replica.JoinLogin(ctx, runtime, url, cred.AccessToken, ca); err != nil {
+		return fmt.Errorf("seeded, but joining this checkout failed (retry with satelle login %s): %w", hub.HubURL(url), err)
+	}
+	return printSync(runtime)
+}
+
+// hubInit is hub init URL (SPEC 17.3): in a control checkout with no local
+// ledger, the pending owner asks a sign-in hub awaiting its owner to start a
+// blank schema 3 ledger owned by them, then joins as hub seed does.
+func hubInit(ctx context.Context, url, ca string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	project, err := findProject(cwd)
+	if err != nil {
+		return err
+	}
+	if project == "" {
+		return errors.New("hub init runs in a control checkout with .satelle, which it then joins")
+	}
+	runtime := filepath.Join(project, "runtime")
+	if _, err := os.Lstat(filepath.Join(runtime, "state.json")); err == nil {
+		return refused(fmt.Errorf("this checkout has a local ledger; seed it instead: satelle hub seed %s", hub.HubURL(url)))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := checkJoinPaths(runtime); err != nil {
+		return err
+	}
+	cred, err := hub.SignedIn(url, "")
+	if err != nil {
+		return refused(fmt.Errorf("%w; sign in first: satelle login %s", err, hub.HubURL(url)))
+	}
+	client, err := hub.NewClientCA(url, cred.AccessToken, ca)
+	if err != nil {
+		return err
+	}
+	rep, err := client.Init(ctx, filepath.Base(filepath.Dir(project)))
+	if err != nil {
+		return refused(err)
+	}
+	fmt.Printf("initialised %s at %d %s; owner %s\n", rep.Hub, rep.Head.Seq, rep.Head.Hash, rep.Principal)
+	if err := replica.JoinLogin(ctx, runtime, url, cred.AccessToken, ca); err != nil {
+		return fmt.Errorf("initialised, but joining this checkout failed (retry with satelle login %s): %w", hub.HubURL(url), err)
+	}
+	return printSync(runtime)
 }
 
 // Never place a machine secret in a tracked path. init and a normal clone
