@@ -44,10 +44,11 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand(true, args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
-		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
-		"show":   showCommand,
+		"park":    func(args []string, g globals) error { return parkCommand(true, args, g) },
+		"unpark":  func(args []string, g globals) error { return parkCommand(false, args, g) },
+		"land":    func(args []string, g globals) error { return landCommand(ctx, args, g) },
+		"show":    showCommand,
+		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil

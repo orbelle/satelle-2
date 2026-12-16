@@ -125,6 +125,17 @@ Its hooks do exactly three things:
 
 satelle tui shows "no workflows" and the recorded sessions. satelle doctor reports the install and suggests a pack.
 
+**init creates a factory; factory setup adds a host to one.** satelle init is only for a new factory: it starts a new
+ledger owned by the person running it. A clone of an existing factory's control repository (satelle.toml tracked,
+runtime/ ignored and so absent) is a new host for that factory, never a second ledger: there init refuses, changes
+nothing and names satelle login URL (or hub join) and satelle factory setup. satelle factory setup prepares the host
+and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
+(--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
+applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
+joining a hub, Git credentials, the service, lingering, policy apply). satelle factory doctor checks the host
+read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
+command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
+
 ### 4.2 Satelle for agents
 
 satelle help is written for an agent reader: short topics (start, stories, workflows, gates, judges, packs, jidoka, kaikaku, andon, hooks, sync, commands), each stating what this build lacks, with mechanism, format, one complete example and the diagnostics that apply. With
@@ -1429,7 +1440,8 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 
 ## 18. CLI surface
 
-Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, help, policy apply, principal add),
+Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, factory doctor and setup, help, policy apply, principal add;
+init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
 (open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
