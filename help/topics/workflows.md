@@ -175,7 +175,7 @@ launcher does not expand; any station type this build cannot perform (below); a 
 than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon; an unreachable station; [driver] restart set without "policy" in reload.
+no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station; [driver] restart set without "policy" in reload.
 
 STATUS IN THIS BUILD (station types not built yet)
 

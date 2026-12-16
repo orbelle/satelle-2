@@ -60,6 +60,7 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	for k, v := range kaikaku.Members["self"].Commands {
 		cmd[k] = v
 	}
+	together.Constitutions = kaikaku.Constitutions
 	together.Policies = andon.Policies
 	together.Screening = andon.Screening
 	mapsMerge(together.Agents, andon.Agents)
@@ -142,16 +143,16 @@ func TestEmbeddedExamples(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Neither example installs Kaikaku or Andon; every gated station
+			// Neither example installs Kaikaku (and its constitution) or Andon; every gated station
 			// returns, so no-return-path never appears out of the box.
 			// D2: jidoka-delivery includes stations not yet built (plan, pr),
 			// which validate reports as errors; release-train's actions are
 			// built (S22) and it validates clean.
 			ds := p.Diagnose(auth)
-			if warnings := ds.Warnings(); len(warnings) != 2 || strings.Contains(warnings.Error(), "no-return-path") {
+			if warnings := ds.Warnings(); len(warnings) != 3 || strings.Contains(warnings.Error(), "no-return-path") {
 				t.Fatal(ds)
 			}
-			for _, code := range []string{"no-process-route", "no-andon"} {
+			for _, code := range []string{"no-process-route", "no-andon", "no-constitution"} {
 				if !strings.Contains(ds.Warnings().Error(), code) {
 					t.Fatalf("missing %q in %v", code, ds.Warnings())
 				}
