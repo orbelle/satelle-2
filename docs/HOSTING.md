@@ -1,10 +1,11 @@
 # Hub image contract and hosting runbook
 
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
-ships the container image and performs routine image-only swaps when configured;
-infrastructure (`satelle-server-infra`, or your own host) owns runtime
-configuration, volumes, public addresses, TLS termination, secrets, the first
-deploy, backups, and teardown.
+defines the container images (the root `Dockerfile` and
+`satelle-dev.Dockerfile`) and deploys nothing; infrastructure
+(`satelle-2-infra` for the hosted server, or your own host) builds and pins the
+image and owns runtime configuration, volumes, public addresses, TLS
+termination, secrets, every deploy, backups, and teardown.
 
 The image has no shell, checkout, or Git. Git carries code; the hub carries the
 ledger, authority grants, token lookup files, and blobs. **All principals can
@@ -34,17 +35,29 @@ serve` with token files remains for local and self-hosted use and is never the
 hosted surface. The hosted image and the hosted Fly app are the server's, not
 a hub's.
 
-**Not yet aligned (left unchanged here):** the `ghcr.io/orbelle/satelle-hub`
-image contract below and the `deploy` job of `.github/workflows/image.yml`,
-which swaps that image into `HUB_FLY_APP` in the `hub-production` environment,
-describe the token-file deployment that predates this decision. They stay
-until a story moves the hosted app to the server image; read them as
-token-file mode, not as the hosted surface of Satelle 2.
+**Image build and deploy** (December 2026): the server image is built from
+`satelle-dev.Dockerfile` and pinned by satelle-2-infra's
+`scripts/build-image.sh`, which builds one full commit SHA of this repository,
+pushes it to `registry.fly.io/<app>:<sha>` and prints the
+`registry.fly.io/<app>@sha256:<digest>` that satelle-2-infra pins; satelle-2-infra's
+`scripts/deploy.sh` deploys that pinned image. This repository deploys
+nothing: it has no image workflow, pushes to no registry and holds no deploy
+credentials.
+
+History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
+removed. Its `deploy` job swapped the token-file hub image
+`ghcr.io/orbelle/satelle-hub` into the app named by the repository variable
+`HUB_FLY_APP` in the `hub-production` GitHub environment, the retired
+satelle-hub trial; its `image` and `image-dev` jobs pushed
+`ghcr.io/orbelle/satelle-hub` and `ghcr.io/orbelle/satelle-dev`, which nothing
+consumed. Tags already pushed there stay but are no longer updated. Deleting
+the `hub-production` environment and the `HUB_FLY_APP` variable is the
+owner's act.
 
 ## Two authentication modes
 
 - **Sign-in mode (target, SPEC 17.3; delivered by `docs/stories-login/`).** A
-  separate image, `ghcr.io/orbelle/satelle-dev`, runs `satelle-dev serve`
+  separate image, built from `satelle-dev.Dockerfile`, runs `satelle-dev serve`
   (`cmd/satelle-dev`): a landing page,
   sign-in through the upstream OpenID Connect provider (for the hosted
   deployment, an OAuth application of the owner's Clerk production instance;
@@ -169,35 +182,23 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
 
 ### Image and tags
 
-- **Image:** `ghcr.io/orbelle/satelle-hub`, token-file mode (local and
-  self-hosted; not the hosted surface, see above) (distinct from `satelle`, the CLI,
-  and `satelle-server`, version 1; OCI `source` and `revision` labels still
-  point at `orbelle/satelle-2` so the package links to this repository).
-- **Tags:** `:<commit-sha>` (immutable, built from `main`), `:<version>`
-  (resolved from `satelle-hub.version` in `.version`, which is also stamped
-  into the binary as `main.Version`), and `:main` (latest `main` build).
-- **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image built
-  from the root `Dockerfile` by `.github/workflows/image.yml` on pushes to `main`
-  that change image inputs (including `.version`).
-- **Automated image swap:** when repository variable `HUB_FLY_APP` (e.g.
-  `satelle-hub`; kept at repository scope because the job-level `if` runs
-  before the job's environment is applied) and secret `FLY_API_TOKEN` in the
-  `hub-production` GitHub environment are set, `.github/workflows/image.yml`
-  also pushes the exact same image to `registry.fly.io/<HUB_FLY_APP>` (tagged
-  `:<commit-sha>` and `:main`) and, once infrastructure has created the single
-  machine, swaps only the image (`--image`, `--strategy immediate`, no
-  `--config`), verifies `[env]` is preserved, and runs an unauthenticated
-  `GET https://<HUB_FLY_APP>.fly.dev/healthz` smoke check requiring HTTP `200`.
-  Without `HUB_FLY_APP` the deploy job is skipped.
-- **Sign-in mode image:** `ghcr.io/orbelle/satelle-dev`, built from its own
-  `satelle-dev.Dockerfile` (the root `Dockerfile` and `satelle-hub` are
-  unchanged) and tagged `:<commit-sha>`, `:<version>` (from
-  `satelle-dev.version` in `.version`) and `:main`. Also `scratch`, plus
-  the builder's CA roots at `/etc/ssl/certs/ca-certificates.crt`, because
-  satelle-dev makes outbound HTTPS calls to the OpenID Connect provider
-  (discovery, keys, code exchange). The workflow builds and pushes it but never
-  swaps it into `HUB_FLY_APP`; its first deploy and any automated swap are
-  infrastructure's.
+- **Token-file hub image** (`satelle-hub`; local and self-hosted, not the
+  hosted surface, see above): built from the root `Dockerfile` by whoever
+  hosts it (`docker build .`); no workflow in this repository builds or
+  publishes it. It is distinct from `satelle`, the CLI, and `satelle-server`,
+  version 1. Label your build with the OCI `source` and `revision` of
+  `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
+  version.
+- **Version:** `satelle-hub.version` in `.version`, which is also stamped into
+  the binary as `main.Version`; `satelle-dev.version` for the server.
+- **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
+- **Server image (hosted, sign-in mode):** built from `satelle-dev.Dockerfile`
+  (also `scratch`, plus the builder's CA roots at
+  `/etc/ssl/certs/ca-certificates.crt`, because satelle-dev makes outbound
+  HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
+  by satelle-2-infra's `scripts/build-image.sh`, pinned there to
+  `registry.fly.io/<app>@sha256:<digest>` and deployed by its
+  `scripts/deploy.sh`. This repository deploys nothing.
 
 ### Process, user, and flags
 
@@ -330,12 +331,12 @@ In token-file mode no other environment variables or secrets are read by the hub
 ### Upgrade and rollback by image tag
 
 - **Upgrade:** replace the single machine in place with the target immutable
-  `ghcr.io/orbelle/satelle-hub:<sha>` (or `:<version>` /
-  `registry.fly.io/<app>:<sha>`) tag
+  image (for the hosted server, the `registry.fly.io/<app>@sha256:<digest>`
+  satelle-2-infra pins; for a self-built hub, your own `:<sha>` tag)
   using an immediate replace strategy. Confirm `GET /healthz` returns `200`,
   then verify continuity from a joined checkout with `satelle sync` and
   `satelle status --json`.
-- **Rollback:** redeploy the previous known-good `:<sha>` tag in place
+- **Rollback:** redeploy the previous known-good pinned image in place
   (immediate replace). Within the same ledger schema and protocol version
   (`Satelle-Protocol: 1`), rolling back the binary preserves all committed
   events on `/data` without data loss. **Do not** roll back the `/data` volume
@@ -346,7 +347,7 @@ In token-file mode no other environment variables or secrets are read by the hub
 
 ## Operator runbook
 
-Steps below mark whether **Infrastructure** (`satelle-server-infra`) or the
+Steps below mark whether **Infrastructure** (`satelle-2-infra`) or the
 **Operator** (factory owner) executes each action.
 
 ### 1. Provision and first deploy *(Infrastructure)*
