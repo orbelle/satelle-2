@@ -173,15 +173,9 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			return Result{}, errors.New("review inputs changed while queued")
 		}
 		x.state, s = current, current
-		// An agent unavailable until a known reset, whether it was
-		// performing or judging (agent.unavailable, or an earlier
-		// judge.unavailable), is not asked before it.
 		host, _ := os.Hostname()
-		for _, e := range s.Events {
-			if u, ok := factory.UnavailableOf(e); ok && u.Reset != "" && factory.Cools(u.Cause) &&
-				(u.Scope != factory.ScopeHost || u.Host == "" || u.Host == host) {
-				x.noteReset(factory.ReviewAttempt{Agent: u.Agent, Reset: u.Reset})
-			}
+		for agent, reset := range waitsOn(s, host) {
+			x.noteReset(factory.ReviewAttempt{Agent: agent, Reset: reset})
 		}
 	}
 	if err := x.reviewAll(ctx, reviews, checked, delay, queueErr); err != nil {
@@ -357,4 +351,33 @@ func (x *suite) hasRole(name, role string) bool {
 		}
 	}
 	return false
+}
+
+// waitsOn maps each agent the runner does not ask before a time, as seen
+// from host, to that time (the latest wins in noteReset): an agent
+// unavailable until a known reset, whether it was performing or judging
+// (agent.unavailable, or an earlier judge.unavailable), and one whose probe
+// found it still unavailable, until that cooling ends (SPEC 22.3 decision
+// 5): the probe already tested it this period. A cooling with neither a
+// reset nor a probe's record does not hold a reviewer back.
+func waitsOn(s *factory.State, host string) map[string]string {
+	out := map[string]string{}
+	for _, e := range s.Events {
+		u, ok := factory.UnavailableOf(e)
+		if !ok || !factory.Cools(u.Cause) || u.Scope == factory.ScopeHost && u.Host != "" && u.Host != host {
+			continue
+		}
+		until := u.Reset
+		if until == "" && u.Role == factory.ProbeRole {
+			until = u.Until
+		}
+		t, err := time.Parse(time.RFC3339, until)
+		if err != nil {
+			continue
+		}
+		if prev, err := time.Parse(time.RFC3339, out[u.Agent]); err != nil || t.After(prev) {
+			out[u.Agent] = until
+		}
+	}
+	return out
 }

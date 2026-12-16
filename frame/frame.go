@@ -5,6 +5,7 @@ package frame
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +37,10 @@ type Frame struct {
 	// serves and the cooling agent it stands in for (SPEC 22.3 decision 3);
 	// a paid one says so (spend "paid").
 	Backups []Backup `json:"backups,omitempty"`
+	// Agents is each agent's availability (SPEC 22.3 decision 5):
+	// available, cooling until T with its cause, or in use as a backup for
+	// another agent with the items it serves.
+	Agents []Agent `json:"agents,omitempty"`
 	// Driver is the build the local satelle serve runs and whether the
 	// compared member's main is ahead of it; absent when no satelle serve
 	// recorded itself on this host (or the frame is read from a hub).
@@ -223,6 +228,12 @@ type Settings struct {
 	Now                   time.Time
 	// Mine, when nonempty, selects the raising principal and their roles.
 	Mine string
+	// Agents are the applied policy's declared agents, listed in the
+	// frame's agents with their availability (none when unknown, as when
+	// the frame is read from a hub); Host is the host whose view of a
+	// host-scoped cooling is shown (default this host).
+	Agents map[string]kernel.Agent
+	Host   string
 }
 
 // Build folds one frame from a snapshot. Kernel stories come first in the
@@ -245,6 +256,9 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	if set.Now.IsZero() {
 		set.Now = time.Now()
+	}
+	if set.Host == "" {
+		set.Host, _ = os.Hostname()
 	}
 	seq, head := ledger.Head(s.Events)
 	f := Frame{
@@ -316,6 +330,7 @@ func Build(s *factory.State, set Settings) Frame {
 	for _, id := range legacy {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
+	f.Agents = agents(s, set, f.Backups)
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
 	carrying := map[string]string{}

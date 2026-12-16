@@ -100,6 +100,20 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     it in use with the item it serves. validate errors on a backup that is undeclared, the agent itself or
     named twice, and on a spend other than "paid".
 
+    Back to the primary: a cooling agent is offered no work until its reset or cooldown passes. Then, when a
+    station (or a review roster) wants it, the driver runs its probe = [argv] once, if it declares one (a
+    cheap command, no placeholders, run in the control checkout, 2m at most; exit 0 means available): exit 0
+    records agent.recovered (by probe) and the agent is selected as before; any other end records
+    agent.unavailable with role probe (the cause read as a launch's: SATELLE-WAIT, exit 75, a program that
+    cannot run or the unavailable output patterns, else the cause it cooled under) and it cools again with
+    its cooldown doubled. Either way the probe's output is a blob named by the event, and a probe runs at
+    most once per cooling period per agent. Without a probe its next real launch is the test: its session
+    binding, or its verdict as a reviewer, records agent.recovered (by launch). agent.recovered ends the
+    doubling. Every selection tries the primary first, so the next station or round goes back to it; a
+    session running on a backup is never interrupted. status --json (agents) and tui show each agent as
+    available (recovering while its probe or next launch is due), cooling until T (cause), or backup for X
+    with the items it serves. validate errors on a probe whose first element is empty.
+
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
 
@@ -124,6 +138,7 @@ family = "anthropic"
 launch = ["claude", "-p", "{prompt}"]
 
 backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
+probe = ["claude", "-p", "Answer ok."]   # run once its cooling passes; exit 0 returns to writer
 
 [agents.writer.unavailable]       # output that means the service, not the work, failed; cooling after it
 output = ["(?i)usage limit reached", "(?i)oauth token has expired|please run /login"]

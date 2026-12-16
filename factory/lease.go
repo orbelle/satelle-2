@@ -455,6 +455,9 @@ func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
 			return fmt.Errorf("%w %s", ErrBoundSession, it.Lease.Session)
 		}
 		it.Lease.Session = session
+		// A recovering agent's next real launch is the test (SPEC 22.3
+		// decision 5): its session binding proves it available again.
+		s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", session, f.now(), it.ID, it.Station)
 		s.record("satelle", OpBind, it.ID, it.Station, mustJSON(map[string]any{
 			"epoch": epoch, "session": session, "holder": it.Lease.Owner}))
 		out = cloneItem(it)

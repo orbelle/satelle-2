@@ -34,6 +34,10 @@ func doctorAgents(w io.Writer, repo string, pol *policy.Policy, live bool, timeo
 	if live {
 		bin, _ := os.Executable()
 		o.Live = liveProbes{control: repo, settings: o.Settings, reviewSettings: o.ReviewSettings, bin: bin}
+		o.RunProbe = func(ctx context.Context, argv []string, timeout time.Duration) agentcheck.Outcome {
+			r := driver.RunProbe(ctx, argv, repo, timeout)
+			return agentcheck.Outcome{Output: r.Output, Exit: r.Exit, TimedOut: r.TimedOut, Err: r.Err}
+		}
 	}
 	_, err := agentcheck.Check(ctx, w, o)
 	return err

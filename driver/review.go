@@ -51,6 +51,11 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
+		// A reviewer whose cooling has passed is probed, once, before the
+		// runner asks the roster (SPEC 22.3 decision 5).
+		if flow, ok := pol.Workflows[it.Workflow]; ok {
+			d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, flow.Stations[it.Station]))
+		}
 		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, d.Factory, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)

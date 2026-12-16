@@ -24,8 +24,9 @@ Setup
                                                    the driver's headless start path, in a throwaway worktree, with
                                                    SATELLE_PROBE set (the claude hook records its session in
                                                    runtime/probes/ and binds no lease; other harnesses are
-                                                   "unverified: no hook"). Exit 75 or SATELLE-WAIT is unavailable,
-                                                   not a fail. Exits 1 when an agent in use fails, naming the
+                                                   "unverified: no hook"). An agent that declares probe also has
+                                                   its probe run once, as the driver runs it (exit 0 passes).
+                                                   Exit 75 or SATELLE-WAIT is unavailable, not a fail. Exits 1 when an agent in use fails, naming the
                                                    stations and rosters it leaves without an agent; an unused
                                                    agent never changes the exit
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
