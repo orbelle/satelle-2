@@ -228,6 +228,14 @@ func (s *Store) Classify(actor string, seq uint64, class string) error {
 	return err
 }
 
+// ClassifyObservation classifies a would_refuse in the hub's observation
+// log by its observation ID (factory.ClassifyObservation): the hub command
+// classify naming the ID as its item and no event.
+func (s *Store) ClassifyObservation(actor, id, class string) error {
+	_, err := s.run(actor, hub.Command{Op: "classify", Item: id, Evidence: class})
+	return err
+}
+
 func (s *Store) AcceptAdvisory(actor, key, why string) error {
 	_, err := s.run(actor, hub.Command{Op: "advisory.accept", Item: key, Evidence: why})
 	return err

@@ -27,8 +27,12 @@ func TestObserveOnceAndBoundStory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := s.Events[len(s.Events)-1]
-	if last.Actor != "satelle" || last.ActorKind != "satelle" || last.Session != "s2" || last.Host != "h" {
+	lines, err := s.ObservationLines()
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("session.seen lines: %+v %v", lines, err)
+	}
+	last := lines[len(lines)-1]
+	if last.Actor != "satelle" || last.Session != "s2" || last.Host != "h" || last.Op != OpSessionSeen {
 		t.Fatalf("attribution: %+v", last)
 	}
 	if s.BoundStory("s1") != nil || s.BoundStory("") != nil {

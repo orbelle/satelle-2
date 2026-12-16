@@ -235,6 +235,21 @@ the verified chain index of every event and the hub's seal at that head (runtime
 file per live worktree (item, epoch, expiry, session); an outbox of observations; evidence blobs not yet uploaded.
 Reads (status, tui, context, help, hooks) use only these, so they are fast and work without the network.
 
+**Hook observations live in an observation log at the hub, outside the hash chain** (amended 2026-12-17,
+sto_dc54c163). would_refuse and hook.run from hooks, tripwire hits, session.seen, hook.gap, and an enforce refusal
+from a session no lease binds are appended as one JSON line each to runtime/observations/log.jsonl on the hub host
+(appendix D), under the log's own lock: an observation never reads, verifies or rewrites the ledger. Each line
+carries the hash of the line before it, and the chain binds the log by **observe.anchor** events: the hub's next
+command, when the last anchor is older than 15 minutes or 500 or more lines behind, appends one in its own
+transaction naming the log's last line, that line's hash and the count per operation since the anchor before; no
+anchor is written while nothing is unanchored. **What moves or would hold an item stays in the chain:** an enforce
+refusal (refused) on a bound item (the input to 9.5's hold), would_refuse from gates and from satelle commit, and
+every classification (a classify event names a chain sequence, or an observation ID with its line hash).
+Observations recorded in the chain before the log stay there (the chain is immutable), and every reader folds both.
+**Replicas and agent sessions do not pull the log**: it is not on /v1/events, a replica's reads see the chain's
+observations only, and satelle status --observe reads the log on the hub host. A store other than the file store
+keeps hook observations in the chain until it builds the same log.
+
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
 checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
@@ -663,7 +678,11 @@ hook events within its first minute is a fault with cause hook-silent.
 ### 9.3 One fail-open rule
 
 **A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
-a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
+a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap.
+What a hook records (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the hub's observation
+log (7), not to the chain, so a hook call costs one appended line, not a ledger rewrite; an enforce refusal on a bound
+item is still appended to the chain on that item. A record the log cannot take is a gap like any other: the hook
+allows. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
 Grok has failClosed false; pi's extension allows on spawn error, a 2s timeout or unparsable output; Cursor proceeds
 on command failure.
 
@@ -683,7 +702,10 @@ Goals state them as hook-dependent.
   observation log, outside the chain (7.1 decision 6). A change in a checkout no lease covers is attributed to the one
   lease live on the host if there is exactly one, else recorded as a host fault.
 - **Store integrity.** The hub keeps the digest of what it last wrote; a ledger file changed by anything else is
-  recorded as tampering and the store refuses writes until a person runs satelle doctor --fix.
+  recorded as tampering and the store refuses writes until a person runs satelle doctor --fix. satelle doctor also
+  checks the observation log (7): a line changed, removed or reordered after an observe.anchor covered it no longer
+  hashes to the anchored chain, and doctor reports the log as tampered, naming the first such line, and exits
+  non-zero. Lines not yet anchored are covered only by the hash of the line after them.
 - **Diff verification.** The scope gate checks git diff --name-only base..revision against the station scope.
 - **Clean-checkout gates.** Checks run on the committed revision in a fresh detached worktree.
 - **Main moves only by landing.** An origin/main move without a recorded land is recorded as untracked work and
@@ -728,9 +750,11 @@ enforce would refuse, hold or return, a would_refuse with obligation and evidenc
 satelle commit's would_refuse is a chain event on its item; a hook's is a line in the hub's observation log, outside
 the chain, as are hook.run, tripwire, session.seen and hook.gap (7.1 decision 6). Hook refusals have a mode per
 harness. satelle status --observe lists runs and would-refuse events per gate and hook check from the chain and the
-log, computed at the hub (GET /v1/observations off the hub host), each classified true positive, false positive or
-unclassified (classified in satelle tui or with satelle classify, by a person or the screener, naming a chain sequence
-or an observation ID).
+log, computed at the hub (on the hub host today; GET /v1/observations off it is ledger story 08), each classified
+true positive, false positive or unclassified (classified in satelle tui or with satelle classify EVENT|OBSERVATION
+tp|fp, by a person or the screener, naming a chain sequence or an observation ID). Promotion's evidence (10.2) folds
+the chain and the log alike; the frame's per-story would-refuse count folds both too until ledger story 03 makes it
+read the chain only (7.1 decision 6, revision c).
 
 ### 10.2 Promotion
 
