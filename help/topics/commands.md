@@ -2,7 +2,11 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), --hub URL and --token-file PATH (direct status/tui read); -server URL for v2.1
+    your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
+    and tui only, given before or after the command; without --token-file it reads with the credential
+    satelle login URL saved (-actor picks one of several):
+    satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
+    satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
 Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
@@ -161,7 +165,7 @@ Read
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
-                                                   --json streams changes; remote: --hub URL --token-file PATH
+                                                   --json streams changes; remote: --hub URL [--token-file PATH]
                                                    Tab switches views, arrows select, Enter opens/closes details,
                                                    m toggles mine/all, q quits. Activity lists work in
                                                    progress, held items with their reason, waiting

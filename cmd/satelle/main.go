@@ -49,10 +49,23 @@ func readJSON(path string, out any) error {
 
 func printJSON(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 
+// hubAfter reports a --hub flag given after a command, up to a "--".
+func hubAfter(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "="); strings.HasPrefix(a, "-") && name == "hub" {
+			return true
+		}
+	}
+	return false
+}
+
 func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
 	server := flag.String("server", "", "legacy remote authority URL (instead of -dir)")
-	hubURL := flag.String("hub", "", "read a hub directly with -token-file (status or tui)")
+	hubURL := flag.String("hub", "", "read a hub directly, signed in or with -token-file (status or tui)")
 	token := flag.String("token-file", "", "file containing this actor's token")
 	name := flag.String("name", "local", "factory name for the delivery example")
 	forge := flag.String("forge", "", "existing disposable forge directory for the delivery example")
@@ -74,7 +87,7 @@ func run(ctx context.Context) error {
 		usage(os.Stdout)
 		return nil
 	}
-	if *hubURL != "" {
+	if *hubURL != "" || op != "status" && op != "tui" && hubAfter(flag.Args()[1:]) {
 		if *server != "" || op != "status" && op != "tui" {
 			return errors.New("use --hub for status or tui; join a replica for writes")
 		}
@@ -123,10 +136,18 @@ func run(ctx context.Context) error {
 		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame as JSON")
 		sub.BoolVar(&statusObserve, "observe", false, "list observed checks and would-refuse classifications")
 		sub.BoolVar(&statusRaw, "raw", false, "print the raw ledger state as JSON")
+		subHub := sub.String("hub", "", "read a hub directly (signed-in credential, or --token-file)")
+		sub.StringVar(token, "token-file", *token, "hub token file")
 		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 			statusID, rest = rest[0], rest[1:]
 		}
 		argsOK = sub.Parse(rest) == nil && sub.NArg() == 0
+		if argsOK && *subHub != "" { // status --hub URL reads as satelle --hub URL status
+			if *server != "" && *hubURL == "" {
+				return errors.New("use --hub for status or tui; join a replica for writes")
+			}
+			*hubURL, *server = *subHub, *subHub
+		}
 		if argsOK && statusID != "" && !statusObserve {
 			return errors.New("status ID requires --observe; use status --json for the full frame")
 		}
@@ -265,7 +286,9 @@ func run(ctx context.Context) error {
 	}
 	var a authority
 	var joined *joinedReader
-	if *server != "" && (*hubURL != "" || op == "tui" && *actor == "") {
+	// A tui hub read without a token file signs in like status --hub; the
+	// v2.1 pool server is read only with both -actor and -token-file.
+	if *server != "" && (*hubURL != "" || op == "tui" && (*actor == "" || *token == "")) {
 		reader, principal, err := directHub(ctx, *server, *token, *actor)
 		if err != nil {
 			return err

@@ -82,7 +82,10 @@ func directHub(ctx context.Context, url, path, actor string) (*directReader, str
 	if path == "" {
 		var err error
 		if c, _, err = hub.SignInClient(url, actor, ""); err != nil {
-			return nil, "", fmt.Errorf("--hub requires --token-file or satelle login %s: %w", hub.HubURL(url), err)
+			if errors.Is(err, hub.ErrNotSignedIn) {
+				return nil, "", fmt.Errorf("%w; sign in with satelle login %s or pass --token-file", err, hub.HubURL(url))
+			}
+			return nil, "", err
 		}
 	} else {
 		token, err := os.ReadFile(path)
