@@ -49,9 +49,33 @@ var built struct {
 	err  error
 }
 
+// withoutRace returns env with -race removed from GOFLAGS (other flags kept).
+func withoutRace(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GOFLAGS="); ok {
+			var keep []string
+			for _, f := range strings.Fields(v) {
+				if f != "-race" && f != "-race=true" {
+					keep = append(keep, f)
+				}
+			}
+			kv = "GOFLAGS=" + strings.Join(keep, " ")
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // buildSatelle writes the satelle binary to bin. It is linked once per run of
 // the suite and copied, rather than rebuilt by every test: a rebuild per test
 // put the suite near go test's default timeout.
+//
+// The binary is built without the race detector even when the suite runs
+// with GOFLAGS=-race (the release train's integration gate): every fixture
+// spawns it many times, and race-built children made the package take over
+// 25 minutes (about 3 without). The suite's own processes, the in-process
+// driver included, and every package's unit tests still run raced.
 func buildSatelle(t *testing.T, bin string) {
 	t.Helper()
 	built.once.Do(func() {
@@ -60,7 +84,7 @@ func buildSatelle(t *testing.T, bin string) {
 		}
 		built.bin = testutil.Executable(built.dir, "satelle")
 		cmd := exec.Command("go", "build", "-o", built.bin, "../cmd/satelle")
-		cmd.Env = buildEnv
+		cmd.Env = withoutRace(buildEnv)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			built.err = fmt.Errorf("%v %s", err, out)
 		}
