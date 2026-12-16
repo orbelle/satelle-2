@@ -329,7 +329,10 @@ func TestTheReferenceInstallRefusesWhileAnAttemptIsPending(t *testing.T) {
 	install := func(build string) (int, string) {
 		cmd := exec.Command("sh", script, sha)
 		cmd.Dir = member
-		cmd.Env = append(os.Environ(), "SATELLE_CONTROL="+control, "SATELLE_DRIVER_BIN="+bin, "SATELLE_BUILD="+build)
+		// As the train runs a post-land command: under the candidate's
+		// SATELLE_ITEM (the real build's self-test runs there too; see
+		// integration TestServeSelfTestChecksTheBuildReadOnly).
+		cmd.Env = append(os.Environ(), "SATELLE_ITEM=can_0001", "SATELLE_CONTROL="+control, "SATELLE_DRIVER_BIN="+bin, "SATELLE_BUILD="+build)
 		out, err := cmd.CombinedOutput()
 		var exitErr *exec.ExitError
 		if err != nil && !errors.As(err, &exitErr) {

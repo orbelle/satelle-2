@@ -53,6 +53,16 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		// live session.
 		return fmt.Errorf("--tick %s must be below half the lease (%s)", *tick, factory.LeaseSeconds*time.Second/2)
 	}
+	if *selfTest {
+		// The install contract runs the staged build's self-test inside a
+		// post-land step, under the candidate's SATELLE_ITEM: it only
+		// reads, so it is not the driver and runs there.
+		dir, _, control, err := controlRepo(g, "serve --self-test")
+		if err != nil {
+			return err
+		}
+		return serveSelfTest(ctx, os.Stdout, dir, control)
+	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
@@ -62,9 +72,6 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	if *drain {
 		return drainServe(dir)
-	}
-	if *selfTest {
-		return serveSelfTest(ctx, os.Stdout, dir, control)
 	}
 	// One serve runs per factory per host: a second one (in a terminal, by
 	// an agent, beside a unit) stops here, before its first sweep.

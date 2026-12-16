@@ -231,14 +231,18 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 		key = digest + " " + r.stamp
 	}
 	if r.refused != "" && err == nil {
-		if digest != r.refused {
-			r.refused = "" // the content changed: a later build is tried
-		} else {
+		switch digest {
+		case r.digest:
+			// The restored build this process runs (the guard put it back):
+			// nothing to reload, and the failed build stays refused.
+		case r.refused:
 			if !r.refusedLogged {
 				r.refusedLogged = true
 				log("reload: not re-executing into %.12s: the service's guard rolled it back; it is tried again once %s changes", digest, r.Path)
 			}
 			return nil
+		default:
+			r.refused = "" // a later build replaced it: that one is tried
 		}
 	}
 	if why == "" && drv.ReloadsOn(kernel.ReloadBinary) && digest != r.digest {

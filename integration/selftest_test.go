@@ -94,6 +94,39 @@ func TestServeSelfTestChecksTheBuildReadOnly(t *testing.T) {
 		t.Fatal("the joined self-test changed the hub's ledger or the replica")
 	}
 
+	// Under the install contract: a post-land step runs the staged build's
+	// self-test with the environment the train gives its commands
+	// (SATELLE_ITEM names the candidate). The self-test only reads, so it
+	// runs there; serve itself stays refused under an item's lease.
+	postLand := []string{"SATELLE_ITEM=" + a, "SATELLE_SHA=" + x.rev, "SATELLE_MAIN=main", "SATELLE_REMOTE=origin",
+		"SATELLE_CONTROL=" + x.repo, "SATELLE_DRIVER_BIN=" + c.bin}
+	code, stdout, stderr := c.exec(x.repo, "", postLand, "serve", "--self-test")
+	if code != 0 || !strings.Contains(stdout, "self-test: passed") {
+		t.Fatalf("self-test under a post-land step's environment: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := c.exec(x.repo, "", postLand, "serve", "--once"); code == 0 || !strings.Contains(stdout+stderr, "serve is the driver") {
+		t.Fatalf("serve under an item's lease: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if treeDigest(t, runtime) != hubBefore {
+		t.Fatal("the self-test under a post-land step changed the ledger")
+	}
+
+	// A damaged replica fails the ledger check and is left as it is: no
+	// quarantine marker, no lock taken, no recovery rename.
+	hubJSON := filepath.Join(m1, ".satelle", "runtime", "replica", "hub.json")
+	writeFile(t, hubJSON, "{not json")
+	damaged := treeDigest(t, filepath.Join(m1, ".satelle"))
+	code, stdout, stderr = c.exec(m1, "", nil, "serve", "--self-test")
+	if code != 1 || !strings.Contains(stdout+stderr, "FAIL ledger") {
+		t.Fatalf("self-test on a damaged replica: exit %d\n%s%s", code, stdout, stderr)
+	}
+	if treeDigest(t, filepath.Join(m1, ".satelle")) != damaged {
+		t.Fatal("a failing self-test changed the damaged replica")
+	}
+	if _, err := os.Stat(filepath.Join(m1, ".satelle", "runtime", "replica", "QUARANTINED")); !os.IsNotExist(err) {
+		t.Fatalf("the self-test quarantined the replica: %v", err)
+	}
+
 	// A control checkout without the applied revision: the policy check fails.
 	other := filepath.Join(x.root, "other")
 	git(t, x.root, "init", "-q", "-b", "main", other)
@@ -103,7 +136,7 @@ func TestServeSelfTestChecksTheBuildReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied := treeDigest(t, filepath.Join(other, ".satelle", "runtime"))
-	code, stdout, stderr := c.exec(other, "", nil, "serve", "--self-test")
+	code, stdout, stderr = c.exec(other, "", nil, "serve", "--self-test")
 	if code != 1 || !strings.Contains(stdout+stderr, "FAIL applied policy") || !strings.Contains(stdout+stderr, "self-test failed: applied policy") {
 		t.Fatalf("self-test without the applied revision: exit %d\n%s%s", code, stdout, stderr)
 	}

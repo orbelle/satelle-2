@@ -29,10 +29,11 @@ func serveSelfTest(ctx context.Context, w io.Writer, dir, control string) error 
 	}
 	build := buildInfo()
 	fmt.Fprintf(w, "self-test: build %s (commit %s) in %s\n", build.Version, cmpOr(build.Commit, "unknown"), control)
-	s, joined, err := replica.Verify(dir)
+	ro, err := replica.Verify(dir)
 	if err != nil {
 		return fail("ledger", err)
 	}
+	s, joined := ro.State, ro.Joined()
 	if err := ledger.Verify(s.Events); err != nil {
 		return fail("ledger chain", err)
 	}
@@ -59,13 +60,9 @@ func serveSelfTest(ctx context.Context, w io.Writer, dir, control string) error 
 	for _, line := range plan {
 		fmt.Fprintf(w, "self-test:     %s\n", line)
 	}
-	store, err := replica.Open(dir)
-	if err != nil {
-		return fail("hub protocol", err)
-	}
 	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	got, err := store.HubProtocol(pctx)
+	got, err := ro.HubProtocol(pctx)
 	switch {
 	case err != nil:
 		return fail("hub protocol", err)

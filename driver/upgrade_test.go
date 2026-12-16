@@ -288,6 +288,13 @@ func TestTheRestoredBuildRecordsTheRollbackAndRefusesTheFailedBuild(t *testing.T
 	on := kernel.Driver{Reload: []string{kernel.ReloadBinary}}
 	var logged []string
 	logf := func(format string, a ...any) { logged = append(logged, format) }
+	// The first sweeps see the restored build itself on disk (the guard put
+	// it back): nothing reloads, and the failed build stays refused.
+	for range 3 {
+		if rl := r.due(on, logf); rl != nil {
+			t.Fatalf("the restored build reloads into itself: %+v", rl)
+		}
+	}
 	fakeSatelle(t, bin, "2.0.0-bad") // the failing build is back on disk
 	if got, _ := Digest(bin); got != bad {
 		t.Fatal("fixture: the bad build's content differs")

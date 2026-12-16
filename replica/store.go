@@ -455,13 +455,8 @@ func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, e
 // factory.Open reads it ("" principal). A replica being published at the same
 // moment may fail to read; the caller reports that and may run again.
 func Peek(dir string) (state *factory.State, principal string, err error) {
-	var cfg policy.HubSettings
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "hub.local.toml"))
-	if err == nil {
-		if err := toml.Unmarshal(b, &cfg); err != nil {
-			return nil, "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	cfg, err := hubSettings(dir)
+	if err != nil {
 		return nil, "", err
 	}
 	if cfg.Hub == "" {
