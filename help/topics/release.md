@@ -114,7 +114,8 @@ refuses any step but ran, failed, hold and wait. The candidate stays the member'
 post-land command runs, so the next candidate opens once it is done or held.
 
 A post-land command that rebuilds the executable satelle serve runs makes the new build take effect only when serve
-re-executes itself: [driver] reload = ["binary"] (satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
+re-executes itself: "binary" in [driver] reload, as an unset reload has by default (reload = ["binary"] also does,
+reload = [] does not; satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
 the build serve runs and whether the member's main is ahead of it.
 
 SETTLE ON THE UPGRADE (a driver that upgrades itself)

@@ -46,6 +46,7 @@ func doctorCommand(args []string, g globals) error {
 		if err != nil {
 			return err
 		}
+		printReload(os.Stdout, opts.Policy.Driver)
 		for _, tip := range policy.MainTips(repo, applied.Branch) {
 			if tip != applied.Revision {
 				fmt.Printf("drift: %s tip %s differs from applied policy %s\n", applied.Branch, tip, applied.Revision)
@@ -80,5 +81,15 @@ func reportUpgrade(w io.Writer, repo string, pol *policy.Policy) {
 	case reloads && rt.Path != "":
 		fmt.Fprintf(w, "upgrade: rollback guarded: serve runs %s under a unit with a watchdog, beside %s and %s%s\n",
 			rt.Path, driver.GuardName, filepath.Base(rt.Path), driver.PrevSuffix)
+	}
+}
+
+// printReload prints the applied policy's effective [driver] reload and
+// whether it is the default or declared, and warns when serve would keep
+// running its old build after its executable is rebuilt or updated.
+func printReload(w io.Writer, d kernel.Driver) {
+	fmt.Fprintf(w, "reload: %s\n", d.ReloadSummary())
+	if !d.ReloadsOn(kernel.ReloadBinary) {
+		fmt.Fprintln(w, "warning: [driver] reload does not list binary: satelle serve keeps running its old build after its executable is rebuilt or updated, while the CLI and hooks run the new one; add \"binary\" or remove reload to use the default")
 	}
 }
