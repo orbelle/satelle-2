@@ -67,3 +67,25 @@ func TestLandingSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+// AC2 (story sto_454b688c): the confirm step shows the host label and the
+// principal asked for, escaped, with Approve and Deny posting the code in
+// the form body; the sign-in step offers only the sign-in link.
+func TestDevicePage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Device(rec, 200, DeviceView{Step: DeviceConfirm, Action: "/device", Principal: "bob", CSRF: "tok", UserCode: "BCDF-GHJK", Host: "<b>box</b>", Asked: "worker"})
+	body := rec.Body.String()
+	for _, want := range []string{"&lt;b&gt;box&lt;/b&gt;", "<strong>worker</strong>", `value="approve"`, `value="deny"`, `name="user_code" value="BCDF-GHJK"`, `name="csrf" value="tok"`, `method="post" action="/device"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC2: confirm page lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "<b>box</b>") {
+		t.Error("AC2: the host label is not escaped")
+	}
+	rec = httptest.NewRecorder()
+	Device(rec, 200, DeviceView{Step: DeviceSignIn, SignIn: "/auth/login?next=/device"})
+	if body := rec.Body.String(); !strings.Contains(body, `href="/auth/login?next=/device"`) || strings.Contains(body, "<form") {
+		t.Errorf("AC2: sign-in step:\n%s", body)
+	}
+}

@@ -71,6 +71,7 @@ func open(dir string, reset bool) (*Store, error) {
 	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
 		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
+	r.principal = m.Principal
 	return &Store{remote: r, Principal: m.Principal, Timeout: 10 * time.Second}, nil
 }
 

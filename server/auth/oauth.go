@@ -65,7 +65,8 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                s.Base + AuthorizePath,
 		"token_endpoint":                        s.Base + TokenPath,
 		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code"},
+		"grant_types_supported":                 []string{"authorization_code", DeviceGrantType},
+		"device_authorization_endpoint":         s.Base + DeviceAuthorizationPath,
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
 	})
@@ -167,6 +168,8 @@ type TokenResponse struct {
 	TokenType   string `json:"token_type"`
 	ExpiresIn   int64  `json:"expires_in"`
 	Principal   string `json:"principal,omitempty"`
+	Kind        string `json:"kind,omitempty"` // person or device
+	Host        string `json:"host,omitempty"` // a device grant's host label
 }
 
 // Token is POST /oauth/token for the authorization_code grant. A code
@@ -193,8 +196,13 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if form.Get("grant_type") != "authorization_code" {
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code")
+	switch form.Get("grant_type") {
+	case "authorization_code":
+	case DeviceGrantType:
+		s.deviceToken(w, form)
+		return
+	default:
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and "+DeviceGrantType)
 		return
 	}
 	invalid := func(reason string) {
@@ -230,7 +238,7 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 	} else if ok {
 		principal = b.Principal
 	}
-	token, err := s.Store.IssueToken(c.Account, "person", AccessTTL)
+	token, err := s.Store.IssueToken(c.Account, KindPerson, AccessTTL)
 	if err != nil {
 		s.logf("token request failed: issue token: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -241,5 +249,5 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.logf("access token issued for principal %q", principal)
 	}
-	writeJSON(w, http.StatusOK, TokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second), Principal: principal})
+	writeJSON(w, http.StatusOK, TokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second), Principal: principal, Kind: KindPerson})
 }

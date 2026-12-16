@@ -75,7 +75,9 @@ OAuth authorization server:
 | `GET /.well-known/oauth-protected-resource/v1` | RFC 9728 metadata of the resource `<base>/v1`: `resource`, `authorization_servers` = `[<base>]`, `satelle_client_id` = `satelle-cli` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer` = `<base>`, the authorization and token endpoints, `code_challenge_methods_supported` = `["S256"]` |
 | `GET /oauth/authorize` | Public client `satelle-cli` only: `response_type=code`, a non-empty `state`, PKCE `S256`, `resource` = `<base>/v1` and a `redirect_uri` of exactly `http://127.0.0.1:PORT/callback`; anything else answers 400 and never reaches the provider. A valid request starts the upstream sign-in (the same flow cookie and checks as `/auth/login`), and the callback returns a single-use code with `state` unchanged to the CLI's loopback listener |
-| `POST /oauth/token` | `authorization_code` only: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`). It returns an opaque access token lasting 12h and `principal`, the principal the account is bound to |
+| `POST /oauth/device_authorization` | RFC 8628 for `satelle-cli` (story 05): `resource` = `<base>/v1`, `host` (the machine's label) and optionally `principal` (the principal asked for; else the approving person's own). Returns `device_code`, `user_code` (`XXXX-XXXX`), `verification_uri` = `<base>/device`, `expires_in` (600) and `interval` (5). Pending requests are held in memory only |
+| `GET`/`POST /device` | The code-entry page. `GET` only renders (a sign-in link that returns here, or the code form); a code is looked up, approved or denied only by `POST` with the session's CSRF token and `Origin` = `<base>`. The page shows the host label and the principal asked for. A person approves their own principal; only a person with role owner approves an agent principal; nobody approves another person. 5 wrong or unknown codes from one session or account lock it out with 429 for 15 minutes |
+| `POST /oauth/token` | `authorization_code`, and the device code grant (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or once approved a device grant: an access token of kind `device` for the principal, with its host label, lasting 30 days until story 02 adds refresh). `authorization_code`: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`). It returns an opaque access token lasting 12h and `principal`, the principal the account is bound to |
 
 Codes and access tokens are stored under `/data/auth/` only as their SHA-256
 digests and never logged. Access tokens are not refreshed or revoked at the
@@ -86,6 +88,7 @@ principal still receives a token, which `/v1` answers with 403
 On a person's machine:
 
     satelle login "$URL" [--no-browser] [--ca FILE]   # opens the browser (or prints the URL); HTTPS unless loopback
+    satelle login "$URL" --device [--as worker]       # the browser is elsewhere: approve the printed code at <base>/device
     satelle sync
     satelle logout "$URL"                             # deletes this machine's entry
 

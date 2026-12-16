@@ -17,6 +17,7 @@ FORMAT
     satelle hub init URL [--ca FILE]           # sign-in hub awaiting its owner, no local ledger: start it blank
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
+    satelle login [URL] --device [--as PRINCIPAL]   # the browser is elsewhere: approve a code at <base>/device
     satelle logout [URL] [--as PRINCIPAL]          # delete that hubs.toml entry
     satelle sync                               # pull now, replay pending observations
     satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
@@ -35,6 +36,12 @@ first verified sign-in with SATELLE_DEV_OWNER_EMAIL binds SATELLE_DEV_OWNER_PRIN
 and init answers 503 awaiting owner, and login stores the credential without joining. The owner then runs
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is
 no seed token.
+
+A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
+satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs
+in at that page in any browser, enters the code and approves. A person approves only their own principal (no
+--as); only an owner approves an agent principal; nobody approves another person. The device grant is the
+hubs.toml entry of kind device for that principal, beside any other entry on the machine.
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive

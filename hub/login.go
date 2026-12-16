@@ -68,6 +68,9 @@ type Discovery struct {
 	Issuer                string
 	AuthorizationEndpoint string
 	TokenEndpoint         string
+	// DeviceAuthorizationEndpoint is RFC 8628's, empty when the
+	// authorization server offers no device sign-in.
+	DeviceAuthorizationEndpoint string
 }
 
 func getJSON(ctx context.Context, c *http.Client, endpoint string, v any) error {
@@ -121,6 +124,7 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		Issuer                string   `json:"issuer"`
 		AuthorizationEndpoint string   `json:"authorization_endpoint"`
 		TokenEndpoint         string   `json:"token_endpoint"`
+		DeviceEndpoint        string   `json:"device_authorization_endpoint"`
 		Methods               []string `json:"code_challenge_methods_supported"`
 	}
 	if err := getJSON(ctx, c, asURL, &as); err != nil {
@@ -138,6 +142,12 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		}
 	}
 	d.AuthorizationEndpoint, d.TokenEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint
+	if as.DeviceEndpoint != "" {
+		if _, err := CheckLoginURL(as.DeviceEndpoint); err != nil {
+			return d, fmt.Errorf("authorization server endpoint: %w", err)
+		}
+		d.DeviceAuthorizationEndpoint = as.DeviceEndpoint
+	}
 	return d, nil
 }
 
@@ -281,7 +291,11 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	select {
 	case res = <-cb.done:
 	case <-wait.Done():
-		return Credential{}, fmt.Errorf("sign-in not completed: %w", wait.Err())
+		if ctx.Err() != nil {
+			return Credential{}, fmt.Errorf("sign-in not completed: %w", ctx.Err())
+		}
+		return Credential{}, fmt.Errorf("sign-in not completed: the browser did not reach this machine's loopback callback within %s; "+
+			"to sign in from a machine whose browser is elsewhere, run satelle login %s --device", timeout, HubURL(l.Hub))
 	}
 	if res.err != nil {
 		return Credential{}, res.err
@@ -309,37 +323,65 @@ func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, 
 		"client_id":     {d.ClientID},
 		"resource":      {d.Resource},
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", d.TokenEndpoint, strings.NewReader(form.Encode()))
+	tr, err := postToken(ctx, c, d.TokenEndpoint, form)
 	if err != nil {
 		return Credential{}, err
+	}
+	if tr.Error != "" {
+		return Credential{}, fmt.Errorf("token request refused: %s %s", tr.status, tr.Error)
+	}
+	return tr.credential(d.Resource, KindPerson)
+}
+
+// tokenReply is a token endpoint's answer, successful or an error.
+type tokenReply struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int64  `json:"expires_in"`
+	Principal   string `json:"principal"`
+	Kind        string `json:"kind"`
+	Host        string `json:"host"`
+	Error       string `json:"error"`
+	status      string
+}
+
+// postToken posts form to the token endpoint. An OAuth error reply comes
+// back with Error set and no Go error.
+func postToken(ctx context.Context, c *http.Client, endpoint string, form url.Values) (tokenReply, error) {
+	var tr tokenReply
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return tr, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
-		return Credential{}, fmt.Errorf("token request: %w", err)
+		return tr, fmt.Errorf("token request: %w", err)
 	}
 	defer resp.Body.Close()
-	var tr struct {
-		AccessToken string `json:"access_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresIn   int64  `json:"expires_in"`
-		Principal   string `json:"principal"`
-		Error       string `json:"error"`
-	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tr); err != nil {
-		return Credential{}, fmt.Errorf("token request: %s: invalid reply", resp.Status)
+		return tr, fmt.Errorf("token request: %s: invalid reply", resp.Status)
 	}
-	if resp.StatusCode != http.StatusOK || tr.Error != "" {
-		return Credential{}, fmt.Errorf("token request refused: %s %s", resp.Status, tr.Error)
+	tr.status = resp.Status
+	if resp.StatusCode != http.StatusOK && tr.Error == "" {
+		return tr, fmt.Errorf("token request refused: %s", resp.Status)
 	}
+	return tr, nil
+}
+
+// credential is the hubs.toml entry of a successful reply.
+func (tr tokenReply) credential(resource, kind string) (Credential, error) {
 	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
 		return Credential{}, errors.New("token request: no bearer token in the reply")
 	}
 	if tr.Principal == "" {
 		return Credential{}, errors.New("signed in, but this account is " + ErrNotMember.Error())
 	}
-	cred := Credential{Resource: d.Resource, Principal: tr.Principal, Kind: KindPerson, AccessToken: tr.AccessToken}
+	if tr.Kind != "" && tr.Kind != kind {
+		return Credential{}, fmt.Errorf("token request: a grant of kind %q, want %q", tr.Kind, kind)
+	}
+	cred := Credential{Resource: resource, Principal: tr.Principal, Kind: kind, Host: tr.Host, AccessToken: tr.AccessToken}
 	if tr.ExpiresIn > 0 {
 		cred.Expires = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
 	}

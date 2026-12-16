@@ -35,6 +35,8 @@ Hub (satelle help sync)
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
     satelle login [URL] [--no-browser] [--ca FILE]  sign in to a hosted hub (hubs.toml); joins an unjoined checkout
                                                    (not a hub awaiting its owner: seed or init it)
+    satelle login [URL] --device [--as PRINCIPAL]  sign in a machine whose browser is elsewhere: prints a code and
+                                                   <base>/device; a person approves it in any browser (RFC 8628)
     satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
