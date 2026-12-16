@@ -210,7 +210,45 @@ func WritePointer(worktree string, p Pointer) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(gd, pointerName), p)
+	if err := writeJSON(filepath.Join(gd, pointerName), p); err != nil {
+		return err
+	}
+	_ = WriteFactoryPointer(worktree, p.Project)
+	return nil
+}
+
+const factoryPointerName = "satelle-factory.json"
+
+type FactoryPointer struct {
+	Project string `json:"project"`
+}
+
+func WriteFactoryPointer(checkout, project string) error {
+	cd, err := gitx.CommonDir(checkout)
+	if err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(cd, factoryPointerName), FactoryPointer{Project: project})
+}
+
+func ReadFactoryPointer(dir string) (FactoryPointer, string, bool) {
+	top, err := gitx.TopLevel(dir)
+	if err != nil {
+		return FactoryPointer{}, "", false
+	}
+	cd, err := gitx.CommonDir(top)
+	if err != nil {
+		return FactoryPointer{}, "", false
+	}
+	b, err := os.ReadFile(filepath.Join(cd, factoryPointerName))
+	if err != nil {
+		return FactoryPointer{}, "", false
+	}
+	var p FactoryPointer
+	if json.Unmarshal(b, &p) != nil || p.Project == "" {
+		return FactoryPointer{}, "", false
+	}
+	return p, top, true
 }
 
 // ReadPointer returns the pointer of the work tree holding dir, if it has one.

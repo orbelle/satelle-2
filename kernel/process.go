@@ -181,7 +181,10 @@ func (m Member) Selects(workflow string) bool {
 	return false
 }
 
-type Hook struct{ Mode Mode }
+type Hook struct {
+	Mode              Mode
+	ContextLimitBytes int `toml:"context_limit_bytes" json:",omitempty"`
+}
 
 type AgentDeclarations struct {
 	Agents  map[string]Agent

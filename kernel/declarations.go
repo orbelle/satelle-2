@@ -63,6 +63,10 @@ func (p Process) declarations() Diagnostics {
 	}
 	for _, h := range names(p.Hooks) {
 		out = append(out, diagnoseMode(repoFile, "hooks."+h+".mode", p.Hooks[h].Mode)...)
+		if p.Hooks[h].ContextLimitBytes < 0 {
+			out = append(out, diagnostic(repoFile, "hooks."+h+".context_limit_bytes", "context limit must not be negative",
+				"the hook cannot tell whether the constitution fits its session-start context", "set a positive byte count measured for the harness, or leave it unset for no limit"))
+		}
 	}
 	if p.Jidoka.Repeat < 0 || p.Jidoka.Refusals < 0 {
 		out = append(out, diagnostic(repoFile, "jidoka", "jidoka limits must not be negative", "repeat faults cannot be counted", "set repeat and refusals to zero or a positive count"))

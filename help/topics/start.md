@@ -129,7 +129,7 @@ workflows) and the release train it drives (stations with action = "select", "me
 satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
 its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
-satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
+satelle work (kernel loop), resume, cancel, escape, and the agent commands run and attach.
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
