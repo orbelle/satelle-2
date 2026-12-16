@@ -341,7 +341,7 @@ func (p Process) diagnoseDriverReload() Diagnostics {
 		case trigger != ReloadBinary && trigger != ReloadPolicy:
 			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("unknown reload trigger %q", trigger),
 				"satelle serve cannot tell when to re-execute itself",
-				"list binary (its executable changed) and/or policy (the applied [driver] restart changed), or leave reload unset to never re-execute"))
+				"list binary (its executable changed) and/or policy (the applied [driver] restart changed), or set reload = [] to turn re-execution off (unset reload means [\"binary\", \"policy\"])"))
 		case seen[trigger]:
 			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("reload trigger %q is listed twice", trigger),
 				"the declaration is ambiguous", "list each trigger once"))

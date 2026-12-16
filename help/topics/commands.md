@@ -94,7 +94,8 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    it starts nothing new, renews each live session's lease once,
                                                    leaves the sessions running for the next serve to adopt and
                                                    exits 0.
-                                                   With [driver] reload it re-executes itself between sweeps
+                                                   By default ([driver] reload unset: binary and policy; reload
+                                                   = [] opts out) it re-executes itself between sweeps
                                                    when its executable's content changes (binary) or the applied
                                                    restart changes (policy), after verifying the new file and
                                                    letting the train pass and reviews settle; live sessions are
