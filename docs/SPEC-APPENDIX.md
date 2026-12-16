@@ -400,7 +400,7 @@ Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker
 | 14 Delivery, goals | delivery.go isolation verdicts (194-240) and coverage; dispatch.go:71-72 idles while a candidate is held | Candidates on Git branches with trigger and lock; reuse the verdicts; extract a culprit and rebuild below min; replace a held candidate instead of idling; land by release pull request |
 | 15 Andon | factory/decision.go: four modes, scopes, receipts (48-67) | requests.toml, request files, screening with rounds, caps, waiting state |
 | 16 Monitor | cmd/satelle/views.go: a report only (37-57) | satelle tui and --json frame |
-| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (home, auth, web UI, workspaces, hosted /v1, MCP); shared ledger and protocol packages; separate release identities (appendix J) |
+| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (public pages, auth, factories, web UI, hosted /v1, MCP; SPEC 17.4); shared ledger and protocol packages; separate release identities (appendix J) |
 | 18 CLI | main.go: init, install-hook, hook, agent-hooks, check-agent, bind-agent, commission, diagnose, configure, example, commission-example, do, status, report, work, preview, stage, rollback | The section 18 set. Removed: do, bind-agent, install-hook, agent-hooks, check-agent, example, commission-example, configure, commission, diagnose, report, work -adapter, preview, stage, rollback |
 | doctor | factory/adopt.go previews, stages and rolls back schema 1 to 2 adoption (29-39); no doctor checks | doctor checks and --fix for machine-local repairs; no adoption of v2.1 state (G13 proposed for removal, decision 4) |
 
@@ -743,7 +743,7 @@ per-repo harness wiring; doctor; ID prefixes; most substrate content, as packs (
 | Parking rounds, block-breaker task, orchestrator review | 1.x | Rounds raise a fault; delegated recovery; the driver replaces the orchestrator. |
 | User-level hooks, auto-mode guidance, epic, update and upgrade | 1.x | Hooks per repo; goal replaces epic; doctor and install replace update. |
 | cmd/satelle-server-2 as a third binary; a separate server repository | v2, 1.x | Protocol changes landed twice. Two binaries from one repository share the packages (SPEC 17). |
-| Projects, intake projects, item migration between projects; rev 1's outbound link with an intent queue | 1.x, rev 1 | A workspace holds factories; satelle.dev is a factory's hub or not involved. |
+| Projects, intake projects, item migration between projects; rev 1's outbound link with an intent queue | 1.x, rev 1 | No workspaces: the server's factory replaces them (SPEC 17.4.1); satelle.dev is a factory's hub or not involved; 1.x stories are imported once (17.4.7). |
 
 ## Appendix J. Module layout and releases (section 17)
 
@@ -751,7 +751,7 @@ One Go module, github.com/orbelle/satelle/v2. Packages move from today's tree as
 a freeze.
 
     cmd/satelle/       binary satelle: the CLI, serve (local hub and driver), work, tui, hooks
-    cmd/satelle-dev/   binary satelle-dev: home page, auth, web UI, workspaces, hosted /v1 hub, MCP
+    cmd/satelle-dev/   binary satelle-dev: public pages, auth, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
     kernel/            workflow interpreter, Diagnose, validate errors and advisories (no I/O)
     ledger/            store, events, hash chain, snapshot fold, blobs (from factory/store.go)
     protocol/          /v1 types, handler, client, credentials, protocol version (from pool/)
@@ -759,7 +759,7 @@ a freeze.
     policy/            TOML at a Git revision; packs/<name>/ embedded
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
-    server/ (accounts, workspaces, web, mcp)  satelle-dev only
+    server/ (accounts, factories, web, mcp)  satelle-dev only
 
 Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/; cmd/satelle-dev
 imports nothing under driver/, gate/, hook/, gitx/ or tui/. Both import ledger/, protocol/, policy/ and frame/, so a
@@ -802,6 +802,7 @@ Numbers in parentheses are SPEC sections.
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
                satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
+               satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]   the owner: 1.x stories, once (SPEC 17.4.7)
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)
