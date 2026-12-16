@@ -124,8 +124,12 @@ func shim(event, head string) string {
 // Manifest records exactly what Install wrote (appendix A.9), so uninstall
 // removes by exact match only.
 type Manifest struct {
-	Harness string         `json:"harness"`
-	Policy  string         `json:"policy"` // applied revision, empty for a blank install
+	Harness string `json:"harness"`
+	// Policy is the digest of the rules generated from the policy
+	// (Rules.Digest), empty for a blank install. It is not the revision: the
+	// manifest is committed with the policy it was generated from, and a
+	// commit cannot name itself.
+	Policy  string         `json:"policy"`
 	Hooks   []ManifestHook `json:"hooks"`
 	Allow   []Entry        `json:"allow"`
 	Deny    []string       `json:"deny"`
@@ -205,31 +209,91 @@ func inside(dir, path string) bool {
 // Install merges Satelle's registration into the repository's
 // .claude/settings.json and writes the manifest. It keeps unrelated keys,
 // replaces only entries the previous manifest lists, and refuses a handler of
-// ours that the manifest does not own. Rules are regenerated from the policy
-// given, so call it again (or from policy apply) when the revision changes.
+// ours that the manifest does not own. Rules are generated from the policy
+// given (Render), so call it again when the policy changes: in a process
+// story's worktree, whose commit then carries the two files with the policy.
+// The launch settings (runtime, never tracked) are written only for an
+// applied revision.
 func Install(o InstallOptions) (InstallResult, error) {
 	if err := checkRoot(o); err != nil {
 		return InstallResult{}, err
 	}
 	res := InstallResult{Settings: settingsPath(o.Root), Manifest: manifestPath(o.Root)}
-	cfg, existed, err := readSettings(res.Settings)
+	settings, err := readOptional(res.Settings)
 	if err != nil {
 		return res, err
 	}
-	old, err := readManifest(o.Root)
+	manifest, err := readOptional(res.Manifest)
 	if err != nil {
 		return res, err
+	}
+	g, err := render(settings, manifest, o.Policy, o.Origin, res.Settings, res.Manifest)
+	if err != nil {
+		return res, err
+	}
+	res.Skipped = g.Skipped
+	if o.Policy != nil && o.Policy.Revision != "" {
+		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
+			return res, err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(res.Settings), 0o755); err != nil {
+		return res, err
+	}
+	if err := os.MkdirAll(filepath.Dir(res.Manifest), 0o755); err != nil {
+		return res, err
+	}
+	if err := writeFile(res.Settings, g.Settings); err != nil {
+		return res, err
+	}
+	return res, writeFile(res.Manifest, g.Manifest)
+}
+
+// SettingsFile and ManifestFile are the files Install generates, relative to
+// the repository root (slash-separated, as Git names them).
+const (
+	SettingsFile = ".claude/settings.json"
+	ManifestFile = ".satelle/harness/claude.manifest"
+)
+
+// Generated is the content Install writes to the two generated files.
+type Generated struct {
+	Settings []byte
+	Manifest []byte
+	Skipped  []string // generated rules already present by hand (never deleted)
+}
+
+// Render computes, reading and writing no file, what Install writes given the
+// current content of the settings file and the manifest (nil: absent) and the
+// policy (nil: a blank install). The result depends only on these, never on
+// the commit holding them, so it is a fixed point: rendering its own output
+// again gives the same bytes. That is what lets a process story commit the
+// files with the policy they were generated from, and validate and policy
+// apply check them (Drift).
+func Render(settings, manifest []byte, p *policy.Policy, origin string) (Generated, error) {
+	return render(settings, manifest, p, origin, SettingsFile, ManifestFile)
+}
+
+func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, manifestName string) (Generated, error) {
+	var g Generated
+	cfg, err := parseSettings(settings, settingsName)
+	if err != nil {
+		return g, err
+	}
+	old, err := parseManifest(manifest, manifestName)
+	if err != nil {
+		return g, err
 	}
 	if old != nil {
 		removeEntries(cfg, *old)
 	}
 	if conflict := ownedElsewhere(cfg); conflict != "" {
-		return res, fmt.Errorf("%s already registers %q, which Satelle did not write; remove it or run satelle uninstall first", res.Settings, conflict)
+		return g, fmt.Errorf("%s already registers %q, which Satelle did not write; remove it or run satelle uninstall first", settingsName, conflict)
 	}
-	m := Manifest{Harness: "claude", Created: !existed || old != nil && old.Created}
+	m := Manifest{Harness: "claude", Created: settings == nil || old != nil && old.Created}
 	hooks := object(cfg, "hooks")
 	events := Events
-	if o.Policy != nil {
+	if p != nil {
 		events = AppliedEvents
 	}
 	for _, ev := range events {
@@ -238,17 +302,17 @@ func Install(o InstallOptions) (InstallResult, error) {
 		hooks[ev] = append(array(hooks[ev]), map[string]any{"hooks": []any{handler}})
 		m.Hooks = append(m.Hooks, ManifestHook{Event: ev, Command: cmd})
 	}
-	if o.Policy != nil {
-		rules, err := Generate(o.Policy, o.Origin)
+	if p != nil {
+		rules, err := Generate(p, origin)
 		if err != nil {
-			return res, fmt.Errorf("auto-mode generation failed: %w", err)
+			return g, fmt.Errorf("auto-mode generation failed: %w", err)
 		}
-		m.Policy = rules.Revision
+		m.Policy = rules.Digest()
 		perms := object(cfg, "permissions")
 		have := func(key, rule string) bool { return slices.Contains(strs(perms[key]), rule) }
 		for _, e := range rules.Allow {
 			if have("allow", e.Rule) {
-				res.Skipped = append(res.Skipped, e.Rule)
+				g.Skipped = append(g.Skipped, e.Rule)
 				continue
 			}
 			perms["allow"] = append(array(perms["allow"]), e.Rule)
@@ -256,14 +320,11 @@ func Install(o InstallOptions) (InstallResult, error) {
 		}
 		for _, d := range rules.Deny {
 			if have("deny", d) {
-				res.Skipped = append(res.Skipped, d)
+				g.Skipped = append(g.Skipped, d)
 				continue
 			}
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
-		}
-		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
-			return res, err
 		}
 	}
 	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
@@ -276,24 +337,38 @@ func Install(o InstallOptions) (InstallResult, error) {
 	for _, d := range m.Deny {
 		m.Bytes += len(d)
 	}
-	out, err := marshal(cfg)
+	if g.Settings, err = marshal(cfg); err != nil {
+		return g, err
+	}
+	g.Manifest, err = marshal(m)
+	return g, err
+}
+
+// Drift names the generated files (SettingsFile, ManifestFile) whose content
+// differs from what Render makes of it under p: the files a process story
+// must regenerate (satelle install --harness claude in its worktree) and
+// commit with the policy. checked is false when there is nothing to hold to
+// the policy: no manifest, or a blank install's (no policy has been generated
+// into it yet; the first apply generates it and the owner commits it).
+func Drift(settings, manifest []byte, p *policy.Policy, origin string) (drift []string, checked bool, err error) {
+	m, err := parseManifest(manifest, ManifestFile)
 	if err != nil {
-		return res, err
+		return []string{ManifestFile}, true, err
 	}
-	if err := os.MkdirAll(filepath.Dir(res.Settings), 0o755); err != nil {
-		return res, err
+	if m == nil || m.Policy == "" {
+		return nil, false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(res.Manifest), 0o755); err != nil {
-		return res, err
-	}
-	mj, err := marshal(m)
+	g, err := Render(settings, manifest, p, origin)
 	if err != nil {
-		return res, err
+		return nil, true, err
 	}
-	if err := writeFile(res.Settings, out); err != nil {
-		return res, err
+	if !bytes.Equal(g.Settings, settings) {
+		drift = append(drift, SettingsFile)
 	}
-	return res, writeFile(res.Manifest, mj)
+	if !bytes.Equal(g.Manifest, manifest) {
+		drift = append(drift, ManifestFile)
+	}
+	return drift, true, nil
 }
 
 // Uninstall removes exactly the entries the manifest lists. A file Satelle
@@ -340,42 +415,57 @@ func Installed(root string) (bool, error) {
 }
 
 func readManifest(root string) (*Manifest, error) {
-	b, err := os.ReadFile(manifestPath(root))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	b, err := readOptional(manifestPath(root))
 	if err != nil {
 		return nil, err
 	}
+	return parseManifest(b, manifestPath(root))
+}
+
+// readOptional reads a file, nil when it does not exist.
+func readOptional(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+func parseManifest(b []byte, name string) (*Manifest, error) {
+	if b == nil {
+		return nil, nil
+	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", manifestPath(root), err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return &m, nil
 }
 
 func readSettings(path string) (map[string]any, bool, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]any{}, false, nil
-	}
+	b, err := readOptional(path)
 	if err != nil {
 		return nil, false, err
 	}
+	cfg, err := parseSettings(b, path)
+	return cfg, b != nil, err
+}
+
+func parseSettings(b []byte, name string) (map[string]any, error) {
 	cfg := map[string]any{}
 	if len(bytes.TrimSpace(b)) > 0 {
 		if err := json.Unmarshal(b, &cfg); err != nil {
-			return nil, true, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", path, err)
+			return nil, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", name, err)
 		}
 	}
 	for _, k := range []string{"hooks", "permissions"} {
 		if v, ok := cfg[k]; ok {
 			if _, ok := v.(map[string]any); !ok {
-				return nil, true, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", path, k)
+				return nil, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", name, k)
 			}
 		}
 	}
-	return cfg, true, nil
+	return cfg, nil
 }
 
 func marshal(v any) ([]byte, error) {

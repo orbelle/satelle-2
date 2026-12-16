@@ -50,8 +50,9 @@ from every member that declares the full command set of the workflow (its runner
 placed on by its own workflow name, the member's category route (members.<m>.workflows), its default_workflow or the
 sole workflow of its kind. Runners whose origin is this repository or whose default or category route it is are preferred when there are any; every distinct template of a command gets a
 rule. validate reports a workflow no member can run in full before apply.
-install also warns when a file it wrote is ignored by Git, such as .claude/ in a user-level ignore. After policy
-apply regenerates the rules it lists the tracked generated files that changed, to commit with the next change.
+install also warns when a file it wrote is ignored by Git, such as .claude/ in a user-level ignore. A tracked
+generated file that differs from what the tree's policy would generate is drift: satelle validate and satelle policy
+apply refuse it until a process story runs satelle install --harness claude and commits the files.
 
 FORMAT (.satelle/satelle.toml)
 
@@ -71,5 +72,8 @@ that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, a
 STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe or enforce as the applied
 policy says; enforce refuses file-tool writes for claude only (grok, pi and cursor arrive at stage 15). satelle
 escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
-hold after jidoka.refusals refusals (SPEC 9.5) is not built. satelle policy apply regenerates an installed harness's
-rules from the newly applied revision.
+hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
+that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story
+worktree install generates from the worktree's policy, satelle validate refuses harness drift, and satelle policy
+apply never writes them in the control checkout (it refuses a drifted revision). Only a blank install's manifest,
+at the first apply, is still regenerated in place.

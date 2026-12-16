@@ -1,6 +1,8 @@
 package hook
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -173,6 +175,17 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 			"Never push to main or master, from any station: not as main, master, HEAD:main, HEAD:master or refs/heads/main. Landing merges a pull request; it never pushes main."),
 	}
 	return r, nil
+}
+
+// Digest identifies the rules a settings file carries (its allow and deny
+// entries): the manifest records it, so the tracked files depend on what the
+// policy generates and not on the commit that holds them.
+func (r Rules) Digest() string {
+	b, _ := json.Marshal(struct {
+		Allow []Entry  `json:"allow"`
+		Deny  []string `json:"deny"`
+	}{r.Allow, r.Deny})
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(b))
 }
 
 func short(rev string) string {
