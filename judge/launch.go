@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -73,21 +74,9 @@ func WritePrompt(dir, prompt string) (string, error) {
 // --settings is additive: also disable project and local settings. Supply
 // these options before any -- separator, allowing the A.1 placeholder.
 func (s *Session) claudeSettings(settings string) error {
-	if len(s.Launch) == 0 {
-		return errors.New("missing Claude launch argv")
-	}
-	args := []string{s.Launch[0], "--setting-sources", "user", "--settings", "{settings}"}
-	for rest := s.Launch[1:]; len(rest) > 0; rest = rest[1:] {
-		switch {
-		case len(rest) > 1 && rest[0] == "--settings" && rest[1] == "{settings}":
-			rest = rest[1:]
-		case rest[0] == "--settings={settings}":
-		case rest[0] == "--settings", strings.HasPrefix(rest[0], "--settings="),
-			rest[0] == "--setting-sources", strings.HasPrefix(rest[0], "--setting-sources="):
-			return errors.New("Satelle supplies Claude review settings and setting sources")
-		default:
-			args = append(args, rest[0])
-		}
+	args, err := kernel.ClaudeReviewLaunch(s.Launch)
+	if err != nil {
+		return err
 	}
 	s.Launch, s.Settings = args, settings
 	return nil
@@ -199,4 +188,20 @@ func permissions(dir string, restore bool) error {
 		}
 		return os.Chmod(name, info.Mode().Perm()&^0222)
 	})
+}
+
+// ProbeLaunch launches a reviewer's exact launch as a review attempt does
+// (Headless: direct exec, the same environment filtering, the prompt by
+// {prompt}, {prompt_file} or stdin as the template says), in dir, for
+// satelle doctor --agents --live. A Claude reviewer gets the review
+// settings as an attempt does. ctx bounds it.
+func ProbeLaunch(ctx context.Context, name string, a kernel.Agent, session, dir, prompt, reviewSettings string) ([]byte, int, error) {
+	s := Session{Name: session, Agent: name, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
+		PromptDir: filepath.Dir(dir), Contract: "Print only the line the prompt asks for."}
+	if a.Harness == "claude" {
+		if err := s.claudeSettings(reviewSettings); err != nil {
+			return nil, -1, err
+		}
+	}
+	return Headless{}.Launch(ctx, s)
 }
