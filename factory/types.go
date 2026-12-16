@@ -73,6 +73,10 @@ type AppliedPolicy struct {
 		Repeat             int
 		Window, Correction string
 	} `json:",omitempty"`
+	// OpenLimit is the applied [flow] open_limit: how many stories may be
+	// open before story new by an agent is deferred. Zero (no key) is no
+	// limit; there is no default.
+	OpenLimit int `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
 	// Hooks are the effective hook modes per harness at apply ([hooks.<h>]

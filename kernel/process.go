@@ -33,6 +33,26 @@ type Repository struct {
 	}
 	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
 	Driver Driver
+	// Flow is the [flow] table: the factory's limit on open work. Nil (no
+	// table) sets no limit; the kernel holds no default for it.
+	Flow *FlowSettings `json:",omitempty"`
+}
+
+// FlowSettings is the [flow] table of satelle.toml.
+type FlowSettings struct {
+	// OpenLimit is how many stories may be open (neither done nor
+	// cancelled, parked stories included) before story new by an agent
+	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
+	// zero and negative values, so a declared limit is always positive.
+	OpenLimit *int `toml:"open_limit" json:",omitempty"`
+}
+
+// OpenLimit is the declared limit on open work, 0 when none is declared.
+func (r Repository) OpenLimit() int {
+	if r.Flow == nil || r.Flow.OpenLimit == nil {
+		return 0
+	}
+	return *r.Flow.OpenLimit
 }
 
 // Driver is the [driver] table of satelle.toml.

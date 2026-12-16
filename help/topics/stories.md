@@ -12,6 +12,14 @@ file's front matter as id = "...". Commit the file with its ID so the tracked st
 file is raised once: the same id, the same path or the same content is refused. On a ledger that lacks the ID a
 file carries (a fresh machine), the story is raised under that ID.
 
+LIMIT ON OPEN WORK: when the applied satelle.toml sets [flow] open_limit = N and N or more stories are open
+(neither done nor cancelled, parked included), story new by an agent principal raises nothing: it exits 2 naming
+the limit and the count, records flow.deferred with the file's path and content digest, and leaves the file
+unchanged. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
+story names in its dependencies are raised as with no limit. satelle status lists the deferred files still
+waiting, oldest first; raise one with story new FILE once stories are done or cancelled below the limit
+(satelle help workflows).
+
 The story's shape is substrate, not kernel. Every ## section becomes a field named after its heading in lower
 case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.
 A kind's shape (kinds/<kind>.toml) says which sections are required and what they must match, which section
