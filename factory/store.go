@@ -82,7 +82,7 @@ func (s *State) recordEpoch(actor, op, subject, station string, epoch uint64, ev
 // names the epoch of the subject's live lease, if any.
 func (s *State) event(actor, kind, op, subject, station, evidence string) Event {
 	e := Event{Actor: actor, ActorKind: kind, Session: s.origin.Session, Host: s.origin.Host,
-		At: time.Now().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
+		At: s.wallNow().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
 	if e.Host == "" {
 		e.Host = hostname()
 	}
@@ -90,6 +90,20 @@ func (s *State) event(actor, kind, op, subject, station, evidence string) Event 
 		e.Epoch = it.Lease.Epoch
 	}
 	return e
+}
+
+// wallNow is the time events are stamped with: the factory's EventClock
+// when set (parity suites), else the wall clock.
+func (s *State) wallNow() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+// newID mints an item ID with the factory's Entropy when set, else crypto/rand.
+func (s *State) newID(prefix string) (string, error) {
+	return ledger.NewIDFrom(s.entropy, prefix, func(id string) bool { return s.Items[id] != nil })
 }
 
 // append chains an already attributed event onto the ledger.
@@ -152,6 +166,14 @@ var OwnerRoles = []string{"owner", "operator", "intake"}
 // init as principal owner: a person with roles owner and operator, mapped to
 // their OS user. Still no workflow, gate, skill, agent or request policy.
 func InitOwned(dir, factoryName string, owner Owner) (*Factory, error) {
+	s, err := ownedState(factoryName, owner)
+	if err != nil {
+		return nil, err
+	}
+	return createState(dir, s)
+}
+
+func ownedState(factoryName string, owner Owner) (*State, error) {
 	if strings.TrimSpace(owner.Name) == "" {
 		return nil, errors.New("init needs the name of the person running it")
 	}
@@ -169,7 +191,7 @@ func InitOwned(dir, factoryName string, owner Owner) (*Factory, error) {
 	s.record(owner.Name, "init", factoryName, "", mustJSON(map[string]any{"hub": hub, "schema": Schema}))
 	s.record(owner.Name, "principal.add", owner.Name, "", mustJSON(map[string]any{
 		"kind": ledger.KindPerson, "roles": OwnerRoles, "os_user": owner.OSUser}))
-	return createState(dir, s)
+	return s, nil
 }
 
 // Commission is a one-time host operation, not a remote command or a
@@ -227,9 +249,16 @@ func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
 
 // integrityOf is the digest State.Integrity must hold for s.
 func integrityOf(s *State) string {
+	_, head := ledger.Head(s.Events)
+	return integrityAt(s, head)
+}
+
+// integrityAt is the digest of s (without its events) bound to head, the
+// hash of the chain's last event; a store checks a commit with it.
+func integrityAt(s *State, head string) string {
 	c := *s
 	c.Events, c.Integrity = nil, ""
-	return snapshotDigest(s, &c)
+	return snapshotDigest(head, &c)
 }
 
 // The trial's schema-3 snapshots predate the Jidoka and Requests structs.
@@ -254,15 +283,15 @@ func trialSeal(s *State) bool {
 		Policy   trialPolicy
 		Accepted map[string]Acceptance `json:",omitempty"`
 	}{&c, trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
-	return s.Integrity == snapshotDigest(s, old)
+	_, head := ledger.Head(s.Events)
+	return s.Integrity == snapshotDigest(head, old)
 }
 
-func snapshotDigest(s *State, fold any) string {
+func snapshotDigest(head string, fold any) string {
 	b, err := json.Marshal(fold)
 	if err != nil {
 		panic(err) // JSON data types only
 	}
-	_, head := ledger.Head(s.Events)
 	h := sha256.New()
 	h.Write([]byte(head))
 	h.Write(b)
@@ -304,27 +333,33 @@ func checkIntegrity(s *State) error {
 }
 
 func createState(dir string, s *State) (*Factory, error) {
+	if err := createIn(NewFileStore(dir), s); err != nil {
+		return nil, err
+	}
+	return &Factory{Dir: dir}, nil
+}
+
+// createIn commits a new ledger's whole chain and its sealed state to an
+// empty store: a commit after the zero head.
+func createIn(store LedgerStore, s *State) error {
 	seal(s)
 	if err := validateState(s); err != nil {
-		return nil, err
+		return err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	f := &Factory{Dir: dir}
-	err := f.locked(true, func() error {
-		if _, err := os.Lstat(filepath.Join(dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("factory %s already exists", dir)
-		}
-		return f.save(s)
-	})
+	return store.Commit(Head{}, s.Events, sealedState(s))
+}
+
+// InitOwnedIn installs a blank ledger like InitOwned in an empty store. The
+// factory it returns writes through store.
+func InitOwnedIn(store LedgerStore, factoryName string, owner Owner) (*Factory, error) {
+	s, err := ownedState(factoryName, owner)
 	if err != nil {
 		return nil, err
 	}
-	return f, nil
+	if err := createIn(store, s); err != nil {
+		return nil, err
+	}
+	return &Factory{Store: store}, nil
 }
 
 func Open(dir string) (*Factory, error) {
@@ -357,27 +392,10 @@ func ReadSnapshot(dir string) (*State, error) {
 
 // Snapshot reads and validates the ledger. A schema 2 ledger is upgraded in
 // memory only; the file changes at the next write (see update).
+// It reads through the factory's store: the full State at its head.
 func (f *Factory) Snapshot() (*State, error) {
-	s, _, err := f.snapshot()
+	s, _, err := loadFull(f.ledger())
 	return s, err
-}
-
-func (f *Factory) snapshot() (*State, bool, error) {
-	s, err := ReadSnapshot(f.Dir)
-	if err != nil {
-		return nil, false, err
-	}
-	upgraded := false
-	if s.Schema == LegacySchema {
-		upgradeLegacy(s)
-		upgraded = true
-	} else if err := checkIntegrity(s); err != nil {
-		return nil, false, err
-	}
-	if err := validateState(s); err != nil {
-		return nil, false, err
-	}
-	return s, upgraded, nil
 }
 
 func validateState(s *State) error {
@@ -499,11 +517,15 @@ func validateState(s *State) error {
 
 // Lock a stable inode, not the state file (which is atomically replaced).
 func (f *Factory) locked(create bool, fn func() error) error {
+	return lockDir(f.Dir, create, fn)
+}
+
+func lockDir(dir string, create bool, fn func() error) error {
 	flags := os.O_RDWR
 	if create {
 		flags |= os.O_CREATE
 	}
-	lock, err := os.OpenFile(filepath.Join(f.Dir, "lock"), flags, 0600)
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), flags, 0600)
 	if err != nil {
 		return err
 	}
@@ -514,60 +536,14 @@ func (f *Factory) locked(create bool, fn func() error) error {
 	return fn()
 }
 
+// update runs fn as one factory transaction through the factory's store
+// (see transact). The file store holds its lock for the whole transaction.
 func (f *Factory) update(fn func(*State) error) error {
-	return f.locked(false, func() error {
-		if target, err := f.RetiredTo(); err != nil {
-			return err
-		} else if target != "" {
-			return fmt.Errorf("local writer retired to %s; join the hub", target)
-		}
-		// Joining never converts an old local ledger into another authority.
-		// Legacy callers must not write a shadow history beside a replica.
-		if _, err := os.Lstat(filepath.Join(f.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("joined replica: submit the command to the hub")
-		}
-		s, upgraded, err := f.snapshot()
-		if err != nil {
-			return err
-		}
-		if f.Guard != nil {
-			if err := f.Guard(s); err != nil {
-				return err
-			}
-		}
-		s.origin = f.Origin
-		if upgraded {
-			if s.HubID == "" {
-				if s.HubID, err = ledger.NewHubID(); err != nil {
-					return err
-				}
-			}
-			s.record("satelle", "ledger.upgrade", s.HubID, "", mustJSON(map[string]any{
-				"from": LegacySchema, "to": Schema, "hub": s.HubID}))
-		}
-		seal(s)
-		result := fn(s)
-		var stop refusal
-		if result != nil && !errors.As(result, &stop) {
-			return result
-		}
-		if err := validateState(s); err != nil {
-			return err
-		}
-		if err := f.save(s); err != nil {
-			return err
-		}
-		return result
-	})
-}
-
-func (f *Factory) save(s *State) error {
-	s.Integrity = integrityOf(s)
-	b, err := json.Marshal(s)
-	if err != nil {
-		return err
+	store := f.ledger()
+	if x, ok := store.(exclusive); ok {
+		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
 	}
-	return install(filepath.Join(f.Dir, "state.json"), b, false)
+	return f.transact(store, fn)
 }
 
 // Publishing is retryable across a crash between the external effect and

@@ -151,8 +151,11 @@ func TestBuiltinChecksTakeNoSlot(t *testing.T) {
 			t.Fatalf("%s under a held host check slot: %+v", r.Gate, r)
 		}
 	}
-	if results[3].QueuedMS >= QueueWait.Milliseconds() || time.Since(start) > 10*time.Second {
-		t.Fatalf("named resource check queued on the host slot: %+v", results[3])
+	// Queued on the held host slot, the command check would give up at
+	// QueueWait as a queue wait; its outcome, not its admission latency
+	// (which host load stretches), shows it took only its own resource's slot.
+	if r := results[3]; r.Result != "pass" || r.Cause != "" || time.Since(start) > 10*time.Second {
+		t.Fatalf("named resource check queued on the host slot: %+v", r)
 	}
 	// A builtin after a command check runs with that check's slot released.
 	unitFirst := []check{checks[3], checks[2]}
