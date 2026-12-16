@@ -1,7 +1,8 @@
 // Package auth is satelle-dev's sign-in (SPEC 17.3): an OIDC relying party
 // of the upstream identity provider, accounts keyed on (namespace, subject),
-// bindings from account to principal, browser sessions and opaque bearer
-// tokens. Everything lives under the volume's auth/ directory, beside the
+// bindings from account to principal, browser sessions, opaque bearer tokens
+// and device requests. The records live either under the volume's auth/
+// directory (Open) or in one Postgres database (OpenPostgres), beside the
 // ledger and never in it, so identities and emails never replicate.
 package auth
 
@@ -9,14 +10,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
@@ -53,21 +49,40 @@ type Binding struct {
 // A device grant (kind device) names the principal it acts as and the host
 // label of the machine holding it; Account is then the person who approved
 // it, and the grant acts as Principal whatever that account is bound to.
+//
+// A lease grant (kind lease) is an agent session's credential: it acts as
+// Principal only on Item at Epoch, while that lease is live (SPEC 17.3,
+// 22.5 decision 2). Dispatcher is the driver principal whose device grant
+// was exchanged for it, and Account and Host are that grant's.
 type Grant struct {
-	Account   string    `json:"account"`
-	Kind      string    `json:"kind"`
-	Principal string    `json:"principal,omitempty"`
-	Host      string    `json:"host,omitempty"`
-	Created   time.Time `json:"created"`
-	Expires   time.Time `json:"expires"`
+	Account    string `json:"account"`
+	Kind       string `json:"kind"`
+	Principal  string `json:"principal,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Item       string `json:"item,omitempty"`
+	Epoch      uint64 `json:"epoch,omitempty"`
+	Dispatcher string `json:"dispatcher,omitempty"`
+	// Parent is a lease grant's device grant (its ID, as Grants lists it):
+	// revoking that grant ends the lease credentials minted from it.
+	Parent  string    `json:"parent,omitempty"`
+	Created time.Time `json:"created"`
+	Expires time.Time `json:"expires"`
 }
 
-// Grant kinds: a person's sign-in, a browser session and a device grant.
+// Grant kinds: a person's sign-in, a browser session, a device grant and
+// an agent session's lease credential.
 const (
 	KindPerson  = "person"
 	KindBrowser = "browser"
 	KindDevice  = "device"
+	KindLease   = "lease"
 )
+
+// LeaseGrantTTL bounds a lease credential's record. The credential is
+// refused as soon as its lease is fenced, released or expires, whatever
+// this says, and lives on while the lease is renewed; the bound only lets
+// the record lapse.
+const LeaseGrantTTL = 7 * 24 * time.Hour
 
 // Code is a CLI authorization code's record: its account and the request it
 // answers. Only the code's SHA-256 names it.
@@ -96,23 +111,59 @@ const (
 	SessionTTL = 12 * time.Hour
 )
 
-// Store holds accounts, bindings, sessions and tokens under Dir (the
-// volume's auth/ directory). Secrets are stored only as SHA-256 digests.
+// Store holds accounts, bindings, sessions, tokens, codes and device
+// requests, in files under Dir (the volume's auth/ directory, Open) or in
+// Postgres (OpenPostgres). Secrets are stored only as SHA-256 digests. The
+// checks, expiries and secrets are the Store's, so both kinds of store
+// behave alike; a backend only keeps the records.
 type Store struct {
-	Dir string
+	Dir string // the auth/ directory of a file store; "" in Postgres
 	Now func() time.Time
-	mu  sync.Mutex
+	b   backend
 }
 
-// Open creates the store's directories (mode 0700) under dir.
-func Open(dir string) (*Store, error) {
-	for _, sub := range []string{"accounts", "bindings", "tokens", "sessions", "codes"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
-			return nil, err
-		}
-	}
-	return &Store{Dir: dir}, nil
+// backend keeps the records of a Store. Grants live in one of two buckets,
+// tokens (access tokens) and sessions (browser sessions), named by the
+// SHA-256 of their secret.
+type backend interface {
+	// saveAccount stores a, keeping the Created of a stored account, and
+	// returns what it stored.
+	saveAccount(a Account) (Account, error)
+	binding(account string) (Binding, bool, error)
+	bindings() ([]Binding, error)
+	// bindOwner adds b unless an owner is bound, b's account is bound or
+	// b's principal is bound to another account; atomically, so concurrent
+	// attempts bind at most one.
+	bindOwner(b Binding) (bool, error)
+	putGrant(bucket, id string, g Grant) error
+	grant(bucket, id string) (Grant, bool, error)
+	grants(bucket string) ([]GrantRecord, error)
+	deleteGrant(bucket, id string) (bool, error)
+	putCode(id string, c Code) error
+	// takeCode removes and returns a code: it is taken at most once.
+	takeCode(id string) (Code, bool, error)
+	// devices runs fn with the device requests and wrong-code counts held
+	// exclusively, and keeps its changes only when fn succeeds.
+	devices(fn func(deviceTx) error) error
+	close() error
 }
+
+const (
+	bucketTokens   = "tokens"
+	bucketSessions = "sessions"
+)
+
+// Open opens a file store under dir, creating its directories (mode 0700).
+func Open(dir string) (*Store, error) {
+	b, err := openFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{Dir: dir, b: b}, nil
+}
+
+// Close releases the store's database connections; a file store has none.
+func (s *Store) Close() error { return s.b.close() }
 
 func (s *Store) now() time.Time {
 	if s.Now != nil {
@@ -134,93 +185,26 @@ func newSecret(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b[:]), nil
 }
 
-func (s *Store) write(path string, v any) error {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-func read(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, v)
-}
-
 // SaveAccount records a sign-in of a, keeping its first creation time.
 func (s *Store) SaveAccount(a Account) (Account, error) {
 	if a.Namespace == "" || a.Subject == "" {
 		return a, errors.New("account needs a namespace and subject")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	path := filepath.Join(s.Dir, "accounts", a.Key()+".json")
-	var old Account
-	if err := read(path, &old); err == nil {
-		a.Created = old.Created
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return a, err
-	}
 	now := s.now().UTC()
-	if a.Created.IsZero() {
-		a.Created = now
-	}
-	a.LastSignIn = now
-	return a, s.write(path, a)
+	a.Created, a.LastSignIn = now, now
+	return s.b.saveAccount(a)
 }
 
 // Binding returns the binding of an account key, if any.
 func (s *Store) Binding(account string) (Binding, bool, error) {
-	var b Binding
 	if !validKey(account) {
-		return b, false, nil
+		return Binding{}, false, nil
 	}
-	err := read(filepath.Join(s.Dir, "bindings", account+".json"), &b)
-	if errors.Is(err, os.ErrNotExist) {
-		return b, false, nil
-	}
-	return b, err == nil, err
+	return s.b.binding(account)
 }
 
 // Bindings lists every binding.
-func (s *Store) Bindings() ([]Binding, error) {
-	entries, err := os.ReadDir(filepath.Join(s.Dir, "bindings"))
-	if err != nil {
-		return nil, err
-	}
-	var out []Binding
-	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !validKey(name) {
-			continue
-		}
-		var b Binding
-		if err := read(filepath.Join(s.Dir, "bindings", e.Name()), &b); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, nil
-}
+func (s *Store) Bindings() ([]Binding, error) { return s.b.bindings() }
 
 // Owner returns the bound owner, if one is bound.
 func (s *Store) Owner() (Binding, bool, error) {
@@ -238,30 +222,19 @@ func (s *Store) Owner() (Binding, bool, error) {
 
 // BindOwner binds account to principal as the owner, unless an owner is
 // already bound, the account is bound, or the principal is bound to another
-// account. It reports whether it bound.
+// account. It reports whether it bound. Of concurrent attempts, from one
+// machine or several, at most one binds.
 func (s *Store) BindOwner(account, principal string) (bool, error) {
 	if !validKey(account) || principal == "" {
 		return false, errors.New("binding needs an account and a principal")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	all, err := s.Bindings()
-	if err != nil {
-		return false, err
-	}
-	for _, b := range all {
-		if b.Owner || b.Account == account || b.Principal == principal {
-			return false, nil
-		}
-	}
-	b := Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()}
-	return true, s.write(filepath.Join(s.Dir, "bindings", account+".json"), b)
+	return s.b.bindOwner(Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
 }
 
 // IssueToken mints an opaque access token for an account, stored only as
 // its SHA-256. The CLI's token endpoint (/oauth/token) issues through it.
 func (s *Store) IssueToken(account, kind string, ttl time.Duration) (string, error) {
-	return s.issue("tokens", AccessPrefix, Grant{Account: account, Kind: kind}, ttl)
+	return s.issue(bucketTokens, AccessPrefix, Grant{Account: account, Kind: kind}, ttl)
 }
 
 // GrantRecord is a stored access grant as a listing shows it: ID is the
@@ -272,25 +245,15 @@ type GrantRecord struct {
 }
 
 // Grants lists the stored access grants, live or not, by creation time.
-func (s *Store) Grants() ([]GrantRecord, error) {
-	entries, err := os.ReadDir(filepath.Join(s.Dir, "tokens"))
-	if err != nil {
-		return nil, err
+func (s *Store) Grants() ([]GrantRecord, error) { return s.b.grants(bucketTokens) }
+
+// Revoke deletes the access grant whose ID (as Grants lists it) is id, so
+// its token no longer authenticates. It reports whether there was one.
+func (s *Store) Revoke(id string) (bool, error) {
+	if !validKey(id) {
+		return false, nil
 	}
-	var out []GrantRecord
-	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !validKey(name) {
-			continue
-		}
-		var g Grant
-		if err := read(filepath.Join(s.Dir, "tokens", e.Name()), &g); err != nil {
-			return nil, err
-		}
-		out = append(out, GrantRecord{ID: name, Grant: g})
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
-	return out, nil
+	return s.b.deleteGrant(bucketTokens, id)
 }
 
 // IssueCode mints a single-use CLI authorization code for c (CodeTTL),
@@ -305,7 +268,7 @@ func (s *Store) IssueCode(c Code) (string, error) {
 	}
 	now := s.now().UTC()
 	c.Created, c.Expires = now, now.Add(CodeTTL)
-	if err := s.write(filepath.Join(s.Dir, "codes", digest(secret)+".json"), c); err != nil {
+	if err := s.b.putCode(digest(secret), c); err != nil {
 		return "", err
 	}
 	return secret, nil
@@ -314,17 +277,11 @@ func (s *Store) IssueCode(c Code) (string, error) {
 // RedeemCode spends a code: whatever happens next, the code never redeems
 // again. It fails for an unknown, already used or expired code.
 func (s *Store) RedeemCode(secret string) (Code, error) {
-	var c Code
 	if !strings.HasPrefix(secret, CodePrefix) || len(secret) != len(CodePrefix)+64 {
-		return c, errors.New("unknown authorization code")
+		return Code{}, errors.New("unknown authorization code")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	path := filepath.Join(s.Dir, "codes", digest(secret)+".json")
-	if err := read(path, &c); err != nil {
-		return c, errors.New("unknown or already used authorization code")
-	}
-	if err := os.Remove(path); err != nil {
+	c, ok, err := s.b.takeCode(digest(secret))
+	if err != nil || !ok {
 		return c, errors.New("unknown or already used authorization code")
 	}
 	if !s.now().Before(c.Expires) {
@@ -335,7 +292,7 @@ func (s *Store) RedeemCode(secret string) (Code, error) {
 
 // StartSession mints a browser session for an account.
 func (s *Store) StartSession(account string) (string, error) {
-	return s.issue("sessions", SessionPrefix, Grant{Account: account, Kind: KindBrowser}, SessionTTL)
+	return s.issue(bucketSessions, SessionPrefix, Grant{Account: account, Kind: KindBrowser}, SessionTTL)
 }
 
 // IssueDeviceToken mints the access token of a device grant (SPEC 17.3):
@@ -344,10 +301,35 @@ func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Durat
 	if principal == "" {
 		return "", errors.New("a device grant needs a principal")
 	}
-	return s.issue("tokens", AccessPrefix, Grant{Account: account, Kind: KindDevice, Principal: principal, Host: host}, ttl)
+	return s.issue(bucketTokens, AccessPrefix, Grant{Account: account, Kind: KindDevice, Principal: principal, Host: host}, ttl)
 }
 
-func (s *Store) issue(dir, prefix string, g Grant, ttl time.Duration) (string, error) {
+// IssueLeaseToken mints an agent session's lease credential (SPEC 17.3) in
+// exchange for device, the bearer of the driver principal's live device
+// grant: it acts as principal on item at epoch only, dispatched by that
+// driver principal, and ends when that device grant is revoked.
+func (s *Store) IssueLeaseToken(device, principal, item string, epoch uint64) (string, error) {
+	d, err := s.AccessGrant(device)
+	if err != nil {
+		return "", err
+	}
+	if d.Kind != KindDevice || d.Principal == "" {
+		return "", errors.New("only a device grant is exchanged for a lease credential")
+	}
+	if principal == "" || item == "" || epoch == 0 {
+		return "", errors.New("a lease credential needs a principal, an item and an epoch")
+	}
+	return s.issue(bucketTokens, AccessPrefix, Grant{Account: d.Account, Kind: KindLease, Principal: principal,
+		Host: d.Host, Item: item, Epoch: epoch, Dispatcher: d.Principal, Parent: digest(device)}, LeaseGrantTTL)
+}
+
+// AccessGrant returns the live access grant of bearer, or
+// hub.ErrUnauthenticated.
+func (s *Store) AccessGrant(bearer string) (Grant, error) {
+	return s.grant(bucketTokens, AccessPrefix, bearer)
+}
+
+func (s *Store) issue(bucket, prefix string, g Grant, ttl time.Duration) (string, error) {
 	if !validKey(g.Account) {
 		return "", errors.New("grant needs an account")
 	}
@@ -357,18 +339,18 @@ func (s *Store) issue(dir, prefix string, g Grant, ttl time.Duration) (string, e
 	}
 	now := s.now().UTC()
 	g.Created, g.Expires = now, now.Add(ttl)
-	if err := s.write(filepath.Join(s.Dir, dir, digest(secret)+".json"), g); err != nil {
+	if err := s.b.putGrant(bucket, digest(secret), g); err != nil {
 		return "", err
 	}
 	return secret, nil
 }
 
-func (s *Store) grant(dir, prefix, secret string) (Grant, error) {
-	var g Grant
+func (s *Store) grant(bucket, prefix, secret string) (Grant, error) {
 	if !strings.HasPrefix(secret, prefix) || len(secret) != len(prefix)+64 {
-		return g, hub.ErrUnauthenticated
+		return Grant{}, hub.ErrUnauthenticated
 	}
-	if err := read(filepath.Join(s.Dir, dir, digest(secret)+".json"), &g); err != nil {
+	g, ok, err := s.b.grant(bucket, digest(secret))
+	if err != nil || !ok {
 		return g, hub.ErrUnauthenticated
 	}
 	if !s.now().Before(g.Expires) {
@@ -379,19 +361,52 @@ func (s *Store) grant(dir, prefix, secret string) (Grant, error) {
 
 // Session returns the account key of a live browser session.
 func (s *Store) Session(secret string) (string, error) {
-	g, err := s.grant("sessions", SessionPrefix, secret)
+	g, err := s.grant(bucketSessions, SessionPrefix, secret)
 	return g.Account, err
 }
 
 // Authenticate is the hub.Authenticator of sign-in tokens: a live device
 // grant authenticates as its principal; a live token whose account is bound
 // authenticates as its principal; a live token of an
-// unbound account is hub.ErrNotMember; anything else hub.ErrUnauthenticated.
+// unbound account is hub.ErrNotMember; a lease credential is hub.ErrScoped,
+// so a surface that knows no scopes never accepts one; anything else
+// hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
-	g, err := s.grant("tokens", AccessPrefix, bearer)
-	if err != nil {
-		return "", err
+	principal, scope, err := s.AuthenticateScoped(bearer)
+	if err == nil && scope != nil {
+		return "", hub.ErrScoped
 	}
+	return principal, err
+}
+
+// AuthenticateScoped is Authenticate that also accepts a lease credential,
+// returning its principal and the lease it is bound to; the hub checks that
+// lease is live at every request (hub.Scope.Live).
+func (s *Store) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
+	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
+	if err != nil {
+		return "", nil, err
+	}
+	if g.Kind == KindLease {
+		if g.Principal == "" || g.Item == "" || g.Epoch == 0 || !validKey(g.Parent) {
+			return "", nil, hub.ErrUnauthenticated
+		}
+		// The device grant it was minted from must still be live: revoking
+		// the driver's grant ends its sessions' credentials at once.
+		d, ok, err := s.b.grant(bucketTokens, g.Parent)
+		if err != nil {
+			return "", nil, fmt.Errorf("read parent grant: %w", err)
+		}
+		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) {
+			return "", nil, hub.ErrUnauthenticated
+		}
+		return g.Principal, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
+	}
+	principal, err := s.principal(g)
+	return principal, nil, err
+}
+
+func (s *Store) principal(g Grant) (string, error) {
 	if g.Kind == KindDevice {
 		// A device grant acts as the principal its approval named; an agent
 		// principal is never bound to an account.

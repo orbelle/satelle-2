@@ -41,7 +41,8 @@ EXAMPLE (planned for stage 16; satelle pack is not in this binary)
 DIAGNOSTICS
 
 A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
-leaves no-process-route and no-andon; add kaikaku and andon (or write their files) to clear them. In this build,
+leaves no-process-route, no-andon and no-constitution; add kaikaku and andon (or write their files) to clear them
+(kaikaku ships a constitution.md template). In this build,
 jidoka-delivery's plan (outputs and tree-less agent) and pr (action = "rebase" with command = "pr", which opens
 a pull request) stations fail satelle validate because they are not built yet; release-train's actions (select,
 merge, isolate, land) are built and satelle serve performs them, so it validates clean.

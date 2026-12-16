@@ -3,10 +3,12 @@
 package judge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -51,15 +53,23 @@ type suite struct {
 
 	mu    sync.Mutex           // guards reset: a station's gates run concurrently
 	reset map[string]time.Time // agent -> the quota or cooldown reset it waits on
+
+	// weakening is what the weakening check reported on the presented
+	// revision: with findings, every approval gate needs a second
+	// reviewer (SPEC 13).
+	weakening []factory.Finding
 }
 
 type review struct {
-	def     kernel.Gate
-	roster  []string
-	skill   string
-	rubric  []string
-	timeout time.Duration
-	result  factory.CheckResult
+	def    kernel.Gate
+	roster []string
+	// backupOf maps each roster agent that is a declared backup of an
+	// entry to that entry: it judges only in its place.
+	backupOf map[string]string
+	skill    string
+	rubric   []string
+	timeout  time.Duration
+	result   factory.CheckResult
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -115,7 +125,8 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if p.Revision != pres.Policy || st.Next == "" || st.Wait != "" || st.Action != "" || st.Command != "" {
 		return Result{}, fmt.Errorf("%s needs a review station without a driver action", it.Station)
 	}
-	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{}}
+	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
+		weakening: s.WeakeningFindings(id, pres.Revision)}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -162,12 +173,14 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			return Result{}, errors.New("review inputs changed while queued")
 		}
 		x.state, s = current, current
+		// An agent unavailable until a known reset, whether it was
+		// performing or judging (agent.unavailable, or an earlier
+		// judge.unavailable), is not asked before it.
+		host, _ := os.Hostname()
 		for _, e := range s.Events {
-			if e.Operation == "judge.unavailable" {
-				var a factory.ReviewAttempt
-				if json.Unmarshal([]byte(e.Evidence), &a) == nil {
-					x.noteReset(a)
-				}
+			if u, ok := factory.UnavailableOf(e); ok && u.Reset != "" && factory.Cools(u.Cause) &&
+				(u.Scope != factory.ScopeHost || u.Host == "" || u.Host == host) {
+				x.noteReset(factory.ReviewAttempt{Agent: u.Agent, Reset: u.Reset})
 			}
 		}
 	}
@@ -264,6 +277,14 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 
 func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
 	g, roster := x.p.ReviewRoster(st, g)
+	second := ""
+	if g.Kind == "approval" && len(x.weakening) > 0 && g.Panel < factory.SecondApproval {
+		// A gate removed, weakened or demoted needs a second approval by a
+		// different reviewer, also of a family other than the performers'
+		// (the roster below excludes those): the panel grows to two.
+		g.Panel = factory.SecondApproval
+		second = " (the weakening report has findings, so a second approval is required)"
+	}
 	if g.Skill == "" {
 		g.Skill = st.Skill
 	}
@@ -283,27 +304,44 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		}
 	}
 	excluded := map[string]string{}
-	for _, agent := range roster {
+	// Each entry is followed in place by its declared backups, each legal
+	// by the same rules (SPEC 12.2, 22.3 decision 4): a backup of a
+	// performer's family is dropped as any entry is.
+	entries, backupOf := x.p.RosterWithBackups(roster)
+	r.backupOf = map[string]string{}
+	seats := map[string]bool{}
+	for _, agent := range entries {
 		a := x.p.Agents[agent]
+		prefix := ""
+		if of := backupOf[agent]; of != "" {
+			prefix = "backup of " + of + ": "
+		}
 		switch {
 		case a.Family == "" || families[a.Family]:
-			excluded[agent] = "performer or unknown family"
+			excluded[agent] = prefix + "performer or unknown family"
 		case x.state.Authority[agent].Person:
-			excluded[agent] = "person"
+			excluded[agent] = prefix + "person"
 		case g.Kind == "approval" && !x.hasRole(agent, g.Role):
-			excluded[agent] = "missing role " + g.Role
+			excluded[agent] = prefix + "missing role " + g.Role
 		case !slices.Contains(r.roster, agent):
 			r.roster = append(r.roster, agent)
+			if of := backupOf[agent]; of != "" {
+				r.backupOf[agent] = of
+			}
+			seats[cmp.Or(backupOf[agent], agent)] = true
 		}
 	}
-	if len(r.roster) < max(1, g.Panel) {
-		return r, fmt.Errorf("%s: roster %q cannot supply independent agents outside performer families with required role %q", name, g.Roster, g.Role)
+	// A backup fills its entry's seat, never another: a panel needs as
+	// many entries with a legal agent.
+	if len(seats) < max(1, g.Panel) {
+		return r, fmt.Errorf("%s: roster %q cannot supply %d independent agents outside performer families with required role %q%s", name, g.Roster, max(1, g.Panel), g.Role, second)
 	}
 	if g.Combine != "" && g.Combine != "all" {
 		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
 	}
 	// Do not reuse votes recorded before isolated launch and verdict channels.
 	b, _ := json.Marshal([]any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents})
+	roster = entries // the evidence lists the backups in their places
 	p := x.presentation
 	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
 		Roster: g.Roster, Candidates: roster, Excluded: excluded,

@@ -67,7 +67,8 @@ func snapshotOf(t *testing.T, project string) *factory.State {
 
 func eventsOf(s *factory.State, op, subject string) []string {
 	var out []string
-	for _, e := range s.Events {
+	obs, _ := s.Observations() // hook observations are in the observation log
+	for _, e := range obs {
 		if e.Operation == op && (subject == "" || e.Subject == subject) {
 			out = append(out, e.Evidence)
 		}
@@ -254,7 +255,11 @@ func TestHookFromWorktreeBindsTheSession(t *testing.T) {
 	hook("sess-a", "PreToolUse", "Write", filepath.Join(wt, ".satelle", "x.toml"))
 	hook("sess-b", "PreToolUse", "Write", filepath.Join(wt, "in-scope.go"))
 	var rules []string
-	for _, e := range snapshotOf(t, project).Events {
+	refusals, err := snapshotOf(t, project).Observations(factory.OpWouldRefuse) // in the observation log
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range refusals {
 		if e.Operation == factory.OpWouldRefuse {
 			var ev struct{ Rule string }
 			json.Unmarshal([]byte(e.Evidence), &ev)
@@ -485,7 +490,11 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 		t.Fatalf("the bound session's PostToolUse did not renew the lease: %d <= %d", got, aged)
 	}
 	var trips []string
-	for _, e := range s.Events {
+	hits, err := s.Observations(factory.OpTripwire) // in the observation log
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range hits {
 		if e.Operation == factory.OpTripwire && e.Subject == id {
 			trips = append(trips, e.Evidence)
 		}

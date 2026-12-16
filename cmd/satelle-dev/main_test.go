@@ -103,3 +103,36 @@ func TestServeEmptyVolume(t *testing.T) {
 		}
 	}
 }
+
+// AC2, AC4: serve reads SATELLE_DEV_DATABASE_URL and takes
+// --import-auth-files, which needs it; an unreachable database is a
+// startup error naming the variable, never a fallback to the files.
+func TestServeDatabaseSettings(t *testing.T) {
+	data := t.TempDir()
+	if _, err := factory.InitOwned(data, "test", factory.Owner{Name: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{
+		"SATELLE_DEV_BASE_URL":           "https://hub.example",
+		"SATELLE_DEV_OIDC_ISSUER":        "https://issuer.example",
+		"SATELLE_DEV_OIDC_CLIENT_ID":     "client",
+		"SATELLE_DEV_OIDC_CLIENT_SECRET": "secret",
+		"SATELLE_DEV_OIDC_NAMESPACE":     "ns",
+		"SATELLE_DEV_OWNER_EMAIL":        "bob@example.com",
+		"SATELLE_DEV_OWNER_PRINCIPAL":    "bob",
+	}
+	args := []string{"serve", "--addr", "127.0.0.1:0", "--behind-proxy", "--data", data, "--import-auth-files"}
+	var stderr bytes.Buffer
+	err := run(context.Background(), args, func(k string) string { return settings[k] }, &stderr, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "--import-auth-files") || !strings.Contains(err.Error(), "SATELLE_DEV_DATABASE_URL") {
+		t.Fatalf("AC4: --import-auth-files without a database: %v", err)
+	}
+	settings["SATELLE_DEV_DATABASE_URL"] = "postgres://satelle:hunter2-secret@127.0.0.1:1/satelle?connect_timeout=2"
+	err = run(context.Background(), args, func(k string) string { return settings[k] }, &stderr, &stderr)
+	if err == nil || !strings.HasPrefix(err.Error(), "SATELLE_DEV_DATABASE_URL: cannot connect to Postgres") {
+		t.Fatalf("AC2: an unreachable database: %v", err)
+	}
+	if strings.Contains(err.Error()+stderr.String(), "hunter2-secret") {
+		t.Fatalf("AC6: the password leaked: %v\n%s", err, stderr.String())
+	}
+}
