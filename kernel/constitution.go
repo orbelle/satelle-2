@@ -82,6 +82,54 @@ func (p Process) Composed(member string) []Constitution {
 	return out
 }
 
+// ConstitutionPrompt is the constitution section of every driven prompt
+// (SPEC 22.2 decision 4): the performer's, the judge's, the approver's and,
+// when it is built, the screener's (15.2). It holds the constitutions a
+// session of member receives (Composed: the factory's, then the member's
+// own), each under a heading naming its file, inside one "## Constitution"
+// section. The policy is the one loaded at the applied revision, so an
+// unapplied edit never reaches a prompt. A constitution with nothing to say
+// (empty, or unreadable front matter, which validate reports) gets no
+// heading; with none left the section is "", so a prompt carries no empty
+// heading. Another member's constitution is never included.
+func (p Process) ConstitutionPrompt(member string) string {
+	var cs []Constitution
+	for _, c := range p.Composed(member) {
+		if c.Invalid == "" && (c.Text != "" || c.Title != "" || c.Summary != "") {
+			cs = append(cs, c)
+		}
+	}
+	if len(cs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Constitution\n\n")
+	switch {
+	case len(cs) == 2:
+		fmt.Fprintf(&b, "The factory's constitution, then member %s's, at the applied policy: what the repository is, its boundaries and its standing rules.\n", cs[1].Member)
+	case cs[0].Member != "":
+		fmt.Fprintf(&b, "Member %s's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n", cs[0].Member)
+	default:
+		b.WriteString("The factory's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n")
+	}
+	for _, c := range cs {
+		fmt.Fprintf(&b, "\n### %s\n", c.File)
+		if c.Title != "" || c.Summary != "" {
+			b.WriteString("\n")
+		}
+		if c.Title != "" {
+			fmt.Fprintf(&b, "Title: %s\n", c.Title)
+		}
+		if c.Summary != "" {
+			fmt.Fprintf(&b, "Summary: %s\n", c.Summary)
+		}
+		if c.Text != "" {
+			fmt.Fprintf(&b, "\n%s\n", c.Text)
+		}
+	}
+	return b.String()
+}
+
 // diagnoseConstitutions checks the constitution files the policy carries:
 // each names a declared member, parses and fits the size limit; a policy
 // with workflows and no factory constitution is advised. Files that are not

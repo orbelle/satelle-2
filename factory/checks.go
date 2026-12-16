@@ -333,7 +333,9 @@ func freshVerdict(results []CheckResult) bool {
 }
 
 // approvedBy returns the approving reviewer agent(s) when a station's approval
-// gate passed (D7). A rejected approval in observe mode returns "".
+// gate passed (D7): every vote that approves in the gate's round, as the
+// review panel counts it (Approves), so from round 2 a vote whose findings
+// are all deferred approves. A rejected approval in observe mode returns "".
 func approvedBy(results []CheckResult) string {
 	var approvers []string
 	for _, r := range results {
@@ -341,7 +343,7 @@ func approvedBy(results []CheckResult) string {
 			continue
 		}
 		for _, a := range r.Reviews {
-			if a.Result == "pass" && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
+			if Approves(r.Round, a) && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
 				approvers = append(approvers, a.Agent)
 			}
 		}

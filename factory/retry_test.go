@@ -189,7 +189,12 @@ func TestStaleRetryWroteReportsTheCommit(t *testing.T) {
 			return f.RecordVerdict(id, "review", Verdict{Gate: "judge", Result: "wait", Cause: "judge gates not built"})
 		}},
 		{"DriverWait", func(f *Factory) (bool, error) { return f.DriverWait(id, "review", "no agent") }},
-		{"Observe", func(f *Factory) (bool, error) { return f.Observe(OpSessionSeen, id, map[string]string{}, true) }},
+		// A hook observation appends to the observation log, not the chain,
+		// so it has no transaction to race; an enforce refusal on an item
+		// stays in the chain (obslog_test.go).
+		{"Observe", func(f *Factory) (bool, error) {
+			return f.Observe(OpRefused, id, map[string]string{"harness": "claude"}, true)
+		}},
 		{"LaunchHold", func(f *Factory) (bool, error) { return f.LaunchHold(id, "review", "no executable", nil) }},
 		{"ReleaseLaunchHold", func(f *Factory) (bool, error) { return f.ReleaseLaunchHold(id, "fixed") }},
 		{"DriverHold", func(f *Factory) (bool, error) { return f.DriverHold(id, "review", "not built") }},

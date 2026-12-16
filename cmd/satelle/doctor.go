@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -63,11 +64,31 @@ func doctorCommand(args []string, g globals) error {
 		}
 		return doctorAgents(os.Stdout, repo, opts.Policy, *live, *timeout)
 	}
+	if cfg, err := readSettings(project); err == nil && cfg != nil {
+		serviceDoctor(os.Stdout, repo, cfg.Name)
+	}
 	err = hook.Doctor(os.Stdout, opts, probes)
 	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
 		fmt.Println(line)
 	}
-	return err
+	return errors.Join(err, checkObservations(os.Stdout, s))
+}
+
+// checkObservations verifies the hub's observation log against its own
+// chain of line hashes and the observe.anchor events in the ledger (SPEC
+// 9.4); a replica holds no log and checks nothing. A log that no longer
+// hashes to its anchors is reported as tampered, naming the first line,
+// and doctor exits non-zero.
+func checkObservations(w io.Writer, s *factory.State) error {
+	n, err := s.VerifyObservations()
+	if err != nil {
+		fmt.Fprintf(w, "observations: %v\n", err)
+		return err
+	}
+	if n > 0 {
+		fmt.Fprintf(w, "observations: %d lines in the observation log, chained and matching their anchors\n", n)
+	}
+	return nil
 }
 
 // printReload prints the applied policy's effective [driver] reload and
