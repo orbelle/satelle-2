@@ -360,8 +360,13 @@ func TestClaudeHookJudgesLargeWrite(t *testing.T) {
 // satelleExit runs satelle and returns its exit status and combined output.
 func (c *claudeRepo) satelleExit(args ...string) (int, string) {
 	c.t.Helper()
+	return c.satelleExitIn(c.root, args...)
+}
+
+func (c *claudeRepo) satelleExitIn(dir string, args ...string) (int, string) {
+	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
-	cmd.Dir = c.root
+	cmd.Dir = dir
 	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -408,6 +413,17 @@ func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 	if code, out := c.satelleExit("policy", "apply", "main"); code != 2 || !strings.Contains(out, "hook-promotion") {
 		t.Fatalf("apply without evidence: exit %d %s", code, out)
 	}
+	// A linked worktree of the control repository (a detached check worktree,
+	// as gate.Detached makes) has .satelle/ but no runtime: validate reads the
+	// control repository's ledger for the evidence.
+	linked := filepath.Join(filepath.Dir(c.root), "linked")
+	c.git("worktree", "add", "--quiet", "--detach", linked, "HEAD")
+	if _, err := os.Stat(filepath.Join(linked, ".satelle", "runtime")); !os.IsNotExist(err) {
+		t.Fatalf("the linked worktree must have no ledger of its own: %v", err)
+	}
+	if code, out := c.satelleExitIn(linked, "validate"); code != 2 || !strings.Contains(out, "0 runs recorded") {
+		t.Fatalf("validate in a linked worktree without evidence: exit %d %s", code, out)
+	}
 
 	// Seed observe evidence: 10 claude runs over 3 stories, every would-refuse classified.
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
@@ -440,6 +456,9 @@ func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 	}
 	if code, out := c.satelleExit("validate"); code != 0 {
 		t.Fatalf("validate with evidence: exit %d %s", code, out)
+	}
+	if code, out := c.satelleExitIn(linked, "validate"); code != 0 {
+		t.Fatalf("validate in a linked worktree with the control ledger's evidence: exit %d %s", code, out)
 	}
 	c.satelle(nil, "policy", "apply", "main")
 

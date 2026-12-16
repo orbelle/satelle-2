@@ -137,3 +137,32 @@ func TestEscapeRecordAndWindow(t *testing.T) {
 		t.Fatal("item escape scope or window")
 	}
 }
+
+// AC3: the ledger records each harness's effective hook mode at apply, and
+// only a recorded enforce skips the evidence check. A policy applied before
+// hook modes were recorded (top-level enforce, [hooks.claude] observe, nil
+// Hooks) reads as observe, so promoting claude still needs evidence.
+func TestLegacyAppliedPolicyIsNotEnforcing(t *testing.T) {
+	f := ownedLedger(t)
+	p := process(storyFlow("delivery", "sto"))
+	p.Mode = kernel.Enforce
+	p.Hooks = map[string]kernel.Hook{"claude": {Mode: kernel.Observe}}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	// Recorded effective: claude observe ([hooks.claude] wins), and no
+	// harness the apply did not check (grok under the top-level enforce).
+	s := mustState(t, f)
+	if len(s.Policy.Hooks) != 1 || s.Policy.Hooks["claude"].Mode != kernel.Observe || appliedHookMode(s.Policy, "grok") != kernel.Observe {
+		t.Fatalf("recorded effective modes: %+v", s.Policy.Hooks)
+	}
+	// The legacy shape: top-level enforce recorded, no hook modes.
+	s.Policy.Mode, s.Policy.Hooks = string(kernel.Enforce), nil
+	if ds := CheckHookPromotion(s, enforcing(process(storyFlow("delivery", "sto")))); len(ds) != 1 || !strings.Contains(ds[0].Message, "0 runs recorded") {
+		t.Fatalf("legacy applied policy must not count as enforcing: %v", ds)
+	}
+	s.Policy.Hooks = map[string]kernel.Hook{}
+	if ds := CheckHookPromotion(s, enforcing(process(storyFlow("delivery", "sto")))); len(ds) != 1 {
+		t.Fatalf("empty applied hooks must not count as enforcing: %v", ds)
+	}
+}

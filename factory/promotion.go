@@ -35,12 +35,38 @@ func HookMode(proc kernel.Process, harness string) kernel.Mode {
 	return kernel.EffectiveMode(proc.Mode, proc.Hooks[harness].Mode)
 }
 
-// appliedHookMode is the same for the applied policy as the ledger keeps it.
+// promotedHarnesses are the harnesses whose hook mode an apply checks and
+// records: claude (whose hooks run in this build) and every harness the
+// process names under [hooks].
+func promotedHarnesses(proc kernel.Process) []string {
+	declared := map[string]bool{"claude": true}
+	for h := range proc.Hooks {
+		declared[h] = true
+	}
+	return slices.Sorted(maps.Keys(declared))
+}
+
+// appliedHookModes are the effective hook modes an apply records, once
+// CheckHookPromotion has passed for each, so the ledger keeps what was
+// promoted rather than how it was written: a top-level mode alone, or one
+// recorded before this, never later reads as a promotion.
+func appliedHookModes(proc kernel.Process) map[string]kernel.Hook {
+	out := map[string]kernel.Hook{}
+	for _, h := range promotedHarnesses(proc) {
+		out[h] = kernel.Hook{Mode: HookMode(proc, h)}
+	}
+	return out
+}
+
+// appliedHookMode is a harness's hook mode as the ledger's applied policy
+// records it. Only a recorded effective enforce counts: a policy applied
+// before hook modes were recorded (nil or empty Hooks) passed no promotion
+// check, so it reads as observe whatever its top-level mode says.
 func appliedHookMode(p *AppliedPolicy, harness string) kernel.Mode {
-	if p == nil {
+	if p == nil || p.Hooks[harness].Mode != kernel.Enforce {
 		return kernel.Observe
 	}
-	return kernel.EffectiveMode(kernel.Mode(p.Mode), p.Hooks[harness].Mode)
+	return kernel.Enforce
 }
 
 // HookEvidence is one harness's observe evidence in the ledger.
@@ -128,12 +154,8 @@ func (s *State) Evidence(harness string) HookEvidence {
 // already enforcing under the applied policy is not promoted again. One
 // diagnostic per harness names every shortfall and its count.
 func CheckHookPromotion(s *State, proc kernel.Process) kernel.Diagnostics {
-	declared := map[string]bool{"claude": true}
-	for h := range proc.Hooks {
-		declared[h] = true
-	}
 	var out kernel.Diagnostics
-	for _, h := range slices.Sorted(maps.Keys(declared)) {
+	for _, h := range promotedHarnesses(proc) {
 		if HookMode(proc, h) != kernel.Enforce {
 			continue
 		}
