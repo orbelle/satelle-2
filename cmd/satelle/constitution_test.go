@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,7 +82,8 @@ func TestConstitutionCommandPrintsTheAppliedText(t *testing.T) {
 	}
 	want := "# Constitution at applied policy " + rev[:12] + "\n\n" +
 		"## .satelle/constitution.md\n\nTitle: Press\nSummary: The factory.\n\nApplied factory rules.\n\n" +
-		"## .satelle/members/satelle-2/constitution.md\n\nTitle: satelle-2\n\n# satelle-2\n\nApplied member rules.\n"
+		"## .satelle/members/satelle-2/constitution.md\n\nTitle: satelle-2\n\n# satelle-2\n\nApplied member rules.\n" +
+		"\nComposed: 189 bytes, 0 constitution-overlap advisories for member satelle-2.\n"
 	if out != want {
 		t.Fatalf("got\n%s\nwant\n%s", out, want)
 	}
@@ -150,5 +152,93 @@ func TestValidateRefusesAnUndeclaredMembersConstitution(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
+	}
+}
+
+const overlapRule = "Every change lands through a reviewed pull request, never a direct push."
+
+// overlapFactory is a factory whose member satelle-2 repeats a line of the
+// factory's constitution and shares another with member other.
+func overlapFactory(t *testing.T) (repo, runtime string) {
+	t.Helper()
+	const shared = "Run go test -race before every push, and never skip a failing test."
+	repo, runtime, _ = constitutionFactory(t, map[string]string{
+		"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n[members.other]\norigin = 'other'\n",
+		"constitution.md":                   "# Press\n\n- " + overlapRule + "\n",
+		"members/satelle-2/constitution.md": "# satelle-2\n\n- " + overlapRule + "\n- " + shared + "\n",
+		"members/other/constitution.md":     "# other\n\n" + shared + "\n",
+	})
+	return repo, runtime
+}
+
+// AC1, AC2: satelle validate reports constitution-overlap for a member line
+// repeating the factory's (both files, both lines, the text) and for a line
+// two members share (it belongs in the factory's), and passes as for any
+// advisory.
+func TestValidateAdvisesConstitutionOverlap(t *testing.T) {
+	repo, _ := overlapFactory(t)
+	t.Chdir(repo)
+	out, err := stdout(t, func() error { return validateCommand(nil) })
+	if err != nil {
+		t.Fatalf("validate: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"warning: .satelle/members/satelle-2/constitution.md:line 3: constitution-overlap: repeats .satelle/constitution.md line 3: \"" + overlapRule + "\"",
+		"warning: .satelle/members/satelle-2/constitution.md:line 4: constitution-overlap: repeats .satelle/members/other/constitution.md line 3:",
+		"warning: .satelle/members/other/constitution.md:line 3: constitution-overlap: repeats .satelle/members/satelle-2/constitution.md line 4:",
+		"the line belongs in the factory's constitution",
+		"satelle advisory accept 'constitution-overlap@.satelle/members/satelle-2/constitution.md:line 3'",
+		"valid: ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in\n%s", want, out)
+		}
+	}
+}
+
+// AC3: constitutions with no repeated line, and a factory with one
+// constitution only, draw no constitution-overlap.
+func TestValidateWithoutConstitutionOverlap(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"distinct": {
+			"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n",
+			"constitution.md":                   "# Press\n\n- " + overlapRule + "\n",
+			"members/satelle-2/constitution.md": "# satelle-2\n\n- satelle-2 is the binary that drives every factory session.\n",
+		},
+		"single": {
+			"satelle.toml":    "name = 'solo'\n[members.self]\norigin = 'here'\n",
+			"constitution.md": "# Solo\n\n- " + overlapRule + "\n- " + overlapRule + "\n",
+		},
+	} {
+		repo, _, _ := constitutionFactory(t, files)
+		t.Chdir(repo)
+		out, err := stdout(t, func() error { return validateCommand(nil) })
+		if err != nil || strings.Contains(out, "constitution-overlap") {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+	}
+}
+
+// AC5: satelle constitution --member M ends with the composed size in bytes
+// and the count of overlap advisories for that member.
+func TestConstitutionCommandStatesSizeAndOverlaps(t *testing.T) {
+	_, runtime := overlapFactory(t)
+	g := globals{dir: runtime}
+	for member, count := range map[string]int{"satelle-2": 2, "other": 1} {
+		out, err := stdout(t, func() error { return constitutionCommand([]string{"--member", member}, g) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		body := strings.SplitN(out, "\n\n", 2)[1]
+		composed := strings.TrimSuffix(body, "\n"+lines[len(lines)-1]+"\n")
+		want := fmt.Sprintf("Composed: %d bytes, %d constitution-overlap advisories for member %s.", len(composed), count, member)
+		if last := lines[len(lines)-1]; last != want {
+			t.Fatalf("%s: last line %q, want %q", member, last, want)
+		}
+	}
+	out, err := stdout(t, func() error { return constitutionCommand(nil, g) })
+	if err != nil || !strings.HasSuffix(out, "0 constitution-overlap advisories (the factory's constitution only).\n") {
+		t.Fatalf("factory only: %q, %v", out, err)
 	}
 }
