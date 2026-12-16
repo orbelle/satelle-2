@@ -313,6 +313,95 @@ func (st StoryFile) HasDigest(sum string) bool {
 	return ok && legacy == sum
 }
 
+// Finished is "done" or "cancelled" for a finished item, else "".
+func (it *Item) Finished() string {
+	switch {
+	case it.Cancelled:
+		return "cancelled"
+	case it.Done:
+		return StateDone
+	}
+	return ""
+}
+
+// Holds reports whether the story file st is still the story it was raised
+// as: it carries its id or, carrying none, content matching the digest
+// recorded at raising. story done writes back, and story archive deletes,
+// only a file that holds its story; the error says what the file holds
+// instead (another story, or content changed since it was raised).
+func (st StoryFile) Holds(it *Item) error {
+	switch {
+	case st.ID != "" && st.ID != it.ID:
+		return fmt.Errorf("now holds story %s, not %s", st.ID, it.ID)
+	case st.ID == "" && it.SourceDigest != "" && !st.HasDigest(it.SourceDigest):
+		return fmt.Errorf("no longer holds the story raised from it as %s (its content changed)", it.ID)
+	}
+	return nil
+}
+
+// StoryFromItem is the story file the ledger holds for a raised story, for
+// satelle story export: front matter id, title, member, workflow, origin,
+// category and tags, and the body as it was raised, from which every section
+// field and the criteria are derived again. An item raised with no body (a
+// jidoka correction story) gets each section field as its ## section: the
+// kind's declared sections first, in order, under their declared headings,
+// then the rest by name, with the criteria numbered 1., 2., ... as AC1, AC2.
+func StoryFromItem(it *Item, shape kernel.Shape) StoryFile {
+	st := StoryFile{ID: it.ID, Title: it.Fields["title"], Member: cmpOr(it.Member, "self"), Workflow: it.Workflow,
+		Origin: it.Fields["origin"], Category: it.Category, Tags: slices.Clone(it.Tags), Body: it.Fields["body"]}
+	if st.Body == "" {
+		st.Body = renderSections(it, shape)
+	}
+	if sections := parseSections(st.Body); len(sections) > 0 {
+		st.Sections = sections
+	}
+	return st
+}
+
+// renderSections writes an item's section fields as ## sections.
+func renderSections(it *Item, shape kernel.Shape) string {
+	headings := map[string]string{}
+	var order []string
+	for _, sec := range shape.Sections {
+		if f := kernel.SectionField(sec.Heading); f != "" && headings[f] == "" {
+			headings[f] = sec.Heading
+			order = append(order, f)
+		}
+	}
+	var rest []string
+	for f := range it.Fields {
+		if headings[f] == "" && !slices.Contains(kernel.ReservedFields, f) {
+			rest = append(rest, f)
+		}
+	}
+	slices.Sort(rest)
+	criteria := ""
+	if shape.Criteria != "" {
+		criteria = kernel.SectionField(shape.Criteria)
+	}
+	var parts []string
+	for _, f := range append(order, rest...) {
+		text := strings.TrimSpace(it.Fields[f])
+		if f == criteria && len(it.Criteria) > 0 {
+			var items []string
+			for i, c := range it.Criteria {
+				items = append(items, fmt.Sprintf("%d. %s", i+1, c.Text))
+			}
+			text = strings.Join(items, "\n")
+		}
+		if text == "" {
+			continue
+		}
+		heading := headings[f]
+		if heading == "" {
+			heading = strings.ReplaceAll(f, "-", " ")
+			heading = strings.ToUpper(heading[:1]) + heading[1:]
+		}
+		parts = append(parts, "## "+heading+"\n"+text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // Render writes the story back as a story file (used by tests and tools).
 func (st StoryFile) Render() []byte {
 	var b bytes.Buffer
@@ -493,7 +582,11 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			case st.ID != "" && id == st.ID:
 				return fmt.Errorf("story %s is already raised; the file carries its id", id)
 			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
-				return fmt.Errorf("%s was already raised as %s; write a new file for a new story", st.Source, id)
+				note := ""
+				if finished := other.Finished(); finished != "" {
+					note = fmt.Sprintf(" (%s; its file may have been archived, and satelle story export %s writes it out again)", finished, id)
+				}
+				return fmt.Errorf("%s was already raised as %s%s; a path is raised once: use a new file name for a new story", st.Source, id, note)
 			case st.HasDigest(other.SourceDigest):
 				return fmt.Errorf("the same story was already raised as %s", id)
 			}
