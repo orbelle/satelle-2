@@ -81,8 +81,14 @@ type env struct {
 // the configuration before it starts.
 func newEnv(t *testing.T, data string, cfg func(*server.Config)) *env {
 	t.Helper()
+	return newEnvWith(t, data, oidctest.New(t, clientID, clientSecret), cfg)
+}
+
+// newEnvWith is newEnv against the fixture issuer iss.
+func newEnvWith(t *testing.T, data string, iss *oidctest.Issuer, cfg func(*server.Config)) *env {
+	t.Helper()
 	e := &env{t: t, data: data, logs: &syncBuffer{}}
-	e.iss = oidctest.New(t, clientID, clientSecret)
+	e.iss = iss
 	e.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*e.handler.Load()).ServeHTTP(w, r)
 	}))

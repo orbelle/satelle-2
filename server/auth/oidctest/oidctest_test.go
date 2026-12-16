@@ -162,3 +162,121 @@ func TestTamperChangesAlgorithmAndClaims(t *testing.T) {
 		t.Fatalf("ES256 signature is %d bytes, want 64", len(sig))
 	}
 }
+
+// Story 01c: Clerk mode behaves as Clerk documents.
+func TestClerkMode(t *testing.T) {
+	iss := NewClerk(t, "cid", "sec")
+	d := getJSON(t, iss.URL+"/.well-known/openid-configuration")
+	if d["issuer"] != iss.URL || strings.HasSuffix(iss.URL, "/") {
+		t.Fatalf("issuer %v", d["issuer"])
+	}
+	list := func(k string) string {
+		b, _ := json.Marshal(d[k])
+		return string(b)
+	}
+	for k, want := range map[string]string{
+		"id_token_signing_alg_values_supported":          `["RS256"]`,
+		"claims_supported":                               `["aud","email","email_verified","exp","family_name","given_name","iat","iss","name","picture","preferred_username","sub"]`,
+		"code_challenge_methods_supported":               `["S256"]`,
+		"token_endpoint_auth_methods_supported":          `["client_secret_basic","none","client_secret_post"]`,
+		"authorization_response_iss_parameter_supported": `true`,
+	} {
+		if got := list(k); got != want {
+			t.Errorf("%s = %s, want %s", k, got, want)
+		}
+	}
+	if d["userinfo_endpoint"] == nil {
+		t.Error("no userinfo_endpoint")
+	}
+
+	keys := getJSON(t, d["jwks_uri"].(string))["keys"].([]any)
+	bits := map[string]int{}
+	for _, k := range keys {
+		m := k.(map[string]any)
+		n, _ := base64.RawURLEncoding.DecodeString(m["n"].(string))
+		if m["kty"] != "RSA" || m["use"] != "sig" || m["alg"] != "RS256" {
+			t.Errorf("key %v", m)
+		}
+		bits[m["kid"].(string)] = len(n) * 8
+	}
+	if len(keys) != 2 || bits[ClerkKid] != 2048 || bits[ClerkColonKid] != 3072 || !strings.Contains(ClerkColonKid, ":") {
+		t.Fatalf("jwks kids and sizes: %v", bits)
+	}
+
+	verifier := "verifier"
+	sum := sha256.Sum256([]byte(verifier))
+	resp, err := noFollow().Get(d["authorization_endpoint"].(string) + "?" + url.Values{
+		"client_id": {"cid"}, "response_type": {"code"}, "code_challenge_method": {"S256"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "redirect_uri": {"https://x/cb"},
+		"state": {"s"}, "nonce": {"n1"}, "max_age": {"0"}, "prompt": {"login"},
+	}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	back := loc.Query()
+	if back.Get("code") == "" || back.Get("state") != "s" || back.Get("iss") != iss.URL {
+		t.Fatalf("authorize redirected to %v", loc)
+	}
+	if iss.LastAuthorize().Get("prompt") != "login" {
+		t.Error("authorize request not recorded")
+	}
+
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {back.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {"https://x/cb"}}
+	req, _ := http.NewRequest("POST", d["token_endpoint"].(string), strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("cid", "sec")
+	tresp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tresp.Body.Close()
+	var body map[string]any
+	_ = json.NewDecoder(tresp.Body).Decode(&body)
+	access, refresh := iss.LastTokens()
+	if body["access_token"] != access || body["refresh_token"] != refresh || access == "" || refresh == "" || body["token_type"] == nil || body["expires_in"] != float64(86400) {
+		t.Fatalf("token response %v", body)
+	}
+	if tr := iss.LastTokenRequest(); !tr.Basic || tr.Form.Get("code_verifier") != verifier {
+		t.Errorf("token request %+v", tr)
+	}
+	parts := strings.Split(body["id_token"].(string), ".")
+	var hdr, claims map[string]any
+	h, _ := base64.RawURLEncoding.DecodeString(parts[0])
+	c, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	_ = json.Unmarshal(h, &hdr)
+	_ = json.Unmarshal(c, &claims)
+	if hdr["alg"] != "RS256" || hdr["kid"] != ClerkColonKid {
+		t.Errorf("header %v", hdr)
+	}
+	for _, k := range []string{"iss", "sub", "aud", "iat", "exp", "jti", "nonce", "email_verified", "name"} {
+		if _, ok := claims[k]; !ok {
+			t.Errorf("no %s claim", k)
+		}
+	}
+	for _, k := range []string{"auth_time", "azp", "email"} {
+		if _, ok := claims[k]; ok {
+			t.Errorf("claim %s present: %v", k, claims) // no identity set: no email
+		}
+	}
+	if _, ok := claims["aud"].(string); !ok || claims["exp"].(float64)-claims["iat"].(float64) != 86400 || claims["nonce"] != "n1" {
+		t.Errorf("claims %v", claims)
+	}
+	if _, ok := claims["email_verified"].(bool); !ok {
+		t.Errorf("email_verified %T", claims["email_verified"])
+	}
+}
+
+func TestEditDiscoveryAndTamperKid(t *testing.T) {
+	iss := New(t, "cid", "sec")
+	iss.EditDiscovery(func(d map[string]any) { d["claims_supported"] = []string{} })
+	if d := getJSON(t, iss.URL+"/.well-known/openid-configuration"); d["claims_supported"] == nil {
+		t.Fatalf("%v", d)
+	}
+	iss.TamperKid("other")
+	hdr, _ := base64.RawURLEncoding.DecodeString(strings.Split(iss.sign(map[string]any{}), ".")[0])
+	if !strings.Contains(string(hdr), `"kid":"other"`) {
+		t.Fatalf("%s", hdr)
+	}
+}
