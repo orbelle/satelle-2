@@ -163,7 +163,7 @@ func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, err
 	if n, err := io.Copy(io.Discard, stream); err != nil || n != 0 || fmt.Sprintf("sha256:%x", hash.Sum(nil)) != sum {
 		return zero, errors.New("seed digest mismatch")
 	}
-	state, err := factory.ReadSnapshot(tmp)
+	state, err := factory.ReadStateFile(tmp)
 	if err != nil {
 		return zero, err
 	}

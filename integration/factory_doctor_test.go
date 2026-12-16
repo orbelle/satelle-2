@@ -233,6 +233,11 @@ func treeState(t *testing.T, times bool, roots ...string) map[string]string {
 			if err != nil {
 				return err
 			}
+			// ledger.db-shm is SQLite's shared-memory WAL index, which any
+			// reader of the ledger updates; it holds no ledger data.
+			if strings.HasSuffix(p, "-shm") {
+				return nil
+			}
 			info, err := d.Info()
 			if err != nil {
 				return err

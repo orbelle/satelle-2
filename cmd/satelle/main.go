@@ -404,6 +404,9 @@ func run(ctx context.Context) error {
 }
 
 func main() {
+	// satelle keeps a factory runtime's ledger in SQLite (ledger.db); a
+	// runtime holding only state.json is imported on its first open.
+	factory.SQLiteRuntimes = true
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx); err != nil {

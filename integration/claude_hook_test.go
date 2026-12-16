@@ -178,9 +178,15 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("gap not left: %q", b)
 	}
 	// 2. The ledger is unreadable: the hook still exits 0, prints nothing, and notes the gap.
-	state := filepath.Join(runtime, "state.json")
-	good, _ := os.ReadFile(state)
-	if err := os.WriteFile(state, []byte("{corrupt"), 0o600); err != nil {
+	// The ledger is ledger.db (with its WAL files): move them aside and
+	// leave a corrupt database in their place.
+	ledgerDB, aside := filepath.Join(runtime, "ledger.db"), t.TempDir()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Rename(ledgerDB+suffix, filepath.Join(aside, "ledger.db"+suffix)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(ledgerDB, []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out := c.shim("SessionStart", "session_start.json"); strings.TrimSpace(out) != "" {
@@ -197,8 +203,11 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("garbage input: %v %q", err, out)
 	}
 	// 4. The next healthy run records every gap.
-	if err := os.WriteFile(state, good, 0o600); err != nil {
-		t.Fatal(err)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		os.Remove(ledgerDB + suffix)
+		if err := os.Rename(filepath.Join(aside, "ledger.db"+suffix), ledgerDB+suffix); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	c.shim("SessionStart", "session_start.json")
 	if n := len(c.events("hook.gap")); n != 3 {

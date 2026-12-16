@@ -77,7 +77,7 @@ func (c *Client) seed(ctx context.Context, f *factory.Factory, actor string, sig
 	err = f.Retire(actor, c.url, func(s *factory.State) error {
 		pos = At(s)
 		w := tar.NewWriter(io.MultiWriter(tmp, hash))
-		if err := export(w, f, actor, !signIn); err != nil {
+		if err := export(w, f, s, actor, !signIn); err != nil {
 			return err
 		}
 		if err := w.Close(); err != nil {
@@ -127,9 +127,21 @@ func seedLimit(name string) int64 {
 }
 
 // export writes the seed archive: state.json, the blobs and, withTokens,
-// the token files, one of which must be actor's.
-func export(w *tar.Writer, f *factory.Factory, actor string, withTokens bool) error {
+// the token files, one of which must be actor's. state.json is the ledger
+// as the file store holds it, rendered from s when the factory keeps it in
+// SQLite.
+func export(w *tar.Writer, f *factory.Factory, s *factory.State, actor string, withTokens bool) error {
 	ownerToken := false
+	put := func(name string, data []byte) error {
+		if int64(len(data)) > seedLimit(name) {
+			return fmt.Errorf("invalid or oversized seed file %s", name)
+		}
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data))}); err != nil {
+			return err
+		}
+		_, err := w.Write(data)
+		return err
+	}
 	add := func(name string) error {
 		path := filepath.Join(f.Dir, name)
 		info, err := os.Lstat(path)
@@ -149,13 +161,13 @@ func export(w *tar.Writer, f *factory.Factory, actor string, withTokens bool) er
 		if strings.HasPrefix(name, "tokens/") && string(data) == actor {
 			ownerToken = true
 		}
-		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data))}); err != nil {
-			return err
-		}
-		_, err = w.Write(data)
+		return put(name, data)
+	}
+	state, err := f.StateFile(s)
+	if err != nil {
 		return err
 	}
-	if err := add("state.json"); err != nil {
+	if err := put("state.json", state); err != nil {
 		return err
 	}
 	dirs := []string{"blobs"}

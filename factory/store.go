@@ -332,8 +332,21 @@ func checkIntegrity(s *State) error {
 	return nil
 }
 
+// createState creates a new ledger in dir: in ledger.db for a factory
+// runtime when this process keeps runtimes in SQLite (AC1), else state.json.
 func createState(dir string, s *State) (*Factory, error) {
-	if err := createIn(NewFileStore(dir), s); err != nil {
+	var store LedgerStore = NewFileStore(dir)
+	if useSQLite(dir) {
+		if hasSQLite(dir) {
+			return nil, fmt.Errorf("factory %s already exists: %w", dir, ErrStaleHead)
+		}
+		db, err := sharedSQLite(dir)
+		if err != nil {
+			return nil, err
+		}
+		store = db
+	}
+	if err := createIn(store, s); err != nil {
 		return nil, err
 	}
 	return &Factory{Dir: dir}, nil
@@ -362,7 +375,15 @@ func InitOwnedIn(store LedgerStore, factoryName string, owner Owner) (*Factory, 
 	return &Factory{Store: store}, nil
 }
 
+// Open opens the ledger in dir. A factory runtime holding only state.json
+// is first imported into ledger.db when this process keeps runtimes in
+// SQLite (AC6); from then on only ledger.db is read.
 func Open(dir string) (*Factory, error) {
+	if useSQLite(dir) {
+		if err := importFileLedger(dir); err != nil {
+			return nil, err
+		}
+	}
 	f := &Factory{Dir: dir}
 	if _, err := f.Snapshot(); err != nil {
 		return nil, err
@@ -370,9 +391,20 @@ func Open(dir string) (*Factory, error) {
 	return f, nil
 }
 
-// ReadSnapshot is read-only even on an old or damaged directory. A rename
-// never exposes a half-written state. Unknown data must not vanish on upgrade.
+// ReadSnapshot reads the whole State at the head of the ledger in dir,
+// its chain included, from ledger.db when dir holds one, else state.json,
+// without verifying it. It is os.ErrNotExist when dir holds no ledger.
 func ReadSnapshot(dir string) (*State, error) {
+	if hasSQLite(dir) {
+		return readSQLite(dir)
+	}
+	return ReadStateFile(dir)
+}
+
+// ReadStateFile reads dir/state.json, read-only even on an old or damaged
+// directory. A rename never exposes a half-written state. Unknown data must
+// not vanish on upgrade.
+func ReadStateFile(dir string) (*State, error) {
 	file, err := hostfs.OpenSnapshot(filepath.Join(dir, "state.json"))
 	if err != nil {
 		return nil, err

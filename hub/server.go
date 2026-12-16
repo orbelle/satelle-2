@@ -115,22 +115,36 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
 			// The store publishes by atomic rename. Avoid folding the same
 			// ledger for every idle waiter four times a second.
+			// A SQLite ledger is polled by its head row alone.
 			var last os.FileInfo
+			var lastMark string
 			for after == s.Sequence && time.Now().Before(deadline) {
 				select {
 				case <-r.Context().Done():
 					return
 				case <-time.After(250 * time.Millisecond):
 				}
-				info, err := os.Stat(filepath.Join(h.Factory.Dir, "state.json"))
-				if err != nil {
-					respond(503, err.Error())
-					return
+				if path := h.Factory.StatePath(); path != "" {
+					info, err := os.Stat(path)
+					if err != nil {
+						respond(503, err.Error())
+						return
+					}
+					if last != nil && os.SameFile(info, last) && info.ModTime() == last.ModTime() {
+						continue
+					}
+					last = info
+				} else {
+					mark, err := h.Factory.Mark()
+					if err != nil {
+						respond(503, err.Error())
+						return
+					}
+					if mark == lastMark {
+						continue
+					}
+					lastMark = mark
 				}
-				if last != nil && os.SameFile(info, last) && info.ModTime() == last.ModTime() {
-					continue
-				}
-				last = info
 				s, err = h.Factory.Snapshot()
 				if err != nil {
 					respond(503, err.Error())

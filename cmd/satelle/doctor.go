@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -40,6 +41,9 @@ func doctorCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := printLedger(os.Stdout, dir); err != nil {
+		return err
+	}
 	if applied := s.Policy; applied != nil {
 		opts.Policy, err = policy.Load(repo, applied.Revision)
 		if err != nil {
@@ -57,6 +61,36 @@ func doctorCommand(args []string, g globals) error {
 		fmt.Println(line)
 	}
 	return err
+}
+
+// printLedger reports where this host's local ledger is kept: the store
+// kind, its size on disk, the head and the last sequence verified (AC8). A
+// joined checkout keeps a replica instead and prints nothing here.
+func printLedger(w io.Writer, dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if held, err := factory.HasLedger(dir); err != nil || !held {
+		return err
+	}
+	info, err := (&factory.Factory{Dir: dir}).Describe()
+	if err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	fmt.Fprintf(w, "ledger: %s store %s, %s, head %d %s, verified to %d\n",
+		info.Kind, info.Path, humanBytes(info.Size), info.Head.Seq, info.Head.Hash, info.Verified)
+	return nil
+}
+
+// humanBytes prints a size in bytes, KB or MB (powers of 1000).
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1e3)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // printReload prints the applied policy's effective [driver] reload and
