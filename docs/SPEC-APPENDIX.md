@@ -590,6 +590,21 @@ tip (git ls-remote on the serve host) as the next holder's from.
 to launch if its fetched control repo is not at the returned policy, and releases the claim. The lease file is
 written before launch and removed on release.
 
+**Hosts and the inbox (SPEC 22.6).** Commands added by docs/stories-inbox/:
+
+| Command | Body | Effect |
+|---|---|---|
+| host.register | {host, os, arch, build {version, commit}, members [{name, state}], clis [{harness, binary, version}], programs [{name, digest, version}], slots {performer, gate, review, host_factories}, service, doctor {checks [{check, status}], at, digest}, separation} | Upserts the host's record (hub state outside the chain, bound to the credential's grant); records host.registered when the host is new or a cited field changed. The principal, grant and label come from the credential |
+| host.renew | {host, free_performer} | Refreshes the record's renewal time; writes no event |
+| host.leave | {host} | Records host.left and drops the record |
+| host.expired | {host, driver_epoch} | The primary only: records host.expired for a host unrenewed for 300 s |
+| item.take | {item, host} | Binds a placed story to the calling host (unbound, or its host expired more than [driver] rehost ago, recording from, to, station and reason) |
+| story.revise | {id, story, why} | Records a new revision of an inbox story (previous and new content digests, the previous body as a blob) and places it when its start gates pass and it is not parked; refused once placed |
+
+claim gains the binding: a claim of an unbound placed story binds it to the claiming host; a claim of a story bound
+to another host is refused with 409. Gate results, verdicts, rebase records and train steps carry the host stamp
+{host, label, os, arch, build, record digest}.
+
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
 a refused event in the chain on that item (SPEC 7.1 decision 6). A late tripwire hit under the current epoch has its

@@ -217,7 +217,7 @@ func TestPromptRendersTheEffectiveRisk(t *testing.T) {
 	}}}
 	it := &factory.Item{ID: "sto_12345678", Kind: "story", Workflow: "delivery", Member: "self", Station: "code",
 		Fields: map[string]string{"title": "Risky"}, Risk: "high"}
-	_, st := SelectItem(&pol.Process, &factory.State{Items: map[string]*factory.Item{}}, pol.Workflows["delivery"], it,
+	_, st := SelectItem(&pol.Process, &factory.State{Items: map[string]*factory.Item{}}, it,
 		pol.Workflows["delivery"].Stations["code"], map[string]int{}, nil, nil)
 	if st.Risk != "high" {
 		t.Fatalf("effective risk %q, want high", st.Risk)

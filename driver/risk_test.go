@@ -42,7 +42,7 @@ func everywhere([]string) bool { return true }
 
 func selectAt(p *kernel.Process, it *factory.Item) Selection {
 	flow := p.Workflows["delivery"]
-	sel, st := SelectItem(p, riskState(), flow, it, flow.Stations[it.Station], nil, everywhere, nil)
+	sel, st := SelectItem(p, riskState(), it, flow.Stations[it.Station], nil, everywhere, nil)
 	if st.Risk != sel.Risk {
 		panic("the station handed on is not at the effective risk")
 	}
@@ -86,7 +86,7 @@ func TestEffectiveRiskChoosesTheModel(t *testing.T) {
 		}
 		it := s.Items[r.ID]
 		flow := p.Workflows[it.Workflow]
-		sel, _ := SelectItem(p, s, flow, it, flow.Stations[it.Station], nil, everywhere, nil)
+		sel, _ := SelectItem(p, s, it, flow.Stations[it.Station], nil, everywhere, nil)
 		if sel.Chosen != c.chosen || sel.Risk != c.effective || sel.RiskFrom != c.from {
 			t.Fatalf("%s: chose %q at %q from %q (%s)", c.name, sel.Chosen, sel.Risk, sel.RiskFrom, sel.Why)
 		}

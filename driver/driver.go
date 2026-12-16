@@ -520,7 +520,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			// The station at the item's effective risk (SPEC 22.3): the
 			// selection, a wait's performers and the prompt all use it.
-			sel, st := SelectItem(&pol.Process, s, flow, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
