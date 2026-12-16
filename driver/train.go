@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -316,6 +317,43 @@ type trainLease struct {
 	epoch  uint64
 	lapse  *time.Timer
 	cancel context.CancelFunc
+	// landing is set once this epoch asks to record its landing or a
+	// post-land run: either may finish the candidate, which ends its lease
+	// at the hub (factory's trainStep), so a renewal after it finds none.
+	landing atomic.Bool
+	ended   atomic.Bool
+	endOnce sync.Once
+}
+
+// endedByLand stops counting the lease and logs, once, that the land
+// ended it: a release, not a loss.
+func (l *trainLease) endedByLand() {
+	l.endOnce.Do(func() {
+		l.ended.Store(true)
+		l.lapse.Stop()
+		l.t.logf("%s: train lease epoch %d released after land", l.id, l.epoch)
+	})
+}
+
+// landedOut reports whether the lease was ended by this epoch's own
+// landing: it asked to record the land (or a post-land run) and the
+// ledger has the candidate done, landed, and holding no lease of epoch.
+func (l *trainLease) landedOut() bool {
+	if !l.landing.Load() {
+		return false
+	}
+	s, err := l.t.snapshot()
+	if err != nil {
+		return false
+	}
+	return landEnded(s.Items[l.id], l.t.Actor, l.epoch)
+}
+
+// landEnded reports whether it is a landed, done candidate whose lease of
+// epoch (held by actor) is gone.
+func landEnded(it *factory.Item, actor string, epoch uint64) bool {
+	return it != nil && it.Done && it.Train != nil && it.Train.Landed != "" &&
+		(it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != actor)
 }
 
 func (l *trainLease) granted(asked time.Time) {
@@ -339,6 +377,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l := &trainLease{t: t, id: id, epoch: epoch, cancel: cancel}
+	t.logf("%s: train lease epoch %d acquired", id, epoch)
 	l.lapse = time.AfterFunc(time.Until(asked.Add(t.lease()*9/10)), func() {
 		t.logf("%s: train lease epoch %d lapsed unrenewed; its work stops", id, epoch)
 		cancel()
@@ -346,6 +385,10 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 	defer l.lapse.Stop()
 	done := make(chan struct{})
 	var wg sync.WaitGroup
+	var stopOnce sync.Once
+	// stopRenewing ends the renewals and waits for the renewer to return:
+	// after it no renewal can run on a lease the work ended.
+	stopRenewing := func() { stopOnce.Do(func() { close(done); wg.Wait() }) }
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -361,6 +404,14 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			}
 			if err := l.renew(); err != nil {
 				if errors.Is(err, factory.ErrFenced) || strings.Contains(err.Error(), "lease") || strings.Contains(err.Error(), "role") {
+					// The landing that finished the candidate ended the
+					// lease; the work needs it no more (cleanup runs
+					// without), so renewing stops and the work, once it
+					// has logged the landing, logs the release.
+					if l.landedOut() {
+						l.lapse.Stop()
+						return
+					}
 					t.logf("%s: train lease epoch %d lost: %v", id, epoch, err)
 					cancel()
 					return
@@ -370,11 +421,17 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 		}
 	}()
 	defer func() {
-		close(done)
-		wg.Wait()
+		stopRenewing()
+		if l.ended.Load() {
+			return
+		}
 		if s, err := t.Ledger.Snapshot(); err == nil {
 			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
-				_ = t.Ledger.Release(t.Actor, id, epoch)
+				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
+					t.logf("%s: train lease epoch %d released", id, epoch)
+				}
+			} else if l.landing.Load() && landEnded(it, t.Actor, epoch) {
+				l.endedByLand()
 			}
 		}
 	}()
@@ -400,6 +457,12 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 		it := s.Items[id]
 		if it == nil || !trainActive(s, it) || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != t.Actor {
 			if it != nil && it.Done && it.Train != nil && it.Train.Landed != "" {
+				// The landing ended the lease: stop renewing it before the
+				// cleanup, so no renewal finds it gone and calls it lost.
+				stopRenewing()
+				if l.landing.Load() && landEnded(it, t.Actor, epoch) {
+					l.endedByLand()
+				}
 				t.cleanup(s, pol, it)
 			}
 			return
@@ -445,6 +508,9 @@ func (x *step) record(st factory.TrainStep) error {
 func (x *step) commit(st factory.TrainStep) error {
 	if err := x.ctx.Err(); err != nil {
 		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
+	}
+	if x.lease != nil && (st.Step == factory.StepLanded || st.Step == factory.StepRan) {
+		x.lease.landing.Store(true) // set before asking: a renewal may race the hub's answer
 	}
 	return x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
 }
