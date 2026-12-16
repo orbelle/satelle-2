@@ -1,0 +1,224 @@
+package hub
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Credential is one sign-in entry of hubs.toml (SPEC 17.3): the grant of
+// one principal at one resource (<hub>/v1).
+type Credential struct {
+	Resource    string    `toml:"resource"`
+	Principal   string    `toml:"principal"`
+	Kind        string    `toml:"kind"` // person (device grants: story 05)
+	AccessToken string    `toml:"access_token"`
+	Expires     time.Time `toml:"expires"`
+}
+
+// KindPerson is the grant kind of a person's sign-in.
+const KindPerson = "person"
+
+type credentialFile struct {
+	Hub []Credential `toml:"hub"`
+}
+
+// ErrNotSignedIn is a resource hubs.toml holds no entry for.
+var ErrNotSignedIn = errors.New("not signed in")
+
+// CredentialsPath is $XDG_CONFIG_HOME/satelle/hubs.toml (~/.config when
+// XDG_CONFIG_HOME is unset). It is not 1.x's credentials.toml, which a 1.x
+// binary on the same machine also writes.
+func CredentialsPath() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" || !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("hubs.toml: %w", err)
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "satelle", "hubs.toml"), nil
+}
+
+// HubURL normalises a hub URL: no trailing slash.
+func HubURL(raw string) string { return strings.TrimRight(strings.TrimSpace(raw), "/") }
+
+// ResourceOf is the resource a hub URL serves: <hub>/v1.
+func ResourceOf(hubURL string) string { return HubURL(hubURL) + "/v1" }
+
+// LoadCredentials reads hubs.toml; a missing file holds no entries.
+func LoadCredentials() ([]Credential, error) {
+	path, err := CredentialsPath()
+	if err != nil {
+		return nil, err
+	}
+	return readCredentials(path)
+}
+
+func readCredentials(path string) ([]Credential, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f credentialFile
+	if err := toml.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return f.Hub, nil
+}
+
+// updateCredentials rewrites hubs.toml (mode 0600, by rename) under an
+// exclusive lock on the sibling hubs.toml.lock, never on hubs.toml itself.
+func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
+	path, err := CredentialsPath()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := hostfs.Lock(lock); err != nil {
+		return err
+	}
+	all, err := readCredentials(path)
+	if err != nil {
+		return err
+	}
+	all, err = edit(all)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].Resource != all[j].Resource {
+			return all[i].Resource < all[j].Resource
+		}
+		return all[i].Principal < all[j].Principal
+	})
+	data, err := toml.Marshal(credentialFile{Hub: all})
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".hubs-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	if err := hostfs.Replace(tmp.Name(), path); err != nil {
+		return err
+	}
+	return hostfs.SyncDir(dir)
+}
+
+// SaveCredential writes c's entry, replacing only the entry of the same
+// (resource, principal); every other entry is left as it was.
+func SaveCredential(c Credential) error {
+	if c.Resource == "" || c.Principal == "" || c.AccessToken == "" {
+		return errors.New("a credential needs a resource, a principal and a token")
+	}
+	return updateCredentials(func(all []Credential) ([]Credential, error) {
+		out := all[:0]
+		for _, e := range all {
+			if e.Resource != c.Resource || e.Principal != c.Principal {
+				out = append(out, e)
+			}
+		}
+		return append(out, c), nil
+	})
+}
+
+// RemoveCredential deletes the entry SelectCredential chooses for resource
+// and principal, and returns it.
+func RemoveCredential(resource, principal string) (Credential, error) {
+	var removed Credential
+	err := updateCredentials(func(all []Credential) ([]Credential, error) {
+		c, err := SelectCredential(all, resource, principal)
+		if err != nil {
+			return nil, err
+		}
+		removed = c
+		out := all[:0]
+		for _, e := range all {
+			if e.Resource != c.Resource || e.Principal != c.Principal {
+				out = append(out, e)
+			}
+		}
+		return out, nil
+	})
+	return removed, err
+}
+
+// SelectCredential chooses an entry of resource: principal's when one is
+// given; else the one person entry when there is exactly one; else the
+// resource's only entry; otherwise it refuses, naming the entries. It
+// returns ErrNotSignedIn when none fits.
+func SelectCredential(all []Credential, resource, principal string) (Credential, error) {
+	var mine, persons []Credential
+	for _, c := range all {
+		if c.Resource != resource {
+			continue
+		}
+		mine = append(mine, c)
+		if c.Kind == KindPerson {
+			persons = append(persons, c)
+		}
+	}
+	if principal != "" {
+		for _, c := range mine {
+			if c.Principal == principal {
+				return c, nil
+			}
+		}
+		return Credential{}, fmt.Errorf("%w to %s as %s", ErrNotSignedIn, resource, principal)
+	}
+	switch {
+	case len(persons) == 1:
+		return persons[0], nil
+	case len(mine) == 1:
+		return mine[0], nil
+	case len(mine) == 0:
+		return Credential{}, fmt.Errorf("%w to %s", ErrNotSignedIn, resource)
+	}
+	names := make([]string, len(mine))
+	for i, c := range mine {
+		names[i] = c.Principal + " (" + c.Kind + ")"
+	}
+	return Credential{}, fmt.Errorf("hubs.toml holds several entries for %s: %s; name one with --actor", resource, strings.Join(names, ", "))
+}
+
+// SignedIn returns the live sign-in bearer hubs.toml holds for hubURL, or
+// ErrNotSignedIn. An expired entry is refused, naming satelle login.
+func SignedIn(hubURL, principal string) (Credential, error) {
+	all, err := LoadCredentials()
+	if err != nil {
+		return Credential{}, err
+	}
+	c, err := SelectCredential(all, ResourceOf(hubURL), principal)
+	if err != nil {
+		return c, err
+	}
+	if !c.Expires.IsZero() && !time.Now().Before(c.Expires) {
+		return c, fmt.Errorf("the sign-in to %s as %s expired; run satelle login %s", HubURL(hubURL), c.Principal, HubURL(hubURL))
+	}
+	return c, nil
+}

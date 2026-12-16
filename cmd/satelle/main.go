@@ -83,6 +83,9 @@ func run(ctx context.Context) error {
 	if op == "hub" || op == "sync" || op == "pull" {
 		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
 	}
+	if op == "login" || op == "logout" {
+		return loginCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
+	}
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}

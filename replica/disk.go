@@ -29,8 +29,12 @@ type view struct {
 	state *factory.State
 }
 
+// remote is a joined hub. Its bearer is, in order: leaseFile
+// (SATELLE_TOKEN_FILE), the sign-in credential in hubs.toml, then tokenFile
+// (hub.local.toml's token_file).
 type remote struct {
 	dir, url, tokenFile, ca string
+	leaseFile, auth         string
 }
 
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
