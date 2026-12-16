@@ -585,9 +585,11 @@ SPEC 23 orders the cut-over; this is the hosting part of it.
   13): set `SATELLE_SERVER_BASE_URL=https://app.satelle.dev` and
   `SATELLE_SERVER_FORMER_BASE_URL=https://v2.satelle.dev` in one deploy,
   after adding `https://app.satelle.dev/auth/callback` to the Clerk
-  application. For 90 days the former host serves `/v1` and `/oauth/token`
-  with a header naming the new base, and each CLI checks the hub ID and head
-  there and follows it: CLI sign-ins and device grants keep working. Browser
+  application. For 90 days the former host serves every hub resource path
+  (`/v1/...` and `/f/<slug>/v1/...` for each factory), their
+  protected-resource metadata and `/oauth/token`, with a header naming the
+  new base, and each CLI maps its resource to the same path at the new base,
+  checks the hub ID and head there and follows it: CLI sign-ins and device grants keep working. Browser
   sessions sign in once more (cookies are host-only), and AI clients are
   reconnected at `https://app.satelle.dev/mcp`. After the window, remove the
   v2 callback from Clerk and the `v2.satelle.dev` record.
@@ -601,8 +603,12 @@ SPEC 23 orders the cut-over; this is the hosting part of it.
   repositories are kept until the retention end the owner sets in the parked
   record (recommended 180 days; repositories forever). The parked record is
   the owner's done of docs/stories-cutover/11 in satelle-2-factory's ledger.
-  Unparking before the retention end means starting the machines and
-  reinstalling 1.x's units; nothing was deleted.
+  The 1.x machines are stopped at the freeze (C15), before the final import
+  runs, and each 1.x host carries the parked marker (`satelle migrate-1x
+  parked --record ITEM`), after which `migrate-1x restore` refuses there.
+  Unparking before the retention end means starting the machines,
+  reinstalling 1.x's units and `satelle migrate-1x parked --clear` on each
+  host; nothing was deleted.
 - **After the retention end** (satelle-server-infra, the owner's act): destroy
   the 1.x apps and volumes, the WorkOS client and the Infisical project, after
   one more verified backup kept outside Fly.

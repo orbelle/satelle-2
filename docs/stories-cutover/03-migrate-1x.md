@@ -18,10 +18,11 @@ SPEC 23.5 and 23.7; step C3 of 23.2.
 5. Given any mode, when it writes, then it writes $XDG_DATA_HOME/satelle/1x-archive/<stamp>/record.json (mode, repositories and origins, each commit with its parent and tag, files copied with SHA-256, the 1.x backlog items left, the 1.x branches listed, the printed commands, the binary's version) and a manifest of every copied file, and `satelle migrate-1x list` prints the records.
 6. Given `--dry-run` on any mode, when it runs, then it prints every refusal, tag, commit, file and command and writes nothing (a test compares the checkouts, the archive root, $XDG_CONFIG_HOME and ~/.satelle/ before and after).
 7. Given a record, when `satelle migrate-1x restore RECORD` runs, then it reverts each commit it made with git revert (new commits; no history rewritten), removes the members.local.toml entry it wrote, for self moves the Satelle 2 .satelle/ to the host archive and restores the archived machine-local files, and prints the 1.x `project add PATH` command and the process item removing the member; a test runs member, self and control and their restores and shows each tree's files equal to their state before the migration.
-8. Given a record whose v2 member has a story in flight, or a host with no 1.x binary, when restore runs, then it refuses naming the reason (1.x parked on this host, SPEC 23.11).
-9. Given any mode, when it runs, then it edits no user-level file (~/.claude/, ~/.gemini/, ~/.satelle/, ~/.config/systemd/) (a test).
-10. Given `satelle help commands` and docs/RUN.md, when read, then they document migrate-1x and RUN.md's "Move a repository off Satelle 1.x" runbook names it.
-11. Given the implementation in `satelle-2`, when `go test -race -count=1 ./...` and `go vet ./...` run, then both pass.
+8. Given a record whose v2 member has a story in flight, or a host carrying the parked marker $XDG_DATA_HOME/satelle/1x-archive/parked.json, when restore runs, then it refuses naming the reason (a story in flight; 1.x parked on this host, SPEC 23.11, with the marker's item ID); a test shows it refuses with the marker present while the fixture 1.x binary is still first on PATH as satelle, and that with no marker and no 1.x binary (--v1-bin, satelle-1 or satelle on PATH reporting 1.x) it refuses with a different reason (no 1.x binary to return to), never "parked".
+9. Given `satelle migrate-1x parked --record ITEM`, when it runs, then it writes the marker (the item ID, the time, the binary's version) and nothing else; `--clear` moves the marker into the archive with the unpark time, after which restore no longer refuses for parking; `--dry-run` writes nothing.
+10. Given any mode, when it runs, then it edits no user-level file (~/.claude/, ~/.gemini/, ~/.satelle/, ~/.config/systemd/) (a test).
+11. Given `satelle help commands` and docs/RUN.md, when read, then they document migrate-1x (parked included) and RUN.md's "Move a repository off Satelle 1.x" runbook names it.
+12. Given the implementation in `satelle-2`, when `go test -race -count=1 ./...` and `go vet ./...` run, then both pass.
 
 ## Depends on
 

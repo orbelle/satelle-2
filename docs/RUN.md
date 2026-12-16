@@ -226,8 +226,11 @@ satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json
 ```
 
 Restore reverts its commits with `git revert` and never rewrites history. It
-refuses while Satelle 2 has a story in flight on the repository, and once 1.x
-is parked on the host.
+refuses while Satelle 2 has a story in flight on the repository, and once the
+host carries the parked marker that `satelle migrate-1x parked --record ITEM`
+writes at parking (SPEC 23.7, 23.11); the 1.x binary still on PATH does not
+make restore possible after that. Unparking runs `satelle migrate-1x parked
+--clear` on each host.
 
 **1.x parked** (SPEC 23.11): no 1.x unit runs on any host, no 1.x project is
 registered, 1.x's server is stopped and its data is kept until the retention

@@ -1758,8 +1758,8 @@ driver (serve, work), intake (story new, goal new: any principal with role intak
 (open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
 (17.3). satelle story import-1x (the owner) imports 1.x stories into the factory once (17.4.7); satelle story export-1x writes
-the file from 1.x's MCP read tools, and satelle migrate-1x member|self|control|restore|list moves a repository off 1.x
-and back (23.7, 23.8). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
+the file from 1.x's MCP read tools, and satelle migrate-1x member|self|control|restore|list|parked moves a repository off 1.x
+and back, and marks a host parked (23.7, 23.8, 23.11). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
 v2 commands not listed are removed (appendix B). satelle-dev has no CLI beyond serving (17.1). Appendix H compares
 Satelle with Warp Factories and OpenRig.
 
@@ -3139,8 +3139,8 @@ closed with its evidence attached, or an infra item's receipt in satelle-2-infra
 | C12 | The public site on its own app, and 1.x's public paths answered by it | web-01 (sto_de0f854e), web-01b AC 1, 2, 4 and 5 (amended), docs/stories-cutover/08 | satelle-2-site.fly.dev serving every row of 23.10's table, checked by 08's test and the site's render check | Fly rolling deploy keeps the previous release (web-01b AC 5); satelle.dev is untouched | Owner (Fly app, deploy token) |
 | C13 | History trial: export a 1.x project and import it into a scratch factory | docs/stories-cutover/06 (the exporter), web-10 | Counts, chain verification and a re-run recording nothing (23.8), recorded on 06's process item | Discard the scratch factory; 1.x is unchanged | Owner (the 1.x read-only token) |
 | C14 | 1.x integrations moved or retired: the GitHub App's webhook and callback, 1.x MCP clients, other 1.x users told | C12; workspace-01's decision on the App | The App's settings page and 1.x MCP connections list showing nothing on satelle.dev, recorded on 10's process item | Restore the App's previous URLs (kept in the record) | Owner |
-| C15 | 1.x frozen and the final import: 1.x units uninstalled on every host, the final export verified against heads, every kept project imported | C5 for every kept repository, C13, C14 | docs/stories-cutover/10: export heads equal at freeze and import; import counts; a re-run records nothing | Reinstall 1.x units (satelle service install, 1.x) and carry on in 1.x; the imported stories are cancelled with story.cancel by the owner | Owner |
-| C16 | 1.x parked, and the parked record written | C15 | docs/stories-cutover/11's checklist (23.11), closed by the owner: the parked record | Unpark: start the 1.x machines and reinstall its units; nothing was deleted | Owner |
+| C15 | 1.x frozen and the final import: 1.x units uninstalled on every host, the final export verified against heads, the 1.x Fly machines stopped, then every kept project imported from the verified files | C5 for every kept repository, C13, C14 | docs/stories-cutover/10: export heads verified immediately before the machines stop; the machines' stopped state; import counts; a re-run records nothing | Start the 1.x machines, reinstall 1.x units (satelle service install, 1.x) and carry on in 1.x; the imported stories are cancelled with story.cancel by the owner | Owner |
+| C16 | 1.x parked, and the parked record written: the machines (stopped at C15) confirmed stopped, the final backup verified, each 1.x host's parked marker written, repositories archived | C15 | docs/stories-cutover/11's checklist (23.11), closed by the owner: the parked record | Unpark: start the 1.x machines, reinstall its units and clear each host's parked marker (satelle migrate-1x parked --clear); nothing was deleted | Owner |
 | C17 | The apex moves: satelle.dev to the site, the server to app.satelle.dev, v2.satelle.dev kept as the former base | C16, C12, C14; docs/stories-cutover/07 (the hub moved notice), 12 (the DNS scripts) | web-01b AC 3's plan run, ending with its check (sign-in, satelle login, an MCP connection, a web POST on the new host), and every joined checkout following the move; recorded as 13's receipt | Point the server's base back to v2.satelle.dev (still certified) and the apex records to the values saved in the receipt | Owner |
 | C18 | Satelle 2 validated | C17 | The evidence of 23.11, recorded as docs/stories-cutover/14's first part | None: a step that fails is fixed before the record | Owner |
 | C19 | Names swapped: the satelle binary on PATH, the repository satelle-2 to satelle; the 1.x binary to satelle-1 | C18 | Every host's factory doctor passing v1.binary with satelle on PATH resolving to Satelle 2; 14's second part | Rename back; pins, units and SATELLE_BIN name absolute paths, so no session changes build (23.12) | Owner |
@@ -3162,8 +3162,11 @@ service (service-01: satelle-serve-<name>.service, which collides with no 1.x un
 workstation, with 1.x still installed and running for the other projects, recorded as docs/stories-cutover/04's
 evidence:
 
-1. `satelle factory doctor --json` passes every check, the v1.* checks of 23.7 included (v1.units warns while 1.x
-   serves other projects, which is expected).
+1. `satelle factory doctor --json` reports no failing check, the v1.* checks of 23.7 included. Every check passes
+   except these three v1 checks, which warn, as 23.7 defines, because 1.x still serves other projects on the host:
+   v1.units (1.x units active; until C15), v1.binary (1.x first on PATH and this checkout pinned; until C19) and
+   v1.automode (1.x user-level lines, none permitting a never-list act; until C15). Any check failing fails the bar;
+   a warning from any other check is fixed before the bar is recorded.
 2. `satelle doctor --agents --live` passes for every agent agents.toml names (agents-01).
 3. At least one story runs from placement to done through the user service with no person typing a transition: a
    docs story on the control repository (member self), approved by a reviewer agent of another family.
@@ -3290,7 +3293,7 @@ forever for repositories, tags and the export files.
 
 | Item | Class | When |
 |---|---|---|
-| Fly app satelle-server: its machines | Stopped (parked) | C16 |
+| Fly app satelle-server: its machines (and satelle-vault's) | Stopped (parked) | C15, after the export is verified and before the final import; confirmed at C16 |
 | Fly app satelle-server and its volumes, satelle-vault | Kept, stopped; destroyed only after retention with a verified final backup (by satelle-server-infra, the owner's act) | After retention |
 | 1.x Postgres database | Kept with no writer; a final backup verified at C16 | Retention |
 | 1.x Tigris bucket (SATELLE_SERVER_BLOB_BUCKET) | Kept | Retention |
@@ -3312,6 +3315,7 @@ commands that make them.
     satelle migrate-1x control V1CONTROL [--v1-bin PATH] [--dry-run]
     satelle migrate-1x restore RECORD [--dry-run]
     satelle migrate-1x list
+    satelle migrate-1x parked --record ITEM | --clear [--dry-run]
 
 - *member*: a target of a 1.x control repository becomes a member of an existing v2 factory. Writes: in V1CONTROL,
   the tag and one commit removing the target's repos.toml entry and .satelle/repos/<target>/; in CHECKOUT, one commit
@@ -3341,8 +3345,16 @@ the 1.x branches listed, the printed commands, and the binary that wrote it.
 each commit it made with git revert (new commits; history is never rewritten), removes the members.local.toml entry
 it wrote, for self restores the archived machine-local files and moves the v2 .satelle/ to the host archive, and
 prints the 1.x commands to re-register (satelle project add PATH) and the process item that removes the member from
-the v2 policy. It refuses while the v2 factory has a story in flight on the repository, and when this host has no
-1.x binary (1.x is parked here, 23.11).
+the v2 policy. It refuses while the v2 factory has a story in flight on the repository, and once this host is marked
+parked. Parked is not read from the binaries on PATH: the 1.x binary stays on PATH as satelle after parking until
+the name swap (C19, 23.12), and is kept as satelle-1 after it, so its presence or absence says nothing about parking.
+
+**parked** writes the host's parked marker, $XDG_DATA_HOME/satelle/1x-archive/parked.json (the parked record's item
+ID, docs/stories-cutover/11, the time and the binary), which restore reads; the owner runs it on every 1.x host as
+part of C16, before closing the record. --clear, the unpark step of C16's rollback, moves the marker into the archive
+with the unpark time, so restore works again. Without a marker, restore also refuses when it finds no 1.x binary
+(--v1-bin, else satelle-1 or satelle on PATH reporting 1.x), naming that the host cannot return to 1.x, which is a
+different reason from parked.
 
 **--dry-run** prints every refusal, commit, file and command and writes nothing (a test compares the trees, the
 archive root and $XDG_CONFIG_HOME before and after).
@@ -3399,10 +3411,13 @@ read. It changes nothing in 1.x.
 trial import has passed (C13); (2) the owner tells 1.x's other users the freeze time (14 days ahead); (3) on every
 host, 1.x autosync is drained (nothing unsynced) and the units are uninstalled, so no 1.x client writes; (4) the final
 export runs; (5) the exporter's --verify mode re-reads every item's head immediately before the 1.x machines stop and
-refuses on any difference, in which case (4) runs again; (6) the machines stop (C16); (7) the import runs from the
-verified files into each factory, with --dry-run first; a second run records nothing. A write that lands between (5)
-and (6) is in the parked database and is found by comparing its item heads with the manifest (the owner's read-only
-query), never by restarting 1.x. 1.x is read-only from (3) for clients and from (6) entirely.
+refuses on any difference, in which case (4) runs again; (6) the 1.x Fly machines of satelle-server and satelle-vault
+stop, still within C15 (docs/stories-cutover/10), so no writer is live while the import runs; (7) only then the import
+runs from the verified files into each factory, with --dry-run first; a second run records nothing. C16 (11) only
+confirms the machines stopped and records the parking; it stops nothing new. A write that lands between (5) and (6) is
+in the stopped database and is found by comparing its item heads with the manifest (the owner's read-only query
+against the final backup), never by restarting 1.x. 1.x is read-only from (3) for clients and from (6) entirely, so
+the import (7) always reads a 1.x that can no longer change.
 
 ### 23.9 The hosted side
 
@@ -3424,12 +3439,19 @@ principal and (with login-08) factory, not the host it was issued on; the resour
 and lease token requests only. So:
 
 - *CLI sign-in and device grants carry over* (no new sign-in, no device re-approval for headless driver hosts). The
-  client must learn the new base: hub.local.toml holds the URL and hubs.toml keys its entry by resource
-  (<base>/v1). docs/stories-cutover/07 adds the **hub moved notice**: started with SATELLE_SERVER_FORMER_BASE_URL,
-  the server answers /v1 and /oauth/token at the former host as before, with a header naming the new base, for 90
-  days; the CLI that receives it checks that the new base serves the same hub ID at a head at or past its own, over
-  HTTPS, then rewrites hub.local.toml and re-keys its hubs.toml entry under the hubs.toml.lock, and says so once. A
-  checkout that misses the window runs satelle login https://app.satelle.dev. Lease credentials follow their driver.
+  client must learn the new base: hub.local.toml holds the URL and hubs.toml keys its entry by resource, which is
+  <base>/v1 for the single path and <base>/f/<slug>/v1 for a factory at a many-factory server (login-08; the second
+  factory is one from C11). docs/stories-cutover/07 adds the **hub moved notice**: started with
+  SATELLE_SERVER_FORMER_BASE_URL, for 90 days the server answers at the former host, as at the base and with a header
+  naming the new base, every hub resource path (/v1/... and /f/<slug>/v1/... for every factory it serves), their
+  protected-resource metadata (/.well-known/oauth-protected-resource/v1 and /.well-known/oauth-protected-resource/f/<slug>/v1)
+  and /oauth/token, and treats a resource named under the former base as the same path under the base, so a lease
+  or refresh request from a client that has not followed yet still succeeds. The CLI that receives the header maps
+  its resource by replacing the former base prefix with the new one and keeping the path (<former>/v1 to <base>/v1,
+  <former>/f/<slug>/v1 to <base>/f/<slug>/v1), checks over HTTPS that the mapped resource serves the same hub ID at
+  a head at or past its own, then rewrites hub.local.toml and re-keys that hubs.toml entry under the hubs.toml.lock,
+  and says so once; entries for other resources are each moved by their own next request. A checkout that misses the
+  window runs satelle login with its resource at https://app.satelle.dev. Lease credentials follow their driver.
 - *Browser sessions do not carry over:* cookies are host-only (17.4.2), so people sign in once at app.satelle.dev.
   Every other path at the former host is a 308 to the same path at the new base.
 - *MCP grants do not carry over:* an AI client is configured with <base>/mcp and discovered its authorization server
@@ -3484,7 +3506,8 @@ site has served every row above on its own host (C12).
 
 **The parked record** (what infra-05 criterion 1 waits for): the process item docs/stories-cutover/11 in
 satelle-2-factory, closed by the owner (a person principal with role owner) with satelle story done, carrying as
-evidence: the list of hosts with each one's factory doctor --json showing v1.units passing, the Fly machine states,
+evidence: the list of hosts with each one's factory doctor --json showing v1.units passing and its parked marker (23.7), the
+Fly machine states (stopped at C15),
 the backup's identifier and check, the retention end date, and the import manifests. Its done event in the ledger is
 the record; nothing else stands in for it.
 
@@ -3529,7 +3552,8 @@ After the validated record, in this order, so no session runs the wrong build:
 
 From 21's "What needs a person" and 22.1 and 17.3: the owner, and nobody else, performs these.
 
-- Level 0 infrastructure: Fly apps and machines (satelle-2-site at C12; stopping 1.x's machines at C16), the bucket
+- Level 0 infrastructure: Fly apps and machines (satelle-2-site at C12; stopping 1.x's machines at C15, before the
+  final import), the bucket
   and secrets (self-i1), deploys while the infra workflow has no deploy station (oq 8 of
   docs/stories-self-hosting/README.md), creating a factory at the hosted server (C10, C11).
 - DNS: the apex, www, api and app records (C17) and v2.satelle.dev's removal after 90 days.
@@ -3630,7 +3654,7 @@ factory.
    every hook argv exits 0 (code; C1).
 2. docs/stories-cutover/02-coexistence-proof.md: the fixture-host test and the owner's recorded run (code and
    process; C2).
-3. docs/stories-cutover/03-migrate-1x.md: satelle migrate-1x member, self, control, restore and list (code; C3).
+3. docs/stories-cutover/03-migrate-1x.md: satelle migrate-1x member, self, control, restore, list and parked (code; C3).
 4. docs/stories-cutover/04-second-factory-local-hub.md: id4me-operations-2-factory on a local hub, the readiness bar
    (process; C4).
 5. docs/stories-cutover/05-move-repository-off-1x.md: one company repository moved; raised once per repository
@@ -3640,8 +3664,8 @@ factory.
 7. docs/stories-cutover/07-hub-moved-notice.md: the former base and the CLI following a moved hub (code; before C17).
 8. docs/stories-cutover/08-site-1x-paths.md: 1.x's public paths answered by satelle-site (code; C12).
 9. docs/stories-cutover/09-second-factory-to-hosted-hub.md: the second factory seeded at /f/<slug>/v1 (process; C11).
-10. docs/stories-cutover/10-freeze-and-final-import.md: C14 and C15 (process).
-11. docs/stories-cutover/11-park-1x.md: the parked record (process; C16).
+10. docs/stories-cutover/10-freeze-and-final-import.md: C14 and C15, the 1.x machines stopped before the import (process).
+11. docs/stories-cutover/11-park-1x.md: the backup, the hosts' parked markers and the parked record (process; C16).
 12. docs/stories-cutover/12-apex-dns-scripts.md: satelle-2-infra's DNS and certificate scripts admit the apex, www,
     api and app hosts only after the parked record (infra code; before C17).
 13. docs/stories-cutover/13-apex-move.md: web-01b AC 3's plan run, with the former base (process; C17).

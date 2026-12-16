@@ -16,15 +16,15 @@ names (14).
 
 1. [01-v1-leftovers-check.md](01-v1-leftovers-check.md): the v1.* checks in `satelle factory doctor` and `satelle doctor`, init's 1.x message, every hook argv exits 0 (code; C1).
 2. [02-coexistence-proof.md](02-coexistence-proof.md): a fixture-host test and the owner's recorded run showing that driven and interactive v2 sessions run only Satelle 2 hooks beside 1.x (code and process; C2).
-3. [03-migrate-1x.md](03-migrate-1x.md): `satelle migrate-1x member|self|control|restore|list` with its record, refusals and dry run (code; C3).
+3. [03-migrate-1x.md](03-migrate-1x.md): `satelle migrate-1x member|self|control|restore|list|parked` with its record, refusals, the host's parked marker and dry run (code; C3).
 4. [04-second-factory-local-hub.md](04-second-factory-local-hub.md): id4me-operations-2-factory on a local hub beside 1.x, and the readiness bar (process; C4).
 5. [05-move-repository-off-1x.md](05-move-repository-off-1x.md): one company repository moved into the second factory; raised once per repository (process; C5).
 6. [06-export-1x.md](06-export-1x.md): `satelle story export-1x` through 1.x's MCP read tools, and the trial import into a scratch factory (code, then C13's run).
 7. [07-hub-moved-notice.md](07-hub-moved-notice.md): the server's former base and the CLI following a moved hub without a new sign-in (code; before C17).
 8. [08-site-1x-paths.md](08-site-1x-paths.md): every 1.x public path answered by satelle-site (code; C12).
 9. [09-second-factory-to-hosted-hub.md](09-second-factory-to-hosted-hub.md): the second factory seeded to the hosted hub at /f/<slug>/v1 (process; C11).
-10. [10-freeze-and-final-import.md](10-freeze-and-final-import.md): 1.x integrations moved, 1.x frozen, the final export verified and imported (process; C14, C15).
-11. [11-park-1x.md](11-park-1x.md): 1.x parked, and the parked record (process; C16).
+10. [10-freeze-and-final-import.md](10-freeze-and-final-import.md): 1.x integrations moved, 1.x frozen, the final export verified, the 1.x machines stopped, then the import (process; C14, C15).
+11. [11-park-1x.md](11-park-1x.md): 1.x parked: the backup, each host's parked marker, archived repositories and the parked record (process; C16).
 12. [12-apex-dns-scripts.md](12-apex-dns-scripts.md): satelle-2-infra's DNS and certificate scripts admit the apex, www, api and app hosts only after the parked record (infra code; before C17).
 13. [13-apex-move.md](13-apex-move.md): web-01b AC 3's plan run, with v2.satelle.dev as the former base (process; C17).
 14. [14-validate-and-swap-names.md](14-validate-and-swap-names.md): the validated record, then the binary on PATH and the repository renames (process; C18, C19).
