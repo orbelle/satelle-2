@@ -68,7 +68,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	}
 
 	overlayKaikaku(t, project)
-	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") || strings.Contains(out, "ungated-apply") {
+	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") || strings.Contains(out, "no-constitution") || strings.Contains(out, "ungated-apply") {
 		t.Fatalf("combined policy: %s", out)
 	}
 	commit(t, repo, "kaikaku and andon")
@@ -79,8 +79,8 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 		t.Fatalf("process story at %s", station(t, c, repo, change))
 	}
 	flow = filepath.Join(project, "workflows", "substrate.toml")
-	writeFile(t, flow, strings.Replace(read(t, flow), "version = 1", "version = 2", 1))
-	commit(t, repo, "substrate v2")
+	writeFile(t, flow, strings.Replace(read(t, flow), "version = 2", "version = 3", 1))
+	commit(t, repo, "substrate v3")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "apply station") {
 		t.Fatal(out)
 	}
@@ -221,10 +221,12 @@ func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
 	copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
 	copyPackFile(t, "andon", "requests.toml", filepath.Join(project, "requests.toml"))
+	copyPackFile(t, "kaikaku", "constitution.md", filepath.Join(project, "constitution.md"))
 	gates := read(t, filepath.Join(project, "gates.toml"))
 	if !strings.Contains(gates, "process-approve") {
 		writeFile(t, filepath.Join(project, "gates.toml"), gates+`
 validate = { kind = "check", command = "validate" }
+weakening = { kind = "check", builtin = "weakening" }
 constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
 process-approve = { kind = "approval", role = "reviewer" }
 `)
@@ -318,30 +320,7 @@ func TestSubstrateStoryLandsAndApplies(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {
-		copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
-		copyPackFile(t, "kaikaku", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
-		writeFile(t, filepath.Join(project, "gates.toml"), read(t, filepath.Join(project, "gates.toml"))+`
-validate = { kind = "check", command = "validate" }
-constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
-process-approve = { kind = "approval", role = "reviewer" }
-`)
-		settings := read(t, filepath.Join(project, "satelle.toml"))
-		settings = strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1)
-		settings = strings.Replace(settings, "test = \"go test ./...\"\n",
-			"test = \"go test ./...\"\nvalidate = \"satelle validate --rev\"\nland = \"git fetch -q origin && git -c user.name=Fixture -c user.email=fixture@example.com merge --no-ff --no-edit origin/story/$1\"\n", 1)
-		writeFile(t, filepath.Join(project, "satelle.toml"), settings)
-		writeFile(t, filepath.Join(project, "agents.toml"), read(t, filepath.Join(project, "agents.toml"))+fmt.Sprintf(`
-[agents.grok]
-harness = "grok"
-family = "xai"
-launch = [%q, "{prompt}"]
-read_only = true
-[rosters]
-constitution = ["grok"]
-`, script))
-		c.expect(0, filepath.Dir(project), "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
-	})
+	repo, project, root := substrateRepo(t, c, map[string]string{"grok": script})
 	if helpText := c.expect(0, repo, "help", "kaikaku"); !strings.Contains(helpText, "apply station") || !strings.Contains(helpText, "satelle land") || !strings.Contains(helpText, "role owner") {
 		t.Fatalf("help does not say who lands and applies: %s", helpText)
 	}
@@ -392,6 +371,46 @@ constitution = ["grok"]
 	if station(t, c, repo, other) != "land" || len(eventsOf(s, "item.land", other)) != 0 || s.Policy.Revision != tip {
 		t.Fatalf("a differing tree was recorded: station %s policy %s events %v", station(t, c, repo, other), s.Policy.Revision, eventsOf(s, "item.land", other))
 	}
+}
+
+// kaikakuGates are the kaikaku pack's gates beside the fixture's own.
+const kaikakuGates = `
+validate = { kind = "check", command = "validate" }
+weakening = { kind = "check", builtin = "weakening" }
+constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
+process-approve = { kind = "approval", role = "reviewer" }
+`
+
+// substrateRepo applies the kaikaku substrate workflow over the worktree
+// fixture, with reviewers (agent name -> launch script, in roster order,
+// grok first) as the constitution roster, each of its own family and with
+// role reviewer.
+func substrateRepo(t *testing.T, c *cli, reviewers map[string]string) (repo, project, root string) {
+	t.Helper()
+	families := map[string]string{"grok": "xai", "gemini": "google"}
+	names := []string{"grok"}
+	if _, ok := reviewers["gemini"]; ok {
+		names = append(names, "gemini")
+	}
+	repo, project, root, _ = worktreeRepoWith(t, c, func(project string) {
+		copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
+		copyPackFile(t, "kaikaku", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
+		writeFile(t, filepath.Join(project, "gates.toml"), read(t, filepath.Join(project, "gates.toml"))+kaikakuGates)
+		settings := read(t, filepath.Join(project, "satelle.toml"))
+		settings = strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1)
+		settings = strings.Replace(settings, "test = \"go test ./...\"\n",
+			"test = \"go test ./...\"\nvalidate = \"satelle validate --rev\"\nland = \"git fetch -q origin && git -c user.name=Fixture -c user.email=fixture@example.com merge --no-ff --no-edit origin/story/$1\"\n", 1)
+		writeFile(t, filepath.Join(project, "satelle.toml"), settings)
+		agents := read(t, filepath.Join(project, "agents.toml"))
+		var roster []string
+		for _, name := range names {
+			agents += fmt.Sprintf("\n[agents.%s]\nharness = %q\nfamily = %q\nlaunch = [%q, \"{prompt}\"]\nread_only = true\n", name, name, families[name], reviewers[name])
+			roster = append(roster, fmt.Sprintf("%q", name))
+			c.expect(0, filepath.Dir(project), "principal", "add", name, "--kind", "agent", "--roles", "reviewer")
+		}
+		writeFile(t, filepath.Join(project, "agents.toml"), agents+"[rosters]\nconstitution = ["+strings.Join(roster, ", ")+"]\n")
+	})
+	return repo, project, root
 }
 
 // landStory drives id from propose through the owner's land and returns the
@@ -485,4 +504,134 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// Story 25 AC4, AC5, AC6: a process item that removes a gate is reported by
+// the weakening check at validate, and its review station's approval needs a
+// second reviewer of another family than the author's: with the second
+// reviewer unavailable, one approval does not advance it; once that reviewer
+// approves too, it moves on to land. An item that changes no gate passes
+// review on one approval, as before. satelle validate --plan lists the
+// conditional second approval on the review station.
+func TestWeakeningNeedsASecondApproval(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	c := newCLI(t)
+	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	grok, gemini, away := filepath.Join(dir, "grok"), filepath.Join(dir, "gemini"), filepath.Join(dir, "gemini-away")
+	writeExec := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeExec(grok, "#!/bin/sh\nprintf '%s\\n' APPROVED\n")
+	// gemini is out of quota while the away file exists.
+	writeExec(gemini, fmt.Sprintf("#!/bin/sh\nif [ -e %q ]; then echo 'SATELLE-WAIT quota'; exit 75; fi\nprintf '%%s\\n' APPROVED\n", away))
+	writeExec(away, "")
+	repo, project, root := substrateRepo(t, c, map[string]string{"grok": grok, "gemini": gemini})
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// AC5: the review station lists the conditional second approval.
+	plan := c.expect(0, repo, "validate", "--plan")
+	var review, validate string
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.HasPrefix(line, "substrate/review ") {
+			review = line
+		}
+		if strings.HasPrefix(line, "substrate/validate ") {
+			validate = line
+		}
+	}
+	if !strings.Contains(review, `second-approval=["process-approve"]`) || !strings.Contains(review, "weakening") ||
+		strings.Contains(validate, "second-approval") || !strings.Contains(validate, "weakening:") {
+		t.Fatalf("plan:\n%s", plan)
+	}
+
+	// AC4: with no findings, one approval suffices as today, even with the
+	// second reviewer away.
+	plain := raise(t, c, repo, "Note the process", "substrate")
+	presentStory(t, c, f, repo, project, root, plain)
+	s := snapshotOf(t, project)
+	if got := s.WeakeningFindings(plain, s.Items[plain].Git.Pushed); len(got) != 0 {
+		t.Fatalf("a change of no gate reported %+v", got)
+	}
+
+	// A process item that removes the scope gate from the validate station.
+	weak := raise(t, c, repo, "Drop the scope check", "substrate")
+	c.expect(0, repo, "open", weak, "--no-launch")
+	wt := filepath.Join(root, weak)
+	flow := filepath.Join(wt, ".satelle", "workflows", "substrate.toml")
+	text := read(t, flow)
+	text = strings.Replace(text, "version = 2", "version = 3", 1)
+	text = strings.Replace(text, `gates = ["scope", "validate", "weakening"]`, `gates = ["validate", "weakening"]`, 1)
+	writeFile(t, flow, text)
+	git(t, wt, "add", filepath.Join(".satelle", "workflows", "substrate.toml"))
+	c.expect(0, wt, "commit", "-m", weak)
+	c.expect(0, wt, "push")
+	c.expect(0, wt, "done")
+	runPresented(t, c, f, repo, project, weak, "validate")
+	runPresented(t, c, f, repo, project, weak, "review")
+	s = snapshotOf(t, project)
+	revision := s.Items[weak].Git.Pushed
+	findings := s.WeakeningFindings(weak, revision)
+	if len(findings) != 1 || findings[0].ID != "gate-removed" || findings[0].Location != "substrate/validate/scope" {
+		t.Fatalf("weakening findings: %+v", findings)
+	}
+
+	// One approval (grok's) while gemini is away: the item stays at review.
+	c.expect(0, repo, "judge", weak)
+	if st := station(t, c, repo, weak); st != "review" {
+		t.Fatalf("one approval moved a weakening item to %s", st)
+	}
+	approval := lastGateResult(t, project, weak, "process-approve")
+	if approval.Result != "wait" || passes(approval) != 1 {
+		t.Fatalf("approval with one reviewer: %+v", approval)
+	}
+
+	// Gemini returns: the second approval, by another reviewer of another
+	// family than the author's, lets the item go on.
+	if err := os.Remove(away); err != nil {
+		t.Fatal(err)
+	}
+	c.expect(0, repo, "judge", weak)
+	if st := station(t, c, repo, weak); st != "land" {
+		t.Fatalf("two approvals left the item at %s", st)
+	}
+	approval = lastGateResult(t, project, weak, "process-approve")
+	families := map[string]bool{}
+	for _, a := range approval.Reviews {
+		if a.Result == "pass" {
+			families[a.Family] = true
+		}
+	}
+	if approval.Result != "pass" || passes(approval) != 2 || families["anthropic"] || len(families) != 2 {
+		t.Fatalf("approval with two reviewers: %+v", approval)
+	}
+}
+
+// lastGateResult is the last recorded result of gate for id.
+func lastGateResult(t *testing.T, project, id, gate string) factory.CheckResult {
+	t.Helper()
+	var last factory.CheckResult
+	for _, e := range eventsOf(snapshotOf(t, project), factory.OpGateResult, id) {
+		var r factory.CheckResult
+		if json.Unmarshal([]byte(e), &r) == nil && r.Gate == gate {
+			last = r
+		}
+	}
+	return last
+}
+
+// passes counts the distinct agents whose vote in r approved.
+func passes(r factory.CheckResult) int {
+	agents := map[string]bool{}
+	for _, a := range r.Reviews {
+		if a.Result == "pass" {
+			agents[a.Agent] = true
+		}
+	}
+	return len(agents)
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,8 +167,7 @@ func mustSession(t *testing.T, s *Store, acct string) string {
 
 // Story 02 AC3, AC4: a grant's refresh token rotates once, reuse revokes
 // the grant, and a grant whose tokens have all lapsed is no longer listed.
-func TestGrantLifecycle(t *testing.T) {
-	s, c := newStore(t)
+func contractGrantLifecycle(t *testing.T, s *Store, c *clock) {
 	acct := AccountKey("ns", "sub")
 	p, err := s.IssueGrant(acct, "person", "host\x00name")
 	if err != nil {
@@ -208,8 +208,7 @@ func TestGrantLifecycle(t *testing.T) {
 // Story 02 AC7 with story 05's device grants: a device grant is a grant
 // like any sign-in, listed as the principal it acts as (not its approving
 // account's binding) with its host label, and revoking it refuses its token.
-func TestDeviceGrantListedAndRevoked(t *testing.T) {
-	s, _ := newStore(t)
+func contractDeviceGrantListedAndRevoked(t *testing.T, s *Store, _ *clock) {
 	bob := AccountKey("ns", "bob")
 	if ok, err := s.BindOwner(bob, "bob"); !ok || err != nil {
 		t.Fatal(ok, err)
@@ -218,8 +217,8 @@ func TestDeviceGrantListedAndRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, kind, err := s.AuthenticateKind(token); err != nil || p != "worker" || kind != KindDevice {
-		t.Fatalf("device token: %q %q %v", p, kind, err)
+	if p, kind, scope, err := s.AuthenticateKind(token); err != nil || p != "worker" || kind != KindDevice || scope != nil {
+		t.Fatalf("device token: %q %q %v %v", p, kind, scope, err)
 	}
 	all, err := s.ListGrants()
 	if err != nil || len(all) != 1 {
@@ -233,5 +232,77 @@ func TestDeviceGrantListedAndRevoked(t *testing.T) {
 	}
 	if _, err := s.Authenticate(token); !errors.Is(err, hub.ErrUnauthenticated) {
 		t.Errorf("AC7: a revoked device grant's token: %v", err)
+	}
+}
+
+// Story 02 AC2, AC3: of concurrent redemptions of one refresh token, one
+// rotates it and every other is detected as reuse, revoking the grant.
+func contractRefreshConcurrent(t *testing.T, s *Store, _ *clock) {
+	p, err := s.IssueGrant(AccountKey("ns", "sub"), KindPerson, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	rotated, reused := 0, 0
+	start := make(chan struct{})
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := s.Refresh(p.RefreshToken)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				rotated++
+			case errors.Is(err, ErrRefreshReused), errors.Is(err, ErrUnknownRefresh):
+				reused++
+			default:
+				t.Error(err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if rotated != 1 || reused != 7 {
+		t.Fatalf("AC3: %d rotations and %d refusals of one refresh token, want 1 and 7", rotated, reused)
+	}
+	if g, err := s.Grants(); err != nil || len(g) != 0 {
+		t.Errorf("AC3: reuse left the grant live: %+v %v", g, err)
+	}
+}
+
+// Story 02 AC5: revoking either token of a grant (RFC 7009) ends the whole
+// grant; an unknown token revokes nothing.
+func contractRevokeToken(t *testing.T, s *Store, _ *clock) {
+	acct := AccountKey("ns", "sub")
+	if ok, err := s.BindOwner(acct, "bob"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	for _, which := range []string{"access", "refresh"} {
+		p, err := s.IssueGrant(acct, KindPerson, "laptop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok := p.AccessToken
+		if which == "refresh" {
+			tok = p.RefreshToken
+		}
+		if ok, err := s.RevokeToken(tok); !ok || err != nil {
+			t.Fatalf("AC5: revoke by %s token: %v %v", which, ok, err)
+		}
+		if _, err := s.Authenticate(p.AccessToken); !errors.Is(err, hub.ErrUnauthenticated) {
+			t.Errorf("AC5: access token after revoking by %s token: %v", which, err)
+		}
+		if _, err := s.Refresh(p.RefreshToken); !errors.Is(err, ErrUnknownRefresh) {
+			t.Errorf("AC5: refresh token after revoking by %s token: %v", which, err)
+		}
+	}
+	for _, unknown := range []string{AccessPrefix + strings.Repeat("0", 64), RefreshPrefix + strings.Repeat("0", 64), "junk"} {
+		if ok, err := s.RevokeToken(unknown); ok || err != nil {
+			t.Errorf("AC5: unknown token %q revoked %v %v", unknown, ok, err)
+		}
 	}
 }

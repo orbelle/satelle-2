@@ -410,6 +410,10 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx); err != nil {
+		var status exitStatus
+		if errors.As(err, &status) { // the command printed its own report
+			os.Exit(int(status))
+		}
 		fmt.Fprintln(os.Stderr, "satelle:", err)
 		if errors.Is(err, errAgentStopped) || errors.Is(err, errRefused) {
 			os.Exit(2)

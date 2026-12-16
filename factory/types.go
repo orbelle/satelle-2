@@ -3,6 +3,7 @@
 package factory
 
 import (
+	"io"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -111,6 +112,17 @@ type State struct {
 	Accepted map[string]Acceptance `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
+	// upgraded marks a schema 2 file upgraded in memory on load: the next
+	// transaction records ledger.upgrade. Never stored.
+	upgraded bool
+	// clock and entropy are the factory's EventClock and Entropy for this
+	// transaction. Never stored.
+	clock   func() time.Time
+	entropy io.Reader
+	// obsDir is the hub's observation log directory when the state was read
+	// from the file store on the hub host ("" on a replica or a store that
+	// keeps no log): readers fold its lines with the chain (Observations).
+	obsDir string
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -132,6 +144,9 @@ type Item struct {
 	// Tags and Category label a kernel item, from its file's front matter.
 	Tags     []string `json:",omitempty"`
 	Category string   `json:",omitempty"`
+	// Risk is the story's own risk from its front matter (low, medium or
+	// high; "" for none): part of the effective risk (SPEC 22.3).
+	Risk string `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`
@@ -205,6 +220,11 @@ type Lease struct {
 	// launches: once expired it is settled with one lapse (Lapse) before
 	// the item is claimed again.
 	Dispatched bool `json:",omitempty"`
+	// Dispatcher is the driver principal that claimed the lease for its
+	// owner (Claim.For); only it may exchange its grant for the owner's
+	// lease credential (SPEC 17.3, 22.5 decision 3). "" when the owner
+	// claimed for itself.
+	Dispatcher string `json:",omitempty"`
 	// Train marks a release train's lease (ClaimTrain): the driver holding
 	// it works the candidate, and an expired one is simply claimed again.
 	Train bool `json:",omitempty"`
@@ -246,4 +266,13 @@ type Factory struct {
 	Clock func() time.Time
 	// Guard checks a remote command against the current history under the store lock.
 	Guard func(*State) error
+	// Store is where the ledger lives; nil is the file store at Dir
+	// (state.json). Dir still holds blobs and tokens.
+	Store LedgerStore
+	// EventClock and Entropy replace the wall clock for event times and
+	// crypto/rand for minted item IDs, so that one command sequence run
+	// against two stores commits byte-identical states (the parity suite in
+	// factory/storetest). Nil in production.
+	EventClock func() time.Time
+	Entropy    io.Reader
 }

@@ -1,7 +1,7 @@
 package judge
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -110,11 +110,25 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	// The reviewer judges against the constitution the author worked under:
+	// the same section the performer's prompt carries (SPEC 22.2 decision
+	// 4), so the recorded prompt and context digests cover it.
+	if c := x.p.ConstitutionPrompt(item.Member); c != "" {
+		b.WriteString(c)
+	}
 	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
 		// whether the presentation may go on, on the station's evidence.
 		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
 			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
+	}
+	if result.Kind == "approval" && len(x.weakening) > 0 {
+		// The approver sees why it is one of two (SPEC 13).
+		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes. This approval needs a second, " +
+			"independent reviewer; approve only if each is intended and justified:\n")
+		for _, f := range x.weakening {
+			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
+		}
 	}
 	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
 	writeStory(&b, item)
@@ -195,7 +209,15 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		return true
 	}
+	// seated marks the roster entries whose seat a vote filled: a backup
+	// judges only in place of an entry that gave none (SPEC 22.3 decision
+	// 3), and its entry is not asked after it.
+	seated := map[string]bool{}
+	seat := func(agent string) string { return cmp.Or(review.backupOf[agent], agent) }
 	for _, agent := range agents {
+		if seated[seat(agent)] {
+			continue
+		}
 		vote, ok := votes[agent]
 		if !ok {
 			if cooling(agent) {
@@ -249,6 +271,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 			}
 			continue
 		}
+		seated[seat(agent)] = true
 		blocking, deferred := scopeFindings(r.Round, vote.Findings)
 		r.Findings = append(r.Findings, blocking...)
 		r.Deferred = append(r.Deferred, deferred...)
@@ -308,7 +331,11 @@ const verdictContract = "Print only the verdict in the format that file defines:
 
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
 	a := x.p.Agents[agent]
-	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
+	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1,
+		Unavailable: a.Unavailable}
+	if of := r.backupOf[agent]; of != "" {
+		v.Fallback, v.InsteadOf = true, of
+	}
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
@@ -360,7 +387,16 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	case PermanentLaunch(err):
 		v.Cause = CauseExec
 	case err != nil || v.Exit != 0 || ctx.Err() != nil:
+		// A failed reviewer that said why (the SATELLE-WAIT first line, or
+		// output matching the agent's [agents.X.unavailable] patterns) is
+		// unavailable for that cause (SPEC 22.3 decision 2); otherwise its
+		// launch failed.
 		v.Cause = "launch"
+		if cause, reset, ok := kernel.WaitLine(raw); ok {
+			v.Cause, v.Reset = cause, reset
+		} else if cause := a.Unavailable.Match(string(raw)); cause != "" {
+			v.Cause = cause
+		}
 	default:
 		findings, parseErr := parseVerdict(raw, r.rubric)
 		if parseErr != nil || !validCitations(x.item, findings) {
@@ -379,19 +415,11 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	return v, err
 }
 
+// quota reads an exit 75's cause and reset: its SATELLE-WAIT first line,
+// else quota with no reset.
 func quota(raw []byte) (cause, reset string) {
-	cause = "quota"
-	line, _, _ := bytes.Cut(raw, []byte("\n"))
-	fields := strings.Fields(string(line))
-	if len(fields) >= 2 && fields[0] == "SATELLE-WAIT" {
-		if fields[1] == "busy" {
-			cause = "busy"
-		}
-		if len(fields) == 3 {
-			if t, err := time.Parse(time.RFC3339, fields[2]); err == nil {
-				reset = t.UTC().Format(time.RFC3339)
-			}
-		}
+	if cause, reset, ok := kernel.WaitLine(raw); ok {
+		return cause, reset
 	}
-	return
+	return kernel.CauseQuota, ""
 }

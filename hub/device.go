@@ -17,6 +17,14 @@ import (
 // DeviceGrantType is RFC 8628's grant type at the token endpoint.
 const DeviceGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 
+// TokenExchangeGrantType is RFC 8693's grant type at the token endpoint, by
+// which the driver exchanges its device grant for a session's lease
+// credential; AccessTokenType is the type of both tokens.
+const (
+	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange"
+	AccessTokenType        = "urn:ietf:params:oauth:token-type:access_token"
+)
+
 // DevicePrompt is what the CLI shows: the code to enter at the page.
 type DevicePrompt struct {
 	UserCode        string

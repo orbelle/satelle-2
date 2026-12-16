@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,7 +17,8 @@ import (
 // account on one host: its record lives under grants/<id>.json with its
 // metadata (account, principal, kind, host label, created, last used), and
 // every token it holds is stored only as its SHA-256 naming the grant: 1h
-// access tokens under tokens/ and refresh tokens under refresh/. A refresh
+// access tokens beside the other access tokens and refresh tokens under
+// refresh/ (in Postgres, tables auth_signin_grants and auth_refresh). A refresh
 // token rotates on every use and lapses after RefreshIdle unused; presenting
 // a rotated one revokes the whole grant. Revoking a grant deletes its record
 // and every token of it, so the next request with any of them is refused.
@@ -60,6 +59,8 @@ type TokenPair struct {
 	Grant        GrantRecord
 }
 
+const bucketRefresh = "refresh"
+
 // Refresh refusals. Each is answered invalid_grant at /oauth/token.
 var (
 	ErrUnknownRefresh = errors.New("unknown refresh token")
@@ -92,18 +93,12 @@ func HostLabel(raw string) string {
 	return raw
 }
 
-func (s *Store) grantPath(id string) string { return filepath.Join(s.Dir, "grants", id+".json") }
-
-// newGrant writes a fresh grant record for account, acting as the
-// account's bound principal. Callers hold s.mu.
-func (s *Store) newGrant(account, kind, host string) (GrantRecord, error) {
-	return s.newGrantAs(account, kind, host, "", 0)
-}
-
-// newGrantAs writes a fresh grant record for account; a non-empty principal
-// is the one the grant acts as (a device grant), and a non-zero ttl ends it
-// that long after its creation. Callers hold s.mu.
-func (s *Store) newGrantAs(account, kind, host, principal string, ttl time.Duration) (GrantRecord, error) {
+// newGrant returns a fresh grant record for account, unstored. A
+// non-empty principal is the one the grant acts as (a device grant), else
+// the account's bound principal; a non-zero ttl ends it that long after its
+// creation. Its tokens are stored before it, so a prune never finds it
+// without them.
+func (s *Store) newGrant(account, kind, host, principal string, ttl time.Duration) (GrantRecord, error) {
 	if !validKey(account) {
 		return GrantRecord{}, errors.New("grant needs an account")
 	}
@@ -117,39 +112,41 @@ func (s *Store) newGrantAs(account, kind, host, principal string, ttl time.Durat
 		g.Expires = now.Add(ttl)
 	}
 	if principal != "" {
-		return g, s.write(s.grantPath(g.ID), g)
+		return g, nil
 	}
 	if bind, ok, err := s.Binding(account); err != nil {
 		return g, err
 	} else if ok {
 		g.Principal = bind.Principal
 	}
-	return g, s.write(s.grantPath(g.ID), g)
+	return g, nil
 }
 
 func (s *Store) readGrant(id string) (GrantRecord, error) {
-	var g GrantRecord
 	if !grantID.MatchString(id) {
+		return GrantRecord{}, ErrUnknownGrant
+	}
+	g, ok, err := s.b.signIn(id)
+	if err != nil {
+		return g, err
+	}
+	if !ok {
 		return g, ErrUnknownGrant
 	}
-	err := read(s.grantPath(id), &g)
-	if errors.Is(err, os.ErrNotExist) {
-		return g, ErrUnknownGrant
-	}
-	return g, err
+	return g, nil
 }
 
-// issueAccess mints an access token of grant g lasting ttl. Callers hold s.mu.
+// issueAccess mints an access token of grant g lasting ttl.
 func (s *Store) issueAccess(g GrantRecord, ttl time.Duration) (string, error) {
-	t := Grant{Account: g.Account, Kind: g.Kind, ID: g.ID}
+	t := Grant{Account: g.Account, Kind: g.Kind, Host: g.Host, GrantID: g.ID}
 	if !g.actsAsBinding() {
 		t.Principal = g.Principal
 	}
-	return s.issueRecord("tokens", AccessPrefix, t, ttl)
+	return s.issue(bucketTokens, AccessPrefix, t, ttl)
 }
 
 // issuePair mints an access token (AccessTTL) and a refresh token
-// (RefreshIdle) of grant g. Callers hold s.mu.
+// (RefreshIdle) of grant g.
 func (s *Store) issuePair(g GrantRecord) (TokenPair, error) {
 	access, err := s.issueAccess(g, AccessTTL)
 	if err != nil {
@@ -160,8 +157,7 @@ func (s *Store) issuePair(g GrantRecord) (TokenPair, error) {
 		return TokenPair{}, err
 	}
 	now := s.now().UTC()
-	r := Refresh{Grant: g.ID, Created: now, Expires: now.Add(RefreshIdle)}
-	if err := s.write(filepath.Join(s.Dir, "refresh", digest(refresh)+".json"), r); err != nil {
+	if err := s.b.putRefresh(digest(refresh), Refresh{Grant: g.ID, Created: now, Expires: now.Add(RefreshIdle)}); err != nil {
 		return TokenPair{}, err
 	}
 	return TokenPair{AccessToken: access, RefreshToken: refresh, Grant: g}, nil
@@ -170,13 +166,15 @@ func (s *Store) issuePair(g GrantRecord) (TokenPair, error) {
 // IssueGrant starts a grant of kind for account on host and returns its
 // first access and refresh tokens.
 func (s *Store) IssueGrant(account, kind, host string) (TokenPair, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, err := s.newGrant(account, kind, host)
+	g, err := s.newGrant(account, kind, host, "", 0)
 	if err != nil {
 		return TokenPair{}, err
 	}
-	return s.issuePair(g)
+	pair, err := s.issuePair(g)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	return pair, s.b.putSignIn(g)
 }
 
 func validSecret(secret, prefix string) bool {
@@ -186,179 +184,102 @@ func validSecret(secret, prefix string) bool {
 // Refresh redeems a refresh token once: it marks it rotated and returns a
 // new access and refresh token of the same grant. A token already rotated
 // revokes the whole grant (ErrRefreshReused); one unused for RefreshIdle is
-// refused and its grant revoked (ErrRefreshLapsed).
+// refused and its grant revoked (ErrRefreshLapsed). Of concurrent
+// redemptions of one token, at most one rotates it.
 func (s *Store) Refresh(secret string) (TokenPair, error) {
 	if !validSecret(secret, RefreshPrefix) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	path := filepath.Join(s.Dir, "refresh", digest(secret)+".json")
-	var r Refresh
-	if err := read(path, &r); err != nil {
+	now := s.now().UTC()
+	r, ok, err := s.b.rotateRefresh(digest(secret), now)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	if !ok {
 		return TokenPair{}, ErrUnknownRefresh
 	}
 	g, err := s.readGrant(r.Grant)
-	if err != nil {
-		_ = os.Remove(path)
+	if errors.Is(err, ErrUnknownGrant) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
+	if err != nil {
+		return TokenPair{}, err
+	}
 	if !r.Rotated.IsZero() {
-		if err := s.revoke(g.ID); err != nil {
+		if _, err := s.b.revokeSignIn(g.ID); err != nil {
 			return TokenPair{}, err
 		}
 		return TokenPair{}, ErrRefreshReused
 	}
-	now := s.now().UTC()
 	if !now.Before(r.Expires) {
-		if err := s.revoke(g.ID); err != nil {
+		if _, err := s.b.revokeSignIn(g.ID); err != nil {
 			return TokenPair{}, err
 		}
 		return TokenPair{}, ErrRefreshLapsed
-	}
-	r.Rotated = now
-	if err := s.write(path, r); err != nil {
-		return TokenPair{}, err
 	}
 	if b, ok, err := s.Binding(g.Account); err != nil {
 		return TokenPair{}, err
 	} else if ok && g.actsAsBinding() {
 		g.Principal = b.Principal
 	}
-	g.LastUsed = now
-	if err := s.write(s.grantPath(g.ID), g); err != nil {
+	if err := s.b.touchSignIn(g.ID, now); err != nil {
 		return TokenPair{}, err
 	}
-	s.prune()
+	g.LastUsed = now
+	if err := s.b.pruneSignIns(now); err != nil {
+		return TokenPair{}, err
+	}
 	return s.issuePair(g)
 }
 
-// access returns the record of a live access token whose grant is live,
-// and notes the grant's last use.
-func (s *Store) access(bearer string) (Grant, error) {
-	t, err := s.grant("tokens", AccessPrefix, bearer)
-	if err != nil {
-		return t, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, err := s.readGrant(t.ID)
+// live checks that the grant an access token names is stored, and notes
+// its last use. A token naming no grant (issued before grants existed) is
+// refused.
+func (s *Store) live(t Grant) error {
+	g, err := s.readGrant(t.GrantID)
 	if errors.Is(err, ErrUnknownGrant) {
-		return t, hub.ErrUnauthenticated
+		return hub.ErrUnauthenticated
 	}
 	if err != nil {
-		return t, err
+		return err
+	}
+	if !g.Expires.IsZero() && !s.now().Before(g.Expires) {
+		return hub.ErrUnauthenticated
 	}
 	if now := s.now().UTC(); now.Sub(g.LastUsed) >= lastUsedEvery {
-		g.LastUsed = now
-		if err := s.write(s.grantPath(g.ID), g); err != nil {
-			return t, err
-		}
+		return s.b.touchSignIn(g.ID, now)
 	}
-	return t, nil
+	return nil
 }
 
 // grantOf returns the grant id an access or refresh token (rotated or not)
 // belongs to, or "".
-func (s *Store) grantOf(secret string) string {
+func (s *Store) grantOf(secret string) (string, error) {
+	bucket := ""
 	switch {
 	case validSecret(secret, AccessPrefix):
-		var t Grant
-		if read(filepath.Join(s.Dir, "tokens", digest(secret)+".json"), &t) == nil {
-			return t.ID
-		}
+		bucket = bucketTokens
 	case validSecret(secret, RefreshPrefix):
-		var r Refresh
-		if read(filepath.Join(s.Dir, "refresh", digest(secret)+".json"), &r) == nil {
-			return r.Grant
-		}
+		bucket = bucketRefresh
+	default:
+		return "", nil
 	}
-	return ""
+	id, ok, err := s.b.grantOf(bucket, digest(secret))
+	if err != nil || !ok {
+		return "", err
+	}
+	return id, nil
 }
 
 // RevokeToken revokes the grant an access or refresh token belongs to (RFC
 // 7009: revoking either ends the whole grant). It reports whether a grant
 // was revoked; an unknown token revokes nothing and is not an error.
 func (s *Store) RevokeToken(secret string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id := s.grantOf(secret)
-	if id == "" {
-		return false, nil
-	}
-	if _, err := s.readGrant(id); errors.Is(err, ErrUnknownGrant) {
-		return false, s.revoke(id)
-	} else if err != nil {
+	id, err := s.grantOf(secret)
+	if err != nil || id == "" {
 		return false, err
 	}
-	return true, s.revoke(id)
-}
-
-// revoke deletes grant id's record and every access and refresh token of
-// it. Callers hold s.mu.
-func (s *Store) revoke(id string) error {
-	if err := os.Remove(s.grantPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	var errs []error
-	for _, dir := range []string{"tokens", "refresh"} {
-		s.each(dir, func(path string, grant string, _ time.Time) {
-			if grant == id {
-				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-					errs = append(errs, err)
-				}
-			}
-		})
-	}
-	return errors.Join(errs...)
-}
-
-// prune deletes expired access tokens and refresh records, and the record
-// of every grant left with neither (a lapsed sign-in). Callers hold s.mu.
-func (s *Store) prune() {
-	now := s.now()
-	live := map[string]bool{}
-	for _, dir := range []string{"tokens", "refresh"} {
-		s.each(dir, func(path string, grant string, expires time.Time) {
-			if !now.Before(expires) {
-				_ = os.Remove(path)
-			} else {
-				live[grant] = true
-			}
-		})
-	}
-	entries, err := os.ReadDir(filepath.Join(s.Dir, "grants"))
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && grantID.MatchString(id) && !live[id] {
-			_ = os.Remove(s.grantPath(id))
-		}
-	}
-}
-
-// each calls fn with every token record under dir: its path, grant id and
-// expiry.
-func (s *Store) each(dir string, fn func(path, grant string, expires time.Time)) {
-	entries, err := os.ReadDir(filepath.Join(s.Dir, dir))
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !validKey(name) {
-			continue
-		}
-		path := filepath.Join(s.Dir, dir, e.Name())
-		var rec struct {
-			Grant   string    `json:"grant"`
-			Expires time.Time `json:"expires"`
-		}
-		if read(path, &rec) == nil {
-			fn(path, rec.Grant, rec.Expires)
-		}
-	}
+	return s.b.revokeSignIn(id)
 }
 
 // Grants lists every live grant, oldest first: a sign-in names its
@@ -366,42 +287,30 @@ func (s *Store) each(dir string, fn func(path, grant string, expires time.Time))
 // gone), a device grant the principal it acts as. Lapsed grants are pruned
 // first.
 func (s *Store) Grants() ([]GrantRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.prune()
-	entries, err := os.ReadDir(filepath.Join(s.Dir, "grants"))
+	if err := s.b.pruneSignIns(s.now()); err != nil {
+		return nil, err
+	}
+	all, err := s.b.signIns()
 	if err != nil {
 		return nil, err
 	}
-	var out []GrantRecord
-	for _, e := range entries {
-		id, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !grantID.MatchString(id) {
+	for i, g := range all {
+		if !g.actsAsBinding() {
 			continue
 		}
-		g, err := s.readGrant(id)
-		if errors.Is(err, ErrUnknownGrant) {
-			continue
-		}
-		if err != nil {
+		if b, ok, err := s.Binding(g.Account); err != nil {
 			return nil, err
+		} else if ok {
+			all[i].Principal = b.Principal
 		}
-		if g.actsAsBinding() {
-			if b, ok, err := s.Binding(g.Account); err != nil {
-				return nil, err
-			} else if ok {
-				g.Principal = b.Principal
-			}
-		}
-		out = append(out, g)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].Created.Equal(out[j].Created) {
-			return out[i].Created.Before(out[j].Created)
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].Created.Equal(all[j].Created) {
+			return all[i].Created.Before(all[j].Created)
 		}
-		return out[i].ID < out[j].ID
+		return all[i].ID < all[j].ID
 	})
-	return out, nil
+	return all, nil
 }
 
 // The hub.Grants of satelle-dev: /v1/grants lists and revokes these.
@@ -422,12 +331,20 @@ func (s *Store) ListGrants() ([]hub.GrantInfo, error) {
 // RevokeGrant revokes grant id: the next request with any of its tokens is
 // refused. An unknown id is hub.ErrNoGrant.
 func (s *Store) RevokeGrant(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.readGrant(id); errors.Is(err, ErrUnknownGrant) {
+	if !grantID.MatchString(id) {
 		return hub.ErrNoGrant
-	} else if err != nil {
+	}
+	ok, err := s.b.revokeSignIn(id)
+	if err != nil {
 		return err
 	}
-	return s.revoke(id)
+	if !ok {
+		return hub.ErrNoGrant
+	}
+	return nil
 }
+
+var (
+	_ hub.KindAuthenticator = (*Store)(nil)
+	_ hub.Grants            = (*Store)(nil)
+)

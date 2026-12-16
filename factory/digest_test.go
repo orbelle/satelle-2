@@ -61,6 +61,13 @@ func TestDigestIsVersionedAndRecognisesFormatOne(t *testing.T) {
 	if labelled.HasDigest(legacyDigest) || labelled.Digest() == formatTwoDigest {
 		t.Fatal("a labelled story matched an unlabelled one")
 	}
+	// AC2: a story with a risk did not exist before format 2 either, so a
+	// risk alone is a change of content: no legacy match.
+	risky := st
+	risky.Risk = "high"
+	if risky.HasDigest(legacyDigest) || risky.HasDigest(formatTwoDigest) {
+		t.Fatal("a story with a risk matched one without")
+	}
 	changed := st
 	changed.Body = strings.Replace(st.Body, "holder, station", "holder", 1)
 	if changed.HasDigest(legacyDigest) || changed.HasDigest(formatTwoDigest) {
@@ -88,6 +95,28 @@ func TestFormatOneStoryStaysRaisedOnce(t *testing.T) {
 		if _, err := f.NewStory("bob", dup); err == nil || !strings.Contains(err.Error(), "already raised") {
 			t.Fatalf("%s: a format 1 story was raised again: %v", source, err)
 		}
+	}
+}
+
+// AC2: a story that differs from a format 1 story only by its risk is a
+// different story: it is raised, not refused as a duplicate.
+func TestRiskyStoryIsNotAFormatOneDuplicate(t *testing.T) {
+	f := newBlank(t)
+	st, err := ParseStory([]byte(legacyStory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Source = "stories/legacy.md"
+	r, err := f.NewStory("bob", st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setSourceDigest(t, f, r.ID, legacyDigest)
+	risky := st
+	risky.Source = "stories/risky.md"
+	risky.Risk = "high"
+	if _, err := f.NewStory("bob", risky); err != nil {
+		t.Fatalf("a story with a risk was refused as a format 1 duplicate: %v", err)
 	}
 }
 

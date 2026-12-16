@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -37,7 +38,9 @@ import (
 // handover file and calls exec with its original argv and environment. The
 // process ID is unchanged, so the sessions it started stay its children:
 // the new build reads the handover, adopts each session (renews its lease,
-// supervises it, reaps it) and resumes sweeping.
+// supervises it, reaps it) and resumes sweeping. The factory's
+// single-serve claim (serveclaim.go) is passed through the exec, so no other
+// serve can start in between.
 
 // Build is what a satelle binary says of itself: its version and the Git
 // commit it was built from (-ldflags -X, or the Go build's vcs.revision).
@@ -135,6 +138,9 @@ type Reloader struct {
 	Exec func(path string, argv, env []string) error
 	// Poll is how often the settle wait looks again (default 200ms).
 	Poll time.Duration
+	// Claim, when set, is this serve's single-serve claim (serveclaim.go):
+	// it is passed through exec, so the re-executed image keeps it.
+	Claim *ServeClaim
 
 	digest  string // the content this process runs
 	stamp   string // the file's stat stamp when last hashed
@@ -385,16 +391,32 @@ func (d *Driver) reexec(ctx context.Context, rl *reload, stop func()) ([]handed,
 	}
 	d.logf("reload: re-executing %s (%.12s -> %.12s) with its original arguments; handing over %d live session(s)%s",
 		r.Path, r.digest, rl.digest, len(sessions), list(ids))
-	exec := r.Exec
-	if exec == nil {
-		exec = syscall.Exec
-	}
-	if err := exec(r.Path, r.Args, r.Env); err != nil {
+	if err := r.execImage(); err != nil {
 		r.failed = rl.key
 		_ = os.Remove(handoverFile(d.Control))
 		return sessions, procs, fmt.Errorf("exec %s: %w", r.Path, err)
 	}
 	return nil, nil, nil
+}
+
+// execImage replaces the process with r.Path, its original argv and
+// environment, passing the single-serve claim through when it holds one. It
+// returns only when exec does (an error, or nil from a stand-in Exec).
+func (r *Reloader) execImage() error {
+	exec := r.Exec
+	if exec == nil {
+		exec = syscall.Exec
+	}
+	env := r.Env
+	if r.Claim != nil {
+		kept, restore, err := r.Claim.inherit(env)
+		if err != nil {
+			return err
+		}
+		defer restore()
+		env = kept
+	}
+	return exec(r.Path, r.Args, env)
 }
 
 func list(ids []string) string {
@@ -529,14 +551,22 @@ func (d *Driver) setSettings(s kernel.Driver) {
 
 // abandoner settles a session's lease that ended without satelle done (or
 // whose session could not start): the item is dispatched again or, past
-// redispatch, held as abandoned.
+// redispatch, held as abandoned. A session that ended because the agent's
+// service was unavailable (classify) is an unavailable lapse instead: the
+// agent cools and the item is dispatched again, counting no abandonment.
 func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, why string, extra map[string]any) {
 	return func(cause, why string, extra map[string]any) {
 		_ = worktree.Remove(d.runtime(), id, epoch)
+		d.dropCredential(id, epoch)
 		if extra == nil {
 			extra = map[string]any{}
 		}
 		extra["reason"] = why
+		if cause == factory.LapseEnded {
+			if u, decl, ok := d.classify(id, epoch, extra); ok && d.lapseUnavailable(id, epoch, u, decl, extra) {
+				return
+			}
+		}
 		held, err := d.Factory.Lapse(id, epoch, cause, redispatch, extra)
 		switch {
 		case err != nil:

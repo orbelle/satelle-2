@@ -1,0 +1,24 @@
+/* The satelle footer: one component shared by satelle-site and satelle-dev
+   (partials/layout.html, "footer"), from 1.x footer.css (the design system's
+   SiteFooter.css): a source link, then the version stamp pushed right. */
+.site-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 1.25rem var(--gutter) 2rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.site-footer a { color: var(--muted); text-decoration: none; }
+.site-footer a:hover { color: var(--accent); }
+.site-footer .footer-version { margin-left: auto; }
+
+@media (max-width: 640px) {
+  .site-footer { flex-wrap: wrap; gap: 4px 14px; }
+  .site-footer .footer-version { margin-left: 0; }
+}

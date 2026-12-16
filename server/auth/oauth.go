@@ -67,7 +67,7 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint":                             s.Base + TokenPath,
 		"revocation_endpoint":                        s.Base + RevokePath,
 		"response_types_supported":                   []string{"code"},
-		"grant_types_supported":                      []string{"authorization_code", "refresh_token", DeviceGrantType},
+		"grant_types_supported":                      []string{"authorization_code", "refresh_token", DeviceGrantType, TokenExchangeGrantType},
 		"device_authorization_endpoint":              s.Base + DeviceAuthorizationPath,
 		"code_challenge_methods_supported":           []string{"S256"},
 		"token_endpoint_auth_methods_supported":      []string{"none"},
@@ -167,13 +167,18 @@ func tokenError(w http.ResponseWriter, status int, code, description string) {
 // principal the grant acts as, so the CLI keys its entry before /v1 serves;
 // it is empty for an account bound to no principal of the factory.
 type TokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	TokenType    string `json:"token_type"`
-	ExpiresIn    int64  `json:"expires_in"`
-	RefreshToken string `json:"refresh_token,omitempty"`
-	Principal    string `json:"principal,omitempty"`
-	Kind         string `json:"kind,omitempty"` // person or device
-	Host         string `json:"host,omitempty"` // a device grant's host label
+	AccessToken string `json:"access_token"`
+	// IssuedTokenType is RFC 8693's, set on a token exchange's answer.
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
+	TokenType       string `json:"token_type"`
+	ExpiresIn       int64  `json:"expires_in"`
+	RefreshToken    string `json:"refresh_token,omitempty"`
+	Principal       string `json:"principal,omitempty"`
+	Kind            string `json:"kind,omitempty"` // person, device or lease
+	Host            string `json:"host,omitempty"` // a device grant's host label
+	// Item and Epoch are a lease credential's lease.
+	Item  string `json:"item,omitempty"`
+	Epoch uint64 `json:"epoch,omitempty"`
 }
 
 // tokenForm checks the method and parses a single-valued form, answering
@@ -219,8 +224,11 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 	case DeviceGrantType:
 		s.deviceToken(w, form)
 		return
+	case TokenExchangeGrantType:
+		s.leaseToken(w, form)
+		return
 	default:
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code, refresh_token and "+DeviceGrantType)
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code, refresh_token, "+DeviceGrantType+" and "+TokenExchangeGrantType)
 		return
 	}
 	invalid := func(reason string) {

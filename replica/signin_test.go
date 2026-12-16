@@ -30,18 +30,18 @@ type fakeSignIn struct {
 }
 
 func (s *fakeSignIn) Authenticate(bearer string) (string, error) {
-	p, _, err := s.AuthenticateKind(bearer)
+	p, _, _, err := s.AuthenticateKind(bearer)
 	return p, err
 }
 
 // AuthenticateKind reports every access token as a person's sign-in.
-func (s *fakeSignIn) AuthenticateKind(bearer string) (string, string, error) {
+func (s *fakeSignIn) AuthenticateKind(bearer string) (string, string, *hub.Scope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.access[bearer]; ok {
-		return p, hub.KindPerson, nil
+		return p, hub.KindPerson, nil, nil
 	}
-	return "", "", hub.ErrUnauthenticated
+	return "", "", nil, hub.ErrUnauthenticated
 }
 
 // issue mints a pair for principal.

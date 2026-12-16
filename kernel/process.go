@@ -1,6 +1,10 @@
 package kernel
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // Process contains declarations only. Principal grants are supplied separately.
 type Process struct {
@@ -11,6 +15,10 @@ type Process struct {
 	Workflows map[string]Flow
 	// Shapes are the item kinds' shapes, from .satelle/kinds/<kind>.toml.
 	Shapes map[string]Shape `json:",omitempty"`
+	// Constitutions are the constitution files, keyed by path relative to
+	// .satelle/: constitution.md (the factory's) and
+	// members/<member>/constitution.md (SPEC 22.2).
+	Constitutions map[string]Constitution `json:",omitempty"`
 }
 
 type Repository struct {
@@ -55,11 +63,17 @@ type Driver struct {
 	// between sweeps: "binary" when the content of its executable file on
 	// disk changes (a rebuilt satelle), "policy" when the applied policy's
 	// restart value differs from the one in force when the process started.
-	// Empty (the default) never re-executes. The replacement is verified
-	// first (a regular executable file that answers "satelle version" as
-	// Satelle 2); a failing one is logged once and kept out until the file
-	// changes again.
-	Reload []string `toml:"reload" json:",omitempty"`
+	// Unset (nil, the default) reads as ["binary", "policy"]
+	// (EffectiveReload); reload = [] (empty, not nil) opts out and never
+	// re-executes. Read it through ReloadsOn or EffectiveReload, never
+	// directly. The replacement is verified first (a regular executable
+	// file that answers "satelle version" as Satelle 2); a failing one is
+	// logged once and kept out until the file changes again.
+	//
+	// Unset and [] stay distinct: go-toml decodes [] to an empty non-nil
+	// slice, and the JSON form has no omitempty, so a copy keeps null
+	// (unset) apart from [] (opted out).
+	Reload []string `toml:"reload"`
 	// Restart is an opaque value a policy change sets to ask a running
 	// satelle serve to re-execute itself (with "policy" in reload).
 	Restart string `toml:"restart" json:",omitempty"`
@@ -76,8 +90,41 @@ const (
 	ReloadPolicy = "policy"
 )
 
-// ReloadsOn reports whether [driver] reload lists trigger.
-func (d Driver) ReloadsOn(trigger string) bool { return slices.Contains(d.Reload, trigger) }
+// DefaultReload is the effective [driver] reload when satelle.toml declares
+// none: serve re-executes on a changed executable or a changed restart, so
+// it never runs an older build than the CLI and hooks sharing its file.
+func DefaultReload() []string { return []string{ReloadBinary, ReloadPolicy} }
+
+// ReloadDeclared reports whether satelle.toml declares [driver] reload
+// (reload = [] included); false means the default applies.
+func (d Driver) ReloadDeclared() bool { return d.Reload != nil }
+
+// EffectiveReload is the declared [driver] reload, or DefaultReload when it
+// is unset. An empty declaration (reload = []) stays empty.
+func (d Driver) EffectiveReload() []string {
+	if d.Reload == nil {
+		return DefaultReload()
+	}
+	return slices.Clone(d.Reload)
+}
+
+// ReloadsOn reports whether the effective [driver] reload lists trigger.
+func (d Driver) ReloadsOn(trigger string) bool { return slices.Contains(d.EffectiveReload(), trigger) }
+
+// ReloadSummary describes the effective reload and where it comes from, as
+// satelle doctor and satelle status print it: "binary, policy (default)",
+// "policy (declared)", "none (declared)".
+func (d Driver) ReloadSummary() string {
+	list := strings.Join(d.EffectiveReload(), ", ")
+	if list == "" {
+		list = "none"
+	}
+	origin := "default"
+	if d.ReloadDeclared() {
+		origin = "declared"
+	}
+	return fmt.Sprintf("%s (%s)", list, origin)
+}
 
 // DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
 // max_reviewers.
@@ -143,6 +190,9 @@ type AgentDeclarations struct {
 	// Launchers is the [launchers] table as decoded: default and fallback
 	// name launchers, every other key declares one (see Process.LauncherSet).
 	Launchers map[string]any `json:",omitempty"`
+	// Selection is the [selection] table: rules that raise the effective
+	// risk an agent must be allowed (SPEC 22.3 decision 1, kernel/risk.go).
+	Selection SelectionRules `json:",omitzero"`
 }
 
 type Agent struct {
@@ -151,7 +201,8 @@ type Agent struct {
 	// (the default) or high.
 	Model, Cost string
 	// SuitedTo lists the task types a station may declare that this agent
-	// performs; MaxRisk is the highest station risk it may take (default low).
+	// performs; MaxRisk is the highest effective risk it may take (default
+	// low): the station's, raised by the story and [selection] (risk.go).
 	SuitedTo    []string `toml:"suited_to"`
 	MaxRisk     string   `toml:"max_risk"`
 	MaxParallel int      `toml:"max_parallel"`
@@ -159,6 +210,20 @@ type Agent struct {
 	ReadOnly    bool `toml:"read_only"`
 	// Launcher overrides the default launcher for this agent.
 	Launcher string `json:",omitempty"`
+	// Unavailable is [agents.X.unavailable]: how a launch that found the
+	// agent's service unavailable is told (output patterns) and how long
+	// the agent then cools (SPEC 22.3 decision 2).
+	Unavailable Unavailability `json:",omitzero"`
+	// Backup names other pool agents, in order, that stand in for this one
+	// while it cools after an unavailable launch (SPEC 22.3 decision 3):
+	// the first eligible by every selection rule is taken. Only this list
+	// is followed when this agent is the one selected, pinned or on a
+	// roster; a backup's own list is not consulted when it stands in.
+	Backup []string `json:",omitempty"`
+	// Spend is "paid" for an agent whose use costs money beyond the
+	// owner's subscriptions (an API key): status and tui show it in use.
+	// Declaring it a backup is the owner's authorisation of that cost.
+	Spend string `json:",omitempty"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

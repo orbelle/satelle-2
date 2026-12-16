@@ -103,7 +103,7 @@ func TestTokenPairAndGrantRecord(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &tok) != nil {
 		t.Fatalf("AC1: no access token record under its digest: %v", err)
 	}
-	if tok.Expires.Sub(tok.Created) != time.Hour || tok.ID == "" {
+	if tok.Expires.Sub(tok.Created) != time.Hour || tok.GrantID == "" {
 		t.Errorf("AC1: access token record %+v", tok)
 	}
 	var rt auth.Refresh
@@ -111,7 +111,7 @@ func TestTokenPairAndGrantRecord(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &rt) != nil {
 		t.Fatalf("AC1: no refresh token record under its digest: %v", err)
 	}
-	if rt.Grant != tok.ID || rt.Expires.Sub(rt.Created) != 30*24*time.Hour || !rt.Rotated.IsZero() {
+	if rt.Grant != tok.GrantID || rt.Expires.Sub(rt.Created) != 30*24*time.Hour || !rt.Rotated.IsZero() {
 		t.Errorf("AC1: refresh record %+v", rt)
 	}
 	grants := e.grantRecords()
@@ -119,7 +119,7 @@ func TestTokenPairAndGrantRecord(t *testing.T) {
 		t.Fatalf("AC1: grants %+v", grants)
 	}
 	g := grants[0]
-	if g.ID != tok.ID || g.Account != auth.AccountKey(namespace, bob.Subject) || g.Principal != "bob" || g.Kind != "person" ||
+	if g.ID != tok.GrantID || g.Account != auth.AccountKey(namespace, bob.Subject) || g.Principal != "bob" || g.Kind != "person" ||
 		g.Host != "bob-laptop" || g.Created.IsZero() || g.LastUsed.IsZero() {
 		t.Errorf("AC1: grant record %+v", g)
 	}
@@ -451,18 +451,14 @@ func TestGrantsAdministration(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := e.bindGrant("sub-worker", "worker", "device")
-	lease, err := e.srv.Store.IssueGrant(auth.AccountKey(namespace, bob.Subject), hub.KindLease, "build-box")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := t.Context()
 	owner := e.client(bobAccess)
 	all, err := owner.ListGrants(ctx)
 	if err != nil {
 		t.Fatalf("AC7: owner lists: %v", err)
 	}
-	if len(all) != 5 {
-		t.Fatalf("AC7: owner sees %d grants, want 5: %+v", len(all), all)
+	if len(all) != 4 {
+		t.Fatalf("AC7: owner sees %d grants, want 4: %+v", len(all), all)
 	}
 	for _, g := range all {
 		// bob's sign-in sent no host_label; every other grant carries one.
@@ -484,14 +480,12 @@ func TestGrantsAdministration(t *testing.T) {
 	if code, _ := e.bearer("/v1/snapshot", bobAccess); code != 200 {
 		t.Errorf("AC7: bob's grant was revoked by carol: %d", code)
 	}
-	for name, token := range map[string]string{"agent principal": worker.AccessToken, "lease credential": lease.AccessToken} {
-		c := e.client(token)
-		if _, err := c.ListGrants(ctx); status(err) != 403 {
-			t.Errorf("AC7: %s lists: %v", name, err)
-		}
-		if _, err := c.RevokeGrant(ctx, carol.Grant.ID); status(err) != 403 {
-			t.Errorf("AC7: %s removes: %v", name, err)
-		}
+	c := e.client(worker.AccessToken)
+	if _, err := c.ListGrants(ctx); status(err) != 403 {
+		t.Errorf("AC7: agent principal lists: %v", err)
+	}
+	if _, err := c.RevokeGrant(ctx, carol.Grant.ID); status(err) != 403 {
+		t.Errorf("AC7: agent principal removes: %v", err)
 	}
 	// carol revokes her own other grant; bob revokes carol's first one.
 	if g, err := other.RevokeGrant(ctx, carolOther.Grant.ID); err != nil || g.ID != carolOther.Grant.ID {
@@ -528,13 +522,6 @@ func TestGrantsAdministration(t *testing.T) {
 // SATELLE_TEST_REFRESH_CHILD names a hub, and the tests otherwise. The child
 // is dispatched here, not as a test that skips in the normal run, so the
 // release check sees no skipped test.
-func TestMain(m *testing.M) {
-	if url := os.Getenv("SATELLE_TEST_REFRESH_CHILD"); url != "" {
-		os.Exit(refreshChild(url))
-	}
-	os.Exit(m.Run())
-}
-
 // refreshChild is one CLI process making a /v1 call with the hubs.toml entry.
 func refreshChild(url string) int {
 	c, _, err := hub.SignInClient(url, "", "")
@@ -586,5 +573,33 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 	}
 	if code, _ := e.bearer("/v1/snapshot", all[0].AccessToken); code != 200 || len(e.grantRecords()) != 1 {
 		t.Errorf("AC2: the grant is not live after two processes refreshed: %d", code)
+	}
+}
+
+// AC7: a live lease credential (story login-06) gets 403 listing grants and
+// removing one, and the grant it tried to remove stays live.
+func TestGrantsRefuseLeaseCredential(t *testing.T) {
+	l := newLeaseEnv(t)
+	ctx := t.Context()
+	cred := l.mint("claude", l.x, l.claim(l.driver, l.x, "claude"))
+	if _, err := l.client(cred).Snapshot(ctx); err != nil {
+		t.Fatalf("AC7: the lease credential is not live: %v", err)
+	}
+	grants, err := l.srv.Store.Grants()
+	if err != nil || len(grants) == 0 {
+		t.Fatalf("grants %+v %v", grants, err)
+	}
+	c := l.client(cred)
+	if _, err := c.ListGrants(ctx); status(err) != 403 {
+		t.Errorf("AC7: lease credential lists: %v", err)
+	}
+	if _, err := c.RevokeGrant(ctx, grants[0].ID); status(err) != 403 {
+		t.Errorf("AC7: lease credential removes: %v", err)
+	}
+	if after, err := l.srv.Store.Grants(); err != nil || len(after) != len(grants) {
+		t.Errorf("AC7: a lease credential's removal took effect: %+v %v", after, err)
+	}
+	if _, err := l.client(l.person).Snapshot(ctx); err != nil {
+		t.Errorf("AC7: bob's sign-in after the refused removal: %v", err)
 	}
 }

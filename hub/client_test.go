@@ -67,15 +67,15 @@ func TestRefreshRetryKeepsReadSeekCloserBody(t *testing.T) {
 type kinded struct{ principal, kind string }
 
 func (a kinded) Authenticate(bearer string) (string, error) {
-	p, _, err := a.AuthenticateKind(bearer)
+	p, _, _, err := a.AuthenticateKind(bearer)
 	return p, err
 }
 
-func (a kinded) AuthenticateKind(bearer string) (string, string, error) {
+func (a kinded) AuthenticateKind(bearer string) (string, string, *Scope, error) {
 	if bearer != "sat_live" {
-		return "", "", ErrUnauthenticated
+		return "", "", nil, ErrUnauthenticated
 	}
-	return a.principal, a.kind, nil
+	return a.principal, a.kind, nil, nil
 }
 
 // noKind is an authenticator that cannot report a credential kind.
