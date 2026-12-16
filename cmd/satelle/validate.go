@@ -75,6 +75,9 @@ func validateCommand(args []string) error {
 	for _, d := range localDiagnostics(repo, p) {
 		fmt.Println(d)
 	}
+	if err := validateHarness(repo, *rev, p); err != nil {
+		return fmt.Errorf("%w: %w", errAgentStopped, err)
+	}
 	if *plan {
 		printPlan(p)
 		if err := printMigrations(ledgerState, p); err != nil {

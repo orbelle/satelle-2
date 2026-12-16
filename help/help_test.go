@@ -479,6 +479,23 @@ func TestReloadDefaultAndOptOutAreDocumented(t *testing.T) {
 	}
 }
 
+// sto_b1a7c306 AC5: satelle help policy and docs/RUN.md state the order of a
+// policy change, so the harness files are committed with the policy.
+func TestPolicyHelpStatesTheOrderOfAPolicyChange(t *testing.T) {
+	const order = "edit policy, install, validate, commit, merge, apply"
+	topic, ok := Lookup("policy")
+	if !ok || !strings.Contains(strings.Join(strings.Fields(topic.Body), " "), order) || !strings.Contains(topic.Body, "satelle install --harness claude") {
+		t.Fatalf("satelle help policy must state %q", order)
+	}
+	run, err := os.ReadFile("../docs/RUN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(string(run)), " "), order) {
+		t.Fatalf("docs/RUN.md must state %q", order)
+	}
+}
+
 // AC7: satelle help hooks describes enforce, promotion and the refusal text,
 // and no longer says the hooks run in observe mode only.
 func TestHooksTopicDescribesPromotionAndRefusal(t *testing.T) {
