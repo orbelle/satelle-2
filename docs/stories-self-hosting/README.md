@@ -35,6 +35,10 @@ lease credentials (docs/stories-login/06) and a hub image, so it comes last, end
 15. [15-seed-check-and-replace-blank.md](15-seed-check-and-replace-blank.md): satelle hub seed --check and --replace-blank.
 16. [16-standby-follows-build.md](16-standby-follows-build.md): standby hosts install the build the primary upgraded to.
 
+SPEC 22.6 (docs/stories-inbox/) amends this set for several hosts: the first host to claim a story is bound to it
+and runs its gates, judges and release (amending 10 AC 6, 11 AC 1 to 3 and 5, 12 AC 4 and 16 AC 1 and 4 before they
+are raised; see the table in 22.6), and the driver lease keeps only the factory-wide acts.
+
 ## The hosted hub's storage (22.4)
 
 These touch the server's stores, not the driver, so they can be built in parallel with 09 to 16; P4 needs them, so the
