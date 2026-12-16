@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +197,25 @@ func startHub(t *testing.T, c *cli, repo, dir, secret string) (string, string, f
 	return "https://" + strings.TrimSpace(strings.TrimPrefix(line, "hub listening on ")), ca, stop
 }
 
+// sameFrame compares two status outputs. A --json frame carries the
+// wall-clock time it was built (Frame.At), so two runs are compared as
+// frames with At cleared; plain output carries no time and compares as text.
+func sameFrame(t *testing.T, isJSON bool, a, b string) bool {
+	t.Helper()
+	if !isJSON {
+		return a == b
+	}
+	var fa, fb frame.Frame
+	if err := json.Unmarshal([]byte(a), &fa); err != nil {
+		t.Fatalf("status --json: %v\n%s", err, a)
+	}
+	if err := json.Unmarshal([]byte(b), &fb); err != nil {
+		t.Fatalf("status --json: %v\n%s", err, b)
+	}
+	fa.At, fb.At = "", ""
+	return reflect.DeepEqual(fa, fb)
+}
+
 // directHubForms checks status and tui --hub after the command, with a
 // token file or a satelle login credential (sto_b1a7c303).
 func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
@@ -224,7 +244,7 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 	for _, format := range [][]string{nil, {"--json"}} {
 		before, _ := run(none, 0, append([]string{"--hub", url, "--token-file", tokenPath, "status"}, format...)...)
 		after, _ := run(none, 0, append(append([]string{"status"}, format...), "--hub", url, "--token-file", tokenPath)...)
-		if before == "" || after != before {
+		if before == "" || !sameFrame(t, format != nil, after, before) {
 			t.Fatalf("AC1: status %v --hub differs from --hub status:\n%s\n---\n%s", format, after, before)
 		}
 	}
