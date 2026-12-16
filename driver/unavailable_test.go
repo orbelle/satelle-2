@@ -247,3 +247,125 @@ func TestTheUnavailableBoundHoldsAsInfrastructure(t *testing.T) {
 		t.Fatalf("past the bound: %+v", it.Hold)
 	}
 }
+
+// AC8: an item waits for a reset only when every suited agent it could
+// use is cooling; a suited agent that is merely busy (at max_parallel)
+// makes it an ordinary queued wait, not a quota wait toward the bound.
+func TestABusySuitedAgentIsNoUnavailability(t *testing.T) {
+	p := pool()
+	s := &factory.State{Authority: kernel.Authority{"a": {Roles: []string{"developer"}}, "b": {Roles: []string{"developer"}}, "busy": {Roles: []string{"developer"}}}}
+	st := kernel.Station{Task: "code", Risk: "medium", Role: "developer", Worktree: true}
+	installed := func(argv []string) bool { return argv[0] == "a" || argv[0] == "b" || argv[0] == "busy" }
+	cooling := map[string]factory.Unavailable{
+		"a": {Agent: "a", Cause: "quota", Until: "2026-12-17T07:00:00Z"},
+		"b": {Agent: "b", Cause: "quota", Until: "2026-12-17T08:00:00Z"},
+	}
+	sel := SelectCooling(p, s, "code", st, map[string]int{"busy": 1}, installed, cooling)
+	if reset, ok := sel.Unavailable(); sel.Chosen != "" || ok || reset != "" {
+		t.Fatalf("busy agent: %+v (%s %v)", sel, reset, ok)
+	}
+	if sel = SelectCooling(p, s, "code", st, nil, installed, cooling); sel.Chosen != "busy" {
+		t.Fatalf("busy agent free: %+v", sel)
+	}
+}
+
+// AC8: the bound, once reached, holds after 6h with none available even
+// though the 24h window slides past the streak's first lapses; an agent
+// available to the item (a session that binds) or an unpark starts a new
+// streak, so one later unavailable lapse waits rather than holds; and
+// satelle unpark releases an infrastructure hold.
+func TestTheUnavailableBoundRunsFromTheStreak(t *testing.T) {
+	f, id, clock := leasedStory(t)
+	d := &Driver{Factory: f, Control: t.TempDir()}
+	p := &kernel.Process{}
+	p.Agents = map[string]kernel.Agent{"dev": {SuitedTo: []string{"code"}, MaxRisk: "high"}}
+	st := kernel.Station{Role: "developer", Task: "code", Worktree: true}
+	sel := Selection{Why: "no eligible agent (dev: unavailable until T (quota))", Candidates: []Candidate{{Agent: "dev", Until: "2026-12-17T07:00:00Z"}}}
+	step := func(d time.Duration) { clock.Add(d.Milliseconds()) }
+	snap := func() *factory.State {
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	epoch := func() uint64 {
+		it := snap().Items[id]
+		if it.Lease != nil {
+			return it.Lease.Epoch
+		}
+		c, err := f.Claim("dev", factory.Claim{Item: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Lease.Epoch
+	}
+	settle := func() {
+		if _, err := f.LapseUnavailable(id, epoch(), factory.Unavailable{Agent: "dev", Cause: "quota"}, kernel.Unavailability{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func() *factory.Item {
+		s := snap()
+		d.waitUnavailable(s, p, s.Items[id], st, sel, "2026-12-17T07:00:00Z")
+		return snap().Items[id]
+	}
+	// Six lapses 4h apart (each a 4h cooldown ending and the agent failing
+	// again): the bound is reached at the sixth, 20h after the first.
+	for i := range factory.UnavailableBound {
+		if i > 0 {
+			step(4 * time.Hour)
+		}
+		settle()
+	}
+	step(5*time.Hour + 59*time.Minute)
+	if it := wait(); it.Hold != nil || it.CheckWait == nil || it.CheckWait.Cause != "quota" {
+		t.Fatalf("before 6h: %+v %+v", it.Hold, it.CheckWait)
+	}
+	// 6h after the bound: the window now holds only 5 of the lapses, yet
+	// none was available since, so the item holds.
+	step(2 * time.Minute)
+	if n := len(snap().UnavailableLapses(id, f.Now())); n >= factory.UnavailableBound {
+		t.Fatalf("window still holds %d lapses; the test must slide it", n)
+	}
+	it := wait()
+	if it.Hold == nil || it.Hold.Obligation != factory.Infrastructure {
+		t.Fatalf("6h after the bound: %+v", it.Hold)
+	}
+	// satelle unpark releases it, and starts a new streak: one more
+	// unavailable lapse, long after, is a wait.
+	if err := f.Unpark("bob", id, "dev's quota is restored"); err != nil {
+		t.Fatalf("unpark an infrastructure hold: %v", err)
+	}
+	if it := snap().Items[id]; it.Hold != nil {
+		t.Fatalf("unparked: %+v", it.Hold)
+	}
+	settle()
+	step(7 * time.Hour)
+	if it := wait(); it.Hold != nil || it.CheckWait == nil {
+		t.Fatalf("after unpark: %+v %+v", it.Hold, it.CheckWait)
+	}
+	// Reach the bound again, then an agent is available: a session binds,
+	// works, and exits 75. Its lapse starts a new streak, so 6h later the
+	// item still waits for the reset.
+	for range factory.UnavailableBound {
+		step(time.Minute)
+		settle()
+	}
+	if _, ok := snap().UnavailableBoundReached(id); !ok {
+		t.Fatal("bound not reached")
+	}
+	step(time.Hour)
+	e := epoch()
+	if _, err := f.Bind(id, e, "s-bound"); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if _, ok := snap().UnavailableBoundReached(id); ok {
+		t.Fatal("bound still reached after a session bound")
+	}
+	step(7 * time.Hour)
+	if it := wait(); it.Hold != nil || it.CheckWait == nil || it.CheckWait.Cause != "quota" {
+		t.Fatalf("after a bound session: %+v %+v", it.Hold, it.CheckWait)
+	}
+}

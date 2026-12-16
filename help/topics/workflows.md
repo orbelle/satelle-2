@@ -77,9 +77,10 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     The lapse that follows has cause unavailable: it counts toward no abandonment (redispatch) and no round,
     the worktree is kept and the next session starts in situation resume. A cooling agent is dropped from
     selection as "unavailable until T (cause)"; with none eligible the item waits (driver.wait cause quota)
-    until the earliest reset. After 6 unavailable lapses of one item within 24h, and then 6h with no agent that
-    suits it available, the item holds with obligation infrastructure naming them (satelle unpark it once one
-    is back). A quota, busy or rate-limit cools the agent on every host (a shared account); expired, auth and
+    until the earliest reset (a suited agent merely at max_parallel is a queued wait, not a quota one). After
+    6 unavailable lapses of one item within 24h with no agent available to it since (a session that binds,
+    presenting, a hold or an unpark starts afresh), and then 6h more with none available, the item holds with
+    obligation infrastructure naming them (satelle unpark it once one is back). A quota, busy or rate-limit cools the agent on every host (a shared account); expired, auth and
     launch cool it only on the host where they happened. Judges record the same agent.unavailable (satelle help
     judges). validate errors on a pattern that does not compile or a cooldown that is not a positive duration.
 

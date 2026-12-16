@@ -272,20 +272,59 @@ func unavailableLapse(e Event) (time.Time, string, bool) {
 	return at, ev.Agent, true
 }
 
-// UnavailableLapses lists when the item's unavailable lapses within
-// UnavailableWindow before now happened, oldest first.
+// UnavailableLapses lists, oldest first, the item's unavailable lapses of
+// its current unavailable streak (see UnavailableStreak) within
+// UnavailableWindow before now.
 func (s *State) UnavailableLapses(id string, now time.Time) []time.Time {
 	var out []time.Time
-	for _, e := range s.Events {
+	for _, at := range s.UnavailableStreak(id) {
+		if !at.Before(now.Add(-UnavailableWindow)) && !at.After(now) {
+			out = append(out, at)
+		}
+	}
+	return out
+}
+
+// UnavailableStreak lists, oldest first, when the item's unavailable
+// lapses happened since an agent was last available to it: since a
+// session of it bound, a session of it ended other than unavailable, or
+// it presented, advanced, returned, held or was unparked.
+func (s *State) UnavailableStreak(id string) []time.Time {
+	var out []time.Time
+walk:
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
 		if e.Subject != id {
 			continue
 		}
-		if at, _, ok := unavailableLapse(e); ok && !at.IsZero() && !at.Before(now.Add(-UnavailableWindow)) && !at.After(now) {
-			out = append(out, at)
+		if at, _, ok := unavailableLapse(e); ok {
+			if !at.IsZero() {
+				out = append(out, at)
+			}
+			continue
+		}
+		switch e.Operation {
+		case OpBind, OpLapse, OpPresent, OpAdvance, OpReturn, OpHold, OpUnpark:
+			break walk // an agent was available to the item here
 		}
 	}
 	slices.SortFunc(out, func(a, b time.Time) int { return a.Compare(b) })
 	return out
+}
+
+// UnavailableBoundReached reports when the item's current unavailable
+// streak first had UnavailableBound lapses within UnavailableWindow. The
+// bound, once reached, stays reached until an agent is available to the
+// item again, however the window slides: no agent has been available to it
+// since.
+func (s *State) UnavailableBoundReached(id string) (time.Time, bool) {
+	streak := s.UnavailableStreak(id)
+	for k := UnavailableBound - 1; k < len(streak); k++ {
+		if streak[k].Sub(streak[k-UnavailableBound+1]) <= UnavailableWindow {
+			return streak[k], true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Interrupted reports whether a session of the item at its current station
@@ -341,7 +380,8 @@ func (f *Factory) DriverWaitQuota(id, station, why, reset string) (bool, error) 
 
 // InfrastructureHold holds the item because the agents that suit its
 // station stayed unavailable past the bound (UnavailableBound lapses in
-// UnavailableWindow, then WaitBound with none available). agents names
+// UnavailableWindow, then WaitBound with none available). Its obligation
+// is Infrastructure, which satelle unpark releases. agents names
 // them; a person releases it with satelle unpark once one is available.
 func (f *Factory) InfrastructureHold(id, station, why string, agents []string) (bool, error) {
 	wrote := false

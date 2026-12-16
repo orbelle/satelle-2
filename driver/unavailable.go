@@ -143,27 +143,25 @@ func (d *Driver) lapseUnavailable(id string, epoch uint64, u factory.Unavailable
 
 // waitUnavailable records that no agent that may perform the item's
 // station is available (driver.wait cause quota), until the earliest end
-// of their cooling. Past the bound (factory.UnavailableBound unavailable
-// lapses of the item within factory.UnavailableWindow) and then
-// factory.WaitBound with none available, the item holds as infrastructure
-// naming the agents that suit it.
+// of their cooling. Once the item's unavailable streak has reached the
+// bound (factory.UnavailableBound unavailable lapses within
+// factory.UnavailableWindow, no agent available to it since) and
+// factory.WaitBound has passed since with none available, the item holds
+// as infrastructure naming the agents that suit it.
 func (d *Driver) waitUnavailable(s *factory.State, p *kernel.Process, it *factory.Item, st kernel.Station, sel Selection, reset string) {
 	now := d.Factory.Now()
-	if lapses := s.UnavailableLapses(it.ID, now); len(lapses) >= factory.UnavailableBound {
-		reached := lapses[factory.UnavailableBound-1]
-		if now.Sub(reached) >= factory.WaitBound {
-			agents := p.Performers(st)
-			why := fmt.Sprintf("%d unavailable lapses within %s, and for %s since %s no agent that suits station %s has been available (%s)",
-				len(lapses), factory.UnavailableWindow, factory.WaitBound, reached.UTC().Format(time.RFC3339), it.Station, sel.Why)
-			wrote, err := d.Factory.InfrastructureHold(it.ID, it.Station, why, agents)
-			switch {
-			case err != nil:
-				d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
-			case wrote:
-				d.logf("%s: held at %s as infrastructure: %s", it.ID, it.Station, why)
-			}
-			return
+	if reached, ok := s.UnavailableBoundReached(it.ID); ok && now.Sub(reached) >= factory.WaitBound {
+		agents := p.Performers(st)
+		why := fmt.Sprintf("%d unavailable lapses within %s by %s, and for %s since then no agent that suits station %s has been available (%s)",
+			factory.UnavailableBound, factory.UnavailableWindow, reached.UTC().Format(time.RFC3339), factory.WaitBound, it.Station, sel.Why)
+		wrote, err := d.Factory.InfrastructureHold(it.ID, it.Station, why, agents)
+		switch {
+		case err != nil:
+			d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+		case wrote:
+			d.logf("%s: held at %s as infrastructure: %s", it.ID, it.Station, why)
 		}
+		return
 	}
 	wrote, err := d.Factory.DriverWaitQuota(it.ID, it.Station, sel.Why, reset)
 	switch {

@@ -107,7 +107,7 @@ func SelectCooling(p *kernel.Process, s *factory.State, station string, st kerne
 		case st.Role != "" && kernel.Require(s.Authority, id, st.Role) != nil:
 			c.Dropped = fmt.Sprintf("principal %q lacks role %s", id, st.Role)
 		case a.MaxParallel > 0 && running[name] >= a.MaxParallel:
-			c.Dropped = fmt.Sprintf("at max_parallel %d", a.MaxParallel)
+			c.Dropped = fmt.Sprintf("%s %d", droppedBusy, a.MaxParallel)
 		default:
 			eligible = append(eligible, c)
 		}
@@ -179,12 +179,21 @@ func firstOr(argv []string, def string) string {
 	return argv[0]
 }
 
+// droppedBusy begins the reason of an agent dropped because it runs as
+// many sessions as it may: it is available, only busy.
+const droppedBusy = "at max_parallel"
+
 // Unavailable reports whether a selection with no choice dropped an agent
-// that is cooling after an unavailable launch, with the earliest end of
-// such cooling: the item then waits for a reset (driver.wait cause quota).
+// that is cooling after an unavailable launch and no suited agent that is
+// merely busy (at max_parallel), with the earliest end of such cooling:
+// the item then waits for a reset (driver.wait cause quota). An item whose
+// suited agent is busy waits for it as any queued item does.
 func (sel Selection) Unavailable() (string, bool) {
 	earliest := ""
 	for _, c := range sel.Candidates {
+		if strings.HasPrefix(c.Dropped, droppedBusy) {
+			return "", false
+		}
 		if c.Until != "" && (earliest == "" || c.Until < earliest) {
 			earliest = c.Until
 		}
