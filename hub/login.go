@@ -351,8 +351,8 @@ func (l Login) wait(ctx context.Context, done <-chan callbackResult, timeout tim
 			fmt.Fprintf(l.Progress, format, args...)
 		}
 	}
-	say("Waiting for the browser: it must run on this machine, as sign-in returns to %s.\n"+
-		"Waiting up to %s; press Ctrl-C to cancel.\n", callback, ShortDuration(timeout))
+	// The deadline and the ticker are fixed before the start message, so a
+	// reader that acts on that message (a clock moved on) cannot shift them.
 	deadline := clock.Now().Add(timeout)
 	var tick <-chan time.Time
 	if l.Remind && l.Progress != nil {
@@ -360,6 +360,8 @@ func (l Login) wait(ctx context.Context, done <-chan callbackResult, timeout tim
 		defer stop()
 		tick = c
 	}
+	say("Waiting for the browser: it must run on this machine, as sign-in returns to %s.\n"+
+		"Waiting up to %s; press Ctrl-C to cancel.\n", callback, ShortDuration(timeout))
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
