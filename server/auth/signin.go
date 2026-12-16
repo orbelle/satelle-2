@@ -38,8 +38,12 @@ type SignIn struct {
 	OwnerEmail, OwnerPrincipal string
 	// Ledger returns the factory's authority, to check the owner principal.
 	Ledger func() (kernel.Authority, error)
-	Log    *log.Logger
-	Now    func() time.Time
+	// AwaitingOwner, when set and true, says the volume is empty and awaits
+	// its owner: there is no ledger to check, and the owner binds as the
+	// pending owner, whom the hub then requires to own the seeded ledger.
+	AwaitingOwner func() bool
+	Log           *log.Logger
+	Now           func() time.Time
 
 	mu    sync.Mutex
 	flows map[string]flow // by SHA-256 of the state
@@ -268,7 +272,11 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 
 // bindOwner binds acct to the owner principal when no owner is bound yet,
 // the account's verified email equals the owner email (case-insensitively)
-// and the principal is a person with role owner on the ledger.
+// and the principal is a person with role owner on the ledger. On an empty
+// volume awaiting its owner there is no ledger yet: the account binds as the
+// pending owner, and the seed or init that follows must make the principal
+// a person with role owner. Once an owner is bound, pending or not, the
+// settings never bind anyone again.
 func (s *SignIn) bindOwner(acct Account) error {
 	if _, bound, err := s.Store.Owner(); err != nil || bound {
 		return err
@@ -276,6 +284,13 @@ func (s *SignIn) bindOwner(acct Account) error {
 	email, principal := strings.TrimSpace(s.OwnerEmail), strings.TrimSpace(s.OwnerPrincipal)
 	if email == "" || principal == "" || !acct.EmailVerified || !strings.EqualFold(strings.TrimSpace(acct.Email), email) {
 		return nil
+	}
+	if s.AwaitingOwner != nil && s.AwaitingOwner() {
+		bound, err := s.Store.BindOwner(acct.Key(), principal)
+		if err == nil && bound {
+			s.logf("pending owner bound: principal %q; the volume awaits its seed or init", principal)
+		}
+		return err
 	}
 	if s.Ledger == nil {
 		return errors.New("no ledger to check the owner principal")

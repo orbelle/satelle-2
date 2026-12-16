@@ -28,8 +28,13 @@ Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
     satelle hub token add PRINCIPAL | rm ID | ls  local or joined owner; add prints the bearer once
     satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
+    satelle hub seed URL [--ca FILE]               sign-in hub awaiting its owner: seed with satelle login's credential
+                                                   (no token files), retire the local writer, join with auth = "login"
+    satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
+                                                   ledger owned by the pending owner and join with auth = "login"
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
     satelle login [URL] [--no-browser] [--ca FILE]  sign in to a hosted hub (hubs.toml); joins an unjoined checkout
+                                                   (not a hub awaiting its owner: seed or init it)
     satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)

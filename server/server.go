@@ -83,6 +83,26 @@ type Server struct {
 	Factory *factory.Factory
 	Store   *auth.Store
 	SignIn  *auth.SignIn
+	// Claim serves /v1 while an empty volume awaits its owner; nil when the
+	// volume held a ledger at start.
+	Claim *hub.Claim
+}
+
+// AwaitingOwner reports whether the volume still awaits its owner's seed or
+// init.
+func (s *Server) AwaitingOwner() bool { return s.Claim != nil && !s.Claim.Ready() }
+
+// holdsLedger reports whether the volume holds a ledger: data/authority (a
+// seeded volume) or a flat data/state.json.
+func holdsLedger(data string) (bool, error) {
+	for _, name := range []string{"authority", "state.json"} {
+		if _, err := os.Lstat(filepath.Join(data, name)); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // OpenFactory opens the ledger on a hub volume: data/authority when it is
@@ -96,7 +116,7 @@ func OpenFactory(data string) (*factory.Factory, error) {
 		return nil, err
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "state.json")); errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%s holds no ledger; seed it with satelle hub serve (claiming an empty volume by sign-in is not built yet)", data)
+		return nil, fmt.Errorf("%s holds no ledger", data)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("a replica cannot serve")
@@ -121,7 +141,12 @@ func OpenFactory(data string) (*factory.Factory, error) {
 }
 
 // New checks cfg and the volume and assembles satelle-dev. It refuses to
-// start while no owner is bound and either owner setting is empty.
+// start while no owner is bound and either owner setting is empty, and on an
+// empty volume whenever either is empty. An empty volume (lost+found and
+// auth/ ignored) awaits its owner: the first verified sign-in with the
+// owner email binds the pending owner, every /v1 route but seed and init
+// answers 503 awaiting owner, and only the pending owner seeds or inits it.
+// SATELLE_SEED_TOKEN is never read.
 func New(cfg Config) (*Server, error) {
 	logger := cfg.Log
 	if logger == nil {
@@ -144,13 +169,55 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
 	}
-	f, err := OpenFactory(cfg.Data)
+	held, err := holdsLedger(cfg.Data)
 	if err != nil {
 		return nil, err
 	}
-	store, err := auth.Open(filepath.Join(cfg.Data, "auth"))
+	var f *factory.Factory
+	if held {
+		if f, err = OpenFactory(cfg.Data); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := hub.Empty(cfg.Data); err != nil {
+			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
+		}
+		if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+			return nil, errors.New("an empty volume awaits its owner: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+		}
+	}
+	store, err := auth.Open(filepath.Join(cfg.Data, hub.AuthDir))
 	if err != nil {
 		return nil, err
+	}
+	if f == nil {
+		// A seed or init publishes the ledger at data/authority.
+		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
+	}
+	authn := hub.Chain{store}
+	if cfg.TokenFiles {
+		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
+	}
+	h := hub.Server{
+		Factory: f,
+		Auth:    authn,
+		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
+			return intake.Run(ctx, f, id)
+		},
+	}
+	var claim *hub.Claim
+	if !held {
+		owner := func() (string, error) {
+			b, ok, err := store.Owner()
+			if err != nil || !ok {
+				return "", err
+			}
+			return b.Principal, nil
+		}
+		if claim, err = hub.NewClaim(cfg.Data, authn, owner, cfg.TokenFiles, h); err != nil {
+			return nil, err
+		}
+		f = claim.Factory()
 	}
 	ledger := func() (kernel.Authority, error) {
 		s, err := f.Snapshot()
@@ -169,28 +236,28 @@ func New(cfg Config) (*Server, error) {
 		Ledger:         ledger,
 		Log:            logger,
 	}
+	if claim != nil {
+		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
+	}
 	if err := signIn.CheckOwner(); err != nil {
 		return nil, err
 	}
 	if owner, bound, err := store.Owner(); err != nil {
 		return nil, err
+	} else if bound && claim != nil {
+		logger.Printf("pending owner bound: principal %q; the volume awaits its seed or init", owner.Principal)
 	} else if bound {
 		logger.Printf("owner bound: principal %q; the owner settings are not read", owner.Principal)
+	} else if claim != nil {
+		logger.Printf("empty volume awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
 	} else if a, err := ledger(); err != nil {
 		return nil, err
 	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
 		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
 	}
-	authn := hub.Chain{store}
-	if cfg.TokenFiles {
-		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
-	}
-	h := hub.Server{
-		Factory: f,
-		Auth:    authn,
-		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
-			return intake.Run(ctx, f, id)
-		},
+	var v1 http.Handler = h
+	if claim != nil {
+		v1 = claim
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -201,6 +268,6 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
-	mux.Handle("/v1/", h)
-	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn}, nil
+	mux.Handle("/v1/", v1)
+	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn, Claim: claim}, nil
 }

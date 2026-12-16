@@ -113,6 +113,14 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	if project == "" || settings.Hub != "" {
 		return nil
 	}
+	// A sign-in hub awaiting its owner serves no ledger yet (503 awaiting
+	// owner): keep the credential and leave joining to hub seed or init.
+	if c, err := hub.NewClientCA(url, cred.AccessToken, *ca); err == nil {
+		if _, err := c.Snapshot(ctx); errors.Is(err, hub.ErrAwaitingOwner) {
+			fmt.Printf("%s awaits its owner; seed it with satelle hub seed %s, or start it blank with satelle hub init %s\n", url, url, url)
+			return nil
+		}
+	}
 	dir := filepath.Join(project, "runtime")
 	if err := checkJoinPaths(dir); err != nil {
 		return err
