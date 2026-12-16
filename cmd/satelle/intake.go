@@ -16,9 +16,11 @@ import (
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
-// storyNew raises a story from FILE ("-" for stdin), prints its ID and
-// writes the ID back into FILE's front matter. The actor is -actor when
-// given, else the principal mapped to this OS user. project is the .satelle
+// storyNew raises a story from FILE ("-" for stdin), prints the ID the
+// ledger mints and writes it back into FILE's front matter. A file carrying
+// an id is refused: as already raised when the ledger holds it, else (exit 1,
+// factory.ErrIDNotMinted) because ids are minted by Satelle only. The actor
+// is -actor when given, else the principal mapped to this OS user. project is the .satelle
 // directory whose satelle.toml declares the members ("" for a bare ledger).
 func storyNew(ctx context.Context, dir, project, actor, path string) error {
 	var data []byte
@@ -36,6 +38,9 @@ func storyNew(ctx context.Context, dir, project, actor, path string) error {
 		return err
 	}
 	st, err := factory.ParseStory(data)
+	if errors.Is(err, factory.ErrIDNotMinted) {
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
@@ -68,6 +73,10 @@ func storyNew(ctx context.Context, dir, project, actor, path string) error {
 		}
 	}
 	r, err := f.NewStory(actor, st)
+	if errors.Is(err, factory.ErrIDNotMinted) {
+		// Exit 1, nothing recorded: the file is wrong, not the raiser.
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	if err != nil {
 		return refused(err)
 	}

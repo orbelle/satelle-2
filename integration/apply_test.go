@@ -357,7 +357,7 @@ func TestStoryNewRefusesUnsafeFiles(t *testing.T) {
 	if out := c.expect(1, repo, "story", "new", link); !strings.Contains(out, "not a regular file") {
 		t.Fatal(out)
 	}
-	if out := c.expect(1, repo, "story", "new", writeTemp(t, "+++\nid = \"\"\ntitle = \"x\"\n+++\n")); !strings.Contains(out, "id is empty") {
+	if out := c.expect(1, repo, "story", "new", writeTemp(t, "+++\nid = \"\"\ntitle = \"x\"\n+++\n")); !strings.Contains(out, "ids are minted by Satelle") {
 		t.Fatal(out)
 	}
 	s, err := factory.ReadSnapshot(filepath.Join(repo, ".satelle", "runtime"))
