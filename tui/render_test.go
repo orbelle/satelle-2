@@ -302,3 +302,19 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 		}
 	}
 }
+
+// AC8 (story sto_d3626b04): satelle tui shows a paid backup in use with
+// the item it serves, in the header and in the story's detail.
+func TestAPaidBackupInUseShows(t *testing.T) {
+	f := fixture()
+	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
+	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
+	lines := Render(f, View{}, 120, 0)
+	if len(lines) < 3 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[2] != "[Activity] Approvals" {
+		t.Fatalf("header: %q", lines[:3])
+	}
+	detail := strings.Join(Render(f, View{Detail: true, Selected: 0}, 120, 0), "\n")
+	if !strings.Contains(detail, "Holder: claude-api@nuc 7f3abcde (backup for claude, paid)") {
+		t.Fatalf("detail:\n%s", detail)
+	}
+}

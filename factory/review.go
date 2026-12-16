@@ -27,6 +27,10 @@ type ReviewAttempt struct {
 	Reset    string    `json:"reset,omitempty"`
 	Findings []Finding `json:"findings,omitempty"`
 	Reused   bool      `json:"reused,omitempty"`
+	// Fallback is set when the agent judged as a declared backup in place
+	// of InsteadOf, the roster entry it follows (SPEC 22.3 decision 3).
+	Fallback  bool   `json:"fallback,omitempty"`
+	InsteadOf string `json:"instead_of,omitempty"`
 	// Unavailable is the agent's declaration, carried in memory to the
 	// runner's transaction for an unavailable attempt's cooldown; it is
 	// not recorded.
@@ -98,10 +102,14 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 			return 0, errors.New("incomplete review evidence")
 		}
 		if !a.Reused {
-			s.record("satelle", "agent.selected", it.ID, it.Station, mustJSON(map[string]any{
+			sel := map[string]any{
 				"gate": r.Gate, "task": "review", "roster": r.Roster, "candidates": r.Candidates, "excluded": r.Excluded,
-				"agent": a.Agent, "family": a.Family, "session": a.Session, "rule": "first legal roster entry",
-			}))
+				"agent": a.Agent, "family": a.Family, "session": a.Session, "rule": "first legal roster entry, each followed in place by its backups",
+			}
+			if a.Fallback {
+				sel["fallback"], sel["instead_of"] = true, a.InsteadOf
+			}
+			s.record("satelle", "agent.selected", it.ID, it.Station, mustJSON(sel))
 		}
 		if a.Result == "wait" {
 			// One agent has one quota whether it performs or judges: the

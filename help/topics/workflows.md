@@ -84,6 +84,22 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     launch cool it only on the host where they happened. Judges record the same agent.unavailable (satelle help
     judges). validate errors on a pattern that does not compile or a cooldown that is not a positive duration.
 
+    Backup agents: backup = ["b", "c"] on [agents.a] names other pool agents, in order, that stand in for a
+    while it cools. When the agent selection would take (the station's pin, or the pool's cheapest, least
+    recently used) is cooling, the driver walks its list and takes the first entry eligible by every rule above
+    (suited to the station's task, max_risk, installed, a principal with the station's role, under its own
+    max_parallel, not cooling); each entry passed over is recorded with why. With none eligible the pool's
+    next agent is considered (a pinned station has none). A backup of a family new to the item is also
+    dropped as "would leave no reviewer of another family" when a judge or approval roster still ahead in the
+    workflow would then hold no entry of a family outside the item's performers. agent.selected records
+    fallback = true, instead_of, the entry's position and why (for example "claude unavailable until T
+    (quota); backup claude-api at position 1 of its list"). A backup whose launch proves unavailable cools and
+    the item is dispatched again at once to the next entry; when the list is spent the item waits as above.
+    Only the cooling agent's own list is followed (a backup's backups are not), so two agents may name each
+    other. spend = "paid" marks an agent whose use is paid: status --json (backups, who.spend) and tui show
+    it in use with the item it serves. validate errors on a backup that is undeclared, the agent itself or
+    named twice, and on a spend other than "paid".
+
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
 
@@ -107,9 +123,17 @@ harness = "claude"
 family = "anthropic"
 launch = ["claude", "-p", "{prompt}"]
 
+backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
+
 [agents.writer.unavailable]       # output that means the service, not the work, failed; cooling after it
 output = ["(?i)usage limit reached", "(?i)oauth token has expired|please run /login"]
 cooldown = "30m"
+
+[agents.writer-api]               # the same family through an API key
+harness = "claude"
+family = "anthropic"
+spend = "paid"
+launch = ["claude-api", "-p", "{prompt}"]
 
 [agents.editor]
 harness = "agy"

@@ -3,6 +3,7 @@
 package judge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,12 +56,15 @@ type suite struct {
 }
 
 type review struct {
-	def     kernel.Gate
-	roster  []string
-	skill   string
-	rubric  []string
-	timeout time.Duration
-	result  factory.CheckResult
+	def    kernel.Gate
+	roster []string
+	// backupOf maps each roster agent that is a declared backup of an
+	// entry to that entry: it judges only in its place.
+	backupOf map[string]string
+	skill    string
+	rubric   []string
+	timeout  time.Duration
+	result   factory.CheckResult
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -286,20 +290,36 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		}
 	}
 	excluded := map[string]string{}
-	for _, agent := range roster {
+	// Each entry is followed in place by its declared backups, each legal
+	// by the same rules (SPEC 12.2, 22.3 decision 4): a backup of a
+	// performer's family is dropped as any entry is.
+	entries, backupOf := x.p.RosterWithBackups(roster)
+	r.backupOf = map[string]string{}
+	seats := map[string]bool{}
+	for _, agent := range entries {
 		a := x.p.Agents[agent]
+		prefix := ""
+		if of := backupOf[agent]; of != "" {
+			prefix = "backup of " + of + ": "
+		}
 		switch {
 		case a.Family == "" || families[a.Family]:
-			excluded[agent] = "performer or unknown family"
+			excluded[agent] = prefix + "performer or unknown family"
 		case x.state.Authority[agent].Person:
-			excluded[agent] = "person"
+			excluded[agent] = prefix + "person"
 		case g.Kind == "approval" && !x.hasRole(agent, g.Role):
-			excluded[agent] = "missing role " + g.Role
+			excluded[agent] = prefix + "missing role " + g.Role
 		case !slices.Contains(r.roster, agent):
 			r.roster = append(r.roster, agent)
+			if of := backupOf[agent]; of != "" {
+				r.backupOf[agent] = of
+			}
+			seats[cmp.Or(backupOf[agent], agent)] = true
 		}
 	}
-	if len(r.roster) < max(1, g.Panel) {
+	// A backup fills its entry's seat, never another: a panel needs as
+	// many entries with a legal agent.
+	if len(seats) < max(1, g.Panel) {
 		return r, fmt.Errorf("%s: roster %q cannot supply independent agents outside performer families with required role %q", name, g.Roster, g.Role)
 	}
 	if g.Combine != "" && g.Combine != "all" {
@@ -307,6 +327,7 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	}
 	// Do not reuse votes recorded before isolated launch and verdict channels.
 	b, _ := json.Marshal([]any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents})
+	roster = entries // the evidence lists the backups in their places
 	p := x.presentation
 	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
 		Roster: g.Roster, Candidates: roster, Excluded: excluded,
