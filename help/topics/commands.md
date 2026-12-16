@@ -71,7 +71,10 @@ Setup
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
-                                                   refuse the apply, against the ledger's items in flight
+                                                   refuse the apply, against the ledger's items in flight, and the
+                                                   driver's post-apply reconciliation of items at a judge or approval
+                                                   station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
+                                                   and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
     satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
@@ -177,6 +180,12 @@ Driver (satelle help workflows: the agent pool and launchers)
     satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
+    satelle return ITEM --to STATION --why REASON  a person with role owner moves an active, unleased, unheld item
+                                                   back to an earlier station on its workflow's route: its wait and
+                                                   presentation are cleared and item.return records from, to, why and
+                                                   round 0 (no rework round spent). Refused (exit 2): a non-owner, an
+                                                   agent or SATELLE_ITEM set, a live lease, an empty --why, or a station
+                                                   not earlier on the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
