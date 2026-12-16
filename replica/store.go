@@ -408,6 +408,12 @@ func (s *Store) Unpark(actor, id, why string) error {
 	return err
 }
 
+// Return is satelle return: an owner moves an item back to an earlier station.
+func (s *Store) Return(actor, id, to, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpReturn, Item: id, To: to, Evidence: why})
+	return err
+}
+
 func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
 	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
 	return r.ID, err

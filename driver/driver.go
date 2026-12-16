@@ -95,6 +95,7 @@ type Driver struct {
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried         map[string]time.Time
+	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	token         string
 	wg            sync.WaitGroup
@@ -483,6 +484,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			// exists nothing may present or advance here.
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
+			if d.reconcilePolicy(s, it) {
+				continue // routed back or re-presented: the next sweep works it there
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
