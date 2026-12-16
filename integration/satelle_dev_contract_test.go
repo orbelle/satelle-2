@@ -55,11 +55,12 @@ func TestBinaryImportBoundary(t *testing.T) {
 }
 
 // TestSatelleDevImageContract is AC7: satelle-dev.Dockerfile builds
-// ghcr.io/orbelle/satelle-dev as a scratch image with the builder's CA
+// the server as a scratch image with the builder's CA
 // roots, running as 10001:10001 with ENTRYPOINT ["/satelle-dev", "serve"],
-// stamped from satelle-dev.version in .version; image.yml builds and pushes
-// it with no automated swap. The root Dockerfile and satelle-hub are pinned
-// by TestNoFlyConfigInRepo and TestHubImageWorkflowContract, unchanged.
+// stamped from satelle-dev.version in .version. satelle-2-infra's
+// scripts/build-image.sh builds the hosted image from it; no workflow here
+// builds or pushes it (TestNoImageWorkflow). The root Dockerfile is pinned by
+// TestNoFlyConfigInRepo.
 func TestSatelleDevImageContract(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -99,43 +100,5 @@ func TestSatelleDevImageContract(t *testing.T) {
 	re := regexp.MustCompile(`(?m)^satelle-dev\.version:[ \t]*([A-Za-z0-9._-]+)[ \t]*$`)
 	if n := len(re.FindAllString(string(version), -1)); n != 1 {
 		t.Errorf("AC7: .version must hold exactly one satelle-dev.version line, found %d", n)
-	}
-
-	wfRaw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "image.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wf := executableYAML(string(wfRaw))
-	if !strings.Contains(wf, "'satelle-dev.Dockerfile'") {
-		t.Error("AC7: image.yml paths must include satelle-dev.Dockerfile")
-	}
-	job, ok := yamlJobSection(wf, "image-dev")
-	if !ok {
-		t.Fatal("AC7: image.yml missing image-dev job")
-	}
-	for _, want := range []string{
-		"GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-dev",
-		"-f satelle-dev.Dockerfile",
-		`satelle-dev\.version:`,
-		`docker push "${GHCR_IMAGE}:${{ github.sha }}"`,
-		`docker push "${GHCR_IMAGE}:${{ steps.version.outputs.version }}"`,
-		`docker push "${GHCR_IMAGE}:main"`,
-		"packages: write",
-	} {
-		if !strings.Contains(job, want) {
-			t.Errorf("AC7: image-dev job missing %q", want)
-		}
-	}
-	for _, banned := range []string{"flyctl", "fly.io", "FLY_", "HUB_FLY_APP", "environment:", "needs:"} {
-		if strings.Contains(job, banned) {
-			t.Errorf("AC7: image-dev job must have no automated swap (found %q)", banned)
-		}
-	}
-	deploy, ok := yamlJobSection(wf, "deploy")
-	if !ok {
-		t.Fatal("image.yml missing deploy job")
-	}
-	if strings.Contains(deploy, "satelle-dev") || strings.Contains(deploy, "image-dev") {
-		t.Error("AC7: the deploy job swaps satelle-hub only, never satelle-dev")
 	}
 }

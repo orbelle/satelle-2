@@ -32,7 +32,7 @@ type Observation struct {
 
 func (o Observation) Validate() error {
 	switch o.Op {
-	case OpSessionSeen, OpWouldRefuse, OpTripwire, OpHookGap, OpHookRun:
+	case OpSessionSeen, OpWouldRefuse, OpRefused, OpTripwire, OpHookGap, OpHookRun:
 	default:
 		return fmt.Errorf("%q is not a hook observation", o.Op)
 	}

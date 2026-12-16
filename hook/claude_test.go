@@ -14,7 +14,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -55,7 +54,7 @@ func newRepo(t *testing.T) *repo {
 	gitRun(t, root, "add", ".")
 	gitRun(t, root, "commit", "-q", "-m", "init")
 	r := &repo{t: t, root: root, project: project, now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}
-	r.env = Env{Root: root, Project: project, Host: "testhost", Mode: kernel.Observe,
+	r.env = Env{Root: root, Project: project, Host: "testhost",
 		Applied: func() (string, error) { return r.rev, nil }, Now: func() time.Time { return r.now }}
 	return r
 }
@@ -416,23 +415,6 @@ func TestDecideScope(t *testing.T) {
 		case want == "" && got != nil, want != "" && (got == nil || got.Rule != want):
 			t.Errorf("%s: got %+v, want %q", path, got, want)
 		}
-	}
-}
-
-func TestEnforceModeRendersDenyWithExitZeroJSON(t *testing.T) {
-	r := newRepo(t)
-	r.apply()
-	r.env.Mode = kernel.Enforce
-	out := r.run("PreToolUse", "s1", map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(r.root, ".satelle", "satelle.toml")}})
-	var v struct {
-		HookSpecificOutput struct{ HookEventName, PermissionDecision, PermissionDecisionReason string }
-	}
-	if err := json.Unmarshal(out, &v); err != nil || v.HookSpecificOutput.PermissionDecision != "deny" ||
-		v.HookSpecificOutput.HookEventName != "PreToolUse" || !strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "protected-path") {
-		t.Fatalf("deny shape: %s", out)
-	}
-	if ev := r.events(factory.OpWouldRefuse); len(ev) != 1 || !strings.Contains(ev[0].Evidence, `"mode":"enforce"`) {
-		t.Fatalf("evidence must record the actual mode: %+v", ev)
 	}
 }
 
