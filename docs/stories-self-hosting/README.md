@@ -45,12 +45,24 @@ factory's ledger moves once, straight into Postgres and Tigris.
 20. [20-import-volume-ledger.md](20-import-volume-ledger.md): a volume's ledger and blobs imported once, verified; seeds go straight to Postgres and Tigris.
 - [i1-tigris-bucket-and-secrets.md](i1-tigris-bucket-and-secrets.md) (satelle-2-infra): the Tigris bucket, and the database and bucket settings staged on satelle-2-server.
 
+## Only the kernel moves a story (22.5)
+
+The owner's rule: "The transition from eg. state/step 1 -> 2 via a gate, is controlled by the satelle kernel. The agent
+does NOT, CANNOT change/move a story's status/stage." Today it is honoured but not enforced; these make it enforced at
+the hub and tested. 21 and 22 need 09 and login-06; 23 needs 18; P4 needs 21 to 23, so the rule is enforced from the
+moment the ledger is at the hub.
+
+21. [21-command-authority-table.md](21-command-authority-table.md): every /v1 command authorised by credential kind, default deny; an agent's lease credential is refused every transition-recording command.
+22. [22-transitions-only-from-gate-results.md](22-transitions-only-from-gate-results.md): no command names a target; the kernel moves an item from recorded gate results.
+23. [23-no-direct-ledger-writes.md](23-no-direct-ledger-writes.md): a tampered replica changes nothing at the hub; a local file ledger's limit is reported and tested.
+24. [24-sessions-as-separate-os-user.md](24-sessions-as-separate-os-user.md): sessions run as a user that cannot read the driver's credentials (Level 1).
+
 ## Process items in satelle-2-factory
 
 - [p1-factory-constitution.md](p1-factory-constitution.md): write the factory's, satelle-2's and satelle-2-infra's constitutions. Can start now: the driver's prompt already carries .satelle/constitution.md.
 - [p2-agents-backups-and-risk.md](p2-agents-backups-and-risk.md): agents.toml backups, unavailability patterns and risk rules; the code station selects by task and risk. After 01 to 04.
 - [p3-self-upgrade-substrate.md](p3-self-upgrade-substrate.md): the post-land install station, install.sh and [driver] reload. After 13 and 14; it closes sto_b1e83108's remaining substrate.
-- [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15, 17 to 20, i1 and a hub image carrying them.
+- [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15, 17 to 23, i1 and a hub image carrying them.
 
 Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease credentials) before 10; infra-11
 (device login pinned) before p4; sto_55ac0cc2 (sign-in records in Postgres, its connection and migrations) before 18.
@@ -84,3 +96,7 @@ Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease 
     hub, which loses nothing.
 11. **One Tigris bucket for all factories, or one each?** Recommendation: one bucket per deployment with a per-factory
     index in Postgres (22.4 decision 5); content addressing deduplicates and the index keeps factories apart.
+12. **Separate OS user for agent sessions on the factory host (24)?** Without it an agent running as the owner's user
+    can read the driver's grant, so the rule is enforced against agent credentials but a borrowed grant is only
+    recorded, not refused. Recommendation: yes, before P4; it is a Level 1 change the owner makes once (a user and a
+    sudoers rule for the launcher).

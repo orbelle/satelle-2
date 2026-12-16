@@ -319,7 +319,9 @@ They act on the lease found from the working directory:
 | satelle fault --cause C --evidence E | Report an abnormality, including "satelle is wrong"; holds the item (enforce) or records it (observe). |
 | satelle ask --file F | Raise an Andon request (section 15); the item waits and the session may end. |
 
-Agents have no escape command (10.3).
+Agents have no escape command (10.3). No agent command records a transition: present, ask and fault end the lease, and
+the driver records what follows; at a hub an agent holds only a lease credential and every other command is refused
+(22.5).
 
 ### 8.4 Messages between sessions
 
@@ -959,7 +961,7 @@ later platform story. Tests run locally first (builder, then reviewer), then on 
 18. [go] G28 with a fixture infra member. [local] satelle-server-infra joins only under 17.2.
 19. [go] Self-hosting (22), as docs/stories-self-hosting/ orders it: agent unavailability, backups and risk rules;
     the constitution in every session; driver commands at the hub, the driver lease, offline behaviour and upgrade
-    safety; the hosted ledger in Postgres and blobs in Tigris. [local] satelle-2-factory's ledger seeded to the hosted hub and its driver upgrading itself.
+    safety; the hosted ledger in Postgres and blobs in Tigris; the command authority table (22.5). [local] satelle-2-factory's ledger seeded to the hosted hub and its driver upgrading itself.
 
 ## 21. Decisions taken
 
@@ -1009,6 +1011,12 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     and bodies in Tigris; satelle-2-db exists): satelle-dev keeps each factory's chain in Postgres, compare-and-append
     on the factory head, fans out by LISTEN/NOTIFY, and keeps blob bodies in Tigris; the volume keeps nothing the
     server needs (22.4).
+20. **Only the kernel moves a story** (d05, the owner: "The transition from eg. state/step 1 -> 2 via a gate, is
+    controlled by the satelle kernel. The agent does NOT, CANNOT change/move a story's status/stage"): at a hub an
+    agent holds a lease credential on one item and no command that records a transition; only the driver principal
+    records gate results, from which the kernel computes the transition; person acts need a person's sign-in; every
+    command is authorised by a default-deny table; OS separation of sessions from serve's credentials closes the last
+    hole (22.5).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
@@ -1016,8 +1024,9 @@ users, isolation, grants); external accounts (forge, hosting, DNS, model provide
 
 ## 22. Self-hosting: the factory's ledger on the hub, the constitution, agent selection and fallback
 
-Three owner requirements (December 2026) extend sections 7, 8, 12.2 and 13, and 22.4 places the hosted hub's ledger
-and blobs (an owner fact of the same day). Each subsection states what exists, the
+Three owner requirements (December 2026) extend sections 7, 8, 12.2 and 13; 22.4 places the hosted hub's ledger
+and blobs (an owner fact of the same day), and 22.5 makes the owner's rule that only the kernel moves a story an
+enforced, tested requirement. Each subsection states what exists, the
 decisions and the alternatives rejected; the stories that deliver them are in docs/stories-self-hosting/, and open
 questions with recommendations are in its README.
 
@@ -1443,3 +1452,77 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
   of failure; Managed Postgres brings backups and point-in-time recovery the volume lacks.
 - *An advisory lock alone.* It serialises well but guarantees nothing if a code path skips it; the head compare does.
 - *Presigned Tigris URLs for blobs.* They expose a second public surface and bucket credentials' reach.
+
+### 22.5 Only the kernel moves a story
+
+Owner rule (2026-12-16): "The transition from eg. state/step 1 -> 2 via a gate, is controlled by the satelle kernel. The agent does NOT, CANNOT change/move a story's status/stage."
+
+**Today the rule is honoured, not enforced.** No agent command names a station (8.3), and satelle done records the
+presented revision and ends the lease without moving the station (factory.Present); the driver advances or returns an
+item only after recording gate results. But the local ledger .satelle/runtime/state.json is writable by the OS user
+the agents run as, and its integrity digest has no key, so a rewrite that recomputes the hashes passes checkIntegrity;
+person-only verbs check only that SATELLE_ITEM is unset (attribution, 15.4); and hooks observe. The hub ledger is where
+the rule becomes enforced.
+
+**Decisions.**
+
+1. **What a transition is.** Any change to an item's station, its state (queued, running, gates, waiting, held, done,
+   cancelled, parked) or its route. The kernel computes every transition from recorded facts by the workflow at the
+   applied revision; no command anywhere takes a target station or state as input, and there is no generic event
+   append (hub/protocol.go).
+2. **An agent credential is a lease on one item.** A driven session holds only a lease credential bound to (agent
+   principal, item, epoch) (17.3, login-06). With it a session may check and renew its lease, bind, push (push, pushed,
+   push.diverged), present (satelle done), attach, record observations, ask (request.ask) and report a fault
+   (fault.record) for that item, and send allowlisted messages (8.4). Commits are local Git acts. None of these records a
+   transition: present records the revision and ends the lease; ask and fault record the report and end the lease (in
+   enforce, a fault also fences it, 12.3); the item's next state (gates, waiting, held) is recorded by the driver from
+   that report at its next sweep. Everything else is refused to a lease credential with 403, whatever the principal's
+   roles. An agent principal's device grant, held by the driver to mint lease credentials, is good for that token
+   exchange only and is refused at /v1, so a leaked one records nothing.
+3. **Only the driver principal records transitions, and only after gate results.** The primary driver (role driver,
+   22.1) records gate results, verdicts, lapses, waits, holds, train steps and landings, each naming the presentation it
+   concerns (item, epoch, revision, policy, gate digest). The hub applies the kernel's rule in the same transaction: an
+   item advances to its station's next when every gate of the station has a passing result for that presentation,
+   returns by the declared return on a rejection within rounds, and holds when rounds are spent; a result for a stale
+   presentation, a station the item is not at, or a gate the station does not declare is refused. The driver cannot
+   name where an item goes.
+4. **Person acts need a person's sign-in.** story done, close and cancel, answer, resume, escape, park and unpark,
+   classify, advisory accept, policy apply, principal add, invitations and grants are refused at the hub unless the
+   credential is a person's sign-in (or that person's own device grant), with the role the act needs. Locally, with no
+   hub, they stay attribution (15.4).
+5. **Default deny.** The hub authorises every /v1 command by a table of (command, credential kind, role, scope) before
+   applying it; a command missing from the table is refused. The table is in the help and a test walks every operation
+   of the protocol against every credential kind.
+
+| Commands | Lease credential (agent, one item) | Driver principal | Person sign-in |
+|---|---|---|---|
+| lease.check, renew, bind, renew.bound, push, pushed, push.diverged, present, attach, observe, request.ask, fault.record, msg.send | own item and epoch only | refused (except observe, msg.send) | own interactive lease only |
+| claim, release, worktree, session.launch, session.state, agent.selected, agent.unavailable, agent.recovered, lease.lapse, driver.wait, driver.hold, gate result, verdict, rebase records, run adoption, driver.claim/renew/release, train.open/claim/step, item.land | refused | yes (role driver; 22.1) | claim, release and session.launch for satelle open only |
+| story.new | refused | follow-up stories the driver opens (12.1) | role intake |
+| story.done, story.close, story.cancel, request.answer, resume, escape, park, unpark, classify, advisory.accept, policy.apply, principal.add, invitations, grants | refused | refused (classify only for the screener's verdict) | role as each requires |
+
+6. **No direct ledger writes.** At satelle-dev the ledger is in Postgres (22.4), reachable only from satelle-dev on Fly's
+   private network; no factory machine holds a database credential, so the only write path is /v1 with the table
+   above. A machine's replica is a verified copy: rewriting it changes nothing at the hub, and the next pull finds the
+   chain differs and quarantines that machine (7). A local file hub (satelle serve with no hub named, as
+   satelle-2-factory runs today) stays honoured, not enforced: its state.json is as writable as the OS user's other
+   files, and satelle doctor says so ("transitions attributable, not enforced: the ledger is writable by the agents'
+   OS user").
+7. **The remaining hole is the driver host's credentials, closed by OS separation.** A session running as the same OS
+   user as serve can read serve's hubs.toml (the driver's and agents' device grants) and runtime/credentials/ (other
+   items' lease credentials), and so act as the driver (17.3, decision 11). Enforcement therefore needs the sessions to
+   run as an OS user that cannot read them: launchers start sessions as a separate agent user (a Level 1 setting of the
+   factory host), serve keeps its credentials and runtime mode 0700 under its own user, and each session's lease
+   credential is handed to it alone. satelle doctor reports which holds on a host: enforced (a hub elsewhere and
+   separated users), or attributable only, naming what is missing. Until separation is in place, a misused grant is
+   still recorded with its grant id and host label, so it is visible, not prevented.
+
+**Rejected.**
+
+- *A keyed integrity digest on the local ledger.* The key would sit beside the ledger under the same OS user.
+- *Hook refusal of writes to .satelle/runtime/.* Hooks see file-tool writes only (9.1) and fail open (9.3); shell writes
+  pass. Useful as a tripwire, not as the guarantee.
+- *An agent command that moves its own item* (a "satelle advance" after a passing local check). Agent-recorded results
+  are ignored (G16); the gates run on the driver's host.
+- *Trusting the driver to name the next station.* The kernel computes it, so a defective or misused driver still cannot
+  skip a gate.
