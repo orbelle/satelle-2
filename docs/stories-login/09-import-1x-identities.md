@@ -1,5 +1,9 @@
 # 09 Import 1.x workspaces by verified email (optional)
 
+**Superseded** by the factory rename (SPEC 17.4.1): the server has no workspaces, so there is nothing to import
+them into. 1.x workspaces the owner keeps become factories by hand, people are invited (story 03), and 1.x stories are
+imported by docs/stories-web/10. Kept for the record.
+
 **As** the operator replacing satelle-server,
 **I want** to import its workspaces and members from a read-only export and attach them to people when they first sign in with the same verified email,
 **so that** people find their 1.x workspaces at satelle-dev without satelle-server changing, although their 1.x identities do not carry over.
