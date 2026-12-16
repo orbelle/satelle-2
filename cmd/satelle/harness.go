@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/hook"
-	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -94,9 +93,8 @@ func hookCommand(args []string) (err error) {
 	out, herr := hook.Handle(hook.Env{
 		Root: root, Project: project, Control: control, Host: host,
 		Applied: func() (string, error) { return appliedRevision(control) },
-		// Stage 3 is observe only, whatever the policy declares: nothing refuses
-		// until a process item promotes a hook (SPEC 20).
-		Mode:   kernel.Observe,
+		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
+		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch: launchIdentity(),
 	}, event, stdin)
 	if herr != nil {
