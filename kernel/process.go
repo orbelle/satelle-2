@@ -32,7 +32,8 @@ type Repository struct {
 		Window, Correction string
 	}
 	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
-	Driver Driver
+	Driver       Driver
+	Orchestrator Orchestrator `json:",omitzero"`
 }
 
 // Driver is the [driver] table of satelle.toml.

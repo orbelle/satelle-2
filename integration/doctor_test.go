@@ -22,7 +22,7 @@ func TestDoctorAppliedAutoMode(t *testing.T) {
 		}
 		c.expect(0, repo, "install", "--harness", "claude")
 		cfg := filepath.Join(repo, ".satelle", "satelle.toml")
-		writeFile(t, cfg, "name='sample'\n[members.self.commands]\nshow='"+command+"'\nunused='curl'\n")
+		writeFile(t, cfg, "name='sample'\n[members.self.commands]\nshow='"+command+"'\nunused='curl'\n[orchestrator]\nharness='claude'\n")
 		writeFile(t, filepath.Join(repo, ".satelle", "workflows", "work.toml"), `name="work"
 kind="story"
 prefix="sto"

@@ -107,6 +107,7 @@ func (p Process) declarations() Diagnostics {
 	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
 	out = append(out, p.diagnoseDriverReload()...)
+	out = append(out, p.OrchestratorDiagnostics()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {

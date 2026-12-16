@@ -738,6 +738,22 @@ permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook al
 doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
 whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
 
+**Only the required harnesses** (amended 2026-12-17, sto_f73d337c). Satelle generates configuration only for the
+harnesses the applied policy requires: the harness of every agent in agents.toml (roster entries are agents) and
+[orchestrator] harness when satelle.toml sets it. Orchestrator settings are among that configuration. satelle install
+with no --harness configures each required harness this build supports, lists each it cannot configure yet with the
+story that adds it, writes nothing for a harness outside the set, and refuses --harness outside it. Configuration
+written for a harness a later revision no longer requires is removed by manifest, as uninstall does, by install and by
+policy apply. Satelle checks that each required harness's CLI runs on this host (doctor --agents' check) and names the
+vendor's install route; it never installs a CLI. For Claude the orchestrator settings are
+runtime/harness/<policy>/claude-orchestrator.json: the worker's hooks, an autoMode block whose environment says the
+session is the factory's orchestrator (it raises and routes work, launches and supervises agent sessions and the
+driver, and never performs a station's work), allow prose naming the exact commands an orchestrator runs outside a
+lease, soft_deny keeping satelle serve out of terminals, then [orchestrator] allow and soft_deny in order; its
+hard_deny and permissions.deny are the worker's, one kernel never-list. satelle orchestrate starts it with
+claude --settings FILE --permission-mode auto in the control checkout, with SATELLE_ROLE=orchestrator; it gives the
+orchestrator no approval, answer or escape power.
+
 ## 10. Modes, promotion and escape
 
 ### 10.1 Observe and enforce

@@ -128,7 +128,22 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe string
+	Probe        string
+	Orchestrator OrchestratorSession
+}
+
+type OrchestratorSession struct {
+	Harness, Revision string
+}
+
+func (o OrchestratorSession) Active() bool { return o.Harness != "" }
+
+func (o OrchestratorSession) Context() string {
+	rev := o.Revision
+	if rev == "" {
+		rev = "unknown"
+	}
+	return fmt.Sprintf("This session is the factory's orchestrator, started by satelle orchestrate on harness %s with the orchestrator settings of applied revision %s: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", o.Harness, short(rev))
 }
 
 // Launch is a launched session's identity.
@@ -601,6 +616,9 @@ func (h *handler) context(full bool) string {
 		}
 		line("Jidoka: stop abnormal work at its source; a gate failure or scope breach holds only the affected item, with evidence.")
 		line("Kaikaku: change the process itself as governed work; workflows, gates and skills change through an item judged by the policy in force.")
+		if h.Orchestrator.Active() {
+			line("%s", h.Orchestrator.Context())
+		}
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0

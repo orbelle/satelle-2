@@ -132,7 +132,7 @@ func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
 	}
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\", \"vet\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	toml := func(fac string) string {
-		return "name = \"fac\"\nmode = \"observe\"\n[members.self]\n[members.app]\norigin = \"git@example.com:me/app.git\"\ndefault_workflow = \"delivery\"\n[members.app.commands]\n" + fac
+		return "name = \"fac\"\nmode = \"observe\"\n[orchestrator]\nharness = \"claude\"\n[members.self]\n[members.app]\norigin = \"git@example.com:me/app.git\"\ndefault_workflow = \"delivery\"\n[members.app.commands]\n" + fac
 	}
 	write(".satelle/workflows/delivery.toml", flow)
 	write(".satelle/workflows/docs.toml", "name = \"docs\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"done\"\n[stations.done]\nterminal = true\n")
@@ -605,17 +605,17 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 		name, origin, settings string
 		flows                  map[string]string
 	}{
-		{"two workflows, no defaults, self declares", "", "name = \"fac\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n",
+		{"two workflows, no defaults, self declares", "", "name = \"fac\"\n[orchestrator]\nharness = \"claude\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n",
 			map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n"), "docs": flow("docs", "")}},
 		{"sole workflow, empty self matches origin, app runs", "git@example.com:me/control.git",
-			"name = \"fac\"\n[members.self]\norigin = \"git@example.com:me/control.git\"\n[members.app]\norigin = \"git@example.com:me/app.git\"\n[members.app.commands]\ntest = \"go test ./...\"\n",
+			"name = \"fac\"\n[orchestrator]\nharness = \"claude\"\n[members.self]\norigin = \"git@example.com:me/control.git\"\n[members.app]\norigin = \"git@example.com:me/app.git\"\n[members.app.commands]\ntest = \"go test ./...\"\n",
 			map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n")}},
 	}
 	cases = append(cases, struct {
 		name, origin, settings string
 		flows                  map[string]string
 	}{"mixed: runnable self and a default app, no control origin", "",
-		"name = \"fac\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n[members.app]\ndefault_workflow = \"delivery\"\n[members.app.commands]\ntest = \"npm test\"\n[members.other]\norigin = \"git@example.com:me/other.git\"\n[members.other.commands]\ntest = \"make test\"\n",
+		"name = \"fac\"\n[orchestrator]\nharness = \"claude\"\n[members.self]\n[members.self.commands]\ntest = \"go test ./...\"\n[members.app]\ndefault_workflow = \"delivery\"\n[members.app.commands]\ntest = \"npm test\"\n[members.other]\norigin = \"git@example.com:me/other.git\"\n[members.other.commands]\ntest = \"make test\"\n",
 		map[string]string{"delivery": flow("delivery", "commands = [\"test\"]\n")}})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

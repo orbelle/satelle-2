@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/factory"
@@ -67,11 +70,48 @@ func doctorCommand(args []string, g globals) error {
 	if cfg, err := readSettings(project); err == nil && cfg != nil {
 		serviceDoctor(os.Stdout, repo, cfg.Name)
 	}
-	err = hook.Doctor(os.Stdout, opts, probes)
+	if opts.Policy != nil {
+		doctorHarnesses(context.Background(), os.Stdout, repo, opts.Policy, nil)
+	}
+	if opts.Policy == nil || opts.Policy.Requires("claude") {
+		err = hook.Doctor(os.Stdout, opts, probes)
+	}
 	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
 		fmt.Println(line)
 	}
 	return errors.Join(err, checkObservations(os.Stdout, s))
+}
+
+func doctorHarnesses(ctx context.Context, w io.Writer, repo string, p *policy.Policy, lookPath func(string) (string, error)) {
+	required := p.RequiredHarnesses()
+	fmt.Fprintf(w, "harnesses required: %s\n", orNoneList(required))
+	for _, name := range required {
+		h, registered := kernel.LookupHarness(name)
+		if !registered {
+			fmt.Fprintf(w, "harness %s: not registered (registered: %s); Satelle configures nothing for it\n", name, strings.Join(kernel.HarnessNames(), ", "))
+			continue
+		}
+		config := "not built yet (" + h.Orchestrator.Pending + " adds it)"
+		if h.Built() {
+			state, path := hook.OrchestratorState(repo, p)
+			config = fmt.Sprintf("orchestrator settings %s for %s (%s)", state, short(p.Revision), path)
+			if state != hook.SettingsCurrent {
+				config += "; run satelle install"
+			}
+		}
+		fmt.Fprintf(w, "harness %s: configuration: %s\n", name, config)
+		fmt.Fprintf(w, "harness %s: %s\n", name, agentcheck.CheckCLI(ctx, name, p.HarnessProgram(name), lookPath).Line())
+	}
+	configured, err := configuredHarnesses(repo)
+	if err != nil {
+		fmt.Fprintf(w, "harness configuration: %v\n", err)
+		return
+	}
+	for _, name := range configured {
+		if !slices.Contains(required, name) {
+			fmt.Fprintf(w, "harness %s: not required, but Satelle's configuration for it remains (%s); satelle install removes it\n", name, hook.ManifestFile)
+		}
+	}
 }
 
 // checkObservations verifies the hub's observation log against its own
