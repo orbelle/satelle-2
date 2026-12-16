@@ -18,6 +18,8 @@
 10. Given an event appended at the hub, then the next list request reflects it without a full refold (the index updates from the appended event).
 11. `go test -race -count=1 ./...` and `go vet ./...` pass.
 
+On the Postgres store (SPEC 22.4), AC 8's state.json identity and time check is the volume store's: the cache is the in-memory State of 22.4 decisions 2 and 3, refreshed from hub_heads and hub_events on LISTEN/NOTIFY, and its external-change test is an event committed by another machine.
+
 ## Files likely touched
 
 `frame/` (List model, States and index), `server/web/` (list page), `cmd/satelle/stories.go` and `cmd/satelle/show.go` (frame.States), `hub/server.go` (cached verified snapshot, append notification).

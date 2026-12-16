@@ -17,6 +17,8 @@
 9. Given the repository's docs and pages, then "workspace" appears only where 1.x is described (a test greps server/ templates and docs/HOSTING.md).
 10. `go test -race -count=1 ./...` and `go vet ./...` pass.
 
+On the Postgres store (SPEC 22.4), "no state.json" in AC 2 reads as no hub_factories row, and the snapshot of AC 4 is the state stored at the head (22.4 decision 1), not a fold.
+
 ## Files likely touched
 
 `server/web/`, `server/server.go`, `server/factory.go` (slug, binding lookup), `factory/types.go` and `factory/policy.go` (Origins in AppliedPolicy), `frame/` (read only), `docs/HOSTING.md`.
