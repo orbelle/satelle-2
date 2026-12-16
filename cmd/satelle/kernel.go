@@ -275,6 +275,12 @@ func policyCommand(args []string, g globals) error {
 		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
+	// Generated harness files committed at the revision must be what its
+	// policy generates: checked before the ledger or any file changes.
+	harnessCommitted, refuse := applyHarness(repo, rev)
+	if refuse != nil {
+		return refused(refuse)
+	}
 	f, actor, err := openLedger(dir, g.actor)
 	if err != nil {
 		return err
@@ -329,7 +335,11 @@ func policyCommand(args []string, g globals) error {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
 	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
-	regenerateHarness(repo, os.Stdout)
+	if harnessCommitted {
+		afterApplyHarness(repo, rep.Revision, os.Stdout)
+	} else {
+		regenerateHarness(repo, os.Stdout)
+	}
 	return nil
 }
 

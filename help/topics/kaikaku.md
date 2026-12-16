@@ -23,6 +23,18 @@ changes nothing live: hooks and gates read the applied revision with git show.
   With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the
   prefix of a kind with items stays refused.
 
+- Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
+  policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:
+  edit policy, install, validate, commit, merge, apply. In the process story's worktree: edit .satelle/, run
+  satelle install --harness claude (it writes the two files there, from the worktree's policy, never in the
+  control checkout), satelle validate, and commit the files with the policy; the story merges; then satelle
+  policy apply records the merged revision. validate exits non-zero on harness drift (committed files that
+  differ from what the tree's policy generates), naming each file and "run satelle install --harness claude and
+  commit". policy apply writes neither file in the control checkout, so git pull and git merge --ff-only keep
+  working there; at a drifted revision it refuses before the ledger or any file changes, names the files and
+  says a process story must commit them. A blank install's manifest is not checked: the first apply generates
+  the rules in place and the owner commits them with the bootstrap.
+
 FORMAT: a substrate workflow (from the kaikaku pack)
 
 ~~~toml

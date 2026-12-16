@@ -17,7 +17,8 @@ Setup
                                                    Until the driver performs that station, a person with role
                                                    owner runs it (SATELLE_ITEM, no lease); an agent is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
-                                                   leaves the station. Regenerates harness rules
+                                                   leaves the station. Refuses a revision whose committed
+                                                   harness files drift from its policy; writes no tracked file
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
@@ -41,7 +42,8 @@ Hub (satelle help sync)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
-                                                   from the applied policy (repository files only); --binary
+                                                   from the applied policy, or in a story worktree from its
+                                                   own policy (commit them with it); --binary
                                                    pins the Satelle 2 binary the hooks run (machine-local)
     satelle uninstall --harness claude             remove only the entries Satelle's manifest lists
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)

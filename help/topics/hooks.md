@@ -44,5 +44,8 @@ mode = "observe"
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
 
 STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe mode only (nothing
-refuses until a process item promotes a hook). satelle policy apply regenerates an installed harness's rules from
-the newly applied revision.
+refuses until a process item promotes a hook). The generated files are committed by the process story that
+changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story
+worktree install generates from the worktree's policy, satelle validate refuses harness drift, and satelle policy
+apply never writes them in the control checkout (it refuses a drifted revision). Only a blank install's manifest,
+at the first apply, is still regenerated in place.
