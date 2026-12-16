@@ -217,7 +217,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
 				var err error
-				if resultEvent, err = s.recordReview(it, r, !pending); err != nil {
+				if resultEvent, err = s.recordReview(it, r, !pending, f.now()); err != nil {
 					return err
 				}
 			} else {

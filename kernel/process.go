@@ -163,6 +163,10 @@ type Agent struct {
 	ReadOnly    bool `toml:"read_only"`
 	// Launcher overrides the default launcher for this agent.
 	Launcher string `json:",omitempty"`
+	// Unavailable is [agents.X.unavailable]: how a launch that found the
+	// agent's service unavailable is told (output patterns) and how long
+	// the agent then cools (SPEC 22.3 decision 2).
+	Unavailable Unavailability `json:",omitzero"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }
