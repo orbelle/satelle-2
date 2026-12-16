@@ -387,6 +387,13 @@ process-approve = { kind = "approval", role = "reviewer" }
 // role reviewer.
 func substrateRepo(t *testing.T, c *cli, reviewers map[string]string) (repo, project, root string) {
 	t.Helper()
+	return substrateRepoWith(t, c, reviewers, nil)
+}
+
+// substrateRepoWith is substrateRepo with edit also run on the policy
+// directory before it is applied.
+func substrateRepoWith(t *testing.T, c *cli, reviewers map[string]string, edit func(project string)) (repo, project, root string) {
+	t.Helper()
 	families := map[string]string{"grok": "xai", "gemini": "google"}
 	names := []string{"grok"}
 	if _, ok := reviewers["gemini"]; ok {
@@ -409,6 +416,9 @@ func substrateRepo(t *testing.T, c *cli, reviewers map[string]string) (repo, pro
 			c.expect(0, filepath.Dir(project), "principal", "add", name, "--kind", "agent", "--roles", "reviewer")
 		}
 		writeFile(t, filepath.Join(project, "agents.toml"), agents+"[rosters]\nconstitution = ["+strings.Join(roster, ", ")+"]\n")
+		if edit != nil {
+			edit(project)
+		}
 	})
 	return repo, project, root
 }
@@ -634,4 +644,116 @@ func passes(r factory.CheckResult) int {
 		}
 	}
 	return len(agents)
+}
+
+// Story sto_74c26ae0 AC1, AC3, AC4: a process item that changes the
+// factory's constitution is reported constitution-changed by the weakening
+// check, naming the file, and its review station's approval needs a second
+// reviewer of another family than the author's, as for a weakened gate:
+// one approval does not advance it, the second does. The reviewers' prompts
+// hold the applied constitution, not the proposed one. satelle validate
+// --plan lists the constitution rule on the review station.
+func TestConstitutionChangeNeedsASecondApproval(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	c := newCLI(t)
+	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	grok, gemini, away := filepath.Join(dir, "grok"), filepath.Join(dir, "gemini"), filepath.Join(dir, "gemini-away")
+	prompts := filepath.Join(dir, "prompts")
+	writeExec := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// grok keeps every prompt it is given.
+	writeExec(grok, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n=====\\n' \"$1\" >> %q\nprintf '%%s\\n' APPROVED\n", prompts))
+	writeExec(gemini, fmt.Sprintf("#!/bin/sh\nif [ -e %q ]; then echo 'SATELLE-WAIT quota'; exit 75; fi\nprintf '%%s\\n' APPROVED\n", away))
+	writeExec(away, "")
+	repo, project, root := substrateRepoWith(t, c, map[string]string{"grok": grok, "gemini": gemini}, func(project string) {
+		writeFile(t, filepath.Join(project, "constitution.md"), "# Factory\n\nAPPLIED-RULE: the binary is mechanism.\n")
+	})
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// AC4: the review station's plan line names the constitution rule.
+	plan := c.expect(0, repo, "validate", "--plan")
+	review := ""
+	for _, line := range strings.Split(plan, "\n") {
+		if strings.HasPrefix(line, "substrate/review ") {
+			review = line
+		}
+	}
+	if !strings.Contains(review, `second-approval=["process-approve"]`) || !strings.Contains(review, "a constitution file changed (constitution-changed)") {
+		t.Fatalf("plan:\n%s", plan)
+	}
+
+	// AC1: a process item that changes the factory's constitution.
+	id := raise(t, c, repo, "Reword the constitution", "substrate")
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, ".satelle", "constitution.md"), "# Factory\n\nPROPOSED-RULE: the binary is policy.\n")
+	git(t, wt, "add", filepath.Join(".satelle", "constitution.md"))
+	c.expect(0, wt, "commit", "-m", id)
+	c.expect(0, wt, "push")
+	c.expect(0, wt, "done")
+	runPresented(t, c, f, repo, project, id, "validate")
+	runPresented(t, c, f, repo, project, id, "review")
+	s := snapshotOf(t, project)
+	findings := s.WeakeningFindings(id, s.Items[id].Git.Pushed)
+	if len(findings) != 1 || findings[0].ID != "constitution-changed" || findings[0].Location != ".satelle/constitution.md" {
+		t.Fatalf("weakening findings: %+v", findings)
+	}
+
+	// One approval (grok's) while gemini is away: the item stays at review.
+	c.expect(0, repo, "judge", id)
+	if st := station(t, c, repo, id); st != "review" {
+		t.Fatalf("one approval moved a constitution change to %s", st)
+	}
+	if approval := lastGateResult(t, project, id, "process-approve"); approval.Result != "wait" || passes(approval) != 1 {
+		t.Fatalf("approval with one reviewer: %+v", approval)
+	}
+
+	// AC3: every prompt grok was given holds the applied constitution as
+	// the one in force, and the approval's names the constitution change.
+	given := read(t, prompts)
+	sawApproval := false
+	for _, prompt := range strings.Split(strings.TrimSuffix(given, "=====\n"), "=====\n") {
+		_, inForce, ok := strings.Cut(prompt, "Constitution in force")
+		inForce, _, _ = strings.Cut(inForce, "Review skill")
+		inForce, _, _ = strings.Cut(inForce, "You are the approver")
+		if !ok || !strings.Contains(inForce, "APPLIED-RULE") || strings.Contains(inForce, "PROPOSED-RULE") {
+			t.Fatalf("prompt's constitution in force:\n%s", prompt)
+		}
+		if strings.Contains(prompt, "You are the approver") {
+			sawApproval = true
+			if !strings.Contains(prompt, "constitution-changed .satelle/constitution.md") {
+				t.Fatalf("approval prompt lacks the finding:\n%s", prompt)
+			}
+		}
+	}
+	if !sawApproval {
+		t.Fatalf("no approval prompt:\n%s", given)
+	}
+
+	// Gemini returns: the second approval, of another family than the
+	// author's, lets the item go on.
+	if err := os.Remove(away); err != nil {
+		t.Fatal(err)
+	}
+	c.expect(0, repo, "judge", id)
+	if st := station(t, c, repo, id); st != "land" {
+		t.Fatalf("two approvals left the item at %s", st)
+	}
+	approval := lastGateResult(t, project, id, "process-approve")
+	families := map[string]bool{}
+	for _, a := range approval.Reviews {
+		if a.Result == "pass" {
+			families[a.Family] = true
+		}
+	}
+	if approval.Result != "pass" || passes(approval) != 2 || families["anthropic"] || len(families) != 2 {
+		t.Fatalf("approval with two reviewers: %+v", approval)
+	}
 }

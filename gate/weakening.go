@@ -16,21 +16,60 @@ import (
 // The weakening builtin (SPEC 13) compares, per station of every workflow,
 // the gate sets and modes of the applied policy with those of the
 // revision's. Each gate removed, weakened or demoted is a finding naming
-// workflow, station and gate. Weakening is a review matter, not a
-// rejection: the check passes with its report as evidence, and a report
-// with findings makes the review station's approval need a second
-// reviewer (factory.WeakeningFindings).
+// workflow, station and gate. A constitution file added, changed or
+// removed (SPEC 22.2 decision 5) is a finding too, naming the file: the
+// text frames every agent, so it never changes on one reviewer's word.
+// Weakening is a review matter, not a rejection: the check passes with its
+// report as evidence, and a report with findings makes the review
+// station's approval need a second reviewer (factory.WeakeningFindings).
 const (
 	WeakeningRemoved    = "gate-removed"
 	WeakeningWeakened   = "gate-weakened"
 	WeakeningDemoted    = "gate-demoted"
 	WeakeningUnreadable = "policy-unreadable"
+	ConstitutionChanged = "constitution-changed"
 )
 
 // Weakenings reports every gate of applied that candidate removes,
-// weakens or demotes, in workflow, station and gate order. A gate added
-// or strengthened is not reported.
+// weakens or demotes, in workflow, station and gate order, then every
+// constitution file candidate adds, changes or removes, in file order. A
+// gate added or strengthened is not reported.
 func Weakenings(applied, candidate *policy.Policy) []factory.Finding {
+	out := gateWeakenings(applied, candidate)
+	return append(out, constitutionChanges(applied, candidate)...)
+}
+
+// constitutionChanges reports each constitution file (.satelle/constitution.md
+// or .satelle/members/<member>/constitution.md) whose text as read (title,
+// summary, body and size) differs between applied and candidate, or that
+// only one of them carries.
+func constitutionChanges(applied, candidate *policy.Policy) []factory.Finding {
+	var out []factory.Finding
+	names := slices.Sorted(maps.Keys(applied.Constitutions))
+	for name := range candidate.Constitutions {
+		if _, ok := applied.Constitutions[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		before, had := applied.Constitutions[name]
+		after, has := candidate.Constitutions[name]
+		file := ".satelle/" + name
+		switch {
+		case !had:
+			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " added"})
+		case !has:
+			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " removed"})
+		case before != after:
+			out = append(out, factory.Finding{ID: ConstitutionChanged, Location: file, Text: "constitution " + file + " changed"})
+		}
+	}
+	return out
+}
+
+// gateWeakenings is the gate half of Weakenings.
+func gateWeakenings(applied, candidate *policy.Policy) []factory.Finding {
 	var out []factory.Finding
 	report := func(id, workflow, station, gate, text string) {
 		out = append(out, factory.Finding{ID: id, Location: workflow + "/" + station + "/" + gate, Text: text})
