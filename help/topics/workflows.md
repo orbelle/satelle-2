@@ -248,6 +248,8 @@ sweep reconciles it the same way):
   story returns to the earliest such station. The ledger records item.return by satelle with cause = "policy",
   round 0, the old and new policy and the stale presentation; its wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
   tip under the applied policy before the story moves on, so the judge station ahead reviews it.
+  A re-presentation keeps the presenting station of the presentation it replaces (presenting = STATION on the
+  present event), so a later policy that changes that check station, or one before it, still routes the story back.
 - re-present: when nothing on that part of the route changed and the stale presentation is of the story's
   confirmed tip and base at its current epoch, satelle presents that tip and base again under the applied policy,
   at the story's station and epoch (a present event with reconcile = true), and the judge station proceeds.
