@@ -333,3 +333,33 @@ func TestTrainLogLinesArePlainWords(t *testing.T) {
 		t.Fatalf("the land log prints <nil>: %q", log.String())
 	}
 }
+
+// TestLandEndedOnlyForThisEpochsLand (AC1, AC2): a lease counts as ended
+// by the land only when the candidate is landed, done, still at this epoch
+// and holding no lease. A candidate a later epoch claimed (bumping its
+// epoch) and finished was not ended by this epoch's land: its renewal
+// failing is a loss, so the fenced epoch's work stops and logs "lost".
+func TestLandEndedOnlyForThisEpochsLand(t *testing.T) {
+	landed := func(epoch uint64, lease *factory.Lease) *factory.Item {
+		return &factory.Item{ID: "cnd_1", Done: true, Epoch: epoch,
+			Train: &factory.Train{Landed: "abc"}, Lease: lease}
+	}
+	cases := []struct {
+		name string
+		it   *factory.Item
+		want bool
+	}{
+		{"this epoch's land finished it and cleared the lease", landed(1, nil), true},
+		{"a later epoch claimed and finished it", landed(2, nil), false},
+		{"a later epoch holds it", landed(2, &factory.Lease{Owner: "train", Epoch: 2, Train: true}), false},
+		{"this epoch still holds a lease", landed(1, &factory.Lease{Owner: "train", Epoch: 1, Train: true}), false},
+		{"not done", &factory.Item{ID: "cnd_1", Epoch: 1, Train: &factory.Train{Landed: "abc"}}, false},
+		{"not landed", &factory.Item{ID: "cnd_1", Done: true, Epoch: 1, Train: &factory.Train{}}, false},
+		{"missing", nil, false},
+	}
+	for _, c := range cases {
+		if got := landEnded(c.it, 1); got != c.want {
+			t.Errorf("%s: landEnded = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
