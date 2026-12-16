@@ -76,3 +76,11 @@ func Replace(from, to string) error {
 // Windows does not support fsync on a directory handle. State replacement
 // requests write-through above; there is no equivalent for links/unlinks.
 func SyncDir(string) error { return nil }
+
+// Writable reports whether dir is an existing directory this process may
+// create entries in. Windows has no access(2): an existing directory whose
+// read-only attribute is clear counts (ACLs are not evaluated).
+func Writable(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir() && info.Mode().Perm()&0o200 != 0
+}
