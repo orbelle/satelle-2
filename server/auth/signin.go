@@ -48,10 +48,8 @@ type SignIn struct {
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration
 
-	mu      sync.Mutex
-	flows   map[string]flow           // by SHA-256 of the state
-	devices map[string]*deviceRequest // by SHA-256 of the device code
-	failed  map[string]*failures      // wrong codes at /device, by session or account
+	mu    sync.Mutex
+	flows map[string]flow // by SHA-256 of the state
 }
 
 type flow struct {
