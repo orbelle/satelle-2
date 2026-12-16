@@ -142,3 +142,29 @@ func (c *Client) Blob(ctx context.Context, sum string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// Answers asks the hub at hubURL whether it answers: one HEAD request for
+// /healthz, with no credential, following no redirect and trusting only ca
+// when one is given, bounded by timeout. Any HTTP reply is an answer; it
+// returns the reply's status line. It reads nothing from the ledger.
+func Answers(ctx context.Context, hubURL, ca string, timeout time.Duration) (string, error) {
+	u, err := pool.Endpoint(HubURL(hubURL))
+	if err != nil {
+		return "", err
+	}
+	client, err := httpClient(u.Scheme, ca)
+	if err != nil {
+		return "", err
+	}
+	client.Timeout = timeout
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, strings.TrimRight(u.String(), "/")+"/healthz", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	return resp.Status, nil
+}

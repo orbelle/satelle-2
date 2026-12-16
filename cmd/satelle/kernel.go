@@ -48,6 +48,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":   showCommand, "constitution": constitutionCommand,
+		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 	}[op]
 	if run == nil {
 		return false, nil
@@ -192,7 +193,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 func storyCommand(ctx context.Context, args []string, g globals) error {
@@ -204,6 +205,10 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyTemplate(args[1:], g)
 	case "list":
 		return storyList(args[1:], g)
+	case "archive":
+		return storyArchive(args[1:], g)
+	case "export":
+		return storyExport(args[1:], g)
 	case "close":
 		return storyClose(args[1:], g)
 	case "cancel":

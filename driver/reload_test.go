@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -212,8 +213,9 @@ func TestServeReexecutesWhenItsExecutableChanges(t *testing.T) {
 }
 
 // AC3, AC5: [driver] reload = ["policy"] re-executes when the applied
-// restart value changes, even with the executable unchanged; reload unset
-// never re-executes, whatever changes.
+// restart value changes, even with the executable unchanged; reload = []
+// never re-executes, whatever changes (sto_10b5dbf6 AC2: unset now reads as
+// ["binary", "policy"], TestServeReloadsByDefaultUnlessOptedOut).
 func TestReloadFollowsTheAppliedDriverSettings(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "satelle")
 	fakeSatelle(t, bin, "2.0.0")
@@ -234,8 +236,8 @@ func TestReloadFollowsTheAppliedDriverSettings(t *testing.T) {
 		t.Fatalf("a changed restart is not due: %+v", rl)
 	}
 	fakeSatelle(t, bin, "2.0.1")
-	if rl := r.due(kernel.Driver{Restart: "3"}, logf); rl != nil {
-		t.Fatalf("reload unset re-executed: %+v", rl)
+	if rl := r.due(kernel.Driver{Reload: []string{}, Restart: "3"}, logf); rl != nil {
+		t.Fatalf("reload = [] re-executed: %+v", rl)
 	}
 	if rl := r.due(kernel.Driver{Reload: []string{"binary"}}, logf); rl == nil || !strings.Contains(rl.why, "executable "+bin+" changed") {
 		t.Fatalf("a changed binary is not due: %+v", rl)
@@ -345,3 +347,112 @@ func TestReloadRefusesABadReplacementOnce(t *testing.T) {
 }
 
 var errSentinel = errors.New("the probe refused it")
+
+// appliedControl is a control repository whose committed satelle.toml ends
+// with driverTable, and a ledger whose applied policy is that commit, so a
+// sweep reads [driver] through policy.Load at the applied revision.
+func appliedControl(t *testing.T, driverTable string) (*factory.Factory, string) {
+	t.Helper()
+	control := testutil.TempDir(t)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = control
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=F", "GIT_AUTHOR_EMAIL=f@example.com", "GIT_COMMITTER_NAME=F", "GIT_COMMITTER_EMAIL=f@example.com")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:demo.git\"\n" + driverTable
+	if err := os.MkdirAll(filepath.Join(control, ".satelle"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(control, ".satelle", "satelle.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".satelle/satelle.toml")
+	git("commit", "-q", "-m", "policy")
+	rev := git("rev-parse", "HEAD")
+	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := kernel.Process{}
+	p.Name = "demo"
+	p.Members = map[string]kernel.Member{"self": {}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return p, rev, nil }); err != nil {
+		t.Fatal(err)
+	}
+	return f, control
+}
+
+// AC1: with no [driver] reload key in the applied satelle.toml, serve
+// re-executes between sweeps once its executable is replaced with a
+// verified build, as TestServeReexecutesWhenItsExecutableChanges shows for
+// a declared ["binary"]. AC2: with reload = [] it never re-executes. The
+// settings come from the sweep's policy.Load at the applied revision, not
+// from the test.
+func TestServeReloadsByDefaultUnlessOptedOut(t *testing.T) {
+	for _, c := range []struct {
+		name, driver string
+		reexec       bool
+	}{
+		{"reload unset (AC1)", "", true},
+		{"[driver] without reload (AC1)", "[driver]\nmax_parallel = 1\n", true},
+		{"reload = [] (AC2)", "[driver]\nreload = []\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, control := appliedControl(t, c.driver)
+			bin := filepath.Join(t.TempDir(), "satelle")
+			fakeSatelle(t, bin, "2.0.0-old")
+			r, err := NewReloader(bin, []string{bin, "serve"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Poll = 5 * time.Millisecond
+			var log syncLog
+			var calls atomic.Int32
+			r.Exec = func(string, []string, []string) error { calls.Add(1); return nil }
+			d := &Driver{Factory: f, Control: control, Log: &log, Reload: r}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			served := make(chan error, 1)
+			go func() { served <- d.Serve(ctx, 10*time.Millisecond) }()
+			waitFor(t, "the applied [driver] settings", func() bool { _, ok := d.driverSettings(); return ok })
+			settings, _ := d.driverSettings()
+			if settings.ReloadDeclared() == c.reexec {
+				t.Fatalf("settings %#v: declared %v", settings, settings.ReloadDeclared())
+			}
+			time.Sleep(50 * time.Millisecond) // sweeps run; nothing has changed yet
+			if calls.Load() != 0 {
+				t.Fatalf("re-executed before the executable changed\n%s", log.String())
+			}
+			fakeSatelle(t, bin, "2.0.0-new")
+			if c.reexec {
+				select {
+				case err := <-served:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("serve did not re-execute\n%s", log.String())
+				}
+				if calls.Load() != 1 || !strings.Contains(log.String(), "reload: its executable "+bin+" changed") {
+					t.Fatalf("exec calls %d\n%s", calls.Load(), log.String())
+				}
+				return
+			}
+			time.Sleep(300 * time.Millisecond) // many sweeps after the change
+			cancel()
+			if err := <-served; err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() != 0 || strings.Contains(log.String(), "re-executing") {
+				t.Fatalf("reload = [] re-executed (%d)\n%s", calls.Load(), log.String())
+			}
+		})
+	}
+}

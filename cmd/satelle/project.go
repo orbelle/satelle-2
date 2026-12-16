@@ -125,6 +125,21 @@ func initBlocked(root, project string) error {
 	if settings && stateErr == nil && state.Schema == factory.Schema {
 		return fmt.Errorf("%s is already initialised (ledger schema %d, hub %s); nothing to do: try satelle status --json or satelle help start", where, state.Schema, state.HubID)
 	}
+	// A clone of an existing factory carries satelle.toml but not runtime/
+	// (ignored): it is a new host for that factory, never a new factory with
+	// a second ledger (SPEC 4.1).
+	if settings && errors.Is(stateErr, os.ErrNotExist) {
+		if hubSettings, err := os.ReadFile(filepath.Join(project, "hub.local.toml")); err == nil && len(hubSettings) > 0 {
+			return fmt.Errorf("%s belongs to an existing factory and this checkout has already joined its hub (.satelle/hub.local.toml), so init made no changes; check this host with satelle factory doctor", where)
+		}
+		if tracked(filepath.Dir(project), filepath.Join(project, "satelle.toml")) {
+			return fmt.Errorf(`%s is an existing factory's control checkout on a new host (satelle.toml is tracked; there is no ledger here), so init made no changes: init creates a new factory with a new ledger.
+To prepare this host for the factory:
+  1. satelle login URL   (or satelle hub join URL --token-file FILE): join the factory's hub
+  2. satelle factory setup --clone   member checkouts and harness rules; it prints what is left for a person
+  3. satelle factory doctor   checks the host`, where)
+		}
+	}
 	var held []string
 	if entries, err := os.ReadDir(project); err == nil {
 		for _, e := range entries {
@@ -278,4 +293,9 @@ func projectPaths(op string) (string, string, error) {
 		}
 	}
 	return dir, filepath.Join(project, "factory.json"), nil
+}
+
+// tracked reports whether Git tracks path in the repository at root.
+func tracked(root, path string) bool {
+	return exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", path).Run() == nil
 }

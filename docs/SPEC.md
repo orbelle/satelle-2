@@ -125,6 +125,17 @@ Its hooks do exactly three things:
 
 satelle tui shows "no workflows" and the recorded sessions. satelle doctor reports the install and suggests a pack.
 
+**init creates a factory; factory setup adds a host to one.** satelle init is only for a new factory: it starts a new
+ledger owned by the person running it. A clone of an existing factory's control repository (satelle.toml tracked,
+runtime/ ignored and so absent) is a new host for that factory, never a second ledger: there init refuses, changes
+nothing and names satelle login URL (or hub join) and satelle factory setup. satelle factory setup prepares the host
+and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
+(--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
+applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
+joining a hub, Git credentials, the service, lingering, policy apply). satelle factory doctor checks the host
+read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
+command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
+
 ### 4.2 Satelle for agents
 
 satelle help is written for an agent reader: short topics (start, stories, workflows, gates, judges, packs, jidoka, kaikaku, andon, hooks, sync, commands), each stating what this build lacks, with mechanism, format, one complete example and the diagnostics that apply. With
@@ -1439,7 +1450,8 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 
 ## 18. CLI surface
 
-Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, help, policy apply, principal add),
+Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, factory doctor and setup, help, policy apply, principal add;
+init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
 (open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
@@ -1641,9 +1653,11 @@ adoption), while /v1 carries only claim, renew, release, worktree, bind, push, p
 park and the train commands (hub/protocol.go). The hosted hub https://v2.satelle.dev (satelle-dev) serves one factory,
 claimed on 2026-12-16. Self-reload (driver/reload.go: between sweeps, when the executable's content changes, verify
 the new file with satelle version, settle, hand the live sessions over and re-execute in place) and post-land command
-stations exist on satelle-2 main, but satelle-2-factory's release workflow ends at land and its [driver] declares no
-reload, so a landed fix still waits for a person to rebuild and restart serve (factory story
-driver-post-land-and-self-reload, sto_b1e83108).
+stations exist on satelle-2 main, but satelle-2-factory's release workflow ends at land, so a landed fix still waits
+for a person to rebuild serve's executable (factory story driver-post-land-and-self-reload, sto_b1e83108). On
+2026-12-16 a serve whose satelle.toml left [driver] reload unset (then: never re-execute) kept running an older build
+than the CLI after satelle-2/bin/satelle was rebuilt, could not read the state the new CLI wrote (sweep: state.json:
+unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary", "policy"] was declared by hand.
 
 **Decisions.**
 
@@ -1705,6 +1719,16 @@ driver-post-land-and-self-reload, sto_b1e83108).
    around kernel mechanisms, two of which exist (post-land command stations, self-reload) and three of which are new
    (self-test, the health window with a rollback guard outside the binary, and a station step that settles on the
    upgrade).
+   - *Reload is on by default.* An unset [driver] reload reads as ["binary", "policy"] (kernel.Driver.EffectiveReload),
+     so a rebuilt or updated executable, or a changed [driver] restart, takes effect with no one restarting serve, and
+     the driver never runs an older build than the CLI and hooks that share its file. reload = [] opts out (serve never
+     re-executes); an explicit list is taken as written. Unset and [] stay distinct wherever the declaration is decoded
+     or copied (an empty TOML array decodes to an empty, non-nil list). Every reader asks the effective value
+     (kernel.Driver.ReloadsOn), never the declared field: the settle = "upgrade" check below, validate's "restart is
+     set but reload does not list policy" warning (not raised for an unset reload) and the reloader itself. satelle
+     doctor and satelle status print the effective reload and whether it is the default or declared (reload: binary,
+     policy (default)); doctor warns when "binary" is not in it, since serve then keeps running its old build after the
+     executable is rebuilt or updated.
    - *Install, after land, settled by the health window.* The release workflow of the member that builds Satelle
      declares a post-land station, install = { action = "run", command = "install", settle = "upgrade", rounds = 2,
      next = "done" }, and the member declares its install command (for satelle-2, sh {scripts}/install.sh {sha}: build
@@ -1726,7 +1750,7 @@ driver-post-land-and-self-reload, sto_b1e83108).
      driver.rolled-back for that digest settles it. Without this the new image's first sweeps, inside the health
      window, would find the candidate active and unleased at install (driver/train.go Sweep, trainActive), rerun the
      install command against their own unsettled attempt, fail and hold a healthy upgrade. A settle = "upgrade" station
-     is a validate error unless [driver] reload includes "binary", and an upgrade still awaited after the
+     is a validate error unless the effective [driver] reload includes "binary" (an unset reload does), and an upgrade still awaited after the
      infrastructure bound (6h, 12.2) holds the candidate as infrastructure naming the digest, so a reload that never
      comes is bounded and visible.
    - *Self-test before the swap.* satelle serve --self-test, run by the staged binary, loads the applied policy (git
@@ -1734,8 +1758,8 @@ driver-post-land-and-self-reload, sto_b1e83108).
      one dry sweep that selects and plans but sends no command and launches nothing, checks that the hub speaks a
      /v1 protocol version it speaks, and exits 0. Only then does the install command rename it into the driver's
      executable path, keeping the previous binary beside it (satelle.prev).
-   - *Reload, then a health window, with a rollback that runs none of the new build's code.* With [driver] reload =
-     ["binary"], serve sees its executable's content change and re-executes between sweeps (driver/reload.go). The
+   - *Reload, then a health window, with a rollback that runs none of the new build's code.* With "binary" in the
+     effective [driver] reload (the default), serve sees its executable's content change and re-executes between sweeps (driver/reload.go). The
      reloader knows which candidate installed the new digest from the install step's record. Before exec it writes
      runtime/driver-upgrade.json: from and to digests, the previous binary's path, that candidate, and a deadline (now
      plus [driver] health, default 2m). Three guards bound a bad build. (1) The new image arms a timer at start and
