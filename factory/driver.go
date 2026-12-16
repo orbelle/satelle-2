@@ -88,7 +88,9 @@ func (g *StoryGit) pending(to string) {
 }
 
 // lapses counts the item's lapses at its current station since it last
-// presented, advanced, returned or was held.
+// presented, advanced, returned or was held. An unavailable lapse (the
+// agent's service was unavailable, LapseUnavailable) is not counted: it is
+// the infrastructure's, not the work's.
 func (s *State) lapses(it *Item) int {
 	n := 0
 	for i := len(s.Events) - 1; i >= 0; i-- {
@@ -100,7 +102,7 @@ func (s *State) lapses(it *Item) int {
 		case OpPresent, OpAdvance, OpReturn, OpHold:
 			return n
 		case OpLapse:
-			if e.Station == it.Station {
+			if _, _, unavailable := unavailableLapse(e); e.Station == it.Station && !unavailable {
 				n++
 			}
 		}
@@ -109,7 +111,8 @@ func (s *State) lapses(it *Item) int {
 }
 
 // Lapses is how many times the item's sessions lapsed or ended without
-// satelle done at its current station since it last progressed.
+// satelle done at its current station since it last progressed, its
+// unavailable lapses not counted.
 func (s *State) Lapses(id string) int {
 	if it := s.Items[id]; it != nil {
 		return s.lapses(it)

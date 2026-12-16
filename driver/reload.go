@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -529,7 +530,9 @@ func (d *Driver) setSettings(s kernel.Driver) {
 
 // abandoner settles a session's lease that ended without satelle done (or
 // whose session could not start): the item is dispatched again or, past
-// redispatch, held as abandoned.
+// redispatch, held as abandoned. A session that ended because the agent's
+// service was unavailable (classify) is an unavailable lapse instead: the
+// agent cools and the item is dispatched again, counting no abandonment.
 func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, why string, extra map[string]any) {
 	return func(cause, why string, extra map[string]any) {
 		_ = worktree.Remove(d.runtime(), id, epoch)
@@ -538,6 +541,11 @@ func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, 
 			extra = map[string]any{}
 		}
 		extra["reason"] = why
+		if cause == factory.LapseEnded {
+			if u, decl, ok := d.classify(id, epoch, extra); ok && d.lapseUnavailable(id, epoch, u, decl, extra) {
+				return
+			}
+		}
 		held, err := d.Factory.Lapse(id, epoch, cause, redispatch, extra)
 		switch {
 		case err != nil:

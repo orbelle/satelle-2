@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -15,7 +16,7 @@ import (
 
 // Rule is the selection rule recorded with every agent.selected event
 // (SPEC 8.2, appendix A.1).
-const Rule = "suited to the task, risk allowed, not read-only at a tree-writing station, installed, an agent principal with the station's role, under max_parallel; then the cheapest, then the least recently used, then by name"
+const Rule = "suited to the task, risk allowed, not read-only at a tree-writing station, not cooling after an unavailable launch, installed, an agent principal with the station's role, under max_parallel; then the cheapest, then the least recently used, then by name"
 
 // Candidate is one agent considered for a station and why it was dropped
 // ("" for an eligible one).
@@ -25,6 +26,8 @@ type Candidate struct {
 	Cost    string `json:"cost,omitempty"`
 	// LastUsed is the sequence of the agent's last selection (0: never).
 	LastUsed uint64 `json:"last_used,omitempty"`
+	// Until is when a cooling agent's cooling ends (RFC 3339).
+	Until string `json:"until,omitempty"`
 }
 
 // Selection is the agent.selected evidence.
@@ -61,8 +64,17 @@ func Installed(argv []string) bool {
 // station's role and be under its max_parallel (running counts live
 // dispatched leases per agent); the cheapest wins, then the least recently
 // used, then the first by name. The other-family rule is for judges and
-// approvers only, so it does not apply here. An empty choice is a wait.
+// approvers only, so it does not apply here. An agent cooling after an
+// unavailable launch (factory.State.Cooling, on this host now) is dropped
+// as "unavailable until T (cause)". An empty choice is a wait.
 func Select(p *kernel.Process, s *factory.State, station string, st kernel.Station, running map[string]int, installed func([]string) bool) Selection {
+	host, _ := os.Hostname()
+	return SelectCooling(p, s, station, st, running, installed, s.Cooling(host, time.Now()))
+}
+
+// SelectCooling is Select with the agents cooling given (agent -> the
+// unavailable record it cools under).
+func SelectCooling(p *kernel.Process, s *factory.State, station string, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable) Selection {
 	sel := Selection{Station: station, Task: st.Task, Risk: st.Risk, Pinned: st.Agent, Rule: Rule, Candidates: []Candidate{}}
 	last := lastSelected(s)
 	names := slices.Sorted(func(yield func(string) bool) {
@@ -85,6 +97,9 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 			c.Dropped = "not declared in agents.toml"
 		case a.Suits(st) != "":
 			c.Dropped = a.Suits(st)
+		case cooling[name].Agent != "":
+			c.Until = cooling[name].Until
+			c.Dropped = fmt.Sprintf("unavailable until %s (%s)", c.Until, cooling[name].Cause)
 		case !installed(a.Launch):
 			c.Dropped = fmt.Sprintf("not installed (%s not found)", firstOr(a.Launch, "no launch command"))
 		case !hasPrincipal:
@@ -92,7 +107,7 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 		case st.Role != "" && kernel.Require(s.Authority, id, st.Role) != nil:
 			c.Dropped = fmt.Sprintf("principal %q lacks role %s", id, st.Role)
 		case a.MaxParallel > 0 && running[name] >= a.MaxParallel:
-			c.Dropped = fmt.Sprintf("at max_parallel %d", a.MaxParallel)
+			c.Dropped = fmt.Sprintf("%s %d", droppedBusy, a.MaxParallel)
 		default:
 			eligible = append(eligible, c)
 		}
@@ -162,4 +177,26 @@ func firstOr(argv []string, def string) string {
 		return def
 	}
 	return argv[0]
+}
+
+// droppedBusy begins the reason of an agent dropped because it runs as
+// many sessions as it may: it is available, only busy.
+const droppedBusy = "at max_parallel"
+
+// Unavailable reports whether a selection with no choice dropped an agent
+// that is cooling after an unavailable launch and no suited agent that is
+// merely busy (at max_parallel), with the earliest end of such cooling:
+// the item then waits for a reset (driver.wait cause quota). An item whose
+// suited agent is busy waits for it as any queued item does.
+func (sel Selection) Unavailable() (string, bool) {
+	earliest := ""
+	for _, c := range sel.Candidates {
+		if strings.HasPrefix(c.Dropped, droppedBusy) {
+			return "", false
+		}
+		if c.Until != "" && (earliest == "" || c.Until < earliest) {
+			earliest = c.Until
+		}
+	}
+	return earliest, sel.Chosen == "" && earliest != ""
 }
