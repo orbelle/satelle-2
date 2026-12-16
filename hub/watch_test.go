@@ -3,6 +3,7 @@ package hub_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -99,23 +100,27 @@ func newTestHub(t *testing.T, store string) *testHub {
 // commitFromAnotherProcess commits a story to the file store at dir from a
 // child process, as the CLI on the hub host does (SPEC 7).
 func commitFromAnotherProcess(t *testing.T, dir, title string) {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperCommit$")
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), "SATELLE_HUB_TEST_COMMIT="+dir, "SATELLE_HUB_TEST_TITLE="+title)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("commit from another process: %v\n%s", err, out)
 	}
 }
 
-// TestHelperCommit is the child process of commitFromAnotherProcess.
-func TestHelperCommit(t *testing.T) {
-	dir := os.Getenv("SATELLE_HUB_TEST_COMMIT")
-	if dir == "" {
-		t.Skip("the child process of commitFromAnotherProcess")
+// TestMain runs the commit helper instead of the tests when
+// commitFromAnotherProcess starts this binary as one
+// (SATELLE_HUB_TEST_COMMIT set). The helper is not a test of its own, so a
+// normal run neither runs nor skips it.
+func TestMain(m *testing.M) {
+	if dir := os.Getenv("SATELLE_HUB_TEST_COMMIT"); dir != "" {
+		f := &factory.Factory{Dir: dir}
+		if _, err := f.NewStory("owner", factory.StoryFile{Title: os.Getenv("SATELLE_HUB_TEST_TITLE")}); err != nil {
+			fmt.Fprintln(os.Stderr, "commit helper:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
-	f := &factory.Factory{Dir: dir}
-	if _, err := f.NewStory("owner", factory.StoryFile{Title: os.Getenv("SATELLE_HUB_TEST_TITLE")}); err != nil {
-		t.Fatal(err)
-	}
+	os.Exit(m.Run())
 }
 
 func head(t *testing.T, h *testHub) uint64 {
