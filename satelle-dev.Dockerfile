@@ -1,6 +1,7 @@
-# satelle-dev image (SPEC 17.3): the satelle.dev server with sign-in, built
-# into ghcr.io/orbelle/satelle-dev. The root Dockerfile (satelle-hub) is
-# separate and unchanged.
+# satelle-dev image (SPEC 17.3): the satelle.dev server with sign-in. The
+# hosted image is built from this file by satelle-2-infra's
+# scripts/build-image.sh; this repository builds and pushes no image. The root
+# Dockerfile (satelle-hub) is separate.
 FROM golang:1.25-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
