@@ -1,6 +1,10 @@
 package kernel
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // Process contains declarations only. Principal grants are supplied separately.
 type Process struct {
@@ -59,11 +63,17 @@ type Driver struct {
 	// between sweeps: "binary" when the content of its executable file on
 	// disk changes (a rebuilt satelle), "policy" when the applied policy's
 	// restart value differs from the one in force when the process started.
-	// Empty (the default) never re-executes. The replacement is verified
-	// first (a regular executable file that answers "satelle version" as
-	// Satelle 2); a failing one is logged once and kept out until the file
-	// changes again.
-	Reload []string `toml:"reload" json:",omitempty"`
+	// Unset (nil, the default) reads as ["binary", "policy"]
+	// (EffectiveReload); reload = [] (empty, not nil) opts out and never
+	// re-executes. Read it through ReloadsOn or EffectiveReload, never
+	// directly. The replacement is verified first (a regular executable
+	// file that answers "satelle version" as Satelle 2); a failing one is
+	// logged once and kept out until the file changes again.
+	//
+	// Unset and [] stay distinct: go-toml decodes [] to an empty non-nil
+	// slice, and the JSON form has no omitempty, so a copy keeps null
+	// (unset) apart from [] (opted out).
+	Reload []string `toml:"reload"`
 	// Restart is an opaque value a policy change sets to ask a running
 	// satelle serve to re-execute itself (with "policy" in reload).
 	Restart string `toml:"restart" json:",omitempty"`
@@ -80,8 +90,41 @@ const (
 	ReloadPolicy = "policy"
 )
 
-// ReloadsOn reports whether [driver] reload lists trigger.
-func (d Driver) ReloadsOn(trigger string) bool { return slices.Contains(d.Reload, trigger) }
+// DefaultReload is the effective [driver] reload when satelle.toml declares
+// none: serve re-executes on a changed executable or a changed restart, so
+// it never runs an older build than the CLI and hooks sharing its file.
+func DefaultReload() []string { return []string{ReloadBinary, ReloadPolicy} }
+
+// ReloadDeclared reports whether satelle.toml declares [driver] reload
+// (reload = [] included); false means the default applies.
+func (d Driver) ReloadDeclared() bool { return d.Reload != nil }
+
+// EffectiveReload is the declared [driver] reload, or DefaultReload when it
+// is unset. An empty declaration (reload = []) stays empty.
+func (d Driver) EffectiveReload() []string {
+	if d.Reload == nil {
+		return DefaultReload()
+	}
+	return slices.Clone(d.Reload)
+}
+
+// ReloadsOn reports whether the effective [driver] reload lists trigger.
+func (d Driver) ReloadsOn(trigger string) bool { return slices.Contains(d.EffectiveReload(), trigger) }
+
+// ReloadSummary describes the effective reload and where it comes from, as
+// satelle doctor and satelle status print it: "binary, policy (default)",
+// "policy (declared)", "none (declared)".
+func (d Driver) ReloadSummary() string {
+	list := strings.Join(d.EffectiveReload(), ", ")
+	if list == "" {
+		list = "none"
+	}
+	origin := "default"
+	if d.ReloadDeclared() {
+		origin = "declared"
+	}
+	return fmt.Sprintf("%s (%s)", list, origin)
+}
 
 // DefaultMaxReviewers bounds concurrent review runs when [driver] declares no
 // max_reviewers.

@@ -40,6 +40,10 @@ type Frame struct {
 	// compared member's main is ahead of it; absent when no satelle serve
 	// recorded itself on this host (or the frame is read from a hub).
 	Driver *Driver `json:"driver,omitempty"`
+	// Reload is the applied policy's effective [driver] reload and whether
+	// it is the default or declared, such as "binary, policy (default)";
+	// absent when no policy is applied or it is read from a hub.
+	Reload string `json:"reload,omitempty"`
 }
 
 // Driver states (Driver.State).

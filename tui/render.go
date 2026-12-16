@@ -109,6 +109,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
+	if f.Reload != "" {
+		lines = append(lines, "reload: "+f.Reload)
+	}
 	lines = append(lines, tabs, counts(c))
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"

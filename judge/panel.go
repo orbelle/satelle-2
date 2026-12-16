@@ -116,6 +116,14 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
 			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
 	}
+	if result.Kind == "approval" && len(x.weakening) > 0 {
+		// The approver sees why it is one of two (SPEC 13).
+		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes. This approval needs a second, " +
+			"independent reviewer; approve only if each is intended and justified:\n")
+		for _, f := range x.weakening {
+			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
+		}
+	}
 	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
 	writeStory(&b, item)
 	for _, c := range checks {

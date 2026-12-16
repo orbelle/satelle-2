@@ -53,6 +53,11 @@ type suite struct {
 
 	mu    sync.Mutex           // guards reset: a station's gates run concurrently
 	reset map[string]time.Time // agent -> the quota or cooldown reset it waits on
+
+	// weakening is what the weakening check reported on the presented
+	// revision: with findings, every approval gate needs a second
+	// reviewer (SPEC 13).
+	weakening []factory.Finding
 }
 
 type review struct {
@@ -120,7 +125,8 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if p.Revision != pres.Policy || st.Next == "" || st.Wait != "" || st.Action != "" || st.Command != "" {
 		return Result{}, fmt.Errorf("%s needs a review station without a driver action", it.Station)
 	}
-	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{}}
+	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
+		weakening: s.WeakeningFindings(id, pres.Revision)}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -271,6 +277,14 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 
 func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
 	g, roster := x.p.ReviewRoster(st, g)
+	second := ""
+	if g.Kind == "approval" && len(x.weakening) > 0 && g.Panel < factory.SecondApproval {
+		// A gate removed, weakened or demoted needs a second approval by a
+		// different reviewer, also of a family other than the performers'
+		// (the roster below excludes those): the panel grows to two.
+		g.Panel = factory.SecondApproval
+		second = " (the weakening report has findings, so a second approval is required)"
+	}
 	if g.Skill == "" {
 		g.Skill = st.Skill
 	}
@@ -320,7 +334,7 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	// A backup fills its entry's seat, never another: a panel needs as
 	// many entries with a legal agent.
 	if len(seats) < max(1, g.Panel) {
-		return r, fmt.Errorf("%s: roster %q cannot supply independent agents outside performer families with required role %q", name, g.Roster, g.Role)
+		return r, fmt.Errorf("%s: roster %q cannot supply %d independent agents outside performer families with required role %q%s", name, g.Roster, max(1, g.Panel), g.Role, second)
 	}
 	if g.Combine != "" && g.Combine != "all" {
 		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
