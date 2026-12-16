@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -33,8 +34,21 @@ func goals(doc []byte) ([]string, error) {
 	return ids, nil
 }
 
+// problem is one fail or skip event from the test stream.
+type problem struct{ action, pkg, test string }
+
+func (p problem) String() string {
+	return strings.TrimSpace(fmt.Sprintf("%s: %s %s", p.action, p.pkg, p.test))
+}
+
+// check reads a go test -json stream and reports every required result as
+// PASS or MISSING. It does not stop at the first fail or skip: it collects
+// them all, so one run names every package and test to fix, and returns them
+// sorted by package, one per line, with their count, alongside the count of
+// missing required results.
 func check(ids []string, events io.Reader, report io.Writer) error {
 	passed := map[string]bool{}
+	var problems []problem
 	dec := json.NewDecoder(events)
 	for {
 		var e struct{ Action, Package, Test, Output string }
@@ -47,7 +61,7 @@ func check(ids []string, events io.Reader, report io.Writer) error {
 		}
 		switch e.Action {
 		case "fail", "skip":
-			return fmt.Errorf("%s: %s %s", e.Action, e.Package, e.Test)
+			problems = append(problems, problem{e.Action, e.Package, e.Test})
 		case "pass":
 			if e.Test == "" || strings.Contains(e.Test, "/") {
 				continue
@@ -75,8 +89,29 @@ func check(ids []string, events io.Reader, report io.Writer) error {
 			fmt.Fprintln(report, "PASS", name)
 		}
 	}
+	var parts []string
+	if len(problems) != 0 {
+		sort.Slice(problems, func(i, j int) bool {
+			a, b := problems[i], problems[j]
+			if a.pkg != b.pkg {
+				return a.pkg < b.pkg
+			}
+			if a.test != b.test {
+				return a.test < b.test
+			}
+			return a.action < b.action
+		})
+		lines := make([]string, len(problems))
+		for i, p := range problems {
+			lines[i] = p.String()
+		}
+		parts = append(parts, fmt.Sprintf("%d skipped or failed:\n%s", len(problems), strings.Join(lines, "\n")))
+	}
 	if missing != 0 {
-		return fmt.Errorf("%d required results missing", missing)
+		parts = append(parts, fmt.Sprintf("%d required results missing", missing))
+	}
+	if len(parts) != 0 {
+		return fmt.Errorf("%s", strings.Join(parts, "\n"))
 	}
 	return nil
 }
@@ -110,6 +145,12 @@ func run(args []string, report io.Writer) error {
 		cmd.Stderr = os.Stderr
 		out, err := cmd.Output()
 		if err != nil {
+			// Name every failed and skipped test, not only that the run failed.
+			if len(out) != 0 {
+				if cerr := check(ids, bytes.NewReader(out), report); cerr != nil {
+					return fmt.Errorf("test suite failed: %w\n%v", err, cerr)
+				}
+			}
 			return fmt.Errorf("test suite failed: %w; run make test for details", err)
 		}
 		events = bytes.NewReader(out)
