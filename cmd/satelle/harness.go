@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
@@ -96,6 +97,7 @@ func hookCommand(args []string) (err error) {
 		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
 		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch: launchIdentity(),
+		Probe:  os.Getenv(agentcheck.ProbeEnv),
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
