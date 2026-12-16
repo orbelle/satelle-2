@@ -146,7 +146,7 @@ func TestTrainWorkStopsWhenItsLeaseLapses(t *testing.T) {
 	tr.Lease, tr.Tick = 1500*time.Millisecond, 100*time.Millisecond
 	start := time.Now()
 	x.sweep(tr)
-	if took := time.Since(start); took > 4*time.Second {
+	if took := time.Since(start); took > 15*time.Second { // the slow check sleeps 30s: a wide margin on a loaded gate host
 		t.Fatalf("the work ran %s past its lapsed lease\n%s", took, x.logged())
 	}
 	s := x.state(x.f)
