@@ -346,14 +346,17 @@ func (l *trainLease) landedOut() bool {
 	if err != nil {
 		return false
 	}
-	return landEnded(s.Items[l.id], l.t.Actor, l.epoch)
+	return landEnded(s.Items[l.id], l.epoch)
 }
 
-// landEnded reports whether it is a landed, done candidate whose lease of
-// epoch (held by actor) is gone.
-func landEnded(it *factory.Item, actor string, epoch uint64) bool {
+// landEnded reports whether epoch's own land (or post-land run) ended the
+// lease: it is a landed, done candidate still at epoch (no later epoch
+// claimed it) and holding no lease, as factory's trainStep leaves it when
+// the land finishes it. A candidate a later epoch claimed and finished was
+// not ended by this epoch: its renewal failing is a loss, not a release.
+func landEnded(it *factory.Item, epoch uint64) bool {
 	return it != nil && it.Done && it.Train != nil && it.Train.Landed != "" &&
-		(it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != actor)
+		it.Epoch == epoch && it.Lease == nil
 }
 
 func (l *trainLease) granted(asked time.Time) {
@@ -430,7 +433,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
 					t.logf("%s: train lease epoch %d released", id, epoch)
 				}
-			} else if l.landing.Load() && landEnded(it, t.Actor, epoch) {
+			} else if l.landing.Load() && landEnded(it, epoch) {
 				l.endedByLand()
 			}
 		}
@@ -460,7 +463,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 				// The landing ended the lease: stop renewing it before the
 				// cleanup, so no renewal finds it gone and calls it lost.
 				stopRenewing()
-				if l.landing.Load() && landEnded(it, t.Actor, epoch) {
+				if l.landing.Load() && landEnded(it, epoch) {
 					l.endedByLand()
 				}
 				t.cleanup(s, pol, it)
