@@ -199,6 +199,33 @@ systemd user manager, or on macOS or Windows, `install`, `restart` and
 `uninstall` print the unit they would write and the `satelle serve` command
 to run by hand, change nothing and fail.
 
+## Change the policy of a governed repository
+
+`.claude/settings.json` and `.satelle/harness/claude.manifest` are generated
+from the policy and tracked, so they are part of the change that changes the
+policy. The order is: edit policy, install, validate, commit, merge, apply.
+
+```bash
+# in the process story's worktree
+$EDITOR .satelle/workflows/delivery.toml        # edit policy
+satelle install --harness claude                 # install: writes the two files here, from this worktree's policy
+satelle validate                                 # validate: fails on harness drift
+git add .satelle .claude/settings.json && satelle commit -m "..."   # commit them with the policy
+# the story merges into main; then, in the control checkout
+git merge --ff-only                              # merge
+satelle policy apply main                        # apply: records the revision, writes no tracked file
+```
+
+`satelle validate` exits non-zero when the committed files differ from what
+the tree's policy generates (drift), naming each file and "run satelle
+install --harness claude and commit". `satelle policy apply` writes neither
+file in the control checkout, so `git pull` and `git merge --ff-only` keep
+working there; at a drifted revision it refuses before the ledger or any file
+changes, names the files and says a process story must commit them. Only a
+blank install's manifest (no rules generated yet) is regenerated in place at
+the first apply, for the owner to commit with the bootstrap. See `satelle
+help policy`.
+
 ## Adapter and operating limits
 
 The station executable reads one JSON `factory.Item` on stdin and writes one
