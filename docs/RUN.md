@@ -139,6 +139,61 @@ blank install's manifest (no rules generated yet) is regenerated in place at
 the first apply, for the owner to commit with the bootstrap. See `satelle
 help policy`.
 
+## Run satelle serve as a user unit (a driver that upgrades itself)
+
+A factory whose release train installs a new satelle after each landing
+(`settle = "upgrade"`, `[driver] reload = ["binary"]`; `satelle help
+release`, SETTLE ON THE UPGRADE and INSTALL CONTRACT) runs `satelle serve`
+as a systemd user unit. The unit is the host's Level 1 setup (Linux first):
+it restarts serve, kills a build that stops sweeping, and runs the guard
+script that restores the previous build without running the new one.
+
+```ini
+# ~/.config/systemd/user/satelle.service
+[Unit]
+Description=satelle serve (factory driver)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/factory
+ExecStartPre=%h/.local/bin/satelle-upgrade-guard start %h/src/factory/.satelle/runtime/driver-upgrade.json
+ExecStart=%h/.local/bin/satelle serve
+ExecStopPost=%h/.local/bin/satelle-upgrade-guard stopped %h/src/factory/.satelle/runtime/driver-upgrade.json
+Restart=always
+RestartSec=5
+WatchdogSec=120
+NotifyAccess=main
+
+[Install]
+WantedBy=default.target
+```
+
+- `Restart=always` starts serve again after a new build exits (status 75
+  when it did not complete three sweeps that reach the hub within `[driver]
+  health`) or is killed.
+- `WatchdogSec` kills a build that stops sweeping: serve sends `WATCHDOG=1`
+  once per completed sweep, so keep it above the longest sweep plus the
+  sweep interval. `NotifyAccess=main` lets serve's pings through (the
+  re-executed build keeps the same process ID).
+- `ExecStopPost` records the exit status the service reports in a pending
+  attempt; `ExecStartPre` restores `satelle.prev` over the executable when a
+  service start finds the attempt still pending (a re-execution is no
+  service start) and marks it rolled back. The guard is POSIX sh
+  (`scripts/upgrade-guard.sh`), placed beside the binary as
+  `satelle-upgrade-guard` by the install contract, and always exits 0.
+- The restored serve records `driver.rolled-back` (the failed digest and the
+  exit status) with a fault on the candidate, removes the attempt file and
+  does not try that build again until the executable's content changes.
+
+Enable it with `systemctl --user daemon-reload && systemctl --user enable
+--now satelle` (and `loginctl enable-linger` to keep it running after you
+log out). Without the unit serve still re-executes, but it warns at reload
+that rollback is best effort and `satelle doctor` reports it; `satelle
+doctor` also reports an unsettled attempt, while which the install contract
+refuses to replace `satelle.prev`. A reboot inside a health window rolls
+back too (conservative): run the install again. Hosts without systemd are
+best effort.
+
 ## Adapter and operating limits
 
 The station executable reads one JSON `factory.Item` on stdin and writes one

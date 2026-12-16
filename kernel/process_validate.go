@@ -139,6 +139,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			out = append(out, p.diagnoseOutput(file, f, name)...)
 		}
 		out = append(out, diagnoseBuildSupport(file, name, loc, st)...)
+		out = append(out, p.diagnoseSettle(file, name, loc, st)...)
 		switch st.Action {
 		case "run":
 			out = append(out, diagnoseRun(file, name, loc, f, st)...)
@@ -330,6 +331,29 @@ func diagnoseRun(file, name, loc string, f Flow, st Station) Diagnostics {
 			"name the terminal station (such as done) or another post-land station as next"))
 	}
 	return out
+}
+
+// diagnoseSettle checks a station's settle: only "upgrade", only on a
+// post-land run station, and only while [driver] reload lists "binary"
+// (the reload is what records driver.upgraded for the installed digest).
+func (p Process) diagnoseSettle(file, name, loc string, st Station) Diagnostics {
+	switch {
+	case st.Settle == "":
+		return nil
+	case st.Settle != SettleUpgrade:
+		return Diagnostics{diagnostic(file, loc+".settle", fmt.Sprintf("unknown settle %q at station %q", st.Settle, name),
+			"the driver cannot tell when the station's command has settled",
+			"use settle = \"upgrade\" (the candidate waits for driver.upgraded of the installed executable) or remove settle")}
+	case st.Action != "run":
+		return Diagnostics{diagnostic(file, loc+".settle", fmt.Sprintf("settle at station %q, whose action is %q, not run", name, st.Action),
+			"only a post-land command installs an executable whose upgrade can settle it",
+			"move settle to the post-land station (action = \"run\") that installs the build")}
+	case !p.Driver.ReloadsOn(ReloadBinary):
+		return Diagnostics{diagnostic(file, loc+".settle", fmt.Sprintf("settle = \"upgrade\" at station %q while [driver] reload lacks \"binary\"", name),
+			"satelle serve never re-executes into the installed build, so no driver.upgraded settles the candidate",
+			"add \"binary\" to [driver] reload in .satelle/satelle.toml, or remove settle")}
+	}
+	return nil
 }
 
 // diagnoseLandNext checks that a land station is followed by the terminal

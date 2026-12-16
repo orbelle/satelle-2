@@ -40,8 +40,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	tick := fs.Duration("tick", factory.LeaseSeconds*time.Second/3, "how often a live session's lease is renewed and a launcher's session probed")
 	adopt := fs.Bool("adopt-existing", false, "on a ledger never driven before, work the items already placed instead of parking them")
 	drain := fs.Bool("drain", false, "ask the satelle serve running for this factory to finish its running work and stop")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *drain && *once {
-		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain")
+	selfTest := fs.Bool("self-test", false, "check this build against the factory read-only (policy, ledger, a dry sweep, the hub's protocol) and exit")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *drain && *once || *selfTest && (*drain || *once) {
+		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain | satelle serve --self-test")
 	}
 	if *tick >= factory.LeaseSeconds*time.Second/2 {
 		// A lease renewed less often than twice per term lapses under a
@@ -57,6 +58,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	if *drain {
 		return drainServe(dir)
+	}
+	if *selfTest {
+		return serveSelfTest(ctx, os.Stdout, dir, control)
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
 		return serveJoined(ctx, dir, control, *once, *every, *tick)
@@ -88,7 +92,12 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
 		}
 	}
-	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick}
+	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick, Bin: bin}
+	if d.Reload != nil {
+		d.Train.Running = d.Reload.Running
+	} else {
+		d.Train.Running = digestNow(bin)
+	}
 	if *once {
 		err := d.Sweep(ctx)
 		d.Wait()
@@ -180,7 +189,14 @@ func serveJoined(ctx context.Context, dir, control string, once bool, every, tic
 	if store.Local != nil {
 		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
 	}
-	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// A joined serve does not re-execute itself: an install step's new
+	// build awaits a reload on the host that runs it.
+	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
+		Bin: bin, Running: digestNow(bin)}
 	if once {
 		return t.Sweep(ctx)
 	}
@@ -195,4 +211,11 @@ func serveJoined(ctx context.Context, dir, control string, once bool, every, tic
 		case <-time.After(every):
 		}
 	}
+}
+
+// digestNow is the digest of the executable at path as it is now, fixed
+// for the life of this process (the build it runs).
+func digestNow(path string) func() string {
+	digest, _ := driver.Digest(path)
+	return func() string { return digest }
 }

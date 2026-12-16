@@ -4,10 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -49,5 +52,33 @@ func doctorCommand(args []string, g globals) error {
 			}
 		}
 	}
+	reportUpgrade(os.Stdout, repo, opts.Policy)
 	return hook.Doctor(os.Stdout, opts, probes)
+}
+
+// reportUpgrade reports a binary upgrade attempt still unsettled
+// (runtime/driver-upgrade.json: the install contract refuses to replace
+// satelle.prev meanwhile) and, when serve reloads its binary, whether its
+// rollback is guarded from outside the binary or best effort.
+func reportUpgrade(w io.Writer, repo string, pol *policy.Policy) {
+	a, err := driver.ReadAttempt(repo)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "upgrade: the attempt file cannot be read: %v\n", err)
+	case a != nil:
+		fmt.Fprintf(w, "upgrade: unsettled attempt: %s; the install contract refuses to replace %s until satelle serve records driver.upgraded or driver.rolled-back for it\n",
+			a.Describe(), a.Prev)
+	}
+	reloads := pol != nil && pol.Driver.ReloadsOn(kernel.ReloadBinary)
+	rt, err := driver.ReadRuntime(repo)
+	switch {
+	case err != nil && reloads:
+		fmt.Fprintln(w, "upgrade: [driver] reload lists binary but no satelle serve has recorded itself here (runtime/driver.json); rollback cannot be checked")
+	case err != nil:
+	case rt.Rollback != "":
+		fmt.Fprintf(w, "upgrade: %s\n", rt.Rollback)
+	case reloads && rt.Path != "":
+		fmt.Fprintf(w, "upgrade: rollback guarded: serve runs %s under a unit with a watchdog, beside %s and %s%s\n",
+			rt.Path, driver.GuardName, filepath.Base(rt.Path), driver.PrevSuffix)
+	}
 }

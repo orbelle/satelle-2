@@ -61,6 +61,9 @@ type Runtime struct {
 	// Reexec is set when this process is a re-execution of an earlier
 	// satelle serve (it adopted that one's sessions).
 	Reexec bool `json:"reexec,omitempty"`
+	// Rollback, when set, says why a binary upgrade's rollback is best
+	// effort on this host (RollbackGuard); satelle doctor reports it.
+	Rollback string `json:"rollback,omitempty"`
 }
 
 // RuntimeFile is the driver's runtime record in the control repository.
@@ -142,6 +145,16 @@ type Reloader struct {
 	current string // the file's digest at that stamp
 	failed  string // the key of the replacement that last failed verification
 	restart *string
+	// refused is a build the service's guard rolled back: not tried again
+	// while the executable's content is that build (logged once).
+	refused       string
+	refusedLogged bool
+}
+
+// refuse keeps the build digest out of re-execution until the executable's
+// content changes to another one.
+func (r *Reloader) refuse(digest string) {
+	r.refused, r.refusedLogged = digest, false
 }
 
 // NewReloader records the executable this process runs: its path and the
@@ -190,6 +203,8 @@ func (r *Reloader) onDisk() (string, error) {
 // reload is a re-execution that is due: why, and the verified content.
 type reload struct {
 	why, digest, key string
+	// health is the applied [driver] health window, for a binary upgrade.
+	health time.Duration
 }
 
 // due reports whether the applied [driver] asks for a re-execution now, and
@@ -210,6 +225,17 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 	if err == nil {
 		key = digest + " " + r.stamp
 	}
+	if r.refused != "" && err == nil {
+		if digest != r.refused {
+			r.refused = "" // the content changed: a later build is tried
+		} else {
+			if !r.refusedLogged {
+				r.refusedLogged = true
+				log("reload: not re-executing into %.12s: the service's guard rolled it back; it is tried again once %s changes", digest, r.Path)
+			}
+			return nil
+		}
+	}
 	if why == "" && drv.ReloadsOn(kernel.ReloadBinary) && digest != r.digest {
 		why = fmt.Sprintf("its executable %s changed (%.12s -> %.12s)", r.Path, r.digest, cmpOr(digest, "missing"))
 	}
@@ -227,7 +253,7 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 		log("reload: not re-executing (%s): the replacement %s fails verification: %v; serve keeps running its current build %.12s", why, r.Path, err, r.digest)
 		return nil
 	}
-	return &reload{why: why, digest: digest, key: key}
+	return &reload{why: why, digest: digest, key: key, health: drv.HealthWindow()}
 }
 
 // verify checks the executable file: regular, executable, not empty, and
@@ -380,6 +406,18 @@ func (d *Driver) reexec(ctx context.Context, rl *reload, stop func()) ([]handed,
 		_ = os.Remove(handoverFile(d.Control))
 		return sessions, procs, fmt.Errorf("%s changed again while settling; verifying it on the next check", r.Path)
 	}
+	upgrade := rl.digest != r.digest
+	if upgrade {
+		// The attempt is written before exec, so a new build that cannot
+		// start is restored by the service's guard without running it.
+		if ok, why := RollbackGuard(r.Path, nil); !ok {
+			d.logf("reload: warning: %s", why)
+		}
+		if err := d.writeAttempt(rl); err != nil {
+			_ = os.Remove(handoverFile(d.Control))
+			return sessions, procs, fmt.Errorf("the upgrade attempt cannot be written: %w", err)
+		}
+	}
 	var ids []string
 	for _, h := range sessions {
 		ids = append(ids, fmt.Sprintf("%s (epoch %d)", h.Item, h.Epoch))
@@ -393,6 +431,9 @@ func (d *Driver) reexec(ctx context.Context, rl *reload, stop func()) ([]handed,
 	if err := exec(r.Path, r.Args, r.Env); err != nil {
 		r.failed = rl.key
 		_ = os.Remove(handoverFile(d.Control))
+		if upgrade {
+			_ = os.Remove(UpgradeFile(d.Control))
+		}
 		return sessions, procs, fmt.Errorf("exec %s: %w", r.Path, err)
 	}
 	return nil, nil, nil
@@ -506,6 +547,9 @@ func (d *Driver) recordRuntime(reexec bool) {
 	r := Runtime{PID: os.Getpid(), Host: host, Started: time.Now().UTC().Format(time.RFC3339), Build: d.Build, Reexec: reexec}
 	if d.Reload != nil {
 		r.Path, r.Digest = d.Reload.Path, d.Reload.Running()
+		if ok, why := RollbackGuard(r.Path, nil); !ok {
+			r.Rollback = why
+		}
 	} else if d.Bin != "" {
 		r.Path = d.Bin
 		r.Digest, _ = Digest(d.Bin)
@@ -555,4 +599,25 @@ func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, 
 			d.logf("%s: epoch %d: %s; dispatching again", id, epoch, why)
 		}
 	}
+}
+
+// mayReexec reports whether a due re-execution may go ahead now: not while
+// this build's own health window is in progress (the attempt file is its),
+// nor while the hub is unreachable (a new build could not prove itself, and
+// an outage never rolls a good build back). A wait is logged once.
+func (d *Driver) mayReexec() bool {
+	why := ""
+	if d.window() != nil {
+		why = "this build's health window is in progress"
+	} else if err := d.reach(); err != nil {
+		why = "the hub is unreachable (" + err.Error() + ")"
+	}
+	d.mu.Lock()
+	again := why == d.deferred
+	d.deferred = why
+	d.mu.Unlock()
+	if why != "" && !again {
+		d.logf("reload: the re-execution waits: %s", why)
+	}
+	return why == ""
 }
