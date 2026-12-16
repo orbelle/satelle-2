@@ -73,11 +73,15 @@ echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
 git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
-"$SATELLE_BIN" done
+lingers=no
 if [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+	lingers=yes
+	# The pid is recorded before done: once done presents, the driver may
+	# stop the session before a slow (race-built) done has even exited.
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
-	exec sleep 600
 fi
+"$SATELLE_BIN" done
+if [ "$lingers" = yes ]; then exec sleep 600; fi
 `
 
 // fakeManager is a terminal manager: it starts the launch command in the
