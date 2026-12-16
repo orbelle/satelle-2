@@ -72,6 +72,9 @@ enforced against agent credentials from the moment the ledger is at the hub; 24 
 Preconditions outside this set: docs/stories-login/06 (lease credentials) before 09; docs/stories-login/02 (refresh) before 10; infra-11
 (device login pinned) before p4; sto_55ac0cc2 (sign-in records in Postgres, its connection and migrations) before 18.
 
+The cut-over from 1.x (SPEC 23, docs/stories-cutover/) places 17 to 20 and i1 at its step C7 and 15 and P4 at C8;
+a second factory moves to the hosted hub only after P4 has run for 14 days with no rollback (cutover 09).
+
 ## Open questions, with recommendations
 
 1. **Is the hosted hub at v2.satelle.dev blank or awaiting its owner?** It was claimed on 2026-12-16; if by satelle

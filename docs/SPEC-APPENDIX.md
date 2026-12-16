@@ -848,6 +848,10 @@ Numbers in parentheses are SPEC sections.
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
                satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
                satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]   the owner: 1.x stories, once (SPEC 17.4.7)
+               satelle story export-1x --server URL --token-file F --project P --out DIR [--verify MANIFEST]   read-only, 1.x's MCP read tools (SPEC 23.8)
+    Cut-over   satelle migrate-1x member CHECKOUT --from V1CONTROL --into V2CONTROL [--name N] [--v1-bin P] [--dry-run]
+               satelle migrate-1x self CHECKOUT | control V1CONTROL [--v1-bin P] [--dry-run]
+               satelle migrate-1x restore RECORD [--dry-run] | list   the owner: a repository off 1.x and back (SPEC 23.7)
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)
