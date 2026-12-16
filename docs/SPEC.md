@@ -208,7 +208,8 @@ Many machines work for one factory, each with fresh state and a fast local CLI; 
 
 **One hub writes.** Every factory has exactly one hub: satelle serve on the factory host (pool.NewHandler over
 factory.Factory, the store's flock and atomic rename as the transaction), or satelle.dev for a factory hosted in a
-workspace (the same /v1 protocol). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
+workspace (the same /v1 protocol; there the ledger is in Postgres and each command is a compare-and-append on the
+factory head, 22.4). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
 story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
 per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
@@ -853,7 +854,7 @@ one factory's resource and is refused at any other: a person runs satelle login 
 fresh sign-in at the provider, which satelle-dev asks for), hubs.toml holds one entry per factory,
 and revoking or leaking one factory's grant leaves the others untouched. A workspace is a set of factories and members for listing and
 creating factories; it never grants a factory role, which stays on that factory's ledger. Each factory's ledger stays
-a single-writer store with its own lock; moving the ledger into Postgres is a separate design. The first version
+one chain with one head; at satelle-dev it moves into Postgres and its blobs into Tigris (22.4). The first version
 serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the
 current one-app-per-factory deploy keeps working; the path form and Postgres arrive together.
 
@@ -958,7 +959,7 @@ later platform story. Tests run locally first (builder, then reviewer), then on 
 18. [go] G28 with a fixture infra member. [local] satelle-server-infra joins only under 17.2.
 19. [go] Self-hosting (22), as docs/stories-self-hosting/ orders it: agent unavailability, backups and risk rules;
     the constitution in every session; driver commands at the hub, the driver lease, offline behaviour and upgrade
-    safety. [local] satelle-2-factory's ledger seeded to the hosted hub and its driver upgrading itself.
+    safety; the hosted ledger in Postgres and blobs in Tigris. [local] satelle-2-factory's ledger seeded to the hosted hub and its driver upgrading itself.
 
 ## 21. Decisions taken
 
@@ -1004,6 +1005,10 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
 18. **Agent selection and backups** (d05, the owner: "Agent/model selecting as well, with backup agents to support
     agents when the service expires, like agy will overnight"): effective risk by station, story and rules;
     unavailability is infrastructure for performers too; declared backups keep cross-family review (22.3).
+19. **Hosted hub storage** (d05, owner fact: v1 kept its ledger in Postgres with compare-and-append and LISTEN/NOTIFY
+    and bodies in Tigris; satelle-2-db exists): satelle-dev keeps each factory's chain in Postgres, compare-and-append
+    on the factory head, fans out by LISTEN/NOTIFY, and keeps blob bodies in Tigris; the volume keeps nothing the
+    server needs (22.4).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
@@ -1011,7 +1016,8 @@ users, isolation, grants); external accounts (forge, hosting, DNS, model provide
 
 ## 22. Self-hosting: the factory's ledger on the hub, the constitution, agent selection and fallback
 
-Three owner requirements (December 2026) extend sections 7, 8, 12.2 and 13. Each subsection states what exists, the
+Three owner requirements (December 2026) extend sections 7, 8, 12.2 and 13, and 22.4 places the hosted hub's ledger
+and blobs (an owner fact of the same day). Each subsection states what exists, the
 decisions and the alternatives rejected; the stories that deliver them are in docs/stories-self-hosting/, and open
 questions with recommendations are in its README.
 
@@ -1115,7 +1121,8 @@ applied policy, principals; no tokens) to a hub awaiting its owner, retires the 
 sign-in mode (17.3, login-04). satelle hub seed --check reports these preconditions and changes nothing:
 
 1. The hosted hub runs a satelle-dev build with the driver commands (decision 1) and the driver lease (decision 3),
-   device login (login-05, pinned by infra-11) and lease credentials (login-06).
+   device login (login-05, pinned by infra-11) and lease credentials (login-06), and keeps ledgers in Postgres and
+   blobs in Tigris (22.4), so the seed is written there and the ledger moves once.
 2. The hub awaits its owner (an empty volume). A hub claimed blank with satelle hub init, whose ledger holds only its
    init events (the owner principal; no item, session, blob or applied policy), accepts satelle hub seed
    --replace-blank from its bound owner; any other non-empty hub refuses the seed, since divergent ledgers are never
@@ -1346,3 +1353,93 @@ is the most precise detector; output patterns are for harnesses run unwrapped.
 - *A paid backup by default.* Spend is the owner's decision; no pack declares a backup.
 - *Learning the rule from outcomes now.* Recorded selections, rounds and outcomes make a proposal possible later, as a
   process item; the rule stays declared and visible.
+
+### 22.4 Where the hosted hub keeps the ledger and its blobs
+
+Owner fact (2026-12-16): "satelle v1 server stored the ledger (events, items, item_heads tables) in Postgres with
+compare-and-append on the head and fan-out via LISTEN/NOTIFY, and attachment/document bodies in Tigris through a
+content-addressed blob store (internal/blob, SATELLE_SERVER_BLOB_BUCKET). A Fly Managed Postgres cluster now exists for
+v2: satelle-2-db (sin, Postgres 17), database satelle, user satelle_server, URL in Infisical as
+SATELLE_DEV_DATABASE_URL; story sto_55ac0cc2 moves sign-in records there first."
+
+**What 1.x does** (orbelle/satelle-server). The ledger is a table events (project, item, seq, kind, actor, payload,
+prev_hash, hash), one hash chain per (project, item), with UNIQUE (project, item, prev_hash): an append names the head
+it follows, and of two concurrent appends one wins and the other gets a stale-head reply with the events it missed
+(internal/ledger/ledger.go, append.go). items holds a summary per item. After commit an append is announced with
+pg_notify on one channel, and a listener per instance fans it out to that instance's subscribers, so appends on any
+machine reach every machine's subscribers (internal/ledger/subscribe.go). Bodies never live in Postgres: the attachments
+table indexes (project, item, name, sha256, size), and the bytes are in a content-addressed store, a filesystem for
+development or S3-compatible Tigris when SATELLE_SERVER_BLOB_BUCKET is set, keyed <sha[:2]>/<sha> (internal/blob).
+
+**What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
+(the factory-wide hash chain and its folded snapshot, rewritten by atomic rename under the flock on /data/authority/lock),
+blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/ (docs/HOSTING.md). That pins the server to
+one machine and one volume, and the volume is the only copy between snapshots. sto_55ac0cc2 moves the sign-in records to
+Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volume.
+
+**Decisions.**
+
+1. **The ledger lives in Postgres, one chain per factory.** Satelle 2's chain stays factory-wide (7: replicas pull
+   GET /v1/events?after=N and verify one head), because invariants span items: one candidate per member main, the
+   driver lease (22.1), max_parallel, idempotent corrections. Tables, in the satelle database beside the sign-in
+   records:
+   - hub_factories: factory id (hub_<16 hex>, the hub ID of 7), name, schema, created.
+   - hub_heads: one row per factory, its head sequence and hash.
+   - hub_events: (factory, seq) primary key, hash, prev_hash, at, actor, actor kind, session, host, operation, item,
+     the canonical event bytes; UNIQUE (factory, prev_hash) and UNIQUE (factory, hash).
+   - hub_snapshots: (factory, seq, hash, folded state), a checkpoint written every 500 events so a starting machine
+     folds only what follows it; it is a cache, verified against the chain, never the record.
+   - hub_blobs: (factory, sha256, size, stored): which blobs a factory holds.
+2. **Every command is compare-and-append on the factory head, as 1.x appends are.** The server applies a command with
+   the same factory transaction code a local store runs (22.1 decision 1): it reads its cached snapshot at head
+   (catching up from hub_events after the cached sequence), runs the command, and in one Postgres transaction inserts
+   the new events after that head and moves hub_heads only where it still holds that head. A transaction that finds the
+   head moved commits nothing; the server catches up and runs the command again (bounded, as 1.x's appendRetries), so
+   the command's checks always see the state it commits on. A transaction-scoped advisory lock per factory, taken first,
+   stops two machines spending retries on one factory; the head compare is the guarantee. Leases (item and driver) are
+   folded state like everything else, so their exclusivity is this compare.
+3. **Fan-out by LISTEN/NOTIFY.** After commit the server announces (factory, first, last sequence) with pg_notify on one
+   channel; each server machine listens on one connection and wakes the long polls (wait=25s, 7) and web views waiting
+   on that factory. A notice is a wake-up, never data: a woken poll reads hub_events. A dropped listener connection
+   wakes every waiter so each reads what it missed.
+4. **The record is append-only.** A trigger refuses UPDATE and DELETE on hub_events and on hub_heads except the head
+   move, and a starting machine verifies the chain from its snapshot to head. This replaces the volume's store-integrity
+   digest (9.4): an event changed in the database breaks the chain, the factory refuses writes, and a person runs satelle
+   doctor --fix against it, as for a changed ledger file.
+5. **Blob bodies live in Tigris, never in Postgres.** A blob store interface with two implementations, as 1.x's
+   internal/blob: a filesystem for satelle serve and self-hosting, S3-compatible for the hosted server, selected by
+   SATELLE_DEV_BLOB_BUCKET (endpoint SATELLE_DEV_BLOB_ENDPOINT, default https://fly.storage.tigris.dev; credentials from
+   the standard AWS variables, Fly secrets). Keys are sha256/<sha[:2]>/<sha>, so identical bytes are stored once.
+   PUT /v1/blobs/<sha256> streams the body to the store, checks its digest, then records (factory, sha256, size) in
+   hub_blobs; a command naming a blob its factory has not recorded is refused (blobs go first, 7). GET /v1/blobs/<sha256>
+   is served by satelle-dev streaming from the store, and only for a blob its factory has recorded, so knowing a digest
+   never reads another factory's evidence. No presigned bucket URL is ever handed to a client: satelle-dev stays the one
+   public surface (17.3). Blobs are evidence and are never deleted; retention is a later design.
+6. **What stays on the volume: nothing the server needs.** With SATELLE_DEV_DATABASE_URL and SATELLE_DEV_BLOB_BUCKET set,
+   the ledger, blobs, sign-in records and break-glass token grants (sto_55ac0cc2 keeps token grants in Postgres) are off
+   the volume, and the server is stateless: it can run more than one machine and be replaced without a volume. The
+   volume keeps only what an import read (/data/authority/ and /data/auth/), read-only, as evidence until the owner
+   removes it (a Level 0 act, after 30 days), and may hold a disposable read cache of blobs (/data/cache/). Without those
+   settings satelle-dev keeps today's volume layout, unchanged, for self-hosting; satelle serve's local hub stays a file
+   store.
+7. **One move per store, each verified.** Started with the database and bucket settings and a volume holding a ledger,
+   satelle-dev refuses to start unless given --import-ledger, which copies each factory's events into hub_events in
+   order, checks that the imported head's sequence and hash equal the file's, uploads every blob and records it, and
+   writes the first snapshot; a second start imports nothing. satelle hub seed against a Postgres-backed hub writes the
+   seed straight into Postgres and Tigris, so satelle-2-factory's ledger moves once, from its factory host to Postgres
+   (22.1, migration).
+8. **Many factories.** A factory is a hub_factories row and its rows elsewhere; the path form <base>/f/<factory>/v1 and
+   Postgres arrive together (17.3), and each factory's chain is serialised on its own head, so factories never wait on
+   one another.
+
+**Rejected.**
+
+- *1.x's chain per item.* It would change the replica protocol and the fold, and the factory's invariants need one order
+  of events across items.
+- *state.json as one row.* Every write would rewrite the whole ledger, notices could not say what changed, and the
+  record could not be read with SQL.
+- *Blob bodies in Postgres.* 1.x's rule, for size and backup cost: bytes never live in the database.
+- *Ledger on the volume, sign-in in Postgres* (sto_55ac0cc2's interim). One machine and the volume stay the single point
+  of failure; Managed Postgres brings backups and point-in-time recovery the volume lacks.
+- *An advisory lock alone.* It serialises well but guarantees nothing if a code path skips it; the head compare does.
+- *Presigned Tigris URLs for blobs.* They expose a second public surface and bucket credentials' reach.

@@ -34,15 +34,26 @@ lease credentials (docs/stories-login/06) and a hub image, so it comes last, end
 15. [15-seed-check-and-replace-blank.md](15-seed-check-and-replace-blank.md): satelle hub seed --check and --replace-blank.
 16. [16-standby-follows-build.md](16-standby-follows-build.md): standby hosts install the build the primary upgraded to.
 
+## The hosted hub's storage (22.4)
+
+These touch the server's stores, not the driver, so they can be built in parallel with 09 to 16; P4 needs them, so the
+factory's ledger moves once, straight into Postgres and Tigris.
+
+17. [17-ledger-store-interface.md](17-ledger-store-interface.md): one factory transaction over a pluggable store, with a stale-head retry and a contract suite.
+18. [18-postgres-ledger.md](18-postgres-ledger.md): satelle-dev keeps each factory's chain in Postgres, compare-and-append on its head, fanned out by LISTEN/NOTIFY.
+19. [19-blobs-in-tigris.md](19-blobs-in-tigris.md): blob bodies in Tigris, indexed per factory, served only through satelle-dev.
+20. [20-import-volume-ledger.md](20-import-volume-ledger.md): a volume's ledger and blobs imported once, verified; seeds go straight to Postgres and Tigris.
+- [i1-tigris-bucket-and-secrets.md](i1-tigris-bucket-and-secrets.md) (satelle-2-infra): the Tigris bucket, and the database and bucket settings staged on satelle-2-server.
+
 ## Process items in satelle-2-factory
 
 - [p1-factory-constitution.md](p1-factory-constitution.md): write the factory's, satelle-2's and satelle-2-infra's constitutions. Can start now: the driver's prompt already carries .satelle/constitution.md.
 - [p2-agents-backups-and-risk.md](p2-agents-backups-and-risk.md): agents.toml backups, unavailability patterns and risk rules; the code station selects by task and risk. After 01 to 04.
 - [p3-self-upgrade-substrate.md](p3-self-upgrade-substrate.md): the post-land install station, install.sh and [driver] reload. After 13 and 14; it closes sto_b1e83108's remaining substrate.
-- [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15 and a hub image carrying them.
+- [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15, 17 to 20, i1 and a hub image carrying them.
 
 Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease credentials) before 10; infra-11
-(device login pinned) before p4.
+(device login pinned) before p4; sto_55ac0cc2 (sign-in records in Postgres, its connection and migrations) before 18.
 
 ## Open questions, with recommendations
 
@@ -68,3 +79,8 @@ Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease 
    Recommendation: keep it a person's act until the infra workflow has a post-land deploy station of its own; 22.1
    decision 7 makes the client wait at install meanwhile, so nothing breaks.
 9. **May a story lower its risk?** Recommendation: no (22.3 decision 1).
+10. **Seed before or after the Postgres ledger?** Seeding now would put the factory's ledger on the volume and move it
+    again with 20. Recommendation: seed after 17 to 20 and i1, so it moves once; until then the factory host stays the
+    hub, which loses nothing.
+11. **One Tigris bucket for all factories, or one each?** Recommendation: one bucket per deployment with a per-factory
+    index in Postgres (22.4 decision 5); content addressing deduplicates and the index keeps factories apart.
