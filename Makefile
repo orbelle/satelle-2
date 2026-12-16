@@ -21,7 +21,7 @@ dist-server:
 test:
 	go test -count=1 ./...
 
-# test-postgres runs the Postgres tests (the sign-in store) against
+# test-postgres runs the Postgres tests (the sign-in store and the ledger) against
 # SATELLE_TEST_POSTGRES_URL, or else a throwaway postgres:17-alpine container
 # on a free port, removed afterwards (README, Local checks).
 test-postgres:

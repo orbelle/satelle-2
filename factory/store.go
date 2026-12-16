@@ -543,6 +543,9 @@ func (f *Factory) update(fn func(*State) error) error {
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
 	}
+	if x, ok := store.(Serialized); ok {
+		return x.Serialize(func() error { return f.transact(store, fn) })
+	}
 	return f.transact(store, fn)
 }
 

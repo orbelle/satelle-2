@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/orbelle/satelle/v2/intake"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/ledgerpg"
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
@@ -36,7 +38,9 @@ type Config struct {
 
 	// DatabaseURL (SATELLE_DEV_DATABASE_URL, a secret) keeps the sign-in
 	// records in that Postgres database instead of the volume's auth/
-	// files. Its password never appears in a log line or error.
+	// files, and the factory's ledger there too (server/ledgerpg) unless
+	// the volume holds a ledger the database does not. Its password never
+	// appears in a log line or error.
 	DatabaseURL string
 	// ImportAuthFiles copies the volume's auth/ files into the database
 	// once, at the first start with DatabaseURL.
@@ -98,10 +102,28 @@ type Server struct {
 	// Claim serves /v1 while an empty volume awaits its owner; nil when the
 	// volume held a ledger at start.
 	Claim *hub.Claim
+	// Ledger is the factory's ledger in Postgres; nil when it is on the
+	// volume.
+	Ledger *ledgerpg.Store
+
+	closers []func()
 }
 
-// Close releases the sign-in store's database connections, if any.
-func (s *Server) Close() error { return s.Store.Close() }
+// Close releases the database connections, if any.
+func (s *Server) Close() error {
+	for _, c := range slices.Backward(s.closers) {
+		c()
+	}
+	s.closers = nil
+	if s.Store == nil {
+		return nil
+	}
+	return s.Store.Close()
+}
+
+// HostedDir is where a factory whose ledger is in Postgres keeps its blobs
+// and token files on the volume (until blobs move to a bucket).
+const HostedDir = "hosted"
 
 // AwaitingOwner reports whether the volume still awaits its owner's seed or
 // init.
@@ -190,12 +212,58 @@ func New(cfg Config) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	srv := &Server{}
+	defer func() {
+		if err != nil {
+			srv.Close()
+		}
+	}()
+	// With a database, the ledger lives there (SPEC 22.4) unless the volume
+	// holds a ledger the database does not: that one stays on the volume
+	// until it is imported.
+	var ledgerDB *ledgerpg.DB
+	var factories []ledgerpg.Factory
+	if cfg.DatabaseURL != "" {
+		if ledgerDB, factories, err = openLedger(cfg, logger); err != nil {
+			return nil, err
+		}
+		srv.closers = append(srv.closers, ledgerDB.Close)
+		if held && len(factories) == 0 {
+			logger.Printf("ledger on the volume under %s: the database holds no factory ledger, so the volume's stays in use until it is imported", cfg.Data)
+			ledgerDB.Close()
+			srv.closers, ledgerDB = nil, nil
+		}
+	}
 	var f *factory.Factory
-	if held {
+	var pgStore *ledgerpg.Store
+	var listener *ledgerpg.Listener
+	switch {
+	case ledgerDB != nil:
+		id := ""
+		if len(factories) == 1 {
+			id = factories[0].ID
+		}
+		pgStore = ledgerDB.Store(id)
+		listener = ledgerDB.Listen()
+		srv.closers = append(srv.closers, listener.Close)
+		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
+		if id != "" {
+			if held {
+				logger.Printf("the volume's ledger under %s is not read: factory %s's ledger is in Postgres", cfg.Data, id)
+			}
+			if err := checkHosted(f, id, logger); err != nil {
+				return nil, err
+			}
+		} else if err := hub.Empty(cfg.Data); err != nil {
+			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
+		} else if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+			return nil, errors.New("an empty database and volume await their owner: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+		}
+	case held:
 		if f, err = OpenFactory(cfg.Data); err != nil {
 			return nil, err
 		}
-	} else {
+	default:
 		if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
 		}
@@ -215,11 +283,8 @@ func New(cfg Config) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			store.Close()
-		}
-	}()
+	srv.Store = store
+	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
 		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
@@ -235,8 +300,11 @@ func New(cfg Config) (_ *Server, err error) {
 			return intake.Run(ctx, f, id)
 		},
 	}
+	if listener != nil {
+		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
+	}
 	var claim *hub.Claim
-	if !held {
+	if awaiting {
 		owner := func() (string, error) {
 			b, ok, err := store.Owner()
 			if err != nil || !ok {
@@ -246,6 +314,20 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		if claim, err = hub.NewClaim(cfg.Data, authn, owner, cfg.TokenFiles, h); err != nil {
 			return nil, err
+		}
+		if pgStore != nil {
+			hosted := f
+			claim.InStore(hosted, func(name, owner string) (hub.Position, error) {
+				if _, err := factory.InitOwnedIn(hosted.Store, name, factory.Owner{Name: owner}); err != nil {
+					return hub.Position{}, fmt.Errorf("init: %w", err)
+				}
+				s, err := hosted.Snapshot()
+				if err != nil {
+					return hub.Position{}, err
+				}
+				logger.Printf("factory %s initialised: its ledger is in Postgres", pgStore.ID())
+				return hub.At(s), nil
+			})
 		}
 		f = claim.Factory()
 	}
@@ -314,7 +396,53 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.Handle("/v1/", v1)
-	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn, Claim: claim}, nil
+	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
+	return srv, nil
+}
+
+// openLedger opens the ledger database of cfg.DatabaseURL, migrating its
+// schema, and lists its factories: at most one is served until factories
+// are addressed by path (SPEC 22.4 decision 8).
+func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf)
+	if err != nil {
+		return nil, nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+	}
+	factories, err := db.Factories(ctx)
+	if err != nil {
+		db.Close()
+		return nil, nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+	}
+	if len(factories) > 1 {
+		db.Close()
+		var ids []string
+		for _, f := range factories {
+			ids = append(ids, f.ID)
+		}
+		return nil, nil, fmt.Errorf("the database holds %d factory ledgers (%s): satelle-dev serves one until factories are addressed by path", len(factories), strings.Join(ids, ", "))
+	}
+	return db, factories, nil
+}
+
+// checkHosted loads the factory whose ledger is in Postgres, verifying it
+// (SPEC 22.4 decision 4). A ledger that fails verification does not stop
+// the server: the factory refuses every read and write, saying to run
+// satelle doctor --fix, so the sign-in pages still serve.
+func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
+	s, err := f.Snapshot()
+	switch {
+	case errors.Is(err, ledgerpg.ErrAltered):
+		logger.Printf("%v", err)
+		return nil
+	case err != nil:
+		return fmt.Errorf("factory %s: %w", id, err)
+	case !s.Blank || len(s.Authority) == 0:
+		return errors.New("hub needs a schema 3 ledger with an owner")
+	}
+	logger.Printf("ledger in Postgres: factory %s at sequence %d, verified on load", id, s.Sequence)
+	return nil
 }
 
 // openDatabase opens the sign-in records in the Postgres database of
