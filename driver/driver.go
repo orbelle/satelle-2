@@ -440,6 +440,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
+	host, _ := os.Hostname()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -510,9 +511,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			sel := Select(&pol.Process, s, it.Station, st, running, d.installed)
+			sel := SelectCooling(&pol.Process, s, it.Station, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
-				d.wait(it, sel.Why)
+				if reset, cooling := sel.Unavailable(); cooling {
+					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
+				} else {
+					d.wait(it, sel.Why)
+				}
 				continue
 			}
 			if d.halted(ctx) {
@@ -1165,6 +1170,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 			if d.fate(id, epoch) == fateExpired {
 				abandon(factory.LapseExpired, "the lease expired before the session launched", nil)
 			}
+		case unrunnable(err):
+			// The agent's program cannot be executed: the agent is
+			// unavailable (cause launch) and cools.
+			abandon(factory.LapseEnded, "the session could not start: "+err.Error(), map[string]any{unrunnableKey: err.Error()})
 		default:
 			fail("the session could not start: " + err.Error())
 		}
@@ -1232,6 +1241,9 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		extra := map[string]any{"session": st.String()}
 		if exit != nil {
 			extra["exit"] = exit.Error()
+		}
+		if code, ok := exitCode(exit); ok && exited != nil && proc.cmd != nil && proc.cmd.ProcessState != nil {
+			extra[exitKey] = code
 		}
 		abandon(factory.LapseEnded, "the session ended without satelle done", extra)
 	}

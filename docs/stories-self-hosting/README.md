@@ -110,4 +110,6 @@ Preconditions outside this set: docs/stories-login/06 (lease credentials) before
 14. **Is an unavailable agent unavailable everywhere?** With several machines, a launch failure or a host's expired
     sign-in (agy is logged in per host) is that host's, while a shared account's quota or rate limit is everyone's.
     Recommendation: record the host on agent.unavailable and cool factory-wide only for causes quota and rate-limit;
-    decide in 01 before a second machine drives.
+    decide in 01 before a second machine drives. **Decided in 01 (sto_8fa51eb5):** as recommended. agent.unavailable
+    records the host and a scope: quota, busy and rate-limit cool the agent on every host (scope factory); expired,
+    auth and launch cool it only on the host that recorded it (scope host).

@@ -1,7 +1,6 @@
 package judge
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -316,7 +315,8 @@ const verdictContract = "Print only the verdict in the format that file defines:
 
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
 	a := x.p.Agents[agent]
-	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
+	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1,
+		Unavailable: a.Unavailable}
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
@@ -368,7 +368,16 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	case PermanentLaunch(err):
 		v.Cause = CauseExec
 	case err != nil || v.Exit != 0 || ctx.Err() != nil:
+		// A failed reviewer that said why (the SATELLE-WAIT first line, or
+		// output matching the agent's [agents.X.unavailable] patterns) is
+		// unavailable for that cause (SPEC 22.3 decision 2); otherwise its
+		// launch failed.
 		v.Cause = "launch"
+		if cause, reset, ok := kernel.WaitLine(raw); ok {
+			v.Cause, v.Reset = cause, reset
+		} else if cause := a.Unavailable.Match(string(raw)); cause != "" {
+			v.Cause = cause
+		}
 	default:
 		findings, parseErr := parseVerdict(raw, r.rubric)
 		if parseErr != nil || !validCitations(x.item, findings) {
@@ -387,19 +396,11 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	return v, err
 }
 
+// quota reads an exit 75's cause and reset: its SATELLE-WAIT first line,
+// else quota with no reset.
 func quota(raw []byte) (cause, reset string) {
-	cause = "quota"
-	line, _, _ := bytes.Cut(raw, []byte("\n"))
-	fields := strings.Fields(string(line))
-	if len(fields) >= 2 && fields[0] == "SATELLE-WAIT" {
-		if fields[1] == "busy" {
-			cause = "busy"
-		}
-		if len(fields) == 3 {
-			if t, err := time.Parse(time.RFC3339, fields[2]); err == nil {
-				reset = t.UTC().Format(time.RFC3339)
-			}
-		}
+	if cause, reset, ok := kernel.WaitLine(raw); ok {
+		return cause, reset
 	}
-	return
+	return kernel.CauseQuota, ""
 }
