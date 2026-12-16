@@ -133,6 +133,16 @@ func TestPolicyApplyLeavesTheControlCheckoutClean(t *testing.T) {
 			t.Fatalf("AC2: validate in %s (exit %d): %s", dir, code, msg)
 		}
 	}
+	// AC2 with --rev: the files committed at the commit policy.Validate
+	// resolved are checked, from either checkout.
+	drifted := gitIn(c.root, "rev-parse", "HEAD")
+	for _, dir := range []string{c.root, wt} {
+		code, stdout, stderr := run.exec(dir, "", nil, "validate", "--rev", drifted)
+		msg := stdout + stderr
+		if code == 0 || !strings.Contains(msg, harness[0]) || !strings.Contains(msg, harness[1]) || !strings.Contains(msg, "run satelle install --harness claude and commit") {
+			t.Fatalf("AC2: validate --rev %s in %s (exit %d): %s", drifted, dir, code, msg)
+		}
+	}
 
 	// AC3: apply of the drifted revision refuses before the ledger or any
 	// file changes, names the files and says a process story must commit them.
@@ -162,4 +172,30 @@ func TestPolicyApplyLeavesTheControlCheckoutClean(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "NOTES.md"), "again\n")
 	commitAll(wt, "notes again")
 	gitIn(c.root, "merge", "--ff-only", "-q", "story/sto_proc")
+
+	// AC2 with --rev reads the named commit, not the working tree: the
+	// repaired worktree still reports the drifted commit, and passes the fixed one.
+	if code, stdout, stderr := run.exec(wt, "", nil, "validate", "--rev", drifted); code == 0 || !strings.Contains(stdout+stderr, "harness drift") {
+		t.Fatalf("AC2: validate --rev %s after the repair (exit %d): %s%s", drifted, code, stdout, stderr)
+	}
+	run.expect(0, wt, "validate", "--rev", fixed)
+
+	// AC2: a harness file that cannot be read fails the check closed; it is
+	// never taken as "not installed".
+	settings := filepath.Join(wt, harness[0])
+	saved := read(wt, harness[0])
+	if err := os.Remove(settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(settings, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := run.exec(wt, "", nil, "validate"); code == 0 || !strings.Contains(stdout+stderr, "cannot be checked") {
+		t.Fatalf("AC2: validate with an unreadable %s (exit %d): %s%s", harness[0], code, stdout, stderr)
+	}
+	if err := os.Remove(settings); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(saved))
+	run.expect(0, wt, "validate")
 }

@@ -2,8 +2,8 @@ package help
 
 import (
 	"io/fs"
-	"os"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"

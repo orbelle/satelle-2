@@ -93,7 +93,7 @@ role = "developer"
 agent = "claude"
 skill = "substrate"
 worktree = true
-scope.write = [".satelle/**"]
+scope.write = [".satelle/**", ".claude/settings.json"]
 scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 

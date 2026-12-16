@@ -492,7 +492,7 @@ func hostedHandler(dir string) (http.Handler, error) {
 	h.Factory = f
 	if project != "" {
 		h.Checkout = filepath.Dir(project)
-		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil) }
+		h.Policy = func(rev string) factory.PolicySource { return appliedSource(filepath.Dir(project), rev, nil, nil) }
 		h.Intake = func(ctx context.Context, f *factory.Factory, id string) error {
 			return gate.Intake(ctx, f, filepath.Dir(project), id)
 		}

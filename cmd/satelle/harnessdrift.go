@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,61 +60,57 @@ func harnessFilesAt(repo, commit string) (settings, manifest []byte, err error) 
 
 // harnessDrift checks the generated files of the tree at commit ("" for the
 // working tree) against p. checked is false when the tree carries no manifest
-// a policy was generated into (not installed, or a blank install).
+// a policy was generated into (not installed, or a blank install). A file
+// that cannot be read is an error with checked true: the check fails closed.
 func harnessDrift(repo, commit string, p *policy.Policy) (drift []string, checked bool, err error) {
 	settings, manifest, err := harnessFilesAt(repo, commit)
 	if err != nil {
-		return nil, false, err
+		return nil, true, fmt.Errorf("read the claude harness files: %w", err)
 	}
 	return hook.Drift(settings, manifest, p, gitOrigin(repo))
 }
 
 // validateHarness is satelle validate's drift check (AC2 of sto_b1a7c306).
+// With --rev it reads the files of the commit policy.Validate resolved
+// (p.Revision), never resolving rev a second time.
 func validateHarness(repo, rev string, p *policy.Policy) error {
 	commit := ""
 	if rev != "" {
-		var err error
-		if commit, err = gitx.Commit(repo, rev); err != nil {
-			return err
+		if commit = p.Revision; commit == "" {
+			return fmt.Errorf("the policy at %s carries no resolved commit; cannot check its claude harness files", rev)
 		}
 	}
 	drift, checked, err := harnessDrift(repo, commit, p)
-	if !checked {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("the claude harness files cannot be generated from this tree's policy: %w; fix it, then %s", err, harnessFix)
-	}
-	if len(drift) == 0 {
+	switch {
+	case err != nil:
+		return fmt.Errorf("the claude harness files cannot be checked against this tree's policy: %w; fix it, then %s", err, harnessFix)
+	case !checked, len(drift) == 0:
 		return nil
 	}
 	return fmt.Errorf("harness drift: %s differ from what this tree's policy generates; %s (in the process story's worktree, with the policy change)", strings.Join(drift, ", "), harnessFix)
 }
 
-// applyHarness is the check policy apply makes before it changes anything.
-// When the revision being applied carries generated harness files (a manifest
-// a policy was generated into), they must be exactly what its policy
-// generates, or the apply is refused (refuse is non-nil). Then committed is
-// true and apply writes no tracked file. Otherwise (not installed, untracked,
-// or a blank install's manifest at the first apply) committed is false and
-// the files are regenerated in place after the apply, as before.
-func applyHarness(repo, rev string) (committed bool, refuse error) {
-	commit, err := gitx.Commit(repo, rev)
-	if err != nil {
-		return false, nil // the apply itself reports an unreadable revision
+// applyHarness is the check policy apply makes on the policy it is applying,
+// at the one commit it resolved (p.Revision), before the ledger or any file
+// changes. When that commit carries generated harness files (a manifest a
+// policy was generated into), they must be exactly what its policy
+// generates, or the apply is refused (err is non-nil). Then committed is true
+// and apply writes no tracked file. Otherwise (not installed, untracked, or a
+// blank install's manifest at the first apply) committed is false and the
+// files are regenerated in place after the apply, as before.
+func applyHarness(repo string, p *policy.Policy) (committed bool, err error) {
+	commit := short(p.Revision)
+	if p.Revision == "" {
+		return false, errors.New("the policy being applied carries no resolved commit; cannot check its claude harness files")
 	}
-	p, err := policy.Load(repo, commit)
-	if err != nil {
-		return false, nil // and an unloadable policy
-	}
-	drift, checked, err := harnessDrift(repo, commit, p)
+	drift, checked, err := harnessDrift(repo, p.Revision, p)
 	switch {
+	case err != nil:
+		return true, fmt.Errorf("the claude harness files at %s cannot be checked against its policy: %w; nothing was applied: a process story must fix them with the policy (in its worktree, %s)", commit, err, harnessFix)
 	case !checked:
 		return false, nil
-	case err != nil:
-		return true, fmt.Errorf("the claude harness files at %s cannot be generated from its policy: %w; nothing was applied: a process story must fix the policy, %s them with it", short(commit), err, harnessFix)
 	case len(drift) > 0:
-		return true, fmt.Errorf("harness drift at %s: %s differ from what its policy generates; nothing was applied: a process story must commit them with the policy (in its worktree, %s), then apply the merged revision", short(commit), strings.Join(drift, ", "), harnessFix)
+		return true, fmt.Errorf("harness drift at %s: %s differ from what its policy generates; nothing was applied: a process story must commit them with the policy (in its worktree, %s), then apply the merged revision", commit, strings.Join(drift, ", "), harnessFix)
 	}
 	return true, nil
 }
