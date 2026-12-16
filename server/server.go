@@ -24,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/web"
+	"github.com/orbelle/satelle/v2/web/assets"
 )
 
 // Config is satelle-dev's configuration. Every field but Data, TokenFiles,
@@ -263,6 +264,7 @@ func New(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("/{$}", web.Landing(auth.LoginPath, signIn.Principal))
+	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
 	mux.HandleFunc("GET "+auth.ProtectedResourcePath, signIn.ProtectedResource)
