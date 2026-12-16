@@ -216,15 +216,15 @@ story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resu
 per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
 token-file mode), never from the command body.
 
-**Each machine holds, locally:** a replica of the event log up to sequence N with its head hash, and the hub's
-sealed snapshot at that head (runtime/replica/); the control repo at the applied policy revision (an ordinary git fetch); a lease
+**Each machine holds, locally:** a replica at the hub's head N: the active set in full, every other item as a stub,
+the verified chain index of every event and the hub's seal at that head (runtime/replica/; 7.1); the control repo at the applied policy revision (an ordinary git fetch); a lease
 file per live worktree (item, epoch, expiry, session); an outbox of observations; evidence blobs not yet uploaded.
 Reads (status, tui, context, help, hooks) use only these, so they are fast and work without the network.
 
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
-(each event carries the hash of its predecessor) and takes the hub's sealed snapshot at the new head, checking its seal
-and head (story and policy events carry digests, not bodies, so a client verifies the hub's state rather than folding
-its own; 22.4). The CLI pulls before any command that reads state
+(each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
+checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
+rather than folding its own; 22.4, 7.1). The CLI pulls before any command that reads state
 when the replica is older than 2s; satelle tui long-polls (wait=25s). Hooks never pull, except SessionStart, which
 pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); its result names the new head, so
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
@@ -245,7 +245,7 @@ the agent (8.2); an interactive session's hooks renew once a third has elapsed (
 and keep editing under its lease until the cached expiry. It cannot claim, push, present, ask, answer, raise stories,
 apply policy or renew. Hook observations (would-refuse, tripwire hits, session.seen) go to the outbox with the lease
 epoch and are pushed by the next command that reaches the hub; the hub records them as late, and as stale if the epoch
-has been fenced. When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
+has been fenced, in its observation log (a late enforce refusal under a lease in the chain on that item; 7.1 decision 6). When a lease lapses offline, enforce mode refuses further file-tool writes in that worktree; on
 reconnection unpushed commits are kept as the branch orphan/<id>-<epoch> and recorded, never merged.
 
 **Divergence is detected, not merged.** The hub has an ID, hub_<16 hex>, minted at init. A replica whose hub ID differs, or whose
@@ -257,6 +257,279 @@ revision is a fault with cause diverged. A machine whose fetched policy revision
 claim until it has fetched.
 
 Appendix D gives the protocol; appendix B what is reused from pool/ and store.go.
+
+### 7.1 The active set: what machines hold, and what stays at the hub
+
+Owner's rule (2026-12-16): "All agents need active and backlog (prove out) but completed/cancelled stories are online
+unless required." Machines and agent sessions hold the work in flight and the backlog; done and cancelled items stay at
+the hub and are fetched when a command needs one. This section decides how, and proves the rule against every reader.
+It supersedes sto_0b926efd (ledger-04) and was written by sto_e5082044.
+
+**Today a replica is a full copy.** A join takes GET /v1/snapshot, the whole State with every event; every pull that
+moves the head takes the whole fold and rewrites replica/events.jsonl with every event (replica/disk.go publish); every
+read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
+count differs from its sequence). The hub loads and verifies its whole ledger on every /v1 request (hub/server.go
+ServeHTTP). A replica holds no blobs: nothing calls hub.Client.Blob, and readers that need blob text read the local
+runtime/blobs, so on a joined machine they find none.
+
+**This factory, measured** on a copy of .satelle/runtime/state.json at head 7,568 (2026-12-16T13:41Z; the story's
+facts were taken earlier that day at 6,714 events and 5.75 MB). Sizes are compact JSON as stored.
+
+| What | Count | Bytes |
+|---|---|---|
+| state.json (a full replica holds about the same in events.jsonl and snapshot.json) | | 6,692,576 |
+| Items | 127: 43 active (backlog 16, code 13, approval 8, unit 2, update 2, approved 1, integration-tests 1), 84 finished (79 done, 5 cancelled) | 1,045,173: active 481,180, finished 563,993 |
+| State beside items and events (config, authority, policy, accepted advisories) | | 8,593 |
+| Events | 7,568 | 5,627,009 |
+| of which: subject an active item, not a hook observation | 1,489 | 1,039,875 |
+| subject a finished item, not a hook observation | 3,699 | 2,447,442 |
+| ledger-level (init, principal.add, policy.apply, store.seal, advisory.accept) | 30 | 20,418 |
+| hook observations (decision 6): would_refuse from hooks 1,731, tripwire 270, hook.run 176, session.seen 169, hook.gap 4, refused 0 | 2,350 | 2,119,274 (38%) |
+| Blobs at the hub (none on a replica) | 931 | 63,605,218: cited by active items' events 268 (14,060,509), only by finished items' 657 (39,993,066), by no event 27 (9,551,643) |
+
+**Decisions.**
+
+1. **The active set.** An item is *active* when it is neither done nor cancelled (Item.Done, Item.Cancelled), whether
+   placed on a station, in backlog or not yet placed (wider than factory/policy.go active, which also requires a
+   station). The *active set* is every active item; for each member, the candidate that landed last (status and tui
+   report the driver's build against it, cmd/satelle/driverbuild.go lastLanded); every landed candidate until its refs
+   and worktrees are cleaned (decision 2, Train.cleanup); and every item one of those names through a structured
+   field: Train.Stories and the keys of Train.Revisions of a candidate, Andon.Item of a request, and in a v2 compiled
+   ledger Candidate.Items, Goal.Items and Goal.Coverage and Request.Subject. Text that mentions an ID (a description,
+   superseded_by in evidence) names nothing. Here the active set is the 43 active items, the two members' last landed
+   candidates and the two stories they carried; no active item names a finished one. A candidate that landed before
+   train.cleaned existed is cleaned once more by the first driver sweep after the upgrade, as every driver start does
+   today, and leaves the active set when that is recorded.
+
+   **A replica, the driver and every agent session hold the active set in full**: each item's fields, every event
+   whose subject it is, and its blobs. Blobs come from the hub on first read and are kept while the item is in the
+   active set; a replica that runs a driver (satelle serve or satelle work, joined) fetches them at pull, so gates,
+   judges and prompts work offline (decision 5). Every other item is held **only as a stub: its ID, station, title and
+   item digest** (decision 4), with whether it is done or cancelled (a bootstrap story is done at station backlog) and
+   the chain index rows of its events (decision 3). Beside items, a replica holds the ledger's header (schema, hub ID,
+   sequence, config, authority, applied policy, accepted advisories, and a v2 ledger's requests, candidates and goals)
+   and, in full, the *pinned* events: every event whose subject is not an item (init, principal.add, policy.apply,
+   store.seal, advisory.accept, ledger.upgrade, replica.diverged) except observe.anchor, of which only the latest
+   (decision 6), escape
+   events whose window is open, and the events the driver's rules read across items: the latest agent.selected per
+   agent (driver/select.go lastSelected) and every agent.unavailable or judge.unavailable record still cooling
+   (factory/unavailable.go Cooling). The hub computes the pinned set with one function, Pinned(s), and names it in the
+   fold, so the replica never decides on its own what a rule needs. An agent session reads through its machine's
+   replica (hooks open replica.Store), or through its own when sessions run as a separate OS user (22.5), and holds
+   no more than it.
+
+   **Done and cancelled items stay at the hub**: their fields, event bodies and blobs, fetched only when a command
+   needs one (decision 5). When an item leaves the active set, the next pull compacts it to its stub; when one
+   re-enters it (a cancelled story resumed, a finished story named by a new train), the fold carries its fields and
+   the replica fetches its events before publishing. The hub itself keeps everything, as today: every event,
+   observation and blob, never expired.
+
+2. **The rule proved, reader by reader.** Kernel transactions (self-17 AC 2) run only at the hub, which holds the full
+   chain; they are unchanged. Every reader that runs on a replica (or on the driver or in a session) and reads
+   State.Events or a finished item reads instead through a History view (ledger story 03) that a full State implements
+   at the hub and the replica store implements on a replica: an item's events, an item's index rows, the pinned
+   events, and the index by operation.
+
+   | Reader | Reads today | Under the active set |
+   |---|---|---|
+   | frame.Build (frame/frame.go; satelle status, tui, story list) | every story and legacy item, finished included; session.seen on a blank install; would_refuse count per subject; last claim per subject; story.new and submit by actor for --mine; up to five recent events per row not done | finished rows from stubs (ID, title, station, done or cancelled); a finished row carries no events (a cancelled row loses the recent events it shows today); would_refuse counts from the chain, which keeps only gate and commit would-refuse, all item-bound (decision 6); last claim and --mine from index rows (op, item, actor); recent events from active items' bodies, now kernel events only since hook.run and tripwire leave the chain; a blank install is its own hub and reads session.seen from the log |
+   | frame.candidates, frame.approvals | train.open and request.new of unfinished items | active set suffices |
+   | State.Stories (factory/intake.go) | every story, ordered by story.new | stubs plus active items, ordered by the story.new index row |
+   | tui/render.go | the frame's Story.Events only | active set suffices |
+   | hook context (hook/claude.go; SessionStart, prompt) | count of session.seen; len(Stories) | session count from the latest observe.anchor's running totals (decision 6); stories from items and stubs |
+   | State.Escaped via hook mode (PreToolUse) | escape events by a person | pinned while the window is open |
+   | hook bind, attribute, lease checks (hook/lease.go) | the leased item | active set suffices |
+   | State.Evidence, CheckHookPromotion via satelle validate (cmd/satelle/validate.go) | classify, hook.run, would_refuse, refused per harness, distinct items including finished | the hub computes the evidence from the chain and the log; validate on a replica asks the hub (GET /v1/observations); offline it says the evidence is unavailable and leaves the check to apply at the hub, which runs it in the transaction as today |
+   | observe.Report via satelle status --observe [ID] | classify, gate.result, hook.run, would_refuse, refused over the whole history | computed at the hub over chain and log and returned by GET /v1/observations; on the hub host read directly |
+   | satelle status --raw | the whole State | prints what the replica holds and says so; --hub prints the hub's full State |
+   | satelle report (cmd/satelle/views.go) | every item's fields, cancelled included | stubs for finished items; the report marks them held at the hub |
+   | satelle show ID (cmd/satelle/show.go buildShow, showTrain, showState) | the item's fields, gate.result events and blob citations; a landed candidate's train.step | active set suffices for an active item; a finished item is fetched (decision 5) |
+   | lastLanded (driverbuild.go), cachedDriverBuild | train.step landed events; len(Events) as a cache key | each member's last landed candidate is in the active set; the cache key is the head sequence |
+   | storyDoneWriteBack (cmd/satelle/advisory.go) | the just-closed item's Source and SourceDigest | the item in the story.done command's result; a fetch otherwise |
+   | satelle land (ReviewPresentation) | present events of the active item | active set suffices |
+   | driver sweep, items, takesSlot (driver/driver.go) | every item, acting on active ones | stubs for listing; active set for acting |
+   | Driver.fate, lastReturn (driver/prompt.go), Interrupted, launchedAgent (driver/adopt.go), driver/review.go | events of the item being launched or adopted, which is leased and active | active set suffices |
+   | lastSelected (driver/select.go), State.Cooling | agent.selected and unavailable records across items | pinned events (decision 1) |
+   | Train.Sweep, Train.cleanup, Train.work, landEnded (driver/train.go) | a landed candidate's Train fields and its stories' branches, once per driver process | a landed candidate stays in the active set until a driver records train.cleaned after cleanup (a new driver command), so cleanup reads it in full; pick, Arrived, step.build and step.failure read active items only |
+   | judge (judge/run.go, panel.go) | ReviewPresentation, claims and gate results of the item under review; unavailable records | active set and pinned events suffice |
+   | hub.At, Position.Check on a replica (replica/sync.go pull) | the hash at the replica's head and at a position a reply names | the chain index (decision 3) |
+   | replica preserve (replica/orphan.go), intake.Run, server/ | leased or active items; authority | active set suffices (intake runs at the hub) |
+
+   With the active set, the stubs, the chain index and the pinned events, a replica of this factory is a 2,310,144-byte
+   SQLite database (decision 7; measured by building that schema from the copy, with hook observations moved to the
+   log): items 540,672 (active bodies and 84 stubs), held event bodies 1,204,224, chain index 544,768 (5,218 rows with
+   its item index; the pinned events and the two last landed candidates with the stories they carried, about 140 KB,
+   are not in the model). Today's full copy is about 6.69 MB, and 63.6 MB of blobs would be on top if it held them. Without decision
+   6 it would be 2,732,032 (7,568 index rows). Join, compaction and the fetch keep it there as the factory
+   ages: it grows with the work in flight and by about 104 bytes per chain event.
+
+3. **The chain stays verifiable without every body: a verified chain index, no schema 4.** Today's hash covers the
+   evidence (ledger.HashOf is sha256(prev || canonical JSON with evidence)), so a link can be checked only with the
+   whole event. The options, with what a replica of this factory keeps of the chain (hook observations in the log):
+
+   | Option | Kept for events | Bytes |
+   |---|---|---|
+   | A. Schema 4: the hash covers a digest of the evidence; replicas keep every envelope with its evidence digest and drop finished items' evidence | every envelope, evidence bodies for the active set | 2,371,641 of envelopes plus 371,778 of held evidence: 2.74 MB |
+   | B. Keep every envelope as today, drop only blobs | every event in full | 3,507,735; no saving over today's replica, which holds no blobs |
+   | C. **Chosen.** A chain index verified at pull: every event's sequence, hash, operation, subject, actor and time; full bodies only for the active set and pinned events | index rows for all, bodies for some | 544,768 of index plus 1,204,224 of held bodies (SQLite pages) |
+
+   A replica verifies each event's link with its full body when the event first arrives, at join or at pull, exactly as
+   today, and then keeps its index row. A first join streams every event once through GET /v1/events pages (5.6 MB here
+   today; 3.5 MB with hook observations in the log), verifying the chain from sequence 1 and keeping only index rows and
+   held bodies; the snapshot endpoint is no longer used for a join. An event fetched later (decision 5) is accepted only
+   if ledger.HashOf of its body equals the hash the index holds at its sequence: since the replica verified that hash
+   as a link of the chain, the body is exactly the event it verified. Divergence is checked as today, against the
+   index row at the replica's own sequence.
+
+   Why C: the event, its hash and appendix D's canonical form stay schema 3, so no hash already cited anywhere
+   (classify by sequence, orphan records, evidence, 1.x imports) changes and nothing needs a second hash rule. A cannot
+   rehash the 7,568 events already chained, so a schema 4 replica would still need every pre-migration body or would
+   trust a checkpoint for them, and it saves little: replacing each evidence with its digest shrinks the chain's events only from 3.51 MB to
+   2.37 MB, because the envelope's fields, not the evidence, are most of an event. B saves nothing. C is as strong as today for every event
+   the replica verified itself and costs about 104 bytes per event. The index grows with history (satelle 1.x's
+   satelle-factory, 95,681 events, would hold about 10 MB of it); cutting it below a checkpoint the hub attests is a
+   later design, taken when measured to matter. What the chain proves is unchanged: it detects a restored backup, a
+   second hub and corruption; it does not protect against a hub that rewrites its own history, which no replica can
+   detect today either.
+
+4. **The seal binds a manifest of item digests (seal 2).** Today's seal is sha256(head hash || JSON of the state
+   without events) (factory/store.go integrityOf, snapshotDigest), so it can be checked only with every item. Seal 2:
+   - item digest = "sha256:" + hex(sha256(JSON of the Item as stored));
+   - manifest = every item's ID and digest, sorted by ID, held as State.Manifest;
+   - header = the state without Items, Events, Integrity and Manifest;
+   - Integrity = "sha256:" + hex(sha256("seal 2\n" || head hash || "\n" || JSON of the header || "\n" || one line
+     "<id> <digest>\n" per manifest entry)).
+
+   A replica checks the seal over the header and manifest it holds, each held item against its manifest digest when it
+   reads it, and any item it fetches later against the manifest at its head. The first write of a binary that knows
+   seal 2 records store.seal with {"seal":2} and seals every later state with it; checkIntegrity reads the version from
+   State.Seal (absent: seal 1) and checks either, so ledgers written before stay readable. Cost per write: a transaction
+   already marshals the whole state to detect a no-op (factory/ledgerstore.go attempt, sealedBytes), so the bytes
+   hashed are the same as today's (about 1.05 MB of items here), hashed per item; the stored state grows by the
+   manifest (127 entries, about 11 KB here). Hashing only the items a transaction changed is an optimisation behind the
+   parity suite, not part of the design. A replica's check on load falls from parsing 6.7 MB and hashing 7,568 events
+   (41 to 49 ms measured at the hub for 5.4 MB) to the seal over about 20 KB of header and manifest, plus each held item
+   as it is read.
+
+5. **The fetch.** GET /v1/items/<id>?at=<seq>, under the same credentials as a pull, returns {protocol, hub, head,
+   item, digest, events, blobs}: the item's fields as stored, its manifest digest, every event whose subject it is
+   (envelope and hash, oldest first) and the blob digests its fields and events cite, with sizes. The hub answers at
+   its own head; when that is past at, the client pulls to it first and verifies against the new head. Before any
+   use, the client checks: the hub ID; sha256 of the item equals the manifest entry at its head; every event's subject
+   is the item and ledger.HashOf of its body equals the index hash at its sequence; the event sequences are exactly the
+   index rows naming the item (none missing, none extra); every blob digest cited is listed. A failed check is a
+   divergence and quarantines the replica, as a failed pull does. Blob bodies follow on demand from GET
+   /v1/blobs/<digest>, checked against the digest. An item named by an active item and not yet held, or one re-entering
+   the active set, is fetched the same way.
+
+   **satelle show of a finished item fetches it, with no local cache**: the verified reply lives for the command only.
+   A finished item is read rarely, a fetch is one request (about 36 KB here on average: 6.7 KB of fields and 29 KB of
+   events), and a cache would bring finished bodies back onto the machine and need eviction. satelle story export
+   (ledger-05) and storyDoneWriteBack use the same fetch. **Offline**, satelle show of a finished item prints what the
+   replica holds: ID, kind, title, station, done or cancelled, its item digest, the number of its events with the first
+   and last sequence and time and the count per operation from the index, the replica's head and age, and "finished:
+   held at the hub; run online for fields, gates and evidence"; it exits 0, and --json carries "held": "stub". An
+   active item's blobs not yet fetched print as "at the hub" offline, as "not on this machine" today.
+
+6. **Hook observations leave the chain for a hub-side observation log** (ledger-07, adopted with two revisions). Per
+   operation, with counts at head 7,568 (the story's at 6,714 in brackets) and what reads it:
+
+   | Operation | Count, bytes | Binding | Readers | Decision |
+   |---|---|---|---|---|
+   | would_refuse from hooks | 1,731, 1.53 MB (1,649, 1.45 MB) | a harness session: 1,647 of the story's 1,649 name no item, from 47 sessions none bound to a lease; 1,519 are the outside-checkout rule on operator sessions | promotion, observe report, classify, frame count | log |
+   | would_refuse from gates and satelle commit | 23 (21) | the item | the same; it would hold or return the item | chain, unchanged |
+   | refused (enforce) bound to a lease | 0 | the lease's item | 9.5's hold after jidoka.refusals refusals | chain, on the item |
+   | refused from an unbound session | 0 | a session | promotion, observe report | log |
+   | hook.run | 176, 101 KB (152, 87 KB) | an item, all of them (86 active) | promotion's runs and items per harness | log |
+   | tripwire | 270, 268 KB (238, 235 KB) | 80 an item (52 active), 190 the host; every one the control rule | 9.5's control hold, not built | log; the hold, when built, is a chain event on the item citing the observation ID and line hash |
+   | session.seen | 169, 215 KB (143, 180 KB) | a session, never an item | SessionStart count, a blank install's frame | log |
+   | hook.gap | 4, 3 KB | none | doctor | log |
+   | any of these late through a replica's outbox (none yet) | 0 | as its operation, with late, stale, observed_at and observation_id | as its operation | as its operation: a late refused under a lease goes to the chain on that item, stale if fenced; the rest to the log |
+
+   **Neither sampled nor dropped.** Promotion needs every would-refuse classified and no false positive in the last 10
+   (10.2), which no sample can show; the 1,519 outside-checkout would-refuses are exactly the false positives enforce
+   would cause for the orchestrator, so dropping them would remove the evidence that keeps that check in observe.
+   No agent needs them to progress a story: in observe mode a session never sees a would-refuse, and in enforce it
+   sees the refusal from the harness at the moment of the write, not from the ledger. Satelle 1.x recorded none in
+   its ledger at all (its edit gate answered the harness and appended nothing).
+
+   **The log.** Each observation is one line appended to the hub's observation log (observation ID, time, host,
+   session, operation, subject, epoch, evidence, hash of the previous line) under the log's own lock, so a hook no
+   longer rewrites the ledger under the store's exclusive lock. When the hub next commits a command and the last
+   anchor is older than 15 minutes or 500 or more observations behind, the same transaction appends one ledger-level
+   observe.anchor event naming the log's last line, that line's hash, the count per operation since the previous
+   anchor and (revision a) the running total per operation since the log began. A line changed, removed or reordered
+   under an anchor is tampering that doctor reports. The file store keeps the log as runtime/observations/*.jsonl, the
+   SQLite store as an append-only table, Postgres as hub_observations (22.4).
+
+   **Every would-refuse stays countable.** Promotion (State.Evidence and CheckHookPromotion, in policy apply's
+   transaction at the hub), satelle status --observe (observe.Report) and the frame's counts read the chain events
+   recorded before the change and the log after, as one sequence (ledger-07 AC 6). satelle classify takes an
+   observation ID for a logged would-refuse (a classify event in the chain naming the ID and line hash) and a chain
+   sequence for one in the chain, as today; classification stays one by one. Off the hub host, status --observe,
+   validate's promotion check and classify go to the hub: GET /v1/observations returns the observe report and each
+   harness's promotion evidence, computed at the hub, and classify is the existing hub command. **Replicas and agent
+   sessions never hold the log**: the outbox only carries observations to it, and a replica keeps only the latest
+   anchor, whose running totals give the SessionStart "sessions recorded" count and the tui's totals.
+
+   **ledger-07 (sto_dc54c163) is adopted, with two revisions** to make before it is picked, or to carry in ledger story
+   08 if it lands as written: (a) observe.anchor also carries the running total per operation (its AC 4 has only the
+   count since the previous anchor); (b) a late refused from the outbox under a lease goes to the chain on that item
+   (its AC 3 sends every outbox observation to the log). The parts it leaves out of scope, the log in the SQLite and
+   Postgres stores and reading it from a machine other than the hub host, are ledger story 08.
+
+7. **A replica's store becomes SQLite, verified from its checkpoint.** runtime/replica/replica.db, through ledger-01's
+   driver (modernc.org/sqlite, CGO_ENABLED=0), pragmas and migration code: meta (hub ID, URL, principal, schema,
+   protocol, last checked), head (one row: sequence, hash, header, manifest, pinned sequences, seal), chain (the index:
+   sequence primary key, hash, operation, item, actor, time; indexed by item; a trigger refuses UPDATE and DELETE),
+   events (sequence, canonical bytes, hash: held bodies only) and items (ID, digest, kind, station, title, finished,
+   fields; fields empty for a stub). Unlike the hub's store, events and item fields are deleted by compaction; the index
+   only grows. Blobs stay files under runtime/blobs. A pull of k events is one transaction: k index rows, the held
+   bodies, the changed items and the head row, with compaction of items that left the active set; a crash leaves the
+   old head or the new one. Readers read through History (decision 2) and never assemble a State.Events: a replica's
+   State has the header, held items and stubs and no events, and validateState's full-chain checks run only where a
+   full chain is held. **On load** the replica checks its checkpoint, the head row it wrote after verifying a pull:
+   the seal over header and manifest, that the last index row is the head, and each held item against the manifest
+   when read; it does not re-verify events. satelle doctor --replica re-hashes every held body against the index and
+   compares the index tail with the hub. Files were rejected because dropping finished bodies would rewrite
+   events.jsonl, which is what ledger-03 removes.
+
+8. **Stores, parity, migration and the seed.**
+   - *File store* (state.json, the local hub until ledger-01): keeps everything; the state gains Seal and Manifest;
+     the observation log is runtime/observations/; it serves the active fold and the fetch from its loaded state.
+   - *SQLite hub store* (ledger-01): the head row's state carries Seal and Manifest; an observations table, append-only
+     by trigger, holds the log; the seed renders from both.
+   - *Postgres* (self-18): hub_heads' state carries Seal and Manifest; hub_observations (factory, line, observation ID,
+     hash, prev, at, host, session, operation, subject, epoch, evidence; UNIQUE (factory, observation ID); append-only
+     by trigger) holds the log. Appending an observation sends no notice: replicas do not hold the log.
+   - *Parity suite* (self-17): also checks that seal 2 and the manifest are byte-identical across stores; that the
+     active fold each store serves verifies against its seal; that a finished item fetched from each verifies against
+     the manifest and an index built by a replica; that log lines and anchors are identical; and, by building a
+     replica from each store, that it holds the same active set, stubs, pinned events and index.
+   - *An existing full replica* migrates on the first open by the new binary: it verifies events.jsonl and
+     snapshot.json as today (the last full verification), writes replica.db with an index row for every event and
+     bodies for the active set and pinned events, then pulls the active fold; on success it removes the old files, and
+     a crash before that starts over. A hub at protocol 2 still answers protocol 1 clients for one release with the
+     full fold sealed with seal 1, computed per reply, so hub and replicas need not upgrade at once; the release after
+     refuses protocol 1, naming the upgrade.
+   - *The 32 MiB seed limit* (hub/seed.go maxState) limits state.json in the seed archive, and state.json holds every
+     event, so this factory, at about 4 MB a day with hook observations or 2.5 MB without, reaches it within days.
+     The seed becomes format 2: state.json holds the sealed state without events (maxState stays, now bounded by items:
+     1.05 MB here), events.jsonl and observations.jsonl follow as streams verified line by line on import (the chain
+     onto its head and state's seal; the log's line hashes onto its last anchor), limited only by maxSeed (1 GiB), with
+     blobs and tokens as today. The import still accepts format 1 for archives written before.
+
+**Ledger stories, in build order** (docs/stories-ledger/README.md; each is one coding session in satelle-2). Raised
+before them and read by them: self-17 (landed), ledger-01, ledger-02, ledger-03 and ledger-07.
+
+1. [01-seed-in-parts.md](stories-ledger/01-seed-in-parts.md): seed format 2, so the factory's history never meets maxState.
+2. [02-manifest-seal.md](stories-ledger/02-manifest-seal.md): seal 2 over the header and a per-item digest manifest, in every store that exists.
+3. [03-history-readers.md](stories-ledger/03-history-readers.md): the History view, every replica reader moved onto it, Pinned(s), and train.cleaned.
+4. [04-hub-serves-the-active-set.md](stories-ledger/04-hub-serves-the-active-set.md): protocol 2, the active fold, the item fetch and protocol 1 for one release.
+5. [05-sqlite-replica.md](stories-ledger/05-sqlite-replica.md): replica.db holding the active set, the verified index and the checkpoint load, and migration of full replicas.
+6. [06-fetch-finished-items.md](stories-ledger/06-fetch-finished-items.md): satelle show, story export and write-back fetch a finished item; offline show prints the stub.
+7. [07-active-set-blobs.md](stories-ledger/07-active-set-blobs.md): replicas fetch the active set's blobs, drivers at pull, and drop them at compaction.
+8. [08-observation-log-in-every-store.md](stories-ledger/08-observation-log-in-every-store.md): the log in SQLite and Postgres, GET /v1/observations, classify by observation ID off the hub, and ledger-07's revisions if needed.
 
 ## 8. The driver
 
@@ -361,7 +634,7 @@ hook events within its first minute is a fault with cause hook-silent.
 ### 9.3 One fail-open rule
 
 **A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
-a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log, and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
+a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap. Per harness (appendix E): Claude Code refuses only by permissionDecision deny with exit 0 and never exit 2;
 Grok has failClosed false; pi's extension allows on spawn error, a 2s timeout or unparsable output; Cursor proceeds
 on command failure.
 
@@ -377,8 +650,9 @@ Goals state them as hook-dependent.
 
 - **Tripwire.** At each after-action point Satelle runs git status in the worktree, and git status --ignored
   limited to .satelle/ in the control checkout and in each member checkout declared on this host. Out-of-scope
-  worktree changes and any control-checkout change are recorded against the lease. A change in a checkout no lease
-  covers is attributed to the one lease live on the host if there is exactly one, else recorded as a host fault.
+  worktree changes and any control-checkout change are recorded against the lease, as tripwire lines in the hub's
+  observation log, outside the chain (7.1 decision 6). A change in a checkout no lease covers is attributed to the one
+  lease live on the host if there is exactly one, else recorded as a host fault.
 - **Store integrity.** The hub keeps the digest of what it last wrote; a ledger file changed by anything else is
   recorded as tampering and the store refuses writes until a person runs satelle doctor --fix.
 - **Diff verification.** The scope gate checks git diff --name-only base..revision against the station scope.
@@ -392,7 +666,10 @@ Satelle runs. Only OS isolation stops them; the prototype has none (decision 11)
 ### 9.5 Refusal
 
 An enforce refusal says what was refused, why and what to do instead. After jidoka.refusals refusals in one lease,
-or a control-checkout tripwire hit, the item is held (cause scope or control) and the worktree kept as evidence.
+or a control-checkout tripwire hit, the item is held (cause scope or control) and the worktree kept as evidence. A
+refusal bound to a lease is a refused event in the chain on the lease's item, so the count is the item's own history;
+a tripwire hit is a line in the observation log, and the hold it causes is a chain event on the item citing the
+observation ID and line hash (7.1 decision 6).
 
 ### 9.6 Auto mode and harness permissions
 
@@ -418,15 +695,19 @@ whether a session started outside Satelle sees the rules (it does not; doctor pr
     unit = { kind = "check", command = "test", mode = "enforce" }   # in gates.toml; the most specific wins
 
 Observe does everything enforce does (items, worktrees, leases, dispatch, gates, tripwire) and records, where
-enforce would refuse, hold or return, a would_refuse event with obligation and evidence; work continues. Hook
-refusals have a mode per harness. satelle status --observe lists runs and would-refuse events per gate and hook
-check, each classified true positive, false positive or unclassified (classified in satelle tui or with satelle
-classify, by a person or the screener).
+enforce would refuse, hold or return, a would_refuse with obligation and evidence; work continues. A gate's or
+satelle commit's would_refuse is a chain event on its item; a hook's is a line in the hub's observation log, outside
+the chain, as are hook.run, tripwire, session.seen and hook.gap (7.1 decision 6). Hook refusals have a mode per
+harness. satelle status --observe lists runs and would-refuse events per gate and hook check from the chain and the
+log, computed at the hub (GET /v1/observations off the hub host), each classified true positive, false positive or
+unclassified (classified in satelle tui or with satelle classify, by a person or the screener, naming a chain sequence
+or an observation ID).
 
 ### 10.2 Promotion
 
 A gate or hook check moves to enforce by a process item whose evidence is its observe report. Proposed default: at
-least 10 runs over 3 items, every would-refuse classified, no false positive in the last 10. **A hook check is
+least 10 runs over 3 items, every would-refuse classified, no false positive in the last 10, counted over the chain
+and the observation log at the hub and never sampled (7.1 decision 6). **A hook check is
 promoted per harness, and only with observe evidence from that harness**: validate refuses enforce for a harness
 with too few observed runs. Demotion is also a process item.
 
@@ -1603,6 +1884,12 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     command is authorised by a default-deny table; OS separation of sessions from serve's credentials closes the last
     hole (22.5).
 
+23. **Replicas hold the active set** (sto_e5082044, the owner: "All agents need active and backlog (prove out) but
+    completed/cancelled stories are online unless required"): a replica, the driver and every agent session hold
+    active and backlog items in full and finished items as stubs, fetched from the hub when a command needs one; the
+    chain stays verifiable through an index verified at pull, the seal binds a per-item digest manifest, and hook
+    observations live in a hub-side log outside the chain (7.1).
+
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
 users, isolation, grants); external accounts (forge, hosting, DNS, model providers). The rest is settled without one.
@@ -2057,6 +2344,12 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    - hub_events: (factory, seq) primary key, hash, prev_hash, at, actor, actor kind, session, host, operation, item,
      the canonical event bytes; UNIQUE (factory, prev_hash) and UNIQUE (factory, hash).
    - hub_blobs: (factory, sha256, size, stored): which blobs a factory holds.
+   - hub_observations (7.1 decision 6): the factory's hook observation log, outside the chain, one row per line
+     (factory, line, observation ID, hash, prev, at, host, session, operation, subject, epoch, evidence), UNIQUE
+     (factory, observation ID), append-only by trigger, bound to the chain by observe.anchor events.
+
+   The head row's state is sealed with seal 2 and carries its per-item digest manifest (7.1 decision 4), so the hub
+   serves a replica the active set and any finished item verifiably without the rest of the state.
 
    **Why the state is stored, not folded.** The events cannot rebuild the state today: story.new records a digest of
    the story's fields (factory/intake.go), policy.apply a digest of the process (factory/policy.go), and factory/ has
