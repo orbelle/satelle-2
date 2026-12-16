@@ -27,6 +27,9 @@ Setup
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
     satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
+    satelle constitution [--member M]              the factory's constitution, then member M's, each under a heading
+                                                   naming its file, read at the applied policy revision (git show,
+                                                   never the working tree); --member self or none: the factory's only
     satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)

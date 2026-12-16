@@ -158,6 +158,10 @@ func TestKindPrefixes(t *testing.T) {
 	}
 }
 
+// constituted gives a test policy the factory constitution, so only the
+// advisories a test is about remain.
+var constituted = map[string]Constitution{FactoryConstitution: {File: ".satelle/constitution.md", Title: "Demo", Size: 7}}
+
 func TestChecksOnNormalPath(t *testing.T) {
 	p := Process{
 		Repository: Repository{Name: "demo", Members: map[string]Member{"self": {Commands: map[string]string{"test": "true"}}}},
@@ -177,6 +181,7 @@ func TestChecksOnNormalPath(t *testing.T) {
 		}},
 	}
 	p.Jidoka.Correction = "change"
+	p.Constitutions = constituted
 	ds := p.Diagnose(nil)
 	requireDiagnostics(t, ds.Errors(), "scope gate")
 	requireDiagnostics(t, ds.Warnings(), "no-stop-at-source", "no-process-route", "no-return-path", "no-andon")
@@ -215,6 +220,7 @@ func TestValidateCommandIsTheProcessRoute(t *testing.T) {
 		},
 	}
 	p.Jidoka.Correction = "correction"
+	p.Constitutions = constituted
 	p.Policies = map[string]struct {
 		Mode, Role string
 		Version    int

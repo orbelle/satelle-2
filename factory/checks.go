@@ -120,8 +120,14 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 	})
 }
 
-func (f *Factory) recordGates(before *State, id string, results []CheckResult, reviews bool) error {
+func (f *Factory) recordGates(before *State, id string, given []CheckResult, reviews bool) error {
+	// recordReview writes the follow-up story into a result: each attempt
+	// starts from the results given (a stale-head retry, transact), and the
+	// caller gets them as the last attempt left them.
+	var results []CheckResult
+	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
+		results = slices.Clone(given)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
 			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
