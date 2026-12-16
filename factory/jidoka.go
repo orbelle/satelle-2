@@ -38,6 +38,7 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 	}
 	var opened string
 	err := f.update(func(s *State) error {
+		opened = "" // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; fault needs a ledger created by satelle init")
 		}

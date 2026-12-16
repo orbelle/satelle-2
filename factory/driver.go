@@ -45,6 +45,7 @@ const (
 func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error) {
 	held := false
 	err := f.update(func(s *State) error {
+		held = false // a stale-head retry starts over (transact)
 		now := f.now().UnixMilli()
 		it := s.Items[id]
 		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Interactive {
@@ -184,6 +185,7 @@ func (f *Factory) RecordLaunch(id string, epoch uint64, run Run, evidence any) e
 		if it.Run.Unresolved() {
 			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
 		}
+		run := run // each attempt builds its own run (transact)
 		run.Epoch, run.State, run.Since = epoch, RunStarting, f.now().UnixMilli()
 		run.Interactive, run.Owner = false, ""
 		it.Run = &run
@@ -205,6 +207,7 @@ func (f *Factory) LaunchInteractive(actor, id string, epoch uint64, run Run) err
 		if it.Run.Unresolved() {
 			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
 		}
+		run := run // each attempt builds its own run (transact)
 		run.Epoch, run.State, run.Since, run.Interactive, run.Owner = epoch, RunStarting, now, true, actor
 		run.Group, run.Pid, run.Alive, run.Stop = 0, 0, nil, nil
 		it.Run = &run
@@ -237,6 +240,7 @@ func (f *Factory) SetOwnRunState(actor, id string, epoch uint64, state string, p
 func (f *Factory) setRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || it.Run == nil || it.Run.Epoch != epoch {
 			return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
@@ -314,6 +318,7 @@ func (f *Factory) AdoptRun(id string, epoch uint64, driver, why string) error {
 func (f *Factory) DriverWait(id, station, cause string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil {
 			return errChanged
@@ -362,6 +367,7 @@ func (f *Factory) RecordVerdict(id, station string, v Verdict) (bool, error) {
 	}
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errChanged

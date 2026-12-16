@@ -60,7 +60,9 @@ func (f *Factory) ChangeToken(actor string, token Token, revoke bool) error {
 	if !ValidBlobDigest("sha256:" + token.ID) {
 		return errors.New("expected the full token ID from hub token ls")
 	}
+	removed := "" // the principal of a token file an earlier attempt removed
 	return f.update(func(s *State) error {
+		token := token // a stale-head retry starts from the token asked (transact)
 		if err := requirePerson(s.Authority, actor, "owner", "token change"); err != nil {
 			return err
 		}
@@ -69,17 +71,20 @@ func (f *Factory) ChangeToken(actor string, token Token, revoke bool) error {
 		op := "token.add"
 		if revoke {
 			op = "token.rm"
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
+			if removed == "" {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				if err := hostfs.SyncDir(dir); err != nil {
+					return err
+				}
+				removed = string(b)
 			}
-			token.Principal = string(b)
-			if err := os.Remove(path); err != nil {
-				return err
-			}
-			if err := hostfs.SyncDir(dir); err != nil {
-				return err
-			}
+			token.Principal = removed
 		} else {
 			if _, ok := s.Authority[token.Principal]; !ok || strings.TrimSpace(token.Principal) == "" {
 				return fmt.Errorf("unknown principal %q", token.Principal)

@@ -77,6 +77,7 @@ func (f *Factory) runChecks(actor string, c Command, autoGoal string) (Result, e
 	// candidate blocked, and a late result cannot win over a newer attempt.
 	var s *State
 	err := f.update(func(current *State) error {
+		s = nil // a stale-head retry starts over (transact)
 		if err := authorizeDelivery(current, actor, c, autoGoal); err != nil {
 			return err
 		}
@@ -124,6 +125,12 @@ func (f *Factory) runChecks(actor string, c Command, autoGoal string) (Result, e
 		}
 		if _, err := deliveryCurrent(current, id); err != nil {
 			return errChanged
+		}
+		// The commit takes its goal, candidate, items and events from a copy:
+		// a stale-head retry must not shift an offset already added (transact).
+		s, err := cloneState(s)
+		if err != nil {
+			return err
 		}
 		offset := current.Sequence - seq
 		if c.Op == "validate" {

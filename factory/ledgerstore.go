@@ -179,7 +179,10 @@ func sealedBytes(s *State) []byte {
 // State at the head, run the command, commit its events with the new sealed
 // state after that head. A commit refused as stale runs the command again
 // on the new head, at most commitAttempts times, so its checks always run on
-// the state it commits on (AC3).
+// the state it commits on (AC3). fn may therefore run more than once: it
+// resets whatever it reports to its caller (a wrote flag, an ID, a list) at
+// its start and never changes what it captured, so nothing an aborted
+// attempt did reaches the caller or the commit.
 func (f *Factory) transact(store LedgerStore, fn func(*State) error) error {
 	for range commitAttempts {
 		result, err := f.attempt(store, fn)

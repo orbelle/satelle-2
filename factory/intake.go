@@ -475,6 +475,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	}
 	var r Result
 	err := f.update(func(s *State) error {
+		r = Result{} // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}

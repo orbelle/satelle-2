@@ -299,6 +299,7 @@ func (s *State) trainOf(it *Item) (kernel.Flow, kernel.Station, error) {
 func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
+		out = nil // a stale-head retry starts over (transact)
 		if !s.Blank || s.Policy == nil {
 			return errors.New("a train needs a ledger created by satelle init with an applied policy")
 		}
@@ -354,6 +355,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
+		out = nil // a stale-head retry starts over (transact)
 		if err := s.trainDriver(actor); err != nil {
 			return err
 		}
