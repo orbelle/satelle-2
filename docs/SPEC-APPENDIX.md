@@ -767,12 +767,13 @@ a freeze.
 Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/ or site/; cmd/satelle-dev
 imports nothing under driver/, gate/, hook/, gitx/, tui/ or site/; cmd/satelle-site imports only site/, web/assets/
 and the standard library (the help text is generated into site/ at build time), so it can hold no ledger, session or
-secret. Both import ledger/, protocol/, policy/ and frame/, so a
-protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
+secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
+them), so a protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
 its handler becomes protocol/.
 
 Releases: satelle takes the module's tags (v2.x.y, so go install works) and ships per-platform binaries;
-satelle-dev is tagged satelle-dev/vX.Y.Z and ships its binary or container image. Each has its own version stamp,
+satelle-dev is tagged satelle-dev/vX.Y.Z and ships its binary or container image; satelle-site is tagged
+satelle-site/vX.Y.Z and ships its container image (SPEC 17.1). Each has its own version stamp,
 changelog and artifact digest, and release evidence binds the exact commit. /v1 replies carry {protocol: N}; a
 client and a hub with different N refuse each other with both versions named; CI runs the current satelle against
 the last released satelle-dev, and the reverse.
