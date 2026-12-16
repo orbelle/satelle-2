@@ -400,7 +400,7 @@ Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker
 | 14 Delivery, goals | delivery.go isolation verdicts (194-240) and coverage; dispatch.go:71-72 idles while a candidate is held | Candidates on Git branches with trigger and lock; reuse the verdicts; extract a culprit and rebuild below min; replace a held candidate instead of idling; land by release pull request |
 | 15 Andon | factory/decision.go: four modes, scopes, receipts (48-67) | requests.toml, request files, screening with rounds, caps, waiting state |
 | 16 Monitor | cmd/satelle/views.go: a report only (37-57) | satelle tui and --json frame |
-| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (public pages, auth, factories, web UI, hosted /v1, MCP; SPEC 17.4); shared ledger and protocol packages; separate release identities (appendix J) |
+| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (auth, factories, web UI, hosted /v1, MCP; SPEC 17.4), with the public pages in cmd/satelle-site (decision 17); shared ledger and protocol packages; separate release identities (appendix J) |
 | 18 CLI | main.go: init, install-hook, hook, agent-hooks, check-agent, bind-agent, commission, diagnose, configure, example, commission-example, do, status, report, work, preview, stage, rollback | The section 18 set. Removed: do, bind-agent, install-hook, agent-hooks, check-agent, example, commission-example, configure, commission, diagnose, report, work -adapter, preview, stage, rollback |
 | doctor | factory/adopt.go previews, stages and rolls back schema 1 to 2 adoption (29-39); no doctor checks | doctor checks and --fix for machine-local repairs; no adoption of v2.1 state (G13 proposed for removal, decision 4) |
 
@@ -751,7 +751,8 @@ One Go module, github.com/orbelle/satelle/v2. Packages move from today's tree as
 a freeze.
 
     cmd/satelle/       binary satelle: the CLI, serve (local hub and driver), work, tui, hooks
-    cmd/satelle-dev/   binary satelle-dev: public pages, auth, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
+    cmd/satelle-dev/   binary satelle-dev: signed-out page, auth, /account, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
+    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics rendered at build time (SPEC 17.4.2)
     kernel/            workflow interpreter, Diagnose, validate errors and advisories (no I/O)
     ledger/            store, events, hash chain, snapshot fold, blobs (from factory/store.go)
     protocol/          /v1 types, handler, client, credentials, protocol version (from pool/)
@@ -760,9 +761,13 @@ a freeze.
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
+    site/              satelle-site only: page handlers and the build-time help render
+    web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site
 
-Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/; cmd/satelle-dev
-imports nothing under driver/, gate/, hook/, gitx/ or tui/. Both import ledger/, protocol/, policy/ and frame/, so a
+Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/ or site/; cmd/satelle-dev
+imports nothing under driver/, gate/, hook/, gitx/, tui/ or site/; cmd/satelle-site imports only site/, web/assets/
+and the standard library (the help text is generated into site/ at build time), so it can hold no ledger, session or
+secret. Both import ledger/, protocol/, policy/ and frame/, so a
 protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
 its handler becomes protocol/.
 

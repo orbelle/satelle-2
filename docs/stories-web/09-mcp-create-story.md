@@ -6,19 +6,20 @@
 
 ## Acceptance criteria
 
-1. Given create_story(factory, title, intent, acceptance, member?, workflow?, tags?, category?, supersedes?) with scope satelle.write, then the server composes an A.2 story body and applies story.new as the principal the account is bound to, through the same entry as the web (06).
-2. Given a principal without role intake, or a grant of scope satelle.read only, then the call is refused and nothing is written.
-3. Given the member rules of SPEC 17.4.6 (one member is the default; otherwise required and declared), then an ambiguous or undeclared member is refused, listing the declared members.
+1. Given create_story(factory, title, intent, acceptance, member?, workflow?, tags?, category?) with scope satelle.write, then the server fills a factory.StoryFile directly (as in 06: Source "-", ID, Origin, State and Revision empty) and applies story.new as the principal the account is bound to, through the same entry as the web (06). There is no supersedes argument (A.2 and factory.StoryFile have none); an unknown argument is refused.
+2. Given a principal without role intake, then the call is refused with a tool error and nothing is written; given a grant of scope satelle.read only, then HTTP 403 insufficient_scope (07b) and nothing is written.
+3. Given the member rules of SPEC 17.4.6 (with an applied policy, one member is the default and otherwise a declared member is required; with none, an omitted member is "self"), then an ambiguous or undeclared member is refused, listing the declared members.
 4. Given an applied policy, then the story is placed and its start gate runs at the hub; the result names id, state, station and any shape findings; given none, it is recorded unplaced.
-5. Given the event, then it names the principal, actor kind person, host "mcp", session the grant id, and the client's name in its evidence.
-6. Given the same content twice, then the second is refused as already raised.
-7. Given supersedes naming an existing story, then the new story records it; the old one is not changed (the owner cancels it with `satelle story cancel --superseded-by`).
-8. Given tools/list, then no tool updates, moves, attaches to, cancels or answers anything.
-9. `go test -race -count=1 ./...` and `go vet ./...` pass.
+5. Given the event, then it names the principal, actor kind person, host "mcp" and session the grant id (factory.Origin); the client's name is not written to the ledger, and `satelle hub grants ls` resolves the session to the client from the kept grant record.
+6. Given a grant revoked, narrowed to drop the factory, or the account unbound between the call's start and the write, then the guard re-check under the store lock refuses and nothing is written.
+7. Given the same content twice, then the second is refused as already raised.
+8. Given a story that replaces another, then nothing in create_story links them; the owner links them by cancelling the old one with `satelle story cancel OLD --superseded-by NEW`, and get_guide says so.
+9. Given tools/list, then no tool updates, moves, attaches to, cancels or answers anything.
+10. `go test -race -count=1 ./...` and `go vet ./...` pass.
 
 ## Files likely touched
 
-`server/mcp/`, `hub/` (in-process command entry, from 06).
+`server/mcp/`, `hub/` (in-process command entry and guard re-check, from 06).
 
 ## Out of scope
 
