@@ -4,11 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -48,6 +50,7 @@ func doctorCommand(args []string, g globals) error {
 		if err != nil {
 			return err
 		}
+		printReload(os.Stdout, opts.Policy.Driver)
 		for _, tip := range policy.MainTips(repo, applied.Branch) {
 			if tip != applied.Revision {
 				fmt.Printf("drift: %s tip %s differs from applied policy %s\n", applied.Branch, tip, applied.Revision)
@@ -60,5 +63,19 @@ func doctorCommand(args []string, g globals) error {
 		}
 		return doctorAgents(os.Stdout, repo, opts.Policy, *live, *timeout)
 	}
-	return hook.Doctor(os.Stdout, opts, probes)
+	err = hook.Doctor(os.Stdout, opts, probes)
+	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
+		fmt.Println(line)
+	}
+	return err
+}
+
+// printReload prints the applied policy's effective [driver] reload and
+// whether it is the default or declared, and warns when serve would keep
+// running its old build after its executable is rebuilt or updated.
+func printReload(w io.Writer, d kernel.Driver) {
+	fmt.Fprintf(w, "reload: %s\n", d.ReloadSummary())
+	if !d.ReloadsOn(kernel.ReloadBinary) {
+		fmt.Fprintln(w, "warning: [driver] reload does not list binary: satelle serve keeps running its old build after its executable is rebuilt or updated, while the CLI and hooks run the new one; add \"binary\" or remove reload to use the default")
+	}
 }

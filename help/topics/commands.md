@@ -75,6 +75,9 @@ Harness (satelle help hooks)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
     satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
+    satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
+                                                   holds (one line each; writes no ledger; commit the removal)
+    satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON
                                                    the owner closes a parked or waiting story whose work reached
@@ -112,11 +115,20 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    it starts nothing new, renews each live session's lease once,
                                                    leaves the sessions running for the next serve to adopt and
                                                    exits 0.
-                                                   With [driver] reload it re-executes itself between sweeps
+                                                   By default ([driver] reload unset: binary and policy; reload
+                                                   = [] opts out) it re-executes itself between sweeps
                                                    when its executable's content changes (binary) or the applied
                                                    restart changes (policy), after verifying the new file and
                                                    letting the train pass and reviews settle; live sessions are
-                                                   handed over, not stopped (satelle help workflows)
+                                                   handed over, not stopped (satelle help workflows).
+                                                   One serve runs per factory per host: it claims runtime
+                                                   serve.lock (a lock the kernel releases however serve ends, so a
+                                                   killed serve's files never block the next). A second satelle
+                                                   serve, with or without --once, exits non-zero before its first
+                                                   sweep, naming the running serve's pid; that serve and its
+                                                   sessions carry on. To restart a serve use satelle serve --drain,
+                                                   or satelle service restart when a unit runs it. A reload keeps
+                                                   the claim through the re-execution
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
                                                    exits 0 once its sessions, reviews and train pass finish (an
