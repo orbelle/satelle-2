@@ -33,6 +33,7 @@ import (
 // fast-forward push of the tested revision. No forge, no pull request.
 
 const trainCheck = "#!/bin/sh\n" +
+	"if [ -n \"$TRAIN_ORDER\" ]; then if [ -e broken ]; then echo check-broken; else echo check-clean; fi >> \"$TRAIN_ORDER\"; fi\n" +
 	"if [ -e broken ]; then echo 'SATELLE-FINDING broken-file the tree holds broken'; exit 1; fi\n" +
 	"if [ -e left ] && [ -e right ]; then echo 'SATELLE-FINDING pair left and right clash'; exit 1; fi\n" +
 	"if [ -e slow ]; then sleep 30; fi\n"
