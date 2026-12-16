@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -331,4 +332,55 @@ func (p Process) reviewerAgents() map[string]bool {
 		}
 	}
 	return out
+}
+
+// LaunchPlaceholders lists the placeholders a launch template may use: the
+// judge runner's for a reviewer, the driver's for a performer (doctor
+// --agents expands a template with exactly these).
+func LaunchPlaceholders(reviewer bool) []string {
+	if reviewer {
+		return slices.Clone(judgeVars)
+	}
+	return slices.Clone(performerVars)
+}
+
+// UnexpandedPlaceholders returns the placeholders left in argv.
+func UnexpandedPlaceholders(argv []string) []string {
+	var out []string
+	for _, arg := range argv {
+		for _, ph := range launchPlaceholder.FindAllString(arg, -1) {
+			if !slices.Contains(out, ph) {
+				out = append(out, ph)
+			}
+		}
+	}
+	return out
+}
+
+// ReviewerAgents names every agent the judge runner may launch (see
+// reviewerAgents).
+func (p Process) ReviewerAgents() map[string]bool { return p.reviewerAgents() }
+
+// ClaudeReviewLaunch is a Claude reviewer's launch as the judge runner runs
+// it: --settings is additive, so Satelle supplies --setting-sources user and
+// --settings {settings} itself, before any -- separator, keeping the A.1
+// placeholder; a template that sets either itself is refused.
+func ClaudeReviewLaunch(launch []string) ([]string, error) {
+	if len(launch) == 0 {
+		return nil, errors.New("missing Claude launch argv")
+	}
+	args := []string{launch[0], "--setting-sources", "user", "--settings", "{settings}"}
+	for rest := launch[1:]; len(rest) > 0; rest = rest[1:] {
+		switch {
+		case len(rest) > 1 && rest[0] == "--settings" && rest[1] == "{settings}":
+			rest = rest[1:]
+		case rest[0] == "--settings={settings}":
+		case rest[0] == "--settings", strings.HasPrefix(rest[0], "--settings="),
+			rest[0] == "--setting-sources", strings.HasPrefix(rest[0], "--setting-sources="):
+			return nil, errors.New("Satelle supplies Claude review settings and setting sources")
+		default:
+			args = append(args, rest[0])
+		}
+	}
+	return args, nil
 }
