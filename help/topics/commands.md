@@ -99,7 +99,15 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    when its executable's content changes (binary) or the applied
                                                    restart changes (policy), after verifying the new file and
                                                    letting the train pass and reviews settle; live sessions are
-                                                   handed over, not stopped (satelle help workflows)
+                                                   handed over, not stopped (satelle help workflows).
+                                                   One serve runs per factory per host: it claims runtime
+                                                   serve.lock (a lock the kernel releases however serve ends, so a
+                                                   killed serve's files never block the next). A second satelle
+                                                   serve, with or without --once, exits non-zero before its first
+                                                   sweep, naming the running serve's pid; that serve and its
+                                                   sessions carry on. To restart a serve use satelle serve --drain,
+                                                   or satelle service restart when a unit runs it. A reload keeps
+                                                   the claim through the re-execution
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
                                                    exits 0 once its sessions, reviews and train pass finish (an
