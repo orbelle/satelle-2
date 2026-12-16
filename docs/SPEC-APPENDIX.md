@@ -139,7 +139,14 @@ back by story new); state and revision (only state = "done" with the landed comm
 only by the owner). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
 story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
 or content is already in the ledger, and writes the minted id into the front matter; on a ledger that lacks the
-id a file carries, the story is raised under it.
+id a file carries, the story is raised under it. The tracked story directory (.satelle/stories) holds active and
+backlog stories: satelle story archive [--dry-run] [ID...] deletes from the working tree the files of done and
+cancelled stories that still hold their story (its id, or content matching the recorded digest), one line per
+file, writing nothing to the ledger (the person or the orchestrator commits the removal); satelle story export
+ID [--out FILE] writes a story file from the ledger (front matter, the body as raised, or each field as its
+section with criteria numbered) that parses back to the item's fields and criteria. A path stays raised after
+its file is archived: story new refuses a new file there, naming the archived item. doctor reports finished
+stories' files still present as an advisory.
 
 ### A.3 The jidoka-delivery workflow and gates (sections 6, 11, 12)
 
