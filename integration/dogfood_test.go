@@ -29,7 +29,7 @@ func fakeV1(t *testing.T) (dir, marker string) {
 	dir = testutil.TempDir(t)
 	marker = filepath.Join(dir, "ran-hook")
 	script := "#!/bin/sh\ncase \"$1\" in\nversion) echo 'satelle 1.0.332 (commit b7dd43140273)';;\nhook) : > '" + marker + "'; echo 'Usage: satelle hook ...';;\n*) echo \"satelle: unknown command \\\"$1\\\" for \\\"satelle\\\"\" >&2; exit 1;;\nesac\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "satelle"), []byte(script), 0o755); err != nil {
+	if err := writeLocked(filepath.Join(dir, "satelle"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir, marker
@@ -107,14 +107,14 @@ func TestInstallReportsIgnoredFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ignore), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ignore, []byte(".claude/\n"), 0o644); err != nil {
+	if err := writeLocked(ignore, []byte(".claude/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out := c.satelle(nil, "install", "--harness", "claude")
 	if !strings.Contains(out, ".claude/settings.json is ignored by Git") || strings.Contains(out, "claude.manifest is ignored") {
 		t.Fatalf("install did not report the ignored settings file: %s", out)
 	}
-	if err := os.WriteFile(ignore, nil, 0o644); err != nil {
+	if err := writeLocked(ignore, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out := c.satelle(nil, "install", "--harness", "claude"); strings.Contains(out, "ignored by Git") {
@@ -280,14 +280,15 @@ func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
 	}
 }
 
-// copyExecutable writes a copy of src as dst.
+// copyExecutable writes a copy of src as dst (writeLocked: no fork holds it
+// open, so it runs at once).
 func copyExecutable(t *testing.T, src, dst string) {
 	t.Helper()
 	b, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dst, b, 0o755); err != nil {
+	if err := writeLocked(dst, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -320,7 +321,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	dir := testutil.TempDir(t)
 	calls := filepath.Join(dir, "calls")
 	wrapper := filepath.Join(dir, "satelle")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexec '"+c.bin+"' \"$@\"\n"), 0o755); err != nil {
+	if err := writeLocked(wrapper, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexec '"+c.bin+"' \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
@@ -343,7 +344,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	scripts := testutil.TempDir(t)
 	script := func(name, body string) string {
 		p := filepath.Join(scripts, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		if err := writeLocked(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -419,7 +420,7 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	bin := filepath.Join(testutil.TempDir(t), "satelle")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
+	if err := writeLocked(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()

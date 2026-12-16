@@ -105,7 +105,10 @@ func (x *driverFixture) inProcess(t *testing.T, j driver.Judge) *inProcess {
 	if j == nil {
 		j = driver.NotBuilt{}
 	}
-	p.d = &driver.Driver{Factory: f, Control: x.repo, Judge: j, Bin: x.c.bin, Log: p.log, Tick: 50 * time.Millisecond}
+	// The driver takes its check and review slots in the test's own slot
+	// directory, the one its satelle commands use: never in the process's,
+	// which every parallel test's in-process driver would share.
+	p.d = &driver.Driver{Factory: f, Control: x.repo, Judge: j, Bin: x.c.bin, Log: p.log, Tick: 50 * time.Millisecond, SlotDir: x.c.slots}
 	return p
 }
 
@@ -323,10 +326,10 @@ func TestAStaleSweepCannotAdvanceANewerRevision(t *testing.T) {
 	os.Remove(flaky)
 	s, log := x.until(t, 6, func(s *factory.State) bool { it := s.Items[id]; return it.Station == "unit" && it.Git.Pushed != a })
 	n := len(s.Events)
-	if _, err := gate.RunExpect(t.Context(), f, x.repo, id, stale); !errors.Is(err, gate.ErrStale) {
+	if _, err := gate.RunExpect(gate.WithSlotDir(t.Context(), x.c.slots), f, x.repo, id, stale); !errors.Is(err, gate.ErrStale) {
 		t.Fatalf("the stale run: %v\n%s", err, log)
 	}
-	if _, err := gate.Run(t.Context(), f, x.repo, id, stale.Base, a); err == nil {
+	if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.c.slots), f, x.repo, id, stale.Base, a); err == nil {
 		t.Fatal("A was checked in B's place")
 	}
 	if after := snap(); len(after.Events) != n || after.Items[id].Station != "unit" {

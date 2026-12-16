@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -44,7 +45,7 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+	if err := writeLocked(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -511,4 +512,17 @@ func TestValidateReportsMissingLocalCheckout(t *testing.T) {
 	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "members.local.toml") {
 		t.Fatal(out)
 	}
+}
+
+// writeLocked is os.WriteFile holding syscall.ForkLock for reading, so no
+// process is forked while the file is open for writing. The suite's tests
+// run in parallel and fork constantly: a child forked meanwhile would
+// inherit the write descriptor until it execs, and running the file in that
+// window (a fake agent, hook or copied satelle) fails with "text file busy"
+// (ETXTBSY, golang.org/issue/22315). Every file a test writes goes through
+// it, since most executables are written and then made executable.
+func writeLocked(name string, data []byte, perm os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(name, data, perm)
 }

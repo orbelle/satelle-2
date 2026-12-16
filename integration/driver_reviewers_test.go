@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -205,6 +206,35 @@ func TestMaxReviewersBoundsReviewsAcrossTheDriver(t *testing.T) {
 			t.Fatalf("%s: gates recorded as %v\n%s", id, got, log)
 		}
 	}
+}
+
+// AC2 (sto_b1a7c304): an in-process driver takes its review slots in its
+// test's own slot directory (Driver.SlotDir), not the process's, so the
+// parallel tests' in-process drivers never queue on one another's reviews.
+// With the process scope's only review slot held for the whole run, the
+// driver's review (max_reviewers = 1) still starts and passes: in the
+// process scope it would wait out gate.QueueWait (a minute) and record a
+// queue wait, never launching the reviewer.
+func TestAnInProcessDriverReviewsInItsOwnSlots(t *testing.T) {
+	t.Parallel()
+	x := driverRepo(t, false)
+	x.setReviewers(t, 1)
+	a := x.story(t, "reviewed beside a held process slot", "")
+	x.toApproval(t, a)
+
+	held, err := gate.AcquireReviewWithin(t.Context(), 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	p := x.inProcess(t, nil)
+	p.d.Judge = nil
+	p.d.RetryWait = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { x.release(t, a); cancel(); p.d.Wait() }()
+	p.sweepUntil(t, ctx, "the review session", 30*time.Second, func(*factory.State) bool { return len(reviewCalls(x, a)) >= 1 })
+	x.release(t, a)
+	p.sweepUntil(t, ctx, "the review to pass", 60*time.Second, func(s *factory.State) bool { return s.Items[a].Done })
 }
 
 // AC3: satelle validate fails on a negative [driver] max_reviewers and

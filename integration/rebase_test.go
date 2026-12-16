@@ -41,6 +41,7 @@ type rebaseFixture struct {
 	f                         *factory.Factory
 	d                         *driver.Driver
 	log                       *strings.Builder
+	slots                     string // the test's own gate slot directory
 }
 
 func rebaseRepo(t *testing.T) *rebaseFixture {
@@ -53,8 +54,9 @@ func rebaseRepo(t *testing.T) *rebaseFixture {
 func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, principals map[string]kernel.Principal) *rebaseFixture {
 	t.Helper()
 	// The fixture identity is the process's (TestMain); the train runs in
-	// process under the suite's own gate slot, so the test may run in parallel.
+	// process under the test's own gate slots, so the test may run in parallel.
 	x := &rebaseFixture{t: t, root: t.TempDir(), log: &strings.Builder{}}
+	x.slots = t.TempDir()
 	x.origin = filepath.Join(x.root, "origin.git")
 	git(t, x.root, "init", "-q", "--bare", "-b", "main", x.origin)
 	x.repo = filepath.Join(x.root, "app")
@@ -106,7 +108,7 @@ func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, prin
 		t.Fatal(err)
 	}
 	x.f = f
-	x.d = &driver.Driver{Factory: f, Control: x.repo, Log: x, Installed: func([]string) bool { return false }}
+	x.d = &driver.Driver{Factory: f, Control: x.repo, Log: x, Installed: func([]string) bool { return false }, SlotDir: x.slots}
 	return x
 }
 
@@ -164,7 +166,7 @@ func (x *rebaseFixture) codedWith(title string, files map[string]string, actor s
 	if _, err := x.f.Present(actor, id, epoch, rev); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate.Run(t.Context(), x.f, x.repo, id, w.Base, rev); err != nil {
+	if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.slots), x.f, x.repo, id, w.Base, rev); err != nil {
 		t.Fatal(err)
 	}
 	if it := x.state().Items[id]; it.Station != "update" {

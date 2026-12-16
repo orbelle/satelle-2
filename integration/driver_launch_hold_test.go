@@ -86,7 +86,7 @@ func TestAnUnlaunchableReviewerHoldsOnceWithItsReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(agy, b, 0o755); err != nil {
+	if err := writeLocked(agy, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s, log = x.until(t, 4, func(s *factory.State) bool { return s.Items[id].Done })

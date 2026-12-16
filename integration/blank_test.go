@@ -50,12 +50,12 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	}
 	call(false, `{"Op":"submit","ID":"job"}`, "-actor", "worker", "do")
 	cfg, auth := filepath.Join(root, "flows.json"), filepath.Join(root, "authority.json")
-	if err := os.WriteFile(cfg, []byte(`{"Name":"press","Substrate":"workflows","Workflows":{
+	if err := writeLocked(cfg, []byte(`{"Name":"press","Substrate":"workflows","Workflows":{
 		"notes":{"Start":"draft","Stations":{"draft":{"Role":"writer","Next":"ready","Tools":["write"]},"ready":{}}}
 	}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(auth, []byte(`{"machine":{"Roles":["writer"]}}`), 0600); err != nil {
+	if err := writeLocked(auth, []byte(`{"machine":{"Roles":["writer"]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	call(false, "", "-config", cfg, "commission")

@@ -138,14 +138,21 @@ detector (`go test -race -count=1 -timeout 15m -json ./...`) and
 `check-goals` on that run. The train may use `make check` as is: it no
 longer needs to drop `-race` to stay inside its time limit.
 
-On a 16-thread host the race run takes under two minutes, measured while
-other stories were testing on it (load average around 15). It took about
-four minutes before the integration suite ran its tests in parallel. The
-15 minute timeout leaves room for a host that is busier still. The integration package is the longest:
-its tests run in parallel (`t.Parallel()`), each with its own temporary
-directories, gate slot and ports. A test that must change the process
-environment (`t.Setenv`) or that measures a wall-clock budget runs before
-them, on its own. A new integration test should be parallel unless it needs
+On a 16-thread host the race run took 96 seconds, against 291 seconds before
+the integration suite ran its tests in parallel, both measured back to back
+while other factory work kept the load average between 10 and 16;
+[SUITE-TIMING.md](SUITE-TIMING.md) records the totals and the ten slowest
+tests before and after. The 15 minute timeout leaves room for a host that
+is busier still. The integration package is the longest: its tests run in
+parallel (`t.Parallel()`), each with its own temporary directories, ports
+and gate slots. The satelle commands a test runs carry its slot directory
+(`SATELLE_GATE_LOCK` in `cli.env`), and a driver, train or gate run it
+holds in process takes its check and review slots there too
+(`driver.Driver.SlotDir`, `gate.WithSlotDir`), never in the process's
+shared scope. A test that must change the process environment
+(`t.Setenv`) or that measures a wall-clock budget runs before them, on its
+own. A new integration test should be parallel unless it needs
 one of those, should take its environment through the command it runs
-(`cli.env`), and should poll for a condition rather than sleep for a fixed
-time.
+(`cli.env`), should write its files with `writeLocked` (a file written
+while another test forks can fail to run with "text file busy"), and
+should poll for a condition rather than sleep for a fixed time.

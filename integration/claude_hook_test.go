@@ -37,7 +37,7 @@ func newClaudeRepo(t *testing.T) *claudeRepo {
 	}
 	c := &claudeRepo{t: t, bin: bin, root: root}
 	c.git("init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("demo\n"), 0o644); err != nil {
+	if err := writeLocked(filepath.Join(root, "README.md"), []byte("demo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c.satelle(nil, "init")
@@ -153,7 +153,7 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 	if out := c.shim("UserPromptSubmit", "user_prompt_submit.json"); strings.TrimSpace(out) != "" {
 		t.Errorf("context was already delivered: %q", out)
 	}
-	if err := os.WriteFile(filepath.Join(c.root, "notes.txt"), []byte("hello"), 0o644); err != nil {
+	if err := writeLocked(filepath.Join(c.root, "notes.txt"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c.git("add", "notes.txt")
@@ -192,7 +192,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 	// 2. The ledger is unreadable: the hook still exits 0, prints nothing, and notes the gap.
 	state := filepath.Join(runtime, "state.json")
 	good, _ := os.ReadFile(state)
-	if err := os.WriteFile(state, []byte("{corrupt"), 0o600); err != nil {
+	if err := writeLocked(state, []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out := c.shim("SessionStart", "session_start.json"); strings.TrimSpace(out) != "" {
@@ -209,7 +209,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("garbage input: %v %q", err, out)
 	}
 	// 4. The next healthy run records every gap.
-	if err := os.WriteFile(state, good, 0o600); err != nil {
+	if err := writeLocked(state, good, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c.shim("SessionStart", "session_start.json")
@@ -234,7 +234,7 @@ func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+		if err := writeLocked(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,7 +302,7 @@ func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+		if err := writeLocked(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -322,10 +322,10 @@ func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
 		t.Fatalf("a sidecar exists: %v", err)
 	}
 	// A harness that cannot be regenerated never fails the apply.
-	if err := os.WriteFile(filepath.Join(c.root, ".claude", "settings.json"), []byte("{not json"), 0o644); err != nil {
+	if err := writeLocked(filepath.Join(c.root, ".claude", "settings.json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(c.root, "NOTES.md"), []byte("next\n"), 0o644); err != nil {
+	if err := writeLocked(filepath.Join(c.root, "NOTES.md"), []byte("next\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c.git("add", "NOTES.md")
@@ -352,7 +352,7 @@ func TestClaudeHookJudgesLargeWrite(t *testing.T) {
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755)
-		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+		if err := writeLocked(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

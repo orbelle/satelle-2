@@ -46,6 +46,7 @@ type trainFixture struct {
 	now                atomic.Int64
 	log                *strings.Builder
 	mu                 sync.Mutex
+	slots              string // the test's own gate slot directory
 }
 
 func (x *trainFixture) Write(p []byte) (int, error) {
@@ -73,8 +74,8 @@ func trainRepo(t *testing.T, min int, land string) *trainFixture {
 func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string) *trainFixture {
 	t.Helper()
 	// The fixture identity is the process's (TestMain); the train runs in
-	// process under the suite's own gate slot, so the test may run in parallel.
-	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}}
+	// process under the test's own gate slots, so the test may run in parallel.
+	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, slots: t.TempDir()}
 	x.now.Store(time.Now().UnixMilli())
 	x.origin = filepath.Join(x.root, "origin.git")
 	git(t, x.root, "init", "-q", "--bare", "-b", "main", x.origin)
@@ -179,7 +180,7 @@ func (x *trainFixture) approve(f *factory.Factory, title string, files map[strin
 	if _, err := f.Present("dev", id, epoch, rev); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate.Run(t.Context(), f, x.repo, id, w.Base, rev); err != nil {
+	if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.slots), f, x.repo, id, w.Base, rev); err != nil {
 		t.Fatal(err)
 	}
 	x.now.Add(1000) // arrivals in order
@@ -196,7 +197,7 @@ func (x *trainFixture) train(ledger driver.TrainLedger, actor, control string) *
 
 func (x *trainFixture) sweep(tr *driver.Train) {
 	x.t.Helper()
-	if err := tr.Sweep(x.t.Context()); err != nil {
+	if err := tr.Sweep(gate.WithSlotDir(x.t.Context(), x.slots)); err != nil {
 		x.t.Fatalf("sweep: %v\n%s", err, x.logged())
 	}
 }

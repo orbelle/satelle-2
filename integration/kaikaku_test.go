@@ -203,7 +203,7 @@ func copyPack(t *testing.T, name, dest string) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0644)
+		return writeLocked(target, data, 0644)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestSubstrateStoryLandsAndApplies(t *testing.T) {
 	c := newCLI(t)
 	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	script := filepath.Join(t.TempDir(), "reviewer")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
+	if err := writeLocked(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {
@@ -448,7 +448,7 @@ func presentStory(t *testing.T, c *cli, f *factory.Factory, repo, project, root,
 func runPresented(t *testing.T, c *cli, f *factory.Factory, repo, project, id, want string) {
 	t.Helper()
 	p := presentedOf(t, project, id)
-	results, err := gate.Run(t.Context(), f, repo, id, p.Base, p.Revision)
+	results, err := gate.Run(gate.WithSlotDir(t.Context(), c.slots), f, repo, id, p.Base, p.Revision)
 	if err != nil {
 		t.Fatalf("%s: %v", id, err)
 	}

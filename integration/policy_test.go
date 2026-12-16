@@ -61,7 +61,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	}
 	// Replace delivery.toml with a runnable workflow (without unbuilt plan/pr)
 	// to exercise committed vs working-tree validation and --plan.
-	if err := os.WriteFile(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
+	if err := writeLocked(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("init", "-q")
@@ -80,7 +80,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	}
 	write := func(path, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(project, path), []byte(content), 0600); err != nil {
+		if err := writeLocked(filepath.Join(project, path), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

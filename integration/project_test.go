@@ -20,7 +20,7 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	root := testutil.TempDir(t)
 	write := func(path, text string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		if err := writeLocked(path, []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
