@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
@@ -28,15 +29,24 @@ import (
 )
 
 // Config is satelle-dev's configuration. Every field but Data, TokenFiles,
-// HTTP and Log comes from a SATELLE_DEV_* variable (FromEnv).
+// ImportAuthFiles, HTTP and Log comes from a SATELLE_DEV_* variable
+// (FromEnv).
 type Config struct {
 	Data       string // the volume: the ledger, and auth/ beside it
 	TokenFiles bool   // also accept the volume's hub token files
 
+	// DatabaseURL (SATELLE_DEV_DATABASE_URL, a secret) keeps the sign-in
+	// records in that Postgres database instead of the volume's auth/
+	// files. Its password never appears in a log line or error.
+	DatabaseURL string
+	// ImportAuthFiles copies the volume's auth/ files into the database
+	// once, at the first start with DatabaseURL.
+	ImportAuthFiles bool
+
 	BaseURL        string // SATELLE_DEV_BASE_URL, an origin
 	Issuer         string // SATELLE_DEV_OIDC_ISSUER
 	ClientID       string // SATELLE_DEV_OIDC_CLIENT_ID
-	ClientSecret   string // SATELLE_DEV_OIDC_CLIENT_SECRET, the only secret
+	ClientSecret   string // SATELLE_DEV_OIDC_CLIENT_SECRET, a secret
 	Namespace      string // SATELLE_DEV_OIDC_NAMESPACE
 	OwnerEmail     string // SATELLE_DEV_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
@@ -55,6 +65,7 @@ func FromEnv(getenv func(string) string) Config {
 		Namespace:      strings.TrimSpace(getenv("SATELLE_DEV_OIDC_NAMESPACE")),
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
+		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
 	}
 }
 
@@ -89,6 +100,9 @@ type Server struct {
 	// volume held a ledger at start.
 	Claim *hub.Claim
 }
+
+// Close releases the sign-in store's database connections, if any.
+func (s *Server) Close() error { return s.Store.Close() }
 
 // AwaitingOwner reports whether the volume still awaits its owner's seed or
 // init.
@@ -148,8 +162,10 @@ func OpenFactory(data string) (*factory.Factory, error) {
 // auth/ ignored) awaits its owner: the first verified sign-in with the
 // owner email binds the pending owner, every /v1 route but seed and init
 // answers 503 awaiting owner, and only the pending owner seeds or inits it.
-// SATELLE_SEED_TOKEN is never read.
-func New(cfg Config) (*Server, error) {
+// SATELLE_SEED_TOKEN is never read. With DatabaseURL the sign-in records
+// are kept in Postgres (openDatabase); a database that cannot be reached is
+// an error, never a fallback to the files.
+func New(cfg Config) (_ *Server, err error) {
 	logger := cfg.Log
 	if logger == nil {
 		logger = log.New(os.Stderr, "", log.LstdFlags)
@@ -188,10 +204,23 @@ func New(cfg Config) (*Server, error) {
 			return nil, errors.New("an empty volume awaits its owner: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
 		}
 	}
-	store, err := auth.Open(filepath.Join(cfg.Data, hub.AuthDir))
+	authDir := filepath.Join(cfg.Data, hub.AuthDir)
+	var store *auth.Store
+	if cfg.DatabaseURL != "" {
+		store, err = openDatabase(cfg, authDir, logger)
+	} else if cfg.ImportAuthFiles {
+		err = errors.New("--import-auth-files imports into the database: set SATELLE_DEV_DATABASE_URL")
+	} else {
+		store, err = auth.Open(authDir)
+	}
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			store.Close()
+		}
+	}()
 	if f == nil {
 		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
@@ -275,4 +304,58 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.Handle("/v1/", v1)
 	return &Server{Handler: mux, Factory: f, Store: store, SignIn: signIn, Claim: claim}, nil
+}
+
+// openDatabase opens the sign-in records in the Postgres database of
+// cfg.DatabaseURL, migrating its schema, and settles the volume's auth/
+// files: imported once with cfg.ImportAuthFiles, ignored once imported,
+// and otherwise a refusal to start, since serving from an empty database
+// would silently drop every account, binding and grant they hold.
+func openDatabase(cfg Config, authDir string, logger *log.Logger) (*auth.Store, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf)
+	if err != nil {
+		return nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+	}
+	if err := importAuthFiles(store, authDir, cfg.ImportAuthFiles, logger); err != nil {
+		store.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logger) error {
+	present, err := auth.HasFiles(dir)
+	if err != nil {
+		return err
+	}
+	at, imported, err := store.Imported()
+	if err != nil {
+		return err
+	}
+	switch {
+	case imported:
+		if present || flag {
+			logger.Printf("the auth files under %s were imported into the database at %s; they are not read or imported again", dir, at.Format(time.RFC3339))
+		}
+		return nil
+	case !present:
+		if flag {
+			logger.Printf("--import-auth-files: %s holds no sign-in records to import", dir)
+		}
+		return nil
+	case !flag:
+		return fmt.Errorf("%s holds sign-in records as files and SATELLE_DEV_DATABASE_URL is set: pass --import-auth-files to copy them into the database once, or remove the files", dir)
+	}
+	n, err := store.ImportFiles(dir)
+	if errors.Is(err, auth.ErrImported) {
+		logger.Printf("the auth files under %s were imported by another machine; not importing again", dir)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("import the auth files under %s: %w", dir, err)
+	}
+	logger.Printf("imported the auth files under %s into the database in one transaction: %s; the files are left in place", dir, n)
+	return nil
 }

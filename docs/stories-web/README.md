@@ -2,8 +2,9 @@
 
 Delivery order for SPEC 17.4. Each story is small enough for one coding session, ships on its own and leaves the
 server working. Sign-in (docs/stories-login/) comes first; these need its stories 01 to 04, and story 07 needs story 02
-(refresh and revocation). Every story works on today's single-volume store; Postgres is story 08 of
-docs/stories-login/ and changes no route or tool here.
+(refresh and revocation). Every story works on either ledger store: the single volume, or Postgres and Tigris for
+the hosted satelle-dev (SPEC 22.4); many factories are story 08 of docs/stories-login/, and neither changes a route or
+tool here.
 
 The public site and the server are two binaries from this repository, deployed as two Fly apps (SPEC decision 17):
 satelle-site is public and stateless, the server (satelle-dev) holds sign-in, the hub, the signed-in web UI, the

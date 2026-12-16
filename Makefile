@@ -1,4 +1,4 @@
-.PHONY: build build-server build-site dist dist-server test release-check check
+.PHONY: build build-server build-site dist dist-server test test-postgres release-check check
 .DEFAULT_GOAL := test
 
 VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -29,16 +29,23 @@ dist-server:
 test:
 	go test -count=1 ./...
 
+# test-postgres runs the Postgres tests (the sign-in store) against
+# SATELLE_TEST_POSTGRES_URL, or else a throwaway postgres:17-alpine container
+# on a free port, removed afterwards (README, Local checks).
+test-postgres:
+	go run ./cmd/with-postgres go test -count=1 ./internal/pgtest ./server/...
+
 release-check:
 	go run ./cmd/check-goals
 
 # check runs what the forge runs (gofmt, vet, JSON test run, check-goals) and
-# exits non-zero on the first failure.
+# exits non-zero on the first failure. The test run gets Postgres as
+# test-postgres does.
 check:
 	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }
 	go vet ./...
 	@out=$$(mktemp); trap 'rm -f "$$out"' EXIT; \
-	go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; \
+	go run ./cmd/with-postgres go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; \
 		echo "failed tests and packages:" >&2; \
 		grep -E '"Action":"fail"' "$$out" | cut -c1-300 | head -40 >&2; \
 		echo "failure output:" >&2; \
