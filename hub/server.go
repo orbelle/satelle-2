@@ -30,6 +30,9 @@ type Server struct {
 	// Auth maps a bearer to a principal; nil means the token files of
 	// Factory.Dir, as satelle hub serve has always done.
 	Auth Authenticator
+	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
+	// nil answers 404 there.
+	Grants Grants
 }
 
 func (h Server) authenticator() Authenticator {
@@ -90,6 +93,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
 		rep.State = s
+	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
+		rep.Identity = identity(s, actor, h.credentialKind(token))
+	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):
+		if status, message := h.serveGrants(r, s, actor, token, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/events" && r.Method == "GET":
 		q := r.URL.Query()
 		after, err := strconv.ParseUint(q.Get("after"), 10, 64)

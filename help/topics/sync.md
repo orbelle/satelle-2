@@ -17,7 +17,9 @@ FORMAT
     satelle hub init URL [--ca FILE]           # sign-in hub awaiting its owner, no local ledger: start it blank
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
-    satelle logout [URL] [--as PRINCIPAL]          # delete that hubs.toml entry
+    satelle logout [URL] [--as PRINCIPAL]          # revoke the grant at the hub, delete that hubs.toml entry
+    satelle whoami                             # hub URL, principal, kind and roles
+    satelle hub grants ls | rm ID              # sign-in grants (owner: all; a person: their own)
     satelle sync                               # pull now, replay pending observations
     satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
 
@@ -30,7 +32,8 @@ EXAMPLE
 A hosted hub (satelle-dev) takes sign-in instead of token files: satelle login URL opens the browser, stores
 the credential in $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600) and, in a control checkout not yet joined,
 joins it with auth = "login" in hub.local.toml and no token file. The bearer is, in order: SATELLE_TOKEN_FILE,
-the sign-in credential, then hub.local.toml's token file. On an empty volume satelle-dev awaits its owner: the
+the sign-in credential, then hub.local.toml's token file. Access tokens last 1h: on a 401 the CLI refreshes once
+under a lock on hubs.toml.lock (refresh tokens rotate and lapse after 30 days unused) and retries. On an empty volume satelle-dev awaits its owner: the
 first verified sign-in with SATELLE_DEV_OWNER_EMAIL binds SATELLE_DEV_OWNER_PRINCIPAL, every /v1 route but seed
 and init answers 503 awaiting owner, and login stores the credential without joining. The owner then runs
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is

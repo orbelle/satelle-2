@@ -49,9 +49,12 @@ type Binding struct {
 }
 
 // Grant is what a bearer or session stands for. Only its SHA-256 names it.
+// An access token names its sign-in grant (ID), whose record under grants/
+// must be live for the token to authenticate.
 type Grant struct {
 	Account string    `json:"account"`
 	Kind    string    `json:"kind"`
+	ID      string    `json:"grant,omitempty"`
 	Created time.Time `json:"created"`
 	Expires time.Time `json:"expires"`
 }
@@ -68,19 +71,22 @@ type Code struct {
 	Expires     time.Time `json:"expires"`
 }
 
-// Token prefixes: an access token, a browser session and a CLI
-// authorization code.
+// Token prefixes: an access token, a refresh token, a browser session and
+// a CLI authorization code.
 const (
 	AccessPrefix  = "sdat_"
+	RefreshPrefix = "sdrt_"
 	SessionPrefix = "sdss_"
 	CodePrefix    = "sdac_"
 )
 
-// AccessTTL is how long a sign-in access token lasts (not refreshed in
-// this slice; story 02). SessionTTL is a browser session's life.
+// AccessTTL is how long a sign-in access token lasts; RefreshIdle is how
+// long a refresh token may lie unused before it lapses (each use rotates
+// it). SessionTTL is a browser session's life.
 const (
-	AccessTTL  = 12 * time.Hour
-	SessionTTL = 12 * time.Hour
+	AccessTTL   = time.Hour
+	RefreshIdle = 30 * 24 * time.Hour
+	SessionTTL  = 12 * time.Hour
 )
 
 // Store holds accounts, bindings, sessions and tokens under Dir (the
@@ -93,7 +99,7 @@ type Store struct {
 
 // Open creates the store's directories (mode 0700) under dir.
 func Open(dir string) (*Store, error) {
-	for _, sub := range []string{"accounts", "bindings", "tokens", "sessions", "codes"} {
+	for _, sub := range []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			return nil, err
 		}
@@ -245,10 +251,17 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 	return true, s.write(filepath.Join(s.Dir, "bindings", account+".json"), b)
 }
 
-// IssueToken mints an opaque access token for an account, stored only as
-// its SHA-256. The CLI's token endpoint (/oauth/token) issues through it.
+// IssueToken starts a grant of kind for an account with one opaque access
+// token (ttl) and no refresh token, stored only as its SHA-256. The CLI's
+// token endpoint issues through IssueGrant, which adds a refresh token.
 func (s *Store) IssueToken(account, kind string, ttl time.Duration) (string, error) {
-	return s.issue("tokens", AccessPrefix, account, kind, ttl)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, err := s.newGrant(account, kind, "")
+	if err != nil {
+		return "", err
+	}
+	return s.issueAccess(g, ttl)
 }
 
 // IssueCode mints a single-use CLI authorization code for c (CodeTTL),
@@ -300,12 +313,18 @@ func (s *Store) issue(dir, prefix, account, kind string, ttl time.Duration) (str
 	if !validKey(account) {
 		return "", errors.New("grant needs an account")
 	}
+	return s.issueRecord(dir, prefix, Grant{Account: account, Kind: kind}, ttl)
+}
+
+// issueRecord mints a secret of prefix and writes g, stamped now and
+// expiring after ttl, under dir by the secret's SHA-256.
+func (s *Store) issueRecord(dir, prefix string, g Grant, ttl time.Duration) (string, error) {
 	secret, err := newSecret(prefix)
 	if err != nil {
 		return "", err
 	}
 	now := s.now().UTC()
-	g := Grant{Account: account, Kind: kind, Created: now, Expires: now.Add(ttl)}
+	g.Created, g.Expires = now, now.Add(ttl)
 	if err := s.write(filepath.Join(s.Dir, dir, digest(secret)+".json"), g); err != nil {
 		return "", err
 	}
@@ -332,11 +351,12 @@ func (s *Store) Session(secret string) (string, error) {
 	return g.Account, err
 }
 
-// Authenticate is the hub.Authenticator of sign-in tokens: a live token
-// whose account is bound authenticates as its principal; a live token of an
-// unbound account is hub.ErrNotMember; anything else hub.ErrUnauthenticated.
+// Authenticate is the hub.Authenticator of sign-in tokens: a live token of
+// a live grant whose account is bound authenticates as its principal; a
+// live token of an unbound account is hub.ErrNotMember; anything else
+// (unknown, expired, or its grant revoked) hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
-	g, err := s.grant("tokens", AccessPrefix, bearer)
+	g, err := s.access(bearer)
 	if err != nil {
 		return "", err
 	}

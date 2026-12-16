@@ -26,6 +26,7 @@ const (
 	ServerMetadataPath    = "/.well-known/oauth-authorization-server"
 	AuthorizePath         = "/oauth/authorize"
 	TokenPath             = "/oauth/token"
+	RevokePath            = "/oauth/revoke"
 
 	// CodeTTL is how long a CLI authorization code may be redeemed.
 	CodeTTL = 60 * time.Second
@@ -61,13 +62,15 @@ func (s *SignIn) ProtectedResource(w http.ResponseWriter, r *http.Request) {
 // ServerMetadata serves the RFC 8414 authorization-server metadata.
 func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                s.Base,
-		"authorization_endpoint":                s.Base + AuthorizePath,
-		"token_endpoint":                        s.Base + TokenPath,
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
+		"issuer":                                     s.Base,
+		"authorization_endpoint":                     s.Base + AuthorizePath,
+		"token_endpoint":                             s.Base + TokenPath,
+		"revocation_endpoint":                        s.Base + RevokePath,
+		"response_types_supported":                   []string{"code"},
+		"grant_types_supported":                      []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":           []string{"S256"},
+		"token_endpoint_auth_methods_supported":      []string{"none"},
+		"revocation_endpoint_auth_methods_supported": []string{"none"},
 	})
 }
 
@@ -163,38 +166,55 @@ func tokenError(w http.ResponseWriter, status int, code, description string) {
 // principal the grant acts as, so the CLI keys its entry before /v1 serves;
 // it is empty for an account bound to no principal of the factory.
 type TokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in"`
-	Principal   string `json:"principal,omitempty"`
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	Principal    string `json:"principal,omitempty"`
 }
 
-// Token is POST /oauth/token for the authorization_code grant. A code
-// redeems once, within 60 seconds, with the code_verifier of its challenge
-// and the client_id, redirect_uri and resource of its authorization
-// request; anything else is invalid_grant. It returns an opaque access token
-// (12h, stored only as its SHA-256) and the bound principal.
-func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
+// tokenForm checks the method and parses a single-valued form, answering
+// the OAuth error itself when it cannot.
+func tokenForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	if r.Method != http.MethodPost {
 		tokenError(w, http.StatusMethodNotAllowed, "invalid_request", "POST only")
-		return
+		return nil, false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
 		tokenError(w, http.StatusBadRequest, "invalid_request", "malformed form")
-		return
+		return nil, false
 	}
-	form := r.PostForm
-	for k, v := range form {
+	for k, v := range r.PostForm {
 		if len(v) != 1 {
 			tokenError(w, http.StatusBadRequest, "invalid_request", "parameter "+k+" repeated")
-			return
+			return nil, false
 		}
 	}
-	if form.Get("grant_type") != "authorization_code" {
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code")
+	return r.PostForm, true
+}
+
+// Token is POST /oauth/token for the authorization_code and refresh_token
+// grants. A code redeems once, within 60 seconds, with the code_verifier of
+// its challenge and the client_id, redirect_uri and resource of its
+// authorization request; anything else is invalid_grant. It starts a grant
+// (kind person, with the optional host_label) and returns an opaque access
+// token (1h) and refresh token, both stored only as SHA-256 digests, and the
+// bound principal. A refresh token redeems once and rotates; see refresh.
+func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
+	form, ok := tokenForm(w, r)
+	if !ok {
+		return
+	}
+	switch form.Get("grant_type") {
+	case "authorization_code":
+	case "refresh_token":
+		s.refresh(w, form)
+		return
+	default:
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token")
 		return
 	}
 	invalid := func(reason string) {
@@ -222,24 +242,88 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 		invalid("code_verifier does not match the challenge")
 		return
 	}
-	principal := ""
-	if b, ok, err := s.Store.Binding(c.Account); err != nil {
-		s.logf("token request failed: read binding: %v", err)
-		tokenError(w, http.StatusInternalServerError, "server_error", "")
-		return
-	} else if ok {
-		principal = b.Principal
-	}
-	token, err := s.Store.IssueToken(c.Account, "person", AccessTTL)
+	pair, err := s.Store.IssueGrant(c.Account, "person", form.Get("host_label"))
 	if err != nil {
-		s.logf("token request failed: issue token: %v", err)
+		s.logf("token request failed: issue grant: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
-	if principal == "" {
-		s.logf("access token issued to an account bound to no principal")
+	if pair.Grant.Principal == "" {
+		s.logf("grant %s issued to an account bound to no principal", pair.Grant.ID)
 	} else {
-		s.logf("access token issued for principal %q", principal)
+		s.logf("grant %s issued for principal %q", pair.Grant.ID, pair.Grant.Principal)
 	}
-	writeJSON(w, http.StatusOK, TokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second), Principal: principal})
+	s.writePair(w, pair)
+}
+
+func (s *SignIn) writePair(w http.ResponseWriter, pair TokenPair) {
+	writeJSON(w, http.StatusOK, TokenResponse{
+		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second),
+		RefreshToken: pair.RefreshToken, Principal: pair.Grant.Principal,
+	})
+}
+
+// refresh is the refresh_token grant for the public client satelle-cli: a
+// refresh token redeems once for a new access and refresh token of its
+// grant. A rotated token presented again is invalid_grant and revokes every
+// token of its grant; so is one unused for 30 days.
+func (s *SignIn) refresh(w http.ResponseWriter, form url.Values) {
+	if form.Get("client_id") != CLIClientID {
+		tokenError(w, http.StatusBadRequest, "invalid_client", "unknown client_id")
+		return
+	}
+	if res := form.Get("resource"); res != "" && res != s.Resource() {
+		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
+		return
+	}
+	pair, err := s.Store.Refresh(form.Get("refresh_token"))
+	switch {
+	case errors.Is(err, ErrRefreshReused):
+		s.logf("refresh token reuse detected: grant revoked")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token already used; the sign-in is revoked, sign in again")
+		return
+	case errors.Is(err, ErrRefreshLapsed):
+		s.logf("refresh refused: refresh token unused for 30 days; grant revoked")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token unused for 30 days; sign in again")
+		return
+	case errors.Is(err, ErrUnknownRefresh):
+		s.logf("refresh refused: unknown or revoked refresh token")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token invalid or revoked; sign in again")
+		return
+	case err != nil:
+		s.logf("refresh failed: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	s.logf("grant %s refreshed", pair.Grant.ID)
+	s.writePair(w, pair)
+}
+
+// Revoke is POST /oauth/revoke (RFC 7009) for the public client
+// satelle-cli: an access or refresh token revokes its whole grant, so the
+// next request with any of its tokens is refused. An unknown token answers
+// 200 as the RFC requires.
+func (s *SignIn) Revoke(w http.ResponseWriter, r *http.Request) {
+	form, ok := tokenForm(w, r)
+	if !ok {
+		return
+	}
+	if id := form.Get("client_id"); id != "" && id != CLIClientID {
+		tokenError(w, http.StatusUnauthorized, "invalid_client", "unknown client_id")
+		return
+	}
+	if form.Get("token") == "" {
+		tokenError(w, http.StatusBadRequest, "invalid_request", "missing token")
+		return
+	}
+	revoked, err := s.Store.RevokeToken(form.Get("token"))
+	if err != nil {
+		s.logf("revocation failed: %v", err)
+		tokenError(w, http.StatusServiceUnavailable, "server_error", "")
+		return
+	}
+	if revoked {
+		s.logf("grant revoked at the client's request")
+	}
+	w.WriteHeader(http.StatusOK)
 }

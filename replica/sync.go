@@ -17,40 +17,47 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+// client picks the credential (SPEC 17.3): SATELLE_TOKEN_FILE (a lease
+// credential from the driver), then the sign-in credential in hubs.toml
+// (which refreshes itself once on HTTP 401), then hub.local.toml's token
+// file.
 func (r *remote) client() (*hub.Client, error) {
-	token, err := r.bearer()
-	if err != nil {
-		return nil, err
-	}
-	return hub.NewClientCA(r.url, token, r.ca)
-}
-
-// bearer picks the credential (SPEC 17.3): SATELLE_TOKEN_FILE (a lease
-// credential from the driver), then the sign-in credential in hubs.toml,
-// then hub.local.toml's token file.
-func (r *remote) bearer() (string, error) {
-	readFile := func(path string) (string, error) {
+	readFile := func(path string) (*hub.Client, error) {
 		token, err := os.ReadFile(path)
 		if err != nil {
-			return "", fmt.Errorf("hub token: %w", err)
+			return nil, fmt.Errorf("hub token: %w", err)
 		}
-		return strings.TrimSpace(string(token)), nil
+		return hub.NewClientCA(r.url, strings.TrimSpace(string(token)), r.ca)
 	}
 	if r.leaseFile != "" {
 		return readFile(r.leaseFile)
 	}
-	c, err := hub.SignedIn(r.url, "")
+	c, _, err := hub.SignInClient(r.url, "", r.ca)
 	if err == nil {
-		return c.AccessToken, nil
+		return c, nil
 	}
 	if !errors.Is(err, hub.ErrNotSignedIn) {
-		return "", err
+		return nil, err
 	}
 	if r.tokenFile != "" && r.auth != policy.AuthLogin {
 		return readFile(r.tokenFile)
 	}
 	url := hub.HubURL(r.url)
-	return "", fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+	return nil, fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+}
+
+// Client is a hub client of the checkout whose runtime is dir, with the
+// credential its commands use (client): for whoami and hub grants.
+func Client(dir string) (*hub.Client, string, error) {
+	s, err := open(dir, true)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.remote == nil {
+		return nil, "", errors.New("this checkout has joined no hub; satelle hub join or satelle login URL")
+	}
+	c, err := s.remote.client()
+	return c, hub.HubURL(s.remote.url), err
 }
 
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
@@ -80,13 +87,15 @@ func JoinCA(ctx context.Context, dir, url, token, ca string) error {
 	return joinHub(ctx, dir, url, token, ca, false)
 }
 
-// JoinLogin joins with a sign-in credential: hub.local.toml records the URL
-// with auth = "login" and no token file, and no file under .satelle/ holds
-// the bearer, which stays in hubs.toml alone.
-func JoinLogin(ctx context.Context, dir, url, token, ca string) error {
-	return joinHub(ctx, dir, hub.HubURL(url), token, ca, true)
+// JoinLogin joins with principal's sign-in credential: hub.local.toml
+// records the URL with auth = "login" and no token file, and no file under
+// .satelle/ holds the bearer, which stays in hubs.toml alone.
+func JoinLogin(ctx context.Context, dir, url, principal, ca string) error {
+	return joinHub(ctx, dir, hub.HubURL(url), principal, ca, true)
 }
 
+// joinHub joins dir to url with token, or with login the sign-in
+// credential of the principal token names.
 func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error {
 	if ca != "" {
 		abs, err := filepath.Abs(ca)
@@ -95,7 +104,13 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 		}
 		ca = abs
 	}
-	c, err := hub.NewClientCA(url, token, ca)
+	var c *hub.Client
+	var err error
+	if login {
+		c, _, err = hub.SignInClient(url, token, ca)
+	} else {
+		c, err = hub.NewClientCA(url, token, ca)
+	}
 	if err != nil {
 		return err
 	}

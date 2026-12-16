@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ type Discovery struct {
 	Issuer                string
 	AuthorizationEndpoint string
 	TokenEndpoint         string
+	RevocationEndpoint    string // RFC 7009; empty when not advertised
 }
 
 func getJSON(ctx context.Context, c *http.Client, endpoint string, v any) error {
@@ -121,6 +123,7 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		Issuer                string   `json:"issuer"`
 		AuthorizationEndpoint string   `json:"authorization_endpoint"`
 		TokenEndpoint         string   `json:"token_endpoint"`
+		RevocationEndpoint    string   `json:"revocation_endpoint"`
 		Methods               []string `json:"code_challenge_methods_supported"`
 	}
 	if err := getJSON(ctx, c, asURL, &as); err != nil {
@@ -132,12 +135,16 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 	if !slices.Contains(as.Methods, "S256") {
 		return d, errors.New("the authorization server does not support PKCE S256")
 	}
-	for _, e := range []string{as.AuthorizationEndpoint, as.TokenEndpoint} {
+	endpoints := []string{as.AuthorizationEndpoint, as.TokenEndpoint}
+	if as.RevocationEndpoint != "" {
+		endpoints = append(endpoints, as.RevocationEndpoint)
+	}
+	for _, e := range endpoints {
 		if _, err := CheckLoginURL(e); err != nil {
 			return d, fmt.Errorf("authorization server endpoint: %w", err)
 		}
 	}
-	d.AuthorizationEndpoint, d.TokenEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint
+	d.AuthorizationEndpoint, d.TokenEndpoint, d.RevocationEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint, as.RevocationEndpoint
 	return d, nil
 }
 
@@ -150,6 +157,8 @@ type Login struct {
 	Open func(authorizeURL string) error
 	// Timeout bounds the wait for the browser; 5 minutes when zero.
 	Timeout time.Duration
+	// Host labels the grant (hub grants ls shows it); the hostname when empty.
+	Host string
 }
 
 func randomString() (string, error) {
@@ -286,7 +295,11 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	if res.err != nil {
 		return Credential{}, res.err
 	}
-	return exchange(ctx, c, d, res.code, verifier, redirect)
+	host := l.Host
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	return exchange(ctx, c, d, res.code, verifier, redirect, host)
 }
 
 // shutdownLoopback stops the loopback listener gracefully: it lets an
@@ -300,7 +313,76 @@ func shutdownLoopback(srv *http.Server) {
 	}
 }
 
-func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect string) (Credential, error) {
+// TokenError is an OAuth error answer of the token endpoint.
+type TokenError struct {
+	Status      string
+	Code        string
+	Description string
+}
+
+func (e *TokenError) Error() string {
+	msg := "token request refused: " + e.Status + " " + e.Code
+	if e.Description != "" {
+		msg += ": " + e.Description
+	}
+	return msg
+}
+
+// tokenReply is the token endpoint's answer.
+type tokenReply struct {
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+	RefreshToken string `json:"refresh_token"`
+	Principal    string `json:"principal"`
+}
+
+// expiry is when the access token lapses; zero when the reply names none.
+func (tr tokenReply) expiry() time.Time {
+	if tr.ExpiresIn <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
+}
+
+// tokenRequest posts form to the token endpoint and returns a bearer
+// reply, or a *TokenError for an OAuth error answer.
+func tokenRequest(ctx context.Context, c *http.Client, endpoint string, form url.Values) (tokenReply, error) {
+	var tr tokenReply
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return tr, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return tr, fmt.Errorf("token request: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		tokenReply
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return tr, fmt.Errorf("token request: %s: invalid reply", resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK || out.Error != "" {
+		desc := strings.ToValidUTF8(out.Description, "?")
+		if len(desc) > 200 {
+			desc = desc[:200]
+		}
+		return tr, &TokenError{Status: resp.Status, Code: out.Error, Description: desc}
+	}
+	tr = out.tokenReply
+	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
+		return tr, errors.New("token request: no bearer token in the reply")
+	}
+	return tr, nil
+}
+
+func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect, host string) (Credential, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -309,39 +391,18 @@ func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, 
 		"client_id":     {d.ClientID},
 		"resource":      {d.Resource},
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", d.TokenEndpoint, strings.NewReader(form.Encode()))
+	if host != "" {
+		form.Set("host_label", host)
+	}
+	tr, err := tokenRequest(ctx, c, d.TokenEndpoint, form)
 	if err != nil {
 		return Credential{}, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.Do(req)
-	if err != nil {
-		return Credential{}, fmt.Errorf("token request: %w", err)
-	}
-	defer resp.Body.Close()
-	var tr struct {
-		AccessToken string `json:"access_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresIn   int64  `json:"expires_in"`
-		Principal   string `json:"principal"`
-		Error       string `json:"error"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tr); err != nil {
-		return Credential{}, fmt.Errorf("token request: %s: invalid reply", resp.Status)
-	}
-	if resp.StatusCode != http.StatusOK || tr.Error != "" {
-		return Credential{}, fmt.Errorf("token request refused: %s %s", resp.Status, tr.Error)
-	}
-	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
-		return Credential{}, errors.New("token request: no bearer token in the reply")
 	}
 	if tr.Principal == "" {
 		return Credential{}, errors.New("signed in, but this account is " + ErrNotMember.Error())
 	}
-	cred := Credential{Resource: d.Resource, Principal: tr.Principal, Kind: KindPerson, AccessToken: tr.AccessToken}
-	if tr.ExpiresIn > 0 {
-		cred.Expires = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
-	}
-	return cred, nil
+	return Credential{
+		Resource: d.Resource, Principal: tr.Principal, Kind: KindPerson,
+		AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken, Expires: tr.expiry(),
+	}, nil
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -20,8 +21,14 @@ import (
 )
 
 type Client struct {
-	url, token string
-	http       *http.Client
+	url  string
+	http *http.Client
+
+	mu    sync.Mutex
+	token string
+	// refresh, for a sign-in credential, rotates the hubs.toml entry whose
+	// access token failed and returns the bearer to retry with (SPEC 17.3).
+	refresh func(ctx context.Context, failed string) (string, error)
 }
 
 func NewClient(endpoint, token string) (*Client, error) {
@@ -40,7 +47,7 @@ func NewClientCA(endpoint, token, ca string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
+	return &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client}, nil
 }
 
 // httpClient follows no redirects and, with ca, trusts only that PEM CA
@@ -66,13 +73,53 @@ func httpClient(scheme, ca string) (*http.Client, error) {
 	return client, nil
 }
 
+func (c *Client) bearer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token
+}
+
+// call makes one /v1 request. With a sign-in credential, HTTP 401 refreshes
+// the credential once (under the hubs.toml.lock sibling lock, using a pair
+// another process already rotated) and retries the request once, long
+// polls included. A body is resent only if it can be rewound.
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
+	token := c.bearer()
+	var start int64
+	seeker, rewind := body.(io.Seeker)
+	if rewind {
+		var err error
+		if start, err = seeker.Seek(0, io.SeekCurrent); err != nil {
+			rewind = false
+		}
+	}
+	rep, err := c.once(ctx, method, path, body, blob, token)
+	var remote pool.RemoteError
+	if c.refresh == nil || !errors.As(err, &remote) || remote.StatusCode != http.StatusUnauthorized || (body != nil && !rewind) {
+		return rep, err
+	}
+	fresh, rerr := c.refresh(ctx, token)
+	if rerr != nil {
+		return rep, rerr
+	}
+	c.mu.Lock()
+	c.token = fresh
+	c.mu.Unlock()
+	if rewind {
+		if _, err := seeker.Seek(start, io.SeekStart); err != nil {
+			return rep, err
+		}
+	}
+	return c.once(ctx, method, path, body, blob, fresh)
+}
+
+func (c *Client) once(ctx context.Context, method, path string, body io.Reader, blob *[]byte, token string) (Reply, error) {
 	var rep Reply
 	req, err := http.NewRequestWithContext(ctx, method, c.url+path, body)
 	if err != nil {
 		return rep, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")

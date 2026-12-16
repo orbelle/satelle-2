@@ -163,3 +163,44 @@ func mustSession(t *testing.T, s *Store, acct string) string {
 	}
 	return sess
 }
+
+// Story 02 AC3, AC4: a grant's refresh token rotates once, reuse revokes
+// the grant, and a grant whose tokens have all lapsed is no longer listed.
+func TestGrantLifecycle(t *testing.T) {
+	s, c := newStore(t)
+	acct := AccountKey("ns", "sub")
+	p, err := s.IssueGrant(acct, "person", "host\x00name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Grant.Host != "hostname" || !strings.HasPrefix(p.Grant.ID, GrantPrefix) {
+		t.Errorf("grant %+v", p.Grant)
+	}
+	next, err := s.Refresh(p.RefreshToken)
+	if err != nil || next.Grant.ID != p.Grant.ID {
+		t.Fatalf("AC3: refresh: %v", err)
+	}
+	if _, err := s.Refresh(p.RefreshToken); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("AC3: reuse: %v", err)
+	}
+	if _, err := s.Refresh(next.RefreshToken); !errors.Is(err, ErrUnknownRefresh) {
+		t.Errorf("AC3: the live token of a revoked grant: %v", err)
+	}
+	if _, err := s.Authenticate(next.AccessToken); !errors.Is(err, hub.ErrUnauthenticated) {
+		t.Errorf("AC3: an access token of a revoked grant: %v", err)
+	}
+	// A grant left alone for 30 days lapses and is pruned from the list.
+	if _, err := s.IssueGrant(acct, "person", ""); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.Grants(); len(g) != 1 {
+		t.Fatalf("grants %+v", g)
+	}
+	c.t = c.t.Add(RefreshIdle + time.Second)
+	if g, err := s.Grants(); err != nil || len(g) != 0 {
+		t.Errorf("AC4: a lapsed grant is listed: %v %+v", err, g)
+	}
+	if err := s.RevokeGrant("grt_0000000000000000"); !errors.Is(err, hub.ErrNoGrant) {
+		t.Errorf("unknown grant: %v", err)
+	}
+}

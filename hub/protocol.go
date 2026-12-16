@@ -52,6 +52,8 @@ type Reply struct {
 	Events    []Event        `json:"events,omitempty"`
 	Prev      string         `json:"prev,omitempty"`
 	Result    *Result        `json:"result,omitempty"`
+	Identity  *Identity      `json:"identity,omitempty"`
+	Grants    []GrantInfo    `json:"grants,omitempty"`
 	Error     string         `json:"error,omitempty"`
 }
 
