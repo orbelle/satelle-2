@@ -119,7 +119,29 @@ make test           # unit, integration and acceptance tests
 make release-check  # mandatory; reruns fresh tests and checks the baseline
 make check          # the forge's check in one command: gofmt, go vet, JSON test run, check-goals
                     # (a package with no tests fails it: check-goals blocks on any skip)
+make test-postgres  # only the Postgres tests (internal/pgtest, server/...)
 go test -race -count=1 ./...
+```
+
+Some tests need a real Postgres server: the satelle-dev sign-in store runs
+one contract suite against its files and against Postgres. They get one this
+way:
+
+- `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
+  schemas): the tests use it, each test in its own schema, dropped afterwards.
+- Unset: `make check` and `make test-postgres` start a throwaway
+  `postgres:17-alpine` container with docker on a free loopback port, export
+  its URL as `SATELLE_TEST_POSTGRES_URL`, run the tests and remove the
+  container (`cmd/with-postgres`). A plain `go test` does the same once per
+  test package that needs it.
+- Neither docker nor the variable: the Postgres tests fail with a message
+  saying how to provide Postgres. They never skip, since check-goals refuses
+  skips.
+
+For example, against a server you already run:
+
+```sh
+SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.

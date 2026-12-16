@@ -22,8 +22,9 @@ import (
 // browser is elsewhere posts to /oauth/device_authorization, prints the user
 // code and <base>/device, and polls /oauth/token; a signed-in person enters
 // the code at /device and approves or denies it with a POST carrying the
-// session's CSRF token and Origin <base>. Pending requests live in memory
-// for DeviceRequestTTL; only an approved grant is stored.
+// session's CSRF token and Origin <base>. Pending requests live in the
+// Store (in memory beside a file store, else in Postgres) for
+// DeviceRequestTTL; an approved request becomes a stored grant.
 const (
 	DeviceAuthorizationPath = "/oauth/device_authorization"
 	DevicePath              = "/device"
@@ -50,34 +51,6 @@ const (
 const userCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 
 var principalName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
-type deviceState int
-
-const (
-	devicePending deviceState = iota
-	deviceApproved
-	deviceDenied
-)
-
-// deviceRequest is one pending device authorization.
-type deviceRequest struct {
-	userCode  string
-	principal string // asked for; "" asks for the approving person's own
-	host      string
-	expires   time.Time
-	interval  time.Duration
-	lastPoll  time.Time
-	state     deviceState
-	account   string // the approving account
-	granted   string // the principal approved
-}
-
-// failures counts wrong or unknown codes of one browser session or account.
-type failures struct {
-	count  int
-	first  time.Time
-	locked time.Time // locked out until
-}
 
 func (s *SignIn) deviceInterval() time.Duration {
 	if s.DeviceInterval > 0 {
@@ -129,20 +102,6 @@ func validHostLabel(h string) bool {
 	return true
 }
 
-// purgeDevices drops expired requests and lapsed failure counts; s.mu held.
-func (s *SignIn) purgeDevices(now time.Time) {
-	for k, d := range s.devices {
-		if !now.Before(d.expires.Add(time.Minute)) {
-			delete(s.devices, k)
-		}
-	}
-	for k, f := range s.failed {
-		if f.locked.IsZero() && !now.Before(f.first.Add(DeviceLockout)) || !f.locked.IsZero() && !now.Before(f.locked) {
-			delete(s.failed, k)
-		}
-	}
-}
-
 // DeviceAuthorization is POST /oauth/device_authorization (RFC 8628 section
 // 3.1) for the public client satelle-cli: resource must be the factory's,
 // host is the machine's label and principal, when given, the principal the
@@ -188,32 +147,18 @@ func (s *SignIn) DeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	interval := s.deviceInterval()
-	s.mu.Lock()
-	if s.devices == nil {
-		s.devices = map[string]*deviceRequest{}
-	}
-	s.purgeDevices(now)
-	if len(s.devices) >= maxPendingDevices {
-		s.mu.Unlock()
+	code, err := s.Store.addDevice(digest(device), deviceRequest{
+		Principal: principal, Host: host, Expires: now.Add(DeviceRequestTTL), Interval: interval,
+	}, now)
+	if errors.Is(err, errTooManyDevices) {
 		tokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "too many pending device requests")
 		return
+	} else if err != nil {
+		s.logf("device authorization failed: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return
 	}
-	var code string
-	for {
-		if code, err = newUserCode(); err != nil {
-			s.mu.Unlock()
-			tokenError(w, http.StatusInternalServerError, "server_error", "")
-			return
-		}
-		if s.byUserCode(normalUserCode(code)) == nil {
-			break
-		}
-	}
-	s.devices[digest(device)] = &deviceRequest{
-		userCode: normalUserCode(code), principal: principal, host: host,
-		expires: now.Add(DeviceRequestTTL), interval: interval,
-	}
-	s.mu.Unlock()
+	code = code[:4] + "-" + code[4:]
 	asked := principal
 	if asked == "" {
 		asked = "the approving person"
@@ -226,21 +171,6 @@ func (s *SignIn) DeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 		"expires_in":       int64(DeviceRequestTTL / time.Second),
 		"interval":         int64(interval / time.Second),
 	})
-}
-
-// byUserCode returns the live pending request of a normalised user code;
-// s.mu held.
-func (s *SignIn) byUserCode(code string) *deviceRequest {
-	if code == "" {
-		return nil
-	}
-	now := s.now()
-	for _, d := range s.devices {
-		if subtle.ConstantTimeCompare([]byte(d.userCode), []byte(code)) == 1 && d.state == devicePending && now.Before(d.expires) {
-			return d
-		}
-	}
-	return nil
 }
 
 // deviceToken answers the device_code grant (RFC 8628 section 3.5):
@@ -263,43 +193,30 @@ func (s *SignIn) deviceToken(w http.ResponseWriter, form map[string][]string) {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "unknown device code")
 		return
 	}
-	key := digest(code)
-	now := s.now()
-	s.mu.Lock()
-	d, ok := s.devices[key]
-	if !ok {
-		s.mu.Unlock()
+	d, out, err := s.Store.pollDevice(digest(code), s.now())
+	if err != nil {
+		s.logf("device token failed: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	switch out {
+	case pollUnknown:
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "unknown device code")
 		return
-	}
-	if !now.Before(d.expires) {
-		delete(s.devices, key)
-		s.mu.Unlock()
+	case pollExpired:
 		tokenError(w, http.StatusBadRequest, "expired_token", "the device code expired with no decision")
 		return
-	}
-	switch d.state {
-	case deviceDenied:
-		delete(s.devices, key)
-		s.mu.Unlock()
+	case pollDenied:
 		tokenError(w, http.StatusBadRequest, "access_denied", "the device request was denied")
 		return
-	case devicePending:
-		fast := !d.lastPoll.IsZero() && now.Sub(d.lastPoll) < d.interval
-		d.lastPoll = now
-		if fast {
-			d.interval += 5 * time.Second
-			s.mu.Unlock()
-			tokenError(w, http.StatusBadRequest, "slow_down", "poll no faster than the interval")
-			return
-		}
-		s.mu.Unlock()
+	case pollSlowDown:
+		tokenError(w, http.StatusBadRequest, "slow_down", "poll no faster than the interval")
+		return
+	case pollPending:
 		tokenError(w, http.StatusBadRequest, "authorization_pending", "waiting for a decision at "+s.Base+DevicePath)
 		return
 	}
-	delete(s.devices, key)
-	account, principal, host := d.account, d.granted, d.host
-	s.mu.Unlock()
+	account, principal, host := d.Account, d.Granted, d.Host
 	token, err := s.Store.IssueDeviceToken(account, principal, host, DeviceGrantTTL)
 	if err != nil {
 		s.logf("device token failed: %v", err)
@@ -382,61 +299,62 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys := []string{"session:" + digest(c.Value), "account:" + account}
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.purgeDevices(now)
-	for _, k := range keys {
-		if f := s.failed[k]; f != nil && !f.locked.IsZero() && now.Before(f.locked) {
-			s.logf("device page refused: locked out after %d wrong codes", DeviceMaxFailures)
-			w.Header().Set("Retry-After", fmt.Sprint(int(f.locked.Sub(now)/time.Second)+1))
-			render(http.StatusTooManyRequests, web.DeviceError, "Too many wrong codes. Try again later.")
-			return
-		}
+	code := ""
+	if len(form["user_code"]) == 1 {
+		code = normalUserCode(form.Get("user_code"))
 	}
-	d := s.byUserCode(normalUserCode(form.Get("user_code")))
-	if len(form["user_code"]) != 1 || d == nil {
-		if s.failed == nil {
-			s.failed = map[string]*failures{}
+	decision := form.Get("decision")
+	var target string
+	var refused error
+	locked, d, found, err := s.Store.tryUserCode(keys, code, s.now(), func(d *deviceRequest) bool {
+		target = d.Principal
+		if target == "" {
+			target = b.Principal
 		}
-		for _, k := range keys {
-			f := s.failed[k]
-			if f == nil {
-				f = &failures{first: now}
-				s.failed[k] = f
+		switch decision {
+		case "deny":
+			d.State = deviceDenied
+			return true
+		case "approve":
+			if refused = s.mayApprove(b.Principal, target); refused != nil {
+				return false
 			}
-			if f.count++; f.count >= DeviceMaxFailures {
-				f.locked = now.Add(DeviceLockout)
-			}
+			d.State, d.Account, d.Granted = deviceApproved, account, target
+			return true
 		}
+		return false
+	})
+	if err != nil {
+		s.logf("device page: %v", err)
+		http.Error(w, "device sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	if !locked.IsZero() {
+		s.logf("device page refused: locked out after %d wrong codes", DeviceMaxFailures)
+		w.Header().Set("Retry-After", fmt.Sprint(int(locked.Sub(s.now())/time.Second)+1))
+		render(http.StatusTooManyRequests, web.DeviceError, "Too many wrong codes. Try again later.")
+		return
+	}
+	if !found {
 		s.logf("device page: wrong or unknown code")
 		render(http.StatusBadRequest, web.DeviceEnter, "That code is wrong or has expired. Check the code the device shows.")
 		return
 	}
-	view.UserCode, view.Host = d.userCode[:4]+"-"+d.userCode[4:], d.host
-	target := d.principal
-	if target == "" {
-		target = b.Principal
-	}
-	view.Asked = target
-	switch form.Get("decision") {
-	case "":
-		render(http.StatusOK, web.DeviceConfirm, "")
-	case "deny":
-		d.state = deviceDenied
-		s.logf("device request of host %q for %q denied by %q", d.host, target, b.Principal)
-		render(http.StatusOK, web.DeviceDone, "Denied. The device "+d.host+" is not signed in.")
-	case "approve":
-		if err := s.mayApprove(b.Principal, target); err != nil {
-			s.logf("device approval refused: %q for %q on host %q: %v", b.Principal, target, d.host, err)
-			render(http.StatusForbidden, web.DeviceError, "Refused: "+err.Error())
-			return
-		}
-		d.state, d.account, d.granted = deviceApproved, account, target
-		s.logf("device request of host %q for %q approved by %q", d.host, target, b.Principal)
-		render(http.StatusOK, web.DeviceDone, "Approved. The device "+d.host+" is signed in as "+target+".")
-	default:
+	view.UserCode, view.Host, view.Asked = d.UserCode[:4]+"-"+d.UserCode[4:], d.Host, target
+	switch {
+	case decision != "" && decision != "deny" && decision != "approve":
 		http.Error(w, "unknown decision", http.StatusBadRequest)
+	case decision == "":
+		render(http.StatusOK, web.DeviceConfirm, "")
+	case decision == "deny":
+		s.logf("device request of host %q for %q denied by %q", d.Host, target, b.Principal)
+		render(http.StatusOK, web.DeviceDone, "Denied. The device "+d.Host+" is not signed in.")
+	case refused != nil:
+		s.logf("device approval refused: %q for %q on host %q: %v", b.Principal, target, d.Host, refused)
+		render(http.StatusForbidden, web.DeviceError, "Refused: "+refused.Error())
+	default:
+		s.logf("device request of host %q for %q approved by %q", d.Host, target, b.Principal)
+		render(http.StatusOK, web.DeviceDone, "Approved. The device "+d.Host+" is signed in as "+target+".")
 	}
 }
 
