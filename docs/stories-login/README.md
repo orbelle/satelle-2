@@ -15,3 +15,8 @@ leaves the factory working; token-file mode keeps working throughout.
 9. [09-import-1x-identities.md](09-import-1x-identities.md) (optional): import satelle-server's workspaces and members from a read-only export and attach them by verified email; 1.x identities (WorkOS) do not carry over to Clerk.
 
 No story changes the live satelle-server (version 1) or the kernel.
+
+**Workspaces are retired** (SPEC 17.4.1, owner decision 16): read "workspace" in stories 08 and 09 as below. Story
+08 serves many factories with no workspace above them; the server operator creates a factory and names its owner
+email. Story 09's import of 1.x workspaces and memberships is superseded: 1.x workspaces the owner keeps become
+factories by hand, people are invited to them (story 03), and 1.x stories are imported by docs/stories-web/10.
