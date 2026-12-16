@@ -73,11 +73,17 @@ echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
 git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
-"$SATELLE_BIN" done
+# A lingering session records its pid before done: done presents at once,
+# and the driver may stop the session (its gates rejected) before done
+# itself has exited, notably when satelle is built with -race (GOFLAGS).
+# exec keeps the pid, so it names the lingering sleep too.
+lingers=
 if [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+	lingers=1
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
-	exec sleep 600
 fi
+"$SATELLE_BIN" done
+if [ -n "$lingers" ]; then exec sleep 600; fi
 `
 
 // fakeManager is a terminal manager: it starts the launch command in the
