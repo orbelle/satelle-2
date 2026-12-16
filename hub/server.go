@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -72,7 +71,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(503, "local writer retired or unavailable")
 		return
 	}
-	s, err := h.Factory.Snapshot()
+	// One cached State per head: a request reads only the head (AC1). The
+	// State is shared by every request and is never changed here.
+	watch := watchOf(h.Factory)
+	s, err := watch.current()
 	if err != nil {
 		respond(503, err.Error())
 		return
@@ -112,28 +114,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				respond(400, "wait must be 0..30 seconds")
 				return
 			}
-			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
-			// The store publishes by atomic rename. Avoid folding the same
-			// ledger for every idle waiter four times a second.
-			var last os.FileInfo
-			for after == s.Sequence && time.Now().Before(deadline) {
-				select {
-				case <-r.Context().Done():
-					return
-				case <-time.After(250 * time.Millisecond):
-				}
-				info, err := os.Stat(filepath.Join(h.Factory.Dir, "state.json"))
+			// Every waiting poll is woken from one read of the new head: by
+			// the request that commits through this hub, or by the one head
+			// watcher for a commit made by another process (AC3, AC4). A wait
+			// that ends with no commit reads nothing (AC5).
+			if after == s.Sequence && seconds > 0 {
+				s, err = watch.wait(r.Context(), after, s, time.Now().Add(time.Duration(seconds)*time.Second))
 				if err != nil {
-					respond(503, err.Error())
-					return
-				}
-				if last != nil && os.SameFile(info, last) && info.ModTime() == last.ModTime() {
-					continue
-				}
-				last = info
-				s, err = h.Factory.Snapshot()
-				if err != nil {
-					respond(503, err.Error())
 					return
 				}
 				rep.Position = At(s)
@@ -153,8 +140,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The compact events do not carry full item fields. Send the fold once,
 		// at the exact head of the last page, without retransmitting history.
 		if after < end && end == s.Sequence && q.Get("fold") == "1" {
-			s.Events = nil
-			rep.State = s
+			fold := *s
+			fold.Events = nil
+			rep.State = &fold
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":
 		var c Command
@@ -243,7 +231,8 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				result.Warning = err.Error()
 			}
 		}
-		s, err = h.Factory.Snapshot()
+		// The commit's new head, read once; it wakes every waiting poll.
+		s, err = watch.current()
 		if err != nil {
 			respond(503, err.Error())
 			return
