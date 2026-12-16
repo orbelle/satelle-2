@@ -30,12 +30,18 @@ type fakeSignIn struct {
 }
 
 func (s *fakeSignIn) Authenticate(bearer string) (string, error) {
+	p, _, err := s.AuthenticateKind(bearer)
+	return p, err
+}
+
+// AuthenticateKind reports every access token as a person's sign-in.
+func (s *fakeSignIn) AuthenticateKind(bearer string) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p, ok := s.access[bearer]; ok {
-		return p, nil
+		return p, hub.KindPerson, nil
 	}
-	return "", hub.ErrUnauthenticated
+	return "", "", hub.ErrUnauthenticated
 }
 
 // issue mints a pair for principal.
@@ -170,7 +176,7 @@ func TestSignInCheckoutRefreshesOn401(t *testing.T) {
 	check(t, err)
 	id, err := c.Whoami(t.Context())
 	check(t, err)
-	if url != srv.URL || id.Principal != "bob" || id.Kind != "person" || id.Credential != "token-file" {
+	if url != srv.URL || id.Principal != "bob" || id.Kind != "person" || id.Credential != hub.KindPerson {
 		t.Errorf("AC6: whoami %s %+v", url, id)
 	}
 	if _, err := c.ListGrants(t.Context()); err == nil || !strings.Contains(err.Error(), "no sign-in grants") {

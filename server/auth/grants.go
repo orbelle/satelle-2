@@ -378,16 +378,6 @@ func (s *Store) Grants() ([]GrantRecord, error) {
 
 // The hub.Grants of satelle-dev: /v1/grants lists and revokes these.
 
-// CredentialKind is the kind of the grant behind a live access token, or ""
-// for a bearer no grant issued (a token file).
-func (s *Store) CredentialKind(bearer string) string {
-	t, err := s.grant("tokens", AccessPrefix, bearer)
-	if err != nil {
-		return ""
-	}
-	return t.Kind
-}
-
 // ListGrants is Grants as the hub serves it.
 func (s *Store) ListGrants() ([]hub.GrantInfo, error) {
 	all, err := s.Grants()

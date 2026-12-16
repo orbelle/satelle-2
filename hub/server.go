@@ -62,7 +62,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth := h.authenticator()
-	actor, err := auth.Authenticate(token)
+	actor, credential, err := authenticate(auth, token)
 	if errors.Is(err, ErrNotMember) {
 		respond(403, ErrNotMember.Error())
 		return
@@ -94,9 +94,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
 		rep.State = s
 	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
-		rep.Identity = identity(s, actor, h.credentialKind(token))
+		rep.Identity = identity(s, actor, credential)
 	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):
-		if status, message := h.serveGrants(r, s, actor, token, &rep); status != 200 {
+		if status, message := h.serveGrants(r, s, actor, credential, &rep); status != 200 {
 			respond(status, message)
 			return
 		}

@@ -37,9 +37,6 @@ type GrantInfo struct {
 // Grants is the sign-in grant store behind /v1/grants (satelle-dev). A hub
 // without one (satelle hub serve with token files) answers 404 there.
 type Grants interface {
-	// CredentialKind is the grant kind of a live bearer (person, device or
-	// lease), or "" for one no grant issued (a token file).
-	CredentialKind(bearer string) string
 	ListGrants() ([]GrantInfo, error)
 	// RevokeGrant revokes a grant at once; ErrNoGrant when unknown.
 	RevokeGrant(id string) error
@@ -55,21 +52,12 @@ var ErrGrantsForbidden = errors.New("grants are administered by persons only, no
 // Identity is GET /v1/whoami's answer: the principal the bearer acts as,
 // its kind on the ledger (person or agent), its roles, and the kind of
 // credential presented (person, device or lease; token-file for a hub
-// token file).
+// token file; unknown when the authenticator reports no kind).
 type Identity struct {
 	Principal  string   `json:"principal"`
 	Kind       string   `json:"kind"`
 	Roles      []string `json:"roles"`
 	Credential string   `json:"credential"`
-}
-
-func (h Server) credentialKind(bearer string) string {
-	if h.Grants != nil {
-		if k := h.Grants.CredentialKind(bearer); k != "" {
-			return k
-		}
-	}
-	return "token-file"
 }
 
 func identity(s *factory.State, actor, credential string) *Identity {
@@ -83,16 +71,21 @@ func identity(s *factory.State, actor, credential string) *Identity {
 	if roles == nil {
 		roles = []string{}
 	}
+	if credential == "" {
+		credential = "unknown"
+	}
 	return &Identity{Principal: actor, Kind: kind, Roles: roles, Credential: credential}
 }
 
 // serveGrants answers /v1/grants for actor (already authenticated and on
-// the ledger). It reports the status and message for respond, filling rep.
-func (h Server) serveGrants(r *http.Request, s *factory.State, actor, bearer string, rep *Reply) (int, string) {
+// the ledger) presenting a credential of kind credential, as authentication
+// reported it. Only a person's sign-in, device or token file may administer
+// grants: a lease or an unknown kind is refused (fail closed). It reports the status and message for respond, filling rep.
+func (h Server) serveGrants(r *http.Request, s *factory.State, actor, credential string, rep *Reply) (int, string) {
 	if h.Grants == nil {
 		return 404, "this hub has no sign-in grants"
 	}
-	if !s.Authority[actor].Person || h.credentialKind(bearer) == KindLease {
+	if !s.Authority[actor].Person || !slices.Contains([]string{KindPerson, KindDevice, CredentialTokenFile}, credential) {
 		return 403, ErrGrantsForbidden.Error()
 	}
 	owner := kernel.Require(s.Authority, actor, "owner") == nil

@@ -356,18 +356,29 @@ func (s *Store) Session(secret string) (string, error) {
 // live token of an unbound account is hub.ErrNotMember; anything else
 // (unknown, expired, or its grant revoked) hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
+	principal, _, err := s.AuthenticateKind(bearer)
+	return principal, err
+}
+
+// AuthenticateKind is Authenticate that also reports, from the same token
+// record, the kind of the grant behind the bearer (person, device or
+// lease), so the hub never looks the kind up again after authenticating.
+func (s *Store) AuthenticateKind(bearer string) (string, string, error) {
 	g, err := s.access(bearer)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	if g.Kind == "" {
+		return "", "", hub.ErrUnauthenticated
 	}
 	b, ok, err := s.Binding(g.Account)
 	if err != nil {
-		return "", fmt.Errorf("read binding: %w", err)
+		return "", "", fmt.Errorf("read binding: %w", err)
 	}
 	if !ok {
-		return "", hub.ErrNotMember
+		return "", "", hub.ErrNotMember
 	}
-	return b.Principal, nil
+	return b.Principal, g.Kind, nil
 }
 
 func validKey(k string) bool {

@@ -93,10 +93,34 @@ func (c *Client) call(ctx context.Context, method, path string, body io.Reader, 
 			rewind = false
 		}
 	}
-	rep, err := c.once(ctx, method, path, body, blob, token)
+	// http.Client.Do closes a request body that is an io.Closer (an
+	// *os.File, say) even on a 401, so the first attempt of a rewindable
+	// body that may be resent goes out behind a held wrapper that does not
+	// close it; the last attempt sends the body itself.
+	first := body
+	var held *heldBody
+	if rewind && c.refresh != nil {
+		if _, ok := body.(io.Closer); ok {
+			held = &heldBody{Reader: body, closed: make(chan struct{})}
+			first = held
+		}
+	}
+	rep, err := c.once(ctx, method, path, first, blob, token)
 	var remote pool.RemoteError
 	if c.refresh == nil || !errors.As(err, &remote) || remote.StatusCode != http.StatusUnauthorized || (body != nil && !rewind) {
+		if held != nil {
+			_ = body.(io.Closer).Close()
+		}
 		return rep, err
+	}
+	if held != nil {
+		// The transport may finish with a body after Do returns; it always
+		// closes it when done, so rewind only after that.
+		select {
+		case <-held.closed:
+		case <-ctx.Done():
+			return rep, ctx.Err()
+		}
 	}
 	fresh, rerr := c.refresh(ctx, token)
 	if rerr != nil {
@@ -111,6 +135,20 @@ func (c *Client) call(ctx context.Context, method, path string, body io.Reader, 
 		}
 	}
 	return c.once(ctx, method, path, body, blob, fresh)
+}
+
+// heldBody is a request body whose Close tells call the transport is done
+// with it, without closing the rewindable reader beneath, so call can rewind
+// and resend that reader after a 401.
+type heldBody struct {
+	io.Reader
+	done   sync.Once
+	closed chan struct{}
+}
+
+func (b *heldBody) Close() error {
+	b.done.Do(func() { close(b.closed) })
+	return nil
 }
 
 func (c *Client) once(ctx context.Context, method, path string, body io.Reader, blob *[]byte, token string) (Reply, error) {
