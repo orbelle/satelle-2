@@ -115,33 +115,7 @@ func diagnoseChecks(file, base string, checks []Check) Diagnostics {
 	return out
 }
 
-func reachableStations(flow Flow) map[string]bool {
-	reachable := map[string]bool{}
-	if flow.Start == "" {
-		return reachable
-	}
-	if _, ok := flow.Stations[flow.Start]; !ok {
-		return reachable
-	}
-	queue := []string{flow.Start}
-	reachable[flow.Start] = true
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
-		station := flow.Stations[name]
-		for _, target := range []string{station.Next, station.Failure} {
-			if target == "" || reachable[target] {
-				continue
-			}
-			if _, ok := flow.Stations[target]; !ok {
-				continue
-			}
-			reachable[target] = true
-			queue = append(queue, target)
-		}
-	}
-	return reachable
-}
+func reachableStations(flow Flow) map[string]bool { return reachableFrom(flow, flow.Start) }
 
 func stationNames(stations map[string]Station) []string {
 	names := make([]string, 0, len(stations))
