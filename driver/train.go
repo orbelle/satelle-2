@@ -152,6 +152,9 @@ func (t *Train) Sweep(ctx context.Context) error {
 			if len(stories) == 0 {
 				continue
 			}
+			if ctx.Err() != nil {
+				return ctx.Err() // stopped: open no candidate
+			}
 			asked := time.Now()
 			it, err := t.Ledger.OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
 			switch {

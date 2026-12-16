@@ -29,9 +29,7 @@ func newClaudeRepo(t *testing.T) *claudeRepo {
 	clearSatelleEnv(t)
 	dir := testutil.TempDir(t)
 	bin := testutil.Executable(dir, "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	buildSatelle(t, bin)
 	root := filepath.Join(dir, "repo")
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
