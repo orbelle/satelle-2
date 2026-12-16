@@ -113,6 +113,7 @@ with max_risk at least the station's, installed, under max_parallel, and (for ju
 than every performer's; the cheapest wins, then the least recently used. The driver records agent.selected with the
 station, task, risk, the candidates with the reason each was dropped, the choice and the rule. An empty set is a wait,
 never a silent fallback to another family. The session is named item-epoch so the operator can find it with hc.
+Effective risk rules ([selection]), backups, unavailability patterns, cooldowns and probes are in SPEC 22.3.
 
 Principals are not in any tracked file. The hub holds them, and a person sets them with satelle principal add
 (person, OS user, roles; agent principals with roles such as developer, planner, intake, reviewer and screener; one

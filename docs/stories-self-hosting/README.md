@@ -1,0 +1,70 @@
+# Self-hosting: stories
+
+Delivery order for SPEC 22: the factory's ledger on the hosted hub with a driver that upgrades itself (22.1), the
+constitution (22.2), and agent selection with backup agents (22.3). Each story is one coding session in satelle-2,
+leaves the factory working, and is shippable alone in this order. Stories P1 to P4 are process items in
+satelle-2-factory (its .satelle/, on the substrate workflow, SPEC 13), not satelle-2 code.
+
+Why this order: the overnight review stall costs a night every day, so agent unavailability and backups come first;
+the constitution is small and every later agent benefits; the ledger on the hub is the largest and depends on
+lease credentials (docs/stories-login/06) and a hub image, so it comes last, ending with the seed.
+
+## Agent selection and backups (22.3)
+
+1. [01-agent-unavailable.md](01-agent-unavailable.md): a launch that cannot start or is out of quota is recorded as agent.unavailable and the agent cools; for a performer it is infrastructure, not abandonment.
+2. [02-backup-agents.md](02-backup-agents.md): declared backups stand in for a cooling agent, legal by every selection rule, keeping a reviewer of another family.
+3. [03-return-to-primary.md](03-return-to-primary.md): probes, agent.recovered, the primary tried first, availability in status and tui.
+4. [04-effective-risk.md](04-effective-risk.md): story risk, [[selection.risk]] rules and escalation on rework choose the model.
+
+## The constitution (22.2)
+
+5. [05-constitution-files.md](05-constitution-files.md): the factory's and each member's constitution at the applied revision, validate diagnostics, satelle constitution.
+6. [06-constitution-in-prompts.md](06-constitution-in-prompts.md): performer, judge, approver and screener prompts carry the composed constitution.
+7. [07-constitution-at-session-start.md](07-constitution-at-session-start.md): hooks inject it at session start and after compaction in interactive sessions.
+8. [08-constitution-change-is-weakening.md](08-constitution-change-is-weakening.md): a constitution change needs the weakening second approval.
+
+## The factory's ledger on the hub (22.1)
+
+9. [09-driver-commands-at-the-hub.md](09-driver-commands-at-the-hub.md): every driver act is a /v1 command behind one driver-ledger interface.
+10. [10-joined-serve-drives-stories.md](10-joined-serve-drives-stories.md): a serve joined to a remote hub dispatches agent stations.
+11. [11-driver-lease.md](11-driver-lease.md): one primary driver per factory, fenced; standbys dispatch only.
+12. [12-hub-unreachable.md](12-hub-unreachable.md): an unreachable hub stops new work, not running work.
+13. [13-upgrade-self-test-and-rollback.md](13-upgrade-self-test-and-rollback.md): serve --self-test, the health window and rollback to the previous binary.
+14. [14-substrate-never-ahead-of-binary.md](14-substrate-never-ahead-of-binary.md): [driver] requires, load and self-bricking guards at apply.
+15. [15-seed-check-and-replace-blank.md](15-seed-check-and-replace-blank.md): satelle hub seed --check and --replace-blank.
+16. [16-standby-follows-build.md](16-standby-follows-build.md): standby hosts install the build the primary upgraded to.
+
+## Process items in satelle-2-factory
+
+- [p1-factory-constitution.md](p1-factory-constitution.md): write the factory's, satelle-2's and satelle-2-infra's constitutions. Can start now: the driver's prompt already carries .satelle/constitution.md.
+- [p2-agents-backups-and-risk.md](p2-agents-backups-and-risk.md): agents.toml backups, unavailability patterns and risk rules; the code station selects by task and risk. After 01 to 04.
+- [p3-self-upgrade-substrate.md](p3-self-upgrade-substrate.md): the post-land install station, install.sh and [driver] reload. After 13 and 14; it closes sto_b1e83108's remaining substrate.
+- [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15 and a hub image carrying them.
+
+Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease credentials) before 10; infra-11
+(device login pinned) before p4.
+
+## Open questions, with recommendations
+
+1. **Is the hosted hub at v2.satelle.dev blank or awaiting its owner?** It was claimed on 2026-12-16; if by satelle
+   hub init it holds a blank ledger and a plain seed is refused. Recommendation: check with satelle hub seed --check
+   (story 15); if blank, use --replace-blank rather than destroying the Fly volume (a Level 0 act needing deploy
+   credentials).
+2. **Which paid backups does the owner declare?** A Claude Code quota is per account, so another model on the same
+   subscription is no backup; an Anthropic API key and the Gemini CLI cost money. Recommendation: declare gemini-cli
+   as gemini's backup now (reviews are short, and the overnight stall is today's cost); leave claude without a backup
+   until 01's records show how often performers hit quota, then decide on claude-api with a monthly cap.
+3. **Lease length on a hosted hub.** 300s means an outage over about 200s stops sessions. Recommendation: keep 300s,
+   record outages (12), and raise it by a process item only if the records show outages between 200s and 15m.
+4. **May a performer fall back to another family?** Recommendation: yes, under 22.3 decision 4; in this factory it
+   never applies (two families), so performers fall back within Anthropic.
+5. **Where do member constitutions live?** Recommendation: in the control repository (22.2 decision 3), not the
+   member, so they change only through Kaikaku.
+6. **Blue/green upgrades.** Recommendation: not now; the in-place re-execution with handover is built and the health
+   window with rollback covers a bad build. Revisit if a rollback ever loses a session.
+7. **Do standby hosts upgrade without a person?** Recommendation: yes (16), but only after 13 has run on the primary
+   for a week with no rollback.
+8. **Who deploys satelle-dev when a client needs a newer protocol?** Today a person runs the infra deploy.
+   Recommendation: keep it a person's act until the infra workflow has a post-land deploy station of its own; 22.1
+   decision 7 makes the client wait at install meanwhile, so nothing breaks.
+9. **May a story lower its risk?** Recommendation: no (22.3 decision 1).

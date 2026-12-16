@@ -1,0 +1,19 @@
+# P3 Install the landed build after every satelle-2 landing (process item)
+
+**As** the owner of the factory that builds Satelle,
+**I want** the release workflow to install each landed satelle-2 build and the driver to reload into it,
+**so that** a landed fix to the driver takes effect without a person (completing sto_b1e83108).
+
+Process item in satelle-2-factory after 13 and 14 land and are installed (SPEC 22.1 decision 5).
+
+## Acceptance criteria
+
+1. Given the item, then `.satelle/scripts/install.sh` builds `{sha}` of satelle-2 in a clean detached worktree into a staging path, runs the staged binary's `serve --self-test` from the control checkout, and only on success renames it into the driver's executable path keeping `satelle.prev`; it prints each step and exits non-zero on any failure, leaving the running binary untouched.
+2. Given the item, then `[members.satelle-2.commands] install = "sh {scripts}/install.sh {sha}"`, and `land` uses `{scripts}` instead of the host path.
+3. Given the item, then release.toml (a new version, in-flight candidates mapped) adds `install = { action = "run", command = "install", rounds = 2, next = "done" }` after release. A workflow's stations are the same for every member, so satelle-2-infra, whose candidates pass the station too, declares an install command that prints that it installs nothing and exits 0 (later, its deploy).
+4. Given the item, then satelle.toml sets `[driver] reload = ["binary"]` and `health = "2m"`.
+5. Given a candidate landing on satelle-2 after apply, then status shows the install station passing and driver.upgraded recorded, with no person acting.
+
+## Out of scope
+
+Deploying satelle-dev (README question 8).
