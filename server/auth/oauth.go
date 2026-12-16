@@ -65,7 +65,7 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                s.Base + AuthorizePath,
 		"token_endpoint":                        s.Base + TokenPath,
 		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", DeviceGrantType},
+		"grant_types_supported":                 []string{"authorization_code", DeviceGrantType, TokenExchangeGrantType},
 		"device_authorization_endpoint":         s.Base + DeviceAuthorizationPath,
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
@@ -165,11 +165,16 @@ func tokenError(w http.ResponseWriter, status int, code, description string) {
 // it is empty for an account bound to no principal of the factory.
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in"`
-	Principal   string `json:"principal,omitempty"`
-	Kind        string `json:"kind,omitempty"` // person or device
-	Host        string `json:"host,omitempty"` // a device grant's host label
+	// IssuedTokenType is RFC 8693's, set on a token exchange's answer.
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
+	TokenType       string `json:"token_type"`
+	ExpiresIn       int64  `json:"expires_in"`
+	Principal       string `json:"principal,omitempty"`
+	Kind            string `json:"kind,omitempty"` // person, device or lease
+	Host            string `json:"host,omitempty"` // a device grant's host label
+	// Item and Epoch are a lease credential's lease.
+	Item  string `json:"item,omitempty"`
+	Epoch uint64 `json:"epoch,omitempty"`
 }
 
 // Token is POST /oauth/token for the authorization_code grant. A code
@@ -201,8 +206,11 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 	case DeviceGrantType:
 		s.deviceToken(w, form)
 		return
+	case TokenExchangeGrantType:
+		s.leaseToken(w, form)
+		return
 	default:
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and "+DeviceGrantType)
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code, "+DeviceGrantType+" and "+TokenExchangeGrantType)
 		return
 	}
 	invalid := func(reason string) {
