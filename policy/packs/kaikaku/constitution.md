@@ -1,3 +1,7 @@
++++
+title = "Constitution"
+summary = "Satelle stops abnormal work at its source and changes its process only as governed work."
++++
 # Constitution
 
 Satelle stops abnormal work at its source and changes its process only as governed work.

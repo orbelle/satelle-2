@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
+	"path"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Skill reads a regular skill blob from the already resolved policy, never
@@ -63,7 +66,8 @@ func loadRevision(repo, rev string) (*Policy, error) {
 	return LoadFiles(files, sha)
 }
 
-// RevisionFiles enumerates only the declarations consumed by Load. Never send
+// RevisionFiles enumerates only the declarations consumed by Load (the TOML
+// declarations and the constitution files). Never send
 // runtime, machine settings, worktree contents or unrelated tracked files.
 func RevisionFiles(repo, rev string) (map[string][]byte, string, error) {
 	id, err := git(repo, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
@@ -81,7 +85,19 @@ func RevisionFiles(repo, rev string) (map[string][]byte, string, error) {
 	for entry := range strings.SplitSeq(string(tree), "\x00") {
 		meta, file, ok := strings.Cut(entry, "\t")
 		name := strings.TrimPrefix(file, ".satelle/")
-		if !ok || (!processFile(name) && name != "workflows" && name != "kinds") {
+		if c, under := underConstitution(name); ok && under {
+			return nil, "", notRegular(c, "a directory")
+		}
+		if ok && strings.HasPrefix(meta, "120000") && (name == "members" || path.Dir(name) == "members") {
+			return nil, "", notRegular(path.Join(name, kernel.FactoryConstitution), "under a symlinked member directory")
+		}
+		if ok && constitutionFile(name) && !strings.HasPrefix(meta, "100") {
+			if strings.HasPrefix(meta, "120000") {
+				return nil, "", notRegular(name, "a symlink")
+			}
+			return nil, "", notRegular(name, "not a regular file")
+		}
+		if !ok || (!policyFile(name) && name != "workflows" && name != "kinds") {
 			continue
 		}
 		if !strings.HasPrefix(meta, "100") || name == "workflows" || name == "kinds" {

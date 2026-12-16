@@ -257,6 +257,18 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		return s.Authority, nil
 	}
+	lease := func(item string) (*factory.Lease, time.Time, error) {
+		s, err := f.Snapshot()
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		now := f.Now()
+		if it := s.Items[item]; it != nil && it.Lease != nil {
+			l := *it.Lease
+			return &l, now, nil
+		}
+		return nil, now, nil
+	}
 	signIn := &auth.SignIn{
 		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
 		Store:          store,
@@ -265,6 +277,7 @@ func New(cfg Config) (_ *Server, err error) {
 		OwnerEmail:     cfg.OwnerEmail,
 		OwnerPrincipal: cfg.OwnerPrincipal,
 		Ledger:         ledger,
+		Lease:          lease,
 		Log:            logger,
 	}
 	if claim != nil {
