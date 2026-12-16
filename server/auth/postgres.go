@@ -27,6 +27,11 @@ const (
 	lockImport  int64 = 0x5a7e11e0a0000003
 )
 
+// MigrationLock is the advisory lock every schema migration of satelle-dev's
+// database runs under (the sign-in records here, the ledger in
+// server/ledgerpg), so machines starting together apply each once.
+const MigrationLock = lockMigrate
+
 // opTimeout bounds one store operation against the database.
 const opTimeout = 15 * time.Second
 
@@ -199,6 +204,10 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	}
 	return have, tx.Commit(ctx)
 }
+
+// Redact replaces every password connURL carries, and PGPASSWORD's, in msg,
+// so that no error or log line carries it.
+func Redact(msg, connURL string) string { return redact(msg, connURL) }
 
 // redact replaces every password connURL carries, and PGPASSWORD's, in msg.
 func redact(msg, connURL string) string {

@@ -287,6 +287,16 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
 		}
+		// A check station downstream of the tree checked the recorded tip
+		// under the applied policy. When the last presentation was made
+		// under an earlier one (a post-apply route-back to this station),
+		// the tip is re-presented under the applied policy, so the judge
+		// station ahead reviews it (ReviewPresentation) instead of waiting.
+		if !st.Worktree && it.Train == nil && it.Git != nil && it.Git.Pushed == first.Revision && it.Git.Base == first.Base {
+			if stale, ok := s.StalePresentation(id); ok {
+				s.represent(it, stale)
+			}
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
@@ -323,7 +333,9 @@ func freshVerdict(results []CheckResult) bool {
 }
 
 // approvedBy returns the approving reviewer agent(s) when a station's approval
-// gate passed (D7). A rejected approval in observe mode returns "".
+// gate passed (D7): every vote that approves in the gate's round, as the
+// review panel counts it (Approves), so from round 2 a vote whose findings
+// are all deferred approves. A rejected approval in observe mode returns "".
 func approvedBy(results []CheckResult) string {
 	var approvers []string
 	for _, r := range results {
@@ -331,7 +343,7 @@ func approvedBy(results []CheckResult) string {
 			continue
 		}
 		for _, a := range r.Reviews {
-			if a.Result == "pass" && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
+			if Approves(r.Round, a) && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
 				approvers = append(approvers, a.Agent)
 			}
 		}
