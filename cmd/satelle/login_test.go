@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// signInHub serves only a hub's sign-in metadata; no browser ever calls
+// back, so a sign-in against it waits until it times out or is cancelled.
+func signInHub(t *testing.T) string {
+	t.Helper()
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/oauth-protected-resource/v1", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"resource": srv.URL + "/v1", "authorization_servers": []string{srv.URL}, "satelle_client_id": "satelle-cli"})
+	})
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/oauth/authorize",
+			"token_endpoint": srv.URL + "/oauth/token", "code_challenge_methods_supported": []string{"S256"}})
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// stepClock is an injected clock whose ticks the test sends.
+type stepClock struct {
+	mu      sync.Mutex
+	now     time.Time
+	tick    chan time.Time
+	tickers int
+}
+
+func (c *stepClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+
+func (c *stepClock) Ticker(time.Duration) (<-chan time.Time, func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tickers++
+	return c.tick, func() {}
+}
+
+func (c *stepClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+	c.tick <- time.Time{}
+}
+
+// syncBuffer is a stderr the test reads while the sign-in writes it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// waitFor polls stderr until it holds want.
+func waitFor(t *testing.T, stderr *syncBuffer, want string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if strings.Contains(stderr.String(), want) {
+			return
+		}
+	}
+	t.Fatalf("stderr never said %q:\n%s", want, stderr.String())
+}
+
+// AC1, AC2, AC3, AC5: on a terminal, satelle login prints the URL, then
+// that the browser must run on this machine and the limit, a line per
+// minute with the time left, and at the limit the timeout text.
+func TestBrowserLoginWaitOnTerminal(t *testing.T) {
+	url := signInHub(t)
+	stderr := &syncBuffer{}
+	clock := &stepClock{now: time.Now(), tick: make(chan time.Time)}
+	l := browserLogin(url, "", true, stderr, true)
+	l.Timeout, l.Clock = 3*time.Minute, clock
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _, err := l.Run(ctx); done <- err }()
+	waitFor(t, stderr, "Waiting up to 3m; press Ctrl-C to cancel.")
+	out := stderr.String()
+	for _, want := range []string{"open this URL in a browser", "--device instead", "must run on this machine", "127.0.0.1:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AC1: stderr lacks %q:\n%s", want, out)
+		}
+	}
+	clock.advance(time.Minute)
+	waitFor(t, stderr, "Still waiting for the browser: 2m left.\n")
+	clock.advance(time.Minute)
+	waitFor(t, stderr, "Still waiting for the browser: 1m left.\n")
+	if n := strings.Count(stderr.String(), "Still waiting"); n != 2 {
+		t.Errorf("AC2: %d reminder lines after two minutes", n)
+	}
+	cancel()
+	if err := <-done; err == nil || refused(err).Error() != "refused: sign-in cancelled" {
+		t.Errorf("AC4: %v", err)
+	}
+}
+
+// AC2, AC3, AC5: when stderr is not a terminal there are no reminder
+// lines, and the timeout names the limit and the --device way, not
+// "context deadline exceeded".
+func TestBrowserLoginTimeoutOffTerminal(t *testing.T) {
+	url := signInHub(t)
+	stderr := &syncBuffer{}
+	clock := &stepClock{now: time.Now(), tick: make(chan time.Time)}
+	l := browserLogin(url, "", true, stderr, false)
+	l.Timeout, l.Clock = 200*time.Millisecond, clock
+	_, err := l.Run(context.Background())
+	want := "sign-in not completed within 200ms: no browser reached this machine; use satelle login " + url + " --device if the browser is elsewhere"
+	if err == nil || err.Error() != want {
+		t.Fatalf("AC3: %v, want %q", err, want)
+	}
+	clock.mu.Lock()
+	tickers := clock.tickers
+	clock.mu.Unlock()
+	if tickers != 0 || strings.Contains(stderr.String(), "Still waiting") {
+		t.Errorf("AC2: reminders off a terminal:\n%s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "Waiting up to 200ms; press Ctrl-C to cancel.") {
+		t.Errorf("AC1: %s", stderr.String())
+	}
+}
+
+// AC4, AC5: Ctrl-C (the cancelled context) ends the wait with "sign-in
+// cancelled", refused (exit 2), and no timeout text.
+func TestBrowserLoginCancelled(t *testing.T) {
+	url := signInHub(t)
+	stderr := &syncBuffer{}
+	l := browserLogin(url, "", true, stderr, false)
+	l.Timeout = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+	open := l.Open
+	l.Open = func(u string) error { err := open(u); go cancel(); return err }
+	_, err := l.Run(ctx)
+	if err == nil {
+		t.Fatal("AC4: a cancelled sign-in succeeded")
+	}
+	msg := refused(err).Error()
+	if msg != "refused: sign-in cancelled" || strings.Contains(msg, "within") || strings.Contains(msg, "deadline") {
+		t.Errorf("AC4: %q", msg)
+	}
+}
