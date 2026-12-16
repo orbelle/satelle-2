@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -141,7 +142,23 @@ type process struct {
 	err         error         // its exit, once exited is closed
 	alive, stop []string
 	dir         string
+	// adopted marks a session another driver process started and this one
+	// adopted after a restart (adopted): it owns no child to wait for, so
+	// its process group, or its launcher's probe, is polled instead.
+	adopted bool
 }
+
+// adoptedProcess is the handle of a recorded session this driver did not
+// start: a child's process group, or a launcher-held session's probe, stop
+// command and directory. Nothing is waited for; it is polled (polled).
+func adoptedProcess(r *factory.Run) *process {
+	return &process{group: r.Group, alive: r.Alive, stop: r.Stop, dir: r.Dir, adopted: true}
+}
+
+// polled reports whether the session's end is learnt by polling (a
+// launcher-held session, or one adopted from an earlier driver) rather
+// than by waiting for the child this driver started.
+func (p *process) polled() bool { return p.detached() || p.adopted }
 
 // SessionGate holds a child session at its first instruction until the driver has
 // registered its process group: the child reads a line on fd 3 and only
@@ -315,7 +332,11 @@ func stopHeld(ctx context.Context, alive, stop []string, dir string) state {
 	}
 	if len(stop) > 0 {
 		c, cancel := context.WithTimeout(ctx, probeLimit)
-		_ = exec.CommandContext(c, stop[0], stop[1:]...).Run()
+		cmd := exec.CommandContext(c, stop[0], stop[1:]...)
+		if isDir(dir) {
+			cmd.Dir = dir // the recorded Run.Dir, as the probe runs in
+		}
+		_ = cmd.Run()
 		cancel()
 	}
 	return settle(ctx, get)

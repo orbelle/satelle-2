@@ -30,5 +30,10 @@ check:
 	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }
 	go vet ./...
 	@out=$$(mktemp); trap 'rm -f "$$out"' EXIT; \
-	go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; exit 1; }; \
+	go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; \
+		echo "failed tests and packages:" >&2; \
+		grep -E '"Action":"fail"' "$$out" | cut -c1-300 | head -40 >&2; \
+		echo "failure output:" >&2; \
+		grep -E -- '--- FAIL|^FAIL|panic:|timed out|_test\.go:[0-9]+|DATA RACE|build failed|cannot |undefined:' "$$out" | cut -c1-600 | head -120 >&2; \
+		exit 1; }; \
 	go run ./cmd/check-goals "$$out" || { echo "CHECK FAILED: check-goals" >&2; exit 1; }

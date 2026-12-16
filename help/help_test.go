@@ -390,6 +390,25 @@ func TestUnbuiltStationDiagnosticAgreesWithHelp(t *testing.T) {
 	}
 }
 
+// AC7 (sto_115d1d2e): help commands documents session adoption on a serve
+// restart, the clean hand-over on SIGINT/SIGTERM and satelle serve --drain,
+// and no longer says live sessions' leases lapse when serve stops.
+func TestHelpCommandsDocumentsAdoptionHandoverAndDrain(t *testing.T) {
+	topic, ok := Lookup("commands")
+	if !ok {
+		t.Fatal("missing topic commands")
+	}
+	for _, want := range []string{"adopts the live sessions", "renews their leases", "SIGINT, SIGTERM", "hands over",
+		"satelle serve --drain", "runtime serve.pid", "with no serve running"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help commands missing %q", want)
+		}
+	}
+	if strings.Contains(topic.Body, "leases lapse") {
+		t.Error("help commands still says sessions' leases lapse when serve stops")
+	}
+}
+
 // AC7: satelle help release, workflows and commands document post-land
 // command stations, the driver's self-re-execution and its [driver]
 // reload settings, and the driver build and ahead status of status and tui.

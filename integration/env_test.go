@@ -2,7 +2,6 @@ package integration
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,86 +27,51 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	// Under GOFLAGS=-race (the integration gate) the satelle binary is a race
+	// build, which by default sleeps a second at exit for late reports. The
+	// suite runs satelle hundreds of times, so its binaries exit at once; a
+	// race is still reported and still fails the command (exit 66).
+	if g := os.Getenv("GORACE"); !strings.Contains(g, "atexit_sleep_ms") {
+		os.Setenv("GORACE", strings.TrimSpace(g+" atexit_sleep_ms=0"))
+	}
 	buildEnv = os.Environ()
+	binDir, err := os.MkdirTemp("", "satelle-integration-bin-")
+	if err != nil {
+		panic(err)
+	}
+	builtSatelle = testutil.Executable(binDir, "satelle")
 	code := m.Run()
 	os.RemoveAll(lockDir)
-	if built.dir != "" {
-		os.RemoveAll(built.dir)
-	}
+	os.RemoveAll(binDir)
 	os.Exit(code)
 }
 
-// buildEnv is the environment the suite started with: the satelle binary is
-// built under it, so the Go build cache is the host's even when a fixture
-// has pointed XDG_CACHE_HOME at a fresh directory.
-var buildEnv []string
+var (
+	// buildEnv is the environment the suite started with: the one build of
+	// the satelle binary uses it, so a test that points XDG_CACHE_HOME at an
+	// empty directory does not make that build start cold.
+	buildEnv     []string
+	builtSatelle string
+	buildOnce    sync.Once
+	buildErr     error
+)
 
-var built struct {
-	once sync.Once
-	dir  string
-	bin  string
-	err  error
-}
-
-// withoutRace returns env with -race removed from GOFLAGS (other flags kept).
-func withoutRace(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "GOFLAGS="); ok {
-			var keep []string
-			for _, f := range strings.Fields(v) {
-				if f != "-race" && f != "-race=true" {
-					keep = append(keep, f)
-				}
-			}
-			kv = "GOFLAGS=" + strings.Join(keep, " ")
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-// buildSatelle writes the satelle binary to bin. It is linked once per run of
-// the suite and copied, rather than rebuilt by every test: a rebuild per test
-// put the suite near go test's default timeout.
-//
-// The binary is built without the race detector even when the suite runs
-// with GOFLAGS=-race (the release train's integration gate): every fixture
-// spawns it many times, and race-built children made the package take over
-// 25 minutes (about 3 without). The suite's own processes, the in-process
-// driver included, and every package's unit tests still run raced.
+// buildSatelle puts a satelle binary built from ../cmd/satelle at bin. It is
+// built once per run of the suite and copied to each test's own path, so
+// every test still has its binary in a directory of its own.
 func buildSatelle(t *testing.T, bin string) {
 	t.Helper()
-	built.once.Do(func() {
-		if built.dir, built.err = os.MkdirTemp("", "satelle-integration-bin-"); built.err != nil {
-			return
-		}
-		built.bin = testutil.Executable(built.dir, "satelle")
-		cmd := exec.Command("go", "build", "-o", built.bin, "../cmd/satelle")
-		cmd.Env = withoutRace(buildEnv)
+	buildOnce.Do(func() {
+		cmd := exec.Command("go", "build", "-o", builtSatelle, "../cmd/satelle")
+		cmd.Env = buildEnv
 		if out, err := cmd.CombinedOutput(); err != nil {
-			built.err = fmt.Errorf("%v %s", err, out)
+			buildErr = fmt.Errorf("%v %s", err, out)
 		}
 	})
-	if built.err != nil {
-		t.Fatalf("build: %v", built.err)
+	if buildErr != nil {
+		t.Fatalf("build: %v", buildErr)
 	}
-	src, err := os.Open(built.bin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(bin, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		t.Fatal(err)
-	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
+	copyExecutable(t, builtSatelle, bin)
 }
 
 // clearSatelleEnv removes every SATELLE_* variable (except the test's isolated

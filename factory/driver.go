@@ -278,6 +278,36 @@ func (f *Factory) setRunState(actor, id string, epoch uint64, state string, proc
 	return wrote, err
 }
 
+// AdoptRun records that driver (host:pid:token), a driver restarted on the
+// host where the item's dispatched session of epoch was launched, now
+// supervises it: the session is live and names driver, so a later restart
+// asks whether this driver still runs, not the one that launched it. Only a
+// live dispatched lease of epoch whose session may still run (starting,
+// live or unknown) is adopted.
+func (f *Factory) AdoptRun(id string, epoch uint64, driver, why string) error {
+	return f.update(func(s *State) error {
+		it := s.Items[id]
+		now := f.now().UnixMilli()
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Interactive || it.Lease.Train || it.Lease.Until <= now {
+			return fmt.Errorf("%w: %s epoch %d is not a live dispatched lease", ErrFenced, id, epoch)
+		}
+		r := it.Run
+		if r == nil || r.Epoch != epoch || r.Interactive || !slices.Contains([]string{RunStarting, RunLive, RunUnknown}, r.State) {
+			return fmt.Errorf("%w: %s has no adoptable session of epoch %d", ErrFenced, id, epoch)
+		}
+		ev := map[string]any{"session": r.Session, "state": RunLive, "adopted": true, "driver": driver, "from": r.Driver}
+		if r.State != RunLive {
+			ev["was"] = r.State
+		}
+		if why != "" {
+			ev["why"] = why
+		}
+		r.State, r.Driver = RunLive, driver
+		s.recordEpoch("satelle", OpRunState, id, it.Station, epoch, mustJSON(ev))
+		return nil
+	})
+}
+
 // DriverWait records that the driver cannot work the item's station yet
 // (no agent available, a station kind not built): a wait, not a hold. The
 // same wait is recorded once; it reports whether it wrote.
