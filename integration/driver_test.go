@@ -45,8 +45,29 @@ if [ -f "$prev" ]; then
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
+# Unavailable services print before anything else: quota (exit 75 with a
+# SATELLE-WAIT first line, its reset from reset-<item>) and expired (a
+# harness's own expiry message, exit 1).
+case "$behaviour" in
+quota)
+	echo "SATELLE-WAIT quota $(cat "$dir/reset-$SATELLE_ITEM" 2>/dev/null || echo 2099-01-01T00:00:00Z)"
+	echo "usage limit reached"
+	exit 75 ;;
+expired)
+	echo "Your session has expired"
+	exit 1 ;;
+esac
 echo "fake agent: $SATELLE_ITEM epoch $SATELLE_EPOCH in $PWD: $behaviour"
 case "$behaviour" in
+bind-quota-once)
+	if [ "$SATELLE_EPOCH" -eq 1 ]; then
+		printf '{"session_id":"bound-%%s","hook_event_name":"SessionStart","cwd":"%%s"}' "$SATELLE_SESSION" "$PWD" |
+			"$SATELLE_BIN" hook claude SessionStart > "$dir/hook-$SATELLE_ITEM.out" 2>&1 || true
+		echo partial > "partial-$SATELLE_ITEM.txt"
+		git add "partial-$SATELLE_ITEM.txt"
+		"$SATELLE_BIN" commit -m "partial work on $SATELLE_ITEM"
+		exit 75
+	fi ;;
 die) exit 3 ;;
 slow) sleep 2 ;;
 hang)

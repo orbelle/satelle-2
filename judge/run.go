@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -162,12 +163,14 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			return Result{}, errors.New("review inputs changed while queued")
 		}
 		x.state, s = current, current
+		// An agent unavailable until a known reset, whether it was
+		// performing or judging (agent.unavailable, or an earlier
+		// judge.unavailable), is not asked before it.
+		host, _ := os.Hostname()
 		for _, e := range s.Events {
-			if e.Operation == "judge.unavailable" {
-				var a factory.ReviewAttempt
-				if json.Unmarshal([]byte(e.Evidence), &a) == nil {
-					x.noteReset(a)
-				}
+			if u, ok := factory.UnavailableOf(e); ok && u.Reset != "" && factory.Cools(u.Cause) &&
+				(u.Scope != factory.ScopeHost || u.Host == "" || u.Host == host) {
+				x.noteReset(factory.ReviewAttempt{Agent: u.Agent, Reset: u.Reset})
 			}
 		}
 	}

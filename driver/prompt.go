@@ -343,10 +343,12 @@ func short(rev string) string {
 	return rev
 }
 
-// situation is fresh, rework or resume for an item about to be dispatched.
+// situation is fresh, rework or resume for an item about to be dispatched:
+// resume after any session at the station ended without presenting, an
+// unavailable one included (its worktree is kept).
 func situation(s *factory.State, id string, failures []Failure) string {
 	switch {
-	case s.Lapses(id) > 0:
+	case s.Interrupted(id):
 		return Resume
 	case len(failures) > 0:
 		return Rework
