@@ -8,7 +8,9 @@ import (
 )
 
 // VerifyReplica checks both the event history and the hub's seal over the
-// materialized fields. Story events contain digests, not the fields themselves.
+// materialized fields, under seal 1 or seal 2. Story events contain digests,
+// not the fields themselves. A replica holding only some items checks them
+// with VerifyPartial (seal.go).
 func VerifyReplica(s *State) error {
 	if s == nil || s.HubID == "" || s.Integrity == "" {
 		return errors.New("missing sealed hub snapshot")

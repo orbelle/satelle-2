@@ -108,6 +108,14 @@ type State struct {
 	// is refused (SPEC 9.4 store integrity). Empty only in a ledger written
 	// before integrity existed and not written since (no store.seal event).
 	Integrity string `json:",omitempty"`
+	// Seal is the version of the seal Integrity holds (seal.go): absent is
+	// seal 1, the digest of the whole state without its events; 2 binds the
+	// head hash to the header (the state without Items, Events, Integrity
+	// and Manifest) and Manifest (SPEC 7.1 decision 4).
+	Seal int `json:",omitempty"`
+	// Manifest maps every item ID to its item and stub digests under seal 2,
+	// so that a replica verifies the items it holds without the rest.
+	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
 	Accepted map[string]Acceptance `json:",omitempty"`
 
@@ -268,4 +276,7 @@ type Factory struct {
 	// factory/storetest). Nil in production.
 	EventClock func() time.Time
 	Entropy    io.Reader
+	// sealAt is the seal version a transaction writes; 0 is SealVersion.
+	// Tests set 1 to measure and keep a seal 1 ledger.
+	sealAt int
 }

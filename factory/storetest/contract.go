@@ -257,9 +257,18 @@ func Contract(t *testing.T, h Harness) {
 		before, s := head(t, store)
 		good := stage(t, store, grant("ada"))
 		bad := map[string]func(c *staged){
-			"sequence":  func(c *staged) { c.state.Sequence++ },
-			"seal":      func(c *staged) { c.state.Integrity = "sha256:" + strings.Repeat("0", 64) },
-			"unsealed":  func(c *staged) { c.state.Config.Name = "changed" },
+			"sequence": func(c *staged) { c.state.Sequence++ },
+			"seal":     func(c *staged) { c.state.Integrity = "sha256:" + strings.Repeat("0", 64) },
+			"unsealed": func(c *staged) { c.state.Config.Name = "changed" },
+			// Seal 2: a manifest that is not the items', a seal version
+			// that is not the one sealed, a seal 1 state with a manifest.
+			"manifest": func(c *staged) {
+				c.state.Manifest = factory.Manifest{"sto_zzz": {Item: "sha256:x", Stub: "sha256:y"}}
+			},
+			"seal version": func(c *staged) { c.state.Seal = 3 },
+			"seal 1 with a manifest": func(c *staged) {
+				c.state.Seal, c.state.Manifest = 0, factory.Manifest{}
+			},
 			"chain":     func(c *staged) { c.events[0].Prev = "sha256:other" },
 			"events":    func(c *staged) { c.state.Events = c.events },
 			"no events": func(c *staged) { c.events = nil },
@@ -306,10 +315,13 @@ func Contract(t *testing.T, h Harness) {
 		}
 	})
 
-	// AC4: the integrity failure on a changed state.
+	// AC4: the integrity failure on a changed state, sealed with seal 2.
 	t.Run("a changed state fails its seal on load", func(t *testing.T) {
 		store := h.New(t)
 		f := genesis(t, store)
+		if s := load(t, store); s.Seal != factory.SealVersion {
+			t.Fatalf("genesis sealed with seal %d", s.Seal)
+		}
 		h.TamperState(t, store)
 		if _, err := factory.Load(store); err == nil || !strings.Contains(err.Error(), "integrity") {
 			t.Fatalf("a changed state loaded: %v", err)

@@ -45,3 +45,20 @@ self-17 (landed).
 ## Out of scope
 
 Serving a partial state (04). Hashing only the items a transaction changed (an optimisation behind the parity suite).
+
+## Measured (AC6)
+
+`TestSealCostOnThisFactory` (factory/seal_test.go) copies the ledger named by `SATELLE_LEDGER_FIXTURE` (a factory's
+`.satelle/runtime/state.json`; the copy is written, never the original), rewrites the copy as seal 1 wrote it, and
+commits renewals of one live lease under seal 1 and under seal 2. It skips without the variable. Run on this factory's
+ledger on 2026-12-17 (148 items, 9,321 events):
+
+| | seal 1 | seal 2 |
+|---|---|---|
+| state without events, after the renewal | 1,221,957 bytes | 1,248,471 bytes: 26,514 more, of which the manifest 26,493 and `"Seal":2` the rest |
+| first renewal (seal 2: with the store.seal upgrade) | 285 ms | 162 ms |
+| second renewal | 177 ms | 137 ms |
+| the seal alone over the same state (mean of 5) | 1.64 ms | 1.73 ms |
+
+A renewal's time is dominated by loading and verifying the chain, not the seal; the test asserts that the seal 2 state
+differs from the seal 1 state only by its seal version, manifest and digest.
