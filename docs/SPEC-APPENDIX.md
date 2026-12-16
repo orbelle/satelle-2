@@ -79,7 +79,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
     family = "anthropic"
     cost = "medium"                          # relative: low, medium, high
     suited_to = ["plan", "code", "recover"]  # task types a station may declare
-    max_risk = "medium"                      # highest station risk this agent may take
+    max_risk = "medium"                      # highest effective risk this agent may take
     max_parallel = 4
     launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
     [agents.gemini]
@@ -102,18 +102,32 @@ and the harness shims. Members carry no workflows, skills or ledger.
     launch = ["grok", "-p", "{prompt}"]
     read_only = true
 
+    [selection]                              # effective risk (SPEC 22.3 decision 1)
+    escalate_on_rework = true                # each rejected round that returned the item raises it a level
+    [[selection.risk]]                       # rules raise an item's risk; every condition must hold
+    when = { member = "satelle-2-infra" }    # keys: member, category, kind (a name or a list), tags_any (a list)
+    risk = "high"
+    [[selection.risk]]
+    when = { tags_any = ["surface:kernel", "surface:hub", "surface:auth"] }
+    risk = "high"
+
     [rosters]                                # ordered; the first legal entry judges (SPEC 12.2)
     code-review = ["gemini", "grok"]
     screener = ["grok", "gemini"]
     [judges]
     session = "cold"                         # cold (default): a fresh session; "long": a long-running reviewer, weaker
 
-Selection (SPEC 8.2): a station declares task and risk (or pins agent). The eligible agents are those suited to the task,
-with max_risk at least the station's, installed, under max_parallel, and (for judges and approvers) of a family other
+Selection (SPEC 8.2): a station declares task and risk (or pins agent). The effective risk is the highest of the
+station's, the story's own (A.2) and every matching [[selection.risk]] rule's (rule N is selection.risk[N], from 0);
+with escalate_on_rework, each rejected round recorded at a station whose return is this one raises it one more level,
+up to high. Nothing lowers it below the station's. The eligible agents are those suited to the task,
+with max_risk at least the effective risk, installed, under max_parallel, and (for judges and approvers) of a family other
 than every performer's; the cheapest wins, then the least recently used. The driver records agent.selected with the
-station, task, risk, the candidates with the reason each was dropped, the choice and the rule. An empty set is a wait,
-never a silent fallback to another family. The session is named item-epoch so the operator can find it with hc.
-Effective risk rules ([selection]), backups, unavailability patterns, cooldowns and probes are in SPEC 22.3.
+station, task, the effective risk, risk_from (the source that set it: station, story or selection.risk[N], with
+" + rework" when escalation raised it), risk_parts (every part considered), the candidates with the reason each was dropped, the choice and the rule. An empty set is a wait,
+never a silent fallback to another family. A pinned agent stands, with the effective risk recorded; one whose
+max_risk is below it is a wait with that reason. The session is named item-epoch so the operator can find it with hc.
+Backups, unavailability patterns, cooldowns and probes are in SPEC 22.3.
 
 Principals are not in any tracked file. The hub holds them, and a person sets them with satelle principal add
 (person, OS user, roles; agent principals with roles such as developer, planner, intake, reviewer and screener; one
@@ -126,6 +140,7 @@ forge token live on the serve host and are placed by a person (credentials, SPEC
     +++
     title = "Report lease holder in status"
     member = "satelle-2"
+    risk = "high"
     +++
     ## Intent
     Operators can see which agent holds each story.
@@ -136,7 +151,9 @@ Keys: title (required); member (default self; declared in satelle.toml before th
 policy after it); workflow (optional: else the member's
 default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (written
 back by story new); state and revision (only state = "done" with the landed commit, only with origin = "bootstrap",
-only by the owner). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
+only by the owner); category and tags (labels; the kind's shape may list the allowed ones); risk (optional: low,
+medium or high; it raises the effective risk an agent must be allowed at every station of the story and never lowers
+it below a station's, A.1; any other value is refused by story new). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
 story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
 or content is already in the ledger, and writes the minted id into the front matter; on a ledger that lacks the
 id a file carries, the story is raised under it. The tracked story directory (.satelle/stories) holds active and
