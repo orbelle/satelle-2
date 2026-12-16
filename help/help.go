@@ -25,8 +25,11 @@ type Topic struct {
 
 // Lookup returns the named topic.
 func Lookup(name string) (Topic, bool) {
-	if name == "init" {
+	switch name {
+	case "init":
 		name = "start"
+	case "policy":
+		name = "kaikaku"
 	}
 	data, err := files.ReadFile("topics/" + name + ".md")
 	if err != nil || strings.ContainsAny(name, "/.") {

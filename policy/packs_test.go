@@ -25,9 +25,12 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	}
 	sub := kaikaku.Workflows["substrate"]
 	propose := sub.Stations["propose"]
+	// sto_b1a7c306 (AC4): a process story commits the generated
+	// .claude/settings.json with the policy, so propose may write it (and
+	// .satelle/harness/claude.manifest, under .satelle/**), and nothing else.
 	if sub.Stations["apply"].Action != "apply" || sub.Start != "propose" ||
 		!slices.Equal([]string{"scope", "validate"}, sub.Stations["validate"].Gates) ||
-		!slices.Equal(propose.Scope.Write, []string{".satelle/**"}) || slices.Contains(propose.Scope.Write, "**") {
+		!slices.Equal(propose.Scope.Write, []string{".satelle/**", ".claude/settings.json"}) || slices.Contains(propose.Scope.Write, "**") {
 		t.Fatalf("substrate route: %+v", sub.Stations)
 	}
 	if kaikaku.Jidoka.Correction != "substrate" || kaikaku.Jidoka.Repeat != 2 || kaikaku.Workflows["substrate"].Kind != "story" || kaikaku.Workflows["correction"].Kind != "" {
@@ -78,8 +81,8 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 		t.Fatalf("expected only unbuilt delivery station errors: %v", errs)
 	}
 	code := together.Workflows["delivery"].Stations["code"]
-	if !slices.Contains(code.Scope.Deny, ".satelle/**") || !slices.Equal(propose.Scope.Write, []string{".satelle/**"}) {
-		t.Fatal("scopes do not confine process stories to .satelle/ and delivery stories away from it")
+	if !slices.Contains(code.Scope.Deny, ".satelle/**") || !slices.Equal(propose.Scope.Write, []string{".satelle/**", ".claude/settings.json"}) {
+		t.Fatal("scopes do not confine process stories to .satelle/ (and the generated .claude/settings.json) and delivery stories away from it")
 	}
 }
 

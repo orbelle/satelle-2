@@ -281,7 +281,8 @@ func policyCommand(args []string, g globals) error {
 	}
 	var ds kernel.Diagnostics
 	var loadErr error
-	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e })
+	var harnessCommitted bool
+	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }, &harnessCommitted)
 	var rep factory.ApplyReport
 	if via != "" {
 		// An empty epoch is the owner's path (no lease). A driver lease still
@@ -329,7 +330,11 @@ func policyCommand(args []string, g globals) error {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
 	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
-	regenerateHarness(repo, os.Stdout)
+	if harnessCommitted {
+		afterApplyHarness(repo, rep.Revision, os.Stdout)
+	} else {
+		regenerateHarness(repo, os.Stdout)
+	}
 	return nil
 }
 
@@ -371,7 +376,11 @@ func principalCommand(args []string, g globals) error {
 }
 
 // A local apply or joined client checks its own Git tip before applying.
-func appliedSource(repo, rev string, report func(kernel.Diagnostics, error)) factory.PolicySource {
+// The generated claude harness files committed at the resolved commit must be
+// what its policy generates (applyHarness), checked on that one commit inside
+// the source, so the ledger is unchanged on refusal; harnessCommitted, when
+// not nil, reports whether that commit carries them.
+func appliedSource(repo, rev string, report func(kernel.Diagnostics, error), harnessCommitted *bool) factory.PolicySource {
 	return func(auth kernel.Authority, control string) (kernel.Process, string, error) {
 		p, d, err := policy.Validate(repo, rev, auth)
 		if report != nil {
@@ -390,6 +399,13 @@ func appliedSource(repo, rev string, report func(kernel.Diagnostics, error)) fac
 		if !slices.Contains(tips, p.Revision) {
 			return kernel.Process{}, "", fmt.Errorf("%s resolves to %s, which is not the tip of %s (%s); merge it into %s first: until landing is automated, only the merged %s tip is applied (SPEC 20)",
 				rev, p.Revision, control, strings.Join(tips, " or "), control, control)
+		}
+		committed, err := applyHarness(repo, p)
+		if err != nil {
+			return kernel.Process{}, "", err
+		}
+		if harnessCommitted != nil {
+			*harnessCommitted = committed
 		}
 		return p.Process, p.Revision, nil
 	}
