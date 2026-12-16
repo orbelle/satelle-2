@@ -321,8 +321,11 @@ No seed token is generated.
 The owner hands infrastructure `SATELLE_DEV_OIDC_ISSUER` (that issuer),
 `SATELLE_DEV_OIDC_CLIENT_ID`, `SATELLE_DEV_OIDC_CLIENT_SECRET` (privately, as
 the secret), `SATELLE_DEV_OIDC_NAMESPACE=clerk` and the redirect URI used.
-Until story 01c (`docs/stories-login/01c-clerk-compatibility.md`) lands,
-satelle-dev refuses Clerk's ID tokens, which carry no `auth_time`.
+Clerk's ID tokens carry no `auth_time` and its discovery document lists none
+in `claims_supported`, so satelle-dev rests freshness on `prompt=login` and the
+ID token's `iat` (story 01c, `docs/stories-login/01c-clerk-compatibility.md`)
+and logs that once at discovery; it requires the callback's `iss`, which
+Clerk advertises (RFC 9207).
 
 Infrastructure provisions the host from the image contract above:
 

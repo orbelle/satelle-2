@@ -107,7 +107,9 @@ func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 
 // start begins an upstream sign-in: a fresh single-use state (10 minutes),
 // a PKCE verifier and a nonce, the flow cookie, and a redirect to the
-// provider with max_age=0. cli, when set, is the CLI authorization request
+// provider asking for a fresh authentication with max_age=0 and prompt=login
+// (a provider that ignores max_age, as Clerk does, honours prompt=login).
+// cli, when set, is the CLI authorization request
 // the callback answers with a code instead of a browser session.
 func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) {
 	p, err := s.RP.Discover(r.Context())
@@ -147,6 +149,7 @@ func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) 
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
 		"code_challenge_method": {"S256"},
 		"max_age":               {"0"},
+		"prompt":                {"login"},
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: FlowCookie, Value: state + "." + verifier, Path: CallbackPath,
@@ -170,7 +173,8 @@ func (s *SignIn) take(state string) (flow, bool) {
 }
 
 // Callback finishes an upstream sign-in. It refuses a missing, mismatched,
-// expired or replayed state before it exchanges the code, then verifies the
+// expired or replayed state, and a callback iss that RFC 9207 section 2.4
+// refuses (checkIss), before it exchanges the code, then verifies the
 // ID token, records the account, binds the owner when the settings allow,
 // and starts a browser session, or for a CLI flow issues an authorization
 // code to its loopback redirect. Any failure creates no session, no code and
@@ -216,6 +220,10 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		fail("flow cookie does not match its sign-in")
 		return
 	}
+	if reason := s.checkIss(r, q["iss"]); reason != "" {
+		fail(reason)
+		return
+	}
 	if e := q.Get("error"); e != "" {
 		if len(e) > 64 {
 			e = e[:64]
@@ -238,7 +246,10 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
-	acct, err := s.Store.SaveAccount(Account{Namespace: s.Namespace, Subject: claims.Subject, Email: claims.Email, EmailVerified: claims.Verified()})
+	// An email is verified only when there is one: a Clerk user who signed
+	// up without an email may still carry email_verified true.
+	verified := claims.Verified() && strings.TrimSpace(claims.Email) != ""
+	acct, err := s.Store.SaveAccount(Account{Namespace: s.Namespace, Subject: claims.Subject, Email: claims.Email, EmailVerified: verified})
 	if err != nil {
 		s.logf("sign-in failed: record account: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
@@ -264,6 +275,30 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// checkIss applies RFC 9207 section 2.4 to the callback's iss parameters
+// and returns why it refuses them, or "" to proceed: more than one iss, or
+// one other than the configured issuer (character for character), is
+// refused; a missing iss is refused only when discovery advertises
+// authorization_response_iss_parameter_supported.
+func (s *SignIn) checkIss(r *http.Request, iss []string) string {
+	switch {
+	case len(iss) > 1:
+		return "repeated iss parameter"
+	case len(iss) == 1 && iss[0] != s.RP.Issuer:
+		return "callback iss is not the configured issuer"
+	case len(iss) == 1:
+		return ""
+	}
+	p, err := s.RP.Discover(r.Context())
+	if err != nil {
+		return err.Error()
+	}
+	if p.IssParameter {
+		return "missing iss parameter (the issuer advertises authorization_response_iss_parameter_supported)"
+	}
+	return ""
 }
 
 // bindOwner binds acct to the owner principal when no owner is bound yet,

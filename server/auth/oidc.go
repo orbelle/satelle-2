@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -26,7 +27,32 @@ type Provider struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	JWKSURI               string `json:"jwks_uri"`
+	// ClaimsSupported is claims_supported: nil when absent.
+	ClaimsSupported []string `json:"claims_supported"`
+	// IssParameter is authorization_response_iss_parameter_supported
+	// (RFC 9207): the provider adds iss to every authorization response.
+	IssParameter bool `json:"authorization_response_iss_parameter_supported"`
 }
+
+// IATFreshness reports whether freshness for an ID token without auth_time
+// rests on prompt=login and iat (story 01c): only when claims_supported is
+// present, non-empty and omits auth_time, as Clerk's does. A provider that
+// lists auth_time, lists nothing, or says nothing must send auth_time.
+func (p *Provider) IATFreshness() bool {
+	if len(p.ClaimsSupported) == 0 {
+		return false
+	}
+	for _, c := range p.ClaimsSupported {
+		if c == "auth_time" {
+			return false
+		}
+	}
+	return true
+}
+
+// IATSkew is the clock skew allowed around iat when it stands in for
+// auth_time: started - IATSkew <= iat <= now + IATSkew.
+const IATSkew = 60 * time.Second
 
 // IDClaims are the ID token claims satelle-dev reads.
 type IDClaims struct {
@@ -70,6 +96,7 @@ type RP struct {
 	Issuer, ClientID, ClientSecret string
 	HTTP                           *http.Client
 	Now                            func() time.Time
+	Log                            *log.Logger // never given a token or secret
 
 	mu       sync.Mutex
 	provider *Provider
@@ -124,6 +151,9 @@ func (rp *RP) Discover(ctx context.Context) (*Provider, error) {
 	}
 	if p.AuthorizationEndpoint == "" || p.TokenEndpoint == "" || p.JWKSURI == "" {
 		return nil, errors.New("oidc discovery: missing authorization, token or jwks endpoint")
+	}
+	if p.IATFreshness() && rp.Log != nil {
+		rp.Log.Printf("oidc issuer %q lists no auth_time in claims_supported: sign-in freshness for this issuer rests on prompt=login and iat", p.Issuer)
 	}
 	rp.provider = &p
 	return &p, nil
@@ -264,7 +294,9 @@ func (rp *RP) Exchange(ctx context.Context, code, verifier, redirect string) (st
 // Verify checks an ID token: alg RS256 or ES256 signed by a key of the
 // provider's JWKS, iss the configured issuer, aud containing the client id
 // (azp the client id when there are several), exp in the future, the
-// flow's nonce, and auth_time present and not before the sign-in started.
+// flow's nonce, and freshness: auth_time present and not before the sign-in
+// started, or, where the provider issues no auth_time (IATFreshness), iat
+// present and within started - IATSkew <= iat <= now + IATSkew.
 func (rp *RP) Verify(ctx context.Context, raw, nonce string, started time.Time) (IDClaims, error) {
 	var c IDClaims
 	parts := strings.Split(raw, ".")
@@ -334,11 +366,27 @@ func (rp *RP) Verify(ctx context.Context, raw, nonce string, started time.Time) 
 	if c.Nonce != nonce {
 		return c, errors.New("id token nonce mismatch")
 	}
-	if c.AuthTime == nil {
+	if c.AuthTime != nil {
+		if *c.AuthTime < started.Unix() {
+			return c, errors.New("id token auth_time is before the sign-in started")
+		}
+		return c, nil
+	}
+	p, err := rp.Discover(ctx)
+	if err != nil {
+		return c, err
+	}
+	if !p.IATFreshness() {
 		return c, errors.New("id token has no auth_time (max_age=0)")
 	}
-	if *c.AuthTime < started.Unix() {
-		return c, errors.New("id token auth_time is before the sign-in started")
+	if c.IssuedAt == 0 {
+		return c, errors.New("id token has no auth_time and no iat")
+	}
+	if c.IssuedAt < started.Add(-IATSkew).Unix() {
+		return c, errors.New("id token iat is before the sign-in started")
+	}
+	if c.IssuedAt > now.Add(IATSkew).Unix() {
+		return c, errors.New("id token iat is in the future")
 	}
 	return c, nil
 }

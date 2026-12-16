@@ -160,7 +160,7 @@ func New(cfg Config) (*Server, error) {
 		return s.Authority, nil
 	}
 	signIn := &auth.SignIn{
-		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP},
+		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
 		Store:          store,
 		Base:           base,
 		Namespace:      cfg.Namespace,

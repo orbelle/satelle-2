@@ -105,7 +105,7 @@ func TestSignInBindsOwnerAndStartsSession(t *testing.T) {
 	}
 	flow, q := r.login(t)
 	auth := r.iss.LastAuthorize()
-	if auth.Get("max_age") != "0" || auth.Get("code_challenge_method") != "S256" || auth.Get("redirect_uri") != base+CallbackPath || auth.Get("scope") != "openid email profile" {
+	if auth.Get("max_age") != "0" || auth.Get("prompt") != "login" || auth.Get("code_challenge_method") != "S256" || auth.Get("redirect_uri") != base+CallbackPath || auth.Get("scope") != "openid email profile" {
 		t.Fatalf("authorize request: %v", auth)
 	}
 	rec := r.callback(q, flow)
@@ -425,6 +425,24 @@ func TestIDClaimsVerified(t *testing.T) {
 		c := IDClaims{EmailVerified: []byte(raw)}
 		if got := c.Verified(); got != want {
 			t.Errorf("email_verified %s = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+// Story 01c AC3: only a present, non-empty claims_supported without
+// auth_time lets iat stand in for it.
+func TestProviderIATFreshness(t *testing.T) {
+	for _, c := range []struct {
+		claims []string
+		want   bool
+	}{
+		{nil, false},
+		{[]string{}, false},
+		{[]string{"sub", "auth_time", "iat"}, false},
+		{oidctest.ClerkClaimsSupported, true},
+	} {
+		if got := (&Provider{ClaimsSupported: c.claims}).IATFreshness(); got != c.want {
+			t.Errorf("claims_supported %v: %v, want %v", c.claims, got, c.want)
 		}
 	}
 }
