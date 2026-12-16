@@ -15,7 +15,11 @@ Compare the archive digest to `SHA256SUMS` using `sha256sum` on Linux,
 `shasum -a 256` on macOS or `Get-FileHash` in PowerShell. These local builds
 are not developer-signed or notarised. Follow your organisation's software
 distribution policy. Extract into a new directory alongside any older tools.
-No service installation, shell integration or agent configuration is required.
+No shell integration or agent configuration is required. A factory host
+keeps each factory's `satelle serve` running as a user service: on Linux,
+`satelle service install` in the factory's control checkout (see
+[Keep a factory's serve running](RUN.md#keep-a-factorys-serve-running-linux)).
+macOS and Windows have no service command yet; run `satelle serve` there by hand.
 
 ## Install once per host
 
@@ -79,6 +83,32 @@ escaped backslashes for native Windows paths, e.g. `C:\\Factory\\forge`.
 Revision and archive paths use `/` on all platforms. Avoid case-only aliases
 and platform-reserved names. Specify native executable paths, including
 `.exe`, for station adapters and test runners.
+
+## Checking agents: `satelle doctor --agents [--live]`
+
+Satelle never installs an agent's CLI. `satelle doctor --agents` checks that
+each agent in the applied `agents.toml` can run as configured on this host:
+it resolves the program (`exec.LookPath`), runs `PROGRAM --version` directly
+(no shell, 10s), identifies the harness from that line or, where the version
+is a bare number (agy, pi), from the first line of `--help`, and expands the
+launch template. For a missing or wrong program it names the vendor's
+install route; it never runs it. `--live` launches each agent in use once.
+The registry and the non-live checks are in package `agentcheck`, which
+builds for every platform. What differs from Satelle 1.x by OS:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Status | Supported now | Same code; `--live` is to be proven on a Mac | `agentcheck` (registry and non-live checks) builds and vets; the `satelle` command waits until `driver/` builds on Windows |
+| Process group | Own group (Setpgid), killed as a group on timeout, as in 1.x | The same Unix process group | None: 1.x killed only the process (`Process.Kill`), so children could survive |
+| Program lookup | PATH | PATH | PATH and PATHEXT (`.exe`, `.cmd`), which `exec.LookPath` applies |
+| Performer `--live` | Driver's start path: `/bin/sh` session gate, own group, log file | The same | Waits until the driver builds on Windows: there is no `/bin/sh` session gate, and `driver/` does not build (`syscall.Kill`, `Setpgid`, `Wait4`, `Stat_t`) |
+| Reviewer `--live` | Direct exec, as the judge runner does | The same | Waits with the performer: `satelle` imports the driver |
+
+Satelle 1.x exec'd every CLI directly with no shell and sent prompts by
+stdin, a file or RPC; Satelle 2 runs a reviewer directly and a performer
+through the session gate, with the prompt in `{prompt}`, `{prompt_file}` or
+(for a reviewer naming neither) on stdin. Linux comes first, then macOS,
+then Windows.
 
 ## Build and test from source
 

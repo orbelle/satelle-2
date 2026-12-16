@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -58,6 +57,7 @@ func ParseAsk(data []byte) (AskFile, error) {
 func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 	var r Result
 	err := f.update(func(s *State) error {
+		r = Result{} // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; ask needs a ledger created by satelle init")
 		}
@@ -101,7 +101,7 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		if err := ask.capacity(s, actor); err != nil {
 			return err
 		}
-		id, err := ledger.NewID(s.Prefix(RequestKind), func(id string) bool { return s.Items[id] != nil })
+		id, err := s.newID(s.Prefix(RequestKind))
 		if err != nil {
 			return err
 		}

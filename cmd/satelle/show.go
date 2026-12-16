@@ -35,6 +35,7 @@ type showItem struct {
 	Route     []string            `json:"route"`
 	Category  string              `json:"category,omitempty"`
 	Tags      []string            `json:"tags,omitempty"`
+	Risk      string              `json:"risk,omitempty"`
 	Criteria  []factory.Criterion `json:"criteria,omitempty"`
 	Revision  string              `json:"revision,omitempty"`
 	Branch    string              `json:"branch,omitempty"`
@@ -196,7 +197,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 	}
 	v := showItem{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Category: it.Category, Tags: it.Tags, Criteria: it.Criteria, Revision: it.Revision,
+		Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria, Revision: it.Revision,
 		Gates: []showGate{}, Evidence: []showEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
 	if it.Done && it.Route != nil {
 		v.Route = it.Route
@@ -368,6 +369,9 @@ func writeShow(w io.Writer, v showItem) {
 	p("route:     %s\n", cmp.Or(strings.Join(v.Route, " -> "), "-"))
 	if v.Category != "" || len(v.Tags) > 0 {
 		p("labels:    %s %s\n", cmp.Or(v.Category, "-"), strings.Join(v.Tags, " "))
+	}
+	if v.Risk != "" {
+		p("risk:      %s\n", v.Risk)
 	}
 	for _, c := range v.Criteria {
 		p("  %s %s\n", c.ID, c.Text)

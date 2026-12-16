@@ -34,7 +34,20 @@ prompt evidence is always the full prompt, never the pointer. A smaller {prompt}
 the verdict on stdout only. A verdict file beside the checkout is tampering and waits without a retry. A malformed
 reply gets one fresh retry; a second malformed reply waits on that gate without consulting another reviewer.
 Exit 75 signals quota; optionally print SATELLE-WAIT quota 2030-01-01T00:00:00Z or SATELLE-WAIT busy
-with the reset time. Launch failure, timeout and quota try the next legal reviewer. Each gate.result
+with the reset time (also rate-limit, expired or auth). A reviewer that fails with that first line, or with
+output matching its [agents.X.unavailable] output patterns, is unavailable for that cause. Launch failure,
+timeout and quota try the next legal reviewer. Every attempt that gave no verdict is recorded as
+agent.unavailable with the attempt (a ledger's earlier judge.unavailable events are read as the same state):
+one agent has one quota whether it performs or judges, so a quota, rate limit, expiry, refused credential or
+unrunnable program cools the agent for performer stations too (satelle help workflows), while a timeout or a
+malformed verdict cools nothing. A review skips an agent until a known reset, whichever role reported it, and
+asks an agent cooling only for its cooldown again at its next run (the roster fallback). A roster entry is
+followed in place by its declared backups (backup = [...] in agents.toml; a backup's own backups are not
+followed): a backup is asked only when its entry gives no verdict (cooling, unavailable), fills only its entry's
+seat on a panel, and must be legal as any entry is, so a backup of a performer's family is dropped. Family is
+the model's, not the harness's: gemini-grok (the grok CLI running a Gemini model, family google) reviews a
+claude performer's work. The verdict's review attempt records fallback = true and instead_of naming the entry,
+as does its agent.selected. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts. A wait that repeats
 unchanged (same gate, cause and reset, no new vote) is retried but recorded once, and serve's log line names the
 cause and reason. When every reviewer tried failed to exec for a reason a retry will not change (argument list too

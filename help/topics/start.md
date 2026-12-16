@@ -113,9 +113,10 @@ EXAMPLE SESSION
 
 DIAGNOSTICS
 
-Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets two of them:
+Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets three of them:
 no-process-route (nothing may change .satelle/ through policy-validate and an apply station: add a kaikaku
-substrate workflow, satelle help kaikaku) and no-andon (no request policy: satelle help andon).
+substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
+(no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
 
 STATUS IN THIS BUILD
 
@@ -125,7 +126,8 @@ install/uninstall (claude), doctor, member add, open, commit, push, done, status
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
 (satelle serve), its update of a story branch with main before review (action = "rebase"; satelle help
 workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
-satelle help release).
+satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
+its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
 Station types not built in this build (validate reports an error for the first three):

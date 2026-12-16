@@ -120,10 +120,14 @@ func TestTwoMachines(t *testing.T) {
 	}
 	check(t, writeAtomic(b.remote.path("outbox.jsonl"), pending))
 	check(t, b.Sync(t.Context(), false))
-	state, err = b.Snapshot()
+	// The hub records the late tripwire in its observation log, which
+	// replicas do not pull: read it at the hub.
+	state, err = f.Snapshot()
+	check(t, err)
+	obs, err := state.Observations()
 	check(t, err)
 	n := 0
-	for _, e := range state.Events {
+	for _, e := range obs {
 		if e.Operation == factory.OpTripwire {
 			n++
 			if e.Epoch != epoch || !strings.Contains(e.Evidence, `"stale":true`) || !strings.Contains(e.Evidence, `"late":true`) {

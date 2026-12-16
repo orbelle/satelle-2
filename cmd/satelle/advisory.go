@@ -48,11 +48,8 @@ func storyDoneWriteBack(f interface {
 	if err != nil {
 		return fmt.Errorf("%s no longer parses as a story: %w", path, err)
 	}
-	switch {
-	case cur.ID != "" && cur.ID != id:
-		return fmt.Errorf("%s now holds story %s, not %s", path, cur.ID, id)
-	case cur.ID == "" && it.SourceDigest != "" && !cur.HasDigest(it.SourceDigest):
-		return fmt.Errorf("%s no longer holds the story raised from it (its content changed)", path)
+	if err := cur.Holds(it); err != nil {
+		return fmt.Errorf("%s %w", path, err)
 	}
 	return writeBackDone(path, info, data, revision)
 }

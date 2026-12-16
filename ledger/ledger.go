@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 )
 
@@ -190,12 +191,20 @@ func ValidPrefix(prefix string) bool { return prefixShape.MatchString(prefix) }
 
 // NewID mints prefix_<8 random hex>, retrying while taken reports a clash.
 func NewID(prefix string, taken func(string) bool) (string, error) {
+	return NewIDFrom(nil, prefix, taken)
+}
+
+// NewIDFrom is NewID drawing its random hex from r (nil: crypto/rand).
+func NewIDFrom(r io.Reader, prefix string, taken func(string) bool) (string, error) {
+	if r == nil {
+		r = rand.Reader
+	}
 	if !ValidPrefix(prefix) {
 		return "", fmt.Errorf("prefix %q must be three lowercase letters", prefix)
 	}
 	for range 64 {
 		b := make([]byte, 4)
-		if _, err := rand.Read(b); err != nil {
+		if _, err := io.ReadFull(r, b); err != nil {
 			return "", err
 		}
 		id := prefix + "_" + hex.EncodeToString(b)

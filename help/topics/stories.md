@@ -39,8 +39,10 @@ unplaced, and the next satelle policy apply places it by the same order.
 
 At placement each item of the criteria section becomes an addressable criterion, AC1, AC2, ... in order;
 item.place names each with a digest of its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a
-reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once raised: a changed story is a
-new, superseding story.
+reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once placed: a changed story is a
+new, superseding story. In this build a story is placed when it is raised; once the inbox is built (SPEC 22.6) a
+raised story waits in the inbox, satelle story revise FILE --why REASON records a new revision there, and the
+kernel places it, minting the criteria IDs, when its revision passes the start gates and no person has parked it.
 
 satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
 from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
@@ -55,6 +57,7 @@ FORMAT: TOML front matter between +++ lines, then Markdown.
     category = "feature"                        # one value; the kind's shape may list the allowed ones
     tags = ["surface:cli", "priority:high"]     # plain names; the kind's shape may list the allowed ones
     origin = "bootstrap"                        # optional: work recorded while Satelle was being set up
+    risk = "high"                               # optional: low, medium or high; raises the agent's required risk
     +++
     ## Description
     As an operator, I want each story's lease holder in satelle status, so that I can see who works on what.
@@ -93,6 +96,31 @@ the story is cancelled, story list --state cancelled lists it and satelle serve 
 Both refuse (exit 2, nothing recorded) for an agent, a principal without role owner, a run with SATELLE_ITEM
 set, a story under a live lease, a story already done or cancelled, or a missing --why. Neither reopens a story.
 
+ARCHIVING AND EXPORTING: the ledger keeps a raised story whole (its front matter, every section, its criteria, the
+path it was raised from and the digest of its content), so a finished story's file is not needed to list, show or
+run it. The tracked directory, .satelle/stories, holds active and backlog stories; finished ones leave it.
+
+    satelle story archive [--dry-run] [ID...]
+    satelle story export ID [--out FILE]
+
+story archive deletes from the working tree the files of done and cancelled stories: every file under
+.satelle/stories, and the file each finished story was raised from when it is in the control checkout. A file is
+deleted only when it still holds its story: it carries the story's id, or, carrying none, its content matches the
+digest recorded when it was raised. It prints one line per file: "ID STATE PATH" for a file archived, and
+"keep PATH: REASON" for one left (an active or backlog story, a file no story was raised from, a path that now
+holds another story, a file edited after raising). It writes nothing to the ledger, and it never commits:
+commit the removal yourself. --dry-run prints the same lines and deletes nothing. With IDs only those stories
+are considered, with the same checks; an ID that is not a done or cancelled story is refused (exit 2), naming
+its state, and nothing is deleted. satelle doctor reports, as an advisory, how many finished stories' files are
+still present and names satelle story archive.
+
+story export writes a story's file back out from the ledger, to stdout or to a new FILE (an existing file is
+refused): front matter id, title, member, workflow, origin, category and tags, then the body as it was raised,
+each section as its ## heading with the criteria as written; a story raised with no body (a jidoka correction)
+gets each field as its section and its criteria numbered 1., 2., ... The file parses back to the same fields and
+criteria as the ledger item. A path is raised once, even after its file is archived: story new refuses a new
+file at an archived path, naming the archived story; give a new story a new file name.
+
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 
 ~~~toml
@@ -129,11 +157,14 @@ story-shape = { kind = "check", builtin = "fields", shape = true }
     satelle story new stories/lease-holder.md           # prints sto_1a2b3c4d and writes id into the file
     git add stories/lease-holder.md && git commit -m "Story: lease holder in status"
     satelle story list --tag surface:cli --state queued
+    satelle story archive --dry-run                     # once stories are done: what would leave the tree
+    satelle story archive && git commit -am "Archive finished stories"
 
 DIAGNOSTICS
 
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
-"already raised": the file, its path or its content is in the ledger; write a new file for new work.
+"already raised": the file, its path or its content is in the ledger; write a new file for new work. A path
+whose story is finished may have had its file archived: satelle story export ID writes it out again.
 "story ids are minted by Satelle": the file carries an id the ledger never minted; remove the id line.
 "several workflows carry kind story": name one with workflow = "...", route the category in members.<m>.workflows
 or set members.<m>.default_workflow.
