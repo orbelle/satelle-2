@@ -212,6 +212,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
 		err = f.Unpark(actor, id, c.Evidence)
+	case factory.OpReturn:
+		err = f.Return(actor, id, c.To, c.Evidence)
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {
