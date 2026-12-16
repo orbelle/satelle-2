@@ -10,6 +10,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+// Story 25 AC3: the kaikaku validate station declares the weakening gate
+// beside scope and validate, at substrate version 2.
 func TestKaikakuAndAndonPacks(t *testing.T) {
 	auth := kernel.Authority{
 		"claude": {Roles: []string{"planner", "developer"}},
@@ -26,7 +28,8 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	sub := kaikaku.Workflows["substrate"]
 	propose := sub.Stations["propose"]
 	if sub.Stations["apply"].Action != "apply" || sub.Start != "propose" ||
-		!slices.Equal([]string{"scope", "validate"}, sub.Stations["validate"].Gates) ||
+		!slices.Equal([]string{"scope", "validate", "weakening"}, sub.Stations["validate"].Gates) || sub.Version != 2 ||
+		kaikaku.Gates["weakening"].Builtin != "weakening" || kaikaku.Gates["weakening"].Kind != "check" ||
 		!slices.Equal(propose.Scope.Write, []string{".satelle/**"}) || slices.Contains(propose.Scope.Write, "**") {
 		t.Fatalf("substrate route: %+v", sub.Stations)
 	}

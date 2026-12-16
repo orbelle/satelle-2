@@ -6,7 +6,7 @@
 name = "substrate"
 kind = "story"
 prefix = "sto"
-version = 1
+version = 2
 start = "propose"
 
 [stations.propose]
@@ -19,7 +19,7 @@ scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 
 [stations.validate]
-gates = ["scope", "validate"]
+gates = ["scope", "validate", "weakening"]
 return = "propose"
 rounds = 3
 next = "review"

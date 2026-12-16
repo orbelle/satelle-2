@@ -57,6 +57,37 @@ func (s *State) ReviewPresentation(id string) (Presentation, bool) {
 	return Presentation{}, false
 }
 
+// WeakeningFindings is what the latest weakening check (a check gate of
+// the applied policy whose builtin is weakening) reported for id on
+// revision under the applied policy: nil when it reported nothing or did
+// not run. Findings make a review station's approval need a second
+// reviewer (SPEC 13).
+func (s *State) WeakeningFindings(id, revision string) []Finding {
+	if s.Policy == nil || revision == "" {
+		return nil
+	}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
+		if e.Subject != id || e.Operation != OpGateResult {
+			continue
+		}
+		var past CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &past) != nil || past.Kind != "check" ||
+			past.Revision != revision || past.Policy != s.Policy.Revision {
+			continue
+		}
+		if g, ok := s.Policy.Gates[past.Gate]; ok && g.Builtin == "weakening" && g.Kind == "check" {
+			return past.Findings
+		}
+	}
+	return nil
+}
+
+// SecondApproval is the number of approvals an approval gate needs on a
+// revision whose weakening report has findings: one more than the one
+// approval that suffices otherwise.
+const SecondApproval = 2
+
 // RecordReviews is a local runner transaction, never a client command.
 func (f *Factory) RecordReviews(before *State, id string, results []CheckResult) error {
 	return f.recordGates(before, id, results, true)
@@ -91,6 +122,20 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) (uint64, erro
 	}
 	if r.Result != "wait" && judge == nil {
 		return 0, errors.New("missing reviewer verdict")
+	}
+	if r.Kind == "approval" && r.Result == "pass" && len(s.WeakeningFindings(it.ID, r.Revision)) > 0 {
+		// A weakened, removed or demoted gate never passes on one
+		// reviewer's word: two different reviewers, of distinct agents,
+		// each approved this revision.
+		approvers := map[string]bool{}
+		for _, a := range r.Reviews {
+			if a.Result == "pass" {
+				approvers[a.Agent] = true
+			}
+		}
+		if len(approvers) < SecondApproval {
+			return 0, fmt.Errorf("gate %s: the weakening report has findings, so the approval needs a second reviewer; %d approved", r.Gate, len(approvers))
+		}
 	}
 	if final && len(r.Deferred) > 0 {
 		st := reviewFollowUp(s.Policy.Shapes[it.Kind], it, r)
