@@ -37,9 +37,11 @@ HOW IT REACHES SESSIONS
 Always from the applied policy revision, read with git show, never from the working tree: an edit that is not
 applied is inert. A session receives the factory's, then its member's (the item's member for a driven session,
 the checkout's for an interactive one). satelle constitution [--member M] prints exactly that composed text, each
-part under a heading naming its file; with no --member, the factory's only. Its last line states the composed
-text's size in bytes and how many constitution-overlap advisories the member's constitution draws. A joined checkout uploads the
+part under a heading naming its file; with no --member, the factory's only. A joined checkout uploads the
 constitution files with the TOML declarations at policy apply, so the hub checks them as a local validate does.
+
+The last line satelle constitution prints states the composed text's size in bytes and how many
+constitution-overlap advisories the member's constitution draws.
 
 HOW IT CHANGES
 
