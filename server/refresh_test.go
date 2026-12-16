@@ -2,9 +2,11 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -522,21 +524,34 @@ func TestGrantsAdministration(t *testing.T) {
 	}
 }
 
-// refreshChild is the child process of TestTwoProcessesRefreshOnce: one
-// CLI process making a /v1 call with the hubs.toml entry.
-func TestRefreshChild(t *testing.T) {
-	url := os.Getenv("SATELLE_TEST_REFRESH_CHILD")
-	if url == "" {
-		t.Skip("child of TestTwoProcessesRefreshOnce")
+// TestMain runs the child process of TestTwoProcessesRefreshOnce when
+// SATELLE_TEST_REFRESH_CHILD names a hub, and the tests otherwise. The child
+// is dispatched here, not as a test that skips in the normal run, so the
+// release check sees no skipped test.
+func TestMain(m *testing.M) {
+	if url := os.Getenv("SATELLE_TEST_REFRESH_CHILD"); url != "" {
+		os.Exit(refreshChild(url))
 	}
+	os.Exit(m.Run())
+}
+
+// refreshChild is one CLI process making a /v1 call with the hubs.toml entry.
+func refreshChild(url string) int {
 	c, _, err := hub.SignInClient(url, "", "")
 	if err != nil {
-		t.Fatal(err)
+		fmt.Fprintln(os.Stderr, "child:", err)
+		return 1
 	}
-	if rep, err := c.Snapshot(t.Context()); err != nil || rep.Principal != "bob" {
-		t.Fatalf("child: %v %q", err, rep.Principal)
+	rep, err := c.Snapshot(context.Background())
+	if err != nil || rep.Principal != "bob" {
+		fmt.Fprintf(os.Stderr, "child: %v %q\n", err, rep.Principal)
+		return 1
 	}
+	fmt.Println(refreshChildOK)
+	return 0
 }
+
+const refreshChildOK = "refresh child ok"
 
 // AC2: two CLI processes that get HTTP 401 together on the same grant end
 // with one rotation and a live grant.
@@ -548,7 +563,7 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 	outs := make([][]byte, 2)
 	errs := make([]error, 2)
 	for i := range outs {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRefreshChild$", "-test.count=1", "-test.v")
+		cmd := exec.Command(os.Args[0])
 		cmd.Env = append(os.Environ(), "SATELLE_TEST_REFRESH_CHILD="+e.ts.URL)
 		wg.Add(1)
 		go func() {
@@ -558,7 +573,7 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 	}
 	wg.Wait()
 	for i := range errs {
-		if errs[i] != nil || !bytes.Contains(outs[i], []byte("--- PASS: TestRefreshChild")) {
+		if errs[i] != nil || !bytes.Contains(outs[i], []byte(refreshChildOK)) {
 			t.Fatalf("AC2: process %d: %v\n%s", i, errs[i], outs[i])
 		}
 	}
