@@ -48,6 +48,22 @@ type Claim struct {
 	next  Server
 	mu    sync.Mutex
 	ready atomic.Bool
+	// create initialises the ledger in a store instead of on the volume
+	// (InStore).
+	create func(name, owner string) (Position, error)
+}
+
+// ErrSeedIntoStore is a seed sent to a hub whose ledger lives in a
+// database: a seed is imported into the database by the ledger import, not
+// unpacked onto the volume.
+var ErrSeedIntoStore = errors.New("this hub keeps its ledger in Postgres: a seed is not unpacked onto its volume; import the ledger into the database instead")
+
+// InStore makes POST /v1/init create the ledger in f's store (satelle-dev
+// with SATELLE_DEV_DATABASE_URL) with create, after which Claim serves f;
+// a seed is refused (ErrSeedIntoStore).
+func (c *Claim) InStore(f *factory.Factory, create func(name, owner string) (Position, error)) {
+	c.next.Factory = f
+	c.create = create
 }
 
 // NewClaim checks that dir is an empty volume (auth/ ignored) and returns
@@ -132,6 +148,9 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reply.Principal = actor
 	switch {
+	case c.create != nil && (seedGet || seedPost):
+		send(http.StatusConflict, ErrSeedIntoStore.Error())
+		return
 	case seedGet:
 		send(http.StatusOK, "")
 		return
@@ -148,7 +167,14 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(http.StatusBadRequest, "expected {\"name\": NAME}")
 			return
 		}
-		reply.Position, err = initVolume(c.dir, req.Name, owner)
+		if c.create != nil {
+			var name string
+			if name, err = factoryName(req.Name); err == nil {
+				reply.Position, err = c.create(name, owner)
+			}
+		} else {
+			reply.Position, err = initVolume(c.dir, req.Name, owner)
+		}
 	}
 	if err != nil {
 		send(http.StatusConflict, err.Error())
@@ -158,17 +184,26 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send(http.StatusOK, "")
 }
 
-// initVolume starts a blank schema 3 ledger on the empty volume dir whose
-// owner is principal, a person with roles owner, operator and intake (as
-// satelle init records its owner), publishing it as authority/ at once.
-func initVolume(dir, name, principal string) (Position, error) {
-	var zero Position
+// factoryName is the name an init request gives, "factory" when empty.
+func factoryName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "factory"
 	}
 	if len(name) > 128 || strings.ContainsFunc(name, unicode.IsControl) {
-		return zero, errors.New("invalid factory name")
+		return "", errors.New("invalid factory name")
+	}
+	return name, nil
+}
+
+// initVolume starts a blank schema 3 ledger on the empty volume dir whose
+// owner is principal, a person with roles owner, operator and intake (as
+// satelle init records its owner), publishing it as authority/ at once.
+func initVolume(dir, name, principal string) (Position, error) {
+	var zero Position
+	name, err := factoryName(name)
+	if err != nil {
+		return zero, err
 	}
 	if err := Empty(dir); err != nil {
 		return zero, err
