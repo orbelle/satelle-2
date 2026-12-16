@@ -271,6 +271,9 @@ type handed struct {
 	Stop       []string `json:"stop,omitempty"`
 	Dir        string   `json:"dir,omitempty"`
 	Redispatch int      `json:"redispatch,omitempty"`
+	// Adopted marks a session this process adopted after a serve restart
+	// (adoptLeft): not its child, so it is polled, never reaped or waited for.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 // handover is the file a driver writes just before it re-executes.
@@ -316,7 +319,7 @@ func (d *Driver) supervised() ([]handed, map[string]*process) {
 			continue
 		}
 		out = append(out, handed{Item: id, Epoch: o.epoch, Agent: o.agent, Principal: o.principal, Session: o.session,
-			Group: o.proc.group, Alive: o.proc.alive, Stop: o.proc.stop, Dir: o.proc.dir, Redispatch: o.redispatch})
+			Group: o.proc.group, Alive: o.proc.alive, Stop: o.proc.stop, Dir: o.proc.dir, Redispatch: o.redispatch, Adopted: o.proc.adopted})
 		procs[id] = o.proc
 	}
 	return out, procs
@@ -437,10 +440,11 @@ func (d *Driver) adoptHandover(ctx context.Context, procs map[string]*process) (
 }
 
 // adopted rebuilds a handed session's process. A child session (not held
-// by a launcher) is this process's child still: it is reaped here.
+// by a launcher, nor adopted after a restart) is this process's child
+// still: it is reaped here; an adopted one is polled by its group.
 func adopted(s handed) *process {
-	p := &process{group: s.Group, exited: make(chan struct{}), alive: s.Alive, stop: s.Stop, dir: s.Dir}
-	if p.detached() || s.Group <= 0 {
+	p := &process{group: s.Group, exited: make(chan struct{}), alive: s.Alive, stop: s.Stop, dir: s.Dir, adopted: s.Adopted}
+	if p.detached() || p.adopted || s.Group <= 0 {
 		return p
 	}
 	go func() {

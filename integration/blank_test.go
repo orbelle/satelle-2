@@ -16,9 +16,7 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin := testutil.Executable(root, "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	buildSatelle(t, bin)
 	repo := filepath.Join(root, "unmanaged")
 	if err := os.Mkdir(repo, 0700); err != nil {
 		t.Fatal(err)
