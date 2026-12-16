@@ -539,6 +539,19 @@ take their actor kind from the current authority; time, session and host stay em
 The first write upgrades the file to schema 3, mints a hub ID and records ledger.upgrade. Schema 1 still needs
 adoption.
 
+**Observation log** (SPEC 7, amended 2026-12-17, sto_dc54c163). On the hub host, runtime/observations/log.jsonl,
+appended under runtime/observations/lock, never rewritten. One line per hook observation, every key present:
+{"n":1,"id":"obs_…","at":"…","actor":"satelle","host":"nuc","session":"7f3a…","op":"would_refuse","subject":"sto_1a2b3c4d",
+"epoch":7,"evidence":{…},"prev":""}; n counts lines from 1, id is the observation ID (a replica's outbox ID for a
+late observation, whose evidence carries late, stale, observed_at and observation_id), evidence is the JSON object
+itself, and prev is the hash of the line before ("" for line 1). A line's hash is "sha256:" + hex(sha256(the line's
+bytes without the newline)). In the log: session.seen, hook.gap, hook.run, tripwire, would_refuse whose evidence
+names a harness, and refused whose subject is not an item. In the chain: refused on an item, would_refuse from gates
+and satelle commit (no harness), classify, and observe.anchor, whose evidence is {"line":N,"hash":"sha256:…",
+"offset":BYTES,"from":PREVIOUS_LINE,"counts":{"op":n,…}}. session.seen is once per session and a late observation
+once per ID, both deduplicated from the log. The log is not served on /v1: replicas and agent sessions never pull
+it. Retention and the log in hosted stores are later stories.
+
 **Replica layout** (runtime/, machine-local): replica/hub.json (hub ID, URL), replica/events.jsonl, replica/
 snapshot.json, replica/head; leases/<item>.json (item, epoch, until, base, policy, session); outbox.jsonl;
 blobs/<sha256>. On the hub host the ledger itself is the store directory and the replica is the store.
@@ -566,7 +579,9 @@ to launch if its fetched control repo is not at the returned policy, and release
 written before launch and removed on release.
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
-true, and stale: true if the epoch is fenced. A late tripwire hit under the current epoch has its normal effect.
+true, and stale: true if the epoch is fenced, in its observation log when it is a hook observation (once per
+observation ID; replying with the unchanged head), else in the chain. A late tripwire hit under the current epoch
+has its normal effect.
 
 **Quarantine.** On a hub ID mismatch, or a hash at the replica's own sequence that differs from the hub's, the CLI
 writes replica/QUARANTINED with both heads, refuses every command but read-only ones (marked stale) and satelle
@@ -576,6 +591,8 @@ outbox digest; archived observations are never merged as events.
 
 **Scale note.** Events live inside state.json today and every save rewrites the file. That is kept until it is
 measured to matter; the events then move to an append-only file beside the snapshot without changing the protocol.
+Measured first for hook observations (39% of event bytes, a full rewrite per hook call): they moved to the
+observation log above.
 
 **Credentials.** Each machine holds one token per principal it acts for. The driver passes the agent principal's
 token file to the session it launches (SATELLE_TOKEN_FILE). A person's token on the same OS user is readable by an

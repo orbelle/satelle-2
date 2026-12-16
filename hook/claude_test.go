@@ -123,10 +123,15 @@ func (r *repo) events(op string) []factory.Event {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	// Hook observations are in the observation log, the rest in the chain.
+	obs, err := s.Observations()
+	if err != nil {
+		r.t.Fatal(err)
+	}
 	var out []factory.Event
-	for _, e := range s.Events {
+	for _, e := range obs {
 		if e.Operation == op {
-			out = append(out, e)
+			out = append(out, e.Event)
 		}
 	}
 	return out
@@ -231,6 +236,25 @@ func TestSessionSeenOncePerSession(t *testing.T) {
 	}
 	if ev[0].Actor != "satelle" || ev[0].ActorKind != "satelle" || ev[0].Session != "s1" || ev[0].Host != "testhost" {
 		t.Fatalf("attribution: %+v", ev[0])
+	}
+	// sto_dc54c163 AC8: the session end reported twice is one line of the
+	// observation log, deduplicated there, and no chain event; the next
+	// session's context counts it.
+	s, err := factory.ReadSnapshot(filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := s.ObservationLines()
+	if err != nil || len(lines) != 1 || lines[0].Op != factory.OpSessionSeen {
+		t.Fatalf("observation log: %+v %v", lines, err)
+	}
+	for _, e := range s.Events {
+		if e.Operation == factory.OpSessionSeen {
+			t.Fatalf("session.seen in the chain: %+v", e)
+		}
+	}
+	if got := context(t, r.run("SessionStart", "s2", map[string]any{"source": "startup"}), "SessionStart"); !strings.Contains(got, "1 sessions recorded") {
+		t.Fatalf("context: %s", got)
 	}
 }
 
@@ -487,7 +511,9 @@ func TestGapLinesSurviveALedgerFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(rt, "state.json"), []byte("{broken"), 0o600)
+	// hook.gap goes to the observation log (sto_dc54c163): a file where its
+	// directory should be makes every append fail.
+	os.WriteFile(filepath.Join(rt, "observations"), []byte("not a directory"), 0o600)
 	h := &handler{Env: r.env, in: Input{SessionID: "s"}, f: &replica.Store{Local: f}}
 	h.recordGaps()
 	if got := mustRead(t, filepath.Join(rt, "hook-gaps.log")); !strings.Contains(got, "one") || !strings.Contains(got, "two") || !strings.Contains(got, "leftover") {

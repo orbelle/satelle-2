@@ -119,6 +119,10 @@ type State struct {
 	// transaction. Never stored.
 	clock   func() time.Time
 	entropy io.Reader
+	// obsDir is the hub's observation log directory when the state was read
+	// from the file store on the hub host ("" on a replica or a store that
+	// keeps no log): readers fold its lines with the chain (Observations).
+	obsDir string
 }
 
 // Origin is where a command comes from: the host and harness session the

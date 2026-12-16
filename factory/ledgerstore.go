@@ -211,6 +211,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	}
 	before := sealedBytes(s)
 	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
+	f.attach(s)
 	if s.upgraded {
 		if s.HubID == "" {
 			if s.HubID, err = ledger.NewHubID(); err != nil {
@@ -225,6 +226,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	var stop refusal
 	if result != nil && !errors.As(result, &stop) {
 		return nil, result
+	}
+	if s.obsDir != "" {
+		anchorObservations(s, s.obsDir) // in this transaction (SPEC 7)
 	}
 	if err := validateState(s); err != nil {
 		return nil, err
@@ -257,6 +261,7 @@ func (f *Factory) read(fn func(*State) error) error {
 		if err != nil {
 			return err
 		}
+		f.attach(s)
 		if f.Guard != nil {
 			if err := f.Guard(s); err != nil {
 				return err

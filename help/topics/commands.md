@@ -186,7 +186,8 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
 Operator
-    satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
+    satelle classify (EVENT|OBSERVATION) (tp|fp)   classify a would_refuse by chain sequence, or a hook's by its
+                                                   observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt

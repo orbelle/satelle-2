@@ -372,6 +372,7 @@ func Open(dir string) (*Factory, error) {
 
 // ReadSnapshot is read-only even on an old or damaged directory. A rename
 // never exposes a half-written state. Unknown data must not vanish on upgrade.
+// The state it returns folds the observation log beside state.json.
 func ReadSnapshot(dir string) (*State, error) {
 	file, err := hostfs.OpenSnapshot(filepath.Join(dir, "state.json"))
 	if err != nil {
@@ -387,6 +388,7 @@ func ReadSnapshot(dir string) (*State, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return nil, errors.New("state.json: trailing data")
 	}
+	s.obsDir = filepath.Join(dir, "observations")
 	return &s, nil
 }
 
@@ -395,7 +397,7 @@ func ReadSnapshot(dir string) (*State, error) {
 // It reads through the factory's store: the full State at its head.
 func (f *Factory) Snapshot() (*State, error) {
 	s, _, err := loadFull(f.ledger())
-	return s, err
+	return f.attach(s), err
 }
 
 func validateState(s *State) error {
