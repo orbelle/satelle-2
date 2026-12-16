@@ -197,19 +197,22 @@ new policy is applied is reconciled by satelle serve on its next sweep, automati
 involved and no rework round spent (an in-flight review that the apply made stale commits nothing, and the next
 sweep reconciles it the same way):
 
-- route back: when the applied policy inserted a station (such as update = { action = "rebase" }) or changed the
-  gates, a gate's definition, the effective mode or the action of a station on the route after the presenting
-  station and before the story's station, the story returns to the earliest such station. The ledger records
-  item.return by satelle with cause = "policy", round 0, the old and new policy and the stale presentation; its
-  wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
+- route back: when the applied policy inserted a station (such as update = { action = "rebase" }), moved a station
+  the story did not pass onto the route after the presenting station and before the story's station, or changed
+  the gates, a gate's definition, the effective mode or the action of a station on that part of the route, the
+  story returns to the earliest such station. The ledger records item.return by satelle with cause = "policy",
+  round 0, the old and new policy and the stale presentation; its wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
   tip under the applied policy before the story moves on, so the judge station ahead reviews it.
-- re-present: when nothing on that part of the route changed, satelle presents the story's confirmed tip and base
-  again under the applied policy, at the story's station and epoch (a present event with reconcile = true), and
-  the judge station proceeds.
+- re-present: when nothing on that part of the route changed and the stale presentation is of the story's
+  confirmed tip and base at its current epoch, satelle presents that tip and base again under the applied policy,
+  at the story's station and epoch (a present event with reconcile = true), and the judge station proceeds.
 
-The route-back is never repeated for the same presentation and policy. An earlier policy that cannot be read from
-Git leaves the story waiting, the reason recorded once (driver.wait), until an owner runs satelle return. satelle validate --plan (or --rev REV --plan) previews both
-beside the [migrate.from.N] migrations, before policy apply:
+The route-back is never repeated for the same presentation and policy. A presentation fenced by a later epoch, or
+older than the story's confirmed tip, is never reconciled into a reviewable one: the story waits for a new
+presentation, or an owner runs satelle return. A reconciliation that loses a race (another apply, or the story
+moved) is deferred to the next sweep. An earlier policy that cannot be read from Git leaves the story waiting, the
+reason recorded once (driver.wait), until an owner runs satelle return. satelle validate --plan (or --rev REV
+--plan) previews both beside the [migrate.from.N] migrations, before policy apply:
 
     would route back sto_1 delivery/approval -> update: policy 1f7609e5a0b2 inserted station update
     would re-present sto_2 delivery/approval 4c1d2e3f4a5b (presented under e90d1ea0c1d2): no station between ...

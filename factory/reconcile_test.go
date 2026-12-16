@@ -465,3 +465,97 @@ func TestOwnerReturnRefusesALiveLease(t *testing.T) {
 		t.Fatalf("after return: %+v", it)
 	}
 }
+
+// AC2, AC4: only a presentation that ReviewPresentation would accept but
+// for its policy is reconciled. A stale-policy presentation beside a newer
+// unpresented push, or one made at an epoch since fenced, is never turned
+// into a reviewable presentation: no plan, no re-presentation at a check
+// station, and RecordReconcile refuses a plan made before the change.
+func TestReconcileNeverPromotesAnUnpresentedTip(t *testing.T) {
+	for name, change := range map[string]func(it *Item){
+		"newer push":   func(it *Item) { it.Git.Pushed = baseR },
+		"other base":   func(it *Item) { it.Git.Base = tipR },
+		"fenced epoch": func(it *Item) { it.Epoch++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newReconcileFixture(t)
+			x.apply(reconcileProc(func(st map[string]kernel.Station, _ map[string]kernel.Gate) {
+				a := st["approval"]
+				a.Rounds = 4
+				st["approval"] = a
+			}), polV2)
+			r, ok := x.plan()
+			if !ok || r.To != "" {
+				t.Fatalf("before the change: plan %+v %v", r, ok)
+			}
+			before := x.state()
+			if err := x.f.update(func(s *State) error { change(s.Items[x.id]); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			s := x.state()
+			if _, ok := s.StalePresentation(x.id); ok {
+				t.Error("StalePresentation reports a presentation that is not of the current tip at the current epoch")
+			}
+			if got, ok := x.plan(); ok {
+				t.Errorf("planned %+v", got)
+			}
+			if err := x.f.RecordReconcile(before, r); !errors.Is(err, errChanged) {
+				t.Errorf("RecordReconcile of the earlier plan: %v", err)
+			}
+			if err := x.f.RecordReconcile(s, r); !errors.Is(err, errChanged) {
+				t.Errorf("RecordReconcile against the changed item: %v", err)
+			}
+			if _, ok := x.state().ReviewPresentation(x.id); ok {
+				t.Error("an unpresented revision became reviewable")
+			}
+			if n := len(x.events(OpPresent)); n != 1 {
+				t.Errorf("%d presents recorded", n)
+			}
+		})
+	}
+}
+
+// AC1, AC5: a station that stood after the judge station under the
+// earlier policy and that the new one moves, unchanged, onto the way from
+// the presenting station to the judge station was never passed by the
+// item: it is routed back there, not re-presented.
+func TestReconcileRoutesBackToAStationMovedOntoTheWay(t *testing.T) {
+	lintAfter := func(st map[string]kernel.Station, g map[string]kernel.Gate) {
+		a := st["approval"]
+		a.Next = "lint"
+		st["approval"] = a
+		st["lint"] = kernel.Station{Gates: []string{"lint"}, Failure: "code", Rounds: 3, Next: "done"}
+		g["lint"] = kernel.Gate{Kind: "check", Command: "vet", Mode: kernel.Enforce}
+	}
+	lintBefore := func(st map[string]kernel.Station, g map[string]kernel.Gate) {
+		u := st["unit"]
+		u.Next = "lint"
+		st["unit"] = u
+		st["lint"] = kernel.Station{Gates: []string{"lint"}, Failure: "code", Rounds: 3, Next: "approval"}
+		g["lint"] = kernel.Gate{Kind: "check", Command: "vet", Mode: kernel.Enforce}
+	}
+	was := DefsOf(polV1, reconcileProc(lintAfter))
+	now := DefsOf(polV2, reconcileProc(lintBefore))
+	to, why := changedOnTheWay(was, now, "delivery", "code", "approval")
+	if to != "lint" || !strings.Contains(why, "moved station lint onto the way") {
+		t.Fatalf("route back to %q (%s), want lint", to, why)
+	}
+	// Unchanged and already on the way: nothing to route back to.
+	if to, why := changedOnTheWay(now, DefsOf(polV2, reconcileProc(lintBefore)), "delivery", "code", "approval"); to != "" {
+		t.Fatalf("an unchanged way routes back to %q (%s)", to, why)
+	}
+	// A station that stood before the presenting station under the earlier
+	// policy and now follows it was not passed after the presentation.
+	unitFirst := DefsOf(polV1, reconcileProc(func(st map[string]kernel.Station, _ map[string]kernel.Gate) {
+		st["unit"] = kernel.Station{Gates: []string{"unit"}, Failure: "code", Rounds: 3, Next: "code"}
+		c := st["code"]
+		c.Next = "approval"
+		st["code"] = c
+	}))
+	f := unitFirst.Workflows["delivery"]
+	f.Start = "unit"
+	unitFirst.Workflows = map[string]kernel.Flow{"delivery": f}
+	if to, _ := changedOnTheWay(unitFirst, DefsOf(polV2, reconcileProc(nil)), "delivery", "code", "approval"); to != "unit" {
+		t.Fatalf("a station moved from before the presenting station: route back to %q, want unit", to)
+	}
+}

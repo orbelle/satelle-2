@@ -81,17 +81,28 @@ func (s *State) LastPresentation(id string) (Presentation, bool) {
 }
 
 // StalePresentation reports the item's last presentation when it was made
-// under a policy other than the applied one: a judge station will not
-// review it (ReviewPresentation) until it is reconciled.
+// under a policy other than the applied one but is otherwise current: a
+// judge station will not review it (ReviewPresentation) until it is
+// reconciled.
 func (s *State) StalePresentation(id string) (Presentation, bool) {
 	if s.Policy == nil {
 		return Presentation{}, false
 	}
 	p, ok := s.LastPresentation(id)
-	if !ok || p.Policy == s.Policy.Revision {
+	if !ok || p.Policy == s.Policy.Revision || !currentButPolicy(s.Items[id], p) {
 		return Presentation{}, false
 	}
 	return p, true
+}
+
+// currentButPolicy reports whether presentation p would pass
+// ReviewPresentation but for its policy: made at the item's epoch, of its
+// confirmed tip and base, with no push pending. Only such a presentation
+// is reconciled; one fenced by a later epoch, or older than the item's
+// confirmed tip, never makes an unpresented revision reviewable.
+func currentButPolicy(it *Item, p Presentation) bool {
+	return it != nil && it.Git != nil && it.Git.Pending == "" && it.Git.Pushed != "" &&
+		p.Epoch == it.Epoch && p.Revision == it.Git.Pushed && p.Base == it.Git.Base
 }
 
 // JudgeStation reports whether any of a station's gates is a judge or an
@@ -108,9 +119,9 @@ func JudgeStation(gates map[string]kernel.Gate, st kernel.Station) bool {
 // PlanReconcile plans the reconciliation of item id against now, the
 // policy it is reconciled to: ok is false when the item needs none (not
 // an active kernel item at a judge or approval station of now, no
-// presentation, or one made under now already, or no confirmed tip to
-// re-present). prior reads the policy the stale presentation was made
-// under. A route-back already recorded for the same presentation under
+// presentation, or one made under now already, or one that is not of the
+// item's confirmed tip and base at its epoch: currentButPolicy). prior
+// reads the policy the stale presentation was made under. A route-back already recorded for the same presentation under
 // now is never planned again: the item is re-presented instead.
 func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Reconcile, bool, error) {
 	it := s.Items[id]
@@ -123,7 +134,7 @@ func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Recon
 		return Reconcile{}, false, nil
 	}
 	p, ok := s.LastPresentation(id)
-	if !ok || now.Revision != "" && p.Policy == now.Revision {
+	if !ok || now.Revision != "" && p.Policy == now.Revision || !currentButPolicy(it, p) {
 		return Reconcile{}, false, nil
 	}
 	r := Reconcile{Item: id, Workflow: it.Workflow, Station: it.Station, Policy: now.Revision, Previous: p.Policy,
@@ -201,12 +212,14 @@ func (s *State) reconciled(id string, seq uint64, policy string) bool {
 const CausePolicy = "policy"
 
 // changedOnTheWay is the earliest station of workflow, along its route in
-// now after the presenting station and before the current one, that now
-// inserted or whose gates, gate definitions, effective mode or action
-// changed from was, and why; "" when none did. A presenting station that
-// is not on that part of the route (a station the new policy removed or
-// moved) starts the way after the last agent station before the current
-// one: the work an agent presented is never redone by reconciliation.
+// now after the presenting station and before the current one, that the
+// item did not pass on that way under was (now inserted it, or moved it
+// onto the way from elsewhere on the route) or whose gates, gate
+// definitions, effective mode or action changed from was, and why; ""
+// when none did. A presenting station that is not on that part of the
+// route (a station the new policy removed or moved) starts the way after
+// the last agent station before the current one: the work an agent
+// presented is never redone by reconciliation.
 func changedOnTheWay(was, now PolicyDefs, workflow, presenting, current string) (string, string) {
 	flow := now.Workflows[workflow]
 	route := Route(flow)
@@ -214,16 +227,17 @@ func changedOnTheWay(was, now PolicyDefs, workflow, presenting, current string) 
 	if cur < 0 {
 		return "", ""
 	}
-	from := slices.Index(route[:cur], presenting) + 1
-	if from == 0 {
-		for i := cur - 1; i >= 0; i-- {
-			if flow.Stations[route[i]].Performed() {
-				from = i + 1
-				break
-			}
+	from := wayStart(flow, route, presenting, cur)
+	old, hadFlow := was.Workflows[workflow]
+	// passed is the way the item took under was: the stations of was's
+	// route after the presenting station and before the current one.
+	var passed []string
+	if hadFlow {
+		oldRoute := Route(old)
+		if oldCur := slices.Index(oldRoute, current); oldCur >= 0 {
+			passed = oldRoute[wayStart(old, oldRoute, presenting, oldCur):oldCur]
 		}
 	}
-	old, hadFlow := was.Workflows[workflow]
 	name := candidateName(now.Revision)
 	for _, station := range route[from:cur] {
 		st := flow.Stations[station]
@@ -231,6 +245,8 @@ func changedOnTheWay(was, now PolicyDefs, workflow, presenting, current string) 
 		switch {
 		case !hadFlow || !had:
 			return station, fmt.Sprintf("policy %s inserted station %s", name, station)
+		case !slices.Contains(passed, station):
+			return station, fmt.Sprintf("policy %s moved station %s onto the way from %s to %s", name, station, presenting, current)
 		case st.Action != prev.Action:
 			return station, fmt.Sprintf("policy %s changed the action of %s (%q -> %q)", name, station, prev.Action, st.Action)
 		case !slices.Equal(st.Gates, prev.Gates):
@@ -245,6 +261,22 @@ func changedOnTheWay(was, now PolicyDefs, workflow, presenting, current string) 
 		}
 	}
 	return "", ""
+}
+
+// wayStart is the index on route (flow's) where the way from the
+// presenting station to the station at index cur begins: just after the
+// presenting station when it precedes cur, otherwise just after the last
+// agent station before cur.
+func wayStart(flow kernel.Flow, route []string, presenting string, cur int) int {
+	if from := slices.Index(route[:cur], presenting) + 1; from > 0 {
+		return from
+	}
+	for i := cur - 1; i >= 0; i-- {
+		if flow.Stations[route[i]].Performed() {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // RecordReconcile carries out a planned reconciliation (Driver.Sweep,
@@ -265,8 +297,8 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 			return errChanged
 		}
 		p, ok := s.LastPresentation(r.Item)
-		if !ok || p.Seq != r.Presented || p.Policy == s.Policy.Revision ||
-			it.Git == nil || it.Git.Pushed != r.Revision || it.Git.Base != r.Base || it.Git.Pending != "" {
+		if !ok || p.Seq != r.Presented || p.Policy == s.Policy.Revision || !currentButPolicy(it, p) ||
+			it.Git.Pushed != r.Revision || it.Git.Base != r.Base {
 			return errChanged
 		}
 		flow, _ := s.Policy.Workflow(it.Workflow)

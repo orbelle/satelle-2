@@ -3,6 +3,8 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -323,5 +325,117 @@ read_only = true
 		json.Unmarshal([]byte(returns[0].Evidence), &ev) != nil || ev["why"] != "stranded by policy 96c78b8" || ev["round"] != float64(0) ||
 		ev["from"] != "approval" || ev["to"] != "unit" {
 		t.Fatalf("after return: %+v, returns %+v", it, returns)
+	}
+}
+
+// reconcileRepoJudged is reconcileRepo with the driver's built-in judge
+// runner (d.Judge nil): judge.Runner.Run reviews at approval through a
+// fake reviewer agent (approver, of another family than the performer
+// dev) that approves.
+func reconcileRepoJudged(t *testing.T) *rebaseFixture {
+	t.Helper()
+	reviewer := filepath.Join(t.TempDir(), "reviewer.sh")
+	writeFile(t, reviewer, "#!/bin/sh\necho APPROVED\n")
+	if err := os.Chmod(reviewer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agents := fmt.Sprintf(`[agents.dev]
+harness = "fake"
+family = "anthropic"
+suited_to = ["code"]
+launch = [%q, "{prompt}"]
+
+[agents.approver]
+harness = "fake"
+family = "xai"
+read_only = true
+launch = [%q, "{prompt}"]
+`, reviewer, reviewer)
+	x := rebaseRepoWith(t, reconcileWorkflowV1, map[string]string{".satelle/gates.toml": reconcileGates, ".satelle/agents.toml": agents},
+		map[string]kernel.Principal{"approver": {Roles: []string{"reviewer"}}})
+	if x.d.Judge != nil {
+		t.Fatal("the fixture replaced the judge runner")
+	}
+	return x
+}
+
+// judgedThrough sweeps until the story leaves approval through the real
+// judge runner, and fails on any sign it was stranded or refused.
+func (x *rebaseFixture) judgedThrough(id string) {
+	t := x.t
+	t.Helper()
+	for range 4 {
+		x.sweep()
+		if x.state().Items[id].Station == "done" {
+			break
+		}
+	}
+	log := x.log.String()
+	if it := x.state().Items[id]; it.Station != "done" || !strings.Contains(log, id+": reviewed at approval: pass") {
+		t.Fatalf("%s at %s, not reviewed through approval\n%s", id, it.Station, log)
+	}
+	for _, stranded := range []string{"nothing current was presented for review", "needs a current, unheld presentation", "review at approval:"} {
+		if strings.Contains(log, stranded) {
+			t.Fatalf("the review was stranded or refused (%q):\n%s", stranded, log)
+		}
+	}
+}
+
+// AC3, AC4 through the built-in judge runner: v2 inserts update between
+// unit and approval while the story stands at approval. The sweep routes
+// it back to update, the rebase presents under v2, and the real
+// d.review path and judge.Runner.Run review it at approval and pass it.
+func TestSweepJudgesARoutedBackStoryWithTheBuiltInRunner(t *testing.T) {
+	x := reconcileRepoJudged(t)
+	id := x.atApproval("Judged after insert")
+	v2 := strings.Replace(reconcileWorkflowV1, "version = 1", "version = 2", 1)
+	v2 = strings.Replace(v2, `next = "approval" }`, `next = "update" }`+"\nupdate = { action = \"rebase\", return = \"code\", rounds = 3, next = \"approval\" }", 1)
+	x.applyEdit(map[string]string{".satelle/workflows/delivery.toml": v2})
+	x.sweep()
+	if it := x.state().Items[id]; it.Station != "update" {
+		t.Fatalf("%s at %s, not update\n%s", id, it.Station, x.log)
+	}
+	x.judgedThrough(id)
+	if n := len(policyReturns(x.state(), id)); n != 1 {
+		t.Fatalf("%d policy route-backs", n)
+	}
+}
+
+// AC2, AC3 through the built-in judge runner: v2 changes nothing on the
+// way; the sweep re-presents under v2 and judge.Runner.Run accepts the
+// re-presentation and passes the story.
+func TestSweepJudgesARepresentedStoryWithTheBuiltInRunner(t *testing.T) {
+	x := reconcileRepoJudged(t)
+	id := x.atApproval("Judged after re-presentation")
+	v2 := strings.Replace(reconcileWorkflowV1, "version = 1", "version = 2", 1)
+	v2 = strings.Replace(v2, `approval = { gates = ["approve"], return = "code", rounds = 3`, `approval = { gates = ["approve"], return = "code", rounds = 4`, 1)
+	x.applyEdit(map[string]string{".satelle/workflows/delivery.toml": v2})
+	x.judgedThrough(id)
+	if !strings.Contains(x.log.String(), id+": re-presented") || len(policyReturns(x.state(), id)) != 0 {
+		t.Fatalf("not re-presented, or routed back:\n%s", x.log)
+	}
+}
+
+// AC4 through the built-in judge runner: v2 changes unit's gate; the story
+// returns to unit, passes it under v2, and the check station's
+// re-presentation is what judge.Runner.Run reviews at approval.
+func TestSweepJudgesACheckStationRepresentationWithTheBuiltInRunner(t *testing.T) {
+	x := reconcileRepoJudged(t)
+	id := x.atApproval("Judged after unit")
+	rev := x.applyEdit(map[string]string{".satelle/gates.toml": strings.Replace(reconcileGates, `timeout = "5m"`, `timeout = "6m"`, 1)})
+	x.sweep()
+	if it := x.state().Items[id]; it.Station != "unit" {
+		t.Fatalf("%s at %s, not unit\n%s", id, it.Station, x.log)
+	}
+	x.judgedThrough(id)
+	var reviewed bool
+	for _, e := range events(x.state(), id, factory.OpGateResult) {
+		var r factory.CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Gate == "approve" && r.Result == "pass" && r.Policy == rev {
+			reviewed = true
+		}
+	}
+	if !reviewed {
+		t.Fatalf("approval did not pass under v2\n%s", x.log)
 	}
 }

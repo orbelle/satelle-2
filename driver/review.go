@@ -249,8 +249,10 @@ func (l reviewLauncher) Launch(ctx context.Context, s judge.Session) ([]byte, in
 // (factory.PlanReconcile): once, it routes the item back to the earliest
 // station on the way the applied policy inserted or changed, or re-presents
 // its confirmed tip under the applied policy. It reports whether it acted
-// (wrote, or waited because the earlier policy cannot be read); a lost
-// race is logged and the station is worked as before.
+// (wrote, waited because the earlier policy cannot be read, or deferred
+// because the write lost a race): the station is not reviewed against a
+// snapshot whose presentation is stale. A lost race is logged and the next
+// sweep plans again from the ledger as it then stands.
 func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item) bool {
 	if _, ok := s.ReviewPresentation(it.ID); ok {
 		return false
@@ -267,8 +269,8 @@ func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item) bool {
 		return false
 	}
 	if err := d.Factory.RecordReconcile(s, r); err != nil {
-		d.logf("%s: reconcile at %s: %v", it.ID, it.Station, err)
-		return false
+		d.logf("%s: reconcile at %s deferred to the next sweep: %v", it.ID, it.Station, err)
+		return true
 	}
 	if r.To != "" {
 		d.logf("%s: routed back from %s to %s: presented under policy %s; %s", it.ID, it.Station, r.To, short(r.Previous), r.Reason)
