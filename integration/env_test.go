@@ -27,6 +27,13 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	// Under GOFLAGS=-race (the integration gate) the satelle binary is a race
+	// build, which by default sleeps a second at exit for late reports. The
+	// suite runs satelle hundreds of times, so its binaries exit at once; a
+	// race is still reported and still fails the command (exit 66).
+	if g := os.Getenv("GORACE"); !strings.Contains(g, "atexit_sleep_ms") {
+		os.Setenv("GORACE", strings.TrimSpace(g+" atexit_sleep_ms=0"))
+	}
 	buildEnv = os.Environ()
 	binDir, err := os.MkdirTemp("", "satelle-integration-bin-")
 	if err != nil {

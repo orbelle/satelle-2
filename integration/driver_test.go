@@ -81,9 +81,16 @@ echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
 git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
-"$SATELLE_BIN" done
-if [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+# A lingering session records its pid before satelle done: once done has
+# presented, the driver may stop the session before done itself returns
+# (a -race build of satelle sleeps a second at exit).
+lingers=
+if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SATELLE_EPOCH" -eq 1 ]; then
+	lingers=1
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+fi
+"$SATELLE_BIN" done
+if [ -n "$lingers" ]; then
 	exec sleep 600
 fi
 `
