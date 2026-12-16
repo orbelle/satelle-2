@@ -139,13 +139,70 @@ blank install's manifest (no rules generated yet) is regenerated in place at
 the first apply, for the owner to commit with the bootstrap. See `satelle
 help policy`.
 
+## Start the first host of a factory whose substrate is tracked
+
+A factory whose Satelle 2 substrate was written and reviewed before any
+ledger existed (moved from Satelle 1.x, or authored on a branch and merged)
+has no ledger anywhere. Plain `satelle init` in its clone changes nothing and
+names both paths: join the existing hub (`satelle login`, `satelle factory
+setup`, below) or, on the factory's first host, `satelle init --first-ledger`.
+In the control checkout, in this order:
+
+```bash
+git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
+satelle validate --rev HEAD             # the substrate is valid as committed
+satelle init --first-ledger             # the ledger of the factory satelle.toml names, you as owner
+# run each principal grant it prints: the roles its stations and approval gates need
+satelle validate --rev HEAD --plan      # against those grants
+satelle policy apply main               # the first apply
+satelle factory setup --clone           # member checkouts and harness rules
+satelle factory doctor                  # every check passes before this host claims a story
+```
+
+`satelle init --first-ledger` reads the substrate at HEAD, refuses one that
+does not validate, writes only the ignored `.satelle/runtime/` and changes no
+tracked file. It refuses (exit 2) and names what exists where the factory
+already has a ledger or hub: a ledger in this checkout's or the main
+worktree's `runtime/`, a joined hub (`.satelle/hub.local.toml`) or `hub =` in
+`satelle.toml`, so one factory never gets two ledgers. This host is the
+factory's hub until the owner seeds the ledger at a hub URL (`satelle hub
+seed URL`).
+
+## Move from a Satelle 1.x install
+
+A Satelle 1.x `.satelle/` (its `satelle.toml` has `[workflows]`, `[hook]`,
+`[board]` or `[repo]` and no `name`) is not a Satelle 2 install. `satelle
+init` and `satelle factory setup` refuse it (exit 2) and `satelle factory
+doctor` fails (exit 1); each changes nothing and lists the 1.x `.satelle/`
+and the 1.x hook files it finds among `.claude/settings.json`, `.grok/`,
+`.cursor/` and `.agents/`. Satelle never removes them for you. In this order:
+
+```bash
+satelle factory doctor                  # lists what to archive or remove
+mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
+git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
+# edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
+# write the Satelle 2 substrate on a branch (satelle help start), validate it and merge it to main
+satelle init --first-ledger             # then the commands it prints (above)
+```
+
+With no Satelle 2 substrate to bring, run plain `satelle init` after the
+archive instead: a new factory. While `satelle` on PATH is still 1.x,
+`satelle factory doctor`'s `binary` check warns which commands would reach
+it (the harness hooks without a pin, check gates whose member command runs
+`satelle`) and what pins them: `satelle install --harness claude --binary
+PATH`, and Satelle 2 named by absolute path in those commands or first on
+`satelle serve`'s PATH.
+
 ## Add a host to a factory
 
 Use `satelle init` only to create a new factory: it starts a new ledger
-owned by the person running it. To run an existing factory on another host
-(a remote machine such as nuc-agents, set up over ssh), clone its control
-repository and use `satelle factory setup`, which never creates a ledger,
-policy or principal. In such a clone `satelle init` refuses and points here.
+owned by the person running it (`satelle init --first-ledger` starts the
+first ledger of a factory whose substrate is already tracked, above). To run
+an existing factory on another host (a remote machine such as nuc-agents,
+set up over ssh), clone its control repository and use `satelle factory
+setup`, which never creates a ledger, policy or principal. In such a clone
+`satelle init` refuses and points here.
 
 ```bash
 git clone git@github.com:ORG/FACTORY.git && cd FACTORY   # the control repository

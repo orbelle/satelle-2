@@ -248,7 +248,8 @@ func TestInitInAFreshCloneOfAFactory(t *testing.T) {
 		t.Fatal("init succeeded in a clone of an existing factory")
 	}
 	msg := err.Error()
-	for _, want := range []string{"existing factory", "new host", "satelle login URL", "satelle hub join", "satelle factory setup"} {
+	// sto_441fb15e AC2: both paths by name, joining the hub and the first host.
+	for _, want := range []string{"existing factory", "new host", "satelle login URL", "satelle hub join", "satelle factory setup", "Join the existing hub", "First host", "satelle init --first-ledger"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message lacks %q: %s", want, msg)
 		}

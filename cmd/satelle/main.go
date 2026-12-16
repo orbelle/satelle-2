@@ -126,6 +126,8 @@ func run(ctx context.Context) error {
 	switch op {
 	case "do":
 		argsOK = len(rest) <= 1
+	case "init": // init [--first-ledger]; init checks its own arguments
+		argsOK = true
 	case "tui":
 		argsOK = parseTUI(rest, &monitor, server, actor, token)
 	case "status":
@@ -169,10 +171,18 @@ func run(ctx context.Context) error {
 		return errors.New("-actor required")
 	}
 	if op == "init" {
+		args := flag.Args()[1:]
+		first := len(args) == 1 && (args[0] == "--first-ledger" || args[0] == "-first-ledger")
+		if len(args) != 0 && (!first || flag.NFlag() != 0) {
+			return errors.New("usage: satelle init [--first-ledger]")
+		}
 		if flag.NFlag() == 0 {
 			root, err := os.Getwd()
 			if err != nil {
 				return err
+			}
+			if first {
+				return initFirstLedger(root)
 			}
 			return initProject(root)
 		}
