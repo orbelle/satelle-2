@@ -497,7 +497,12 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		if st.ID != "" {
 			// Only the ledger mints IDs: a file's id names a story already
 			// raised (a duplicate) or nothing the ledger may accept.
-			if other := s.Items[st.ID]; other != nil {
+			// Another kind's item (a request, a candidate) is no story the
+			// file could name, and a foreign prefix is not a story id.
+			if ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), st.ID) != nil {
+				return idNotMinted(st.ID)
+			}
+			if other := s.Items[st.ID]; other != nil && other.Kind == StoryKind {
 				return fmt.Errorf("story %s (%q) is already raised; the file carries its id", st.ID, other.Fields["title"])
 			}
 			return idNotMinted(st.ID)

@@ -22,6 +22,15 @@ func TestStoryIDsAreMinted(t *testing.T) {
 		t.Fatalf("AC1: minted %q", r.ID)
 	}
 
+	// Items of other kinds share the ledger's ID space: a request.
+	request := "req_0000abcd"
+	if err := f.update(func(s *State) error {
+		s.Items[request] = &Item{ID: request, Kind: RequestKind, Fields: map[string]string{"title": "a request"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	before := ledgerBytes(t, f)
 
 	// AC2: an id the ledger does not hold is refused, nothing recorded.
@@ -50,6 +59,12 @@ func TestStoryIDsAreMinted(t *testing.T) {
 		if _, err := ParseStory([]byte("+++\nid = \"" + id + "\"\ntitle = \"x\"\n+++\n")); id != "abc_b1a7c301" && !errors.Is(err, ErrIDNotMinted) {
 			t.Errorf("AC4: ParseStory %q: %v", id, err)
 		}
+	}
+	// AC4: a well-formed id the ledger holds for another kind, or under a
+	// prefix other than the story prefix, is no story id: refused alike,
+	// not reported as an already-raised story.
+	if _, err := f.NewStory("bob", StoryFile{ID: request, Title: "impersonates a request"}); !errors.Is(err, ErrIDNotMinted) {
+		t.Errorf("AC4: non-story item id %s: %v", request, err)
 	}
 	if _, err := ParseStory([]byte("+++\nid = \"\"\ntitle = \"x\"\n+++\n")); !errors.Is(err, ErrIDNotMinted) {
 		t.Errorf("AC4: empty id: %v", err)
