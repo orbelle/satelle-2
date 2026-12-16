@@ -301,7 +301,8 @@ func (p Process) diagnoseLaunchPlaceholders() Diagnostics {
 func (p Process) reviewerAgents() map[string]bool {
 	out := map[string]bool{}
 	for _, roster := range p.Rosters {
-		for _, agent := range roster {
+		entries, _ := p.RosterWithBackups(roster) // a roster entry's backups judge in its place
+		for _, agent := range entries {
 			out[agent] = true
 		}
 	}
@@ -322,6 +323,7 @@ func (p Process) reviewerAgents() map[string]bool {
 					continue
 				}
 				_, roster := p.ReviewRoster(st, g)
+				roster, _ = p.RosterWithBackups(roster)
 				for _, agent := range roster {
 					if fam := p.Agents[agent].Family; fam != "" && !families[fam] {
 						out[agent] = true

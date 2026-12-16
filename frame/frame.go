@@ -32,6 +32,10 @@ type Frame struct {
 	Counts      Counts      `json:"counts"`
 	NoWorkflows bool        `json:"no_workflows,omitempty"`
 	Sessions    []string    `json:"sessions,omitempty"`
+	// Backups are the declared backup agents in use, each with the item it
+	// serves and the cooling agent it stands in for (SPEC 22.3 decision 3);
+	// a paid one says so (spend "paid").
+	Backups []Backup `json:"backups,omitempty"`
 	// Driver is the build the local satelle serve runs and whether the
 	// compared member's main is ahead of it; absent when no satelle serve
 	// recorded itself on this host (or the frame is read from a hub).
@@ -170,6 +174,29 @@ type Who struct {
 	Person  string `json:"person,omitempty"`
 	Host    string `json:"host"`
 	Session string `json:"session"`
+	// InsteadOf names the cooling agent a backup agent stands in for, and
+	// Spend is the backup's declared spend ("paid").
+	InsteadOf string `json:"instead_of,omitempty"`
+	Spend     string `json:"spend,omitempty"`
+}
+
+// Backup is a declared backup agent in use: the agent, the item it serves
+// at its station, the agent it stands in for and its spend.
+type Backup struct {
+	Agent     string `json:"agent"`
+	Item      string `json:"item"`
+	Station   string `json:"station"`
+	InsteadOf string `json:"instead_of"`
+	Spend     string `json:"spend,omitempty"`
+}
+
+// selection is what the frame reads of a dispatch's agent.selected.
+type selection struct {
+	Chosen    string `json:"chosen"`
+	Principal string `json:"principal"`
+	Fallback  bool   `json:"fallback"`
+	InsteadOf string `json:"instead_of"`
+	Spend     string `json:"spend"`
 }
 
 // Approval is a forwarded request, oldest first. Delegated and answered
@@ -230,12 +257,23 @@ func Build(s *factory.State, set Settings) Frame {
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}
 	mine := map[string]bool{}
-	for _, e := range s.Events {
+	selected := map[string]selection{} // a backup's selection, by the item its claim serves
+	for i, e := range s.Events {
 		if set.Mine != "" && e.Actor == set.Mine && (e.Operation == "story.new" || e.Operation == "submit") {
 			mine[e.Subject] = true
 		}
 		if e.Operation == "claim" {
 			claims[e.Subject] = e
+			// A dispatch records its agent.selected just before its claim.
+			delete(selected, e.Subject)
+			var sel selection
+			if i == 0 {
+				continue
+			}
+			if prev := s.Events[i-1]; prev.Operation == factory.OpSelected && prev.Subject == e.Subject &&
+				json.Unmarshal([]byte(prev.Evidence), &sel) == nil && sel.Fallback {
+				selected[e.Subject] = sel
+			}
 		}
 	}
 	// Hook observations are in the chain (recorded before the observation
@@ -252,6 +290,11 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	for _, it := range s.Stories() {
 		row := story(s, it, claims, set.Now)
+		if sel, ok := selected[it.ID]; ok && row.Who != nil && row.Who.Agent != "" &&
+			(row.Who.Agent == sel.Principal || row.Who.Agent == sel.Chosen) {
+			row.Who.InsteadOf, row.Who.Spend = sel.InsteadOf, sel.Spend
+			f.Backups = append(f.Backups, Backup{Agent: sel.Chosen, Item: it.ID, Station: row.Station, InsteadOf: sel.InsteadOf, Spend: sel.Spend})
+		}
 		row.WouldRefuse = refusals[it.ID]
 		row.Round = it.Rejections[it.Station]
 		for _, n := range it.Rejections {

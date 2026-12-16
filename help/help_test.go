@@ -564,7 +564,7 @@ func TestObservationLogIsSpecified(t *testing.T) {
 			"refused) on a bound item", "would_refuse from gates and from satelle commit",
 			"Replicas and agent sessions do not pull the log"}},
 		"SPEC 9.3": {section(spec, "### 9.3 One fail-open rule"), []string{"appended to the hub's observation log (7), not to the chain"}},
-		"SPEC 10.1": {section(spec, "### 10.1 Observe and enforce"), []string{"a hook's is a line of the hub's observation log (7)",
+		"SPEC 10.1": {section(spec, "### 10.1 Observe and enforce"), []string{"a hook's is a line in the hub's observation log",
 			"satelle classify EVENT|OBSERVATION tp|fp"}},
 		"appendix D": {section(appendix, "## Appendix D. Sync protocol"), []string{"**Observation log**", "runtime/observations/log.jsonl",
 			"In the chain: refused on an item, would_refuse from gates and satelle commit", "observe.anchor",
