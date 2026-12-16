@@ -129,7 +129,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    nothing and fail. satelle doctor reports the unit active,
                                                    inactive, stale or absent (an advisory)
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
-    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built or launch hold, or a held train
+    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
 Work
