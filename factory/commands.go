@@ -105,6 +105,7 @@ func (f *Factory) Do(actor string, c Command) (Result, error) {
 	}
 	var r Result
 	err := f.update(func(s *State) error {
+		r = Result{} // a stale-head retry starts over (transact)
 		if s.Blank {
 			return ErrBlank
 		}

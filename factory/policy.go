@@ -404,6 +404,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
+		rep = ApplyReport{} // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
 		}
@@ -647,7 +648,9 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 	if !p.Person && p.OSUser != "" {
 		return errors.New("only a person principal maps an OS user (SPEC 15.4)")
 	}
+	asked := p
 	return f.update(func(s *State) error {
+		p := asked // a stale-head retry starts from the grant asked (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; its authority is set at commission")
 		}

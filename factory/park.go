@@ -99,7 +99,7 @@ func (f *Factory) Unpark(actor, id, why string) error {
 				it.Train = t
 				it.Rejections = nil
 			}
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed:
+		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure:
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))
 		}
@@ -132,6 +132,7 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 	wrote := false
 	now := f.now().UnixMilli()
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || s.Policy == nil {
 			return errUnchanged
@@ -165,6 +166,7 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errUnchanged
@@ -194,6 +196,7 @@ func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bo
 func (f *Factory) ReleaseLaunchHold(id, why string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold == nil || it.Hold.Obligation != LaunchFailed {
 			return errUnchanged
@@ -223,6 +226,7 @@ func (f *Factory) EnableDriver(adopt bool) ([]string, error) {
 	var parked []string
 	now := f.now().UnixMilli()
 	err := f.update(func(s *State) error {
+		parked = nil // a stale-head retry starts over (transact)
 		for _, e := range s.Events {
 			if slices.Contains(driverOps, e.Operation) {
 				return errUnchanged
