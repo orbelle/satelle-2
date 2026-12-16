@@ -94,6 +94,13 @@ type Driver struct {
 	// HealthTick how often its deadline is checked (default 1s).
 	Clock      func() time.Time
 	HealthTick time.Duration
+	// Credentials, when set, mints each dispatched session's lease
+	// credential (a driver joined to a sign-in hub with its device grant):
+	// the session gets it as SATELLE_TOKEN_FILE, written to
+	// runtime/credentials/<item>-<epoch>, and never the driver's grant or a
+	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
+	// session's environment as it always was.
+	Credentials LeaseMinter
 
 	mu            sync.Mutex
 	settings      kernel.Driver // the [driver] table the last sweep applied
@@ -1152,6 +1159,16 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		// never the one it runs (x01 D4).
 		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
+	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
+		path, err := d.writeCredential(ctx, principal, id, epoch)
+		if err != nil {
+			fail("the session's lease credential cannot be minted: " + err.Error())
+			return
+		}
+		// Appended last, so it replaces any SATELLE_TOKEN_FILE the driver
+		// itself inherited: the session's only bearer is its lease's.
+		env = append(env, "SATELLE_TOKEN_FILE="+path)
+	}
 	if k.lost() || ctx.Err() != nil {
 		// Nothing is launched once the lease is gone or the driver stops.
 		if k.lost() && d.fate(id, epoch) == fateExpired {
@@ -1261,6 +1278,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		}
 		if d.fate(id, epoch) != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
+			d.dropCredential(id, epoch)
 			d.logf("%s: session %s ended (%s)", id, name, st)
 			return
 		}

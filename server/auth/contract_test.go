@@ -60,6 +60,7 @@ func TestStoreContract(t *testing.T) {
 		{"revoke", contractRevoke},
 		{"sessions", contractSessions},
 		{"device grants", contractDeviceGrants},
+		{"lease grants", contractLeaseGrants},
 		{"codes", contractCodes},
 		{"device requests", contractDeviceRequests},
 		{"device lockout", contractDeviceLockout},
@@ -285,6 +286,89 @@ func contractDeviceGrants(t *testing.T, s *Store, _ *clock) {
 	grants, err := s.Grants()
 	if err != nil || len(grants) != 1 || grants[0].Kind != KindDevice || grants[0].Principal != "worker" || grants[0].Host != "build-1" {
 		t.Fatalf("%+v %v", grants, err)
+	}
+}
+
+// login-06 AC1, AC4: a lease credential is minted only from a device grant,
+// is stored with its principal, item, epoch, dispatcher and host, and
+// authenticates only where scopes are known (AuthenticateScoped); an
+// unscoped surface refuses it with hub.ErrScoped.
+func contractLeaseGrants(t *testing.T, s *Store, c *clock) {
+	acct := AccountKey("n", "a")
+	person, err := s.IssueToken(acct, KindPerson, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.IssueLeaseToken(person, "claude", "sto_1", 3); err == nil {
+		t.Error("a lease credential was minted from a person's sign-in")
+	}
+	dev, err := s.IssueDeviceToken(acct, "driver", "nuc", DeviceGrantTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.IssueLeaseToken(dev, "claude", "sto_1", 0); err == nil {
+		t.Error("a lease credential without an epoch was minted")
+	}
+	tok, err := s.IssueLeaseToken(dev, "claude", "sto_1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, scope, err := s.AuthenticateScoped(tok)
+	if err != nil || p != "claude" || scope == nil || *scope != (hub.Scope{Item: "sto_1", Epoch: 3}) {
+		t.Fatalf("scoped: %q %+v %v", p, scope, err)
+	}
+	if _, err := s.Authenticate(tok); !errors.Is(err, hub.ErrScoped) {
+		t.Errorf("unscoped Authenticate of a lease credential: %v", err)
+	}
+	if p, scope, err := s.AuthenticateScoped(dev); err != nil || p != "driver" || scope != nil {
+		t.Errorf("a device grant through AuthenticateScoped: %q %+v %v", p, scope, err)
+	}
+	grants, err := s.Grants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, g := range grants {
+		if g.Kind == KindLease {
+			found = true
+			if g.Principal != "claude" || g.Item != "sto_1" || g.Epoch != 3 || g.Dispatcher != "driver" || g.Host != "nuc" || g.Account != acct || !validKey(g.Parent) {
+				t.Errorf("lease grant %+v", g)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no lease grant in %+v", grants)
+	}
+	// Revoking the driver's device grant ends the credentials minted from it.
+	tok2, err := s.IssueLeaseToken(dev, "claude", "sto_1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent string
+	for _, g := range grants {
+		if g.Kind == KindDevice {
+			parent = g.ID
+		}
+	}
+	if ok, err := s.Revoke(parent); err != nil || !ok {
+		t.Fatalf("revoke the device grant: %v %v", ok, err)
+	}
+	for _, bearer := range []string{tok, tok2} {
+		if _, _, err := s.AuthenticateScoped(bearer); !errors.Is(err, hub.ErrUnauthenticated) {
+			t.Errorf("a lease credential outlived its revoked device grant: %v", err)
+		}
+	}
+	dev2, err := s.IssueDeviceToken(acct, "driver", "nuc", DeviceGrantTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok3, err := s.IssueLeaseToken(dev2, "claude", "sto_1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(LeaseGrantTTL)
+	if _, _, err := s.AuthenticateScoped(tok3); !errors.Is(err, hub.ErrUnauthenticated) {
+		t.Errorf("a lease grant past its record's bound: %v", err)
 	}
 }
 

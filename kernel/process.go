@@ -14,6 +14,10 @@ type Process struct {
 	Workflows map[string]Flow
 	// Shapes are the item kinds' shapes, from .satelle/kinds/<kind>.toml.
 	Shapes map[string]Shape `json:",omitempty"`
+	// Constitutions are the constitution files, keyed by path relative to
+	// .satelle/: constitution.md (the factory's) and
+	// members/<member>/constitution.md (SPEC 22.2).
+	Constitutions map[string]Constitution `json:",omitempty"`
 }
 
 type Repository struct {

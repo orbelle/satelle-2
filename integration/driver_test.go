@@ -33,6 +33,14 @@ import (
 const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
+# What the session was given (login-06 AC5, AC6): its environment, its
+# arguments, and the bearer file it names with that file's mode.
+env > "$dir/env-$SATELLE_ITEM-$SATELLE_EPOCH"
+printf '%%s\n' "$0" "$@" > "$dir/args-$SATELLE_ITEM-$SATELLE_EPOCH"
+if [ -n "${SATELLE_TOKEN_FILE:-}" ] && [ -f "$SATELLE_TOKEN_FILE" ]; then
+	cp "$SATELLE_TOKEN_FILE" "$dir/token-$SATELLE_ITEM-$SATELLE_EPOCH"
+	stat -c %%a "$SATELLE_TOKEN_FILE" > "$dir/token-mode-$SATELLE_ITEM-$SATELLE_EPOCH"
+fi
 echo "$SATELLE_ITEM $SATELLE_EPOCH $$" >> "$dir/writers-$SATELLE_ITEM"
 prev="$dir/pid-$SATELLE_ITEM-$((SATELLE_EPOCH-1))"
 if [ -f "$prev" ]; then
