@@ -33,6 +33,10 @@ import (
 // --drain asks the serve running for this factory (its runtime serve.pid)
 // to drain instead: it starts no new work and exits 0 once its sessions,
 // reviews and train pass have finished (SIGUSR1).
+//
+// One serve runs per factory per host (driver.ClaimServe, runtime
+// serve.lock): a second serve, with or without --once, is refused before
+// its first sweep, naming the running one.
 func serveCommand(ctx context.Context, args []string, g globals) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	once := fs.Bool("once", false, "one sweep, then wait for the sessions it started")
@@ -62,6 +66,13 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if *selfTest {
 		return serveSelfTest(ctx, os.Stdout, dir, control)
 	}
+	// One serve runs per factory per host: a second one (in a terminal, by
+	// an agent, beside a unit) stops here, before its first sweep.
+	claim, err := claimServe(dir)
+	if err != nil {
+		return err
+	}
+	defer claim.Release()
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
 		return serveJoined(ctx, dir, control, *once, *every, *tick)
 	}
@@ -90,6 +101,8 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		// re-executes itself from bin with its original argv and environment.
 		if d.Reload, err = driver.NewReloader(bin, os.Args, os.Environ()); err != nil {
 			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
+		} else {
+			d.Reload.Claim = claim // the re-executed image keeps it
 		}
 	}
 	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick, Bin: bin}
@@ -141,6 +154,19 @@ const (
 	stopGrace = 30 * time.Second
 )
 
+// claimServe takes this host's single-serve claim on the factory whose
+// runtime is dir (driver.ClaimServe), or refuses: another serve holds it.
+func claimServe(dir string) (*driver.ServeClaim, error) {
+	claim, err := driver.ClaimServe(dir)
+	var serving *driver.ServingError
+	if errors.As(err, &serving) {
+		return nil, refused(fmt.Errorf("%w; one satelle serve runs per factory per host, so this one exits before its first sweep, "+
+			"and the running serve and its sessions carry on. To restart it, use satelle serve --drain (it finishes its running work "+
+			"and exits), or satelle service restart when a unit runs it", serving))
+	}
+	return claim, err
+}
+
 // drainServe is satelle serve --drain: it signals the serve running for
 // this factory (its serve.pid) to drain and returns; that serve exits once
 // its running work has finished.
@@ -167,8 +193,9 @@ func drainServe(dir string) error {
 	return nil
 }
 
-// removeOwnPidFile removes the serve pid file unless another serve has
-// written its own since.
+// removeOwnPidFile removes the serve pid file when it still names this
+// process (the single-serve claim keeps any other serve from writing it;
+// this check is a guard only).
 func removeOwnPidFile(pidfile string) {
 	if b, err := os.ReadFile(pidfile); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(os.Getpid()) {
 		_ = os.Remove(pidfile)

@@ -513,3 +513,20 @@ func TestHooksTopicDescribesPromotionAndRefusal(t *testing.T) {
 		}
 	}
 }
+
+// AC5 (sto_d93bc230): help commands says one serve runs per factory per
+// host and what a second one does.
+func TestHelpCommandsDocumentsOneServePerFactory(t *testing.T) {
+	topic, ok := Lookup("commands")
+	if !ok {
+		t.Fatal("missing topic commands")
+	}
+	body := strings.Join(strings.Fields(topic.Body), " ")
+	for _, want := range []string{"One serve runs per factory per host", "runtime serve.lock", "with or without --once",
+		"exits non-zero before its first sweep", "naming the running serve's pid", "satelle serve --drain",
+		"satelle service restart when a unit runs it", "A reload keeps the claim"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("help commands missing %q", want)
+		}
+	}
+}

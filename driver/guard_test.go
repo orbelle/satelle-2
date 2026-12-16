@@ -99,12 +99,12 @@ func fixtureBuild(t *testing.T, mode string) string {
 	return out
 }
 
-func TestMain(m *testing.M) {
-	code := m.Run()
+// removeGuardFixtures removes the fixture executables the guard tests
+// built; the package's TestMain (serveclaim_test.go) calls it after the run.
+func removeGuardFixtures() {
 	if fixtureDir != "" {
 		os.RemoveAll(fixtureDir)
 	}
-	os.Exit(code)
 }
 
 func guardScript(t *testing.T) string {
