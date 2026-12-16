@@ -1,7 +1,7 @@
 # Canonical version for the satelle-hub container image and satelle binary,
 # and (satelle-dev.version) for the satelle-dev image and binary.
-# Read by .github/workflows/image.yml (GHCR version tags), Dockerfile,
-# satelle-dev.Dockerfile and Makefile (-ldflags -X main.Version=...).
+# Read by Dockerfile, satelle-dev.Dockerfile and Makefile
+# (-ldflags -X main.Version=...).
 # .version is a build-time source file and is not copied into the final
 # scratch images.
 
