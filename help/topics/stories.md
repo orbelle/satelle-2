@@ -36,8 +36,10 @@ unplaced, and the next satelle policy apply places it by the same order.
 
 At placement each item of the criteria section becomes an addressable criterion, AC1, AC2, ... in order;
 item.place names each with a digest of its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a
-reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once raised: a changed story is a
-new, superseding story.
+reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once placed: a changed story is a
+new, superseding story. In this build a story is placed when it is raised; once the inbox is built (SPEC 22.6) a
+raised story waits in the inbox, satelle story revise FILE --why REASON records a new revision there, and the
+kernel places it, minting the criteria IDs, when its revision passes the start gates and no person has parked it.
 
 satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
 from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
