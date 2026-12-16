@@ -106,6 +106,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
 	}
+	if f.Reload != "" {
+		lines = append(lines, "reload: "+f.Reload)
+	}
 	lines = append(lines, tabs, counts(c))
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"

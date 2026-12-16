@@ -667,7 +667,9 @@ func TestValidatePostLandCommandStation(t *testing.T) {
 // read through Driver.ReloadsOn, with no name compiled in.
 func TestValidateDriverReloadSettings(t *testing.T) {
 	p := postLandProcess(map[string]Station{"rebuild": {Action: "run", Command: "rebuild", Next: "done"}})
-	for _, d := range []Driver{{}, {Reload: []string{"binary"}}, {Reload: []string{"binary", "policy"}, Restart: "2026-12-16", Member: "app"}} {
+	// AC5: restart set with reload unset raises no warning: the default
+	// reload lists policy.
+	for _, d := range []Driver{{}, {Restart: "2026-12-16"}, {Reload: []string{}}, {Reload: []string{"binary"}}, {Reload: []string{"binary", "policy"}, Restart: "2026-12-16", Member: "app"}} {
 		p.Driver = d
 		if ds := p.diagnoseDriverReload(); len(ds) > 0 {
 			t.Fatalf("%+v: %v", d, ds)
@@ -676,8 +678,16 @@ func TestValidateDriverReloadSettings(t *testing.T) {
 			t.Fatalf("%+v: %v", d, errs)
 		}
 	}
-	if d := (Driver{Reload: []string{"binary"}}); !d.ReloadsOn(ReloadBinary) || d.ReloadsOn(ReloadPolicy) || (Driver{}).ReloadsOn(ReloadBinary) {
+	if d := (Driver{Reload: []string{"binary"}}); !d.ReloadsOn(ReloadBinary) || d.ReloadsOn(ReloadPolicy) {
 		t.Fatal("ReloadsOn does not follow the declared triggers")
+	}
+	// AC4: unset reload answers from the effective list (binary and
+	// policy); reload = [] answers no for both.
+	if d := (Driver{}); !d.ReloadsOn(ReloadBinary) || !d.ReloadsOn(ReloadPolicy) || d.ReloadDeclared() {
+		t.Fatal("unset reload does not read as the default [binary, policy]")
+	}
+	if d := (Driver{Reload: []string{}}); d.ReloadsOn(ReloadBinary) || d.ReloadsOn(ReloadPolicy) || !d.ReloadDeclared() {
+		t.Fatal("reload = [] does not opt out")
 	}
 	for _, tc := range []struct {
 		d     Driver
@@ -690,6 +700,7 @@ func TestValidateDriverReloadSettings(t *testing.T) {
 		{Driver{Reload: []string{"policy"}, Restart: "a\nb"}, "driver.restart", "malformed restart", SeverityError},
 		{Driver{Member: "nobody"}, "driver.member", `undeclared member "nobody"`, SeverityError},
 		{Driver{Reload: []string{"binary"}, Restart: "1"}, "driver.restart", "restart is set but reload does not list policy", SeverityWarning},
+		{Driver{Reload: []string{}, Restart: "1"}, "driver.restart", "restart is set but reload does not list policy", SeverityWarning},
 	} {
 		p.Driver = tc.d
 		found := false
@@ -701,6 +712,17 @@ func TestValidateDriverReloadSettings(t *testing.T) {
 		if !found {
 			t.Errorf("%+v: no %s %q at %s in %v", tc.d, tc.sev, tc.want, tc.where, p.Diagnose(nil))
 		}
+	}
+}
+
+// AC5: an unknown reload trigger's remedy says reload = [] turns
+// re-execution off.
+func TestUnknownReloadTriggerRemedyNamesTheOptOut(t *testing.T) {
+	p := postLandProcess(nil)
+	p.Driver = Driver{Reload: []string{"always"}}
+	ds := p.diagnoseDriverReload()
+	if len(ds) != 1 || !strings.Contains(ds[0].Suggestion, "reload = [] to turn re-execution off") {
+		t.Fatalf("remedy: %+v", ds)
 	}
 }
 
