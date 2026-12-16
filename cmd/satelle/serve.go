@@ -92,6 +92,18 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo()}
+	var harnessCommitted bool
+	d.ApplySource = func(rev string) factory.PolicySource {
+		harnessCommitted = false
+		return appliedSource(control, rev, nil, &harnessCommitted)
+	}
+	d.Applied = func(rep factory.ApplyReport) {
+		if harnessCommitted {
+			afterApplyHarness(control, rep.Revision, os.Stdout)
+		} else {
+			regenerateHarness(control, os.Stdout)
+		}
+	}
 	if !*once {
 		// [driver] reload decides, between sweeps, whether this process
 		// re-executes itself from bin with its original argv and environment.

@@ -42,6 +42,7 @@ type showItem struct {
 	Pushed    string              `json:"pushed,omitempty"`
 	Lease     *showLease          `json:"lease,omitempty"`
 	Waiting   string              `json:"waiting,omitempty"`
+	Pending   *frame.Pending      `json:"pending_apply,omitempty"`
 	Hold      *showHold           `json:"hold"`
 	Gates     []showGate          `json:"gates"`
 	Evidence  []showEvidence      `json:"evidence"`
@@ -225,6 +226,9 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 			Recovery: h.Recovery, Evidence: h.Evidence}
 	}
 	v.State = showState(s, it, now)
+	if it.Station != "" && !it.Done && !it.Cancelled {
+		v.Pending = frame.PendingOf(s, now)
+	}
 	seen := map[string]bool{}
 	for _, e := range s.Events {
 		if e.Subject != it.ID {
@@ -391,6 +395,11 @@ func writeShow(w io.Writer, v showItem) {
 	}
 	if v.Waiting != "" {
 		p("waiting:   %s\n", v.Waiting)
+	}
+	if v.Pending != nil {
+		for _, line := range v.Pending.Lines(100) {
+			p("%s\n", line)
+		}
 	}
 	if v.CarriedBy != "" {
 		p("carried:   by candidate %s (satelle show %s)\n", v.CarriedBy, v.CarriedBy)

@@ -142,7 +142,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Policy.Workflows)) {
 		flow := s.Policy.Workflows[name]
-		if !factory.IsTrain(flow) {
+		if !factory.IsTrain(flow) || s.Pending != nil {
 			continue
 		}
 		for _, member := range t.waitingMembers(s, flow) {

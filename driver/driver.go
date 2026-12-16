@@ -87,6 +87,8 @@ type Driver struct {
 	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
 	// session's environment as it always was.
 	Credentials LeaseMinter
+	ApplySource func(rev string) factory.PolicySource
+	Applied     func(factory.ApplyReport)
 
 	mu            sync.Mutex
 	settings      kernel.Driver // the [driver] table the last sweep applied
@@ -393,9 +395,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
+	if d.applyPending(pol) {
+		return nil
+	}
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
@@ -487,6 +493,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
 			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
@@ -501,6 +510,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			d.judge(ctx, &pol.Process, it, st)
 		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
+			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
+				continue
+			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.checks(ctx, s, it, st)
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
@@ -541,7 +556,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				live++
 			}
 		case st.Action == "rebase":
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.rebase(ctx, pol, it, st)
+		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
+			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			// A person lands a substrate item (satelle land) in this build.
 			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
@@ -550,6 +570,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Wait != "":
 			d.wait(it, "waits for "+st.Wait)
 		}
+	}
+	if !d.halted(ctx) {
+		d.applyPending(pol)
 	}
 	return nil
 }

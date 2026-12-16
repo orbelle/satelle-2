@@ -75,14 +75,20 @@ Setup
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
-    satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
+    satelle policy apply REV [--branch B] [--when-clear]
+                                                   a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
                                                    Until the driver performs that station, a person with role
                                                    owner runs it (SATELLE_ITEM, no lease); an agent is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
                                                    leaves the station. Refuses a revision whose committed
-                                                   harness files drift from its policy; writes no tracked file
+                                                   harness files drift from its policy; writes no tracked file.
+                                                   Refuses while stories wait on their gates, naming them and
+                                                   --when-clear: with --when-clear (or at the apply station) it
+                                                   records a pending apply the driver makes at the first sweep
+                                                   none waits, pausing new gate runs until then
+    satelle policy apply --cancel [--why REASON]   the owner withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
