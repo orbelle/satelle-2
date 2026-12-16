@@ -287,6 +287,16 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
 		}
+		// A check station downstream of the tree checked the recorded tip
+		// under the applied policy. When the last presentation was made
+		// under an earlier one (a post-apply route-back to this station),
+		// the tip is re-presented under the applied policy, so the judge
+		// station ahead reviews it (ReviewPresentation) instead of waiting.
+		if !st.Worktree && it.Train == nil && it.Git != nil && it.Git.Pushed == first.Revision && it.Git.Base == first.Base {
+			if stale, ok := s.StalePresentation(id); ok {
+				s.represent(it, stale)
+			}
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
