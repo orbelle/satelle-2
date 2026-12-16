@@ -8,11 +8,12 @@ Process item in satelle-2-factory after 13 and 14 land and are installed (SPEC 2
 
 ## Acceptance criteria
 
-1. Given the item, then `.satelle/scripts/install.sh` builds `{sha}` of satelle-2 in a clean detached worktree into a staging path, runs the staged binary's `serve --self-test` from the control checkout, and only on success renames it into the driver's executable path keeping `satelle.prev`; it prints each step and exits non-zero on any failure, leaving the running binary untouched.
+1. Given the item, then `.satelle/scripts/install.sh` builds `{sha}` of satelle-2 in a clean detached worktree into a staging path, runs the staged binary's `serve --self-test` from the control checkout, refuses to start while `runtime/driver-upgrade.json` names an unsettled attempt, places the guard script of 13 beside the binary, and only on success renames it into the driver's executable path keeping `satelle.prev`; it prints each step and exits non-zero on any failure, leaving the running binary untouched.
 2. Given the item, then `[members.satelle-2.commands] install = "sh {scripts}/install.sh {sha}"`, and `land` uses `{scripts}` instead of the host path.
-3. Given the item, then release.toml (a new version, in-flight candidates mapped) adds `install = { action = "run", command = "install", rounds = 2, next = "done" }` after release. A workflow's stations are the same for every member, so satelle-2-infra, whose candidates pass the station too, declares an install command that prints that it installs nothing and exits 0 (later, its deploy).
+3. Given the item, then release.toml (a new version, in-flight candidates mapped) adds `install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done" }` after release, so a candidate is done only once its build has passed the health window, and a rollback holds it at install with a fault. A workflow's stations are the same for every member, so satelle-2-infra, whose candidates pass the station too, declares an install command that prints that it installs nothing and exits 0 (later, its deploy).
 4. Given the item, then satelle.toml sets `[driver] reload = ["binary"]` and `health = "2m"`.
-5. Given a candidate landing on satelle-2 after apply, then status shows the install station passing and driver.upgraded recorded, with no person acting.
+5. Given the factory host, then the owner has installed the user unit of 13 (Restart=always, WatchdogSec, ExecStartPre running the guard) as Level 1 setup before apply (docs/RUN.md); it is host configuration, not part of the item.
+6. Given a candidate landing on satelle-2 after apply, then status shows the install station passing and driver.upgraded recorded, with no person acting.
 
 ## Out of scope
 

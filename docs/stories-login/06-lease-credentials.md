@@ -6,7 +6,7 @@
 
 ## Acceptance criteria
 
-1. Given a driver holding a device grant for agent principal `claude` (its hubs.toml entry for (resource, `claude`)), when it dispatches item X at epoch E, then it exchanges the grant at `/oauth/token` (token exchange) for a lease credential bound to (`claude`, X, E), writes it to `runtime/credentials/X-E` with mode 0600 and passes it as `SATELLE_TOKEN_FILE`.
+1. Given a driver holding the driver principal's device grant (its hubs.toml entry for (resource, `driver`)), when it claims item X for agent principal `claude` and gets epoch E, then it exchanges its own grant at `/oauth/token` (token exchange, naming `claude`, X and E) for a lease credential bound to (`claude`, X, E), writes it to `runtime/credentials/X-E` with mode 0600 (or the session's directory, docs/stories-self-hosting/24) and passes it as `SATELLE_TOKEN_FILE`. The hub mints it only for a live lease whose owner is `claude` and whose dispatcher is that driver principal; any other exchange is refused with 403.
 2. Given that credential, then commands on item X at epoch E succeed, and a command on another item, at another epoch, or as another principal is refused with 403.
 3. Given the lease is fenced, released or expires, then the credential is refused at the next request; renewing the lease extends it.
 4. Given a lease credential, then `answer`, `escape`, `policy.apply`, invitations and grant administration are refused (they need a person, SPEC 15.4). The full table of what a lease credential may send, and the test over every operation, is docs/stories-self-hosting/21 (SPEC 22.5).

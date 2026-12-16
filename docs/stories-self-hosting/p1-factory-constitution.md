@@ -4,7 +4,7 @@
 **I want** the factory, satelle-2 and satelle-2-infra to each have a constitution,
 **so that** every agent knows Satelle is the kernel and the process is substrate, and what each repository is for.
 
-Process item in satelle-2-factory on the substrate workflow (SPEC 13, 22.2). The factory file can be applied now: the driver's prompt already carries .satelle/constitution.md; the member files take effect with 05 and 06.
+Process item in satelle-2-factory (SPEC 13, 22.2). satelle-2-factory has no substrate workflow yet (none of delivery, driven, goal, infra or release has an apply station), so until one is added this item's revision is reviewed as a pull request and applied by the owner's satelle policy apply (SPEC 4.4); once a substrate workflow is applied, process items take that route instead. The factory file can be applied now: the driver's prompt already carries .satelle/constitution.md; the member files take effect with 05 and 06.
 
 ## Acceptance criteria
 

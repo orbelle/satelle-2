@@ -4,7 +4,7 @@
 **I want** any change to a constitution file reviewed as a weakening is,
 **so that** the text that frames every agent never changes on one reviewer's word.
 
-SPEC 22.2 decision 5, SPEC 13.
+SPEC 22.2 decision 5, SPEC 13. Needs 25: the weakening builtin and its second approval are declared (kernel/declarations.go) but not built (gate/check.go runs only fields and scope).
 
 ## Acceptance criteria
 
@@ -16,7 +16,7 @@ SPEC 22.2 decision 5, SPEC 13.
 
 ## Files likely touched
 
-`gate/` (the weakening builtin), `policy/packs/kaikaku/skills/constitution-review.md`, `help/topics/kaikaku.md`, `integration/kaikaku_test.go`.
+`gate/weakening.go` (from 25), `policy/packs/kaikaku/skills/constitution-review.md`, `help/topics/kaikaku.md`, `integration/kaikaku_test.go`.
 
 ## Out of scope
 

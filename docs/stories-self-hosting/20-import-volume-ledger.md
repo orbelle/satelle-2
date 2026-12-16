@@ -1,7 +1,7 @@
 # 20 Move a volume's ledger and blobs into Postgres and Tigris once
 
 **As** the factory owner of a hosted factory whose ledger is on the server's volume,
-**I want** satelle-dev to copy it into Postgres and Tigris once, verified, and to seed straight into them,
+**I want** satelle-dev to copy it into Postgres and Tigris once, verified and retryable, and to seed straight into them,
 **so that** no factory ledger is left behind on a volume or moved twice.
 
 SPEC 22.4 decisions 6 and 7. Needs 18 and 19.
@@ -9,12 +9,14 @@ SPEC 22.4 decisions 6 and 7. Needs 18 and 19.
 ## Acceptance criteria
 
 1. Given SATELLE_DEV_DATABASE_URL and SATELLE_DEV_BLOB_BUCKET set and /data/authority/state.json present with no factory in the database, when satelle-dev starts without --import-ledger, then it refuses to start and says to pass the flag.
-2. Given --import-ledger, then the events are copied in order in one transaction, every blob is uploaded and recorded, the imported head's sequence and hash equal the file's, the first snapshot is written, counts and the head are logged, and the files are left in place; a second start imports nothing.
-3. Given a file chain that does not verify, then the import writes nothing and says which sequence breaks.
-4. Given a Postgres-backed hub awaiting its owner, when the owner runs satelle hub seed URL (or seed --replace-blank, 15), then the seed's events go into Postgres and its blobs into Tigris, and nothing is written under /data/authority/.
-5. Given an imported or seeded factory, then satelle status from a joined machine shows the same head and story count as before.
-6. Given the change, then docs/HOSTING.md says what each store holds, that the volume keeps only the imported files as evidence until the owner removes it, and the order: sign-in records (sto_55ac0cc2), then ledger and blobs.
-7. `make check` and `go test -race -count=1 ./...` pass.
+2. Given --import-ledger, then every blob is uploaded to the bucket first (verified as in 19), and then one Postgres transaction inserts the factory row, the events in order, the blob index and the head row holding state.json's sealed state, after checking that the imported head's sequence and hash equal the file's; counts and the head are logged and the files are left in place.
+3. Given a crash injected after the blob uploads or inside the transaction, then Postgres holds no row for that factory and the next start with --import-ledger completes, storing no object twice.
+4. Given a later start, then it finds the factory row and checks that its hub ID and head equal the volume's: equal, it imports nothing; different, it refuses to start naming both.
+5. Given a file chain that does not verify, then the import writes nothing and says which sequence breaks.
+6. Given a Postgres-backed hub awaiting its owner, when the owner runs satelle hub seed URL (or seed --replace-blank, 15), then the seed's blobs go into Tigris first and its events and state into Postgres in one transaction, and nothing is written under /data/authority/.
+7. Given an imported or seeded factory, then satelle status from a joined machine shows the same head and story count as before.
+8. Given the change, then docs/HOSTING.md says what each store holds, that the volume keeps only the imported files as evidence until the owner removes it, and the order: sign-in records (sto_55ac0cc2), then ledger and blobs.
+9. `make check` and `go test -race -count=1 ./...` pass.
 
 ## Files likely touched
 

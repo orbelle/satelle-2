@@ -14,11 +14,12 @@ SPEC 22.2 decisions 1 and 3.
 4. Given a policy with workflows and no `.satelle/constitution.md`, then validate advises `no-constitution`; given a constitution above 4 KB, it advises `long-constitution`; both can be accepted with `satelle advisory accept`.
 5. Given TOML front matter with `title` and `summary`, then both are parsed and shown; an unknown front matter key is an error; a file without front matter is accepted and its first heading is its title.
 6. Given a single-repository factory, then only `.satelle/constitution.md` applies, and `--member self` prints the same.
-7. `satelle help` has a constitution topic stating what it is, where it lives, how it reaches sessions and how it changes; `go test -race -count=1 ./...` and `go vet ./...` pass.
+7. Given a remote `policy.apply` (the joined CLI uploads the policy files), then `.satelle/constitution.md` and `.satelle/members/*/constitution.md` are uploaded with the TOML files (today policy/load.go processFile and the upload take `.toml` only), so the hub runs the same constitution errors and advisories as a local validate.
+8. `satelle help` has a constitution topic stating what it is, where it lives, how it reaches sessions and how it changes; `go test -race -count=1 ./...` and `go vet ./...` pass.
 
 ## Files likely touched
 
-`policy/load.go` and `policy/git.go` (constitution files at the revision), `kernel/declarations.go` (diagnostics), `factory/advisory.go`, `cmd/satelle/main.go` and a new `cmd/satelle/constitution.go`, `help/topics/constitution.md` (new), `policy/packs/kaikaku/constitution.md` (front matter).
+`policy/load.go` and `policy/git.go` (constitution files at the revision and in uploads), `hub/server.go` (remote apply), `kernel/declarations.go` (diagnostics), `factory/advisory.go`, `cmd/satelle/main.go` and a new `cmd/satelle/constitution.go`, `help/topics/constitution.md` (new), `policy/packs/kaikaku/constitution.md` (front matter).
 
 ## Out of scope
 

@@ -21,15 +21,16 @@ lease credentials (docs/stories-login/06) and a hub image, so it comes last, end
 5. [05-constitution-files.md](05-constitution-files.md): the factory's and each member's constitution at the applied revision, validate diagnostics, satelle constitution.
 6. [06-constitution-in-prompts.md](06-constitution-in-prompts.md): performer, judge, approver and screener prompts carry the composed constitution.
 7. [07-constitution-at-session-start.md](07-constitution-at-session-start.md): hooks inject it at session start and after compaction in interactive sessions.
-8. [08-constitution-change-is-weakening.md](08-constitution-change-is-weakening.md): a constitution change needs the weakening second approval.
+8. [08-constitution-change-is-weakening.md](08-constitution-change-is-weakening.md): a constitution change needs the weakening second approval. Needs 25.
+- [25-weakening-builtin.md](25-weakening-builtin.md): the weakening builtin SPEC 13 describes (declared, not built) and its second approval; before 08.
 
 ## The factory's ledger on the hub (22.1)
 
-9. [09-driver-commands-at-the-hub.md](09-driver-commands-at-the-hub.md): every driver act is a /v1 command behind one driver-ledger interface.
+9. [09-driver-commands-at-the-hub.md](09-driver-commands-at-the-hub.md): every driver act is a /v1 command behind one driver-ledger interface; the driver claims for an agent principal and carries preconditions as values.
 10. [10-joined-serve-drives-stories.md](10-joined-serve-drives-stories.md): a serve joined to a remote hub dispatches agent stations.
 11. [11-driver-lease.md](11-driver-lease.md): one primary driver per factory, fenced; standbys dispatch only.
 12. [12-hub-unreachable.md](12-hub-unreachable.md): an unreachable hub stops new work, not running work.
-13. [13-upgrade-self-test-and-rollback.md](13-upgrade-self-test-and-rollback.md): serve --self-test, the health window and rollback to the previous binary.
+13. [13-upgrade-self-test-and-rollback.md](13-upgrade-self-test-and-rollback.md): serve --self-test, an install step that settles on the health window, and a rollback by a guard outside the binary.
 14. [14-substrate-never-ahead-of-binary.md](14-substrate-never-ahead-of-binary.md): [driver] requires, load and self-bricking guards at apply.
 15. [15-seed-check-and-replace-blank.md](15-seed-check-and-replace-blank.md): satelle hub seed --check and --replace-blank.
 16. [16-standby-follows-build.md](16-standby-follows-build.md): standby hosts install the build the primary upgraded to.
@@ -39,8 +40,8 @@ lease credentials (docs/stories-login/06) and a hub image, so it comes last, end
 These touch the server's stores, not the driver, so they can be built in parallel with 09 to 16; P4 needs them, so the
 factory's ledger moves once, straight into Postgres and Tigris.
 
-17. [17-ledger-store-interface.md](17-ledger-store-interface.md): one factory transaction over a pluggable store, with a stale-head retry and a contract suite.
-18. [18-postgres-ledger.md](18-postgres-ledger.md): satelle-dev keeps each factory's chain in Postgres, compare-and-append on its head, fanned out by LISTEN/NOTIFY.
+17. [17-ledger-store-interface.md](17-ledger-store-interface.md): one factory transaction over a pluggable store that commits events and the sealed state together, with a stale-head retry, a contract suite and a parity suite.
+18. [18-postgres-ledger.md](18-postgres-ledger.md): satelle-dev keeps each factory's chain and its state at head in Postgres, compare-and-append on its head, fanned out by LISTEN/NOTIFY.
 19. [19-blobs-in-tigris.md](19-blobs-in-tigris.md): blob bodies in Tigris, indexed per factory, served only through satelle-dev.
 20. [20-import-volume-ledger.md](20-import-volume-ledger.md): a volume's ledger and blobs imported once, verified; seeds go straight to Postgres and Tigris.
 - [i1-tigris-bucket-and-secrets.md](i1-tigris-bucket-and-secrets.md) (satelle-2-infra): the Tigris bucket, and the database and bucket settings staged on satelle-2-server.
@@ -49,13 +50,13 @@ factory's ledger moves once, straight into Postgres and Tigris.
 
 The owner's rule: "The transition from eg. state/step 1 -> 2 via a gate, is controlled by the satelle kernel. The agent
 does NOT, CANNOT change/move a story's status/stage." Today it is honoured but not enforced; these make it enforced at
-the hub and tested. 21 and 22 need 09 and login-06; 23 needs 18; P4 needs 21 to 23, so the rule is enforced from the
-moment the ledger is at the hub.
+the hub and tested. 21 needs 01, 03, 09, 11 and login-06; 22 needs 09; 23 needs 18; P4 needs 21 to 23, so the rule is
+enforced against agent credentials from the moment the ledger is at the hub; 24 needs a hub over /v1, so it follows P4.
 
 21. [21-command-authority-table.md](21-command-authority-table.md): every /v1 command authorised by credential kind, default deny; an agent's lease credential is refused every transition-recording command.
 22. [22-transitions-only-from-gate-results.md](22-transitions-only-from-gate-results.md): no command names a target; the kernel moves an item from recorded gate results.
 23. [23-no-direct-ledger-writes.md](23-no-direct-ledger-writes.md): a tampered replica changes nothing at the hub; a local file ledger's limit is reported and tested.
-24. [24-sessions-as-separate-os-user.md](24-sessions-as-separate-os-user.md): sessions run as a user that cannot read the driver's credentials (Level 1).
+24. [24-sessions-as-separate-os-user.md](24-sessions-as-separate-os-user.md): sessions run as a user that cannot read the driver's credentials, each with its own session directory and replica; the user is machine-local (Level 1). After P4.
 
 ## Process items in satelle-2-factory
 
@@ -64,7 +65,7 @@ moment the ledger is at the hub.
 - [p3-self-upgrade-substrate.md](p3-self-upgrade-substrate.md): the post-land install station, install.sh and [driver] reload. After 13 and 14; it closes sto_b1e83108's remaining substrate.
 - [p4-seed-to-hub.md](p4-seed-to-hub.md): the owner's run of the migration to https://v2.satelle.dev. After 09 to 15, 17 to 23, i1 and a hub image carrying them.
 
-Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease credentials) before 10; infra-11
+Preconditions outside this set: docs/stories-login/06 (lease credentials) before 09; docs/stories-login/02 (refresh) before 10; infra-11
 (device login pinned) before p4; sto_55ac0cc2 (sign-in records in Postgres, its connection and migrations) before 18.
 
 ## Open questions, with recommendations
@@ -98,5 +99,13 @@ Preconditions outside this set: docs/stories-login/02 and 06 (refresh and lease 
     index in Postgres (22.4 decision 5); content addressing deduplicates and the index keeps factories apart.
 12. **Separate OS user for agent sessions on the factory host (24)?** Without it an agent running as the owner's user
     can read the driver's grant, so the rule is enforced against agent credentials but a borrowed grant is only
-    recorded, not refused. Recommendation: yes, before P4; it is a Level 1 change the owner makes once (a user and a
-    sudoers rule for the launcher).
+    recorded, not refused. Recommendation: yes, right after P4 (it needs the hub over /v1: on a local file hub the
+    sessions would have to write serve's ledger); it is a Level 1 change the owner makes once (a user, a group, a
+    sudoers rule for run_as, a forge credential for story branches, and .satelle/serve.local.toml).
+13. **Which credential does the driver use for its agents?** Recommendation: its own device grant as the driver
+    principal; the hub checks the agent's station role at claim and mints the agent's lease credential only for a
+    lease that driver dispatched (SPEC 22.5). Agents get no device grants.
+14. **Is an unavailable agent unavailable everywhere?** With several machines, a launch failure or a host's expired
+    sign-in (agy is logged in per host) is that host's, while a shared account's quota or rate limit is everyone's.
+    Recommendation: record the host on agent.unavailable and cool factory-wide only for causes quota and rate-limit;
+    decide in 01 before a second machine drives.

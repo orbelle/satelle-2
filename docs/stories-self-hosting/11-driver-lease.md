@@ -8,7 +8,7 @@ SPEC 22.1 decision 3.
 
 ## Acceptance criteria
 
-1. Given two serves joined to one hub, then exactly one holds the driver lease (driver.claim at epoch N) and logs "primary"; the other logs "standby" and dispatches agent stations only.
+1. Given two serves joined to one hub, then exactly one holds the driver lease (driver.claim at epoch N, recording its build's version and commit, which driver.renew refreshes; 14 reads them) and logs "primary"; the other logs "standby" and dispatches agent stations only.
 2. Given a presented story, then only the primary runs its gates and judges; the standby runs none.
 3. Given the primary stopped without release, then after 300s the standby claims the driver lease at epoch N+1 and runs the gates waiting.
 4. Given the old primary returns and sends a gate result or verdict at driver epoch N, then the hub refuses it as fenced, the old primary logs that it is now a standby, records nothing more, and keeps supervising and renewing the sessions it launched.
