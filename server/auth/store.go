@@ -49,21 +49,40 @@ type Binding struct {
 // A device grant (kind device) names the principal it acts as and the host
 // label of the machine holding it; Account is then the person who approved
 // it, and the grant acts as Principal whatever that account is bound to.
+//
+// A lease grant (kind lease) is an agent session's credential: it acts as
+// Principal only on Item at Epoch, while that lease is live (SPEC 17.3,
+// 22.5 decision 2). Dispatcher is the driver principal whose device grant
+// was exchanged for it, and Account and Host are that grant's.
 type Grant struct {
-	Account   string    `json:"account"`
-	Kind      string    `json:"kind"`
-	Principal string    `json:"principal,omitempty"`
-	Host      string    `json:"host,omitempty"`
-	Created   time.Time `json:"created"`
-	Expires   time.Time `json:"expires"`
+	Account    string `json:"account"`
+	Kind       string `json:"kind"`
+	Principal  string `json:"principal,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Item       string `json:"item,omitempty"`
+	Epoch      uint64 `json:"epoch,omitempty"`
+	Dispatcher string `json:"dispatcher,omitempty"`
+	// Parent is a lease grant's device grant (its ID, as Grants lists it):
+	// revoking that grant ends the lease credentials minted from it.
+	Parent  string    `json:"parent,omitempty"`
+	Created time.Time `json:"created"`
+	Expires time.Time `json:"expires"`
 }
 
-// Grant kinds: a person's sign-in, a browser session and a device grant.
+// Grant kinds: a person's sign-in, a browser session, a device grant and
+// an agent session's lease credential.
 const (
 	KindPerson  = "person"
 	KindBrowser = "browser"
 	KindDevice  = "device"
+	KindLease   = "lease"
 )
+
+// LeaseGrantTTL bounds a lease credential's record. The credential is
+// refused as soon as its lease is fenced, released or expires, whatever
+// this says, and lives on while the lease is renewed; the bound only lets
+// the record lapse.
+const LeaseGrantTTL = 7 * 24 * time.Hour
 
 // Code is a CLI authorization code's record: its account and the request it
 // answers. Only the code's SHA-256 names it.
@@ -285,6 +304,31 @@ func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Durat
 	return s.issue(bucketTokens, AccessPrefix, Grant{Account: account, Kind: KindDevice, Principal: principal, Host: host}, ttl)
 }
 
+// IssueLeaseToken mints an agent session's lease credential (SPEC 17.3) in
+// exchange for device, the bearer of the driver principal's live device
+// grant: it acts as principal on item at epoch only, dispatched by that
+// driver principal, and ends when that device grant is revoked.
+func (s *Store) IssueLeaseToken(device, principal, item string, epoch uint64) (string, error) {
+	d, err := s.AccessGrant(device)
+	if err != nil {
+		return "", err
+	}
+	if d.Kind != KindDevice || d.Principal == "" {
+		return "", errors.New("only a device grant is exchanged for a lease credential")
+	}
+	if principal == "" || item == "" || epoch == 0 {
+		return "", errors.New("a lease credential needs a principal, an item and an epoch")
+	}
+	return s.issue(bucketTokens, AccessPrefix, Grant{Account: d.Account, Kind: KindLease, Principal: principal,
+		Host: d.Host, Item: item, Epoch: epoch, Dispatcher: d.Principal, Parent: digest(device)}, LeaseGrantTTL)
+}
+
+// AccessGrant returns the live access grant of bearer, or
+// hub.ErrUnauthenticated.
+func (s *Store) AccessGrant(bearer string) (Grant, error) {
+	return s.grant(bucketTokens, AccessPrefix, bearer)
+}
+
 func (s *Store) issue(bucket, prefix string, g Grant, ttl time.Duration) (string, error) {
 	if !validKey(g.Account) {
 		return "", errors.New("grant needs an account")
@@ -324,12 +368,45 @@ func (s *Store) Session(secret string) (string, error) {
 // Authenticate is the hub.Authenticator of sign-in tokens: a live device
 // grant authenticates as its principal; a live token whose account is bound
 // authenticates as its principal; a live token of an
-// unbound account is hub.ErrNotMember; anything else hub.ErrUnauthenticated.
+// unbound account is hub.ErrNotMember; a lease credential is hub.ErrScoped,
+// so a surface that knows no scopes never accepts one; anything else
+// hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
+	principal, scope, err := s.AuthenticateScoped(bearer)
+	if err == nil && scope != nil {
+		return "", hub.ErrScoped
+	}
+	return principal, err
+}
+
+// AuthenticateScoped is Authenticate that also accepts a lease credential,
+// returning its principal and the lease it is bound to; the hub checks that
+// lease is live at every request (hub.Scope.Live).
+func (s *Store) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
 	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	if g.Kind == KindLease {
+		if g.Principal == "" || g.Item == "" || g.Epoch == 0 || !validKey(g.Parent) {
+			return "", nil, hub.ErrUnauthenticated
+		}
+		// The device grant it was minted from must still be live: revoking
+		// the driver's grant ends its sessions' credentials at once.
+		d, ok, err := s.b.grant(bucketTokens, g.Parent)
+		if err != nil {
+			return "", nil, fmt.Errorf("read parent grant: %w", err)
+		}
+		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) {
+			return "", nil, hub.ErrUnauthenticated
+		}
+		return g.Principal, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
+	}
+	principal, err := s.principal(g)
+	return principal, nil, err
+}
+
+func (s *Store) principal(g Grant) (string, error) {
 	if g.Kind == KindDevice {
 		// A device grant acts as the principal its approval named; an agent
 		// principal is never bound to an account.
