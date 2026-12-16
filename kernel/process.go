@@ -210,6 +210,16 @@ type Agent struct {
 	// agent's service unavailable is told (output patterns) and how long
 	// the agent then cools (SPEC 22.3 decision 2).
 	Unavailable Unavailability `json:",omitzero"`
+	// Backup names other pool agents, in order, that stand in for this one
+	// while it cools after an unavailable launch (SPEC 22.3 decision 3):
+	// the first eligible by every selection rule is taken. Only this list
+	// is followed when this agent is the one selected, pinned or on a
+	// roster; a backup's own list is not consulted when it stands in.
+	Backup []string `json:",omitempty"`
+	// Spend is "paid" for an agent whose use costs money beyond the
+	// owner's subscriptions (an API key): status and tui show it in use.
+	// Declaring it a backup is the owner's authorisation of that cost.
+	Spend string `json:",omitempty"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

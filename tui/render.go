@@ -106,6 +106,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
 	}
+	if len(f.Backups) > 0 {
+		lines = append(lines, backupsLine(f.Backups))
+	}
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
 	}
@@ -213,6 +216,21 @@ func driverLine(d frame.Driver) string {
 		line += "  main ? (" + cmp.Or(d.Why, "unknown") + ")"
 	}
 	return line
+}
+
+// backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
+// with the item it serves, the agent it stands in for and, when its use is
+// paid, that it is.
+func backupsLine(bs []frame.Backup) string {
+	var parts []string
+	for _, b := range bs {
+		agent := b.Agent
+		if b.Spend != "" {
+			agent += " (" + b.Spend + ")"
+		}
+		parts = append(parts, fmt.Sprintf("%s for %s on %s at %s", agent, b.InsteadOf, b.Item, cmp.Or(b.Station, "?")))
+	}
+	return "backups in use: " + strings.Join(parts, ", ")
 }
 
 // counts is the summary line: active work first, then the totals that stand
@@ -354,7 +372,15 @@ func detail(s frame.Story, width int) []string {
 	lines = append(lines, fmt.Sprintf("%s  %s  round %d  rejections %d  would-refuse %d", s.State, s.Station, s.Round, s.Rejections, s.WouldRefuse))
 	lines = append(lines, wrap("Route: "+cmp.Or(strings.Join(s.Route, " -> "), "unplaced"), width)...)
 	if s.Who != nil {
-		lines = append(lines, wrap("Holder: "+who(s)+" "+s.Who.Session, width)...)
+		holder := "Holder: " + who(s) + " " + s.Who.Session
+		if s.Who.InsteadOf != "" {
+			holder += " (backup for " + s.Who.InsteadOf
+			if s.Who.Spend != "" {
+				holder += ", " + s.Who.Spend
+			}
+			holder += ")"
+		}
+		lines = append(lines, wrap(holder, width)...)
 	}
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)
