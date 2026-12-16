@@ -58,7 +58,7 @@ func Report(events []factory.Event, subject string) []*Group {
 			continue
 		}
 		switch e.Operation {
-		case factory.OpGateResult, factory.OpHookRun, factory.OpWouldRefuse:
+		case factory.OpGateResult, factory.OpHookRun, factory.OpWouldRefuse, factory.OpRefused:
 		default:
 			continue
 		}
@@ -83,8 +83,11 @@ func Report(events []factory.Event, subject string) []*Group {
 			}
 			if d.Rule != "" {
 				result := "pass"
-				if e.Operation == factory.OpWouldRefuse {
+				switch e.Operation {
+				case factory.OpWouldRefuse:
 					result = "reject"
+				case factory.OpRefused:
+					result = "refused" // an enforce refusal: a run, not observe evidence to classify
 				}
 				g := group(key{Harness: d.Harness, Rule: d.Rule})
 				g.Runs = append(g.Runs, Run{e.Sequence, e.Subject, result})

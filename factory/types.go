@@ -74,6 +74,10 @@ type AppliedPolicy struct {
 	} `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
+	// Hooks are the applied [hooks.<harness>] modes: with Mode they say
+	// which harnesses already enforce, so a later apply does not ask for
+	// promotion evidence again (SPEC 10.2).
+	Hooks map[string]kernel.Hook `json:",omitempty"`
 }
 
 type State struct {

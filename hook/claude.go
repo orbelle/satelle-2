@@ -1,7 +1,7 @@
-// Package hook implements the Claude Code hook protocol in observe mode
-// (SPEC 9, appendix E), the per-repository registration and the auto-mode
-// generation. It decides nothing from files in the worktree: the policy is read
-// at the applied revision through git, and the ledger through package factory.
+// Package hook implements the Claude Code hook protocol (SPEC 9, appendix
+// E), the per-repository registration and the auto-mode generation. It
+// decides nothing from files in the worktree: the policy is read at the
+// applied revision through git, and the ledger through package factory.
 //
 // What a Claude Code PreToolUse hook sees, verified against the Claude Code
 // hooks documentation (v2.1.347 era), and therefore what this package can and
@@ -21,9 +21,13 @@
 //     script are still seen individually; direct filesystem writes from the
 //     script (node fs, child processes it spawns itself) are not. doctor --live
 //     must confirm the REPL input field per Claude Code version (appendix E).
-//   - Nothing seen here can be refused in observe mode, and in observe mode this
-//     package never emits a decision: emitting permissionDecision "allow" would
-//     skip the user's own permission prompts, which Satelle must not do.
+//   - The mode is the applied policy's, per harness (SPEC 10.1): [hooks.claude]
+//     mode over the top-level mode. In observe mode nothing is refused and no
+//     decision is printed: emitting permissionDecision "allow" would skip the
+//     user's own permission prompts, which Satelle must not do. In enforce mode
+//     a refused file-tool write prints permissionDecision "deny" (never exit 2)
+//     and every other call still prints nothing. A person's escape (SPEC 10.3)
+//     in the ledger turns enforce back into observe for its window.
 package hook
 
 import (
@@ -115,8 +119,6 @@ type Env struct {
 	Applied func() (string, error)
 	Host    string
 	Now     func() time.Time
-	// Mode is observe or enforce. The binary passes observe: stage 3 refuses nothing.
-	Mode kernel.Mode
 	// Launch is the item and epoch satelle open launched this session's
 	// harness for (SATELLE_ITEM, SATELLE_EPOCH), zero when it was not
 	// launched by open. A hook whose launch identity is not the lease of the
@@ -221,7 +223,7 @@ func output(event, context string) ([]byte, error) {
 }
 
 // Deny is the only way Claude Code is told to refuse: exit 0 with this JSON,
-// never exit 2 (SPEC 9.3). Observe mode never calls it.
+// never exit 2 (SPEC 9.3). Only an enforce-mode refusal calls it.
 func Deny(reason string) []byte {
 	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
 		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}})
@@ -581,9 +583,12 @@ func (h *handler) context(full bool) string {
 		name = pol.p.Name
 	}
 	if full {
-		if pol.p == nil {
+		switch {
+		case pol.p == nil:
 			line("Satelle is installed in this repository (%s) with no workflow yet. It is in observe mode: it records what happens and refuses nothing.", name)
-		} else {
+		case hookMode(pol.p) == kernel.Enforce:
+			line("Satelle governs this repository (%s) under applied policy revision %s, in enforce mode for claude hooks: a file-tool write a check refuses is denied with the rule, the reason and what to do instead (refused events).", name, short(pol.rev))
+		default:
 			line("Satelle governs this repository (%s) under applied policy revision %s, in observe mode: hooks record what they would refuse (would_refuse events) and refuse nothing yet.", name, short(pol.rev))
 		}
 		line("Jidoka: stop abnormal work at its source; a gate failure or scope breach holds only the affected item, with evidence.")
@@ -615,7 +620,7 @@ func (h *handler) context(full bool) string {
 		if len(wf) == 0 {
 			wf = []string{"none"}
 		}
-		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), kernel.EffectiveMode(pol.p.Mode, pol.p.Hooks["claude"].Mode), strings.Join(wf, ", "))
+		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), hookMode(pol.p), strings.Join(wf, ", "))
 	}
 	if state != nil {
 		seen := 0
@@ -659,8 +664,23 @@ func (h *handler) where(p *policy.Policy, it *factory.Item) string {
 
 // ---- PreToolUse -------------------------------------------------------
 
-// Refusal is what enforce mode would refuse and observe mode records.
-type Refusal struct{ Rule, Reason, Path string }
+// Refusal is what enforce mode refuses and observe mode records: the rule,
+// why, the path, and what to do instead (SPEC 9.5).
+type Refusal struct{ Rule, Reason, Path, Instead string }
+
+// Text is the refusal as the agent reads it in enforce mode.
+func (r Refusal) Text() string {
+	return fmt.Sprintf("Satelle refused this write (rule %s): %s. Why: %s Instead: %s", r.Rule, r.Path, r.Reason, r.Instead)
+}
+
+// hookMode is the claude hooks' mode under an applied policy: [hooks.claude]
+// mode over the top-level mode, the most specific winning (SPEC 10.1).
+func hookMode(p *policy.Policy) kernel.Mode {
+	if p == nil {
+		return kernel.Observe
+	}
+	return kernel.EffectiveMode(p.Mode, p.Hooks["claude"].Mode)
+}
 
 var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
 
@@ -696,23 +716,48 @@ func (h *handler) preToolUse() ([]byte, error) {
 		_, err := h.f.Observe(factory.OpHookRun, subject, map[string]any{"harness": "claude", "checks": checks, "policy": pol.rev}, false)
 		return nil, err
 	}
-	if _, err := h.f.Observe(factory.OpWouldRefuse, subject, map[string]any{
+	mode, escaped := h.mode(pol.p, subject)
+	evidence := map[string]any{
 		"checks":  checks,
-		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason,
-		"policy": pol.rev, "mode": string(h.mode()), "sees": "file path, not bytes"}, false); err != nil {
+		"harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule, "reason": r.Reason, "instead": r.Instead,
+		"policy": pol.rev, "mode": string(mode), "sees": "file path, not bytes"}
+	if escaped {
+		evidence["escaped"] = true
+	}
+	op := factory.OpWouldRefuse
+	if mode == kernel.Enforce {
+		op = factory.OpRefused
+	}
+	// The record comes first: a refusal the ledger cannot hold is a gap, and
+	// a hook never blocks by failing (SPEC 9.3), so the caller then allows.
+	if _, err := h.f.Observe(op, subject, evidence, false); err != nil {
 		return nil, err
 	}
-	if h.Mode == kernel.Enforce {
-		return Deny(r.Reason + " " + r.Rule), nil
+	if mode == kernel.Enforce {
+		return Deny(r.Text()), nil
 	}
 	return nil, nil
 }
 
-func (h *handler) mode() kernel.Mode {
-	if h.Mode == "" {
-		return kernel.Observe
+// mode is the mode a refusal on subject runs in: the applied policy's claude
+// hook mode, except that a person's live escape covering subject (or all)
+// turns enforce into observe for its window (SPEC 10.3); escaped says so.
+func (h *handler) mode(p *policy.Policy, subject string) (m kernel.Mode, escaped bool) {
+	if m = hookMode(p); m != kernel.Enforce {
+		return m, false
 	}
-	return h.Mode
+	state, err := h.f.Snapshot()
+	if err != nil {
+		return m, false
+	}
+	item := subject
+	if h.b.Item != nil {
+		item = h.b.Item.ID
+	}
+	if state.Escaped(item, h.Now()) {
+		return kernel.Observe, true
+	}
+	return m, false
 }
 
 func firstNonEmpty(s ...string) string {
@@ -764,34 +809,62 @@ func decide(root, cwd, target string, b Bound, p *policy.Policy, checked func(st
 	target = resolveExisting(target)
 	rel, err := filepath.Rel(root, target)
 	if err != nil || !filepath.IsLocal(rel) {
-		return &Refusal{"outside-checkout", "The write is outside this repository's checkout; a session writes only inside the checkout it is bound to.", target}
+		return &Refusal{"outside-checkout", "The write is outside this repository's checkout; a session writes only inside the checkout it is bound to.", target,
+			"write inside this checkout; work on another repository through a story of its own (satelle open ITEM there)."}
 	}
 	checked("protected-path")
 	rel = filepath.ToSlash(rel)
 	switch first, _, _ := strings.Cut(rel, "/"); {
-	case first == ".satelle" || first == ".git":
-		return &Refusal{"protected-path", "Satelle's process files, ledger and git metadata change only through governed items and Satelle commands, not file tools. Use the satelle CLI or a process item.", rel}
+	case first == ".git" || rel == ".satelle/runtime" || strings.HasPrefix(rel, ".satelle/runtime/"):
+		return &Refusal{"protected-path", "Satelle's ledger and runtime and git metadata change only through Satelle and git commands, never file tools.", rel,
+			"use the satelle CLI (satelle commit, satelle push, satelle done) or git."}
+	case first == ".satelle" && !processWrite(b, p, rel):
+		return &Refusal{"protected-path", "Satelle's process files change only through governed items and Satelle commands, not file tools.", rel,
+			"change process files in a process story whose station scope covers them (satelle open ITEM), or use the satelle CLI."}
 	case rel == ".claude/settings.json":
-		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy; change it through a process item.", rel}
+		return &Refusal{"protected-path", "The harness wiring is generated from the applied policy.", rel,
+			"change the policy through a process story; policy apply regenerates the wiring (satelle install --harness claude)."}
 	}
 	switch {
 	case b.Item == nil && b.Mismatch != "":
-		return &Refusal{"no-lease", b.Mismatch + "; this session neither binds to nor renews that lease, so it does not write here.", rel}
+		return &Refusal{"no-lease", b.Mismatch + "; this session neither binds to nor renews that lease, so it does not write here.", rel,
+			"work in the worktree of the story this session was launched for, or open this one with satelle open ITEM."}
 	case b.Item == nil && b.Other != "":
-		return &Refusal{"unbound-session", fmt.Sprintf("This worktree's lease (story %s) is bound to another session (%s); only that session writes here.", b.Leased, b.Other), rel}
+		return &Refusal{"unbound-session", fmt.Sprintf("This worktree's lease (story %s) is bound to another session (%s); only that session writes here.", b.Leased, b.Other), rel,
+			"leave this worktree to its session; open a story lease of your own with satelle open ITEM."}
 	case b.Item == nil && b.Lapsed:
-		return &Refusal{"no-lease", fmt.Sprintf("The lease on this worktree (story %s) has lapsed or was fenced; claim the story again before writing.", b.Leased), rel}
+		return &Refusal{"no-lease", fmt.Sprintf("The lease on this worktree (story %s) has lapsed or was fenced.", b.Leased), rel,
+			fmt.Sprintf("claim the story again with satelle open %s before writing.", b.Leased)}
 	case b.Item == nil:
-		return &Refusal{"no-lease", "No live lease covers this checkout; file-tool writes belong in a leased story worktree (satelle open ITEM).", rel}
+		return &Refusal{"no-lease", "No live lease covers this checkout; file-tool writes belong in a leased story worktree.", rel,
+			"open a story lease with satelle open ITEM and write in its worktree."}
 	}
 	bound := b.Item
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
 		checked("outside-scope")
 		if why := st.Scope.Outside(bound.Station, rel); why != "" {
-			return &Refusal{"outside-scope", why, rel}
+			return &Refusal{"outside-scope", why, rel,
+				"write only inside the station's scope (satelle validate --plan shows it); if the story needs this path, raise it with satelle ask or record it with satelle fault."}
 		}
 	}
 	return nil
+}
+
+// processWrite reports whether a write to the process files (.satelle/, not
+// its runtime) is a process story's own work: the session is bound to an
+// item of a workflow with an apply station (the substrate's, SPEC 13) whose
+// station scope declares a write glob covering the path and denies none.
+// Every other session's write there is refused (SPEC 9.1).
+func processWrite(b Bound, p *policy.Policy, rel string) bool {
+	if b.Item == nil || p == nil || b.Item.Station == "" {
+		return false
+	}
+	flow, ok := p.Workflows[b.Item.Workflow]
+	if !ok || factory.SubstrateWorkflow(map[string]kernel.Flow{b.Item.Workflow: flow}) == "" {
+		return false
+	}
+	st, ok := flow.Stations[b.Item.Station]
+	return ok && len(st.Scope.Write) != 0 && st.Scope.Outside(b.Item.Station, rel) == ""
 }
 
 // resolveExisting resolves p one component at a time, as the OS would:

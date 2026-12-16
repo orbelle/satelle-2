@@ -1,0 +1,222 @@
+package factory
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+// OpRefused is an enforce-mode hook refusal: the same fields as the
+// would_refuse an observe-mode hook records for the same write (SPEC 9.5).
+const OpRefused = "refused"
+
+// Promotion thresholds (SPEC 10.2, the proposed default): a hook harness
+// moves to enforce only with at least PromotionRuns runs from that harness
+// over PromotionItems items, every would-refuse classified, and no false
+// positive among the last PromotionWindow would-refuse events.
+const (
+	PromotionRuns   = 10
+	PromotionItems  = 3
+	PromotionWindow = 10
+)
+
+// Harnesses are the harnesses a hook mode can name.
+var Harnesses = []string{"claude", "grok", "pi", "cursor"}
+
+// HookMode is the effective hook mode of a harness under a process: the
+// top-level mode, overridden by [hooks.<harness>].mode (the most specific wins).
+func HookMode(proc kernel.Process, harness string) kernel.Mode {
+	return kernel.EffectiveMode(proc.Mode, proc.Hooks[harness].Mode)
+}
+
+// appliedHookMode is the same for the applied policy as the ledger keeps it.
+func appliedHookMode(p *AppliedPolicy, harness string) kernel.Mode {
+	if p == nil {
+		return kernel.Observe
+	}
+	return kernel.EffectiveMode(kernel.Mode(p.Mode), p.Hooks[harness].Mode)
+}
+
+// HookEvidence is one harness's observe evidence in the ledger.
+type HookEvidence struct {
+	Harness string
+	// Runs counts hook.run, would_refuse and refused events from the harness.
+	Runs int
+	// Items counts the distinct ledger items those runs were about (a run
+	// from a session no lease covers is about the session, not an item).
+	Items int
+	// WouldRefuse counts the harness's would_refuse events; Unclassified
+	// those with no classification.
+	WouldRefuse, Unclassified int
+	// FalsePositives counts would_refuse events classified fp among the last
+	// PromotionWindow of them.
+	FalsePositives int
+}
+
+// Shortfalls names each way the evidence falls short of SPEC 10.2, with the
+// count; none when the harness may be promoted.
+func (e HookEvidence) Shortfalls() []string {
+	var out []string
+	if e.Runs < PromotionRuns {
+		out = append(out, fmt.Sprintf("%d runs recorded, at least %d needed", e.Runs, PromotionRuns))
+	}
+	if e.Items < PromotionItems {
+		out = append(out, fmt.Sprintf("runs cover %d items, at least %d needed", e.Items, PromotionItems))
+	}
+	if e.Unclassified > 0 {
+		out = append(out, fmt.Sprintf("%d of %d would-refuse events unclassified (satelle classify EVENT tp|fp)", e.Unclassified, e.WouldRefuse))
+	}
+	if e.FalsePositives > 0 {
+		out = append(out, fmt.Sprintf("%d false positives among the last %d would-refuse events", e.FalsePositives, PromotionWindow))
+	}
+	return out
+}
+
+// Evidence folds one harness's observe evidence from the ledger's events.
+func (s *State) Evidence(harness string) HookEvidence {
+	ev := HookEvidence{Harness: harness}
+	classes := map[uint64]string{}
+	for _, e := range s.Events {
+		if e.Operation == OpClassify {
+			var c Classification
+			if json.Unmarshal([]byte(e.Evidence), &c) == nil {
+				classes[c.Event] = c.Class // a later classification supersedes
+			}
+		}
+	}
+	items := map[string]bool{}
+	var refusals []uint64
+	for _, e := range s.Events {
+		switch e.Operation {
+		case OpHookRun, OpWouldRefuse, OpRefused:
+		default:
+			continue
+		}
+		var d struct{ Harness string }
+		if json.Unmarshal([]byte(e.Evidence), &d) != nil || d.Harness != harness {
+			continue
+		}
+		ev.Runs++
+		if s.Items[e.Subject] != nil {
+			items[e.Subject] = true
+		}
+		if e.Operation == OpWouldRefuse {
+			ev.WouldRefuse++
+			refusals = append(refusals, e.Sequence)
+			if classes[e.Sequence] == "" {
+				ev.Unclassified++
+			}
+		}
+	}
+	ev.Items = len(items)
+	for _, seq := range refusals[max(0, len(refusals)-PromotionWindow):] {
+		if classes[seq] == "fp" {
+			ev.FalsePositives++
+		}
+	}
+	return ev
+}
+
+// CheckHookPromotion refuses a process that moves a harness's hooks to
+// enforce without observe evidence from that harness (SPEC 10.2). A harness
+// already enforcing under the applied policy is not promoted again. One
+// diagnostic per harness names every shortfall and its count.
+func CheckHookPromotion(s *State, proc kernel.Process) kernel.Diagnostics {
+	declared := map[string]bool{"claude": true}
+	for h := range proc.Hooks {
+		declared[h] = true
+	}
+	var out kernel.Diagnostics
+	for _, h := range slices.Sorted(maps.Keys(declared)) {
+		if HookMode(proc, h) != kernel.Enforce {
+			continue
+		}
+		var ev HookEvidence
+		if s != nil {
+			if appliedHookMode(s.Policy, h) == kernel.Enforce {
+				continue
+			}
+			ev = s.Evidence(h)
+		} else {
+			ev = HookEvidence{Harness: h}
+		}
+		short := ev.Shortfalls()
+		if len(short) == 0 {
+			continue
+		}
+		loc := "hooks." + h + ".mode"
+		if proc.Hooks[h].Mode == "" {
+			loc = "mode"
+		}
+		out = append(out, kernel.Diagnostic{Severity: kernel.SeverityError, File: ".satelle/satelle.toml", Location: loc,
+			Message:     fmt.Sprintf("hook-promotion: %s hooks set to enforce without enough observe evidence from %s: %s", h, h, strings.Join(short, "; ")),
+			Consequence: "the harness would refuse writes on a check whose observe record does not show it is right",
+			Suggestion:  fmt.Sprintf("keep %s in observe until satelle status --observe shows %d runs over %d items, every would-refuse classified and no false positive in the last %d", h, PromotionRuns, PromotionItems, PromotionWindow)})
+	}
+	return out
+}
+
+// OpEscape is a person's escape (SPEC 10.3): its scope runs as observe until
+// the window ends. satelle escape does not write it yet; enforcement already
+// honours the record so the command only has to append it.
+const OpEscape = "escape"
+
+// Escape is an escape event's evidence. Scope is "all", "item:ID" or
+// "gate:G"; Until is when the window ends (RFC 3339).
+type Escape struct {
+	Scope  string `json:"scope"`
+	Reason string `json:"reason"`
+	Until  string `json:"until"`
+}
+
+// Escaped reports whether a person's escape covers hooks on subject at now:
+// an --all escape, or one naming the item. An escape recorded by anyone who
+// is not a person is ignored: escape is a person's act.
+func (s *State) Escaped(subject string, now time.Time) bool {
+	for _, e := range s.Events {
+		if e.Operation != OpEscape || !s.Authority[e.Actor].Person {
+			continue
+		}
+		var x Escape
+		if json.Unmarshal([]byte(e.Evidence), &x) != nil {
+			continue
+		}
+		until, err := time.Parse(time.RFC3339, x.Until)
+		if err != nil || !now.Before(until) {
+			continue
+		}
+		if x.Scope == "all" || (subject != "" && x.Scope == "item:"+subject) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordEscape appends a person's escape (SPEC 10.3). Only the ledger record
+// is built: satelle escape, its interactive-terminal check and the correction
+// it opens are not, so nothing in this build calls it but tests and tools.
+func (f *Factory) RecordEscape(actor string, x Escape) error {
+	if strings.TrimSpace(x.Reason) == "" {
+		return errors.New("an escape needs a reason")
+	}
+	if _, err := time.Parse(time.RFC3339, x.Until); err != nil {
+		return fmt.Errorf("escape window end: %w", err)
+	}
+	scope, name, _ := strings.Cut(x.Scope, ":")
+	if !(x.Scope == "all" || (scope == "item" || scope == "gate") && name != "") {
+		return fmt.Errorf("escape scope %q is not all, item:ID or gate:G", x.Scope)
+	}
+	return f.update(func(s *State) error {
+		if !s.Authority[actor].Person {
+			return errors.New("escape is a person's act")
+		}
+		s.record(actor, OpEscape, x.Scope, "", mustJSON(x))
+		return nil
+	})
+}

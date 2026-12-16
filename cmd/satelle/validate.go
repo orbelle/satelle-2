@@ -57,6 +57,11 @@ func validateCommand(args []string) error {
 		}
 		return err
 	}
+	// A harness moved to enforce needs its observe evidence in this ledger
+	// (SPEC 10.2); policy apply runs the same check inside its transaction.
+	if ds := factory.CheckHookPromotion(ledgerState, p.Process); len(ds) != 0 {
+		return fmt.Errorf("%w: %w", errAgentStopped, ds)
+	}
 	for _, d := range localDiagnostics(repo, p) {
 		fmt.Println(d)
 	}
