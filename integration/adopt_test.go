@@ -177,7 +177,9 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false) // [driver] max_parallel = 2
 	p, launch := x.adopter(t)
-	p.d.Tick = 3 * time.Second // the first renewal must not wait for a tick
+	// The first renewal must not wait for a tick: the tick is long, and the
+	// renewals are awaited for half of it (room for a loaded -race run).
+	p.d.Tick = 10 * time.Second
 	ids := x.atCode(t, p, "", "headless", "held by a launcher", "queued")
 	headless, held, queued := ids[0], ids[1], ids[2]
 	pid, gone := lingering(t)
@@ -199,7 +201,7 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 	if got := p.d.Supervised(); !slices.Equal(got, []string{headless, held}) && !slices.Equal(got, []string{held, headless}) {
 		t.Fatalf("supervised %v, want %s and %s\n%s", got, headless, held, p.log.String())
 	}
-	within(t, time.Second, "the immediate renewals", p.log.String, func() bool {
+	within(t, p.d.Tick/2, "the immediate renewals", p.log.String, func() bool {
 		s, _ := p.f.Snapshot()
 		for _, id := range []string{headless, held} {
 			if renewsOf(s, id) <= renewsOf(before, id) || s.Items[id].Lease.Until <= before.Items[id].Lease.Until {
@@ -243,7 +245,7 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 	if err := os.Remove(mark); err != nil {
 		t.Fatal(err)
 	}
-	within(t, 15*time.Second, "the ended sessions to be settled", p.log.String, func() bool {
+	within(t, 3*p.d.Tick, "the ended sessions to be settled", p.log.String, func() bool {
 		s, _ := p.f.Snapshot()
 		return len(lapsesOf(s, headless)) == 1 && len(lapsesOf(s, held)) == 1
 	})

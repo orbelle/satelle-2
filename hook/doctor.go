@@ -40,7 +40,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 	}
 	p := o.Policy
 	rules, genErr := Generate(p, o.Origin)
-	if m == nil || m.Policy != p.Revision || m.Harness != "claude" {
+	if m == nil || genErr == nil && m.Policy != rules.Digest() || m.Harness != "claude" {
 		fmt.Fprintf(w, "stale or missing manifest for %s; run satelle install --harness claude\n", p.Revision)
 	}
 	if m == nil {

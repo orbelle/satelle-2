@@ -18,6 +18,8 @@
 10. The import reads only FILE; it opens no connection to satelle-server.
 11. `go test -race -count=1 ./...` and `go vet ./...` pass.
 
+On the Postgres store (SPEC 22.4), AC 9's state.json is the sealed state in the factory's hub_heads row (22.4 decision 1); the bound applies to it.
+
 ## Files likely touched
 
 `cmd/satelle/` (import-1x), `factory/` (story.import: place and park in one transaction), `hub/protocol.go`, `replica/store.go`, `frame/` (1.x history, Cited), `server/web/` (history section).

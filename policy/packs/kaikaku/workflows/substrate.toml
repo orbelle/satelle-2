@@ -1,4 +1,7 @@
-# A process change is a story confined to .satelle/. The apply station's
+# A process change is a story confined to .satelle/, plus the generated
+# .claude/settings.json that satelle install --harness claude writes from the
+# edited policy and the story commits with it (satelle validate refuses a tree
+# whose committed harness files drift from its policy). The apply station's
 # action is policy apply of the merged control-branch tip, so the workflow
 # applies it. Until the driver performs land and apply, a person with role
 # owner does (satelle land ITEM, then satelle policy apply with SATELLE_ITEM).
@@ -6,7 +9,7 @@
 name = "substrate"
 kind = "story"
 prefix = "sto"
-version = 1
+version = 2
 start = "propose"
 
 [stations.propose]
@@ -14,12 +17,12 @@ role = "developer"
 agent = "claude"
 skill = "substrate"
 worktree = true
-scope.write = [".satelle/**"]
+scope.write = [".satelle/**", ".claude/settings.json"]
 scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 
 [stations.validate]
-gates = ["scope", "validate"]
+gates = ["scope", "validate", "weakening"]
 return = "propose"
 rounds = 3
 next = "review"

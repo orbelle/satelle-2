@@ -14,7 +14,7 @@ import (
 var files embed.FS
 
 // Order lists the topics as satelle help shows them.
-var Order = []string{"start", "stories", "workflows", "gates", "judges", "jidoka", "kaikaku", "andon", "release", "packs", "hooks", "sync", "commands"}
+var Order = []string{"start", "stories", "workflows", "gates", "judges", "jidoka", "kaikaku", "constitution", "andon", "release", "packs", "hooks", "sync", "commands"}
 
 // Topic is one help topic: its name, a one-line summary and the full text.
 type Topic struct {
@@ -25,8 +25,11 @@ type Topic struct {
 
 // Lookup returns the named topic.
 func Lookup(name string) (Topic, bool) {
-	if name == "init" {
+	switch name {
+	case "init":
 		name = "start"
+	case "policy":
+		name = "kaikaku"
 	}
 	data, err := files.ReadFile("topics/" + name + ".md")
 	if err != nil || strings.ContainsAny(name, "/.") {

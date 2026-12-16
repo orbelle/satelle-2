@@ -71,6 +71,30 @@ from 25.16 s to 10.24 s and TestJudgeRefusesReviewedHarnessWiringBeforeLaunch
 from 13.99 s to 5.38 s. Both run satelle repeatedly, and a race-built
 satelle no longer pauses a second at each exit.
 
+## After merging main at 3e47889
+
+On 2026-12-17 the story was brought up to main at 3e47889, which added
+about 270 top-level tests (among them the Postgres ledger and a factory
+observation log). The run `make check` makes, under the race detector with
+Postgres (`go run ./cmd/with-postgres go test -race -count=1 -timeout 15m
+-json ./...`), took 217 s on the same host (load average 10.9 to 14.9): 879
+top-level tests passed, none failed or was skipped, the race detector
+reported nothing and `check-goals` passed every required result. The
+integration package took 188.1 s and the factory package 130.8 s.
+
+| Elapsed | Test |
+|---|---|
+| 35.07 s | integration.TestReviewersTakeNoPerformerSlot |
+| 28.07 s | factory.TestCommandsAnchorTheObservationLog |
+| 22.56 s | integration.TestMaxReviewersBoundsReviewsAcrossTheDriver |
+| 20.56 s | integration.TestTwoReplicasRaceForTheTrain |
+| 16.04 s | integration.TestASecondMachineLandsACandidateTheFirstTested |
+| 14.74 s | integration.TestServeDrivesAStoryThroughReviewAndReworkToDone |
+| 14.64 s | integration.TestRestartedDriverAdoptsLiveSessions |
+| 14.31 s | integration.TestALingeringSessionBlocksOnlyTheReuseOfItsTree |
+| 13.94 s | integration.TestDisposableFactoryCLI |
+| 12.81 s | integration.TestRestartedDriverSettlesTheDeadAndLeavesAloneWhatItCannotAdopt |
+
 ## What made it faster
 
 - Integration tests run in parallel (`t.Parallel()`), each in its own
@@ -97,6 +121,11 @@ satelle no longer pauses a second at each exit.
 - In-process drivers shared the process's review slots, so parallel review
   tests could starve one another; each now uses its test's own slots
   (TestAnInProcessDriverReviewsInItsOwnSlots).
+- After merging main, a `-count=3` run at load average 25 failed
+  TestNoNetworkOnFreshRead once: the replica must have been checked within
+  2 s for a refresh to skip the hub, and the gap between the test's sync and
+  its refresh grew past that. The test now syncs until the replica's age is
+  under a second before it refreshes.
 
 ## Repeated runs
 
@@ -105,3 +134,9 @@ After both fixes, `go test -race -count=3 -json ./...` on the same host
 any of the three runs, the race detector reported nothing, and
 `check-goals` passed every required result on it and on the single run
 above.
+
+After merging main at 3e47889 and the TestNoNetworkOnFreshRead fix, the
+same three runs with Postgres (`go run ./cmd/with-postgres go test -race
+-count=3 -json ./...`) passed in 496 s at load average 12 to 34: no test
+failed or was skipped, the race detector reported nothing, and
+`check-goals` passed every required result.

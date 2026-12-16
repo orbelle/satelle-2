@@ -54,12 +54,12 @@ func TestAnUnlaunchableReviewerHoldsOnceWithItsReason(t *testing.T) {
 	if !strings.Contains(log, "cannot be launched") || !strings.Contains(log, "[exec: ") {
 		t.Fatalf("serve does not say why the judge is unavailable:\n%s", log)
 	}
-	unavailable, holds := countOps(s, id, "approval", "judge.unavailable"), countOps(s, id, "approval", factory.OpHold)
+	unavailable, holds := countOps(s, id, "approval", factory.OpUnavailable), countOps(s, id, "approval", factory.OpHold)
 	for range 3 {
 		log += x.serve(t)
 	}
 	s = snapshotOf(t, x.project)
-	if n := countOps(s, id, "approval", "judge.unavailable"); n != unavailable || unavailable == 0 {
+	if n := countOps(s, id, "approval", factory.OpUnavailable); n != unavailable || unavailable == 0 {
 		t.Fatalf("judge.unavailable recorded %d times, then %d after three sweeps\n%s", unavailable, n, log)
 	}
 	if n := countOps(s, id, "approval", factory.OpHold); n != 1 || holds != 1 {
@@ -104,7 +104,7 @@ func TestABusyJudgeWaitIsRecordedOnce(t *testing.T) {
 	if !strings.Contains(log, "[busy: SATELLE-WAIT busy]") {
 		t.Fatalf("serve does not say why the judge waits:\n%s", log)
 	}
-	unavailable, results, calls := countOps(s, id, "approval", "judge.unavailable"), countOps(s, id, "approval", factory.OpGateResult), len(reviewCalls(x, id))
+	unavailable, results, calls := countOps(s, id, "approval", factory.OpUnavailable), countOps(s, id, "approval", factory.OpGateResult), len(reviewCalls(x, id))
 	for range 3 {
 		log += x.serve(t)
 	}
@@ -112,9 +112,9 @@ func TestABusyJudgeWaitIsRecordedOnce(t *testing.T) {
 	if n := len(reviewCalls(x, id)); n <= calls {
 		t.Fatalf("the busy judge was not retried (%d launches, was %d)\n%s", n, calls, log)
 	}
-	if countOps(s, id, "approval", "judge.unavailable") != unavailable || countOps(s, id, "approval", factory.OpGateResult) != results ||
+	if countOps(s, id, "approval", factory.OpUnavailable) != unavailable || countOps(s, id, "approval", factory.OpGateResult) != results ||
 		s.Items[id].Hold != nil || s.Items[id].CheckWait == nil || s.Items[id].CheckWait.Cause != "busy" {
 		t.Fatalf("the same wait was recorded again: unavailable %d->%d, results %d->%d, item %+v\n%s", unavailable,
-			countOps(s, id, "approval", "judge.unavailable"), results, countOps(s, id, "approval", factory.OpGateResult), s.Items[id], log)
+			countOps(s, id, "approval", factory.OpUnavailable), results, countOps(s, id, "approval", factory.OpGateResult), s.Items[id], log)
 	}
 }

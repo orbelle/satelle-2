@@ -160,24 +160,27 @@ func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
 		t.Fatalf("permissions from the placing member missing: %s", data)
 	}
 	// Apply again after the generated files are committed: a later revision
-	// regenerates them, and the output says what to commit.
+	// whose policy changes the rules without them is drift (sto_b1a7c306):
+	// apply refuses, names what to commit and writes nothing, even over an
+	// unrelated local file and an uncommitted hand edit of the settings.
 	c.git("add", "-A")
 	c.git("add", "-f", ".claude/settings.json") // a user-level ignore of .claude/ must not hide it from this test
 	c.git("commit", "-q", "-m", "generated")
 	write(".satelle/satelle.toml", toml("test = \"go test -race ./...\"\nvet = \"go vet ./...\"\n"))
 	c.git("add", "-f", ".satelle/satelle.toml")
 	c.git("commit", "-q", "-m", "race")
-	// An unrelated local file under .claude and an uncommitted hand edit of the
-	// generated settings must not be mislabelled.
 	write(".claude/local-notes.md", "mine\n")
 	settings, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
-	write(".claude/settings.json", strings.Replace(string(settings), "{", "{\n  \"env\": {\"X\": \"1\"},", 1))
-	out = c.satelle(nil, "policy", "apply", "main")
-	if !strings.Contains(out, "the regeneration changed tracked files:") || !strings.Contains(out, ".claude/settings.json (it already had uncommitted edits") {
-		t.Fatalf("apply did not say what to commit: %s", out)
-	}
-	if strings.Contains(out, "local-notes") || strings.Contains(out, "write files Git does not track") {
+	edited := strings.Replace(string(settings), "{", "{\n  \"env\": {\"X\": \"1\"},", 1)
+	write(".claude/settings.json", edited)
+	code, stdout, stderr := (&cli{t: t, bin: c.bin, env: gitEnv(filepath.Dir(c.root))}).exec(c.root, "", nil, "policy", "apply", "main")
+	if out := stdout + stderr; code == 0 || !strings.Contains(out, "harness drift") || !strings.Contains(out, ".claude/settings.json") || !strings.Contains(out, "a process story must commit them") {
+		t.Fatalf("apply of a drifted revision (exit %d): %s", code, out)
+	} else if strings.Contains(out, "local-notes") {
 		t.Fatalf("apply claimed an unrelated file as generated: %s", out)
+	}
+	if now, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json")); string(now) != edited {
+		t.Fatalf("a refused apply rewrote the settings: %s", now)
 	}
 }
 

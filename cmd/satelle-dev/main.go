@@ -21,9 +21,9 @@ import (
 // Version is stamped from satelle-dev.version in .version.
 var Version = "dev"
 
-const usage = "usage: satelle-dev serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] | satelle-dev version\n" +
+const usage = "usage: satelle-dev serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-dev version\n" +
 	"configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_CLIENT_SECRET,\n" +
-	"SATELLE_DEV_OIDC_NAMESPACE, SATELLE_DEV_OWNER_EMAIL, SATELLE_DEV_OWNER_PRINCIPAL"
+	"SATELLE_DEV_OIDC_NAMESPACE, SATELLE_DEV_OWNER_EMAIL, SATELLE_DEV_OWNER_PRINCIPAL, SATELLE_DEV_DATABASE_URL (optional: sign-in records in Postgres)"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -48,7 +48,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return errors.New(usage)
 }
 
-// serve takes the flags of satelle hub serve, plus --token-files.
+// serve takes the flags of satelle hub serve, plus --token-files and
+// --import-auth-files.
 func serve(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -58,6 +59,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
 	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
+	importAuth := fs.Bool("import-auth-files", false, "copy the volume's auth/ files into SATELLE_DEV_DATABASE_URL once")
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return errors.New(usage)
 	}
@@ -66,12 +68,13 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		return err
 	}
 	cfg := server.FromEnv(getenv)
-	cfg.Data, cfg.TokenFiles = *data, *tokenFiles
+	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles = *data, *tokenFiles, *importAuth
 	cfg.Log = log.New(stderr, "", log.LstdFlags)
 	srv, err := server.New(cfg)
 	if err != nil {
 		return err
 	}
+	defer srv.Close()
 	if *tokenFiles {
 		cfg.Log.Print("token files accepted (--token-files)")
 	}

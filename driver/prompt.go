@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -34,11 +35,14 @@ const maxPrompt = 96 << 10
 
 // Brief is what a session's context is built from.
 type Brief struct {
-	Factory   string
-	Policy    *policy.Policy
-	Control   string // the control repository, read at Policy.Revision
-	Item      *factory.Item
-	Station   string
+	Factory string
+	Policy  *policy.Policy
+	Control string // the control repository, read at Policy.Revision
+	Item    *factory.Item
+	Station string
+	// Risk is the effective risk the station is dispatched at (SPEC 22.3),
+	// rendered in place of the station's own; empty renders the station's.
+	Risk      string
 	Worktree  string
 	Situation string
 	// Findings are the failed obligations of the last return (rework).
@@ -214,11 +218,12 @@ func (b Brief) Prompt() string {
 	line("")
 	line("You are an agent working one story in factory %s, under applied policy %s. Situation: %s.", b.Factory, short(b.Policy.Revision), b.Situation)
 	line("Satelle launched this session: no person is driving it and none will answer questions here. Do the station's work, then present it.")
-	if c := b.file("constitution.md"); c != "" {
+	// The factory's constitution, then the item's member's, from the applied
+	// policy (SPEC 22.2 decision 4): the same section every judge and
+	// approver prompt carries.
+	if c := b.Policy.ConstitutionPrompt(it.Member); c != "" {
 		line("")
-		line("## Constitution")
-		line("")
-		line("%s", c)
+		w.WriteString(c)
 	}
 	skill, principles := b.skill(st.Skill)
 	for _, name := range principles {
@@ -251,7 +256,7 @@ func (b Brief) Prompt() string {
 	line("## Station %s (workflow %s)", b.Station, it.Workflow)
 	line("")
 	if st.Task != "" {
-		line("- Task: %s, risk %s.", st.Task, cmpOr(st.Risk, "low"))
+		line("- Task: %s, risk %s.", st.Task, cmp.Or(b.Risk, st.Risk, "low"))
 	}
 	line("- Worktree: %s on branch story/%s (only this branch is yours).", b.Worktree, it.ID)
 	if len(st.Scope.Write) > 0 {
@@ -343,10 +348,12 @@ func short(rev string) string {
 	return rev
 }
 
-// situation is fresh, rework or resume for an item about to be dispatched.
+// situation is fresh, rework or resume for an item about to be dispatched:
+// resume after any session at the station ended without presenting, an
+// unavailable one included (its worktree is kept).
 func situation(s *factory.State, id string, failures []Failure) string {
 	switch {
-	case s.Lapses(id) > 0:
+	case s.Interrupted(id):
 		return Resume
 	case len(failures) > 0:
 		return Rework

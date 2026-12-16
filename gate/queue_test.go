@@ -67,10 +67,26 @@ func TestAcquireBoundedQueueWait(t *testing.T) {
 
 	// Unbounded caller context: the suite still returns a clear queue wait
 	// once QueueWait passes instead of hanging until a command or test timeout.
+	// The outcome is asserted (a queue wait of at least QueueWait), not the
+	// wall clock: a loaded race run can stretch the return by seconds. Only a
+	// return that never comes, the hang this guards against, fails on time.
 	f := &factory.Factory{Dir: t.TempDir()}
-	start := time.Now()
-	results, err := executeSuite(t.Context(), f, "", &factory.Item{}, []check{{name: "unit"}}, factory.CheckResult{Result: "pass"})
-	elapsed := time.Since(start)
+	type outcome struct {
+		results []factory.CheckResult
+		err     error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		results, err := executeSuite(t.Context(), f, "", &factory.Item{}, []check{{name: "unit"}}, factory.CheckResult{Result: "pass"})
+		done <- outcome{results, err}
+	}()
+	var got outcome
+	select {
+	case got = <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("suite did not return a queue wait: it hung on the held slot")
+	}
+	results, err := got.results, got.err
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +94,8 @@ func TestAcquireBoundedQueueWait(t *testing.T) {
 		t.Fatalf("results: %+v", results)
 	}
 	r := results[0]
-	if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS < 40 || elapsed > 2*time.Second {
-		t.Fatalf("queue wait: %+v (elapsed %s)", r, elapsed)
+	if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS < 40 {
+		t.Fatalf("queue wait: %+v", r)
 	}
 	blob, err := f.Blob(r.Output)
 	if err != nil || !strings.Contains(string(blob), ErrQueueWait.Error()) {

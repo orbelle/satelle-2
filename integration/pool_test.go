@@ -53,7 +53,7 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.SetBasicAuth("worker", "worker-token")
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: poolClientTimeout}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,14 +164,18 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 	}
 }
 
+// poolClientTimeout only catches a hung request. Lease expiry in this test is
+// driven by the server's clock (LeaseSeconds), not by the client, and a short
+// client timeout fails the test spuriously when the full suite runs under
+// -race on a loaded host.
+const poolClientTimeout = 30 * time.Second
+
 func mustPoolClient(t *testing.T, endpoint, actor, token string) *pool.Client {
 	t.Helper()
 	client, err := pool.NewClient(endpoint,
 		pool.WithClientCredentials(actor, token),
 		pool.WithHTTPClient(&http.Client{
-			// Bounds a hung call; a race build on a loaded host can take
-			// over two seconds to fsync a command.
-			Timeout: 30 * time.Second,
+			Timeout: poolClientTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

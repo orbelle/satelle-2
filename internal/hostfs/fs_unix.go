@@ -39,3 +39,9 @@ func SyncDir(path string) error {
 	defer dir.Close()
 	return syscall.Fsync(int(dir.Fd()))
 }
+
+// Writable reports whether this process may create entries in the existing
+// directory dir, asking the kernel (access(2)) without writing anything.
+func Writable(dir string) bool {
+	return syscall.Access(dir, 0x2) == nil // W_OK
+}

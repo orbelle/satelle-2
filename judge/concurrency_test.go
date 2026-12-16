@@ -129,15 +129,14 @@ func TestStationReviewGatesRunConcurrently(t *testing.T) {
 				l.delay["gemini"] = 100 * time.Millisecond // the first gate's reviewer ends last
 			}
 			x, reviews := twoGates(t, l, &Sessions{}, c.agents, c.maxReviewers, c.rosters...)
-			start := time.Now()
 			if err := x.reviewAll(t.Context(), reviews, nil, 0, nil); err != nil {
 				t.Fatal(err)
 			}
-			// Run one after the other, each session would wait out hold for a
-			// peer (two holds in all) and the peak would be 1; the bound is
-			// that, not a fixed figure a loaded host can miss.
-			if l.peak != 2 || time.Since(start) >= 2*l.hold {
-				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d, %s)", l.peak, time.Since(start))
+			// The peak proves the overlap: serial sessions never reach 2.
+			// Elapsed time is not asserted; under host load a concurrent
+			// pair's setup can exceed any wall-clock bound.
+			if l.peak != 2 {
+				t.Fatalf("AC4: the gates' sessions did not run concurrently (peak %d)", l.peak)
 			}
 			if got := strings.Join(gateOrder(reviews), " "); got != "cold-review=pass approve=pass" {
 				t.Fatalf("AC4: results out of declared gate order: %s (sessions ended %v)", got, l.order)

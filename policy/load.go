@@ -69,7 +69,14 @@ func LoadFS(dir fs.FS) (*Policy, error) {
 		}
 		for _, e := range entries {
 			name := path.Join(parent, e.Name())
-			if e.Type()&fs.ModeSymlink != 0 && (name == "workflows" || name == "kinds" || processFile(name)) {
+			if constitutionFile(name) {
+				if err := regularConstitution(name, e); err != nil {
+					return nil, err
+				}
+				files = append(files, name)
+				continue
+			}
+			if e.Type()&fs.ModeSymlink != 0 && (name == "workflows" || name == "kinds" || name == "members" || processFile(name)) {
 				return nil, invalid(name, "file", "policy declarations cannot be symlinks")
 			}
 			if processFile(name) {
@@ -80,7 +87,62 @@ func LoadFS(dir fs.FS) (*Policy, error) {
 			}
 		}
 	}
+	members, err := memberConstitutions(dir)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, members...)
 	return load(files, func(name string) ([]byte, error) { return fs.ReadFile(dir, name) })
+}
+
+// memberConstitutions lists members/<member>/constitution.md under dir,
+// refusing one that is a symlink or a directory, and a member directory that
+// is a symlink (its constitution would come from elsewhere).
+func memberConstitutions(dir fs.FS) ([]string, error) {
+	members, err := fs.ReadDir(dir, "members")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, m := range members {
+		if m.Type()&fs.ModeSymlink != 0 {
+			return nil, notRegular(path.Join("members", m.Name(), kernel.FactoryConstitution), "under a symlinked member directory")
+		}
+		if !m.IsDir() {
+			continue
+		}
+		entries, err := fs.ReadDir(dir, path.Join("members", m.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			name := path.Join("members", m.Name(), e.Name())
+			if !constitutionFile(name) {
+				continue
+			}
+			if err := regularConstitution(name, e); err != nil {
+				return nil, err
+			}
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
+// regularConstitution refuses a constitution entry that is not a regular file.
+func regularConstitution(name string, e fs.DirEntry) error {
+	switch {
+	case e.Type()&fs.ModeSymlink != 0:
+		return notRegular(name, "a symlink")
+	case e.IsDir():
+		return notRegular(name, "a directory")
+	case !e.Type().IsRegular():
+		return notRegular(name, "not a regular file")
+	}
+	return nil
 }
 
 // LoadFiles shares the strict decoder with Git and disk. Uploaded names are
@@ -88,7 +150,7 @@ func LoadFS(dir fs.FS) (*Policy, error) {
 func LoadFiles(files map[string][]byte, revision string) (*Policy, error) {
 	names := slices.Sorted(maps.Keys(files))
 	for _, name := range names {
-		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") || !processFile(name) {
+		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") || !policyFile(name) {
 			return nil, invalid(name, "file", "not a policy declaration")
 		}
 	}
@@ -126,6 +188,13 @@ func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
 		b, err := read(name)
 		if err != nil {
 			return nil, fmt.Errorf(".satelle/%s: %w", name, err)
+		}
+		if constitutionFile(name) {
+			if p.Constitutions == nil {
+				p.Constitutions = map[string]kernel.Constitution{}
+			}
+			p.Constitutions[name] = ParseConstitution(name, b)
+			continue
 		}
 		if dst, ok := declarations[name]; ok {
 			if err := decode(name, b, dst); err != nil {

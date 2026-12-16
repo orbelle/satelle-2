@@ -3,6 +3,7 @@ package help
 import (
 	"io/fs"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -70,8 +71,8 @@ func examples(body string) map[string]string {
 // strictly and validates with no error.
 func TestTopicExamplesValidate(t *testing.T) {
 	advisories := map[string][]string{
-		"start":     {"no-process-route", "no-andon"},
-		"workflows": {"no-process-route", "no-andon"},
+		"start":     {"no-process-route", "no-andon", "no-constitution"},
+		"workflows": {"no-process-route", "no-andon", "no-constitution"},
 	}
 	for _, topic := range Topics() {
 		files := examples(topic.Body)
@@ -435,6 +436,66 @@ func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
 	}
 }
 
+// sto_10b5dbf6 AC7: satelle help workflows (DRIVER SELF-RELOAD), the
+// kernel/process.go comment on Driver.Reload and docs/SPEC.md 22.1 state the
+// new default (unset reload means binary and policy) and reload = [] as the
+// opt-out, and no longer say unset never re-executes.
+func TestReloadDefaultAndOptOutAreDocumented(t *testing.T) {
+	topic, ok := Lookup("workflows")
+	if !ok {
+		t.Fatal("no workflows topic")
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	_, after, _ := strings.Cut(topic.Body, "DRIVER SELF-RELOAD\n")
+	section, _, _ := strings.Cut(after, "DIAGNOSTICS")
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	_, spec, _ := strings.Cut(read("../docs/SPEC.md"), "### 22.1 ")
+	spec, _, _ = strings.Cut(spec, "\n### ")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help workflows":    {section, []string{`Unset reload means reload = ["binary", "policy"] (the default)`, "reload = [] to opt out: serve then never re-executes", "reload: binary, policy (default)"}},
+		"kernel/process.go": {strings.ReplaceAll(read("../kernel/process.go"), "//", ""), []string{`Unset (nil, the default) reads as ["binary", "policy"]`, "reload = [] (empty, not nil) opts out and never re-executes"}},
+		"docs/SPEC.md 22.1": {spec, []string{"*Reload is on by default.*", `An unset [driver] reload reads as ["binary", "policy"]`, "reload = [] opts out (serve never re-executes)", "reload: binary, policy (default)"}},
+	} {
+		body := flat(c.body)
+		for _, want := range c.wants {
+			if !strings.Contains(body, flat(want)) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+		for _, stale := range []string{"Unset reload never re-executes", "Empty (the default) never re-executes", "leave reload unset to never re-execute"} {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s still says %q", where, stale)
+			}
+		}
+	}
+}
+
+// sto_b1a7c306 AC5: satelle help policy and docs/RUN.md state the order of a
+// policy change, so the harness files are committed with the policy.
+func TestPolicyHelpStatesTheOrderOfAPolicyChange(t *testing.T) {
+	const order = "edit policy, install, validate, commit, merge, apply"
+	topic, ok := Lookup("policy")
+	if !ok || !strings.Contains(strings.Join(strings.Fields(topic.Body), " "), order) || !strings.Contains(topic.Body, "satelle install --harness claude") {
+		t.Fatalf("satelle help policy must state %q", order)
+	}
+	run, err := os.ReadFile("../docs/RUN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(string(run)), " "), order) {
+		t.Fatalf("docs/RUN.md must state %q", order)
+	}
+}
+
 // AC7: satelle help hooks describes enforce, promotion and the refusal text,
 // and no longer says the hooks run in observe mode only.
 func TestHooksTopicDescribesPromotionAndRefusal(t *testing.T) {
@@ -449,6 +510,70 @@ func TestHooksTopicDescribesPromotionAndRefusal(t *testing.T) {
 		"Satelle refused this write (rule no-lease)", "Why:", "Instead:", "satelle open ITEM", "refused", "hook-promotion"} {
 		if !strings.Contains(topic.Body, want) {
 			t.Errorf("hooks help lacks %q", want)
+		}
+	}
+}
+
+// AC5 (sto_d93bc230): help commands says one serve runs per factory per
+// host and what a second one does.
+func TestHelpCommandsDocumentsOneServePerFactory(t *testing.T) {
+	topic, ok := Lookup("commands")
+	if !ok {
+		t.Fatal("missing topic commands")
+	}
+	body := strings.Join(strings.Fields(topic.Body), " ")
+	for _, want := range []string{"One serve runs per factory per host", "runtime serve.lock", "with or without --once",
+		"exits non-zero before its first sweep", "naming the running serve's pid", "satelle serve --drain",
+		"satelle service restart when a unit runs it", "A reload keeps the claim"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("help commands missing %q", want)
+		}
+	}
+}
+
+// sto_dc54c163 AC9: docs/SPEC.md 7, 9.3, 10.1 and appendix D say that hook
+// observations live in the hub's observation log outside the hash chain,
+// bound by observe.anchor events, which operations stay in the chain, and
+// that replicas and agent sessions do not pull the log.
+func TestObservationLogIsSpecified(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return flat(string(b))
+	}
+	section := func(doc, start string) string {
+		_, after, ok := strings.Cut(doc, start)
+		if !ok {
+			t.Fatalf("no section %q", start)
+		}
+		body, _, _ := strings.Cut(after, " ## ")
+		body, _, _ = strings.Cut(body, " ### ")
+		return body
+	}
+	spec, appendix := read("../docs/SPEC.md"), read("../docs/SPEC-APPENDIX.md")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"SPEC 7": {section(spec, "## 7. Machines, the hub and sync"), []string{
+			"Hook observations live in an observation log at the hub, outside the hash chain",
+			"observe.anchor", "What moves or would hold an item stays in the chain:",
+			"refused) on a bound item", "would_refuse from gates and from satelle commit",
+			"Replicas and agent sessions do not pull the log"}},
+		"SPEC 9.3": {section(spec, "### 9.3 One fail-open rule"), []string{"appended to the hub's observation log (7), not to the chain"}},
+		"SPEC 10.1": {section(spec, "### 10.1 Observe and enforce"), []string{"a hook's is a line in the hub's observation log",
+			"satelle classify EVENT|OBSERVATION tp|fp"}},
+		"appendix D": {section(appendix, "## Appendix D. Sync protocol"), []string{"**Observation log**", "runtime/observations/log.jsonl",
+			"In the chain: refused on an item, would_refuse from gates and satelle commit", "observe.anchor",
+			"replicas and agent sessions never pull it"}},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, flat(want)) {
+				t.Errorf("%s lacks %q", where, want)
+			}
 		}
 	}
 }

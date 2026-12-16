@@ -219,7 +219,7 @@ func TestJudgeColdReviewReworkAndApproval(t *testing.T) {
 		t.Fatal(r)
 	}
 	s := snapshotOf(t, x.project)
-	if it := s.Items[x.id]; it.Station != "code" || it.Rejections["review"] != 1 || it.Hold != nil || len(eventsOf(s, "judge.unavailable", x.id)) != 1 {
+	if it := s.Items[x.id]; it.Station != "code" || it.Rejections["review"] != 1 || it.Hold != nil || len(eventsOf(s, factory.OpUnavailable, x.id)) != 1 {
 		t.Fatalf("failed to route: %+v", it)
 	}
 	next := x.present(t, "verified", false)
@@ -516,5 +516,39 @@ func TestJudgeInfrastructureWait(t *testing.T) {
 	out := x.c.expect(2, x.repo, "validate")
 	if !strings.Contains(out, "no-independent-check") || !strings.Contains(out, "outside performer families") {
 		t.Fatal(out)
+	}
+}
+
+// Story sto_5c430ce3 AC2, AC5: satelle judge gives the cold judge and the
+// reviewer-approver the constitution of the applied policy, recorded with
+// each verdict's prompt; an edit made after the policy was applied reaches
+// neither.
+func TestJudgeAndApproverPromptsCarryTheAppliedConstitution(t *testing.T) {
+	x := reviewRepoProject(t, false, nil, func(project string) {
+		writeFile(t, filepath.Join(project, "constitution.md"), "+++\ntitle = \"App\"\n+++\nAPPLIED-CONSTITUTION: the binary is mechanism.\n")
+	})
+	writeFile(t, filepath.Join(x.project, "constitution.md"), "UNAPPLIED-CONSTITUTION\n")
+	x.present(t, "initial", false)
+	result := x.run(t, "APPROVED", "pass")
+	kinds := map[string]bool{}
+	for _, r := range result.Gates {
+		for _, a := range r.Reviews {
+			delivered, err := os.ReadFile(filepath.Join(x.capture, a.Session))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt, err := x.f.Blob(a.Prompt)
+			if err != nil || !bytes.Equal(prompt, delivered) {
+				t.Fatalf("%s: the recorded prompt is not what the reviewer got (%v)", r.Gate, err)
+			}
+			if !strings.Contains(string(prompt), "## Constitution") || !strings.Contains(string(prompt), "### .satelle/constitution.md\n\nTitle: App\n\nAPPLIED-CONSTITUTION") ||
+				strings.Contains(string(prompt), "UNAPPLIED-CONSTITUTION") {
+				t.Fatalf("%s prompt:\n%s", r.Gate, prompt)
+			}
+			kinds[r.Kind] = true
+		}
+	}
+	if !kinds["judge"] || !kinds["approval"] {
+		t.Fatalf("not both a judge and an approver were asked: %v", kinds)
 	}
 }

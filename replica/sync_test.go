@@ -120,10 +120,14 @@ func TestTwoMachines(t *testing.T) {
 	}
 	check(t, writeAtomic(b.remote.path("outbox.jsonl"), pending))
 	check(t, b.Sync(t.Context(), false))
-	state, err = b.Snapshot()
+	// The hub records the late tripwire in its observation log, which
+	// replicas do not pull: read it at the hub.
+	state, err = f.Snapshot()
+	check(t, err)
+	obs, err := state.Observations()
 	check(t, err)
 	n := 0
-	for _, e := range state.Events {
+	for _, e := range obs {
 		if e.Operation == factory.OpTripwire {
 			n++
 			if e.Epoch != epoch || !strings.Contains(e.Evidence, `"stale":true`) || !strings.Contains(e.Evidence, `"late":true`) {
@@ -214,11 +218,16 @@ func TestNoNetworkOnFreshRead(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count.Add(1); h.ServeHTTP(w, r) }))
 	defer srv.Close()
 	s := join(t, f, srv.URL, "bob")
-	// Sync just before the read so the replica is fresh (checked well inside
-	// its 2s window) however long the join took on a loaded host; from then
-	// on neither the refresh nor the read may reach the hub.
-	check(t, s.Sync(context.Background(), false))
-	count.Store(0)
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		check(t, s.Sync(context.Background(), false))
+		count.Store(0)
+		if age, ok := s.Age(); ok && age < time.Second {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replica was never fresh within a second of a sync")
+		}
+	}
 	check(t, s.Refresh(time.Second, false))
 	_, err := s.Snapshot()
 	check(t, err)
