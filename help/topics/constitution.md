@@ -36,7 +36,10 @@ HOW IT REACHES SESSIONS
 
 Always from the applied policy revision, read with git show, never from the working tree: an edit that is not
 applied is inert. A session receives the factory's, then its member's (the item's member for a driven session,
-the checkout's for an interactive one). satelle constitution [--member M] prints exactly that composed text, each
+the checkout's for an interactive one). Every driven prompt carries it in one Constitution section, before the
+principles and the skill: the performer's, and the cold prompt of every judge and reviewer-approver, recorded with
+the verdict, so a reviewer judges against what the author worked under. A story never receives another member's
+constitution. satelle constitution [--member M] prints exactly that composed text, each
 part under a heading naming its file; with no --member, the factory's only. A joined checkout uploads the
 constitution files with the TOML declarations at policy apply, so the hub checks them as a local validate does.
 
