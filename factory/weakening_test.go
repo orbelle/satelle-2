@@ -109,6 +109,24 @@ func TestWeakeningFindingsNeedASecondApproval(t *testing.T) {
 		t.Fatalf("two approvals: %+v", it)
 	}
 
+	// Round 2: a reviewer whose vote carries only unchanged findings
+	// (deferred to follow-up work, so not blocking) approves as the panel
+	// counts it, and two such reviewers advance the item.
+	deferred := []Finding{{ID: "style", Location: "a.go:1", Criteria: []string{"AC1"}, Scope: "unchanged", Text: "untouched"}}
+	second, pres := atReview("drop another gate", removed)
+	s, _ = f.Snapshot()
+	unchanged := vote("grok", "xai")
+	unchanged.Result, unchanged.Findings = "reject", deferred
+	round2 := approval(pres, vote("gemini", "google"), unchanged)
+	round2[0].Round, round2[0].Deferred = 2, deferred
+	if err := f.RecordReviews(s, second, round2); err != nil {
+		t.Fatalf("round 2 with a deferred-only vote: %v", err)
+	}
+	s, _ = f.Snapshot()
+	if st := s.Items[second].Station; st != "land" {
+		t.Fatalf("round 2 approvals left the item at %s", st)
+	}
+
 	// No findings: one approval suffices as today.
 	plain, pres := atReview("change no gate", nil)
 	s, _ = f.Snapshot()
@@ -118,5 +136,30 @@ func TestWeakeningFindingsNeedASecondApproval(t *testing.T) {
 	s, _ = f.Snapshot()
 	if st := s.Items[plain].Station; st != "land" {
 		t.Fatalf("one approval without findings left the item at %s", st)
+	}
+}
+
+// Story 25 AC4: a vote approves when it has no findings, or from round 2
+// when every finding is unchanged (deferred), as the review panel counts
+// it; a blocking finding, an unavailable reviewer or round 1 does not.
+func TestApprovesCountsAsThePanelDoes(t *testing.T) {
+	unchanged := []Finding{{ID: "x", Scope: "unchanged"}}
+	introduced := []Finding{{ID: "x", Scope: "unchanged"}, {ID: "y", Scope: "introduced"}}
+	for _, tt := range []struct {
+		round int
+		vote  ReviewAttempt
+		want  bool
+	}{
+		{1, ReviewAttempt{Result: "pass"}, true},
+		{2, ReviewAttempt{Result: "pass"}, true},
+		{1, ReviewAttempt{Result: "reject", Findings: unchanged}, false},
+		{2, ReviewAttempt{Result: "reject", Findings: unchanged}, true},
+		{2, ReviewAttempt{Result: "reject", Findings: introduced}, false},
+		{2, ReviewAttempt{Result: "reject"}, false},
+		{2, ReviewAttempt{Result: "wait"}, false},
+	} {
+		if got := Approves(tt.round, tt.vote); got != tt.want {
+			t.Errorf("round %d %+v: got %v", tt.round, tt.vote, got)
+		}
 	}
 }

@@ -27,10 +27,19 @@ func weakeningPolicy() *policy.Policy {
 		"approve":  {Kind: "approval", Role: "reviewer"},
 		"validate": {Kind: "check", Command: "validate"},
 	}
+	p.Gates["shape"] = kernel.Gate{Kind: "check", Builtin: "fields", Shape: true}
+	p.Shapes = map[string]kernel.Shape{"story": {
+		Sections: []kernel.Section{
+			{Heading: "Description", Required: true, Matches: "As a"},
+			{Heading: "Acceptance criteria", Required: true},
+		},
+		Criteria: "Acceptance criteria", Criterion: "Given .* then", RequireCategory: true,
+		Categories: []string{"feature", "fix"}, Tags: []string{"a", "b"},
+	}}
 	p.Rosters = map[string][]string{"reviewers": {"grok", "gemini"}}
 	p.Workflows = map[string]kernel.Flow{
-		"delivery": {Name: "delivery", Start: "code", Version: 1, Stations: map[string]kernel.Station{
-			"code":   {Worktree: true, Scope: kernel.Scope{Write: []string{"src/**"}, Deny: []string{".satelle/**"}}, Next: "test"},
+		"delivery": {Name: "delivery", Kind: "story", Start: "code", Version: 1, Stations: map[string]kernel.Station{
+			"code":   {Worktree: true, Gates: []string{"shape"}, Scope: kernel.Scope{Write: []string{"src/**"}, Deny: []string{".satelle/**"}}, Next: "test"},
 			"test":   {Gates: []string{"scope", "test", "intent"}, Next: "review"},
 			"review": {Gates: []string{"judge", "approve"}, Next: "done"},
 			"done":   {Terminal: true},
@@ -58,6 +67,12 @@ func clonePolicy(p *policy.Policy) *policy.Policy {
 			v.Commands[n] = cmd
 		}
 		c.Members[k] = v
+	}
+	c.Shapes = map[string]kernel.Shape{}
+	for k, v := range p.Shapes {
+		v.Sections = slices.Clone(v.Sections)
+		v.Categories, v.Tags = slices.Clone(v.Categories), slices.Clone(v.Tags)
+		c.Shapes[k] = v
 	}
 	c.Workflows = map[string]kernel.Flow{}
 	for k, f := range p.Workflows {
@@ -98,6 +113,33 @@ func TestWeakeningsReportsRemovedWeakenedAndDemotedGates(t *testing.T) {
 		{"workflow removed", func(p *policy.Policy) {
 			delete(p.Workflows, "substrate")
 		}, []string{"gate-removed substrate/validate/scope", "gate-removed substrate/validate/validate"}, "workflow substrate removed"},
+		{"station bypassed by the route", func(p *policy.Policy) {
+			// test stays declared but code's next now skips it.
+			station(p, "delivery", "code", func(st *kernel.Station) { st.Next = "review" })
+		}, []string{"gate-removed delivery/test/scope", "gate-removed delivery/test/test", "gate-removed delivery/test/intent"}, "no longer on the workflow's route"},
+		{"shape section no longer required", func(p *policy.Policy) {
+			k := p.Shapes["story"]
+			k.Sections[0].Required = false
+			p.Shapes["story"] = k
+		}, []string{"gate-weakened delivery/code/shape"}, `section "Description" no longer required`},
+		{"shape section match dropped", func(p *policy.Policy) {
+			k := p.Shapes["story"]
+			k.Sections = k.Sections[1:]
+			p.Shapes["story"] = k
+		}, []string{"gate-weakened delivery/code/shape"}, `section "Description" matches "As a" -> ""`},
+		{"shape criterion rule changed", func(p *policy.Policy) {
+			k := p.Shapes["story"]
+			k.Criterion = "."
+			p.Shapes["story"] = k
+		}, []string{"gate-weakened delivery/code/shape"}, `criterion "Given .* then" -> "."`},
+		{"shape category list widened and tags dropped", func(p *policy.Policy) {
+			k := p.Shapes["story"]
+			k.Categories, k.Tags, k.RequireCategory = append(k.Categories, "chore"), nil, false
+			p.Shapes["story"] = k
+		}, []string{"gate-weakened delivery/code/shape"}, `require_category dropped, category "chore" allowed, tag list removed`},
+		{"shape removed", func(p *policy.Policy) {
+			delete(p.Shapes, "story")
+		}, []string{"gate-weakened delivery/code/shape"}, `shape of kind "story" removed`},
 		{"gate undeclared", func(p *policy.Policy) {
 			delete(p.Gates, "validate")
 		}, []string{"gate-removed substrate/validate/validate"}, "no longer declared"},
@@ -163,6 +205,10 @@ func TestWeakeningsReportsNothingWithoutAWeakenedGate(t *testing.T) {
 	g.Panel = 3
 	stronger.Gates["judge"] = g
 	station(stronger, "delivery", "code", func(st *kernel.Station) { st.Scope.Deny = append(st.Scope.Deny, "secrets/**") })
+	k := stronger.Shapes["story"]
+	k.Sections = append(k.Sections, kernel.Section{Heading: "Out of scope", Required: true})
+	k.Categories, k.Tags = []string{"feature"}, []string{"a"}
+	stronger.Shapes["story"] = k
 	if got := Weakenings(applied, stronger); len(got) != 0 {
 		t.Fatalf("added and strengthened gates: %+v", got)
 	}

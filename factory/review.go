@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -88,6 +89,24 @@ func (s *State) WeakeningFindings(id, revision string) []Finding {
 // approval that suffices otherwise.
 const SecondApproval = 2
 
+// Deferred reports whether a finding of a review vote in round is deferred
+// to follow-up work rather than blocking: from round 2, a finding in code
+// the rework left unchanged.
+func Deferred(round int, f Finding) bool { return round > 1 && f.Scope == "unchanged" }
+
+// Approves reports whether vote a lets the gate pass in round: a verdict
+// with no findings, or (from round 2) one whose every finding is deferred,
+// as the review panel counts it.
+func Approves(round int, a ReviewAttempt) bool {
+	switch a.Result {
+	case "pass":
+		return true
+	case "reject":
+		return len(a.Findings) > 0 && !slices.ContainsFunc(a.Findings, func(f Finding) bool { return !Deferred(round, f) })
+	}
+	return false
+}
+
 // RecordReviews is a local runner transaction, never a client command.
 func (f *Factory) RecordReviews(before *State, id string, results []CheckResult) error {
 	return f.recordGates(before, id, results, true)
@@ -129,7 +148,7 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool) (uint64, erro
 		// each approved this revision.
 		approvers := map[string]bool{}
 		for _, a := range r.Reviews {
-			if a.Result == "pass" {
+			if Approves(r.Round, a) {
 				approvers[a.Agent] = true
 			}
 		}

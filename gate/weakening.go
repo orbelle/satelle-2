@@ -38,9 +38,14 @@ func Weakenings(applied, candidate *policy.Policy) []factory.Finding {
 	for _, wf := range slices.Sorted(maps.Keys(applied.Workflows)) {
 		oldFlow := applied.Workflows[wf]
 		newFlow, flowKept := candidate.Workflows[wf]
+		oldRoute, newRoute := factory.Route(oldFlow), factory.Route(newFlow)
 		for _, sn := range slices.Sorted(maps.Keys(oldFlow.Stations)) {
 			oldSt := oldFlow.Stations[sn]
 			newSt, stationKept := newFlow.Stations[sn]
+			// A station still declared but no longer on the route (its
+			// workflow's start and next pointers bypass it) runs none of
+			// its gates: as removed as a deleted station.
+			bypassed := stationKept && slices.Contains(oldRoute, sn) && !slices.Contains(newRoute, sn)
 			for _, gn := range oldSt.Gates {
 				oldGate := applied.Gates[gn]
 				newGate, declared := candidate.Gates[gn]
@@ -50,6 +55,9 @@ func Weakenings(applied, candidate *policy.Policy) []factory.Finding {
 					continue
 				case !stationKept:
 					report(WeakeningRemoved, wf, sn, gn, fmt.Sprintf("gate %s removed: station %s/%s removed", gn, wf, sn))
+					continue
+				case bypassed:
+					report(WeakeningRemoved, wf, sn, gn, fmt.Sprintf("gate %s removed: station %s/%s is no longer on the workflow's route", gn, wf, sn))
 					continue
 				case !slices.Contains(newSt.Gates, gn):
 					report(WeakeningRemoved, wf, sn, gn, fmt.Sprintf("gate %s removed from station %s/%s", gn, wf, sn))
@@ -109,6 +117,20 @@ func weakened(applied, candidate *policy.Policy, oldFlow, newFlow kernel.Flow, s
 	if o.Shape && !n.Shape {
 		why = append(why, "shape = true dropped")
 	}
+	if o.Shape && n.Shape {
+		oldShape, hadShape := applied.Shapes[oldFlow.Kind]
+		newShape, hasShape := candidate.Shapes[newFlow.Kind]
+		switch {
+		case oldFlow.Kind != newFlow.Kind:
+			why = append(why, fmt.Sprintf("shape of kind %q -> kind %q", oldFlow.Kind, newFlow.Kind))
+		case hadShape && !hasShape:
+			why = append(why, fmt.Sprintf("shape of kind %q removed", oldFlow.Kind))
+		case hadShape:
+			if looser := looserShape(oldShape, newShape); len(looser) > 0 {
+				why = append(why, fmt.Sprintf("shape of kind %q looser: %s", oldFlow.Kind, strings.Join(looser, ", ")))
+			}
+		}
+	}
 	if max(1, n.Panel) < max(1, o.Panel) {
 		why = append(why, fmt.Sprintf("panel %d -> %d", max(1, o.Panel), max(1, n.Panel)))
 	}
@@ -123,6 +145,54 @@ func weakened(applied, candidate *policy.Policy, oldFlow, newFlow kernel.Flow, s
 		changed("combine", o.Combine, n.Combine)
 		changed("skill", firstNonEmpty(og.Skill, oldSt.Skill), firstNonEmpty(ng.Skill, newSt.Skill))
 	}
+	return why
+}
+
+// looserShape lists how after checks an item less than before (the
+// predicates kernel.Shape.Checks derives): a required section made
+// optional or removed, a section's or criterion's expression changed or
+// dropped, another criteria section, category no longer required, or an
+// allowed category or tag list widened or removed. Empty: not looser.
+func looserShape(before, after kernel.Shape) []string {
+	var why []string
+	sections := map[string]kernel.Section{}
+	for _, sec := range after.Sections {
+		sections[kernel.SectionField(sec.Heading)] = sec
+	}
+	for _, o := range before.Sections {
+		n := sections[kernel.SectionField(o.Heading)]
+		if o.Required && !n.Required {
+			why = append(why, fmt.Sprintf("section %q no longer required", o.Heading))
+		}
+		if o.Matches != "" && n.Matches != o.Matches {
+			why = append(why, fmt.Sprintf("section %q matches %q -> %q", o.Heading, o.Matches, n.Matches))
+		}
+	}
+	if before.Criteria != "" && kernel.SectionField(after.Criteria) != kernel.SectionField(before.Criteria) {
+		why = append(why, fmt.Sprintf("criteria section %q -> %q", before.Criteria, after.Criteria))
+	}
+	if before.Criterion != "" && after.Criterion != before.Criterion {
+		why = append(why, fmt.Sprintf("criterion %q -> %q", before.Criterion, after.Criterion))
+	}
+	if before.RequireCategory && !after.RequireCategory {
+		why = append(why, "require_category dropped")
+	}
+	wider := func(what string, before, after []string) {
+		if len(before) == 0 {
+			return
+		}
+		if len(after) == 0 {
+			why = append(why, fmt.Sprintf("%s list removed (any allowed)", what))
+			return
+		}
+		for _, v := range after {
+			if !slices.Contains(before, v) {
+				why = append(why, fmt.Sprintf("%s %q allowed", what, v))
+			}
+		}
+	}
+	wider("category", before.Categories, after.Categories)
+	wider("tag", before.Tags, after.Tags)
 	return why
 }
 
