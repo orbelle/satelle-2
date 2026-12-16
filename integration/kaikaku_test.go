@@ -68,7 +68,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	}
 
 	overlayKaikaku(t, project)
-	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") || strings.Contains(out, "ungated-apply") {
+	if out := c.expect(0, repo, "validate"); !strings.Contains(out, "0 advisories") || strings.Contains(out, "no-process-route") || strings.Contains(out, "no-andon") || strings.Contains(out, "no-constitution") || strings.Contains(out, "ungated-apply") {
 		t.Fatalf("combined policy: %s", out)
 	}
 	commit(t, repo, "kaikaku and andon")
@@ -221,6 +221,7 @@ func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
 	copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
 	copyPackFile(t, "andon", "requests.toml", filepath.Join(project, "requests.toml"))
+	copyPackFile(t, "kaikaku", "constitution.md", filepath.Join(project, "constitution.md"))
 	gates := read(t, filepath.Join(project, "gates.toml"))
 	if !strings.Contains(gates, "process-approve") {
 		writeFile(t, filepath.Join(project, "gates.toml"), gates+`

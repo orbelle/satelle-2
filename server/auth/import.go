@@ -143,8 +143,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 			ids = sessionIDs
 		}
 		for i, g := range gs {
-			if _, err := tx.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				ids[i], bucket, g.Account, g.Kind, g.Principal, g.Host, ts(g.Created), ts(g.Expires)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+				ids[i], bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, ts(g.Created), ts(g.Expires)); err != nil {
 				return n, fmt.Errorf("import %s: %w", bucket, err)
 			}
 		}

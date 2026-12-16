@@ -113,9 +113,10 @@ EXAMPLE SESSION
 
 DIAGNOSTICS
 
-Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets two of them:
+Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets three of them:
 no-process-route (nothing may change .satelle/ through policy-validate and an apply station: add a kaikaku
-substrate workflow, satelle help kaikaku) and no-andon (no request policy: satelle help andon).
+substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
+(no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
 
 STATUS IN THIS BUILD
 
