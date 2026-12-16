@@ -1120,7 +1120,19 @@ driver-post-land-and-self-reload, sto_b1e83108).
      the new image ran, and a fault on it would be refused (factory.RecordFault takes only an item in flight). A failed
      install command holds the candidate at install with its output; the landing stands and nothing is un-landed. The
      install command refuses to run while an earlier attempt is unsettled (runtime/driver-upgrade.json present), so
-     satelle.prev is never replaced by a build that has not passed its window.
+     satelle.prev is never replaced by a build that has not passed its window. Two rules keep the step from wedging or
+     repeating itself. (1) An install that changes nothing settles at once: when the command passes and the installed
+     executable's digest equals the one the driver runs (driver/reload.go Reloader.Running), as for satelle-2-infra's
+     install, which installs nothing, the step moves the candidate to next in the same transaction, since no reload
+     will ever record driver.upgraded for it (the reloader re-executes only when the digest changes, Reloader.due). (2)
+     A step that installed a new digest marks the candidate awaiting that upgrade: the train sweep does not claim it or
+     run its install again, and factory.RecordTrain refuses another install step for it, until driver.upgraded or
+     driver.rolled-back for that digest settles it. Without this the new image's first sweeps, inside the health
+     window, would find the candidate active and unleased at install (driver/train.go Sweep, trainActive), rerun the
+     install command against their own unsettled attempt, fail and hold a healthy upgrade. A settle = "upgrade" station
+     is a validate error unless [driver] reload includes "binary", and an upgrade still awaited after the
+     infrastructure bound (6h, 12.2) holds the candidate as infrastructure naming the digest, so a reload that never
+     comes is bounded and visible.
    - *Self-test before the swap.* satelle serve --self-test, run by the staged binary, loads the applied policy (git
      show at the hub's applied revision), opens the replica read-only, verifies its chain and the sealed snapshot, makes
      one dry sweep that selects and plans but sends no command and launches nothing, checks that the hub speaks a
@@ -1160,7 +1172,10 @@ driver-post-land-and-self-reload, sto_b1e83108).
    driver lease carries (driver.claim and driver.renew record the build's version and commit; driver.upgraded is not
    the source, since a binary replaced by hand records none). A revision that requires a newer build is not a
    rejection: the gate that runs policy-validate records a driver wait naming both versions, with no round counted, and
-   the item waits at that station until the primary runs a build that satisfies it; apply checks again. (b) Apply
+   the item waits at that station until the primary runs a build that satisfies it; apply checks again. It is a driver
+   wait (factory.DriverWait, no gate named), not a gate's infrastructure wait, so the 6h bound on gate waits
+   (factory/checks.go WaitBound) does not hold it: a release can take longer, and status shows the wait with both
+   versions. (b) Apply
    refuses a revision the primary's build cannot load. (c) Validate is given the applied policy (today policy.Validate
    takes only the authority), so it errors no-process-route when a revision removes the last substrate workflow of an
    applied policy that has one: the process cannot remove the route by which it is repaired (an error, where
@@ -1295,7 +1310,8 @@ wait (12.2). A performer has no such path: a session that cannot start, or stops
 done, which is a lapse, dispatched once more and then held as abandoned (factory.Lapse). satelle-2-factory pins
 claude (Opus through Claude Code) at code and has one reviewer, gemini through Antigravity (agy), the only entry of
 every roster (the owner excludes gpt and grok models). When agy's session expires overnight every review waits until
-the morning, and a performer's quota would hold stories as abandoned.
+the morning, and a performer's quota would hold stories as abandoned; Antigravity's quota and session expiry are a
+present risk (owner, 2026-12-16), so Gemini reviews must keep running through another service.
 
 **Decisions.**
 
@@ -1320,11 +1336,20 @@ the morning, and a performer's quota would hold stories as abandoned.
    judge.unavailable becomes agent.unavailable, since one agent has one quota whether it performs or judges.
    Unavailable lapses are bounded per item (default 6 in 24h); then the item waits for the earliest reset and, after
    the infrastructure bound (6h, 12.2), holds as infrastructure naming the agents.
-3. **Backups are declared, ordered and legal by the same rules.** An agent may name backup = [...], other pool agents
-   in order. When the selected agent (the pool's choice or a station's pin) is cooling, the driver tries its backups
-   in order, each eligible only by every selection rule (suited, max_risk at the effective risk, installed, a
-   principal with the station's role, under its own max_parallel, not cooling), and records agent.selected with
-   fallback, instead_of and why. A roster entry is followed by its backups in place. Declaring a backup is the
+3. **Backups are declared, ordered, cascade, and are legal by the same rules.** An agent may name backup = [...], other
+   pool agents in order, and the list may hold several, chained: as Satelle 1.x designed its fallback agents (the
+   owner's account), when one fails the next is tried. When the selected agent (the pool's choice or a station's pin)
+   is cooling, the driver walks its backup list in order and takes the first entry eligible by every selection rule
+   (suited, max_risk at the effective risk, installed, a principal with the station's role, under its own
+   max_parallel, not cooling). An entry whose launch then proves unavailable is recorded (agent.unavailable, decision
+   2) and cools, and the item is dispatched again at once, so the next selection passes over it to the next entry;
+   the chain is walked one launch at a time until an entry starts or the list is spent, and then the item waits.
+   **Only the primary's declared list is followed**: a backup's own backup list is not consulted when it stands in
+   (it applies only when that agent is itself the selected or pinned agent), so everything a selection can fall back
+   to is the one line in agents.toml, bounded and visible, and two agents may name each other without a loop. (Chose
+   this over following backups of backups, which would make the reachable set a graph read across entries and need
+   a cycle rule.) agent.selected records fallback, instead_of, the entry's position in the list and why each earlier
+   entry was passed over. A roster entry is followed by its backups in place. Declaring a backup is the
    owner's authorisation of what it costs (spend is a person's decision, 21); spend = "paid" marks it in status and
    tui. An empty set is still a wait, never a silent fallback (A.1).
 4. **Cross-family review survives every switch.** A judge or approver backup must be of a family other than every
@@ -1332,7 +1357,10 @@ the morning, and a performer's quota would hold stories as abandoned.
    review roster still ahead in its workflow keeps at least one declared entry of a family outside the item's
    performer families with the backup's added; otherwise it is dropped as "would leave no reviewer of another
    family". The natural backup is the same family through another service (Claude Code's subscription to an
-   Anthropic API key; Antigravity to the Gemini CLI), which keeps the pairing.
+   Anthropic API key; Antigravity to the grok CLI, which also serves Gemini models), which keeps the pairing. A
+   family is the model's, never the harness's: gemini-4-neon is family google whether Antigravity or the grok CLI runs
+   it, and cross-family review counts model families. The owner's rule "no gpt or grok models" is about models, so
+   the grok CLI as a harness for a Gemini model is allowed, while an xAI model through any harness is not.
 5. **Back to the primary.** A cooling agent is offered no work until its reset or cooldown passes; then, if it
    declares probe (a cheap command; exit 0 is available), the driver runs it once and records agent.recovered or
    cools it again, and without a probe its next real launch is the test. Every selection tries the primary first. A
@@ -1376,27 +1404,29 @@ launch and probe):
     max_parallel = 1
     launch = ["claude-api", "-p", "{prompt}", "--settings", "{settings}"]   # a wrapper on PATH holding the key
 
-    [agents.gemini]                      # Antigravity: its session expires overnight
+    [agents.gemini]                      # Antigravity: its quota and session expire
     harness = "agy"
     family = "google"
     model = "gemini-4-neon-high"
     read_only = true
     launch = ["agy", "--model", "gemini-4-neon-high", "-p", "{prompt}"]
-    backup = ["gemini-cli"]
+    backup = ["gemini-grok"]             # more entries chain: tried in order, each by every rule
     probe = ["agy", "--model", "gemini-4-neon-high", "-p", "Answer ok."]
     [agents.gemini.unavailable]
     output = ["(?i)session (has )?expired|sign in again", "(?i)resource.?exhausted|quota|429"]
 
-    [agents.gemini-cli]                  # the same family through the Gemini CLI
-    harness = "gemini"
-    family = "google"
-    model = "gemini-4-neon-high"
+    [agents.gemini-grok]                 # the same model and family through the grok CLI
+    harness = "grok"
+    family = "google"                    # the model's family, not the harness's
+    model = "gemini-4-neon"
     read_only = true
-    spend = "paid"
-    launch = ["gemini", "--model", "gemini-4-neon-high", "-p", "{prompt}"]
+    launch = ["grok", "-m", "gemini-4-neon", "--reasoning-effort", "high", "-p", "{prompt}"]
+    probe = ["grok", "-m", "gemini-4-neon", "-p", "Answer ok."]
+    [agents.gemini-grok.unavailable]
+    output = ["(?i)quota|rate.?limit|429", "(?i)unauthori[sz]ed|log ?in again"]   # illustrative; doctor --agents --live checks
 
     [rosters]
-    code-review = ["gemini"]             # gemini-cli follows gemini as its backup
+    code-review = ["gemini"]             # gemini-grok follows gemini as its backup
     objective-review = ["gemini"]
     screener = ["gemini"]
 
@@ -1411,6 +1441,8 @@ is the most precise detector; output patterns are for harnesses run unwrapped.
 - *A story lowering its risk.* Risk only rises; a cheaper path is a station of lower risk, a process change.
 - *Switching a running session back to the primary mid-station.* Its context and partial work are in that session.
 - *A paid backup by default.* Spend is the owner's decision; no pack declares a backup.
+- *Following a backup's own backups.* The reachable set would be a graph across entries, harder to read and needing
+  a cycle rule; one ordered list per primary already chains as many backups as the owner wants.
 - *Learning the rule from outcomes now.* Recorded selections, rounds and outcomes make a proposal possible later, as a
   process item; the rule stays declared and visible.
 
@@ -1460,10 +1492,21 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    fold would touch every factory method; one writer per factory does not need it, and it is a later design if a state
    ever has to be rebuilt without its row (Managed Postgres backups and point-in-time recovery cover losing it).
 2. **Every command is compare-and-append on the factory head, as 1.x appends are.** The server applies a command with
-   the same factory transaction code a local store runs (22.1 decision 1): it reads the factory's hub_heads row (head and
-   state; a machine may reuse a state it cached at that same head), runs the command, and in one Postgres transaction
-   inserts the new events after that head and replaces the head row's sequence, hash and state only where it still
-   holds that head. A transaction that finds the head moved commits nothing; the server reads the new head row and
+   the same factory transaction code a local store runs (22.1 decision 1), on a full factory.State, events included:
+   the kernel reads history inside its transactions, not only state. hub.Position.Check indexes s.Events for every
+   /v1 command carrying a base (hub/protocol.go), State.append chains onto s.Events and sealed and validateState read
+   it (factory/store.go), and ReviewPresentation and verdictEvent (factory/review.go), lapses (factory/driver.go),
+   countSignature and citeFaults (factory/jidoka.go), RecordLate and RecordOrphan (factory/sync.go), landedRevision
+   (factory/policy.go) and Arrived (factory/train.go) scan it. So the store interface has three operations: load the
+   head (its sequence, hash and sealed state), read events (after a sequence, up to a limit, which GET /v1/events and
+   a replica's catch-up use too) and commit. A server machine keeps each factory it serves in memory as a full State:
+   on first load it reads every event, verifies the chain (decision 4) and checks the head row's state against its seal
+   and head; before each command it reads the head row and only the events after its cached head, verifying them onto
+   its chain. It runs the command on that State, and in one Postgres transaction inserts the new events after the
+   loaded head and replaces the head row's sequence, hash and state (without events) only where it still holds that
+   head. The kernel code is unchanged and sees exactly what it sees on the file store; its scans cost what they cost
+   there, and replacing a scan with an indexed query is a later optimisation, one function at a time behind the
+   parity suite. A transaction that finds the head moved commits nothing; the server reads the new head row and
    runs the command again (bounded, as 1.x's appendRetries), so
    the command's checks always see the state it commits on. A transaction-scoped advisory lock per factory, taken first,
    stops two machines spending retries on one factory; the head compare is the guarantee. Leases (item and driver) are
@@ -1504,8 +1547,11 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    (verified as in decision 5), then in one Postgres transaction inserts the factory row, the events in order, the blob
    index and the head row holding state.json's sealed state, after checking that the imported head's sequence and hash
    equal the file's. A crash before the commit leaves Postgres without that factory and the import is run again
-   (objects are content-addressed, so nothing is stored twice). A later start finds the factory row and checks that its
-   hub ID and head equal the volume's: equal, it imports nothing; different, it refuses to start. satelle hub seed
+   (objects are content-addressed, so nothing is stored twice). A later start finds the factory row and checks that the
+   volume's chain is a prefix of the factory's: the same hub ID, a Postgres head at or past the volume's, and the event
+   at the volume's head sequence carrying the volume's head hash. Then it imports nothing and starts, as it must on
+   every deploy in the 30 days the volume is kept (decision 6) while the factory moves on; a different hub ID, a
+   shorter chain or a different hash at that sequence refuses to start, naming both heads. satelle hub seed
    against a Postgres-backed hub writes the seed straight into Postgres and Tigris, so satelle-2-factory's ledger moves
    once, from its factory host to Postgres (22.1, migration). seed --replace-blank marks the blank factory's
    hub_factories row archived and inserts a row for the seeded hub ID; no event or head is changed, so the append-only
@@ -1555,9 +1601,17 @@ the rule becomes enforced.
    the same transaction, the item waits on it (CheckWait andon, as factory.Ask records today) and the lease ends; a
    fault in enforce holds the item at its station and ends the lease in the same transaction, and in observe is
    recorded and changes nothing (8.3). These are the kernel's rules applied to the recorded fact in the transaction
-   that records it, so an item is never left unleased and unsettled for another machine to claim. An agent's fault is
-   evidence: it must name a gate its station declares, and it is not counted toward a repeat-fault signature (12.4)
-   unless a person classifies it true positive; the count is of faults the driver and the kernel record, so an agent cannot raise correction stories by reporting
+   that records it, so an item is never left unleased and unsettled for another machine to claim. The andon wait must
+   also stop claims, which today it does not: factory claimable does not look at CheckWait, Claim clears any CheckWait
+   (factory/lease.go), and the driver's sweep dispatches an unleased item at a performed station whatever it waits on
+   (driver/driver.go Sweep). So claimable refuses an item whose CheckWait is andon, Claim clears only a driver wait
+   (no gate named), and the sweep skips the item until request.answer ends the wait (factory/andon.go). An agent's
+   fault is evidence. It may name a gate only one its station declares (another is refused with 400); at a station
+   with no gates (plan, propose) or for a cause no gate reports (satelle fault --cause satelle, 8.3, 10.3) it names
+   none and its signature is (workflow, station, source, cause) (12.4). Today factory.RecordFault and satelle fault
+   require a gate (factory/jidoka.go, cmd/satelle/cord.go), so a gateless fault, which 8.3 shows, could not be
+   reported at all. It is not counted toward a repeat-fault signature (12.4) unless a person classifies it true
+   positive; the count is of faults the driver and the kernel record, so an agent cannot raise correction stories by reporting
    faults (today factory.RecordFault takes no epoch and counts every fault, factory/jidoka.go). Everything else is
    refused to a lease credential with 403, whatever the principal's roles. Agent principals hold no device grant: the
    driver claims for them and mints their lease credentials with its own (decision 3, 17.3).
@@ -1572,12 +1626,22 @@ the rule becomes enforced.
    the hub checks that principal holds the station's role (factory.Claim checks the actor's roles today) and records it
    as the lease's owner, with the driver principal and its host as the lease's dispatcher; the driver may then record
    the worktree, the launch, the run state, renewals, an orphan and the release of that lease, and of the train leases
-   it holds, and exchanges its own grant for the session's lease credential. The primary records the apply station's
-   step for a process item whose gates and approvals passed (13): the kernel lands and applies that item's own
-   revision, so the driver names no revision; a person's policy apply (4.4) is the first apply only.
+   it holds, and exchanges its own grant for the session's lease credential. Kaikaku's land and apply stations are not
+   driver work yet: at an apply station the driver waits, saying a person with role owner runs satelle land
+   (driver/driver.go Sweep), and the owner lands (satelle land ITEM, item.land) and applies from the station (satelle
+   policy apply with SATELLE_ITEM, policy.apply naming the item, cmd/satelle/kernel.go ApplyFromStation); the hub
+   already requires a person with role owner for policy.apply (hub/server.go). These stay the owner's acts, which the
+   owner rule allows: no agent records them, and the kernel still computes where the item goes (land moves it to
+   apply, apply to next). When a later story makes the driver perform them, it does so under a lease it holds on that
+   item (factory.Land and applyPolicy already accept a live lease holder) and on that item's own landed revision; the
+   hub then tells the station form (policy.apply naming an item) from the first apply (naming none), which stays a
+   person's.
 4. **Person acts need a person's sign-in.** story done, close and cancel, answer, resume, escape, park and unpark,
-   classify, advisory accept, policy apply (the first apply, 4.4), principal add, invitations and grants are refused at the hub unless the
-   credential is a person's sign-in (or that person's own device grant), with the role the act needs. Locally, with no
+   classify, advisory accept, policy apply (the first apply, 4.4, and the apply station's step until the driver
+   performs it), landing (item.land, likewise), principal add, replica reset (replica.diverged: satelle pull --reset
+   is a person's act, 7, factory.RecordDivergence), hub retire (satelle hub unseed --restore), invitations and grants
+   are refused at the hub unless the credential is a person's sign-in (or that person's own device grant), with the
+   role the act needs. Locally, with no
    hub, they stay attribution (15.4).
 5. **Default deny.** The hub authorises every /v1 command by a table of (command, credential kind, role, scope) before
    applying it; a command missing from the table is refused. The table is in the help and a test walks every operation
@@ -1585,12 +1649,14 @@ the rule becomes enforced.
 
 | Commands (/v1 today, plus those 09 and 11 add) | Lease credential (agent session, one item) | Driver credential (role driver) | Person sign-in |
 |---|---|---|---|
-| lease.check, renew, bind, renew.bound, push, pushed, push.diverged, present, request.ask, fault.record | own item and live epoch only | lease.check and renew only, for leases it dispatched and train leases it holds | own interactive lease only (satelle open) |
+| lease.check, renew, bind, push, pushed, push.diverged, present, request.ask, fault.record | own item and live epoch only | lease.check and renew only, for leases it dispatched and train leases it holds | own interactive lease only (satelle open) |
+| renew.bound | refused (factory.RenewBound refuses a dispatched lease: the driver renews those with renew) | refused | own interactive lease only, from the session bound to it |
 | claim (naming the agent principal it is for), worktree, release, session.launch, session.state, lease.orphan | refused | for leases it dispatched (claim checks the agent's station role) | the same for their own interactive lease (satelle open) |
-| agent.selected, agent.unavailable, agent.recovered (01, 03), lease.lapse, driver.wait, driver.hold, gate results, verdicts, rebase records, run adoption, driver.claim/renew/release (11), train.open/claim/step, item.land, the apply station's step | refused | yes; the primary-only ones carry the driver epoch (22.1) | refused |
-| observe, replica.diverged | own item, or its own replica | yes | yes |
+| agent.selected, agent.unavailable, agent.recovered (01, 03), lease.lapse, driver.wait, driver.hold, gate results, verdicts, rebase records, run adoption, driver.claim/renew/release (11), train.open/claim/step | refused | yes; the primary-only ones carry the driver epoch (22.1) | refused |
+| item.land, policy.apply naming an item (the land and apply stations' steps, 13) | refused | refused until a story makes the driver perform them; then only under a live lease it holds on that item | role owner (satelle land; policy apply with SATELLE_ITEM) |
+| observe | own item only | yes | yes |
 | story.new | refused | follow-up stories the driver opens (12.1) | role intake |
-| story.done, story.close, story.cancel, request.answer, park, unpark, classify, advisory.accept, policy.apply (the person's first apply, 4.4), principal.add, token.add/rm/ls, invitations, grants | refused | refused (classify only for the screener's verdict, once the screener exists, 15.2) | role as each requires (token.* owner only) |
+| story.done, story.close, story.cancel, request.answer, park, unpark, classify, advisory.accept, policy.apply naming no item (the first apply, 4.4), principal.add, token.add/rm/ls, replica.diverged, hub.retire, invitations, grants | refused | refused (classify only for the screener's verdict, once the screener exists, 15.2) | role as each requires (token.*, hub.retire and policy.apply owner only; replica.diverged any person) |
 
    attach, msg.send, resume and escape are not /v1 operations today (hub/protocol.go); each gets its row in the story
    that adds it, and until then the default deny refuses it.
@@ -1614,8 +1680,20 @@ the rule becomes enforced.
    (setgid, 2770): serve writes the session's lease file, prompt, generated harness settings and lease credential into
    it (0640), and the session's satelle commands and hooks keep their own replica, outbox and hook state there
    (SATELLE_RUNTIME names it) and talk to the hub with SATELLE_HUB and SATELLE_TOKEN_FILE. Serve's runtime/ and
-   hubs.toml are 0700 and 0600 under serve's user. The agent user reads the control checkout (git show at the applied
-   revision), writes the worktree, and pushes story branches with its own forge credential, scoped to story branches
+   hubs.toml are 0700 and 0600 under serve's user. Story workspaces change shape too. Today each is a linked worktree
+   of the member checkout (gitx.EnsureWorktree runs git worktree add), so a commit in it writes objects, index and refs
+   into the member checkout's .git, and serve runs git against that .git (gate runs in detached checkouts,
+   gate/command.go; rebase, driver/rebase.go; trains, driver/train.go). The agent user could not commit there unless
+   that .git were writable by it, and if it were, the agent could set core.fsmonitor, core.sshCommand or a hook that
+   serve's next git command runs as serve. So with separation each session's workspace is a standalone clone with its
+   own .git, made through run_as as the agent user from the member's origin and brought to the hub's recorded pushed
+   revision at each dispatch (as EnsureWorktree does for a worktree today). The member and control checkouts stay
+   read-only to the agent user. Serve never runs git in an agent-owned clone (Git's safe.directory check refuses
+   another user's repository, and serve does not widen it): what it does with a story's revision (gates, rebase,
+   trains) it does in its own worktrees after fetching the pushed branch from origin, never from the clone, and its
+   checks of the session's tree (reconcile, treeSafe, cleanAt in driver/) run through run_as as the agent user. A
+   member with no origin cannot be separated, and doctor says so. The agent user reads the control checkout (git show
+   at the applied revision) and pushes story branches with its own forge credential, scoped to story branches
    (Level 1). Separation needs a hub over /v1: on a local file hub the sessions would have to write serve's state.json,
    so serve refuses the setting there and doctor reports attributable only. Sessions share the one agent user, so a
    session can read another live session's lease credential; that acts only as an agent on another item's live lease
@@ -1640,3 +1718,8 @@ the rule becomes enforced.
   transition, at the cost of user management per dispatch.
 - *The agent user in agents.toml.* Tracked substrate is Level 2 and shared by every machine; who runs sessions on a
   host is that host's setting.
+- *Linked worktrees for separated sessions* (round 1). A linked worktree shares the member checkout's .git, so the
+  agent user either cannot commit or can plant configuration and hooks that serve runs.
+- *Refusing land and the station's apply to a person* (round 1's table). The driver performs neither yet, so Kaikaku
+  would stop; they stay the owner's acts until a story moves them to the driver under a lease.
+- *Requiring every agent fault to name a gate* (round 1). Stations with no gates could report nothing.

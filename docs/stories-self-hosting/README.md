@@ -74,10 +74,12 @@ Preconditions outside this set: docs/stories-login/06 (lease credentials) before
    hub init it holds a blank ledger and a plain seed is refused. Recommendation: check with satelle hub seed --check
    (story 15); if blank, use --replace-blank rather than destroying the Fly volume (a Level 0 act needing deploy
    credentials).
-2. **Which paid backups does the owner declare?** A Claude Code quota is per account, so another model on the same
-   subscription is no backup; an Anthropic API key and the Gemini CLI cost money. Recommendation: declare gemini-cli
-   as gemini's backup now (reviews are short, and the overnight stall is today's cost); leave claude without a backup
-   until 01's records show how often performers hit quota, then decide on claude-api with a monthly cap.
+2. **Which backups does the owner declare?** Answered for gemini (owner, 2026-12-16): agy's quota and session expiry
+   are a present risk, so gemini's backup is gemini-grok, the grok CLI running gemini-4-neon at high reasoning effort
+   (family google; the "no gpt or grok models" rule is about models, not the harness; SPEC 22.3). A Claude Code quota
+   is per account, so another model on the same subscription is no backup, and an Anthropic API key costs money.
+   Recommendation: leave claude without a backup until 01's records show how often performers hit quota, then decide
+   on claude-api with a monthly cap; further entries can be chained in either backup list.
 3. **Lease length on a hosted hub.** 300s means an outage over about 200s stops sessions. Recommendation: keep 300s,
    record outages (12), and raise it by a process item only if the records show outages between 200s and 15m.
 4. **May a performer fall back to another family?** Recommendation: yes, under 22.3 decision 4; in this factory it
