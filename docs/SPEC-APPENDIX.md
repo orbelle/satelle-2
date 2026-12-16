@@ -803,7 +803,7 @@ a freeze.
 
     cmd/satelle/       binary satelle: the CLI, serve (local hub and driver), work, tui, hooks
     cmd/satelle-dev/   binary satelle-dev: signed-out page, auth, /account, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
-    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics rendered at build time (SPEC 17.4.2)
+    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics read from help/ (SPEC 17.4.2)
     kernel/            workflow interpreter, Diagnose, validate errors and advisories (no I/O)
     ledger/            store, events, hash chain, snapshot fold, blobs (from factory/store.go)
     protocol/          /v1 types, handler, client, credentials, protocol version (from pool/)
@@ -812,13 +812,13 @@ a freeze.
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
-    site/              satelle-site only: page handlers and the build-time help render
+    site/              satelle-site only: page handlers; the docs pages render help/'s topics
     web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site
 
 Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/ or site/; cmd/satelle-dev
 imports nothing under driver/, gate/, hook/, gitx/, tui/ or site/; cmd/satelle-site imports only site/, web/assets/
-and the standard library (the help text is generated into site/ at build time), so it can hold no ledger, session or
-secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
+and the standard library, plus help/ for the one embedded copy of the help text (help/ itself imports only the
+standard library, so it brings text and nothing else), so it can hold no ledger, session or secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
 them), so a protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
 its handler becomes protocol/.
 

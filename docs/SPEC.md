@@ -969,8 +969,8 @@ cmd/satelle-server-2 is folded into the two servers below.
   alone opens the local store and does everything except unattended work (dispatch, gate runs after done, timed
   sweeps of waits and leases, the candidate trigger), which runs only while serve runs. With several machines,
   serve runs on the factory host.
-- **satelle-site, the public site** (its own binary, decision 17): landing, product and docs pages generated from
-  the satelle help topics at build time, and a sign-in link to the server. Public and stateless: no secrets, no
+- **satelle-site, the public site** (its own binary, decision 17): landing, product and docs pages, the docs
+  rendered from the satelle help topics' embedded text, and a sign-in link to the server. Public and stateless: no secrets, no
   database, no sessions, no cookies. Its own Fly app (satelle-2-site) and its own lightweight workflow (build, link
   check, page render check, deploy on land), so a public-page change never restarts the hub. Final domain
   satelle.dev (17.4.2).
@@ -985,7 +985,7 @@ cmd/satelle-server-2 is folded into the two servers below.
   single repository is a factory of one, so there is no second model (17.4.1).
 
 Appendix J gives the packages and binaries; a test keeps server-only packages out of satelle and the driver, gate and
-hook packages out of satelle-dev, and everything but web/assets and the rendered help topics out of satelle-site.
+hook packages out of satelle-dev, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
 Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-dev on
 satelle-dev/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
 version; an incompatible major is refused with the reason, and CI runs each binary against the other at this commit
@@ -1310,7 +1310,7 @@ cutover.
 |---|---|---|
 | / | Landing | What Satelle does in two sentences (gates and the ledger; Jidoka and Kaikaku in one line each); the install command with a copy button; the MCP URL (<server>/mcp) for an AI client; a Sign in link to the server; links to Product, Docs and GitHub |
 | /product | Product | How a factory works: members, workflows, stations and gates, the ledger, the Andon cord, satelle tui for local activity and the web for lists and history; what changed from 1.x |
-| /docs, /docs/<topic> | Docs | The satelle help topics (help/), generated at build time from the same text satelle help prints, so there is one source; links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
+| /docs, /docs/<topic> | Docs | The satelle help topics (help/), rendered from the same embedded text satelle help prints (the site imports help/, a standard-library-only package, so there is one source and no generated copy); links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
 
 The site knows the server's base URL only as start configuration (SATELLE_SITE_SERVER_URL), checked at start by the
 rule server.Base applies to SATELLE_DEV_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
@@ -1712,7 +1712,7 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 |---|---|---|---|
 | Landing page | satelle.dev home with install command, MCP URL, recorded session replay | The site (satelle-site, decision 17): / with install, MCP URL, a sign-in link to the server; /product | Designed (01, 01b) |
 | Install page | /install | Folded into the site's /docs (start topic) and the landing install command | Designed (01) |
-| Docs | /docs page | The site's /docs, generated at build time from satelle help topics, links repository docs | Designed (01) |
+| Docs | /docs page | The site's /docs, rendered from the satelle help topics (help/), links repository docs | Designed (01) |
 | Blog | /blog with six posts | Not carried in the first version | Later |
 | Sign-in | WorkOS, /login, browser session | Clerk through the server's own authorization server; /sign-in with a checked return path | Kept (17.3); return path designed (01c) |
 | Sign-out | /logout | POST /sign-out with CSRF and Origin checks, revoking the browser session | Designed (01c) |
