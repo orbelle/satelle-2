@@ -289,6 +289,11 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, err)
 	}
 	e := env.Event(col.Hash)
+	// The hash covers the canonical form: bytes that decode to the same
+	// event in another encoding, or with anything after it, were rewritten.
+	if !bytes.Equal(canonical, e.Canonical()) {
+		return Event{}, fmt.Errorf("ledger: event %d: its stored bytes are not its canonical form: changed outside Satelle (tampering)", col.Sequence)
+	}
 	if col.Evidence = e.Evidence; e != col {
 		return Event{}, fmt.Errorf("ledger: event %d: its columns do not match its canonical bytes: changed outside Satelle", col.Sequence)
 	}
@@ -546,7 +551,7 @@ func (s *SQLiteStore) checkStaleFile() error {
 	if err != nil {
 		return fmt.Errorf("ledger.db: %w", err)
 	}
-	if hub == "" || hub != file.HubID || fileHead.Seq == 0 || at != fileHead.Hash {
+	if hub == "" || hub != file.HubID || fileHead.Seq == 0 || fileHead.Hash == "" || at == "" || at != fileHead.Hash {
 		return fmt.Errorf("%s holds two ledgers: state.json (hub %s, head %d %s) and ledger.db (hub %s, head %d %s), and state.json's chain is not a prefix of ledger.db's; Satelle refuses to start until a person keeps one and moves the other aside",
 			s.Dir, file.HubID, fileHead.Seq, fileHead.Hash, hub, head.Seq, head.Hash)
 	}

@@ -337,7 +337,11 @@ func checkIntegrity(s *State) error {
 func createState(dir string, s *State) (*Factory, error) {
 	var store LedgerStore = NewFileStore(dir)
 	if useSQLite(dir) {
-		if hasSQLite(dir) {
+		// Either ledger counts: opening ledger.db beside an unmigrated
+		// state.json would create an empty database next to it.
+		if exists, err := HasLedger(dir); err != nil {
+			return nil, err
+		} else if exists {
 			return nil, fmt.Errorf("factory %s already exists: %w", dir, ErrStaleHead)
 		}
 		db, err := sharedSQLite(dir)

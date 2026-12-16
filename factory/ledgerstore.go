@@ -264,13 +264,12 @@ func openShared(dir string) LedgerStore {
 
 // moved reports whether a file store's ledger was imported into ledger.db
 // after the store was chosen: a process that waited on the lock through
-// the import continues on ledger.db.
+// the import continues on ledger.db. ledger.db alone decides it: an import
+// that stopped after installing ledger.db but before renaming state.json
+// leaves both, and the SQLite store then reports state.json stale (AC7)
+// instead of this process committing to the file and diverging from it.
 func moved(dir string) bool {
-	if !hasSQLite(dir) {
-		return false
-	}
-	_, err := os.Lstat(filepath.Join(dir, "state.json"))
-	return errors.Is(err, os.ErrNotExist)
+	return hasSQLite(dir)
 }
 
 // read runs fn on the verified State at the head, under the file store's

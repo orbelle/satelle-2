@@ -453,6 +453,25 @@ func TestSQLiteRefusesAChangedLedger(t *testing.T) {
 		}
 		refused(t, dir, "event 3")
 	})
+	// The hash covers the canonical form, so bytes that decode to the same
+	// event but are not that form were rewritten.
+	for name, edit := range map[string]string{
+		"trailing bytes after an event": "UPDATE events SET canonical = CAST(canonical || ' ' AS BLOB) WHERE seq = 3",
+		"an event re-encoded":           "UPDATE events SET canonical = CAST(replace(canonical, '\"seq\":', '\"seq\": ') AS BLOB) WHERE seq = 3",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _ := setup(t)
+			db := rawDB(t, dir)
+			dropTriggers(t, db, "events_no_update")
+			if _, err := db.Exec("UPDATE meta SET verified = 0"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(edit); err != nil {
+				t.Fatal(err)
+			}
+			refused(t, dir, "event 3")
+		})
+	}
 	t.Run("the head row's state", func(t *testing.T) {
 		dir, _ := setup(t)
 		db := rawDB(t, dir)
@@ -678,6 +697,31 @@ func TestBothLedgersInARuntime(t *testing.T) {
 			t.Fatalf("notices: %q", notices.String())
 		}
 	})
+	t.Run("a head ahead of ledger.db with no hash is not a prefix", func(t *testing.T) {
+		var st State
+		if err := json.Unmarshal(file, &st); err != nil {
+			t.Fatal(err)
+		}
+		last := st.Events[len(st.Events)-1]
+		last.Sequence, last.Prev, last.Hash = head.Seq+100, last.Hash, ""
+		st.Events = append(st.Events, last)
+		b, err := json.Marshal(&st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(filepath.Join(dir, "state.json"))
+		store, err := OpenSQLite(dir)
+		if err == nil {
+			store.Close()
+			t.Fatal("opened beside a state.json ahead of ledger.db")
+		}
+		if !strings.Contains(err.Error(), "refuses to start") || !strings.Contains(err.Error(), fmt.Sprintf("head %d", head.Seq+100)) {
+			t.Fatalf("%v", err)
+		}
+	})
 	for name, path := range map[string]string{"another hub": "", "a diverged chain": filepath.Join(other, "state.json")} {
 		t.Run(name, func(t *testing.T) {
 			if path == "" {
@@ -711,6 +755,74 @@ func TestBothLedgersInARuntime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// AC1, AC6, AC7: init on a runtime still holding state.json refuses before
+// creating ledger.db, so the next open still imports the file.
+func TestInitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
+	notices := sqliteRuntimes(t)
+	dir := newRuntime(t)
+	SQLiteRuntimes = false
+	if _, err := InitOwned(dir, "app", testOwner); err != nil {
+		t.Fatal(err)
+	}
+	SQLiteRuntimes = true
+	if _, err := InitOwned(dir, "app", testOwner); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("init beside state.json: %v", err)
+	}
+	if hasSQLite(dir) {
+		t.Fatal("init beside state.json created ledger.db")
+	}
+	if _, err := Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !hasSQLite(dir) || !strings.Contains(notices.String(), "moved the ledger") {
+		t.Fatalf("the next open did not import state.json: %q", notices.String())
+	}
+}
+
+// AC6, AC7: a process that chose the file store and then waited on the lock
+// through an import that stopped after installing ledger.db, but before
+// renaming state.json, commits to ledger.db and leaves state.json alone.
+func TestWaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
+	sqliteRuntimes(t)
+	dir := newRuntime(t)
+	SQLiteRuntimes = false
+	if _, err := InitOwned(dir, "app", testOwner); err != nil {
+		t.Fatal(err)
+	}
+	SQLiteRuntimes = true
+	if _, err := Open(dir); err != nil { // imports state.json
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(filepath.Join(dir, "state.json.migrated"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The interrupted import: ledger.db installed, state.json not renamed.
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), file, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := sharedSQLite(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.headMark()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file store stands for the store this process chose before ledger.db
+	// appeared.
+	waiter := &Factory{Dir: dir, Store: NewFileStore(dir)}
+	if err := grantDeveloper(waiter, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "state.json")); err != nil || !bytes.Equal(b, file) {
+		t.Fatalf("the waiter wrote state.json: %v", err)
+	}
+	if after, err := store.headMark(); err != nil || after.Seq != before.Seq+1 {
+		t.Fatalf("ledger.db head %+v after %+v: %v", after, before, err)
 	}
 }
 
