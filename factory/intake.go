@@ -270,13 +270,13 @@ type storyContent struct {
 	Body string `json:"body"`
 }
 
-// legacyDigest is the format 1 digest a story without tags or category was
-// raised with before format 2: the JSON of the StoryFile struct of that day,
-// whose Intent and Acceptance were its ## Intent and ## Acceptance sections
-// (headings compared in lower case, the first of each). A labelled story
-// cannot have been raised then, so it has none.
+// legacyDigest is the format 1 digest a story without tags, category or risk
+// was raised with before format 2: the JSON of the StoryFile struct of that
+// day, whose Intent and Acceptance were its ## Intent and ## Acceptance
+// sections (headings compared in lower case, the first of each). A labelled
+// story, or one with a risk, cannot have been raised then, so it has none.
 func (st StoryFile) legacyDigest() (string, bool) {
-	if len(st.Tags) > 0 || st.Category != "" {
+	if len(st.Tags) > 0 || st.Category != "" || st.Risk != "" {
 		return "", false
 	}
 	if st.Member == "" {

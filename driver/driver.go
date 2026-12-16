@@ -1088,7 +1088,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 
 	// The context, also the prompt (SPEC 8.2), recorded as a blob.
 	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station,
+	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
 		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
 	if brief.Situation == Resume {
 		brief.LogTail = logTail(d.previousLog(before, id, epoch))
