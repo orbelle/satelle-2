@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -279,4 +280,5 @@ type Factory struct {
 	// factory/storetest). Nil in production.
 	EventClock func() time.Time
 	Entropy    io.Reader
+	Blobs      blobstore.Store
 }
