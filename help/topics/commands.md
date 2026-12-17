@@ -249,7 +249,9 @@ Intake
     satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE, or with
                                                    [stories] keep_files = false removes FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
-                                                   supersedes open story ID or an open story depends on it
+                                                   supersedes open story ID or an open story depends on it; an
+                                                   agent's story with origin = "improvement" waits parked in the
+                                                   inbox naming the limit instead
     satelle story archive [--dry-run] [--raised] [ID...]
                                                    delete the files of done and cancelled stories the ledger
                                                    holds, or with --raised of every raised story (one line each;
@@ -444,7 +446,20 @@ Read
                                                    stations and land status with the land output (its text when
                                                    the blob is on this machine). An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, running,
-                                                   member, main, ahead, state current|behind|unknown, why)
+                                                   member, main, ahead, state current|behind|unknown, why); flow:
+                                                   open (active plus backlog) against [flow] open_limit, the
+                                                   oldest item in progress and in backlog, velocity over [flow]
+                                                   window (done and raised per day, median raise to done) with
+                                                   complexity per done story (rework rounds, stations revisited,
+                                                   files and lines), stale items past [flow] stale_age with their
+                                                   recovery, and the substrate bytes every session receives
+    satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
+                                                   per station the items waiting and the oldest wait, median dwell
+                                                   and visits over [flow] window (all time without one) and returns
+                                                   to rework by the gate that caused them; for each host slot its
+                                                   holder and every waiter with how long it has waited. --since
+                                                   (a time such as 2026-12-17 or RFC 3339, or an applied policy
+                                                   revision) shows each measure before and after that point
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]

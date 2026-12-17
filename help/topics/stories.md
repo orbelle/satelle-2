@@ -38,7 +38,9 @@ the limit and the count, records flow.deferred with the file's path and content 
 unchanged. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
 story names in its dependencies are raised as with no limit. satelle status lists the deferred files still
 waiting, oldest first; raise one with story new FILE once stories are done or cancelled below the limit
-(satelle help workflows).
+(satelle help workflows). An agent's story with origin = "improvement" at the limit is raised and waits parked in
+the inbox, its hold naming the limit; a person unparks it (satelle unpark ID). The raised and done rates satelle
+status shows never refuse anything.
 
 The story's shape is substrate, not kernel. Every ## section becomes a field named after its heading in lower
 case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.

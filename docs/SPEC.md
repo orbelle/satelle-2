@@ -944,6 +944,50 @@ named by jidoka.correction (idempotent per open signature), linking every faulte
 acceptance requires a change at the responsible station and a regression check that replays the original input
 and stops it at the source. With jidoka.correction unset, the count is reported and validate advises no-process-route.
 
+### 12.5 Kaizen: one improvement review per done story, and flow measured and limited
+
+Owner (2026-12-17): "As per Toyota processes, there is a review for improvements post every story done. The output
+needs to be critically reviewed and ensure that story create rate is not higher than the story complete rate", and
+the balance is a limit on open work, not a brake; velocity and complexity are the factory's new measures, and a
+bottleneck must be report data the orchestrator reads live, changes and sees improve. Jidoka stops abnormal work and
+Kaikaku changes the process as governed work; Kaizen is the small improvement after every story. The review, its
+filter and the limits are substrate (satelle.toml `[kaizen]` and `[flow]`); the kernel only measures and records,
+and holds no default for any of them.
+
+**The review.** When a story reaches done under a policy whose `[kaizen]` names a skill, the kernel records
+`improvement.due` in the same transaction. satelle serve then gives one agent of `[kaizen] roster`, cold and in an
+empty directory, only that story's own ledger record: its events, its time per station, its rework rounds and the
+costs its events show (a gate's findings, a gate or driver wait, a hold, an observed refusal), each with its
+signature. The agent prints one JSON finding, recorded on the story as `improvement.finding`: nothing to change, or
+one proposal naming the recurring cost it removes as a signature and citing the story's events as evidence. The
+signature reuses 12.4's: sha256(workflow, station, gate, sorted finding IDs) for gate findings, and
+sha256(workflow, station, source, gate, cause) for a wait, hold or refusal. A proposal whose evidence is not the
+story's own, or a reply outside the contract, is recorded as `improvement.failed`. **The review never holds the
+story**: the story is done when it reaches done; a failed run is `improvement.failed`, an unavailable agent
+`improvement.wait` (once per cause, retried), and no item or station waits on a review: one starts only while a
+`[driver] max_reviewers` slot is free, and judge and approval reviews never queue behind it.
+
+**The filter.** A proposal whose signature matches an open story with origin improvement is merged into it
+(`improvement.merged` on that story, with the finding and its evidence) and not raised. Otherwise it is raised only
+when the signature appears in at least `[kaizen] repeat` done stories' records (`improvement.raised`, the story with
+origin improvement, category process and tag kaizen, its signature and evidence, on `[kaizen] workflow` for `member`
+or the reviewed story's member, through the inbox like any story); below that it is `improvement.dropped` with the
+count; at the open limit it is `improvement.deferred`. An agent's `satelle story new` with origin improvement at the
+limit is raised parked in the inbox, its hold naming the limit; a person's is raised as with no limit (5).
+
+**Flow.** From ledger events alone the kernel computes, over `[flow] window`: stories raised and done per day and
+the median time from raise to done; per station the median dwell and visits and the returns to rework by the gate
+that caused them; per done story its complexity (rework rounds, stations visited more than once, and the files and
+lines its last presentation changed, read from the member's Git); and at any time the open count (active plus
+backlog, backlog being the inbox and a workflow's start station) against `[flow] open_limit`, the age of the oldest
+item in progress and in backlog, the items waiting at each station with the oldest wait, and each host slot's
+holder with every waiter and how long it has waited. An item in backlog or in progress longer than `[flow]
+stale_age` is listed stale with its recovery (cancel or park in backlog; resume or recover in progress); nothing is
+closed or cancelled automatically. satelle status, status --json and satelle tui show them with the size in bytes
+of the substrate every session receives (the composed constitution per member, 22.2); `satelle flow [--json]
+[--since REV_OR_TIME]` gives the orchestrator the per-station report live, and with --since each measure before and
+after a time or an applied policy revision, so a change's effect is read. The rates never refuse anything.
+
 ## 13. Kaikaku
 
 Process files (control repo .satelle/** and harness wiring in every member) change only through items on a
@@ -1056,6 +1100,8 @@ views (example in A.7):
 One toggle: mine (stories I raised, requests to my roles) or all. The view writes only answers and classifications.
 satelle tui --json writes the same model as NDJSON, a frame per change (A.7); status --json prints one. Any other
 monitor (a Herdr mod, the satelle.dev web UI) wraps this output and the answer command, never its own read model.
+Both views carry the flow of 12.5 (open work, velocity, complexity, stale items and substrate bytes); satelle flow
+is its per-station report.
 The tui is the local activity and schedule view; the web UI shows the same frame on a factory's home page and adds
 what the tui leaves out: the whole story list, item detail and ledger history (17.4.3).
 
@@ -1877,7 +1923,7 @@ Appendix L lists every command. Groups: setup (init, install, member, pack, vali
 init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent, an agent's story new subject to the
 limit on open work, 5; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
-(open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
+(open, answer, resume, cancel, escape, classify), read (tui, status, flow, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
 (17.3). satelle story import-1x (the owner) imports 1.x stories into the factory once (17.4.7); satelle story export-1x writes
 the file from 1.x's MCP read tools, and satelle migrate-1x member|self|control|restore|list|parked moves a repository off 1.x

@@ -64,6 +64,7 @@ type StoryFile struct {
 	// limit on open work. It is a flag of the command, never front matter.
 	Superseding string `toml:"-" json:",omitempty"`
 	Park        bool   `toml:"-" json:",omitempty"`
+	inboxWhy    string
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
@@ -589,7 +590,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	var r Result
 	var deferral *DeferredError
 	err := f.update(func(s *State) error {
-		r, deferral = Result{}, nil // a stale-head retry starts over (transact)
+		r, deferral, st.inboxWhy = Result{}, nil, ""
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
@@ -642,7 +643,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		deferred, err := s.checkOpenLimit(actor, st)
+		deferred, err := s.checkOpenLimit(actor, &st)
 		if err != nil {
 			return err
 		}
@@ -693,6 +694,8 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)
+	case st.inboxWhy != "":
+		s.parkInbox(actor, it, st.inboxWhy)
 	case st.Park:
 		s.parkAtSubmission(actor, it)
 	case workflow != "":
@@ -736,7 +739,7 @@ func markDone(s *State, actor string, it *Item, revision string) {
 	if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
 		it.Route = Route(flow)
 	}
-	s.record(actor, "story.done", it.ID, it.Station, mustJSON(map[string]string{
+	s.record(actor, OpStoryDone, it.ID, it.Station, mustJSON(map[string]string{
 		"origin": OriginBootstrap, "revision": revision, "recorded_by": "owner"}))
 }
 

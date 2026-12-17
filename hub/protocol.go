@@ -79,11 +79,12 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented   *factory.Presentation `json:"presented,omitempty"`
-	Warning     string                `json:"warning,omitempty"`
-	Wrote       bool                  `json:"wrote,omitempty"`
-	Unavailable *factory.Unavailable  `json:"unavailable,omitempty"`
-	Results     []factory.CheckResult `json:"results,omitempty"`
+	Presented   *factory.Presentation       `json:"presented,omitempty"`
+	Warning     string                      `json:"warning,omitempty"`
+	Wrote       bool                        `json:"wrote,omitempty"`
+	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
+	Results     []factory.CheckResult       `json:"results,omitempty"`
+	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
 }
 
 type Command struct {

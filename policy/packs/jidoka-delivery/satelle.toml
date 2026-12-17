@@ -24,3 +24,14 @@ mode = "observe"
 repeat = 2
 window = "14d"
 refusals = 3
+
+[flow]
+open_limit = 50
+window = "14d"
+stale_age = "14d"
+
+[kaizen]
+skill = "kaizen-review"
+roster = "kaizen"
+repeat = 2
+workflow = "delivery"
