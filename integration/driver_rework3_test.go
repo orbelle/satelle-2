@@ -224,15 +224,19 @@ func TestALingeringPerformerYieldsItsSlotToTheReview(t *testing.T) {
 func TestAFastAgentUnderASlowManagerAcknowledgement(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, true)
-	writeFile(t, filepath.Join(x.agentDir, "manager-delay"), "6")
+	hold := filepath.Join(x.agentDir, "manager-hold")
+	writeFile(t, hold, "")
 	id := x.story(t, "fast agent", "broken-once")
 	p := x.inProcess(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() { cancel(); p.d.Wait() }()
-	s := p.sweepUntil(t, ctx, "the rework", 60*time.Second, func(s *factory.State) bool {
+	p.sweepUntil(t, ctx, "the return while the start is unacknowledged", 60*time.Second, func(s *factory.State) bool {
+		return seqOf(s, id, factory.OpDriverWait, func(e factory.Event) bool { return strings.Contains(e.Evidence, "still being started") }) != 0
+	})
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	p.sweepUntil(t, ctx, "the rework", 60*time.Second, func(s *factory.State) bool {
 		return claimsOf(s, id) == 2 && s.Items[id].Station != "code"
 	})
-	if seqOf(s, id, factory.OpDriverWait, func(e factory.Event) bool { return strings.Contains(e.Evidence, "still being started") }) == 0 {
-		t.Fatalf("the story was not returned while its start was unacknowledged\n%s", p.log.String())
-	}
 }

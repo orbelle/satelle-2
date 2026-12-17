@@ -185,7 +185,7 @@ func TestImportFiles(t *testing.T) {
 	if err != nil || n != (ImportCounts{Accounts: 1, Bindings: 1, Tokens: 4, Sessions: 1, Codes: 1, Grants: 3, Refresh: 1}) {
 		t.Fatalf("AC4: import: %+v %v", n, err)
 	}
-	if n.String() != "1 accounts, 1 bindings, 4 tokens, 1 sessions, 1 codes, 3 grants, 1 refresh tokens" {
+	if n.String() != "1 accounts, 1 bindings, 4 tokens, 1 sessions, 1 codes, 3 grants, 1 refresh tokens, 0 invitations" {
 		t.Errorf("AC4: counts %q", n)
 	}
 	if at, ok, err := s.Imported(); !ok || err != nil || !at.Equal(c.t) {

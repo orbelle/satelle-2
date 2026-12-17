@@ -570,6 +570,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		s.Policy.OpenLimit = proc.OpenLimit()
+		s.Policy.DropStoryFiles = !proc.KeepStoryFiles()
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version

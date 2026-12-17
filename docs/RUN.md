@@ -403,6 +403,38 @@ cancelled below the limit, `satelle story new FILE` raises one. `satelle
 validate` refuses zero, a negative or a non-integer value at
 `flow.open_limit`. The kernel holds no default limit.
 
+### Choose where a story lives
+
+A story is a file you write before it is raised; after it is raised, the
+ledger holds it whole (front matter, every section, its criteria, the path it
+was raised from and the digest of its content), so the file is a copy. The
+applied policy's `[stories]` table says whether that copy stays (before the
+first apply, the working tree's `satelle.toml` is read):
+
+```toml
+# .satelle/satelle.toml
+[stories]
+keep_files = false   # the ledger is the only copy; absent or true keeps files
+```
+
+- `keep_files` absent or true: `satelle story new FILE` writes the minted id
+  back into FILE, which stays in the repository (commit it) before and after
+  the story finishes, until `satelle story archive` removes it.
+- `keep_files = false`: after it is raised, a story lives only in the ledger.
+  `satelle story new FILE` writes the id into no file and removes FILE from
+  the working tree (a file outside the checkout is left as it is); it prints
+  the id on stdout and, on stderr, the path removed and `satelle story export
+  ID`. When a story is done or cancelled, `satelle serve` removes any file
+  still holding it from the control checkout in its next sweep and records
+  `story.file.removed` naming the path. `satelle factory doctor` lists the
+  tracked files that still hold raised stories and names one command,
+  `satelle story archive --raised`, which removes them. Commit the removals
+  yourself.
+
+`satelle story export ID` writes the story out as raised: it carries the id,
+its content has the digest the ledger recorded, and `satelle story new` refuses
+it as already raised.
+
 ## Start the first host of a factory whose substrate is tracked
 
 A factory whose Satelle 2 substrate was written and reviewed before any

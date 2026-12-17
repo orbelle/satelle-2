@@ -27,7 +27,15 @@ var File = Harness{
 			auth["mallory"] = auth["bob"]
 		})
 	},
+	TamperManifest: func(t *testing.T, store factory.LedgerStore, id string) {
+		editFile(t, store, func(s map[string]any) {
+			s["Manifest"].(map[string]any)[id].(map[string]any)["Item"] = OtherDigest
+		})
+	},
 }
+
+// OtherDigest is the item digest a tamper hook writes into a manifest.
+const OtherDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // Mem is the harness of the reference store, run behind a cache.
 var Mem = Harness{
@@ -35,7 +43,10 @@ var Mem = Harness{
 	New:         func(*testing.T) factory.LedgerStore { return NewMemStore() },
 	TamperEvent: func(_ *testing.T, store factory.LedgerStore, seq uint64) { store.(*MemStore).TamperEvent(seq) },
 	TamperState: func(_ *testing.T, store factory.LedgerStore) { store.(*MemStore).TamperState() },
-	Cached:      true,
+	TamperManifest: func(_ *testing.T, store factory.LedgerStore, id string) {
+		store.(*MemStore).TamperManifest(id)
+	},
+	Cached: true,
 }
 
 func editFile(t *testing.T, store factory.LedgerStore, edit func(map[string]any)) {
