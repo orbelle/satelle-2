@@ -251,6 +251,7 @@ func installClaude(w io.Writer, root, binary string) error {
 		fmt.Fprintf(w, "Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", binary, hook.PinFile(root))
 	}
 	fmt.Fprintf(w, "Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
+	fmt.Fprintln(w, hook.Containment("claude", hook.ClaudeSettings(root)...).Line())
 	reportBinary(w, hook.ResolveBinary(root))
 	reportIgnored(w, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {

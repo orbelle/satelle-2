@@ -109,7 +109,7 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 				it.Train = t
 				it.Rejections = nil
 			}
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure:
+		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure, it.Hold.Obligation == Containment:
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}

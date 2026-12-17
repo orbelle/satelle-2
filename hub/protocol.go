@@ -300,6 +300,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("hub retire names the seeded head")
 		}
 		err = f.RetireHosted(actor, c.Seeded.Hub, factory.Head{Seq: c.Seeded.Head.Seq, Hash: c.Seeded.Head.Hash}, c.Host)
+	case factory.OpContainment:
+		_, err = f.HoldContained(id, n, c.Evidence)
 	case factory.OpTrainCleaned:
 		err = f.TrainCleaned(actor, id)
 	default:

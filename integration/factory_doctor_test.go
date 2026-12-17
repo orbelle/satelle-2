@@ -197,7 +197,57 @@ func (f *hostFixture) freshHost(dir string) string {
 type doctorJSON struct {
 	Host, OS, Arch, Version, Commit string
 	Checks                          []struct{ Check, Subject, Status, Detail, Fix string }
+	Boundary                        *struct {
+		Control, Runtime, Scratch string
+		Members                   []struct{ Name, Checkout, Worktrees string }
+	}
+	ShellContainment *struct {
+		Harness  string
+		Enforced bool
+		Remedy   string
+	} `json:"shell_containment"`
 }
+
+func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
+	f := newHostFixture(t)
+	f.hubHost()
+	checkout := f.freshHost("nuc")
+	host := filepath.Dir(checkout)
+	f.expect(2, checkout, "factory", "setup", "--clone")
+	local := filepath.Join(checkout, ".satelle", "members.local.toml")
+	body, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(host, "scratch")
+	writeFile(t, local, fmt.Sprintf("scratch = %q\n", scratch)+string(body))
+	report := f.doctorJSON(checkout, 1)
+	b := report.Boundary
+	if b == nil || b.Control != checkout || b.Runtime != filepath.Join(checkout, ".satelle", "runtime") || b.Scratch != scratch {
+		t.Fatalf("boundary: %+v", b)
+	}
+	members := map[string][2]string{}
+	for _, m := range b.Members {
+		members[m.Name] = [2]string{m.Checkout, m.Worktrees}
+	}
+	for _, name := range []string{"app", "lib"} {
+		if got := members[name]; got != [2]string{filepath.Join(host, name), filepath.Join(host, name+"-wt")} {
+			t.Errorf("member %s: %v", name, got)
+		}
+	}
+	if c := report.ShellContainment; c == nil || c.Harness != "claude" || !c.Enforced && c.Remedy == "" {
+		t.Errorf("shell containment: %+v", c)
+	}
+	if c := report.find("containment", "claude"); len(c) != 1 || c[0].Status == statusFailText {
+		t.Errorf("containment check: %+v", c)
+	}
+	_, text := f.satelle(checkout, "factory", "doctor")
+	if !strings.Contains(text, "the only paths a factory session may write: ") || !strings.Contains(text, scratch) {
+		t.Errorf("text form lacks the boundary:\n%s", text)
+	}
+}
+
+const statusFailText = "fail"
 
 func (f *hostFixture) doctorJSON(dir string, code int) doctorJSON {
 	f.t.Helper()

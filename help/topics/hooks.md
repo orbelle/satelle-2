@@ -17,7 +17,8 @@ With no applied policy the hooks do three things: context at session start (Sate
 see satelle help), one session.seen record per session, and print no decision (a printed allow would bypass the harness's own
 permission prompts). A missing binary, a crash or a timeout also prints no decision and appends a gap line. With a policy, pre-action refusal covers file-tool writes only (no lease, out of
 scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
-tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence.
+tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence, except at the factory
+boundary (BOUNDARY below), which is refused in every mode.
 
 CONSTITUTION. With an applied policy, the claude SessionStart hook gives Satelle's own lines, then the
 constitution a session of this checkout receives (satelle help constitution): the factory's, then the member's.
@@ -28,7 +29,8 @@ SessionStart delivered context to that session. If the control checkout cannot b
 policy is not read within the hook's budget (3 seconds), the context says so in one line, the hook gives no
 decision and the gap is recorded (hook.gap). A member checkout is found through the factory pointer that satelle
 member add, and every story worktree made from it, leave in its Git directory (satelle-factory.json): its hooks
-give context and record the session, and judge no write.
+give context, record the session and refuse a write outside the factory boundary in every mode (BOUNDARY), and
+judge no scope or lease rule on a write inside it.
 
 CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-start context a harness keeps (a
 number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
@@ -52,6 +54,42 @@ The session bound to a worktree's lease writes inside its station's scope with n
 files are written only by a process story: one bound to a workflow with an apply station whose station scope
 declares the path. .satelle/runtime/ and .git/ are refused to every file tool. Calls no check refuses, and Bash and
 Code Mode, print no decision in either mode: a printed allow would bypass the harness's own permission prompts.
+
+BOUNDARY. A factory's boundary is everything a session started in it may write: the control checkout, each member's
+checkout and worktree root (.satelle/members.local.toml), the factory's runtime and its declared scratch directory
+(scratch = "/abs/path" at the top of members.local.toml, for caches and temporary files); a session's own checkout is
+always inside it. satelle factory doctor --json prints it under "boundary". A file-tool write outside it is refused
+before it happens in every mode, observe included, for every session started in a factory checkout or worktree
+(bound to a story, unbound, or orchestrating), with rule outside-factory, the path and the boundary, and is recorded
+as refused. The boundary is not subject to observe promotion: observe exists to measure a check's false positives on
+work the factory governs before it may stop that work, and a write outside the factory is never such work; it reaches
+another factory or the host, where nothing Satelle records can undo it. An escape does not lift it. Inside the
+boundary every rule above (outside-checkout, protected-path, no-lease, unbound-session, outside-scope) keeps its mode.
+
+Shell writes are confined by the harness and the OS, never by reading the command text. satelle install --harness
+claude, under an applied policy, adds to .claude/settings.json a Satelle-owned sandbox block (sandbox.enabled true,
+sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, relative to the
+project root) and Read denies of the same two paths; it is listed in the manifest, checked for drift and removed by
+uninstall. Harness files committed before this block, still matching their policy, are not drift: they validate, and
+shell containment is reported not enforced until a process story reinstalls and commits them. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
+the runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, each an absolute
+path written //path, the form Claude Code reads as absolute in both sandbox paths and permission rules. Satelle sets
+no network rule: egress is outside the boundary's concern, and the harness's own network settings apply. So git
+clone, git -C, a build or a redirect writing outside the boundary fails in the sandbox, while ls, git log or git show
+on a path outside it still reads. Shell containment is reported enforced only when the sandbox can start (bubblewrap
+and socat on Linux) and the settings the session reads (.claude/settings.json, then .claude/settings.local.json, then
+the launch settings Satelle names in SATELLE_SETTINGS) leave sandbox.enabled true and allowUnsandboxedCommands false.
+Otherwise, or for a harness with no sandbox Satelle can configure (grok, pi, cursor), satelle doctor and the
+session-start context say that shell containment is not enforced and name what would enforce it. The after-action
+tripwire lists the entries beside the boundary's checkouts before and after each shell call (Bash, REPL; reads,
+searches and file tools are not watched) and skips the parent of the scratch directory and the host's temporary
+directories, where other processes create entries all the time; a new entry outside the boundary is recorded (rule
+outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle unpark once a
+person has undone the write), in every mode.
+
+A session started outside every factory (no factory checkout or worktree above its directory) is not governed: its
+hooks find no factory, refuse nothing and record nothing. Host setup and work across factories are done from such a
+session.
 
 PROMOTION. A harness moves to enforce by a process story whose revision sets its mode (SPEC 10.2). satelle validate,
 and so satelle policy apply, refuse that revision until the ledger holds that harness's observe evidence: at least

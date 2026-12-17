@@ -90,7 +90,7 @@ func TestInstallMergesIdempotentlyAndUninstallRemovesOnlyOurs(t *testing.T) {
 	if allow[0] != "Bash(ls *)" || allow[1] != "Bash(go test ./...)" || len(allow) != 2 {
 		t.Fatalf("allow = %v", allow)
 	}
-	if deny[0] != "Read(./.env)" || !contains(deny, "Bash(git push --force*)") || len(deny) != len(NeverDeny) {
+	if deny[0] != "Read(./.env)" || !contains(deny, "Bash(git push --force*)") || len(deny) != len(NeverDeny)+len(committedReadDeny) {
 		t.Fatalf("deny = %v (the user's own Read(./.env) overlaps and is left alone)", deny)
 	}
 	if cfg["model"] != "opus" || len(cfg["hooks"].(map[string]any)["PreToolUse"].([]any)) != 2 {
