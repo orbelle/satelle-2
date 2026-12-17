@@ -48,6 +48,7 @@ func endedWithin(ended <-chan struct{}, d time.Duration) bool {
 // reaches the rebase station (it runs without a lease) is stopped and
 // confirmed stopped before the driver merges main into the tree.
 func TestRebaseStopsALingeringSessionBeforeMerging(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	var ended <-chan struct{}
 	id, from := x.codedWith("Linger on", map[string]string{"linger.txt": "linger\n"}, "dev", false, func(id string, epoch uint64) {
@@ -87,6 +88,7 @@ func TestRebaseStopsALingeringSessionBeforeMerging(t *testing.T) {
 // round, no merge, the branch untouched) and updates the story once the
 // session has ended.
 func TestRebaseWaitsForAnInteractiveSessionOnTheTree(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepo(t)
 	var pid int
 	var ended <-chan struct{}
@@ -184,6 +186,7 @@ func (j runnerJudge) Judge(ctx context.Context, id string) (factory.Verdict, err
 // the new base, and the approval records it as the story's approved
 // revision for the release train.
 func TestRebaseBindsTheDownstreamReviewToTheMergedRevision(t *testing.T) {
+	t.Parallel()
 	x := rebaseRepoWith(t, rebaseReviewWorkflow, map[string]string{
 		".satelle/agents.toml": `[agents]
 author = { harness = "test", family = "A", launch = ["author", "{prompt}"] }

@@ -11,14 +11,13 @@ import (
 )
 
 func classifyCommand(args []string, g globals) error {
-	const usage = "usage: satelle classify EVENT (tp|fp)"
-	if len(args) != 2 || args[1] != "tp" && args[1] != "fp" {
+	const usage = "usage: satelle classify (EVENT|OBSERVATION) (tp|fp)"
+	if len(args) != 2 || args[1] != "tp" && args[1] != "fp" || args[0] == "" {
 		return errors.New(usage)
 	}
-	seq, err := strconv.ParseUint(args[0], 10, 64)
-	if err != nil {
-		return errors.New(usage)
-	}
+	// A chain sequence names a would_refuse event; anything else is the
+	// observation ID of a would_refuse in the hub's observation log.
+	seq, seqErr := strconv.ParseUint(args[0], 10, 64)
 	dir, _, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
@@ -36,6 +35,13 @@ func classifyCommand(args []string, g globals) error {
 			return refused(errors.New("cannot classify as a person under an item lease"))
 		}
 	}
+	if seqErr != nil {
+		if err := f.ClassifyObservation(actor, args[0], args[1]); err != nil {
+			return refused(err)
+		}
+		fmt.Printf("observation %s classified %s by %s\n", args[0], args[1], actor)
+		return nil
+	}
 	if err := f.Classify(actor, seq, args[1]); err != nil {
 		return refused(err)
 	}
@@ -44,7 +50,11 @@ func classifyCommand(args []string, g globals) error {
 }
 
 func printObserve(s *factory.State, subject string, asJSON bool) error {
-	groups := observe.Report(s.Events, subject)
+	obs, err := s.Observations()
+	if err != nil {
+		return err
+	}
+	groups := observe.Report(obs, subject)
 	if asJSON {
 		return printJSON(groups)
 	}
@@ -59,11 +69,20 @@ func printObserve(s *factory.State, subject string, asJSON bool) error {
 		}
 		fmt.Printf(": %d runs, %d would_refuse\n", len(g.Runs), len(g.Refusals))
 		for _, r := range g.Runs {
-			fmt.Printf("  run %d %s %s\n", r.Event, r.Subject, r.Result)
+			fmt.Printf("  run %s %s %s\n", ref(r.Event, r.Observation), r.Subject, r.Result)
 		}
 		for _, r := range g.Refusals {
-			fmt.Printf("  would_refuse %d %s %s %s %s\n", r.Event, r.Subject, r.Class, r.Action, r.Return)
+			fmt.Printf("  would_refuse %s %s %s %s %s\n", ref(r.Event, r.Observation), r.Subject, r.Class, r.Action, r.Return)
 		}
 	}
 	return nil
+}
+
+// ref is how satelle classify names a run or refusal: its observation ID in
+// the observation log, else its chain sequence.
+func ref(seq uint64, observation string) string {
+	if observation != "" {
+		return observation
+	}
+	return strconv.FormatUint(seq, 10)
 }

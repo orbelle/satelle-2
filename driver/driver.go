@@ -80,6 +80,24 @@ type Driver struct {
 	Reload *Reloader
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// Hub reports whether the hub can be reached (default: the local
+	// ledger can be read, this host being the hub). A health window counts
+	// only sweeps that reach it, and a re-execution waits for it.
+	Hub func() error
+	// Notify sends a state to the service manager (default sd_notify on
+	// NOTIFY_SOCKET): WATCHDOG=1 once per completed sweep.
+	Notify func(state string) error
+	// Exit ends the process (default os.Exit): ExitUnhealthy when a new
+	// build's health window ends unproven.
+	Exit func(code int)
+	// Clock is the health window's clock (default time.Now), and
+	// HealthTick how often its deadline is checked (default 1s).
+	Clock      func() time.Time
+	HealthTick time.Duration
+	// SlotDir, when set, holds this driver's check and review slots
+	// (gate.WithSlotDir) instead of the process's scope, so an embedded
+	// driver (a test's) shares them with no other driver in the process.
+	SlotDir string
 	// Credentials, when set, mints each dispatched session's lease
 	// credential (a driver joined to a sign-in hub with its device grant):
 	// the session gets it as SATELLE_TOKEN_FILE, written to
@@ -87,21 +105,32 @@ type Driver struct {
 	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
 	// session's environment as it always was.
 	Credentials LeaseMinter
+	// ProbeTimeout bounds one run of an agent's probe (default
+	// DefaultProbeTimeout, recover.go).
+	ProbeTimeout time.Duration
 
 	mu            sync.Mutex
-	settings      kernel.Driver // the [driver] table the last sweep applied
+	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
+	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried         map[string]time.Time
+	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
+	checking      map[string]bool
 	token         string
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
 	wake     chan struct{}
+	// health is a new build's health window in progress (upgrade.go);
+	// unrecorded marks a rollback not yet recorded at the hub.
+	health     *health
+	unrecorded bool
+	deferred   string // why the last due re-execution waited, logged once
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -138,6 +167,7 @@ func (d *Driver) pidfile(session string) string {
 // a process that is such a re-execution first adopts the sessions its
 // earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	wake := d.wakeup()
 	base, end := context.WithCancel(ctx)
 	defer end()
@@ -147,17 +177,24 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		d.logf("reload: %v", err)
 	}
 	d.recordRuntime(adopted)
+	d.settleAttempt()
+	if d.window() != nil {
+		d.wg.Add(1)
+		go func() { defer d.wg.Done(); d.guardHealth(base) }()
+	}
 	for {
-		if err := d.Sweep(run); err != nil && run.Err() == nil {
+		err := d.Sweep(run)
+		if err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
 		}
+		d.afterSweep(err)
 		if ctx.Err() == nil && d.drained() {
-			d.logf("drained: no session, review or train pass is left running")
+			d.logf("drained: no session, check, review or train pass is left running")
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
-				if rl := d.Reload.due(settings, d.logf); rl != nil {
+				if rl := d.Reload.due(settings, d.logf); rl != nil && d.mayReexec() {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)
@@ -252,7 +289,7 @@ func (d *Driver) halted(ctx context.Context) bool { return ctx.Err() != nil || d
 func (d *Driver) drained() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && !d.training
+	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && len(d.checking) == 0 && !d.training
 }
 
 // Supervised lists the items whose sessions this driver supervises (it
@@ -320,6 +357,20 @@ func (d *Driver) reviewingNow(id string) bool {
 	return d.reviewing[id]
 }
 
+func (d *Driver) checkingNow(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.checking[id]
+}
+
+func (d *Driver) nudge() {
+	wake := d.wakeup()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
 func (d *Driver) reviews() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -350,6 +401,7 @@ func (d *Driver) id() string {
 // judge station, an agent station to dispatch, or a station the driver
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	f := d.Factory
 	s, err := f.Snapshot()
 	if err != nil {
@@ -463,7 +515,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
 		}
-		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) ||
+		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
 		}
@@ -483,6 +535,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			// exists nothing may present or advance here.
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
+			if d.reconcilePolicy(s, it) {
+				continue // routed back or re-presented: the next sweep works it there
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
@@ -518,7 +573,19 @@ func (d *Driver) Sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			sel := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			// An agent whose cooling has passed is probed, once, before it
+			// is offered the station at the item's effective risk (SPEC 22.3
+			// decision 5).
+			risked := st
+			risked.Risk = RiskFor(&pol.Process, pol.Process.Workflows[it.Workflow], it, st).Risk
+			if d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, risked)) {
+				if fresh, err := f.Snapshot(); err == nil {
+					s = fresh
+				}
+			}
+			// The station at the item's effective risk (SPEC 22.3): the
+			// selection, a wait's performers and the prompt all use it.
+			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
@@ -610,10 +677,8 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 	}
 }
 
-// checks runs the station's check gates on exactly the item the sweep saw
-// (gate.RunExpect): the presented revision at a worktree station, the
-// recorded pushed tip downstream of it. A later move of the item makes the
-// run stale, and it records nothing.
+const admitWait = 5 * time.Second
+
 func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
@@ -623,14 +688,52 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 			return
 		}
 	}
-	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, gate.ExpectOf(s, it.ID))
 	d.mu.Lock()
-	if d.tried == nil {
-		d.tried = map[string]time.Time{}
+	if d.checking[it.ID] || d.draining || ctx.Err() != nil {
+		d.mu.Unlock()
+		return
 	}
-	d.tried[it.ID] = time.Now()
+	if d.checking == nil {
+		d.checking = map[string]bool{}
+	}
+	d.checking[it.ID] = true
 	d.mu.Unlock()
+	if it.CheckWait == nil {
+		d.logf("%s: checking at %s beside the sweep", it.ID, it.Station)
+	}
+	expect := gate.ExpectOf(s, it.ID)
+	queued, finished := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		defer close(finished)
+		d.runChecks(run, it, expect)
+		d.mu.Lock()
+		delete(d.checking, it.ID)
+		if d.tried == nil {
+			d.tried = map[string]time.Time{}
+		}
+		d.tried[it.ID] = time.Now()
+		d.mu.Unlock()
+		d.nudge()
+	}()
+	select {
+	case <-queued:
+	case <-finished:
+	case <-ctx.Done():
+	case <-time.After(admitWait):
+	}
+}
+
+func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Expect) {
+	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, expect)
 	if err != nil {
+		if ctx.Err() != nil {
+			d.logf("%s: checks at %s interrupted; nothing is recorded and the next sweep runs them again", it.ID, it.Station)
+			return
+		}
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
@@ -649,8 +752,6 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 				where = "; now at " + now.Station
 			case now.CheckWait != nil:
 				if it.CheckWait.Unchanged(now.CheckWait) {
-					// RecordChecks kept the wait already recorded (the
-					// same wait again): nothing new to log.
 					return
 				}
 				where = "; waits"
@@ -1086,7 +1187,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 
 	// The context, also the prompt (SPEC 8.2), recorded as a blob.
 	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station,
+	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
 		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
 	if brief.Situation == Resume {
 		brief.LogTail = logTail(d.previousLog(before, id, epoch))
@@ -1130,8 +1231,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	if d.Bin != "" {
 		// The session's satelle is this driver's binary, first on PATH, so
 		// a satelle of another major version earlier on the host's PATH is
-		// never the one it runs (x01 D4).
-		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// never the one it runs (x01 D4), even when this binary is named
+		// satelle-2 beside a 1.x satelle (SessionPATH).
+		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+SessionPATH(d.Control, d.Bin, os.Getenv("PATH")))
 	}
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)

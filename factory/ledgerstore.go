@@ -67,6 +67,15 @@ type exclusive interface {
 	exclusive(fn func(LedgerStore) error) error
 }
 
+// Serialized is a store that holds a lock across a whole factory
+// transaction, load to commit (a hosted store's advisory lock per factory,
+// SPEC 22.4 decision 2), so that concurrent writers wait for one another
+// instead of spending their retries. The head compare at commit stays the
+// guarantee: a writer that skips the lock is still refused as stale.
+type Serialized interface {
+	Serialize(fn func() error) error
+}
+
 // CheckCommit checks that a commit is one a store may accept: events chain
 // onto expected, and state carries no events, the sequence of the new head
 // and the integrity digest bound to its hash. Every store calls it.
@@ -111,6 +120,26 @@ func checkCommitSeal(state *State, head string) error {
 		return errors.New("a seal 1 state carries a manifest")
 	case state.Integrity != integrityAt(state, head):
 		return errors.New("the integrity digest does not match")
+	}
+	return nil
+}
+
+// VerifyOnto checks that events continue the chain at head: each names the
+// head before it, carries its content's hash and a valid actor kind. A
+// hosted store checks its chain from the last sequence it verified with it.
+func VerifyOnto(head Head, events []Event) error { return verifyOnto(head, events) }
+
+// CheckSealed checks that a stored state is bound to head: it carries no
+// events, the head's sequence and an integrity digest of its content bound
+// to the head's hash (SPEC 22.4 decision 4).
+func CheckSealed(head Head, s *State) error {
+	switch {
+	case s == nil || len(s.Events) != 0:
+		return errors.New("the sealed state is stored with its events")
+	case s.Sequence != head.Seq:
+		return fmt.Errorf("the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
+	case s.Integrity == "" || s.Integrity != integrityAt(s, head.Hash):
+		return fmt.Errorf("the state's integrity digest does not match its content bound to head %d", head.Seq)
 	}
 	return nil
 }
@@ -244,6 +273,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	}
 	before := sealedBytes(s)
 	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
+	f.attach(s)
 	if s.upgraded {
 		if s.HubID == "" {
 			if s.HubID, err = ledger.NewHubID(); err != nil {
@@ -259,6 +289,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if result != nil && !errors.As(result, &stop) {
 		return nil, result
 	}
+	if s.obsDir != "" {
+		anchorObservations(s, s.obsDir) // in this transaction (SPEC 7)
+	}
 	if err := validateState(s); err != nil {
 		return nil, err
 	}
@@ -270,6 +303,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
+	notifyCommit(store)
 	return result, nil
 }
 
@@ -290,6 +324,7 @@ func (f *Factory) read(fn func(*State) error) error {
 		if err != nil {
 			return err
 		}
+		f.attach(s)
 		if f.Guard != nil {
 			if err := f.Guard(s); err != nil {
 				return err
@@ -462,6 +497,7 @@ func (h *heldFile) Commit(expected Head, events []Event, state *State) error {
 		return err
 	}
 	h.loaded = &State{Events: slices.Clip(full.Events)}
+	notifyCommit(h)
 	return nil
 }
 
@@ -524,6 +560,14 @@ func (c *CachedLedger) loadFull() (*State, Head, error) {
 	}
 	c.events, c.head, c.warm = s.Events, head, true
 	return s, head, nil
+}
+
+// Serialize runs fn under the lock of the store it caches, if it has one.
+func (c *CachedLedger) Serialize(fn func() error) error {
+	if x, ok := c.Store.(Serialized); ok {
+		return x.Serialize(fn)
+	}
+	return fn()
 }
 
 func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error {

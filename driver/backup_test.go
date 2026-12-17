@@ -111,7 +111,7 @@ func TestEachIneligibleBackupIsDroppedWithItsReason(t *testing.T) {
 	}
 	want := map[string]string{
 		"unsuited":    `not suited to task "code"`,
-		"lowrisk":     "max_risk low is below the station's risk medium",
+		"lowrisk":     "max_risk low is below the effective risk medium",
 		"gone":        "not installed (gone not found)",
 		"noprincipal": `no agent principal "noprincipal"`,
 		"norole":      `principal "norole" lacks role developer`,
@@ -199,13 +199,13 @@ func TestAPerformerBackupMustKeepAReviewerOfAnotherFamily(t *testing.T) {
 	}}
 	it := &factory.Item{ID: "sto_1", Workflow: "delivery", Station: "code"}
 	st := p.Workflows["delivery"].Stations["code"]
-	sel := SelectItem(p, s, it, st, nil, everything, quota("claude"))
+	sel, _ := SelectItem(p, s, it, st, nil, everything, quota("claude"))
 	c, _ := candidate(sel, "gemini-code", 1)
 	if sel.Chosen != "" || !strings.HasPrefix(c.Dropped, "would leave no reviewer of another family") {
 		t.Fatalf("google backup kept: %+v", sel)
 	}
 	p.Rosters["code-review"] = []string{"gemini", "grok"}
-	if sel = SelectItem(p, s, it, st, nil, everything, quota("claude")); sel.Chosen != "gemini-code" || !sel.Fallback {
+	if sel, _ = SelectItem(p, s, it, st, nil, everything, quota("claude")); sel.Chosen != "gemini-code" || !sel.Fallback {
 		t.Fatalf("xai on the roster: %+v", sel)
 	}
 }

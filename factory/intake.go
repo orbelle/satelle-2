@@ -34,9 +34,10 @@ const (
 // acceptance-criteria); which sections a kind needs is substrate
 // (.satelle/kinds/<kind>.toml), checked by the fields builtin, not here.
 type StoryFile struct {
-	// ID is written back into the file by story new once the story is
-	// raised. A file carrying an ID that the ledger holds is a duplicate; on
-	// a ledger that lacks it, the story is raised under that ID.
+	// ID is minted by the ledger and written back into the file by story
+	// new once the story is raised. A file carrying an ID that the ledger
+	// holds is a duplicate; any other ID is refused (ErrIDNotMinted): no
+	// file chooses its own ID.
 	ID       string `toml:"id"`
 	Title    string `toml:"title"`
 	Member   string `toml:"member"`
@@ -50,17 +51,32 @@ type StoryFile struct {
 	// Tags and Category label the story; the allowed values are substrate.
 	Tags     []string `toml:"tags"`
 	Category string   `toml:"category"`
+	// Risk is the story's own risk (low, medium or high): it raises the
+	// effective risk an agent must be allowed at every station, and never
+	// lowers it below the station's (SPEC 22.3 decision 1).
+	Risk string `toml:"risk"`
 
 	// Source is where the file was read from: a repository-relative path,
 	// an absolute path outside the repository, or "-" for stdin.
 	Source string `toml:"-"`
+	// Superseding names the open story this one is raised to replace
+	// (story new --superseding ID): it is raised even at the factory's
+	// limit on open work. It is a flag of the command, never front matter.
+	Superseding string `toml:"-" json:",omitempty"`
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
 }
 
+// ErrIDNotMinted refuses a story file whose id the ledger did not mint: a
+// malformed id, or one naming no item the ledger holds. Only story new mints
+// story IDs, so an agent writing a file cannot choose or impersonate one.
+var ErrIDNotMinted = errors.New("story ids are minted by Satelle; remove the id line from the front matter and run satelle story new again")
+
+func idNotMinted(id string) error { return fmt.Errorf("id %q: %w", id, ErrIDNotMinted) }
+
 // StoryKeys are the front-matter keys a story file may use.
-const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category"
+const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category, risk"
 
 var (
 	nameShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -94,7 +110,7 @@ func ParseStory(data []byte) (StoryFile, error) {
 	var keys map[string]any
 	if err := toml.Unmarshal([]byte(front), &keys); err == nil {
 		if id, ok := keys["id"]; ok && id == "" {
-			return StoryFile{}, errors.New("story front matter: id is empty; remove the key (story new writes it) or give the raised ID")
+			return StoryFile{}, fmt.Errorf("story front matter: %w", idNotMinted(""))
 		}
 	}
 	st.Title = strings.TrimSpace(st.Title)
@@ -181,6 +197,9 @@ func (st StoryFile) check() error {
 	if st.Category != "" && !kernel.ValidLabel(st.Category) {
 		return fmt.Errorf("category %q must be a plain name", st.Category)
 	}
+	if st.Risk != "" && kernel.Level(st.Risk, "") < 0 {
+		return fmt.Errorf("risk %q must be low, medium or high", st.Risk)
+	}
 	for i, tag := range st.Tags {
 		switch {
 		case !kernel.ValidLabel(tag):
@@ -191,7 +210,7 @@ func (st StoryFile) check() error {
 	}
 	if st.ID != "" {
 		if _, ok := ledger.ParseID(st.ID); !ok {
-			return fmt.Errorf("id %q is not <prefix>_<8 hex>", st.ID)
+			return idNotMinted(st.ID)
 		}
 	}
 	switch {
@@ -242,7 +261,7 @@ func (st StoryFile) Digest() string {
 		tags = []string{}
 	}
 	return digest(storyContent{Format: DigestFormat, Title: st.Title, Member: st.Member, Workflow: st.Workflow,
-		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Body: st.Body})
+		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Risk: st.Risk, Body: st.Body})
 }
 
 // storyContent is the format 2 content representation: explicit JSON keys,
@@ -257,16 +276,19 @@ type storyContent struct {
 	Revision string   `json:"revision"`
 	Tags     []string `json:"tags"`
 	Category string   `json:"category"`
-	Body     string   `json:"body"`
+	// Risk is omitted when empty, so a story without one keeps the digest
+	// it was raised with before the key existed.
+	Risk string `json:"risk,omitempty"`
+	Body string `json:"body"`
 }
 
-// legacyDigest is the format 1 digest a story without tags or category was
-// raised with before format 2: the JSON of the StoryFile struct of that day,
-// whose Intent and Acceptance were its ## Intent and ## Acceptance sections
-// (headings compared in lower case, the first of each). A labelled story
-// cannot have been raised then, so it has none.
+// legacyDigest is the format 1 digest a story without tags, category or risk
+// was raised with before format 2: the JSON of the StoryFile struct of that
+// day, whose Intent and Acceptance were its ## Intent and ## Acceptance
+// sections (headings compared in lower case, the first of each). A labelled
+// story, or one with a risk, cannot have been raised then, so it has none.
 func (st StoryFile) legacyDigest() (string, bool) {
-	if len(st.Tags) > 0 || st.Category != "" {
+	if len(st.Tags) > 0 || st.Category != "" || st.Risk != "" {
 		return "", false
 	}
 	if st.Member == "" {
@@ -348,7 +370,7 @@ func (st StoryFile) Holds(it *Item) error {
 // then the rest by name, with the criteria numbered 1., 2., ... as AC1, AC2.
 func StoryFromItem(it *Item, shape kernel.Shape) StoryFile {
 	st := StoryFile{ID: it.ID, Title: it.Fields["title"], Member: cmpOr(it.Member, "self"), Workflow: it.Workflow,
-		Origin: it.Fields["origin"], Category: it.Category, Tags: slices.Clone(it.Tags), Body: it.Fields["body"]}
+		Origin: it.Fields["origin"], Category: it.Category, Tags: slices.Clone(it.Tags), Risk: it.Risk, Body: it.Fields["body"]}
 	if st.Body == "" {
 		st.Body = renderSections(it, shape)
 	}
@@ -416,7 +438,8 @@ func (st StoryFile) Render() []byte {
 		Revision string   `toml:"revision,omitempty"`
 		Category string   `toml:"category,omitempty"`
 		Tags     []string `toml:"tags,omitempty"`
-	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, st.Category, st.Tags}); err != nil {
+		Risk     string   `toml:"risk,omitempty"`
+	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, st.Category, st.Tags, st.Risk}); err != nil {
 		panic(err) // strings only
 	}
 	b.WriteString("+++\n")
@@ -563,8 +586,9 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		return Result{}, fmt.Errorf("story: %w", err)
 	}
 	var r Result
+	var deferral *DeferredError
 	err := f.update(func(s *State) error {
-		r = Result{} // a stale-head retry starts over (transact)
+		r, deferral = Result{}, nil // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
@@ -576,11 +600,22 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
+		if st.ID != "" {
+			// Only the ledger mints IDs: a file's id names a story already
+			// raised (a duplicate) or nothing the ledger may accept.
+			// Another kind's item (a request, a candidate) is no story the
+			// file could name, and a foreign prefix is not a story id.
+			if ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), st.ID) != nil {
+				return idNotMinted(st.ID)
+			}
+			if other := s.Items[st.ID]; other != nil && other.Kind == StoryKind {
+				return fmt.Errorf("story %s (%q) is already raised; the file carries its id", st.ID, other.Fields["title"])
+			}
+			return idNotMinted(st.ID)
+		}
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			other := s.Items[id]
 			switch {
-			case st.ID != "" && id == st.ID:
-				return fmt.Errorf("story %s is already raised; the file carries its id", id)
 			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
 				note := ""
 				if finished := other.Finished(); finished != "" {
@@ -604,10 +639,21 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		var err error
+		deferred, err := s.checkOpenLimit(actor, st)
+		if err != nil {
+			return err
+		}
+		if deferred != nil {
+			// Committed: the deferral is recorded, and nothing is raised.
+			deferral = deferred
+			return nil
+		}
 		r, err = s.raiseStory(actor, st, workflow)
 		return err
 	})
+	if err == nil && deferral != nil {
+		return Result{}, deferral
+	}
 	return r, err
 }
 
@@ -615,17 +661,15 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 // the verdict that raised them. External intake checks belong in NewStory.
 func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result, error) {
 	sum := st.Digest()
-	id := st.ID
-	if id == "" {
-		var err error
-		if id, err = s.newID(s.Prefix(StoryKind)); err != nil {
-			return Result{}, err
-		}
-	} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
+	if st.ID != "" {
+		return Result{}, idNotMinted(st.ID)
+	}
+	id, err := s.newID(s.Prefix(StoryKind))
+	if err != nil {
 		return Result{}, err
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
-		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category}
+		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category, Risk: st.Risk}
 	s.Items[id] = it
 	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
@@ -635,6 +679,12 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	if it.Category != "" {
 		raised["category"] = it.Category
+	}
+	if st.Superseding != "" {
+		raised["superseding"] = st.Superseding
+	}
+	if it.Risk != "" {
+		raised["risk"] = it.Risk
 	}
 	s.record(actor, "story.new", id, "", mustJSON(raised))
 	switch {

@@ -33,8 +33,27 @@ func (x reviewFixture) promptFile(t *testing.T, session string) (int, string, st
 	return size, f[1], f[2]
 }
 
+// patientJudge gives the cold judge a timeout these tests never reach: they
+// check how the prompt is passed, not timeouts, and under the full -race
+// suite the fixture's 10s budget can kill a reviewer before it records what
+// it was given.
+func patientJudge(t *testing.T) func(project string) {
+	return func(project string) {
+		gates := filepath.Join(project, "gates.toml")
+		data, err := os.ReadFile(gates)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patient := strings.Replace(string(data), `timeout="10s"`, `timeout="2m"`, 1)
+		if patient == string(data) {
+			t.Fatal("the judge timeout is not in gates.toml")
+		}
+		writeFile(t, gates, patient)
+	}
+}
+
 func TestJudgeLargePromptLaunchesThroughAFile(t *testing.T) {
-	x := reviewRepo(t, false)
+	x := reviewRepoProject(t, false, nil, patientJudge(t))
 	big := strings.Repeat("a line of a large change under review\n", (300<<10)/38+1)
 	x.present(t, "large", false, func(wt string) {
 		writeFile(t, filepath.Join(wt, "large.txt"), big)
@@ -71,7 +90,7 @@ func TestJudgeLargePromptLaunchesThroughAFile(t *testing.T) {
 }
 
 func TestJudgePromptFilePlaceholder(t *testing.T) {
-	x := reviewRepoWith(t, false, func(agents string) string {
+	x := reviewRepoProject(t, false, func(agents string) string {
 		lines := strings.Split(agents, "\n")
 		for i, line := range lines {
 			if strings.HasPrefix(line, "approver=") {
@@ -79,7 +98,7 @@ func TestJudgePromptFilePlaceholder(t *testing.T) {
 			}
 		}
 		return strings.Join(lines, "\n")
-	})
+	}, patientJudge(t))
 	x.present(t, "small", false)
 	out := x.run(t, "APPROVED", "pass")
 	a := out.Gates[1].Reviews[0]

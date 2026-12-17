@@ -9,7 +9,10 @@ Every command, grouped; global flags go before the command.
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
 Setup
-    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
+    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
+                                                   unsettled upgrade attempt (runtime/driver-upgrade.json) and
+                                                   whether serve's rollback is guarded by the user unit or best
+                                                   effort
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -24,14 +27,26 @@ Setup
                                                    the driver's headless start path, in a throwaway worktree, with
                                                    SATELLE_PROBE set (the claude hook records its session in
                                                    runtime/probes/ and binds no lease; other harnesses are
-                                                   "unverified: no hook"). Exit 75 or SATELLE-WAIT is unavailable,
-                                                   not a fail. Exits 1 when an agent in use fails, naming the
+                                                   "unverified: no hook"). An agent that declares probe also has
+                                                   its probe run once, as the driver runs it (exit 0 passes).
+                                                   Exit 75 or SATELLE-WAIT is unavailable, not a fail. Exits 1 when an agent in use fails, naming the
                                                    stations and rosters it leaves without an agent; an unused
                                                    agent never changes the exit
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
-                                                   and names satelle login and satelle factory setup instead
+                                                   and names both paths: satelle login and satelle factory setup
+                                                   (join the existing hub), or init --first-ledger (first host).
+                                                   In a Satelle 1.x install it refuses (exit 2) and lists the 1.x
+                                                   .satelle/ and hook files to archive or remove
+    satelle init --first-ledger                    the first ledger of a factory whose Satelle 2 substrate is tracked
+                                                   but has no ledger anywhere (moved from 1.x, or authored on a
+                                                   branch): the factory satelle.toml names, you as owner, from the
+                                                   valid substrate at HEAD; writes only runtime/, changes no tracked
+                                                   file, and prints the principal grants the stations and gates
+                                                   need, satelle policy apply and satelle factory setup. Refuses
+                                                   (exit 2), naming it, where a ledger (runtime/ here or in the main
+                                                   worktree) or a hub (hub.local.toml, hub = in satelle.toml) exists
     satelle factory doctor [--json] [--root DIR]   check, read-only, everything this host needs to run the factory
                                                    whose control checkout this is; one line per check: pass, warn
                                                    or fail, its subject and, for warn and fail, the command that
@@ -46,8 +61,12 @@ Setup
                                                    found, or missing with or without another installed agent);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
-                                                   this host is the hub"; or "not joined"); harness and service
-                                                   print "not checked" until their stories land. Writes nothing.
+                                                   this host is the hub"; or "not joined"); binary (satelle on PATH
+                                                   is Satelle 2, else which commands would reach it: hooks without a
+                                                   pin, check gates running satelle, and what pins them); harness
+                                                   and service print "not checked" until their stories land. Writes nothing.
+                                                   In a Satelle 1.x install it fails (exit 1), lists what to archive
+                                                   and changes nothing (setup refuses it, exit 2).
                                                    Exits 1 when a check fails, else 0. --json prints one object
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or
@@ -71,7 +90,10 @@ Setup
     satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
-                                                   refuse the apply, against the ledger's items in flight
+                                                   refuse the apply, against the ledger's items in flight, and the
+                                                   driver's post-apply reconciliation of items at a judge or approval
+                                                   station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
+                                                   and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
     satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
@@ -102,7 +124,10 @@ Hub (satelle help sync)
                                                    (not a hub awaiting its owner: seed or init it)
     satelle login [URL] --device [--as PRINCIPAL]  sign in a machine whose browser is elsewhere: prints a code and
                                                    <base>/device; a person approves it in any browser (RFC 8628)
-    satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
+    satelle logout [URL] [--as PRINCIPAL] [--ca FILE]  revoke that sign-in's grant at the hub (RFC 7009) and
+                                                   delete its hubs.toml entry (deleted even if the hub is unreachable)
+    satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
+    satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
@@ -113,7 +138,9 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
+    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE; an agent
+                                                   at the [flow] open_limit is deferred (flow.deferred) unless it
+                                                   supersedes open story ID or an open story depends on it
     satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
                                                    holds (one line each; writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
@@ -167,16 +194,61 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sweep, naming the running serve's pid; that serve and its
                                                    sessions carry on. To restart a serve use satelle serve --drain,
                                                    or satelle service restart when a unit runs it. A reload keeps
-                                                   the claim through the re-execution
+                                                   the claim through the re-execution.
+                                                   A binary reload is guarded: before exec serve writes
+                                                   .satelle/runtime/driver-upgrade.json; the new build records
+                                                   driver.upgraded after three sweeps that reach the hub within
+                                                   [driver] health (default 2m), else exits 75 and the unit's guard
+                                                   restores satelle.prev (driver.rolled-back); it pings the systemd
+                                                   watchdog once per completed sweep (satelle help release)
+    satelle serve --self-test                      check this build against the control checkout, joined or local,
+                                                   read-only: the applied policy at the hub's applied revision, the
+                                                   ledger (replica) chain and sealed snapshot, one dry sweep that
+                                                   selects and plans but sends and launches nothing, and the hub's
+                                                   /v1 protocol; prints each check and exits 0, or 1 naming the
+                                                   failure (the install contract runs it on the staged build)
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
                                                    exits 0 once its sessions, reviews and train pass finish (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
+    satelle service install [--bin PATH] [--env NAME]...
+                                                   Linux, in a control checkout: write the systemd user unit
+                                                   ~/.config/systemd/user/satelle-serve-<name>.service (<name>:
+                                                   satelle.toml's name) running this executable (or --bin) serve
+                                                   in the checkout, Restart=always, RestartSec=5, KillMode=process
+                                                   (a stop or restart signals serve only, which hands its live
+                                                   sessions over; the sessions in its cgroup are never killed),
+                                                   TimeoutStopSec=60, WantedBy=default.target; then daemon-reload,
+                                                   enable and start. PATH and each --env variable go to
+                                                   ~/.config/satelle/service/<name>.env (0600, EnvironmentFile=),
+                                                   never into the unit. Again: an identical unit is kept and serve
+                                                   not restarted; a different one is rewritten and restarted
+                                                   ("changed", "was <old executable>"). Refuses an invalid name, an
+                                                   unset --env variable and another checkout's unit
+    satelle service restart                        in the checkout: systemctl --user restart the unit; prints the
+                                                   new main PID
+    satelle service status                         anywhere: every satelle-serve-*.service with factory, checkout,
+                                                   executable, state, main PID and whether /proc/<pid>/exe is the
+                                                   unit's file; and lingering: without it the factories stop at
+                                                   logout and do not start at boot (prints loginctl enable-linger
+                                                   USER, never runs it)
+    satelle service uninstall                      in the checkout: disable --now (serve hands over), remove the
+                                                   unit and env files, daemon-reload; the checkout is untouched.
+                                                   With no systemd user manager (or not Linux) install, restart
+                                                   and uninstall print the unit and the serve command, change
+                                                   nothing and fail. satelle doctor reports the unit active,
+                                                   inactive, stale or absent (an advisory)
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
     satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
+    satelle return ITEM --to STATION --why REASON  a person with role owner moves an active, unleased, unheld item
+                                                   back to an earlier station on its workflow's route: its wait and
+                                                   presentation are cleared and item.return records from, to, why and
+                                                   round 0 (no rework round spent). Refused (exit 2): a non-owner, an
+                                                   agent or SATELLE_ITEM set, a live lease, an empty --why, or a station
+                                                   not earlier on the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
@@ -204,7 +276,8 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
 Operator
-    satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
+    satelle classify (EVENT|OBSERVATION) (tp|fp)   classify a would_refuse by chain sequence, or a hook's by its
+                                                   observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt

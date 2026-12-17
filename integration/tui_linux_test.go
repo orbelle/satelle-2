@@ -16,6 +16,7 @@ import (
 
 // Exercise raw mode, idle refresh and the real escape sequences on an 80x12 pane.
 func TestTUIPane(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	c.expect(0, root, "init")

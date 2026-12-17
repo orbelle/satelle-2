@@ -19,7 +19,8 @@ const FactoryConstitution = "constitution.md"
 // Constitution is one constitution file read from the policy: the factory's
 // (.satelle/constitution.md) or a member's
 // (.satelle/members/<member>/constitution.md). It is substrate: the kernel
-// never interprets the text, it checks the file and delivers it.
+// never interprets the text, it checks the file (its size, its front matter,
+// lines repeated across files) and delivers it.
 type Constitution struct {
 	// File is the file's path in the control repository, such as
 	// .satelle/constitution.md.
@@ -31,8 +32,15 @@ type Constitution struct {
 	Title, Summary string
 	// Text is the Markdown after the front matter.
 	Text string
+	// Line is the file's line on which Text begins, after the front matter
+	// and blank lines; zero (a record from before it was kept) reads as 1.
+	Line int `json:",omitempty"`
 	// Size is the file's size in bytes, front matter included.
 	Size int
+	// Digest is the SHA-256 of the file's bytes, in hex: two revisions of a
+	// file differ exactly when their digests do, whatever the parsed fields
+	// make of the difference (the weakening builtin compares it).
+	Digest string `json:",omitempty"`
 	// Invalid is the front matter's error, reported by Diagnose.
 	Invalid string `json:",omitempty"`
 }
@@ -78,6 +86,54 @@ func (p Process) Composed(member string) []Constitution {
 	return out
 }
 
+// ConstitutionPrompt is the constitution section of every driven prompt
+// (SPEC 22.2 decision 4): the performer's, the judge's, the approver's and,
+// when it is built, the screener's (15.2). It holds the constitutions a
+// session of member receives (Composed: the factory's, then the member's
+// own), each under a heading naming its file, inside one "## Constitution"
+// section. The policy is the one loaded at the applied revision, so an
+// unapplied edit never reaches a prompt. A constitution with nothing to say
+// (empty, or unreadable front matter, which validate reports) gets no
+// heading; with none left the section is "", so a prompt carries no empty
+// heading. Another member's constitution is never included.
+func (p Process) ConstitutionPrompt(member string) string {
+	var cs []Constitution
+	for _, c := range p.Composed(member) {
+		if c.Invalid == "" && (c.Text != "" || c.Title != "" || c.Summary != "") {
+			cs = append(cs, c)
+		}
+	}
+	if len(cs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Constitution\n\n")
+	switch {
+	case len(cs) == 2:
+		fmt.Fprintf(&b, "The factory's constitution, then member %s's, at the applied policy: what the repository is, its boundaries and its standing rules.\n", cs[1].Member)
+	case cs[0].Member != "":
+		fmt.Fprintf(&b, "Member %s's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n", cs[0].Member)
+	default:
+		b.WriteString("The factory's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n")
+	}
+	for _, c := range cs {
+		fmt.Fprintf(&b, "\n### %s\n", c.File)
+		if c.Title != "" || c.Summary != "" {
+			b.WriteString("\n")
+		}
+		if c.Title != "" {
+			fmt.Fprintf(&b, "Title: %s\n", c.Title)
+		}
+		if c.Summary != "" {
+			fmt.Fprintf(&b, "Summary: %s\n", c.Summary)
+		}
+		if c.Text != "" {
+			fmt.Fprintf(&b, "\n%s\n", c.Text)
+		}
+	}
+	return b.String()
+}
+
 // diagnoseConstitutions checks the constitution files the policy carries:
 // each names a declared member, parses and fits the size limit; a policy
 // with workflows and no factory constitution is advised. Files that are not
@@ -112,5 +168,5 @@ func (p Process) diagnoseConstitutions() Diagnostics {
 				"it is carried in every prompt, so its length costs every session", "shorten it below 4 KB, moving detail into principles it names"))
 		}
 	}
-	return out
+	return append(out, p.ConstitutionOverlaps()...)
 }

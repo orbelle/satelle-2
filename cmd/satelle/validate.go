@@ -82,7 +82,7 @@ func validateCommand(args []string) error {
 	}
 	if *plan {
 		printPlan(p)
-		if err := printMigrations(ledgerState, p); err != nil {
+		if err := printMigrations(repo, ledgerState, p); err != nil {
 			return fmt.Errorf("%w: %w", errAgentStopped, err)
 		}
 	}
@@ -180,10 +180,11 @@ func printPlan(p *policy.Policy) {
 				gates = append(gates, key+":"+string(kernel.EffectiveMode(mode, p.Gates[key].Mode)))
 			}
 			// An approval that needs a second reviewer when the weakening
-			// check before it reports findings (SPEC 13).
+			// check before it reports findings (SPEC 13), a constitution
+			// file changed among them (SPEC 22.2 decision 5).
 			second := ""
 			if approvals := gate.SecondApprovals(p.Gates, f, station); len(approvals) > 0 {
-				second = fmt.Sprintf(" second-approval=%q (when weakening reports findings: a second reviewer of another family than the author's)", approvals)
+				second = fmt.Sprintf(" second-approval=%q (when weakening reports findings, a gate removed, weakened or demoted, or a constitution file changed (%s): a second reviewer of another family than the author's)", approvals, gate.ConstitutionChanged)
 			}
 			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q%s\n",
 				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates, second)
@@ -194,7 +195,7 @@ func printPlan(p *policy.Policy) {
 // printMigrations previews what policy apply of p would do to the items
 // in flight in the ledger: each migration its maps make, or the error
 // that would refuse the apply. With no ledger there is nothing to move.
-func printMigrations(s *factory.State, p *policy.Policy) error {
+func printMigrations(repo string, s *factory.State, p *policy.Policy) error {
 	if s == nil {
 		fmt.Println("No ledger; item migrations not previewed.")
 		return nil
@@ -208,6 +209,44 @@ func printMigrations(s *factory.State, p *policy.Policy) error {
 	}
 	if len(moves) == 0 {
 		fmt.Println("No item migrations: every item in flight stays on its station.")
+	}
+	if s.Policy != nil && s.Policy.Revision == p.Revision {
+		return nil // the applied policy itself: apply would change nothing
+	}
+	return printReconciles(repo, s, p, moves)
+}
+
+// printReconciles previews the driver's post-apply reconciliation of the
+// items at a judge or approval station whose presentation the candidate
+// would leave under an earlier policy: each route-back (item, workflow,
+// station, target, reason) and each re-presentation.
+func printReconciles(repo string, s *factory.State, p *policy.Policy, moves []factory.Migration) error {
+	prior := func(rev string) (factory.PolicyDefs, error) {
+		if s.Policy != nil && rev == s.Policy.Revision {
+			return s.Policy.Defs(), nil
+		}
+		if rev == "" {
+			return factory.PolicyDefs{}, errors.New("the presentation names no policy revision")
+		}
+		old, err := policy.Load(repo, rev)
+		if err != nil {
+			return factory.PolicyDefs{}, err
+		}
+		return factory.DefsOf(rev, old.Process), nil
+	}
+	plan, err := factory.PreviewReconcile(s, factory.DefsOf(p.Revision, p.Process), moves, prior)
+	if err != nil {
+		return fmt.Errorf("post-apply reconciliation cannot be previewed: %w", err)
+	}
+	for _, r := range plan {
+		if r.To != "" {
+			fmt.Printf("would route back %s %s/%s -> %s: %s\n", r.Item, r.Workflow, r.Station, r.To, r.Reason)
+		} else {
+			fmt.Printf("would re-present %s %s/%s %s (presented under %s): %s\n", r.Item, r.Workflow, r.Station, short(r.Revision), short(r.Previous), r.Reason)
+		}
+	}
+	if len(plan) == 0 {
+		fmt.Println("No post-apply reconciliation: no item at a judge or approval station would hold a presentation under an earlier policy.")
 	}
 	return nil
 }

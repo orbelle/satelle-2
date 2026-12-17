@@ -50,8 +50,19 @@ Windows PowerShell, builds without Make and local ZIP packages. Use Go 1.25+
 to build from source and Git for the integration tests. To evaluate alongside
 1.x, use the explicit binary and disposable state below without changing `PATH`.
 
+To install a published release on Linux or macOS instead (no checkout or
+toolchain; a 1.x `satelle` on PATH is left alone and Satelle 2 installs beside
+it as `satelle-2`), see [Install a release](docs/RUN.md#install-a-release):
+
+```sh
+curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
+```
+
 `make build` and `make dist` produce only the CLI. The [self-hosted
-server](docs/SERVER.md) has independent build and packaging targets.
+server](docs/SERVER.md) has independent build and packaging targets, and
+`make build-site` builds `satelle-site`, the public site (landing, product and
+docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
+`satelle-site serve`).
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`) and deploys nothing: the hosted
 server image is built, pinned and deployed by `satelle-2-infra`.

@@ -10,6 +10,28 @@ Satelle is a kernel for running coding agents in Git under two ideas:
 The binary ships no process. Everything that names one (workflows, stations, gates, skills, agents, rosters,
 request policies) is substrate you write under .satelle/ and own.
 
+INSTALL
+
+A host needs no source checkout or toolchain. On Linux or macOS (amd64 or arm64), with curl or wget:
+
+  curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
+
+It downloads the binary for this OS and architecture from the latest release, verifies it against the release's
+SHA256SUMS (a mismatch, an unsupported platform or a failed download exits non-zero and installs nothing), installs
+it and prints the installed version, commit and path. satelle version on a release build ends in "release"; a
+make build ends in "dev".
+
+Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leaves that file untouched and installs
+Satelle 2 as satelle-2 in the same directory; use it as satelle-2 (for example satelle-2 help start). With no satelle
+on PATH, or one that reports 2.x, it installs or replaces satelle and keeps the replaced file as satelle.prev.
+satelle-2 install --harness claude pins that file for the hooks, and satelle-2 serve gives its sessions that file as
+SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle.
+
+Pin a version, name or directory by setting, in front of sh: SATELLE_VERSION=2.2.0 (a release), SATELLE_INSTALL_NAME
+and SATELLE_INSTALL_DIR. For example:
+
+  curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | SATELLE_VERSION=2.2.0 sh
+
 MECHANISM
 
 1. satelle init (done once by a person) writes .satelle/satelle.toml, .satelle/.gitignore and this machine's
@@ -118,15 +140,55 @@ no-process-route (nothing may change .satelle/ through policy-validate and an ap
 substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
 (no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
 
+FIRST HOST OF A FACTORY WHOSE SUBSTRATE IS ALREADY TRACKED
+
+A factory whose Satelle 2 substrate was written and reviewed before any ledger existed (moved from Satelle 1.x, or
+authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and names
+both paths: join the existing hub (satelle login URL, then satelle factory setup), or, on the factory's first host,
+satelle init --first-ledger. In the control checkout, in this order:
+
+    git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
+    satelle validate --rev HEAD             # the substrate is valid as committed
+    satelle init --first-ledger             # the ledger of the factory satelle.toml names, you as owner; no tracked file changes
+    # run each principal grant it prints: the roles its stations and approval gates need
+    satelle validate --rev HEAD --plan      # against those grants
+    satelle policy apply main               # the first apply
+    satelle factory setup --clone           # member checkouts and harness rules
+    satelle factory doctor                  # every check passes before this host claims a story
+
+init --first-ledger writes only the ignored runtime/. It refuses (exit 2) and names what exists where the factory
+already has a ledger or hub: a runtime/ ledger in this checkout or the repository's main worktree, a joined hub
+(.satelle/hub.local.toml) or hub = in satelle.toml. One factory never gets a second ledger.
+
+MOVING FROM SATELLE 1.x
+
+A Satelle 1.x .satelle/ (its satelle.toml has [workflows], [hook], [board] or [repo] and no name) is not a Satelle 2
+install. satelle init and satelle factory setup refuse it (exit 2) and satelle factory doctor fails (exit 1); each
+changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
+.cursor/ and .agents/. Satelle never removes them for you. In this order:
+
+    satelle factory doctor                  # lists what to archive or remove
+    mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
+    git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
+    # edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
+    # write the Satelle 2 substrate on a branch (MECHANISM 2 and 4, satelle validate --rev HEAD) and merge it to main
+    satelle init --first-ledger             # then the commands it prints (above)
+
+With no Satelle 2 substrate to bring, run plain satelle init after the archive instead (a new factory, MECHANISM 1).
+While satelle on PATH is still 1.x, satelle factory doctor's binary check warns which commands would reach it (the
+harness hooks without a pin, check gates whose member command runs satelle) and what pins them: satelle install
+--harness claude --binary PATH, and Satelle 2 named by absolute path in those commands or first on satelle serve's PATH.
+
 STATUS IN THIS BUILD
 
-Built: init, validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
+Built: init (and init --first-ledger), validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
 install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
 --observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
 (satelle serve), its update of a story branch with main before review (action = "rebase"; satelle help
 workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
-satelle help release).
+satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
+its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
 Station types not built in this build (validate reports an error for the first three):
