@@ -82,11 +82,7 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 		return err
 	}
 	r := &setupRun{ctx: ctx, g: g, root: root, clone: clone, h: h}
-	if missing := slices.DeleteFunc(h.programChecks(), func(c hostCheck) bool { return c.Status == statusPass }); len(missing) > 0 {
-		r.report("programs", resultFailed, fmt.Sprintf("%d program(s) the policy's gates need are missing; setup stops before it prepares a driver", len(missing)))
-		for _, c := range missing {
-			fmt.Println("  " + checkLine(c))
-		}
+	if r.programsMissing() {
 		return exitStatus(1)
 	}
 	r.branch = factory.DefaultBranch
@@ -106,6 +102,9 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 		if err := r.reopen(); err != nil {
 			return err
 		}
+		if r.programsMissing() {
+			return exitStatus(1)
+		}
 	}
 	if r.h.decl == nil {
 		r.report("members", resultFailed, fmt.Sprintf("the policy at %s cannot be read (%v); run satelle factory doctor", cmp.Or(short(r.h.rev), "HEAD"), r.h.declErr))
@@ -119,6 +118,18 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	r.harness()
 	r.harnessFiles()
 	return r.doctor()
+}
+
+func (r *setupRun) programsMissing() bool {
+	missing := slices.DeleteFunc(r.h.programChecks(), func(c hostCheck) bool { return c.Status == statusPass })
+	if len(missing) == 0 {
+		return false
+	}
+	r.report("programs", resultFailed, fmt.Sprintf("%d program(s) the gates of the policy at %s need are missing; setup stops before it prepares a driver", len(missing), cmp.Or(short(r.h.rev), "HEAD")))
+	for _, c := range missing {
+		fmt.Println("  " + checkLine(c))
+	}
+	return true
 }
 
 func (r *setupRun) ledger() bool {

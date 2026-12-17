@@ -88,3 +88,29 @@ func TestAC3ValidateReadsTheScriptSafetyDeclarationAndRefusesAnUndeclaredGate(t 
 		t.Fatalf("validate accepted a needs entry naming an undeclared gate: exit %d\n%s", code, out)
 	}
 }
+
+func TestAC4SetupStopsWhenThePolicyItAppliesNeedsAMissingProgram(t *testing.T) {
+	f := newHostFixture(t)
+	f.substrateOnly()
+	checkout := f.freshHost("second")
+	gatesFile := filepath.Join(checkout, ".satelle", "gates.toml")
+	writeFile(t, gatesFile, read(t, gatesFile)+"\n[needs]\nunit = [\"satelle-test-no-such-program\"]\n")
+	f.git(checkout, "commit", "-q", "-am", "unit needs a program")
+	f.git(checkout, "checkout", "-q", "-b", "before-needs", "HEAD~1")
+
+	code, out := f.satelle(checkout, "factory", "setup")
+	if code != 1 {
+		t.Fatalf("AC4 setup: exit %d, want 1\n%s", code, out)
+	}
+	if !strings.Contains(out, "\nprograms: failed: ") || !strings.Contains(out, "\n  fail  program   satelle-test-no-such-program: ") || !strings.Contains(out, "gate unit") {
+		t.Fatalf("AC4 setup does not stop on the applied policy's missing program:\n%s", out)
+	}
+	if !strings.Contains(out, "policy: done: ") {
+		t.Fatalf("AC4 setup did not apply control branch main first:\n%s", out)
+	}
+	for _, later := range []string{"member ", "harness ", "doctor:", "satelle service install"} {
+		if strings.Contains(out, later) {
+			t.Errorf("AC4 setup went on to %q after the applied policy's missing program:\n%s", later, out)
+		}
+	}
+}
