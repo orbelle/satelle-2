@@ -138,6 +138,9 @@ fi
 if [ "$name" != satelle ]; then
 	say "use Satelle 2 with: $name (for example: $name help start)"
 fi
+if [ -n "$existing" ] && [ -z "$existing_v2" ]; then
+	say "next: $name migrate host --plan   lists what moving this host off Satelle 1.x changes; then $name migrate host makes satelle Satelle 2"
+fi
 case ":$PATH:" in
 	*":$dir:"*) ;;
 	*) say "$dir is not on PATH: add it (export PATH=\"$dir:\$PATH\") or run $target" ;;

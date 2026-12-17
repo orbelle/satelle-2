@@ -73,6 +73,9 @@ Setup
                                                    is Satelle 2, else which commands would reach it: hooks without a
                                                    pin, check gates running satelle, and what pins them); harness
                                                    and service print "not checked" until their stories land. Writes nothing.
+                                                   v1: each checkout here, of a member or recorded by satelle migrate
+                                                   host that still carries Satelle 1.x (its .satelle/, hook files or
+                                                   hook stubs) warns as awaiting migration, fix satelle migrate repo.
                                                    In a Satelle 1.x install it fails (exit 1), lists what to archive
                                                    and changes nothing (setup refuses it, exit 2).
                                                    Exits 1 when a check fails, else 0. --json prints one object
@@ -95,6 +98,35 @@ Setup
                                                    policy apply; then the doctor's summary. Exits 1 when a clone or
                                                    install failed, 2 when the doctor still fails, 0 when it passes;
                                                    a second run changes nothing
+    satelle migrate host [--plan] [--json] [--v1-bin PATH]
+                                                   move this host off Satelle 1.x. --plan lists every 1.x binary
+                                                   (satelle, satelled), user service (satelle.service,
+                                                   satelle-sync.service, satelle-sync.timer, satelle-follow.service),
+                                                   global hook entry and autoMode line, cache and state directory,
+                                                   each registered 1.x factory's sync state and each checkout with 1.x
+                                                   hook files, and changes nothing (--json: one object). Without
+                                                   --plan it refuses (exit 2) before any change while a 1.x factory
+                                                   has unsynced changes, naming it and the 1.x ledger push that syncs
+                                                   it; otherwise it stops and removes the services, removes only the
+                                                   1.x entries from the global agent settings (backup in the
+                                                   archive), deletes the caches, moves the 1.x binaries to the archive
+                                                   and installs this binary as satelle in their place, stubs each
+                                                   checkout's 1.x hooks (allow, and print satelle migrate repo) and
+                                                   moves ~/.satelle to $XDG_DATA_HOME/satelle/1x-archive/STAMP/ with
+                                                   record.json. Never deletes the state. Refused under an item's lease
+    satelle migrate repo [--plan] [--json] [--v1-bin PATH] [DIR]
+                                                   turn a repository governed by Satelle 1.x into a Satelle 2 factory.
+                                                   --plan prints the substrate it would write (workflows, gates,
+                                                   members and their commands, constitutions carried from the 1.x
+                                                   principles, a draft per open 1.x story in .satelle/stories/inbox/),
+                                                   the 1.x files it would remove (the 1.x .satelle/, hook files, a
+                                                   member's own .satelle/) and what it cannot convert with the reason;
+                                                   changes nothing. Without --plan it commits the change on a branch
+                                                   satelle-2-migration-STAMP in a separate worktree, pushes it and
+                                                   opens a pull request (gh for GitHub, az for Azure DevOps), and the
+                                                   same in each member with 1.x files; it never writes the default
+                                                   branch. 1.x stories are read with --v1-bin, a 1.x satelle on PATH,
+                                                   or the binary and state satelle migrate host archived
     satelle validate [--rev REV] [--plan | --json] check policy files (working tree, or a commit) and print posture;
                                                    --json prints the diagnostics as JSON (exit 2 on an error);
                                                    --plan also previews each item migration policy apply would make
