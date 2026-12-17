@@ -445,7 +445,10 @@ func TestServeReloadsByDefaultUnlessOptedOut(t *testing.T) {
 				}
 				return
 			}
-			time.Sleep(300 * time.Millisecond) // many sweeps after the change
+			// A fixed window, not a poll: the assertion is that serve does NOT
+			// re-execute over many sweeps after the change, which no condition
+			// can signal.
+			time.Sleep(300 * time.Millisecond)
 			cancel()
 			if err := <-served; err != nil {
 				t.Fatal(err)

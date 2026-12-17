@@ -236,6 +236,30 @@ blank install's manifest (no rules generated yet) is regenerated in place at
 the first apply, for the owner to commit with the bootstrap. See `satelle
 help policy`.
 
+### Set a limit on open work
+
+The balance between work raised and work done is a setting of the factory's
+policy, changed like any other policy (above):
+
+```toml
+# .satelle/satelle.toml
+[flow]
+open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
+```
+
+Open is every story neither done nor cancelled, parked stories included. The
+limit applies to agent principals only: at or above it, an agent's `satelle
+story new FILE` raises nothing, exits 2 naming the limit and the count,
+records `flow.deferred` with the file's path and content digest, and leaves
+the file unchanged. A person's story new, `satelle story new FILE
+--superseding ID` (ID an open story it replaces) and a story an open story
+names in its dependencies are raised as with no limit. `satelle status` (and
+`status --json`, under `flow`) shows the open count against the limit and the
+deferred files still waiting, oldest first; once stories are done or
+cancelled below the limit, `satelle story new FILE` raises one. `satelle
+validate` refuses zero, a negative or a non-integer value at
+`flow.open_limit`. The kernel holds no default limit.
+
 ## Add a host to a factory
 
 Use `satelle init` only to create a new factory: it starts a new ledger
@@ -297,3 +321,31 @@ To stop, interrupt workers, let active checks finish and stop the service.
 Back up the authority and all matching forges together while offline.
 Restore them as a set with the same paths and compatible binaries. Do not
 point this example at an existing installation.
+
+## Checking a revision with make check
+
+`make check` runs gofmt, `go vet`, the whole test suite under the race
+detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1
+-timeout 15m -json ./...`) and `check-goals` on that run. The train may use
+`make check` as is: it no longer needs to drop `-race` to stay inside its
+time limit.
+
+On a 16-thread host the race run took 96 seconds, against 291 seconds before
+the integration suite ran its tests in parallel, both measured back to back
+while other factory work kept the load average between 10 and 16;
+[SUITE-TIMING.md](SUITE-TIMING.md) records the totals and the ten slowest
+tests before and after. After merging main at 3e47889, with about 270 more
+tests and Postgres, the run `make check` makes took 217 s. The 15 minute
+timeout leaves room for a host that is busier still. The integration package is the longest: its tests run in
+parallel (`t.Parallel()`), each with its own temporary directories, ports
+and gate slots. The satelle commands a test runs carry its slot directory
+(`SATELLE_GATE_LOCK` in `cli.env`), and a driver, train or gate run it
+holds in process takes its check and review slots there too
+(`driver.Driver.SlotDir`, `gate.WithSlotDir`), never in the process's
+shared scope. A test that must change the process environment
+(`t.Setenv`) or that measures a wall-clock budget runs before them, on its
+own. A new integration test should be parallel unless it needs
+one of those, should take its environment through the command it runs
+(`cli.env`), should write its files with `writeLocked` (a file written
+while another test forks can fail to run with "text file busy"), and
+should poll for a condition rather than sleep for a fixed time.

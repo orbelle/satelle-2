@@ -25,6 +25,38 @@ type Authenticator interface {
 	Authenticate(bearer string) (string, error)
 }
 
+// CredentialTokenFile is the credential kind of a hub token file (hub
+// token add), as GET /v1/whoami reports it.
+const CredentialTokenFile = "token-file"
+
+// KindAuthenticator is an Authenticator that also reports, in the same
+// lookup, the kind of credential the bearer is (person, device or lease for
+// a sign-in grant; token-file for a hub token file) and, for a lease
+// credential, its scope. The hub decides credential-kind checks from this
+// answer only, so a credential that lapses after authentication cannot be
+// mistaken for another kind.
+type KindAuthenticator interface {
+	AuthenticateKind(bearer string) (principal, kind string, scope *Scope, err error)
+}
+
+// authenticate asks a for bearer's principal, credential kind and scope. An
+// authenticator that cannot report a kind answers kind "" (KindLease for a
+// scoped bearer), which every kind check treats as unknown and refuses.
+func authenticate(a Authenticator, bearer string) (string, string, *Scope, error) {
+	if k, ok := a.(KindAuthenticator); ok {
+		return k.AuthenticateKind(bearer)
+	}
+	if s, ok := a.(ScopedAuthenticator); ok {
+		principal, scope, err := s.AuthenticateScoped(bearer)
+		if scope != nil {
+			return principal, KindLease, scope, err
+		}
+		return principal, "", nil, err
+	}
+	principal, err := a.Authenticate(bearer)
+	return principal, "", nil, err
+}
+
 // TokenFiles authenticates today's hub token files: one file per SHA-256
 // digest under Dir/tokens holding its principal (hub token add).
 type TokenFiles struct{ Dir string }
@@ -40,18 +72,34 @@ func (t TokenFiles) Authenticate(bearer string) (string, error) {
 	return string(principal), nil
 }
 
+func (t TokenFiles) AuthenticateKind(bearer string) (string, string, *Scope, error) {
+	principal, err := t.Authenticate(bearer)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return principal, CredentialTokenFile, nil, nil
+}
+
 // Chain tries each authenticator in order. The first that knows the bearer
 // answers, so a sign-in record is consulted before token files.
 type Chain []Authenticator
 
 func (c Chain) Authenticate(bearer string) (string, error) {
+	principal, _, scope, err := c.AuthenticateKind(bearer)
+	if err == nil && scope != nil {
+		return "", ErrScoped
+	}
+	return principal, err
+}
+
+func (c Chain) AuthenticateKind(bearer string) (string, string, *Scope, error) {
 	for _, a := range c {
-		principal, err := a.Authenticate(bearer)
+		principal, kind, scope, err := authenticate(a, bearer)
 		if !errors.Is(err, ErrUnauthenticated) {
-			return principal, err
+			return principal, kind, scope, err
 		}
 	}
-	return "", ErrUnauthenticated
+	return "", "", nil, ErrUnauthenticated
 }
 
 // ErrScoped refuses a lease credential (SPEC 17.3, 22.5 decision 2) where it
@@ -79,23 +127,16 @@ type ScopedAuthenticator interface {
 }
 
 // AuthenticateScoped asks a for bearer's principal and scope: through
-// AuthenticateScoped when a knows scopes, else Authenticate with no scope.
+// AuthenticateKind or AuthenticateScoped when a knows scopes, else
+// Authenticate with no scope.
 func AuthenticateScoped(a Authenticator, bearer string) (string, *Scope, error) {
-	if s, ok := a.(ScopedAuthenticator); ok {
-		return s.AuthenticateScoped(bearer)
-	}
-	principal, err := a.Authenticate(bearer)
-	return principal, nil, err
+	principal, _, scope, err := authenticate(a, bearer)
+	return principal, scope, err
 }
 
 func (c Chain) AuthenticateScoped(bearer string) (string, *Scope, error) {
-	for _, a := range c {
-		principal, scope, err := AuthenticateScoped(a, bearer)
-		if !errors.Is(err, ErrUnauthenticated) {
-			return principal, scope, err
-		}
-	}
-	return "", nil, ErrUnauthenticated
+	principal, _, scope, err := c.AuthenticateKind(bearer)
+	return principal, scope, err
 }
 
 // Live reports why the lease scope s of principal no longer holds in state
@@ -158,3 +199,8 @@ func (s Scope) Permit(c Command) error {
 	}
 	return nil
 }
+
+var (
+	_ KindAuthenticator = TokenFiles{}
+	_ KindAuthenticator = Chain{}
+)

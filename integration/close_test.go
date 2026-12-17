@@ -14,6 +14,7 @@ import (
 // main outside the factory, and cancels or supersedes a story, through the
 // CLI; every refusal exits 2 and records nothing.
 func TestStoryCloseAndCancel(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	c := x.c
 	landed := x.story(t, "merged by a pull request", "")

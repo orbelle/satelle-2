@@ -48,6 +48,8 @@ func (l *overlapLauncher) Launch(ctx context.Context, s Session) ([]byte, int, e
 			break
 		}
 	}
+	// Not a wait on a condition: it is the fake session's own running time
+	// (with an agent's delay, up to 120ms), so sessions overlap as real ones do.
 	time.Sleep(20*time.Millisecond + l.delay[s.Agent])
 	l.mu.Lock()
 	l.running--

@@ -46,7 +46,7 @@ func (x LeaseExchange) LeaseCredential(ctx context.Context, principal, item stri
 	if err != nil {
 		return "", err
 	}
-	tr, err := postToken(ctx, c, d.TokenEndpoint, url.Values{
+	tr, err := tokenRequest(ctx, c, d.TokenEndpoint, url.Values{
 		"grant_type":           {TokenExchangeGrantType},
 		"client_id":            {d.ClientID},
 		"resource":             {d.Resource},
@@ -57,11 +57,12 @@ func (x LeaseExchange) LeaseCredential(ctx context.Context, principal, item stri
 		"item":                 {item},
 		"epoch":                {strconv.FormatUint(epoch, 10)},
 	})
+	var refused *TokenError
+	if errors.As(err, &refused) {
+		return "", fmt.Errorf("lease credential refused: %s %s", refused.Status, refused.Code)
+	}
 	if err != nil {
 		return "", fmt.Errorf("lease credential: %w", err)
-	}
-	if tr.Error != "" {
-		return "", fmt.Errorf("lease credential refused: %s %s", tr.status, tr.Error)
 	}
 	if tr.AccessToken == "" || tr.Principal != principal || tr.Kind != "lease" {
 		return "", errors.New("lease credential: the hub's reply names no lease credential for " + principal)

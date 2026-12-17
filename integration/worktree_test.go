@@ -29,10 +29,7 @@ func worktreeRepo(t *testing.T, c *cli) (repo, project, root string, stories []s
 // before they are committed and applied.
 func worktreeRepoWith(t *testing.T, c *cli, edit func(project string)) (repo, project, root string, stories []string) {
 	t.Helper()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain).
 	repo, project, first := appliedRepo(t, c)
 	if edit != nil {
 		edit(project)
@@ -81,6 +78,7 @@ func eventsOf(s *factory.State, op, subject string) []string {
 // the lease found from the working directory; done presents the pushed tip
 // and returns at once.
 func TestParallelStoryWorktreesCommitPushDone(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	wt := map[string]string{}
@@ -186,6 +184,7 @@ func TestParallelStoryWorktreesCommitPushDone(t *testing.T) {
 // cause diverged: nothing is pushed or merged, the remote tip is kept as an
 // orphan branch, and in observe mode the story is not held.
 func TestDivergedPushIsRecordedAndKept(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[0]
@@ -226,6 +225,7 @@ func TestDivergedPushIsRecordedAndKept(t *testing.T) {
 // lease; another session in the same worktree is unbound-session; writes
 // outside the station scope are outside-scope. All observe.
 func TestHookFromWorktreeBindsTheSession(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[0]
@@ -309,6 +309,7 @@ func runHook(t *testing.T, bin, dir string, env []string, session, event, tool, 
 // and its hooks neither bind nor renew; a child of another live story is
 // refused in this story's worktree. Nothing they try is recorded.
 func TestStaleOrForeignLaunchIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id, other := ids[0], ids[1]
@@ -362,6 +363,7 @@ func TestStaleOrForeignLaunchIsRefused(t *testing.T) {
 // another), and an explicit "open ITEM -- claude ARGS" gets the same
 // settings with its arguments kept.
 func TestLaunchedHarnessRunsTheAppliedHooks(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	self, err := filepath.EvalSymlinks(c.bin)
 	if err != nil {
@@ -387,7 +389,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 	id := ids[0]
 	capture := testutil.TempDir(t)
 	fake := filepath.Join(testutil.TempDir(t), "bin")
-	writeFile(t, filepath.Join(fake, "claude"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE/args\"\nenv > \"$CAPTURE/env\"\nwhile [ ! -f \"$CAPTURE/stop\" ]; do sleep 0.05; done\n")
+	writeFile(t, filepath.Join(fake, "claude"), "#!/bin/sh\nenv > \"$CAPTURE/env\"\nprintf '%s\\n' \"$@\" > \"$CAPTURE/args\"\nwhile [ ! -f \"$CAPTURE/stop\" ]; do sleep 0.05; done\n")
 	if err := os.Chmod(filepath.Join(fake, "claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +414,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 		}
 		args, _ = os.ReadFile(filepath.Join(capture, "args"))
 	}
-	time.Sleep(100 * time.Millisecond) // env is written after args
+	// The fake harness writes env before args, so env is complete once args is.
 	argv := strings.Split(strings.TrimSpace(string(args)), "\n")
 	want := 2
 	if len(extra) > 0 {
@@ -511,6 +513,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 // change far beyond the observation limit commits, and the would_refuse is
 // recorded with a count, a digest and a bounded sample.
 func TestLargeOutOfScopeCommitStillCommitsInObserve(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[0]
@@ -545,6 +548,7 @@ func TestLargeOutOfScopeCommitStillCommitsInObserve(t *testing.T) {
 // moved since the recorded push is a divergence, and a second divergence in
 // the same epoch keeps its tip on a new orphan branch, never over the first.
 func TestNoOpPushStillDetectsDivergence(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[0]
@@ -583,6 +587,7 @@ func TestNoOpPushStillDetectsDivergence(t *testing.T) {
 // open without --no-launch runs the harness in the worktree with the item in
 // its environment, and releases the lease when it ends without done.
 func TestOpenLaunchesInTheWorktreeAndReleases(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, root, ids := worktreeRepo(t, c)
 	id := ids[1]
