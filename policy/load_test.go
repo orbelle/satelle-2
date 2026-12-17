@@ -42,7 +42,7 @@ func TestBlankPolicyAndLocalFiles(t *testing.T) {
 }
 
 func TestStrictTOML(t *testing.T) {
-	for _, data := range []string{"name = [", "name=1", "name='demo'\n[principals.bot]\nroles=['owner']", "name='demo'\nmod='observe'"} {
+	for _, data := range []string{"name = [", "name=1", "name='demo'\n[principal.bot]\nroles=['owner']", "name='demo'\nmod='observe'"} {
 		_, err := LoadFS(fstest.MapFS{"satelle.toml": {Data: []byte(data)}})
 		var d kernel.Diagnostic
 		if !errors.As(err, &d) || d.File != ".satelle/satelle.toml" || d.Location == "" || d.Consequence == "" || d.Suggestion == "" {

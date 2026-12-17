@@ -114,6 +114,7 @@ func orchestrator(cwd string, args []string, w io.Writer) (*exec.Cmd, error) {
 	cmd.Env = append(os.Environ(),
 		hook.RoleEnv+"="+hook.OrchestratorRole,
 		hook.OrchestratorRevisionEnv+"="+rev,
+		hook.SettingsEnv+"="+path,
 		"SATELLE_ITEM=", "SATELLE_EPOCH=")
 	return cmd, nil
 }

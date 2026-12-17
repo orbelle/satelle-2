@@ -97,10 +97,15 @@ func orchestratorFiles(p *policy.Policy, control, harness string) (map[string][]
 	)
 	switch harness {
 	case "claude":
+		var host SandboxRules
+		if host, err = hostSandbox(control); err != nil {
+			return nil, err
+		}
 		main, err = marshal(map[string]any{
 			"autoMode":    OrchestratorAutoMode(p, control),
 			"hooks":       handlers(AppliedEvents),
-			"permissions": map[string]any{"deny": kernel.NeverPermissionsDeny()},
+			"permissions": map[string]any{"deny": toAny(slices.Concat(kernel.NeverPermissionsDeny(), host.readDeny()))},
+			"sandbox":     host.block(),
 		})
 	case "agy":
 		main, err = marshal(map[string]any{"permissions": map[string]any{

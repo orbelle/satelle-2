@@ -29,7 +29,7 @@ const (
 
 const fakeClaude = `#!/bin/sh
 case "$1" in --version) echo "2.1.348 (Claude Code)"; exit 0;; esac
-{ for a; do printf 'ARG %s\n' "$a"; done; echo "ROLE=$SATELLE_ROLE"; echo "REV=$SATELLE_ORCHESTRATOR_REVISION"; echo "ITEM=$SATELLE_ITEM"; echo "PWD=$(pwd)"; } > "$FAKE_OUT"
+{ for a; do printf 'ARG %s\n' "$a"; done; echo "ROLE=$SATELLE_ROLE"; echo "REV=$SATELLE_ORCHESTRATOR_REVISION"; echo "ITEM=$SATELLE_ITEM"; echo "PWD=$(pwd)"; echo "SETTINGS=$SATELLE_SETTINGS"; } > "$FAKE_OUT"
 `
 
 const fakeAgy = `#!/bin/sh
@@ -330,7 +330,7 @@ func TestAC8OrchestrateRunsClaudeWithTheOrchestratorSettingsInTheControlCheckout
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{"ARG --settings", "ARG " + f.orchestratorFile(), "ARG --permission-mode", "ARG auto", "ARG --resume", "ARG abc",
-		"ROLE=orchestrator", "REV=" + f.rev, "ITEM=", "PWD=" + f.repo}, "\n") + "\n"
+		"ROLE=orchestrator", "REV=" + f.rev, "ITEM=", "PWD=" + f.repo, "SETTINGS=" + f.orchestratorFile()}, "\n") + "\n"
 	if string(b) != want {
 		t.Fatalf("claude saw:\n%s\nwant:\n%s", b, want)
 	}

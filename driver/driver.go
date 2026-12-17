@@ -48,7 +48,7 @@ import (
 
 // Driver is one host's driver over one factory's ledger.
 type Driver struct {
-	Factory *factory.Factory
+	Factory Ledger
 	// Control is the control repository's root (its .satelle/ holds the
 	// policy and runtime/).
 	Control string
@@ -1313,7 +1313,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		vars.Settings = settings
 	}
-	env := d.sessionEnv(id, epoch, name)
+	env := d.sessionEnv(id, epoch, name, vars.Settings)
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)
 		if err != nil {

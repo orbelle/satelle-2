@@ -56,6 +56,13 @@ and the harness shims. Members carry no workflows, skills or ledger.
     refusals = 3                             # refusals in one lease before a fault (enforce only)
     correction = "correction"                # workflow for correction items; unset: advisory no-process-route
 
+    [principals.claude]                      # granted by satelle factory setup, as the owner; reviewed like any process change
+    kind = "agent"                           # agent or person (a person may add os_user)
+    roles = ["developer"]                    # builtin (operator, intake, driver, probe) or a station, gate or request role
+    [principals.gemini]                      # owner is never declared: an agent never holds it, a person gets it at the hub
+    kind = "agent"
+    roles = ["reviewer"]
+
     # members.local.toml (machine-local, written by satelle member add)
     [members.satelle-2]
     checkout  = "/home/bob/Development/orbelle/satelle-2"
@@ -688,7 +695,7 @@ the full fold, sealed with seal 1 computed for that reply; the release after ref
 | PreToolUse hook | never: the decision uses the lease file and the replica | never |
 | After-action hook | never | tripwire results to the outbox; renew when a third of an interactive lease has passed |
 | satelle tui | long-poll with wait=25s | answers and classifications |
-| satelle serve, satelle work | continuous | renewals on a timer at a third of the lease (worker.Once's ticker) |
+| satelle serve, satelle work | continuous; a joined serve long-polls with wait=25s and applies the reply, retrying a failure after 1s to 30s | renewals on a timer at a third of the lease (worker.Once's ticker) |
 
 **Push.** push {item, epoch, from, to} is refused for a stale epoch and otherwise records to as pending; the client
 runs git push --force-with-lease=story/<id>:<from> and confirms. A failed lease reports the remote tip, and the hub
@@ -734,6 +741,46 @@ GET /integrations/github/installed (the App's callback, 24.11).
 claim gains the binding: a claim of an unbound placed story binds it to the claiming host; a claim of a story bound
 to another host is refused with 409. Gate results, verdicts, rebase records and train steps carry the host stamp
 {host, label, os, arch, build, record digest}.
+
+**Driver commands (SPEC 22.1 decision 1, 22.5 decision 3; docs/stories-self-hosting/09).** The driver records
+every act through one driver-ledger interface (driver.Ledger): factory.Factory serves it on the hub host and a
+joined replica (replica.Store) serves it with these /v1 commands, each applied at the hub by the same factory
+method. Every one needs an actor with role driver (403 otherwise; a lease credential is refused with 403 before
+that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue, policy.apply-drop and
+driver.updated name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
+in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
+first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
+refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
+
+| Command | act | Factory method |
+|---|---|---|
+| claim {item, for, selection} | | Claim: agent.selected, then the lease with owner for, dispatcher the driver principal and its host (the command's origin host); a claim carrying for or a selection needs role driver (403 otherwise), and is refused unless for is declared and holds the station's role; a driver dispatching to itself names itself as for |
+| session.launch {dispatched: true} | run, launch (evidence) | RecordLaunch; the run records its dispatcher |
+| session.state {dispatched: true} | state, group, cause | SetRunState, only for a run the driver principal dispatched |
+| session.adopt | driver, cause | AdoptRun, only for a run the driver principal dispatched |
+| lease.lapse | cause, redispatch, detail | Lapse |
+| lease.lapse-unavailable | unavailable, declared, detail | LapseUnavailable |
+| agent.unavailable | station, unavailable, declared | RecordProbeUnavailable |
+| agent.recovered | station, recovered | RecordRecovered |
+| launch.hold, launch.release | station, cause, detail | LaunchHold, ReleaseLaunchHold |
+| driver.wait, driver.wait-quota | station, cause, reset | DriverWait, DriverWaitQuota |
+| driver.hold, driver.hold-infrastructure | station, cause, agents | DriverHold, InfrastructureHold |
+| judge.verdict | station, verdict | RecordVerdict |
+| gate.results, gate.reviews, gate.advance | pre, results, declarations (gate.reviews: each unavailable reviewer's declared unavailability, by agent, which sets its cooldown and is not recorded) | RecordChecksAt, RecordReviewsAt, AdvanceUngatedAt |
+| driver.rebase, driver.rebase-conflict | pre, rebase or conflict | RecordRebaseAt, RecordRebaseConflictAt |
+| item.reconcile | pre, reconcile | RecordReconcileAt |
+| policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |
+| story.file.removed | path | RecordStoryFileRemoved |
+| driver.updated | updated (from, to, path; the hub records the command's origin host) | RecordDriverUpdated |
+
+pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
+digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose
+precondition no longer holds, and the local store runs the same check (factory.Precondition), so both paths share it.
+The driver epoch joins the precondition with docs/stories-self-hosting/11. renew, worktree and release accept the
+lease's dispatcher as well as its owner, lease.orphan is the claimant's (the dispatcher of a dispatched lease), and
+each refuses a driver that did not dispatch the lease. A pending policy
+apply is applied by the hub host's driver, and risk.assessed is recorded only by the hub host's driver (no hub command
+records it); a joined driver leaves both to the hub.
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
@@ -1003,9 +1050,10 @@ Numbers in parentheses are SPEC sections.
                satelle validate [--rev REV] [--plan] | doctor [--live] [--agents] [--fix] | help [TOPIC] [--json]
                satelle factory doctor [--json] [--root DIR]   read-only: this host's control checkout, substrate,
                                                               members, agent CLIs and hub, each with its fix
-               satelle factory setup [--clone] [--root DIR]   an existing factory on a new host: member entries and
-                                                              clones, harness rules; prints what needs a person.
-                                                              init creates a new factory; setup never does (4.1)
+               satelle factory setup [--no-clone] [--root DIR]   a clone to a running factory: joins the hub
+                                                              satelle.toml names or creates the first ledger, grants
+                                                              [principals], the first apply, members, harness rules,
+                                                              doctor; one line per step, idempotent (4.1)
                satelle policy apply REV [--branch B]   the owner; refused once a workflow with an apply station is applied
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]

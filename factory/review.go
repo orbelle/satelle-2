@@ -139,7 +139,11 @@ func Approves(round int, a ReviewAttempt) bool {
 
 // RecordReviews is a local runner transaction, never a client command.
 func (f *Factory) RecordReviews(before *State, id string, results []CheckResult) error {
-	return f.recordGates(before, id, results, true)
+	return f.RecordReviewsAt(PreconditionOf(before, id), id, results)
+}
+
+func (f *Factory) RecordReviewsAt(pre Precondition, id string, results []CheckResult) error {
+	return f.recordGates(pre, id, results, true)
 }
 
 // recordReview records one review gate's result and returns the sequence of

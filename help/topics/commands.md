@@ -43,8 +43,8 @@ Setup
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
-                                                   and names both paths: satelle login and satelle factory setup
-                                                   (join the existing hub), or init --first-ledger (first host).
+                                                   and points to satelle factory setup (it joins the hub satelle.toml
+                                                   names, or creates the first ledger), or init --first-ledger.
                                                    In a Satelle 1.x install it refuses (exit 2) and lists the 1.x
                                                    .satelle/ and hook files to archive or remove
     satelle init --first-ledger                    the first ledger of a factory whose Satelle 2 substrate is tracked
@@ -82,22 +82,33 @@ Setup
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or
                                                    fail; fix "" on a pass), and exits as the text form does
-    satelle factory setup [--clone] [--root DIR]   prepare this host for an existing factory (never creates a ledger,
-                                                   policy or principal: init creates a new factory, setup prepares
-                                                   an existing one on a new host). For each member missing from
-                                                   members.local.toml: a checkout at ROOT/NAME whose origin matches
-                                                   is recorded (worktrees ROOT/NAME-wt, created); otherwise it prints
-                                                   git clone ORIGIN ROOT/NAME, or with --clone clones it at its main
-                                                   (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode; never into a
-                                                   non-empty directory). An entry pointing elsewhere is kept and
-                                                   reported. ROOT defaults to the control checkout's parent. With
-                                                   an applied policy it runs satelle install --harness for each
-                                                   harness the agents use whose CLI is installed. It prints, never
-                                                   runs, what needs a person: satelle login, the driver's device
-                                                   grant, Git credentials, satelle service install, lingering and
-                                                   policy apply; then the doctor's summary. Exits 1 when a clone or
-                                                   install failed, 2 when the doctor still fails, 0 when it passes;
-                                                   a second run changes nothing
+    satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
+                                                   factory, every step from what the repository declares; one line per
+                                                   step, STEP: RESULT: DETAIL (done, already done, needs a person,
+                                                   to commit, skipped, failed). ledger: joins the hub satelle.toml
+                                                   names (hub =) with this host's sign-in, or creates the first ledger
+                                                   from the substrate at the control branch, owned by the person the
+                                                   git identity names (git config user.name; the OS user when unset),
+                                                   its init event recording who ran it (run_by); never a second
+                                                   ledger, never an agent as owner. principals: grants each
+                                                   [principals] entry of the applied policy (before the first apply,
+                                                   of the control branch's tip once its substrate validates), as the
+                                                   owner; a table that does not validate grants nothing. policy: the
+                                                   first apply of the control branch's tip. member NAME: a checkout at
+                                                   ROOT/NAME whose origin matches is recorded (worktrees ROOT/NAME-wt,
+                                                   created), a missing one cloned at its main, again when its entry's
+                                                   checkout is gone (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode;
+                                                   never into a non-empty directory; --no-clone maps only); an entry
+                                                   pointing elsewhere is kept. ROOT defaults to the
+                                                   control checkout's parent. harness NAME: satelle install --harness
+                                                   for each harness whose CLI is installed. harness files: regenerated
+                                                   files that differ from the tracked ones, with the branch-and-pull-
+                                                   request command; setup never pushes to the control branch. doctor:
+                                                   its summary and every check that did not pass, then the commands
+                                                   only a person runs (sign-in, the driver's device grant, the
+                                                   service, lingering). Refused under an item's lease. Exits 1 when a
+                                                   step failed, 2 when one needs a person or the doctor fails, else
+                                                   0; a second run reports each finished step as already done
     satelle migrate host [--plan] [--json] [--v1-bin PATH]
                                                    move this host off Satelle 1.x. --plan lists every 1.x binary
                                                    (satelle, satelled), user service (satelle.service,
@@ -294,7 +305,12 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sweep, naming the running serve's pid; that serve and its
                                                    sessions carry on. To restart a serve use satelle serve --drain,
                                                    or satelle service restart when a unit runs it. A reload keeps
-                                                   the claim through the re-execution.
+                                                   the claim through the re-execution. At start it checks the host
+                                                   (ledger, first apply, member checkouts, declared principals'
+                                                   grants) and names each failure with its repair, satelle factory
+                                                   setup; it refuses (exit 2) to drive while the ledger is missing
+                                                   or a member's checkout is unmapped or gone. A session start in a
+                                                   governed checkout names the same failures in its context.
                                                    A binary reload is guarded: before exec serve writes
                                                    .satelle/runtime/driver-upgrade.json; the new build records
                                                    driver.upgraded after three sweeps that reach the hub within

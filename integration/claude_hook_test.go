@@ -567,3 +567,89 @@ func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 		t.Fatalf("hook.gap events: %d", n)
 	}
 }
+
+func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
+	t.Parallel()
+	c := newClaudeRepo(t)
+	c.commitPolicy("name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:me/demo.git\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n")
+	c.satelle(nil, "policy", "apply", "main")
+	installed := c.satelle(nil, "install", "--harness", "claude")
+	if !strings.Contains(installed, "claude --settings ") {
+		t.Fatalf("install: %s", installed)
+	}
+	if text := c.shim("SessionStart", "session_start.json"); !strings.Contains(text, "Factory boundary: ") || !strings.Contains(text, "Shell containment") {
+		t.Fatalf("session start context: %s", text)
+	}
+	if out := c.shim("PreToolUse", "pre_write.json"); strings.TrimSpace(out) != "" {
+		t.Fatalf("a write inside the boundary gets no decision in observe mode: %q", out)
+	}
+	var v struct {
+		HookSpecificOutput struct{ HookEventName, PermissionDecision, PermissionDecisionReason string }
+	}
+	out := c.shim("PreToolUse", "pre_write_outside.json")
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.HookSpecificOutput.PermissionDecision != "deny" ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "rule outside-factory") ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "outside-factory/clone/x.go") {
+		t.Fatalf("a write outside the boundary is denied in observe mode: %q %v", out, err)
+	}
+	for _, f := range []string{"pre_read_outside.json", "pre_bash_readonly.json", "pre_bash.json"} {
+		if out := c.shim("PreToolUse", f); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: reads and shell text are never refused by the hook: %q", f, out)
+		}
+	}
+	refused := c.events("refused")
+	if len(refused) != 1 || !strings.Contains(refused[0].Evidence, `"rule":"outside-factory"`) || !strings.Contains(refused[0].Evidence, `"boundary":[`) {
+		t.Fatalf("refused: %+v", refused)
+	}
+	if n := len(c.events("would_refuse")); n != 1 {
+		t.Fatalf("the inside write is the only would_refuse (no-lease): %d", n)
+	}
+	cfg := map[string]any{}
+	data, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := cfg["sandbox"].(map[string]any)
+	if sb["enabled"] != true || sb["allowUnsandboxedCommands"] != false {
+		t.Fatalf("the committed settings confine shell writes: %v", cfg["sandbox"])
+	}
+	path, _, _ := strings.Cut(installed[strings.Index(installed, "claude --settings ")+len("claude --settings "):], "\n")
+	var launch struct {
+		Sandbox struct {
+			AllowUnsandboxedCommands bool
+			Filesystem               struct{ AllowWrite []string }
+		}
+	}
+	data, err := os.ReadFile(strings.TrimSpace(path))
+	if err != nil || json.Unmarshal(data, &launch) != nil {
+		t.Fatalf("launch settings %q: %v", path, err)
+	}
+	root, _ := filepath.EvalSymlinks(c.root)
+	if w := launch.Sandbox.Filesystem.AllowWrite; launch.Sandbox.AllowUnsandboxedCommands || len(w) != 2 || w[0] != "/"+root || w[1] != "/"+filepath.Join(root, ".satelle", "runtime") {
+		t.Fatalf("the launch sandbox writes only inside the boundary: %+v", launch.Sandbox)
+	}
+}
+
+func TestAC6SessionOutsideEveryFactoryIsNeitherRefusedNorRecorded(t *testing.T) {
+	t.Parallel()
+	c := newClaudeRepo(t)
+	c.satelle(nil, "install", "--harness", "claude")
+	outside := testutil.TempDir(t)
+	before, _ := os.ReadDir(outside)
+	for _, event := range []string{"SessionStart", "PreToolUse"} {
+		in := fmt.Sprintf(`{"session_id":"host-setup","cwd":%q,"hook_event_name":%q,"tool_name":"Write","tool_input":{"file_path":%q}}`,
+			outside, event, filepath.Join(c.root, "README.md"))
+		cmd := exec.Command(c.bin, "hook-v2", "claude", event)
+		cmd.Dir, cmd.Stdin = outside, strings.NewReader(in)
+		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR=")
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("%s outside every factory: %v %q", event, err, out)
+		}
+	}
+	if after, _ := os.ReadDir(outside); len(after) != len(before) {
+		t.Fatalf("a session outside every factory leaves nothing behind: %v", after)
+	}
+	if n := len(c.events("refused")) + len(c.events("session.seen")); n != 0 {
+		t.Fatalf("nothing is recorded in the factory: %d", n)
+	}
+}
