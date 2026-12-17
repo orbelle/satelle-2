@@ -72,6 +72,7 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_methods_supported":           []string{"S256"},
 		"token_endpoint_auth_methods_supported":      []string{"none"},
 		"revocation_endpoint_auth_methods_supported": []string{"none"},
+		"satelle_invitation_endpoint":                s.Base + InviteRedeemPath,
 	})
 }
 

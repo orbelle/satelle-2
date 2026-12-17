@@ -20,7 +20,7 @@ import (
 	"golang.org/x/term"
 )
 
-const loginUsage = "usage: satelle login [URL] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
+const loginUsage = "usage: satelle login [URL] [--invite CODE] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
 
 // splitURL takes an optional leading URL argument, so flags may follow it.
 func splitURL(args []string) (string, []string) {
@@ -53,6 +53,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	ca := fs.String("ca", "", "private CA certificate file")
 	as := fs.String("as", "", "the principal a device sign-in asks for, or whose entry logout deletes")
 	device := fs.Bool("device", false, "sign in with a code approved from a browser on any machine (RFC 8628)")
+	invite := fs.String("invite", "", "redeem a one-time invitation code after signing in")
 	if fs.Parse(rest) != nil {
 		return errors.New(loginUsage)
 	}
@@ -61,7 +62,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	} else if fs.NArg() != 0 {
 		return errors.New(loginUsage)
 	}
-	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device) {
+	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device || *invite != "") || *invite != "" && *device {
 		return errors.New(loginUsage)
 	}
 	project, settings, err := checkoutHub()
@@ -112,7 +113,9 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 			fmt.Fprint(os.Stderr, devicePrompt(url, p))
 		}}.Run(ctx)
 	} else {
-		cred, err = browserLogin(url, *ca, *noBrowser, os.Stderr, term.IsTerminal(int(os.Stderr.Fd()))).Run(ctx)
+		l := browserLogin(url, *ca, *noBrowser, os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
+		l.Invite = strings.TrimSpace(*invite)
+		cred, err = l.Run(ctx)
 	}
 	if err != nil {
 		return refused(err)
