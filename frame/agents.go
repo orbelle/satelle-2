@@ -43,7 +43,7 @@ func agents(s *factory.State, set Settings, backups []Backup) []Agent {
 	for name := range set.Agents {
 		names[name] = true
 	}
-	for _, e := range s.Events {
+	for _, e := range s.PinnedEvents(factory.OpUnavailable, factory.OpJudgeUnavailable, factory.OpRecovered) {
 		switch e.Operation {
 		case factory.OpUnavailable, factory.OpJudgeUnavailable:
 			if u, ok := factory.UnavailableOf(e); ok && factory.Cools(u.Cause) {

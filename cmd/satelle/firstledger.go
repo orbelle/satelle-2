@@ -227,9 +227,6 @@ func joinedHub(project string) string {
 	return fmt.Sprintf("the checkout at %s has joined the factory's hub %s (%s), so its ledger is there", filepath.Dir(project), url, path)
 }
 
-// holdsLedger reports whether runtime directory dir holds a local ledger
-// (ledger.db, or a state.json not yet imported) or a joined replica (replica/, or .previous mid-publish),
-// rather than only machine files such as hook-binary.
 func holdsLedger(dir string) bool {
 	for _, name := range []string{factory.LedgerDB, "state.json", "replica", ".previous"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {

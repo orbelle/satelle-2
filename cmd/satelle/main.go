@@ -361,6 +361,9 @@ func run(ctx context.Context) error {
 			return printObserve(s, statusID, statusJSON)
 		}
 		if statusRaw {
+			if note := rawNote(s); note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
 			return printJSON(s)
 		}
 		f, err := monitorFrame(s, project, "")
@@ -373,7 +376,12 @@ func run(ctx context.Context) error {
 		if statusJSON {
 			return printJSON(f)
 		}
-		_, err = fmt.Println(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n"))
+		if _, err = fmt.Println(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n")); err != nil {
+			return err
+		}
+		if notice := updateNotice(true); notice != "" {
+			_, err = fmt.Println(notice)
+		}
 		return err
 	case "work":
 		if *goal != "" && (*adapter != "" || *repo != "" || *station != "") {

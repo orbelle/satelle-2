@@ -285,7 +285,7 @@ func TestDoneStoryReleasesItsWorkflow(t *testing.T) {
 	if ledgerBytes(t, f) != before {
 		t.Fatal("a refused apply changed the ledger")
 	}
-	if err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
+	if _, err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(renamed), revB, nil)); err != nil {
@@ -612,19 +612,19 @@ func TestBootstrapDoneIsTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, try := range map[string]func() error{
-		"agent":        func() error { return f.RecordDone("claude", r.ID, "0123abcd") },
-		"bad revision": func() error { return f.RecordDone("bob", r.ID, "HEAD") },
-		"not boot":     func() error { return f.RecordDone("bob", plain.ID, "0123abcd") },
-		"missing":      func() error { return f.RecordDone("bob", "sto_00000000", "0123abcd") },
+		"agent":        func() error { _, err := f.RecordDone("claude", r.ID, "0123abcd"); return err },
+		"bad revision": func() error { _, err := f.RecordDone("bob", r.ID, "HEAD"); return err },
+		"not boot":     func() error { _, err := f.RecordDone("bob", plain.ID, "0123abcd"); return err },
+		"missing":      func() error { _, err := f.RecordDone("bob", "sto_00000000", "0123abcd"); return err },
 	} {
 		if err := try(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := f.RecordDone("bob", r.ID, "0123abcd"); err != nil {
+	if _, err := f.RecordDone("bob", r.ID, "0123abcd"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.RecordDone("bob", r.ID, "0123abcd"); err == nil {
+	if _, err := f.RecordDone("bob", r.ID, "0123abcd"); err == nil {
 		t.Fatal("recorded done twice")
 	}
 	s, err := f.Snapshot()

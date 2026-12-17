@@ -57,9 +57,10 @@ func TestRun(t *testing.T) {
 		wantErr string
 		done    bool // the item finished: every check passed
 		changed bool // the ledger recorded a check
+		inbox   bool
 	}{
 		{name: "accepts a story that satisfies the fields", station: start, gates: fieldsGate("title"), title: "one", done: true, changed: true},
-		{name: "rejects a story missing a required field", station: start, gates: fieldsGate("intent"), title: "one", changed: true},
+		{name: "AC1 leaves a story failing a required field unplaced in the inbox", station: start, gates: fieldsGate("intent"), title: "one", inbox: true},
 		{name: "leaves a station with a command alone", station: kernel.Station{Gates: []string{"probe"}, Command: "make", Next: "done"}, gates: fieldsGate("title"), title: "one", wantErr: "not a checks-only station"},
 		{name: "leaves a station with no next", station: kernel.Station{Gates: []string{"probe"}}, gates: fieldsGate("title"), title: "one", wantErr: "not a checks-only station"},
 		{name: "leaves a worktree station alone", station: kernel.Station{Gates: []string{"probe"}, Worktree: true, Next: "done"}, gates: fieldsGate("title"), title: "one"},
@@ -99,6 +100,9 @@ func TestRun(t *testing.T) {
 			}
 			if got := len(after.Events) != len(before.Events); got != c.changed {
 				t.Fatalf("ledger changed = %v, want %v", got, c.changed)
+			}
+			if c.inbox != it.InInbox() {
+				t.Fatalf("in the inbox = %v, want %v: %+v", it.InInbox(), c.inbox, it)
 			}
 			if c.changed && !c.done && it.Station != "backlog" {
 				t.Fatalf("rejected story left its start station: %q", it.Station)

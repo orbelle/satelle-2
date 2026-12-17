@@ -93,6 +93,29 @@ func (s *Store) Snapshot() (*factory.State, error) {
 	return v.state, nil
 }
 
+var ErrHubUnreachable = errors.New("the hub is unreachable")
+
+func (s *Store) HubSnapshot(ctx context.Context) (*factory.State, error) {
+	if s.Local != nil {
+		return s.Local.Snapshot()
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	rep, err := c.Snapshot(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return nil, err
+	}
+	if hub.At(rep.State) != rep.Position {
+		return nil, hub.ErrDiverged
+	}
+	return rep.State, nil
+}
+
 func Snapshot(dir string) (*factory.State, error) {
 	s, err := Open(dir)
 	if err != nil {
@@ -204,9 +227,9 @@ func (s *Store) RenewBound(id string, n uint64, session string) (*factory.Item, 
 	return r.Item, err
 }
 
-func (s *Store) RecordDone(actor, id, rev string) error {
-	_, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
-	return err
+func (s *Store) RecordDone(actor, id, rev string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
+	return r.Item, err
 }
 
 // CloseStory records a story whose work landed outside the factory as done
@@ -412,6 +435,11 @@ func (s *Store) RolledBack(actor string, u factory.Upgrade) error {
 		return err
 	}
 	_, err = s.run(actor, hub.Command{Op: factory.OpDriverRolledBack, Item: u.Candidate, Evidence: string(b)})
+	return err
+}
+
+func (s *Store) TrainCleaned(actor, id string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpTrainCleaned, Item: id})
 	return err
 }
 

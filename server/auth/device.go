@@ -267,6 +267,7 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		render(http.StatusOK, web.DeviceSignIn, "")
 		return
 	}
+	view.SignedIn = true
 	b, bound, err := s.Store.Binding(account)
 	if err != nil {
 		s.logf("device page: read binding: %v", err)

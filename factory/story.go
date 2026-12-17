@@ -509,8 +509,9 @@ func storyApprovalScope(s *State, item *Item) string {
 	// Repeating a withdrawn approval is a new input to shared delivery,
 	// even when identical source bytes and unit output are resubmitted.
 	var gate uint64
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		if e := s.Events[i]; e.Subject == item.ID && e.Operation == "advance" {
+	events := s.ItemEvents(item.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.Subject == item.ID && e.Operation == "advance" {
 			gate = e.Sequence
 			break
 		}
