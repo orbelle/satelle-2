@@ -1401,10 +1401,15 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	}
 	t.cleaned[it.ID] = true
 	t.mu.Unlock()
+	mark := t.cleanedMark(it.ID)
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
 	checkout, root, err := trainPlace(t.Control, it.Member)
 	if err != nil {
 		return
 	}
+	defer t.markCleaned(it.ID, mark)
 	landed := it.Train.Landed
 	remove := func(dir string) {
 		if _, err := os.Stat(dir); err != nil {
@@ -1462,6 +1467,20 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	}
 	_, _ = gitx.Run(checkout, "worktree", "prune")
 	t.logf("%s: cleaned the landed stories' worktrees and branches", it.ID)
+}
+
+func (t *Train) cleanedMark(id string) string {
+	return filepath.Join(t.Control, ".satelle", "runtime", "trains", "cleaned", id)
+}
+
+func (t *Train) markCleaned(id, mark string) {
+	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
+		t.logf("%s: the cleaned mark cannot be kept: %v", id, err)
+		return
+	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.logf("%s: the cleaned mark cannot be kept: %v", id, err)
+	}
 }
 
 // itemBranch is the branch the hub recorded for a carried item.

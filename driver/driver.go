@@ -105,6 +105,7 @@ type Driver struct {
 	tried         map[string]time.Time
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
+	checking      map[string]bool
 	token         string
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
@@ -162,7 +163,7 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 			d.logf("sweep: %v", err)
 		}
 		if ctx.Err() == nil && d.drained() {
-			d.logf("drained: no session, review or train pass is left running")
+			d.logf("drained: no session, check, review or train pass is left running")
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
@@ -262,7 +263,7 @@ func (d *Driver) halted(ctx context.Context) bool { return ctx.Err() != nil || d
 func (d *Driver) drained() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && !d.training
+	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && len(d.checking) == 0 && !d.training
 }
 
 // Supervised lists the items whose sessions this driver supervises (it
@@ -328,6 +329,20 @@ func (d *Driver) reviewingNow(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.reviewing[id]
+}
+
+func (d *Driver) checkingNow(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.checking[id]
+}
+
+func (d *Driver) nudge() {
+	wake := d.wakeup()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 }
 
 func (d *Driver) reviews() int {
@@ -474,7 +489,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
 		}
-		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) ||
+		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
 		}
@@ -636,10 +651,8 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 	}
 }
 
-// checks runs the station's check gates on exactly the item the sweep saw
-// (gate.RunExpect): the presented revision at a worktree station, the
-// recorded pushed tip downstream of it. A later move of the item makes the
-// run stale, and it records nothing.
+const admitWait = 5 * time.Second
+
 func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
@@ -649,14 +662,52 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 			return
 		}
 	}
-	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, gate.ExpectOf(s, it.ID))
 	d.mu.Lock()
-	if d.tried == nil {
-		d.tried = map[string]time.Time{}
+	if d.checking[it.ID] || d.draining || ctx.Err() != nil {
+		d.mu.Unlock()
+		return
 	}
-	d.tried[it.ID] = time.Now()
+	if d.checking == nil {
+		d.checking = map[string]bool{}
+	}
+	d.checking[it.ID] = true
 	d.mu.Unlock()
+	if it.CheckWait == nil {
+		d.logf("%s: checking at %s beside the sweep", it.ID, it.Station)
+	}
+	expect := gate.ExpectOf(s, it.ID)
+	queued, finished := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		defer close(finished)
+		d.runChecks(run, it, expect)
+		d.mu.Lock()
+		delete(d.checking, it.ID)
+		if d.tried == nil {
+			d.tried = map[string]time.Time{}
+		}
+		d.tried[it.ID] = time.Now()
+		d.mu.Unlock()
+		d.nudge()
+	}()
+	select {
+	case <-queued:
+	case <-finished:
+	case <-ctx.Done():
+	case <-time.After(admitWait):
+	}
+}
+
+func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Expect) {
+	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, expect)
 	if err != nil {
+		if ctx.Err() != nil {
+			d.logf("%s: checks at %s interrupted; nothing is recorded and the next sweep runs them again", it.ID, it.Station)
+			return
+		}
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
@@ -675,8 +726,6 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 				where = "; now at " + now.Station
 			case now.CheckWait != nil:
 				if it.CheckWait.Unchanged(now.CheckWait) {
-					// RecordChecks kept the wait already recorded (the
-					// same wait again): nothing new to log.
 					return
 				}
 				where = "; waits"
