@@ -38,8 +38,45 @@ type Repository struct {
 	// Flow is the [flow] table: the factory's limit on open work. Nil (no
 	// table) sets no limit; the kernel holds no default for it.
 	Flow       *FlowSettings                `json:",omitempty"`
+	Kaizen     *KaizenSettings              `json:",omitempty"`
 	Stories    *StorySettings               `json:",omitempty"`
 	Principals map[string]DeclaredPrincipal `json:",omitempty"`
+}
+
+type KaizenSettings struct {
+	Skill    string `toml:"skill" json:",omitempty"`
+	Roster   string `toml:"roster" json:",omitempty"`
+	Repeat   *int   `toml:"repeat" json:",omitempty"`
+	Workflow string `toml:"workflow" json:",omitempty"`
+	Member   string `toml:"member" json:",omitempty"`
+}
+
+func (r Repository) KaizenSettings() KaizenSettings {
+	if r.Kaizen == nil {
+		return KaizenSettings{}
+	}
+	return *r.Kaizen
+}
+
+func (k KaizenSettings) RepeatCount() int {
+	if k.Repeat == nil {
+		return 0
+	}
+	return *k.Repeat
+}
+
+func (r Repository) FlowWindow() string {
+	if r.Flow == nil {
+		return ""
+	}
+	return r.Flow.Window
+}
+
+func (r Repository) StaleAge() string {
+	if r.Flow == nil {
+		return ""
+	}
+	return r.Flow.StaleAge
 }
 
 type StorySettings struct {
@@ -56,7 +93,9 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit *int `toml:"open_limit" json:",omitempty"`
+	OpenLimit *int   `toml:"open_limit" json:",omitempty"`
+	Window    string `toml:"window" json:",omitempty"`
+	StaleAge  string `toml:"stale_age" json:",omitempty"`
 }
 
 // OpenLimit is the declared limit on open work, 0 when none is declared.

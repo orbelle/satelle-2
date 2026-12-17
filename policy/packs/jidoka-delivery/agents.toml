@@ -21,3 +21,4 @@ read_only = true
 [rosters]
 code-review = ["gemini", "grok"]
 screener = ["grok", "gemini"]
+kaizen = ["gemini", "grok"]

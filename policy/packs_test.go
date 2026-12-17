@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -259,5 +260,29 @@ func TestPackLandCommandsUseScriptsPlaceholder(t *testing.T) {
 		if err != nil || !strings.Contains(string(prompt), "default: sh {scripts}/land.sh") {
 			t.Errorf("%s pack.toml default land command does not use {scripts}: %v", pack, err)
 		}
+	}
+}
+
+func TestAC1AC5TheJidokaDeliveryPackShipsTheReviewAndFlowDefaults(t *testing.T) {
+	dir, err := fs.Sub(Packs, "packs/jidoka-delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := LoadFS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := p.KaizenSettings()
+	if k.Skill != "kaizen-review" || k.RepeatCount() != 2 || k.Workflow != "delivery" || len(p.Rosters[k.Roster]) == 0 {
+		t.Fatalf("AC1: the pack's review %+v", k)
+	}
+	if p.OpenLimit() != 50 || p.FlowWindow() == "" || p.StaleAge() == "" {
+		t.Fatalf("AC5: the pack's flow %+v", p.Flow)
+	}
+	if body, err := fs.ReadFile(dir, "skills/kaizen-review.md"); err != nil || !strings.Contains(string(body), "nothing changes") {
+		t.Fatalf("AC1: the review skill: %v", err)
+	}
+	if ds := fmt.Sprint(p.Diagnose(nil).Errors()); strings.Contains(ds, "kaizen.") || strings.Contains(ds, "flow.window") || strings.Contains(ds, "flow.stale_age") || strings.Contains(ds, "flow.open_limit") {
+		t.Fatalf("AC1: the pack's defaults do not validate: %v", ds)
 	}
 }
