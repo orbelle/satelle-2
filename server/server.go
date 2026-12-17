@@ -66,6 +66,7 @@ type Config struct {
 	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
 	Factory        string
 	LongPoll       time.Duration
+	Clients        *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -338,6 +339,7 @@ func New(cfg Config) (_ *Server, err error) {
 		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
+	var pages *factoryPages
 	authn := hub.Chain{store}
 	if cfg.TokenFiles {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
@@ -345,7 +347,7 @@ func New(cfg Config) (_ *Server, err error) {
 	h := hub.Server{
 		Factory:    f,
 		Auth:       authn,
-		Grants:     store,
+		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
@@ -433,6 +435,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Ledger:         ledger,
 		Lease:          lease,
 		Log:            logger,
+		Clients:        cfg.Clients,
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -457,8 +460,9 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
-	pages := &factoryPages{signIn: signIn, store: store, hub: hub.Server{Factory: f, Changes: h.Changes}, claim: claim,
+	pages = &factoryPages{signIn: signIn, store: store, hub: hub.Server{Factory: f, Changes: h.Changes}, claim: claim,
 		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
+	signIn.Factories = pages.personFactories
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/{$}", signIn.Home)
@@ -475,6 +479,9 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
+	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
+	mux.HandleFunc(auth.RegisterPath, signIn.Register)
+	mux.HandleFunc(auth.ConsentPath, signIn.Consent)
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)

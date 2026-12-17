@@ -16,12 +16,12 @@ import (
 
 // ImportCounts is how many records of each kind an import copied.
 type ImportCounts struct {
-	Accounts, Bindings, Tokens, Sessions, Codes, Grants, Refresh, Invitations int
+	Accounts, Bindings, Tokens, Sessions, Codes, Grants, Refresh, Invitations, Clients, Revoked int
 }
 
 func (c ImportCounts) String() string {
-	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes, %d grants, %d refresh tokens, %d invitations",
-		c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes, c.Grants, c.Refresh, c.Invitations)
+	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes, %d grants, %d refresh tokens, %d invitations, %d MCP clients, %d revoked grants",
+		c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes, c.Grants, c.Refresh, c.Invitations, c.Clients, c.Revoked)
 }
 
 // Import errors: the database already took an import, or already holds
@@ -113,6 +113,14 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 	if err != nil {
 		return n, err
 	}
+	_, clients, err := readAll[MCPClient](dir, "clients")
+	if err != nil {
+		return n, err
+	}
+	_, revoked, err := readAll[RevokedGrant](dir, "revoked")
+	if err != nil {
+		return n, err
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -134,7 +142,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_accounts) OR EXISTS (SELECT 1 FROM auth_bindings)
 		OR EXISTS (SELECT 1 FROM auth_grants) OR EXISTS (SELECT 1 FROM auth_codes)
 		OR EXISTS (SELECT 1 FROM auth_signin_grants) OR EXISTS (SELECT 1 FROM auth_refresh)
-		OR EXISTS (SELECT 1 FROM auth_invitations)`).Scan(&held); err != nil {
+		OR EXISTS (SELECT 1 FROM auth_invitations) OR EXISTS (SELECT 1 FROM auth_mcp_clients)
+		OR EXISTS (SELECT 1 FROM auth_revoked_grants)`).Scan(&held); err != nil {
 		return n, err
 	}
 	if held {
@@ -165,8 +174,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 		}
 	}
 	for i, c := range codes {
-		if _, err := tx.Exec(ctx, `INSERT INTO auth_codes (digest, account, client_id, redirect_uri, resource, code_challenge, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			codeIDs[i], c.Account, c.ClientID, c.RedirectURI, c.Resource, c.Challenge, ts(c.Created), ts(c.Expires)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_codes (digest, account, client_id, redirect_uri, resource, code_challenge, created, expires, client_name, factories, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			codeIDs[i], c.Account, c.ClientID, c.RedirectURI, c.Resource, c.Challenge, ts(c.Created), ts(c.Expires), c.ClientName, texts(c.Factories), c.Scope); err != nil {
 			return n, fmt.Errorf("import code: %w", err)
 		}
 	}
@@ -174,8 +183,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 		if !grantID.MatchString(g.ID) {
 			return n, fmt.Errorf("grant record %q is not a grant id", g.ID)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope); err != nil {
 			return n, fmt.Errorf("import grant: %w", err)
 		}
 	}
@@ -191,7 +200,22 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 			return n, fmt.Errorf("import invitation: %w", err)
 		}
 	}
-	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes), Grants: len(signIns), Refresh: len(refreshes), Invitations: len(invitations)}
+	for _, c := range clients {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_mcp_clients (id, name, redirect_uris, grant_types, source, created, last_used) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			c.ID, c.Name, texts(c.RedirectURIs), texts(c.GrantTypes), c.Source, ts(c.Created), ts(c.LastUsed)); err != nil {
+			return n, fmt.Errorf("import MCP client: %w", err)
+		}
+	}
+	for _, r := range revoked {
+		if !grantID.MatchString(r.ID) {
+			return n, fmt.Errorf("revoked grant record %q is not a grant id", r.ID)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_revoked_grants (id, account, client_id, client_name, factories, scope, created, revoked) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			r.ID, r.Account, r.ClientID, r.ClientName, texts(r.Factories), r.Scope, ts(r.Created), ts(r.Revoked)); err != nil {
+			return n, fmt.Errorf("import revoked grant: %w", err)
+		}
+	}
+	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes), Grants: len(signIns), Refresh: len(refreshes), Invitations: len(invitations), Clients: len(clients), Revoked: len(revoked)}
 	if _, err := tx.Exec(ctx, `INSERT INTO auth_imports (id, imported, accounts, bindings, tokens, sessions, codes) VALUES (1, $1, $2, $3, $4, $5, $6)`,
 		ts(s.now()), n.Accounts, n.Bindings, n.Tokens, n.Sessions, n.Codes); err != nil {
 		return ImportCounts{}, err
