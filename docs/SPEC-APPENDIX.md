@@ -467,13 +467,15 @@ only manifest-matched entries. Per harness:
 
 Generated only for a harness the applied policy requires (an agent's harness or [orchestrator] harness; amended
 2026-12-17, sto_f73d337c); what was generated for one no longer required is removed by manifest.
+The agy and Grok rows were amended 2026-12-18 (sto_f9208b0f): Satelle generates orchestrator rules for them in each
+CLI's own permission mechanism, runtime files only; workers and reviewers keep their agents.toml launch lines.
 
 | Harness | Generated | Where | Orchestrator | Without equivalent |
 |---|---|---|---|---|
 | Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | runtime/harness/<policy>/claude-orchestrator.json, started by satelle orchestrate with claude --settings FILE --permission-mode auto | interactive sessions outside Satelle do not see autoMode |
-| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | not built (harness-03) | refuses hooks and unsandboxed(...) |
+| agy | orchestrator only: permissions allow/deny, command(bin args) and read_file(path) | runtime/harness/<policy>/agy-orchestrator.json, never a workspace file | that file, holding only permissions.allow (the orchestrator's commands, then [orchestrator.agy] allow) and permissions.deny (the never-list as command(...) and read_file(...)), started by satelle orchestrate with agy --settings FILE --mode auto --prompt-interactive CONTEXT, never --dangerously-skip-permissions | refuses hooks and unsandboxed(...); never-list entries no rule expresses are listed in agy-orchestrator.unenforced.json and named by install, orchestrate and doctor (SPEC plans no agy hook); workspace .antigravity/settings.json widening keys are reported |
 | Cursor | allow/deny in .cursor/cli.json if verified | repo | not built (harness-04) | none until verified |
-| Grok | none | none | not built (harness-03) | pre-action hook refuses the never-list |
+| Grok | orchestrator only: deny, allow and rules text in Claude's rule syntax | runtime/harness/<policy>/grok-orchestrator.json, passed as flags | that file (deny: the never-list's identical strings; allow: the orchestrator's commands, then [orchestrator.grok] allow; rules: the orchestrator context and the whole never-list as prose), started by satelle orchestrate with grok --permission-mode auto --deny RULE... --allow RULE... --rules TEXT, never --always-approve or bypassPermissions | entries no rule expresses are listed in the file and named as unenforced until the Grok pre-action hook (stage 15) exists; a user-level [ui] permission_mode of always-approve is warned of until doctor --live records the flag wins; project .grok/config.toml [permission] allow is reported |
 | pi | none | none | not built (harness-04) | pre-action hook refuses the never-list |
 
 The orchestrator file's autoMode environment, allow, soft_deny and hard_deny each start with "$defaults"; [orchestrator]
