@@ -63,8 +63,12 @@ type Scope struct {
 
 type Selection struct {
 	Kind, Station string
-	Min, Max      int
-	MaxWait       string `toml:"max_wait"`
+	// Workflow names the supplying workflow whose station items are
+	// selected from. Empty selects from the one workflow of Kind that
+	// declares Station; validate refuses it when more than one does.
+	Workflow string `json:",omitempty"`
+	Min, Max int
+	MaxWait  string `toml:"max_wait"`
 }
 
 // Check evaluates a string field. Operators: present, equal, matches, in.
