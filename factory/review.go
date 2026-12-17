@@ -257,14 +257,27 @@ func (s *State) PendingFollowUps(id string) []FollowUp {
 			break
 		}
 	}
-	var out []FollowUp
-	index := map[string]int{}
+	type stationResult struct {
+		station string
+		CheckResult
+	}
+	var passed []stationResult
+	latest := map[string]uint64{}
 	for _, e := range s.Events[from:] {
 		if e.Subject != id || e.Operation != OpGateResult {
 			continue
 		}
 		var r CheckResult
 		if json.Unmarshal([]byte(e.Evidence), &r) != nil || (r.Kind != "judge" && r.Kind != "approval") || r.Result != "pass" {
+			continue
+		}
+		passed = append(passed, stationResult{e.Station, r})
+		latest[e.Station] = max(latest[e.Station], r.Presented)
+	}
+	var out []FollowUp
+	index := map[string]int{}
+	for _, r := range passed {
+		if r.Presented != latest[r.station] {
 			continue
 		}
 		for _, a := range r.Reviews {

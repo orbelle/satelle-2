@@ -318,3 +318,59 @@ func TestFollowUpAC4CancelledParentRaisesNoneAndKeepsItsFindings(t *testing.T) {
 		t.Fatal("AC4: a train selected the cancelled story")
 	}
 }
+
+func TestFollowUpAC1HoldNamesOnlyTheGatesThatFailed(t *testing.T) {
+	f := followUpLedger(t)
+	id := ""
+	for round, rev := range []string{revB, revC} {
+		var pres Presentation
+		id, pres = atReview(t, f, id, "delivery", rev)
+		recordReviews(t, f, id,
+			review("cold", round+1, pres, vote("gemini", "reject", introducedBug)),
+			review("approve", round+1, pres, vote("grok", "pass")))
+	}
+	id, pres := atReview(t, f, id, "delivery", revD)
+	recordReviews(t, f, id,
+		review("cold", 3, pres, vote("gemini", "reject", introducedBug)),
+		review("approve", 3, pres, vote("grok", "reject", unchangedStyle)))
+	s, _ := f.Snapshot()
+	it := s.Items[id]
+	if it.Hold == nil {
+		t.Fatalf("AC1: rounds exhausted, yet the story is at %s with no hold", it.Station)
+	}
+	if it.Hold.Obligation != "cold" {
+		t.Fatalf("AC1: the hold blames %q, want only the gate that failed (cold)", it.Hold.Obligation)
+	}
+	var ev struct{ Failed []struct{ Gate string } }
+	if err := json.Unmarshal([]byte(it.Hold.Evidence), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(ev.Failed) != 1 || ev.Failed[0].Gate != "cold" {
+		t.Fatalf("AC1: the hold's failed obligations %+v include a passing gate", ev.Failed)
+	}
+}
+
+func TestFollowUpAC2OnlyTheLatestPresentationOfAStationRaisesFollowUps(t *testing.T) {
+	s := &State{Items: map[string]*Item{}}
+	const id = "sto_superseded"
+	gate := func(name string, presented uint64, a ReviewAttempt) {
+		r := review(name, 2, Presentation{Seq: presented, Revision: revB, Base: revA}, a)
+		if a.Result == "wait" {
+			r.Result = "wait"
+		}
+		s.record("satelle", OpGateResult, id, "review", mustJSON(r))
+	}
+	gate("cold", 1, vote("gemini", "reject", unchangedDoc))
+	gate("approve", 1, vote("grok", "wait"))
+	if got := s.PendingFollowUps(id); len(got) != 1 || got[0].Finding.ID != "docs" {
+		t.Fatalf("AC2: before re-presentation: %+v", got)
+	}
+	s.record("satelle", OpPresent, id, "review", mustJSON(map[string]any{"reconcile": true}))
+	presented := s.Sequence
+	gate("cold", presented, vote("gemini", "pass"))
+	gate("approve", presented, vote("grok", "reject", unchangedStyle))
+	got := s.PendingFollowUps(id)
+	if len(got) != 1 || got[0].Finding.ID != "style" {
+		t.Fatalf("AC2: a superseded presentation's findings are still pending: %+v", got)
+	}
+}

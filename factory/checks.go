@@ -279,7 +279,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			it.Git.Presented = nil
 		}
 		if len(enforced) > 0 {
-			enforced = withDeferred(enforced, results, resultEvents)
+			enforced = withDeferred(enforced, results, resultEvents, returns(st, rejected && !exhausted, round))
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
 		if approver := approvedBy(results); approver != "" {
@@ -305,7 +305,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 	return err
 }
 
-func withDeferred(failed []map[string]any, results []CheckResult, resultEvents []uint64) []map[string]any {
+func withDeferred(failed []map[string]any, results []CheckResult, resultEvents []uint64, passingGates bool) []map[string]any {
 	for i, r := range results {
 		if len(r.Deferred) == 0 {
 			continue
@@ -318,7 +318,7 @@ func withDeferred(failed []map[string]any, results []CheckResult, resultEvents [
 				listed = true
 			}
 		}
-		if !listed {
+		if !listed && passingGates {
 			failed = append(failed, map[string]any{
 				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result": r.Result, "result_event": resultEvents[i],
 				"output": r.Output, "policy": r.Policy, "revision": r.Revision, "mode": r.Mode,
@@ -412,13 +412,17 @@ func (s *State) advance(it *Item, flow kernel.Flow, revision, policy string) err
 // route with the findings (item.return); a rejection past its rounds, or an
 // infrastructure wait past its bound, holds it (SPEC 12.3). failed lists the
 // failed obligations with their findings and evidence.
+func returns(st kernel.Station, rejected bool, round int) bool {
+	return rejected && st.Failure != "" && round < st.Rounds
+}
+
 func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rejected bool, round int, revision, policy string, failed []map[string]any) error {
 	from := it.Station
 	it.CheckWait = nil
 	if it.Git != nil {
 		it.Git.Presented = nil
 	}
-	if rejected && st.Failure != "" && round < st.Rounds {
+	if returns(st, rejected, round) {
 		target, err := kernel.NextStation(it.Workflow, flow, from, kernel.RouteFailure)
 		if err != nil {
 			return err
