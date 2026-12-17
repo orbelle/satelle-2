@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -244,5 +245,33 @@ func TestHelpDocumentsShow(t *testing.T) {
 	}
 	if !strings.Contains(showUsage, "satelle show ITEM [--json]") {
 		t.Fatalf("usage %q", showUsage)
+	}
+}
+
+func TestShowJSONIsTheFrameItemTheWebShowsAC1(t *testing.T) {
+	f, ids := showLedger(t)
+	out, err := stdout(t, func() error { return showCommand([]string{ids["Queued"], "--json"}, globals{dir: f.Dir}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got frame.Item
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := frame.ItemOf(s, ids["Queued"], time.Now(), f.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.Lease != nil {
+		want.Lease.Live = got.Lease.Live
+	}
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(want)
+	if !bytes.Equal(a, b) || got.Version != 1 || got.Presentations == nil || got.Requests == nil {
+		t.Fatalf("AC1: show --json is not frame.Item:\n%s\n%s", a, b)
 	}
 }
