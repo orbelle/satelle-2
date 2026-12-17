@@ -536,6 +536,16 @@ func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, err
 	return r.Item, err
 }
 
+func (s *Store) SetTagPriority(actor, tag, level string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpPrioritySet, Tag: tag, Level: level})
+	return err
+}
+
+func (s *Store) ClearTagPriority(actor, tag string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpPriorityClear, Tag: tag})
+	return err
+}
+
 func (s *Store) Unpark(actor, id, why string) error {
 	_, err := s.UnparkItem(actor, id, why)
 	return err
