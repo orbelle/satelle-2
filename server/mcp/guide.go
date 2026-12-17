@@ -11,9 +11,33 @@ A factory is the online connection to one or more repositories (its members); it
 
 This connection reaches the factories you ticked when you consented, with the scope you granted: satelle.read reads, satelle.write also allows the tools that write. Every tool names a factory and acts as the principal your account is bound to there, with that principal's roles. A refusal by role is a tool result with isError; a tool needing more scope is refused with HTTP 403 so your client can ask you to consent again.
 
+Tools, every one naming a factory except list_factories and get_guide:
+- list_factories: the factories this connection reaches and your account is bound in, with hub ID, applied policy and mode, your principal and roles, and story counts. (1.x list_workspaces.)
+- list_members(factory): the members (repositories) the applied policy declares, with origin, host and default workflow; control marks the control repository. recorded false means the policy was applied before origins were kept. (1.x list_projects.)
+- list_items(factory, filters, cursor, limit): the story list with the web list's filters; limit at most 200; pass next_cursor back as cursor.
+- get_item(factory, item_id, after, limit): one item, its ledger events by sequence, and the blobs its events cite.
+- get_attachment(factory, item_id, sha256): a blob the item's own events cite, as text or base64, up to 1 MiB.
+- get_ledger(factory, after, limit): the hash-chained events, each with prev and hash, and the head.
+- status(factory): the activity frame (in progress, held, approvals, next queued, counts).
+- list_requests(factory): requests forwarded to a person, with their screening. (1.x list_requests, get_request and list_inbox.)
+
+1.x tools not offered, and why:
+- answer_request: a request's answer is a person's word; answer it in the web UI, the tui or the CLI.
+- update_item: acceptance is frozen once a story is placed; a change is a new story.
+- attach: no command lets a person attach a note to an item yet.
+- migrate_items: items never move between factory ledgers; each factory is one chain.
+- bind_repository, unbind_repository, move_project, delete_project, archive_project, set_intake_project: members change only by a process item in the control repository.
+- create_workspace, rename_workspace, archive_workspace, list_workspaces, list_projects: there are no workspaces or projects; a factory and its members take their place.
+- create_agent, list_agents, revoke_agent, trust_agent, list_agent_trusts, revoke_agent_trust: principals are added with satelle principal add and hub invite, machines by device grants.
+- list_documents, get_document, get_setup_document, publish_setup_document: documents live in the repositories.
+- marketplace_list, marketplace_get: process packs ship in the satelle binary.
+- create_item: raising a story is a write, offered separately when it is built.
+
 Call get_guide with a factory to see the principal and roles you act as there.`
 
-func Tools() []Tool { return []Tool{GetGuide()} }
+func Tools() []Tool {
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests()}
+}
 
 func GetGuide() Tool {
 	return Tool{

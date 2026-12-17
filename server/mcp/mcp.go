@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/server/auth"
 )
@@ -45,9 +47,12 @@ type Grant struct {
 func (g Grant) Can(scope string) bool { return slices.Contains(strings.Fields(g.Scope), scope) }
 
 type Place struct {
-	Factory   string   `json:"factory"`
-	Principal string   `json:"principal"`
-	Roles     []string `json:"roles"`
+	Factory   string                       `json:"factory"`
+	Principal string                       `json:"principal"`
+	Roles     []string                     `json:"roles"`
+	State     *factory.State               `json:"-"`
+	Blob      func(string) ([]byte, error) `json:"-"`
+	Index     *frame.Index                 `json:"-"`
 }
 
 type Reach func(factory, principal string) (Place, error)

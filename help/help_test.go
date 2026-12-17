@@ -713,3 +713,41 @@ func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestAC5HooksAndSpecDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
+	}
+	b, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sec, ok := strings.Cut(flat(string(b)), "### 9.7 The factory boundary")
+	if !ok {
+		t.Fatal("SPEC has no 9.7")
+	}
+	sec, _, _ = strings.Cut(sec, " ## ")
+	later := []string{"push", "placeholder entries", ".bashrc", ".gitconfig", ".mcp.json", "satelle done", "build caches"}
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help hooks": {flat(topic.Body), append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
+			"watched by the tripwire", "hold no sandbox key", "A later story that configures an OS sandbox must first show"}, later...)},
+		"SPEC 9.7": {sec, append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
+			"Watched by the tripwire", "carry no sandbox key", "What a later sandbox story must solve first"}, later...)},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, want) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+		for _, banned := range []string{"allowUnsandboxedCommands", "sandbox.enabled", "bubblewrap", "Shell containment is reported enforced"} {
+			if strings.Contains(c.body, banned) {
+				t.Errorf("%s still describes a generated sandbox (%q)", where, banned)
+			}
+		}
+	}
+}
