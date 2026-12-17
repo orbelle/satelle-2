@@ -151,7 +151,8 @@ func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
 	if !ok || !pr.Person {
 		return mcp.Place{}, fmt.Errorf("your account is not bound to a person in factory %q", slug)
 	}
-	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles), State: s, Blob: p.hub.Factory.Blob, Index: p.index}, nil
+	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles), State: s, Blob: p.hub.Factory.Blob, Index: p.index,
+		Apply: p.cmd.Local, Current: p.hub.Current}, nil
 }
 
 func getOnly(w http.ResponseWriter, r *http.Request) bool {

@@ -24,7 +24,7 @@ const (
 	largeBlobSize = mcp.MaxAttachment + 10
 )
 
-var readTools = []string{"list_members", "list_items", "get_item", "get_attachment", "get_ledger", "status", "list_requests"}
+var readTools = []string{"list_members", "list_items", "get_item", "get_attachment", "get_ledger", "status", "list_requests", "story_template"}
 
 type readFixture struct {
 	evidenceFixture
@@ -327,6 +327,7 @@ func readArgs(x readFixture, factoryName string) map[string]map[string]any {
 		"get_ledger":     {"factory": factoryName},
 		"status":         {"factory": factoryName},
 		"list_requests":  {"factory": factoryName},
+		"story_template": {"factory": factoryName},
 	}
 }
 
@@ -361,7 +362,7 @@ func TestMCPEveryReadToolWorksWithReadScopeAC8(t *testing.T) {
 	resp, out := e.mcp(mcpCall{token: token, body: rpc("tools/list", nil)})
 	res, _ := out["result"].(map[string]any)
 	for _, tl := range list(res["tools"]) {
-		if hint, _ := tl["annotations"].(map[string]any); resp.StatusCode != 200 || hint["readOnlyHint"] != true {
+		if hint, _ := tl["annotations"].(map[string]any); resp.StatusCode != 200 || hint["readOnlyHint"] != (tl["name"] != "create_story") {
 			t.Errorf("AC8: %v is not read only", tl["name"])
 		}
 	}

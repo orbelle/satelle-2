@@ -20,10 +20,14 @@ Tools, every one naming a factory except list_factories and get_guide:
 - get_ledger(factory, after, limit): the hash-chained events, each with prev and hash, and the head.
 - status(factory): the activity frame (in progress, held, approvals, next queued, counts).
 - list_requests(factory): requests forwarded to a person, with their screening. (1.x list_requests, get_request and list_inbox.)
+- story_template(factory): the applied story shape: each section's heading, whether it is required, its template and which holds the acceptance criteria (Intent and Acceptance when no shape applies), with the shape's categories, require_category and tags and the declared members.
+- create_story(factory, title, sections, member, workflow, tags, category): the one tool that writes. Needs scope satelle.write and role intake. Raises a story (story.new) with sections keyed by the headings story_template returns; the kernel places it and its start gate runs, and the answer names id, state, station and any shape findings. The same content raised twice is refused. (1.x create_item.)
+
+Replacing a story: nothing in create_story links a new story to one it replaces. Raise the new story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW, which records the link.
 
 1.x tools not offered, and why:
 - answer_request: a request's answer is a person's word; answer it in the web UI, the tui or the CLI.
-- update_item: acceptance is frozen once a story is placed; a change is a new story.
+- update_item: acceptance is frozen once a story is placed; a change is a new story raised with create_story, linked by the owner's satelle story cancel OLD --superseded-by NEW.
 - attach: no command lets a person attach a note to an item yet.
 - migrate_items: items never move between factory ledgers; each factory is one chain.
 - bind_repository, unbind_repository, move_project, delete_project, archive_project, set_intake_project: members change only by a process item in the control repository.
@@ -31,12 +35,12 @@ Tools, every one naming a factory except list_factories and get_guide:
 - create_agent, list_agents, revoke_agent, trust_agent, list_agent_trusts, revoke_agent_trust: principals are added with satelle principal add and hub invite, machines by device grants.
 - list_documents, get_document, get_setup_document, publish_setup_document: documents live in the repositories.
 - marketplace_list, marketplace_get: process packs ship in the satelle binary.
-- create_item: raising a story is a write, offered separately when it is built.
+- create_item: create_story raises a story; other kinds (goals, requests) are not raised here.
 
 Call get_guide with a factory to see the principal and roles you act as there.`
 
 func Tools() []Tool {
-	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests()}
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory()}
 }
 
 func GetGuide() Tool {
