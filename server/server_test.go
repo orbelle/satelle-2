@@ -492,7 +492,7 @@ func TestOwnerBinding(t *testing.T) {
 		data := volume(t)
 		e := newEnv(t, data, nil)
 		r := e.signIn(bob)
-		if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/" {
+		if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/f" {
 			t.Fatalf("AC3: sign-in: %s to %q", r.Status, r.Header.Get("Location"))
 		}
 		session := cookie(r, auth.SessionCookie)
@@ -517,8 +517,8 @@ func TestOwnerBinding(t *testing.T) {
 				t.Errorf("AC3: the ledger holds %q", leak)
 			}
 		}
-		if _, body := e.get("/", nil, session); !strings.Contains(body, "Signed in as <strong>bob</strong>") {
-			t.Errorf("AC3: landing page with the session:\n%s", body)
+		if p := e.boundPrincipal(session); p != "bob" {
+			t.Errorf("AC3: the session is bound to %q, not bob", p)
 		}
 
 		// Restart with other owner settings: once bob is bound nobody else

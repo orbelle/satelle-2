@@ -1,0 +1,264 @@
+package server
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/web"
+)
+
+const FactorySetting = "SATELLE_DEV_FACTORY"
+
+const maxSlug = 63
+
+var validSlug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
+
+func CheckSlug(v string) error {
+	if !validSlug.MatchString(v) {
+		return fmt.Errorf("%s %q must be 1 to %d lower-case letters, digits and hyphens", FactorySetting, v, maxSlug)
+	}
+	return nil
+}
+
+func Slug(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+		if b.Len() >= maxSlug {
+			break
+		}
+	}
+	return b.String()
+}
+
+type factoryPages struct {
+	signIn *auth.SignIn
+	store  *auth.Store
+	hub    hub.Server
+	claim  *hub.Claim
+	slug   string
+	poll   time.Duration
+}
+
+func (p *factoryPages) resolve() (string, *factory.State, string, error) {
+	if p.claim != nil && !p.claim.Ready() {
+		return "", nil, web.AwaitingOwner, nil
+	}
+	s, err := p.hub.Current()
+	if err != nil {
+		return "", nil, "", err
+	}
+	if p.slug != "" {
+		return p.slug, s, "", nil
+	}
+	if s.Policy == nil {
+		return "", s, web.NoPolicy, nil
+	}
+	slug := Slug(cmp.Or(s.Policy.Name, s.Config.Name))
+	if slug == "" {
+		return "", s, web.NoPolicy, nil
+	}
+	return slug, s, "", nil
+}
+
+func (p *factoryPages) member(account string, s *factory.State) (string, bool, error) {
+	b, ok, err := p.store.Binding(account)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	if _, ok := s.Authority[b.Principal]; !ok {
+		return "", false, nil
+	}
+	return b.Principal, true, nil
+}
+
+func getOnly(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	w.Header().Set("Allow", "GET, HEAD")
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return false
+}
+
+func (p *factoryPages) unavailable(w http.ResponseWriter, err error) {
+	p.signIn.Log.Printf("factory pages: %v", err)
+	http.Error(w, "factory unavailable: "+err.Error(), http.StatusServiceUnavailable)
+}
+
+func (p *factoryPages) list(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !getOnly(w, r) {
+		return
+	}
+	account, signedIn := p.signIn.Account(r)
+	slug, s, cause, err := p.resolve()
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	if cause != "" {
+		web.Factories(w, http.StatusOK, web.FactoriesView{Waiting: cause, Next: web.NextStep(cause), SignedIn: signedIn})
+		return
+	}
+	if !signedIn {
+		http.Redirect(w, r, auth.SignInFor(web.FactoriesPath), http.StatusFound)
+		return
+	}
+	view := web.FactoriesView{SignedIn: true}
+	principal, ok, err := p.member(account, s)
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	if ok {
+		f := frame.Build(s, frame.Settings{Now: time.Now()})
+		view.Principal = principal
+		view.Factories = []web.FactoryLink{{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
+			Roles: roles(s.Authority[principal]), Counts: web.CountsLine(f.Counts)}}
+	}
+	web.Factories(w, http.StatusOK, view)
+}
+
+func roles(p kernel.Principal) string {
+	if len(p.Roles) == 0 {
+		return "-"
+	}
+	return strings.Join(p.Roles, ", ")
+}
+
+func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !getOnly(w, r) {
+		return
+	}
+	slug, s, cause, err := p.resolve()
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	if cause != "" {
+		http.Error(w, "factory "+cause+": "+web.NextStep(cause), http.StatusServiceUnavailable)
+		return
+	}
+	account, signedIn := p.signIn.Account(r)
+	if !signedIn {
+		http.Redirect(w, r, auth.SignInFor(auth.ReturnPath(r.URL.RequestURI())), http.StatusFound)
+		return
+	}
+	principal, ok, err := p.member(account, s)
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	if !ok {
+		http.Error(w, web.NotMember, http.StatusForbidden)
+		return
+	}
+	asked, page, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, web.FactoriesPath+"/"), "/")
+	if asked != slug {
+		http.NotFound(w, r)
+		return
+	}
+	switch page {
+	case "":
+		p.home(w, slug, s)
+	case "members":
+		p.members(w, slug, s, principal)
+	case "head":
+		p.head(w, r, s)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State) {
+	f := frame.Build(s, frame.Settings{Now: time.Now()})
+	home := web.FactoryPath(slug)
+	web.Factory(w, http.StatusOK, web.FactoryView{
+		Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: f.Mode,
+		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: web.CountsLine(f.Counts), Activity: web.ActivityOf(f),
+		Members: home + "/members", Reload: home, Poll: home + "/head",
+	})
+}
+
+type Head struct {
+	Seq  uint64 `json:"seq"`
+	Head string `json:"head"`
+}
+
+func (p *factoryPages) head(w http.ResponseWriter, r *http.Request, s *factory.State) {
+	if raw := r.URL.Query().Get("after"); raw != "" {
+		after, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			http.Error(w, "expected after=N", http.StatusBadRequest)
+			return
+		}
+		if after == s.Sequence {
+			if s, err = p.hub.WaitHead(r.Context(), after, time.Now().Add(p.poll)); err != nil {
+				return
+			}
+		}
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("X-Content-Type-Options", "nosniff")
+	seq, head := ledger.Head(s.Events)
+	_ = json.NewEncoder(w).Encode(Head{Seq: seq, Head: head})
+}
+
+func (p *factoryPages) members(w http.ResponseWriter, slug string, s *factory.State, principal string) {
+	view := web.MembersView{Slug: slug, Home: web.FactoryPath(slug), NoPolicy: s.Policy == nil,
+		Owner: kernel.Require(s.Authority, principal, "owner") == nil}
+	if s.Policy != nil {
+		for _, name := range sortedKeys(s.Policy.Members) {
+			view.Members = append(view.Members, web.MemberRow{Name: name, Origin: cmp.Or(s.Policy.Origins[name], web.NotRecorded), Control: name == "self"})
+		}
+	}
+	bound := map[string]bool{}
+	if view.Owner {
+		bs, err := p.store.Bindings()
+		if err != nil {
+			p.unavailable(w, err)
+			return
+		}
+		for _, b := range bs {
+			bound[b.Principal] = true
+		}
+	}
+	for _, name := range sortedKeys(s.Authority) {
+		pr := s.Authority[name]
+		kind := "agent"
+		if pr.Person {
+			kind = "person"
+		}
+		view.Principals = append(view.Principals, web.PrincipalRow{Name: name, Kind: kind, Roles: roles(pr), Bound: bound[name]})
+	}
+	web.Members(w, http.StatusOK, view)
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}

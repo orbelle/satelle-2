@@ -63,6 +63,8 @@ type Config struct {
 	Namespace      string // SATELLE_DEV_OIDC_NAMESPACE
 	OwnerEmail     string // SATELLE_DEV_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
+	Factory        string
+	LongPoll       time.Duration
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -79,6 +81,7 @@ func FromEnv(getenv func(string) string) Config {
 		Namespace:      strings.TrimSpace(getenv("SATELLE_DEV_OIDC_NAMESPACE")),
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
+		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
@@ -229,6 +232,11 @@ func New(cfg Config) (_ *Server, err error) {
 	} {
 		if v == "" {
 			return nil, fmt.Errorf("%s is not set", name)
+		}
+	}
+	if cfg.Factory != "" {
+		if err := CheckSlug(cfg.Factory); err != nil {
+			return nil, err
 		}
 	}
 	if cfg.Data == "" {
@@ -428,12 +436,16 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
+	pages := &factoryPages{signIn: signIn, store: store, hub: hub.Server{Factory: f, Changes: h.Changes}, claim: claim,
+		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
 	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
+	mux.HandleFunc(web.FactoriesPath, pages.list)
+	mux.HandleFunc(web.FactoriesPath+"/", pages.serve)
 	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
