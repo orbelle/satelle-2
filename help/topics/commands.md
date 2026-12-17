@@ -1,8 +1,11 @@
 Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
-    global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
+    global flags: -dir PATH (explicit ledger directory), -root DIR (find the factory from DIR instead of the
+    working directory), -actor NAME (principal; default: the one mapped to your OS user), -server URL for v2.1.
+    A command finds its factory from the control checkout, a story worktree, or a member checkout (or any
+    directory under one) that a control checkout on this host lists in members.local.toml; status and tui
+    then name the member after the factory. A checkout two control checkouts list is refused: name one with -root. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
     satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
     SATELLE_AGENT, CLAUDECODE, GEMINI_CLI, GROK_SESSION_ID or AI_AGENT set) runs a guarded command, ask, fault, classify or
@@ -74,6 +77,8 @@ Setup
                                                    worktree root; uncommitted changes, main ahead of origin's);
                                                    agent (each agent a station or roster names: its launch program
                                                    found, or missing with or without another installed agent);
+                                                   program (each program gates.toml [needs] declares: found on PATH,
+                                                   or a fail naming it and the gates that need it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
                                                    this host is the hub"; or "not joined"); binary (satelle on PATH
@@ -92,7 +97,9 @@ Setup
     satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
                                                    factory, every step from what the repository declares; one line per
                                                    step, STEP: RESULT: DETAIL (done, already done, needs a person,
-                                                   to commit, skipped, failed). ledger: joins the hub satelle.toml
+                                                   to commit, skipped, failed). programs: a program gates.toml
+                                                   [needs] declares that is not on PATH stops setup first (exit 1),
+                                                   printing the doctor's finding for each. ledger: joins the hub satelle.toml
                                                    names (hub =) with this host's sign-in, or creates the first ledger
                                                    from the substrate at the control branch, owned by the person the
                                                    git identity names (git config user.name; the OS user when unset),
@@ -530,6 +537,11 @@ Read
                                                    --tag must be carried; the same rows the web's story
                                                    list shows; on a replica --tag and --category match
                                                    active stories, and --all lists from the hub's full fold
+    satelle story tag ITEM [--add TAG...] [--rm TAG...]
+                                                   role orchestrator or operator, outside a lease: changes an
+                                                   open story's tags (one story.tag event naming what was added
+                                                   and removed); a tag the story shape refuses, a done or
+                                                   cancelled story, or an agent session's lease is refused
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,

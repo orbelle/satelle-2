@@ -64,6 +64,7 @@ func hubAfter(args []string) bool {
 
 func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
+	flag.StringVar(&rootFlag, "root", "", "the directory to find the factory from: its control checkout, a member checkout or a story worktree (default: the working directory)")
 	server := flag.String("server", "", "legacy remote authority URL (instead of -dir)")
 	hubURL := flag.String("hub", "", "read a hub directly, signed in or with -token-file (status or tui)")
 	token := flag.String("token-file", "", "file containing this actor's token")
@@ -205,18 +206,18 @@ func run(ctx context.Context) error {
 	if *auth != "" && op != "commission" {
 		return errors.New("-authority is only valid for commission")
 	}
-	project := ""
+	project, member := "", ""
 	if *server == "" {
 		if *dir == "" && op != "example" && !(op == "diagnose" && *config != "") {
 			switch op {
 			case "preview", "stage", "rollback":
 				return errors.New("offline adoption requires an explicit -dir")
 			}
-			state, declaration, err := projectPaths(op)
+			state, declaration, g, err := governedPaths(op)
 			if err != nil {
 				return err
 			}
-			*dir, project = state, filepath.Dir(state)
+			*dir, project, member = state, filepath.Dir(state), g.member
 			if *config == "" && (op == "commission" || op == "configure" || op == "diagnose") {
 				*config = declaration
 			}
@@ -341,7 +342,7 @@ func run(ctx context.Context) error {
 	}
 	switch op {
 	case "tui":
-		return tuiCommand(ctx, a, project, *actor, monitor)
+		return tuiCommand(ctx, a, project, member, *actor, monitor)
 	case "do":
 		path := flag.Arg(1)
 		if path == "" {
@@ -381,6 +382,7 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		f.Member = member
 		if joined != nil {
 			f.Hub = joined.health()
 		}

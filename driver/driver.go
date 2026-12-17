@@ -331,10 +331,8 @@ func (d *Driver) Supervised() []string {
 	return out
 }
 
-// items lists the placed kernel items: stories in the order raised, then
-// other kinds by ID.
 func items(s *factory.State) []*factory.Item {
-	out := s.Stories()
+	out := s.Queue()
 	var other []*factory.Item
 	for _, it := range s.Items {
 		if it.Kind != "" && it.Kind != factory.StoryKind {

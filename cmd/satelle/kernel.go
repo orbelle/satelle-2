@@ -61,12 +61,12 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	}
 	var stray []string
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "dir" && f.Name != "actor" {
+		if f.Name != "dir" && f.Name != "actor" && f.Name != "root" {
 			stray = append(stray, "-"+f.Name)
 		}
 	})
 	if len(stray) != 0 {
-		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
+		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor, -root)", op, strings.Join(stray, ", "))
 	}
 	return true, run(args, g)
 }
@@ -223,7 +223,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story import-1x FILE --member M [--dry-run] [--allow-unverified] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json] | satelle story tag ITEM [--add TAG...] [--rm TAG...] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story import-1x FILE --member M [--dry-run] [--allow-unverified] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -258,6 +258,8 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyTemplate(args[1:], g)
 	case "list":
 		return storyList(args[1:], g)
+	case "tag":
+		return storyTag(args[1:], g)
 	case "archive":
 		return storyArchive(args[1:], g)
 	case "export":

@@ -22,6 +22,7 @@ import (
 // or cancelled one is not listed.
 type Frame struct {
 	Factory     string      `json:"factory"`
+	Member      string      `json:"member,omitempty"`
 	Policy      string      `json:"policy"`
 	Mode        string      `json:"mode"`
 	Hub         Hub         `json:"hub"`

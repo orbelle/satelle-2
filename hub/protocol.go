@@ -158,6 +158,8 @@ type Command struct {
 	Host         string               `json:"host,omitempty"`
 	DriverEpoch  uint64               `json:"driver_epoch,omitempty"`
 	Driver       *factory.DriverClaim `json:"driver,omitempty"`
+	Add          []string             `json:"add,omitempty"`
+	Remove       []string             `json:"remove,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -308,6 +310,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Applied = &factory.ApplyReport{Revision: p.Revision, Pending: &p}
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
+	case factory.OpStoryTag:
+		r.Item, err = f.TagStory(actor, id, c.Add, c.Remove)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
