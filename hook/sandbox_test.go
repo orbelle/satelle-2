@@ -82,13 +82,13 @@ func TestAC3InstallConfinesShellWritesAndDeniesCredentialReads(t *testing.T) {
 	}
 
 	settings, manifest := []byte(mustRead(t, res.Settings)), []byte(mustRead(t, res.Manifest))
-	if drift, checked, err := Drift(settings, manifest, p, ""); err != nil || !checked || len(drift) != 0 {
+	if drift, checked, err := Drift(settings, manifest, p); err != nil || !checked || len(drift) != 0 {
 		t.Fatalf("fresh install drifts: %v %t %v", drift, checked, err)
 	}
 	cfg := readCfg(t, r.root)
 	delete(cfg, "sandbox")
 	edited, _ := marshal(cfg)
-	if drift, _, _ := Drift(edited, manifest, p, ""); !slices.Contains(drift, SettingsFile) {
+	if drift, _, _ := Drift(edited, manifest, p); !slices.Contains(drift, SettingsFile) {
 		t.Fatalf("removing the sandbox by hand is drift: %v", drift)
 	}
 	if err := Uninstall(o); err != nil {
