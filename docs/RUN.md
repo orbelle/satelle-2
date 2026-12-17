@@ -589,14 +589,27 @@ migrated.
 
 `satelle migrate repo` writes the Satelle 2 substrate from the reference packs
 (jidoka-delivery's delivery workflow, kaikaku's substrate workflow, the andon
-request policies), members from `repos.toml` with commands taken from each
-member's checkout (`go.mod`, `Cargo.toml`, `package.json`, `Makefile` or
-`pyproject.toml`), the factory constitution and each member's carried from the
-1.x principles and constitutions, and each open 1.x story as a draft under
+request policies), members from `repos.toml` with only the commands the 1.x
+factory declared (a command inferred from a member's `go.mod`, `Cargo.toml`,
+`package.json`, `Makefile` or `pyproject.toml` is printed in the plan as a
+commented-out suggestion, never written to `satelle.toml`), the factory
+constitution and each member's carried from the 1.x principles and
+constitutions, and each open 1.x story as a draft under
 `.satelle/stories/inbox/`. It removes the 1.x `.satelle/` and hook files, and a
 member's own `.satelle/` and hook files on a branch and pull request in that
 member. After `satelle migrate host` it reads 1.x stories with the archived 1.x
 binary and state.
+
+A 1.x workflow, queue, skill, script or test that is not byte-identical to a
+file a 1.x pack recorded in `.satelle/packs.toml` or 1.x `init` shipped is the
+factory's own process, and Satelle 2 has no counterpart for it. `satelle
+migrate repo --plan` states first, per member, how many of each kind it would
+remove and that applying is refused, and lists every such file; `satelle
+migrate repo` then exits 2 having changed and pushed nothing. With
+`--accept-loss workflows,queues,skills,scripts,tests` (every kind it counted)
+it proceeds, and each pull request lists the removed files under "Removed with
+no Satelle 2 counterpart". `satelle migrate host --plan` names each registered
+factory it would refuse as not convertible.
 
 By hand instead, in this order:
 
