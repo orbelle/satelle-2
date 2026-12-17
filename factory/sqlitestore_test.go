@@ -451,7 +451,65 @@ func TestAC5SQLiteRefusesAChangedLedger(t *testing.T) {
 		if _, err := db.Exec("UPDATE head SET state = replace(state, '\"ada\"', '\"mal\"')"); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, dir, "integrity digest")
+		refused(t, dir, "tampering")
+	})
+	t.Run("the head row's manifest", func(t *testing.T) {
+		for name, c := range map[string]struct{ edit, names string }{
+			"an item digest changed":       {`json_set(state, '$.Manifest.' || ? || '.Item', 'sha256:other')`, "manifest digest"},
+			"a stub digest changed":        {`json_set(state, '$.Manifest.' || ? || '.Stub', 'sha256:other')`, "manifest stub digest"},
+			"an entry added":               {`json_set(state, '$.Manifest.sto_zzz', json('{"Item":"x","Stub":"y"}'))`, "sto_zzz"},
+			"an entry removed":             {`json_remove(state, '$.Manifest.' || ?)`, "not in the manifest"},
+			"the manifest dropped":         {`json_remove(state, '$.Manifest')`, "not in the manifest"},
+			"an unknown seal":              {`json_set(state, '$.Seal', 7)`, "unknown seal 7"},
+			"seal 1 claimed with manifest": {`json_remove(state, '$.Seal')`, "seal 1 state carries a manifest"},
+			"a null item":                  {`json_set(state, '$.Items.' || ?, json('null'))`, "not stored under its ID"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				sqliteRuntimes(t)
+				dir := newRuntime(t)
+				f, err := InitOwned(dir, "app", testOwner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.AddPrincipal("owner", "bob", kernel.Principal{Roles: []string{"developer", "intake"}}); err != nil {
+					t.Fatal(err)
+				}
+				proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {
+					Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
+						"code": {Role: "developer", Agent: "claude", Next: "done"}, "done": {Terminal: true}}}}}
+				proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
+				if _, err := f.ApplyPolicy("owner", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
+					t.Fatal(err)
+				}
+				r, err := f.NewStory("bob", StoryFile{Title: "one"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				item := r.ID
+				db := rawDB(t, dir)
+				dropTriggers(t, db, "head_move")
+				var args []any
+				if strings.Contains(c.edit, "?") {
+					args = append(args, item)
+				}
+				if _, err := db.Exec("UPDATE head SET state = CAST("+c.edit+" AS BLOB)", args...); err != nil {
+					t.Fatal(err)
+				}
+				s, err := OpenSQLite(dir)
+				if err == nil || !strings.Contains(err.Error(), c.names) || !strings.Contains(err.Error(), "tampering") {
+					if s != nil {
+						s.Close()
+					}
+					t.Fatalf("open: %v, want %q", err, c.names)
+				}
+				shared.Lock()
+				delete(shared.stores, dir)
+				shared.Unlock()
+				if _, err := (&Factory{Dir: dir}).Snapshot(); err == nil || !strings.Contains(err.Error(), c.names) {
+					t.Fatalf("load: %v, want %q", err, c.names)
+				}
+			})
+		}
 	})
 	t.Run("the head row's binding", func(t *testing.T) {
 		dir, _ := setup(t)

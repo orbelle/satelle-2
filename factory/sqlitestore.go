@@ -452,8 +452,8 @@ func (s *SQLiteStore) verifyOpen() error {
 		if st.HubID != hub || st.Schema != schema {
 			return fmt.Errorf("ledger.db: the head row's hub %s schema %d differ from meta's %s %d: changed outside Satelle (tampering)", st.HubID, st.Schema, hub, schema)
 		}
-		if st.Integrity == "" || st.Integrity != integrityAt(st, h.Hash) {
-			return fmt.Errorf("ledger.db: items, authority or policy do not match the integrity digest bound to event %d: the head row was changed outside Satelle (tampering); the store refuses it", h.Seq)
+		if err := CheckSealed(h, st); err != nil {
+			return fmt.Errorf("ledger.db: %w: the head row was changed outside Satelle (tampering); the store refuses it", err)
 		}
 		return nil
 	})
