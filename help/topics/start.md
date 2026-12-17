@@ -143,22 +143,38 @@ substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle 
 FIRST HOST OF A FACTORY WHOSE SUBSTRATE IS ALREADY TRACKED
 
 A factory whose Satelle 2 substrate was written and reviewed before any ledger existed (moved from Satelle 1.x, or
-authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and names
-both paths: join the existing hub (satelle login URL, then satelle factory setup), or, on the factory's first host,
-satelle init --first-ledger. In the control checkout, in this order:
+authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and points
+to satelle factory setup, which an agent or a person runs: every step comes from what the repository declares. The
+roles to grant are a table in satelle.toml, one entry per principal with its kind (agent or person) and roles:
+
+    [principals.claude]
+    kind = "agent"
+    roles = ["developer"]
+
+    [principals.gemini]
+    kind = "agent"
+    roles = ["reviewer"]
+
+satelle validate checks it (a plain name, a known kind, each role one the kernel requires or a station, gate or
+request policy names, no os_user on an agent, owner held by no declared principal), and a change to it is a process
+change: the weakening check reports it, so its approval needs a second reviewer. In the control checkout, in this order:
 
     git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
     satelle validate --rev HEAD             # the substrate is valid as committed
-    satelle init --first-ledger             # the ledger of the factory satelle.toml names, you as owner; no tracked file changes
-    # run each principal grant it prints: the roles its stations and approval gates need
-    satelle validate --rev HEAD --plan      # against those grants
-    satelle policy apply main               # the first apply
-    satelle factory setup --clone           # member checkouts and harness rules
+    satelle factory setup                   # one line per step: ledger, principals, policy, members, harness, doctor
     satelle factory doctor                  # every check passes before this host claims a story
 
-init --first-ledger writes only the ignored runtime/. It refuses (exit 2) and names what exists where the factory
-already has a ledger or hub: a runtime/ ledger in this checkout or the repository's main worktree, a joined hub
-(.satelle/hub.local.toml) or hub = in satelle.toml. One factory never gets a second ledger.
+Each step prints STEP: RESULT: DETAIL (done, already done, needs a person, to commit, skipped or failed). The ledger is
+created from the substrate at the control branch; its owner is the person the host's git identity names (git config
+user.name, lower-cased letters and digits; the OS user when git names none) and its init event records, as run_by,
+which principal ran setup (the driver session's agent, the claude session's agent, or the owner). No agent principal
+ever receives owner. The declared principals are granted by the owner, the control branch's tip is applied (the first
+apply only; a later tip is the owner's satelle policy apply main), members are mapped or cloned and the harness rules
+installed. Regenerated harness files that differ from the tracked ones are named with the branch-and-pull-request
+command that commits them; setup never pushes to the control branch. Run again, it reports each finished step as
+already done and exits 0. satelle init --first-ledger still creates the ledger alone, for a person who wants each step
+by hand. Neither creates a second ledger where the factory has one (runtime/ here or in the main worktree, a joined
+hub).
 
 MOVING FROM SATELLE 1.x
 
@@ -172,7 +188,7 @@ changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds amon
     git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
     # edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
     # write the Satelle 2 substrate on a branch (MECHANISM 2 and 4, satelle validate --rev HEAD) and merge it to main
-    satelle init --first-ledger             # then the commands it prints (above)
+    satelle factory setup                   # the first ledger and every step after it (above)
 
 With no Satelle 2 substrate to bring, run plain satelle init after the archive instead (a new factory, MECHANISM 1).
 While satelle on PATH is still 1.x, satelle factory doctor's binary check warns which commands would reach it (the

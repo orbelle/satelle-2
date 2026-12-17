@@ -128,7 +128,8 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe string
+	Probe      string
+	HostChecks func() []string
 }
 
 // Launch is a launched session's identity.
@@ -175,7 +176,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
-		return nil, fmt.Errorf("ledger: %w", err)
+		return unopenedLedger(e, event, fmt.Errorf("ledger: %w", err))
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	f.Clock = e.Now
@@ -216,6 +217,22 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 		return nil, h.postToolUse()
 	}
 	return nil, fmt.Errorf("unknown event %q", event)
+}
+
+func unopenedLedger(e Env, event string, err error) ([]byte, error) {
+	if event != "SessionStart" || e.HostChecks == nil {
+		return nil, err
+	}
+	lines := e.HostChecks()
+	if len(lines) == 0 {
+		return nil, err
+	}
+	context := fmt.Sprintf("Satelle governs this repository, but this host cannot open its ledger (%v).\n%s\n", err, strings.Join(lines, "\n"))
+	out, oerr := output(event, context)
+	if oerr != nil {
+		return nil, err
+	}
+	return out, err
 }
 
 type handler struct {
@@ -648,6 +665,11 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+		}
+	}
+	if full && h.HostChecks != nil {
+		for _, failed := range h.HostChecks() {
+			line("%s", failed)
 		}
 	}
 	if full {

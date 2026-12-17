@@ -137,13 +137,12 @@ func initBlocked(root, project string) error {
 		}
 		if tracked(filepath.Dir(project), filepath.Join(project, "satelle.toml")) {
 			return fmt.Errorf(`%s is an existing factory's control checkout on a new host (satelle.toml is tracked; there is no ledger here), so init made no changes: init creates a new factory with a new ledger and a new satelle.toml.
-Either path, by which is true:
-  Join the existing hub (the factory already runs elsewhere):
-    1. satelle login URL   (or satelle hub join URL --token-file FILE): join the factory's hub
-    2. satelle factory setup --clone   member checkouts and harness rules; it prints what is left for a person
-    3. satelle factory doctor   checks the host
-  First host (no ledger exists anywhere yet: moved from Satelle 1.x, or authored on a branch):
-    1. satelle init --first-ledger   creates the factory's first ledger here from the tracked substrate, you as owner, and prints the next commands`, where)
+Set this host up instead:
+  satelle factory setup   does every step from what the repository declares: it joins the hub satelle.toml names (after satelle login URL),
+    or on the factory's first host creates the first ledger, grants the declared [principals], applies the policy at the control branch,
+    clones the members, installs the harness rules and runs the doctor, one line per step
+  Join a hub satelle.toml does not name: satelle login URL (or satelle hub join URL --token-file FILE), then satelle factory setup
+  First ledger by hand: satelle init --first-ledger   creates it here from the tracked substrate, you as owner, and prints the next commands`, where)
 		}
 	}
 	var held []string

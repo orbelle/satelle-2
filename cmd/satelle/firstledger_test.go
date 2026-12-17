@@ -158,8 +158,9 @@ func TestFirstHostDocumented(t *testing.T) {
 			at += i + len(step)
 		}
 	}
-	first := []string{"git clone", "satelle init --first-ledger", "principal grant", "satelle policy apply main", "satelle factory setup --clone", "satelle factory doctor"}
-	move := []string{"satelle factory doctor", "mv .satelle", ".grok/hooks/satelle.json", ".claude/settings.json", "Satelle 2 substrate", "satelle init --first-ledger"}
+	first := []string{"[principals.claude]", "kind = \"agent\"", "roles = [\"developer\"]", "git clone", "satelle validate --rev HEAD", "satelle factory setup", "satelle factory doctor",
+		"git identity", "run_by", "pushes to the control branch", "already done", "satelle init --first-ledger"}
+	move := []string{"satelle factory doctor", "mv .satelle", ".grok/hooks/satelle.json", ".claude/settings.json", "Satelle 2 substrate", "satelle factory setup"}
 	inOrder(topic.Body, "help start", "FIRST HOST", first...)
 	inOrder(topic.Body, "help start", "MOVING FROM SATELLE 1.x", move...)
 	inOrder(string(run), "docs/RUN.md", "## Start the first host", first...)

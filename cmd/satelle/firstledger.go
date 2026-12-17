@@ -305,7 +305,7 @@ func firstSteps(p *policy.Policy, owner factory.Owner) []string {
 	return append(out,
 		"satelle validate --rev HEAD --plan   the substrate against these grants",
 		"satelle policy apply "+main+"   the owner applies the first policy",
-		"satelle factory setup --clone   member checkouts and harness rules on this host",
+		"satelle factory setup   member checkouts and harness rules on this host",
 		"satelle factory doctor   checks the host")
 }
 

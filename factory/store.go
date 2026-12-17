@@ -153,8 +153,9 @@ func Init(dir string) (*Factory, error) {
 
 // Owner is the person running satelle init (SPEC 4.1).
 type Owner struct {
-	Name, OSUser string
-	Origin       Origin
+	Name, OSUser     string
+	Origin           Origin
+	RunBy, RunByKind string
 }
 
 // OwnerRoles are the roles init grants the person running it: owner and
@@ -188,7 +189,11 @@ func ownedState(factoryName string, owner Owner) (*State, error) {
 	}
 	s.HubID, s.origin = hub, owner.Origin
 	s.Authority = kernel.Authority{owner.Name: {Roles: OwnerRoles, Person: true, OSUser: owner.OSUser}}
-	s.record(owner.Name, "init", factoryName, "", mustJSON(map[string]any{"hub": hub, "schema": Schema}))
+	evidence := map[string]any{"hub": hub, "schema": Schema}
+	if owner.RunBy != "" {
+		evidence["run_by"], evidence["run_by_kind"] = owner.RunBy, owner.RunByKind
+	}
+	s.record(owner.Name, "init", factoryName, "", mustJSON(evidence))
 	s.record(owner.Name, "principal.add", owner.Name, "", mustJSON(map[string]any{
 		"kind": ledger.KindPerson, "roles": OwnerRoles, "os_user": owner.OSUser}))
 	return s, nil
