@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -231,5 +232,74 @@ func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
 		if approver := strings.Contains(input, "You are the approver"); approver != (kind == "approval") {
 			t.Fatalf("%s input: approver framing %v", kind, approver)
 		}
+	}
+}
+
+// Story sto_74c26ae0 AC3: the kaikaku pack's constitution-review skill
+// keeps contradicts-constitution in its rubric, and the judge's prompt
+// holds the constitution in force (the applied policy's), never the one the
+// diff proposes.
+func TestConstitutionReviewJudgesByTheAppliedConstitution(t *testing.T) {
+	skill, err := fs.ReadFile(policy.Packs, "packs/kaikaku/skills/constitution-review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rubric, err := rubricIDs(string(skill))
+	if err != nil || !slices.Contains(rubric, "contradicts-constitution") {
+		t.Fatalf("rubric %v %v", rubric, err)
+	}
+
+	dir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(text string) {
+		if err := os.MkdirAll(filepath.Join(dir, ".satelle"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".satelle", "constitution.md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run("add", "-A")
+	}
+	run("init", "-q", "-b", "main")
+	applied := "# Factory\n\nAPPLIED-RULE: the binary is mechanism.\n"
+	write(applied)
+	run("commit", "-qm", "base")
+	base := run("rev-parse", "HEAD")
+	write("# Factory\n\nPROPOSED-RULE: the binary is policy.\n")
+	run("commit", "-qm", "revision")
+	rev := run("rev-parse", "HEAD")
+
+	p := &policy.Policy{Revision: base}
+	p.Constitutions = map[string]kernel.Constitution{"constitution.md": policy.ParseConstitution("constitution.md", []byte(applied))}
+	x := suite{p: p, state: &factory.State{}, control: dir, f: &factory.Factory{Dir: t.TempDir()},
+		item: &factory.Item{ID: "sto_1", Member: "self", Fields: map[string]string{"title": "t"}}, reset: map[string]time.Time{}}
+	for _, kind := range []string{"judge", "approval"} {
+		r := review{def: kernel.Gate{Kind: kind, Skill: "constitution-review"}, skill: string(skill),
+			result: factory.CheckResult{Gate: kind, Kind: kind, Round: 1, Base: base, Revision: rev}}
+		input, err := x.inputs(t.Context(), dir, &r, factory.CheckResult{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, inForce, ok := strings.Cut(input, "Constitution in force (applied policy "+base)
+		inForce, _, _ = strings.Cut(inForce, "Review skill")
+		inForce, _, _ = strings.Cut(inForce, "You are the approver")
+		if !ok || !strings.Contains(inForce, "APPLIED-RULE") || strings.Contains(inForce, "PROPOSED-RULE") {
+			t.Fatalf("%s input's constitution in force:\n%s", kind, input)
+		}
+	}
+	// No constitution in the applied policy: no section.
+	x.p = &policy.Policy{Revision: base}
+	r := review{def: kernel.Gate{Kind: "judge"}, result: factory.CheckResult{Gate: "judge", Kind: "judge", Round: 1, Base: base, Revision: rev}}
+	if input, err := x.inputs(t.Context(), dir, &r, factory.CheckResult{}, nil); err != nil || strings.Contains(input, "Constitution in force") {
+		t.Fatalf("without a constitution: %v\n%s", err, input)
 	}
 }

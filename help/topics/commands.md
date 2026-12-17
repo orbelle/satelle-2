@@ -24,14 +24,26 @@ Setup
                                                    the driver's headless start path, in a throwaway worktree, with
                                                    SATELLE_PROBE set (the claude hook records its session in
                                                    runtime/probes/ and binds no lease; other harnesses are
-                                                   "unverified: no hook"). Exit 75 or SATELLE-WAIT is unavailable,
-                                                   not a fail. Exits 1 when an agent in use fails, naming the
+                                                   "unverified: no hook"). An agent that declares probe also has
+                                                   its probe run once, as the driver runs it (exit 0 passes).
+                                                   Exit 75 or SATELLE-WAIT is unavailable, not a fail. Exits 1 when an agent in use fails, naming the
                                                    stations and rosters it leaves without an agent; an unused
                                                    agent never changes the exit
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
-                                                   and names satelle login and satelle factory setup instead
+                                                   and names both paths: satelle login and satelle factory setup
+                                                   (join the existing hub), or init --first-ledger (first host).
+                                                   In a Satelle 1.x install it refuses (exit 2) and lists the 1.x
+                                                   .satelle/ and hook files to archive or remove
+    satelle init --first-ledger                    the first ledger of a factory whose Satelle 2 substrate is tracked
+                                                   but has no ledger anywhere (moved from 1.x, or authored on a
+                                                   branch): the factory satelle.toml names, you as owner, from the
+                                                   valid substrate at HEAD; writes only runtime/, changes no tracked
+                                                   file, and prints the principal grants the stations and gates
+                                                   need, satelle policy apply and satelle factory setup. Refuses
+                                                   (exit 2), naming it, where a ledger (runtime/ here or in the main
+                                                   worktree) or a hub (hub.local.toml, hub = in satelle.toml) exists
     satelle factory doctor [--json] [--root DIR]   check, read-only, everything this host needs to run the factory
                                                    whose control checkout this is; one line per check: pass, warn
                                                    or fail, its subject and, for warn and fail, the command that
@@ -46,8 +58,12 @@ Setup
                                                    found, or missing with or without another installed agent);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
-                                                   this host is the hub"; or "not joined"); harness and service
-                                                   print "not checked" until their stories land. Writes nothing.
+                                                   this host is the hub"; or "not joined"); binary (satelle on PATH
+                                                   is Satelle 2, else which commands would reach it: hooks without a
+                                                   pin, check gates running satelle, and what pins them); harness
+                                                   and service print "not checked" until their stories land. Writes nothing.
+                                                   In a Satelle 1.x install it fails (exit 1), lists what to archive
+                                                   and changes nothing (setup refuses it, exit 2).
                                                    Exits 1 when a check fails, else 0. --json prints one object
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or

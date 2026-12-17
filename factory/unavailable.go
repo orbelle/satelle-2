@@ -164,7 +164,9 @@ func (s *State) Cooling(host string, now time.Time) map[string]Unavailable {
 
 // consecutive counts agent's unavailable launches since its last
 // successful one: a session of it that bound, presented or ended other
-// than unavailable, or a verdict it gave as a reviewer.
+// than unavailable, a verdict it gave as a reviewer, or agent.recovered.
+// A probe that finds the agent still unavailable is such a record too, so
+// it cools again with its cooldown doubled.
 func (s *State) consecutive(agent string) int {
 	n := 0
 	mine := func(principal string) bool { return strings.TrimPrefix(principal, "agent:") == agent }
@@ -174,6 +176,11 @@ func (s *State) consecutive(agent string) int {
 		case OpUnavailable, OpJudgeUnavailable:
 			if u, ok := UnavailableOf(e); ok && u.Agent == agent && Cools(u.Cause) {
 				n++
+			}
+		case OpRecovered:
+			var r Recovered
+			if json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Agent == agent {
+				return n // it proved available again (SPEC 22.3 decision 5)
 			}
 		case OpBind, OpLapse:
 			var ev struct{ Holder, Cause string }

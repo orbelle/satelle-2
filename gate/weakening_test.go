@@ -1,9 +1,11 @@
 package gate
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -250,6 +252,13 @@ terminal = true
 // revision.
 func policyRepo(t *testing.T, change func(files map[string]string)) (dir, base, revision string) {
 	t.Helper()
+	return seededPolicyRepo(t, nil, change)
+}
+
+// seededPolicyRepo is policyRepo with seed's files (relative to .satelle/)
+// also committed at base.
+func seededPolicyRepo(t *testing.T, seed map[string]string, change func(files map[string]string)) (dir, base, revision string) {
+	t.Helper()
 	dir = t.TempDir()
 	run := func(args ...string) string {
 		t.Helper()
@@ -266,6 +275,7 @@ func policyRepo(t *testing.T, change func(files map[string]string)) (dir, base, 
 		"gates.toml":               weakeningGates,
 		"workflows/substrate.toml": weakeningFlow,
 	}
+	maps.Copy(files, seed)
 	write := func() {
 		for name, text := range files {
 			path := filepath.Join(dir, ".satelle", name)
@@ -352,5 +362,139 @@ func TestSecondApprovalsFollowAWeakeningCheck(t *testing.T) {
 	flow.Stations["validate"] = kernel.Station{Next: "review"}
 	if got := SecondApprovals(gates, flow, "review"); got != nil {
 		t.Fatalf("without weakening: %v", got)
+	}
+}
+
+// withConstitutions returns a copy of p carrying the given constitution
+// files, each parsed from its text (name relative to .satelle/).
+func withConstitutions(p *policy.Policy, files map[string]string) *policy.Policy {
+	c := clonePolicy(p)
+	c.Constitutions = map[string]kernel.Constitution{}
+	for name, text := range files {
+		c.Constitutions[name] = policy.ParseConstitution(name, []byte(text))
+	}
+	return c
+}
+
+// Story sto_74c26ae0 AC1: a candidate that adds, changes or removes a
+// constitution file (the factory's or a member's) is reported as
+// constitution-changed, naming each file, in file order, after any gate
+// finding.
+func TestWeakeningsReportConstitutionChanges(t *testing.T) {
+	applied := withConstitutions(weakeningPolicy(), map[string]string{
+		"constitution.md":             "# Factory\n\nThe kernel is mechanism.\n",
+		"members/api/constitution.md": "# API\n\nServes the data.\n",
+		"members/web/constitution.md": "# Web\n\nShows the data.\n",
+	})
+	candidate := withConstitutions(applied, map[string]string{
+		"constitution.md":             "# Factory\n\nThe kernel is policy.\n",
+		"members/api/constitution.md": "# API\n\nServes the data.\n",
+		"members/cli/constitution.md": "# CLI\n",
+	})
+	station(candidate, "delivery", "test", func(st *kernel.Station) { st.Gates = []string{"scope", "test"} })
+	got := Weakenings(applied, candidate)
+	want := []factory.Finding{
+		{ID: WeakeningRemoved, Location: "delivery/test/intent", Text: "gate intent removed from station delivery/test"},
+		{ID: ConstitutionChanged, Location: ".satelle/constitution.md", Text: "constitution .satelle/constitution.md changed"},
+		{ID: ConstitutionChanged, Location: ".satelle/members/cli/constitution.md", Text: "constitution .satelle/members/cli/constitution.md added"},
+		{ID: ConstitutionChanged, Location: ".satelle/members/web/constitution.md", Text: "constitution .satelle/members/web/constitution.md removed"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	// A change to the front matter alone, or to the file's size alone, is
+	// still a change to the text every agent reads.
+	front := withConstitutions(applied, map[string]string{
+		"constitution.md":             "+++\ntitle = \"Factory\"\nsummary = \"Mechanism.\"\n+++\nThe kernel is mechanism.\n",
+		"members/api/constitution.md": "# API\n\nServes the data.\n",
+		"members/web/constitution.md": "# Web\n\nShows the data.\n\n",
+	})
+	if got := Weakenings(applied, front); len(got) != 2 || got[0].Location != ".satelle/constitution.md" || got[1].Location != ".satelle/members/web/constitution.md" {
+		t.Fatalf("front matter and size changes: %+v", got)
+	}
+	// A byte change the parsed fields hide, keeping the same size, title,
+	// summary and text, is still a change: a front matter comment replaced
+	// by another of equal length, title and summary reordered, quote style
+	// changed, whitespace shifted.
+	base := "+++\n# one\ntitle = \"F\"\nsummary = \"S\"\n+++\n\nBody.\n"
+	hidden := map[string]string{
+		"comment":    "+++\n# two\ntitle = \"F\"\nsummary = \"S\"\n+++\n\nBody.\n",
+		"reordered":  "+++\n# one\nsummary = \"S\"\ntitle = \"F\"\n+++\n\nBody.\n",
+		"quotes":     "+++\n# one\ntitle = 'F'\nsummary = 'S'\n+++\n\nBody.\n",
+		"whitespace": "+++\n# one\ntitle = \"F\"\nsummary = \"S\"\n+++\nBody.\n\n",
+	}
+	was := withConstitutions(weakeningPolicy(), map[string]string{"constitution.md": base})
+	for what, text := range hidden {
+		now := withConstitutions(was, map[string]string{"constitution.md": text})
+		b, a := was.Constitutions["constitution.md"], now.Constitutions["constitution.md"]
+		if b.Size != a.Size || b.Title != a.Title || b.Summary != a.Summary || b.Text != a.Text || b.Invalid != a.Invalid {
+			t.Fatalf("%s: the case must keep the parsed fields: %+v vs %+v", what, b, a)
+		}
+		want := []factory.Finding{{ID: ConstitutionChanged, Location: ".satelle/constitution.md", Text: "constitution .satelle/constitution.md changed"}}
+		if got := Weakenings(was, now); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: got %+v, want %+v", what, got, want)
+		}
+	}
+}
+
+// Story sto_74c26ae0 AC2: a candidate that changes no constitution file
+// reports nothing new, with or without constitutions in either policy.
+func TestWeakeningsReportNothingForAnUnchangedConstitution(t *testing.T) {
+	files := map[string]string{"constitution.md": "# Factory\n", "members/api/constitution.md": "# API\n"}
+	applied := withConstitutions(weakeningPolicy(), files)
+	if got := Weakenings(applied, withConstitutions(applied, files)); len(got) != 0 {
+		t.Fatalf("unchanged constitutions: %+v", got)
+	}
+	if got := Weakenings(weakeningPolicy(), weakeningPolicy()); len(got) != 0 {
+		t.Fatalf("no constitutions: %+v", got)
+	}
+}
+
+// Story sto_74c26ae0 AC1, AC2: through Evaluate on a process item's
+// revision, the builtin reports a constitution the revision adds, changes
+// or removes with its file, passes with the report as evidence, and
+// reports nothing for a revision whose constitution is unchanged.
+func TestWeakeningBuiltinReportsAChangedConstitution(t *testing.T) {
+	factoryText := map[string]string{"constitution.md": "# Factory\n"}
+	for _, tt := range []struct {
+		name   string
+		seed   map[string]string
+		change func(map[string]string)
+		report string
+	}{
+		{"adds the factory's constitution", nil, func(files map[string]string) {
+			files["constitution.md"] = "# Factory\n"
+		}, "constitution-changed .satelle/constitution.md: constitution .satelle/constitution.md added\n"},
+		{"changes the factory's constitution", factoryText, func(files map[string]string) {
+			files["constitution.md"] = "# Factory\n\nThe binary is mechanism.\n"
+		}, "constitution-changed .satelle/constitution.md: constitution .satelle/constitution.md changed\n"},
+		{"adds a member's constitution", factoryText, func(files map[string]string) {
+			files["members/api/constitution.md"] = "# API\n"
+		}, "constitution-changed .satelle/members/api/constitution.md: constitution .satelle/members/api/constitution.md added\n"},
+		{"leaves the constitution alone", factoryText, func(files map[string]string) {
+			files["skills/substrate.md"] = "a skill\n"
+		}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, base, revision := seededPolicyRepo(t, tt.seed, tt.change)
+			applied, err := policy.Load(repo, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := &factory.Item{ID: "sto_1", Member: "self", Workflow: "substrate", Station: "validate"}
+			f := &factory.Factory{Dir: t.TempDir()}
+			results, err := Evaluate(t.Context(), f, repo, it, applied, []string{"weakening"}, base, revision, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := results[0]
+			out, err := f.Blob(r.Output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Result != "pass" || r.Exit != 0 || string(out) != tt.report || (tt.report == "") != (len(r.Findings) == 0) {
+				t.Fatalf("%+v output %q", r, out)
+			}
+		})
 	}
 }
