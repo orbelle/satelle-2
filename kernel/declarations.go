@@ -110,6 +110,7 @@ func (p Process) declarations() Diagnostics {
 	out = append(out, p.diagnoseUnavailable()...)
 	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
+	out = append(out, p.Driver.diagnoseApplyWait()...)
 	out = append(out, p.diagnoseDriverReload()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
@@ -361,6 +362,13 @@ func (p Process) diagnoseDriverReload() Diagnostics {
 	if d.Restart != "" && !d.ReloadsOn(ReloadPolicy) {
 		out = append(out, warning(repoFile, "driver.restart", "restart is set but reload does not list policy",
 			"changing restart never re-executes satelle serve", "add \"policy\" to [driver] reload, or remove restart"))
+	}
+	if d.Health != "" {
+		if h, err := time.ParseDuration(d.Health); err != nil || h <= 0 {
+			out = append(out, diagnostic(repoFile, "driver.health", fmt.Sprintf("health %q is not a positive duration", d.Health),
+				"a reloaded satelle serve has no health window to prove itself in",
+				"use a Go duration such as 2m or 90s, or leave health unset for the default "+DefaultHealth.String()))
+		}
 	}
 	if d.Member != "" {
 		if _, ok := p.Members[d.Member]; !ok {

@@ -27,17 +27,22 @@ type Station struct {
 	Agent   string `json:",omitempty"`
 	// Task and Risk let the driver select the performer from the agent pool
 	// (SPEC 8.2) when no agent is pinned.
-	Task     string    `json:",omitempty"`
-	Risk     string    `json:",omitempty"`
-	Skill    string    `json:",omitempty"`
-	Worktree bool      `json:",omitempty"`
-	Scope    Scope     `json:",omitzero"`
-	Commands []string  `json:",omitempty"`
-	Outputs  []string  `json:",omitempty"`
-	Gates    []string  `json:",omitempty"`
-	Rounds   int       `json:",omitempty"`
-	Extract  string    `json:",omitempty"`
-	Command  string    `json:",omitempty"`
+	Task     string   `json:",omitempty"`
+	Risk     string   `json:",omitempty"`
+	Skill    string   `json:",omitempty"`
+	Worktree bool     `json:",omitempty"`
+	Scope    Scope    `json:",omitzero"`
+	Commands []string `json:",omitempty"`
+	Outputs  []string `json:",omitempty"`
+	Gates    []string `json:",omitempty"`
+	Rounds   int      `json:",omitempty"`
+	Extract  string   `json:",omitempty"`
+	Command  string   `json:",omitempty"`
+	// Settle, at a post-land run station, says when a passing command
+	// moves the candidate on: unset, at once; "upgrade" (SettleUpgrade),
+	// once the driver that runs the installed executable records
+	// driver.upgraded for its digest (SPEC 22.1 decision 5).
+	Settle   string    `json:",omitempty"`
 	Wait     string    `json:",omitempty"`
 	Terminal bool      `json:",omitempty"`
 	Mode     Mode      `json:",omitempty"`
@@ -58,8 +63,12 @@ type Scope struct {
 
 type Selection struct {
 	Kind, Station string
-	Min, Max      int
-	MaxWait       string `toml:"max_wait"`
+	// Workflow names the supplying workflow whose station items are
+	// selected from. Empty selects from the one workflow of Kind that
+	// declares Station; validate refuses it when more than one does.
+	Workflow string `json:",omitempty"`
+	Min, Max int
+	MaxWait  string `toml:"max_wait"`
 }
 
 // Check evaluates a string field. Operators: present, equal, matches, in.

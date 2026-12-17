@@ -6,6 +6,6 @@
 # .version is a build-time source file and is not copied into the final
 # scratch images.
 
-satelle-hub.version: 2.1
+satelle-hub.version: 2.2
 satelle-dev.version: 0.1.0-dev
 satelle-site.version: 0.1.0-dev

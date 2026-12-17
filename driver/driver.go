@@ -81,6 +81,20 @@ type Driver struct {
 	SelfUpdate *SelfUpdate
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// Hub reports whether the hub can be reached (default: the local
+	// ledger can be read, this host being the hub). A health window counts
+	// only sweeps that reach it, and a re-execution waits for it.
+	Hub func() error
+	// Notify sends a state to the service manager (default sd_notify on
+	// NOTIFY_SOCKET): WATCHDOG=1 once per completed sweep.
+	Notify func(state string) error
+	// Exit ends the process (default os.Exit): ExitUnhealthy when a new
+	// build's health window ends unproven.
+	Exit func(code int)
+	// Clock is the health window's clock (default time.Now), and
+	// HealthTick how often its deadline is checked (default 1s).
+	Clock      func() time.Time
+	HealthTick time.Duration
 	// SlotDir, when set, holds this driver's check and review slots
 	// (gate.WithSlotDir) instead of the process's scope, so an embedded
 	// driver (a test's) shares them with no other driver in the process.
@@ -92,6 +106,8 @@ type Driver struct {
 	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
 	// session's environment as it always was.
 	Credentials LeaseMinter
+	ApplySource func(rev string) factory.PolicySource
+	Applied     func(factory.ApplyReport)
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
 	ProbeTimeout time.Duration
@@ -106,12 +122,18 @@ type Driver struct {
 	tried         map[string]time.Time
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
+	checking      map[string]bool
 	token         string
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
 	wake     chan struct{}
+	// health is a new build's health window in progress (upgrade.go);
+	// unrecorded marks a rollback not yet recorded at the hub.
+	health     *health
+	unrecorded bool
+	deferred   string // why the last due re-execution waited, logged once
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -158,18 +180,27 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		d.logf("reload: %v", err)
 	}
 	d.recordRuntime(adopted)
+	d.settleAttempt()
+	if d.window() != nil {
+		d.wg.Add(1)
+		go func() { defer d.wg.Done(); d.guardHealth(base) }()
+	}
 	for {
-		if err := d.Sweep(run); err != nil && run.Err() == nil {
+		err := d.Sweep(run)
+		if err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
 		}
+		d.afterSweep(err)
 		if ctx.Err() == nil && d.drained() {
-			d.logf("drained: no session, review or train pass is left running")
+			d.logf("drained: no session, check, review or train pass is left running")
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
-				d.selfUpdate(run)
-				if rl := d.reloadDue(ctx, settings); rl != nil {
+				if d.window() == nil {
+					d.selfUpdate(run)
+				}
+				if rl := d.reloadDue(ctx, settings); rl != nil && d.mayReexec() {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)
@@ -264,7 +295,7 @@ func (d *Driver) halted(ctx context.Context) bool { return ctx.Err() != nil || d
 func (d *Driver) drained() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && !d.training
+	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && len(d.checking) == 0 && !d.training
 }
 
 // Supervised lists the items whose sessions this driver supervises (it
@@ -330,6 +361,20 @@ func (d *Driver) reviewingNow(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.reviewing[id]
+}
+
+func (d *Driver) checkingNow(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.checking[id]
+}
+
+func (d *Driver) nudge() {
+	wake := d.wakeup()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 }
 
 func (d *Driver) reviews() int {
@@ -405,9 +450,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
+	if d.applyPending(pol) {
+		return nil
+	}
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
@@ -476,7 +525,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
 		}
-		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) ||
+		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
 		}
@@ -499,6 +548,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
 			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
@@ -513,6 +565,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			d.judge(ctx, &pol.Process, it, st)
 		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
+			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
+				continue
+			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.checks(ctx, s, it, st)
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
@@ -563,7 +621,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				live++
 			}
 		case st.Action == "rebase":
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.rebase(ctx, pol, it, st)
+		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
+			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			// A person lands a substrate item (satelle land) in this build.
 			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
@@ -572,6 +635,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Wait != "":
 			d.wait(it, "waits for "+st.Wait)
 		}
+	}
+	if !d.halted(ctx) {
+		d.applyPending(pol)
 	}
 	return nil
 }
@@ -638,10 +704,8 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 	}
 }
 
-// checks runs the station's check gates on exactly the item the sweep saw
-// (gate.RunExpect): the presented revision at a worktree station, the
-// recorded pushed tip downstream of it. A later move of the item makes the
-// run stale, and it records nothing.
+const admitWait = 5 * time.Second
+
 func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
@@ -651,14 +715,52 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 			return
 		}
 	}
-	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, gate.ExpectOf(s, it.ID))
 	d.mu.Lock()
-	if d.tried == nil {
-		d.tried = map[string]time.Time{}
+	if d.checking[it.ID] || d.draining || ctx.Err() != nil {
+		d.mu.Unlock()
+		return
 	}
-	d.tried[it.ID] = time.Now()
+	if d.checking == nil {
+		d.checking = map[string]bool{}
+	}
+	d.checking[it.ID] = true
 	d.mu.Unlock()
+	if it.CheckWait == nil {
+		d.logf("%s: checking at %s beside the sweep", it.ID, it.Station)
+	}
+	expect := gate.ExpectOf(s, it.ID)
+	queued, finished := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		defer close(finished)
+		d.runChecks(run, it, expect)
+		d.mu.Lock()
+		delete(d.checking, it.ID)
+		if d.tried == nil {
+			d.tried = map[string]time.Time{}
+		}
+		d.tried[it.ID] = time.Now()
+		d.mu.Unlock()
+		d.nudge()
+	}()
+	select {
+	case <-queued:
+	case <-finished:
+	case <-ctx.Done():
+	case <-time.After(admitWait):
+	}
+}
+
+func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Expect) {
+	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, expect)
 	if err != nil {
+		if ctx.Err() != nil {
+			d.logf("%s: checks at %s interrupted; nothing is recorded and the next sweep runs them again", it.ID, it.Station)
+			return
+		}
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
@@ -677,8 +779,6 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 				where = "; now at " + now.Station
 			case now.CheckWait != nil:
 				if it.CheckWait.Unchanged(now.CheckWait) {
-					// RecordChecks kept the wait already recorded (the
-					// same wait again): nothing new to log.
 					return
 				}
 				where = "; waits"

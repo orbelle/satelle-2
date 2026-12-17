@@ -12,6 +12,10 @@ import (
 )
 
 const Protocol = 1
+
+// OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
+// settled within the infrastructure bound (factory.HoldOverdueUpgrade).
+const OpUpgradeOverdue = "train.upgrade-overdue"
 const MaxBlob = 16 << 20
 const PageSize = 1000
 
@@ -107,6 +111,7 @@ type Command struct {
 	Train    *factory.TrainStep `json:"train,omitempty"`
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string `json:"superseded_by,omitempty"`
+	WhenClear    bool   `json:"when_clear,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -215,6 +220,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
 	case "item.land":
 		err = f.RecordLanding(actor, id, n, c.Revision)
+	case factory.OpApplyCancel:
+		var p factory.PendingApply
+		p, err = f.CancelPendingApply(actor, c.Evidence)
+		r.Applied = &factory.ApplyReport{Revision: p.Revision, Pending: &p}
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
@@ -237,6 +246,18 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing train step")
 		}
 		err = f.RecordTrain(actor, id, n, *c.Train)
+	case factory.OpDriverUpgraded, factory.OpDriverRolledBack:
+		var u factory.Upgrade
+		if err := json.Unmarshal([]byte(c.Evidence), &u); err != nil {
+			return r, fmt.Errorf("%s: %w", c.Op, err)
+		}
+		if c.Op == factory.OpDriverUpgraded {
+			err = f.Upgraded(actor, u)
+		} else {
+			err = f.RolledBack(actor, u)
+		}
+	case OpUpgradeOverdue:
+		_, err = f.HoldOverdueUpgrade(actor, id)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

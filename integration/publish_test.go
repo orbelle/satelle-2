@@ -47,7 +47,7 @@ func publishRepo(t *testing.T, watchStatus int) (*trainFixture, string) {
 	t.Setenv("PATH", gh+string(os.PathListSeparator)+os.Getenv("PATH"))
 	x := trainRepoWith(t, 1, "sh {scripts}/land.sh {sha} {main} {remote}", fmt.Sprintf("publish = %q\n", command), func(string) string {
 		return string(release)
-	})
+	}, nil)
 	return x, gh
 }
 

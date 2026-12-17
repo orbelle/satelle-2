@@ -458,6 +458,65 @@ it (the harness hooks without a pin, check gates whose member command runs
 PATH`, and Satelle 2 named by absolute path in those commands or first on
 `satelle serve`'s PATH.
 
+## Run satelle serve as a user unit (a driver that upgrades itself)
+
+A factory whose release train installs a new satelle after each landing
+(`settle = "upgrade"`, `[driver] reload = ["binary"]`; `satelle help
+release`, SETTLE ON THE UPGRADE and INSTALL CONTRACT) runs `satelle serve`
+as a systemd user unit. The unit is the host's Level 1 setup (Linux first):
+it restarts serve, kills a build that stops sweeping, and runs the guard
+script that restores the previous build without running the new one.
+The unit `satelle service install` writes (above) has no watchdog and no
+guard: for a self-upgrading driver add the `WatchdogSec`, `NotifyAccess`
+and `ExecStartPre`/`ExecStopPost` lines below to it, or serve warns at
+reload that rollback is best effort and `satelle doctor` reports it.
+
+```ini
+# ~/.config/systemd/user/satelle.service
+[Unit]
+Description=satelle serve (factory driver)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/factory
+ExecStartPre=%h/.local/bin/satelle-upgrade-guard start %h/src/factory/.satelle/runtime/driver-upgrade.json
+ExecStart=%h/.local/bin/satelle serve
+ExecStopPost=%h/.local/bin/satelle-upgrade-guard stopped %h/src/factory/.satelle/runtime/driver-upgrade.json
+Restart=always
+RestartSec=5
+WatchdogSec=120
+NotifyAccess=main
+
+[Install]
+WantedBy=default.target
+```
+
+- `Restart=always` starts serve again after a new build exits (status 75
+  when it did not complete three sweeps that reach the hub within `[driver]
+  health`) or is killed.
+- `WatchdogSec` kills a build that stops sweeping: serve sends `WATCHDOG=1`
+  once per completed sweep, so keep it above the longest sweep plus the
+  sweep interval. `NotifyAccess=main` lets serve's pings through (the
+  re-executed build keeps the same process ID).
+- `ExecStopPost` records the exit status the service reports in a pending
+  attempt; `ExecStartPre` restores `satelle.prev` over the executable when a
+  service start finds the attempt still pending (a re-execution is no
+  service start) and marks it rolled back. The guard is POSIX sh
+  (`scripts/upgrade-guard.sh`), placed beside the binary as
+  `satelle-upgrade-guard` by the install contract, and always exits 0.
+- The restored serve records `driver.rolled-back` (the failed digest and the
+  exit status) with a fault on the candidate, removes the attempt file and
+  does not try that build again until the executable's content changes.
+
+Enable it with `systemctl --user daemon-reload && systemctl --user enable
+--now satelle` (and `loginctl enable-linger` to keep it running after you
+log out). Without the unit serve still re-executes, but it warns at reload
+that rollback is best effort and `satelle doctor` reports it; `satelle
+doctor` also reports an unsettled attempt, while which the install contract
+refuses to replace `satelle.prev`. A reboot inside a health window rolls
+back too (conservative): run the install again. Hosts without systemd are
+best effort.
+
 ## Add a host to a factory
 
 Use `satelle init` only to create a new factory: it starts a new ledger
@@ -502,6 +561,61 @@ signed in, the driver's device grant). Each warn or fail names the command
 that fixes it. `--json` prints the same report for a program, such as the
 hub's registered hosts. Nothing runs on a timer: run the doctor when the host
 or the factory changes.
+
+## Move a repository off Satelle 1.x
+
+SPEC 23 orders the whole cut-over; this is one repository's step (C5). A
+repository is driven by one Satelle version at a time. Satelle 2 never edits
+user-level settings, so host-level 1.x changes are printed as the 1.x
+commands that make them; below, `satelle-1` stands for the 1.x binary under
+whatever name it has (until the swap it is `satelle` on PATH, and Satelle 2
+is run by its absolute path).
+
+```bash
+# in 1.x: finish, park or cancel the repository's items in flight; release seats on their machines
+satelle-1 story release ID --session
+# with Satelle 2, read-only first
+satelle factory doctor --json                    # v1.* checks: what 1.x still holds here
+satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory \
+    --into . --dry-run                           # refusals, tags, commits and commands it would make
+satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory --into .
+git -C ../id4me-operations-factory push          # the owner pushes the 1.x control repository's commit
+satelle story new .satelle/stories/member-id4me.planning.md   # the process item that declares the member
+satelle factory doctor                           # v1.origin, v1.hooks and v1.substrate pass for it
+```
+
+`member` moves a target of a 1.x control repository into an existing
+Satelle 2 factory; `self` turns a 1.x project that governs only itself into
+its own factory in place (it runs `satelle init` and `satelle install
+--harness`, writes the hook pin and prints `satelle-1 project remove PATH` and
+`satelle service install`); `control` retires a 1.x control repository whose
+targets have all moved. Each tags the commit before its change
+`satelle-1x/<repo>/<UTC stamp>`, pushes nothing, copies machine-local 1.x
+files to `~/.local/share/satelle/1x-archive/<stamp>/` with a SHA-256 manifest,
+and writes `record.json` there. It refuses while the repository has 1.x items
+in flight, a seat, unsynced 1.x events, a dirty checkout or an unmerged 1.x
+branch (unless `--leave-branches`).
+
+To go back while 1.x is not parked:
+
+```bash
+satelle migrate-1x list
+satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json --dry-run
+satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json
+# then the printed commands: satelle-1 project add PATH, and the process item removing the member
+```
+
+Restore reverts its commits with `git revert` and never rewrites history. It
+refuses while Satelle 2 has a story in flight on the repository, and once the
+host carries the parked marker that `satelle migrate-1x parked --record ITEM`
+writes at parking (SPEC 23.7, 23.11); the 1.x binary still on PATH does not
+make restore possible after that. Unparking runs `satelle migrate-1x parked
+--clear` on each host.
+
+**1.x parked** (SPEC 23.11): no 1.x unit runs on any host, no 1.x project is
+registered, 1.x's server is stopped and its data is kept until the retention
+end. `satelle factory doctor` then reports only `v1.binary` until the binary
+swap (SPEC 23.12) makes `satelle` on PATH Satelle 2.
 
 ## Adapter and operating limits
 

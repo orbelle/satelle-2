@@ -115,34 +115,14 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 		return err
 	}
 	releaseSrc = filepath.Join(releaseFixture, "src")
-	files, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
-	if err != nil {
+	if err := copyRepoTree(root, releaseSrc, func(data []byte) []byte {
+		return hubVersion.ReplaceAll(data, []byte("satelle-hub.version: "+fixtureLine))
+	}); err != nil {
 		return err
-	}
-	for _, name := range strings.Split(strings.TrimRight(string(files), "\x00"), "\x00") {
-		info, err := os.Lstat(filepath.Join(root, name))
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(root, name))
-		if err != nil {
-			return err
-		}
-		if name == ".version" {
-			data = hubVersion.ReplaceAll(data, []byte("satelle-hub.version: "+fixtureLine))
-		}
-		dst := filepath.Join(releaseSrc, name)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
-			return err
-		}
 	}
 	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
 		"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "release fixture"},
-		{"tag", "v" + olderVersion}, {"commit", "-q", "--allow-empty", "-m", "landing 1"}, {"commit", "-q", "--allow-empty", "-m", "landing 2"}} {
+	for _, args := range [][]string{{"tag", "v" + olderVersion}, {"commit", "-q", "--allow-empty", "-m", "landing 1"}, {"commit", "-q", "--allow-empty", "-m", "landing 2"}} {
 		cmd := exec.Command("git", append([]string{"-C", releaseSrc}, args...)...)
 		cmd.Env = gitEnv
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -156,6 +136,43 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 	releaseCommit = strings.TrimSpace(string(head))
 	releaseAssets = filepath.Join(releaseFixture, "assets")
 	return distRelease(releaseSrc, releaseAssets, p, fixtureVersion)
+}
+
+func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
+	files, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(strings.TrimRight(string(files), "\x00"), "\x00") {
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return err
+		}
+		if name == ".version" && editVersion != nil {
+			data = editVersion(data)
+		}
+		to := filepath.Join(dst, name)
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(to, data, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
+		"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "release fixture"}} {
+		cmd := exec.Command("git", append([]string{"-C", dst}, args...)...)
+		cmd.Env = gitEnv
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %v: %v %s", args, err, out)
+		}
+	}
+	return nil
 }
 
 // AC1, AC7: the release build stamps the version from .version, the commit

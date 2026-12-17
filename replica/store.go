@@ -298,10 +298,28 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
-	return s.applyRemote(actor, "", 0, branch, load)
+	return s.applyRemote(actor, "", 0, branch, false, load)
 }
 
-func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+func (s *Store) ApplyPolicyWhen(actor string, req factory.ApplyRequest, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyPolicyWhen(actor, req, load)
+	}
+	return s.applyRemote(actor, req.Via, req.Epoch, req.Branch, req.WhenClear, load)
+}
+
+func (s *Store) CancelPendingApply(actor, why string) (factory.PendingApply, error) {
+	if s.Local != nil {
+		return s.local().CancelPendingApply(actor, why)
+	}
+	r, err := s.run(actor, hub.Command{Op: factory.OpApplyCancel, Evidence: why})
+	if err != nil || r.Applied == nil || r.Applied.Pending == nil {
+		return factory.PendingApply{}, err
+	}
+	return *r.Applied.Pending, nil
+}
+
+func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, whenClear bool, load factory.PolicySource) (factory.ApplyReport, error) {
 	var report factory.ApplyReport
 	state, err := s.Snapshot()
 	if err != nil {
@@ -339,7 +357,7 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, loa
 	}
 	upload := *s
 	upload.Timeout = time.Minute
-	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files})
+	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files, WhenClear: whenClear})
 	if err != nil {
 		return report, err
 	}
@@ -356,7 +374,7 @@ func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string
 	if item == "" {
 		return factory.ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	return s.applyRemote(actor, item, epoch, branch, load)
+	return s.applyRemote(actor, item, epoch, branch, false, load)
 }
 
 // OpenTrain opens a member's release train at the hub (factory.OpenTrain).
@@ -375,6 +393,41 @@ func (s *Store) ClaimTrain(actor, id string) (*factory.Item, error) {
 func (s *Store) RecordTrain(actor, id string, n uint64, step factory.TrainStep) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpTrainStep, Item: id, Epoch: n, Train: &step})
 	return err
+}
+
+// Upgraded records driver.upgraded at the hub (factory.Upgraded).
+func (s *Store) Upgraded(actor string, u factory.Upgrade) error {
+	b, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpDriverUpgraded, Item: u.Candidate, Evidence: string(b)})
+	return err
+}
+
+// RolledBack records driver.rolled-back at the hub (factory.RolledBack).
+func (s *Store) RolledBack(actor string, u factory.Upgrade) error {
+	b, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpDriverRolledBack, Item: u.Candidate, Evidence: string(b)})
+	return err
+}
+
+// HoldOverdueUpgrade asks the hub to hold a candidate whose upgrade is
+// overdue (factory.HoldOverdueUpgrade). It reports whether the candidate
+// is held now.
+func (s *Store) HoldOverdueUpgrade(actor, id string) (bool, error) {
+	if _, err := s.run(actor, hub.Command{Op: hub.OpUpgradeOverdue, Item: id}); err != nil {
+		return false, err
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	it := st.Items[id]
+	return it != nil && it.Hold != nil, nil
 }
 
 // PutBlob stores evidence: at the hub for a joined replica, else locally.
@@ -434,13 +487,8 @@ func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, e
 // factory.Open reads it ("" principal). A replica being published at the same
 // moment may fail to read; the caller reports that and may run again.
 func Peek(dir string) (state *factory.State, principal string, err error) {
-	var cfg policy.HubSettings
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "hub.local.toml"))
-	if err == nil {
-		if err := toml.Unmarshal(b, &cfg); err != nil {
-			return nil, "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	cfg, err := hubSettings(dir)
+	if err != nil {
 		return nil, "", err
 	}
 	if cfg.Hub == "" {

@@ -48,11 +48,64 @@ type Frame struct {
 	// Reload is the applied policy's effective [driver] reload and whether
 	// it is the default or declared, such as "binary, policy (default)";
 	// absent when no policy is applied or it is read from a hub.
-	Reload string `json:"reload,omitempty"`
+	Reload  string   `json:"reload,omitempty"`
+	Pending *Pending `json:"pending,omitempty"`
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
 	Flow *Flow `json:"flow,omitempty"`
+}
+
+type Pending struct {
+	Revision string   `json:"revision"`
+	Via      string   `json:"via,omitempty"`
+	By       string   `json:"by"`
+	Since    string   `json:"since"`
+	Waited   string   `json:"waited"`
+	Waits    []string `json:"waits"`
+	Paused   bool     `json:"paused"`
+	Overdue  bool     `json:"overdue,omitempty"`
+}
+
+func PendingOf(s *factory.State, now time.Time) *Pending {
+	p := s.Pending
+	if p == nil {
+		return nil
+	}
+	waits := s.ApplyBlockers()
+	if waits == nil {
+		waits = []string{}
+	}
+	return &Pending{Revision: p.Revision, Via: p.Via, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
+		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue}
+}
+
+func (p Pending) Lines(width int) []string {
+	via, overdue := "", ""
+	if p.Via != "" {
+		via = " via " + p.Via
+	}
+	if p.Overdue {
+		overdue = ", overdue (andon raised)"
+	}
+	lines := []string{fmt.Sprintf("policy apply pending: %s%s by %s for %s%s", p.Revision[:min(12, len(p.Revision))], via, p.By, p.Waited, overdue),
+		"  new gate runs are paused for it"}
+	if len(p.Waits) == 0 {
+		return append(lines, "  waits for nothing: it applies at the next sweep")
+	}
+	line := "  waits for"
+	for i, id := range p.Waits {
+		next := " " + id
+		if i < len(p.Waits)-1 {
+			next += ","
+		}
+		if len(line)+len(next) > width && line != "  waits for" {
+			lines = append(lines, line)
+			line = "   "
+		}
+		line += next
+	}
+	return append(lines, line)
 }
 
 // Flow is the open count (every story neither done nor cancelled, parked
@@ -143,6 +196,7 @@ type Story struct {
 	// parked it (parked) or it needs an operator's attention.
 	Hold      *Hold   `json:"hold,omitempty"`
 	Candidate string  `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue     string  `json:"queue,omitempty"`
 	Events    []Event `json:"events,omitempty"`
 }
 
@@ -287,6 +341,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Ledger:  Ledger{Schema: s.Schema, HubID: s.HubID, Seq: seq, Head: head},
 		Stories: []Story{}, Candidates: []Candidate{}, Approvals: []Approval{},
 		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
+		Pending:     PendingOf(s, set.Now),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}
