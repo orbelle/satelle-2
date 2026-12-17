@@ -90,6 +90,7 @@ func assertCitesRejection(t *testing.T, x *driverFixture, s *factory.State, id s
 // AC1, AC3: a review that rejects on a fresh run cites the gate.result
 // recorded for it in the same transaction.
 func TestAFreshRejectionCitesItsOwnResultEvent(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "rejected fresh", "")
@@ -110,6 +111,7 @@ func TestAFreshRejectionCitesItsOwnResultEvent(t *testing.T) {
 // reused once the approval passes; the return cites the original
 // rejection's gate.result, not the ledger head (the approval's).
 func TestAReusedRejectionCitesTheOriginalVerdict(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "rejected then reused", "")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestHostedAdministration(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, first := appliedRepo(t, c)
 	flow := strings.Replace(deliveryPolicy, `start = "code"`, `start = "backlog"`, 1)
@@ -128,6 +129,7 @@ shape = { kind = "check", builtin = "fields", fields = [{field = "intent", op = 
 }
 
 func TestHubTransportRefusals(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	dir := testutil.TempDir(t)
 	for _, op := range []string{"join", "seed"} {

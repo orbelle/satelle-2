@@ -176,7 +176,9 @@ func TestABoundSessionOutOfQuotaResumesInItsWorktree(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tree, "partial-"+id+".txt")); err != nil {
 		t.Fatalf("the worktree was not kept: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond) // the cooldown
+	// A fixed wait, not a poll: the agent's 1s cooldown runs on the wall
+	// clock and until counts sweeps, which can all fall inside it.
+	time.Sleep(1100 * time.Millisecond)
 	s, log = x.until(t, 6, func(s *factory.State) bool { return s.Items[id].Station != "code" })
 	launches := evidenceOf[launchRecord](t, s, factory.OpLaunch, id)
 	if len(launches) != 2 || launches[1].Situation != "resume" || launches[1].Worktree != tree || !strings.Contains(x.prompt(t, id, 2), "## Resume") {

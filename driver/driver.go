@@ -80,6 +80,10 @@ type Driver struct {
 	Reload *Reloader
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// SlotDir, when set, holds this driver's check and review slots
+	// (gate.WithSlotDir) instead of the process's scope, so an embedded
+	// driver (a test's) shares them with no other driver in the process.
+	SlotDir string
 	// Credentials, when set, mints each dispatched session's lease
 	// credential (a driver joined to a sign-in hub with its device grant):
 	// the session gets it as SATELLE_TOKEN_FILE, written to
@@ -139,6 +143,7 @@ func (d *Driver) pidfile(session string) string {
 // a process that is such a re-execution first adopts the sessions its
 // earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	wake := d.wakeup()
 	base, end := context.WithCancel(ctx)
 	defer end()
@@ -351,6 +356,7 @@ func (d *Driver) id() string {
 // judge station, an agent station to dispatch, or a station the driver
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	f := d.Factory
 	s, err := f.Snapshot()
 	if err != nil {
