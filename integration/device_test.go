@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
 	"github.com/pelletier/go-toml/v2"
@@ -219,10 +220,8 @@ func TestDeviceLoginCLI(t *testing.T) {
 	if err := toml.Unmarshal(raw, &settings); err != nil || settings.Auth != "login" || settings.TokenFile != "" {
 		t.Errorf("AC3: hub.local.toml %s %v", raw, err)
 	}
-	var meta struct{ Principal string }
-	raw, _ = os.ReadFile(filepath.Join(repo, ".satelle", "runtime", "replica", "hub.json"))
-	if json.Unmarshal(raw, &meta) != nil || meta.Principal != "worker" {
-		t.Errorf("AC3: the checkout joined as %q: %s", meta.Principal, raw)
+	if _, principal, err := replica.Peek(filepath.Join(repo, ".satelle", "runtime")); err != nil || principal != "worker" {
+		t.Errorf("AC3: the checkout joined as %q: %v", principal, err)
 	}
 	// sync acts as worker though bob's person entry is on the host: the
 	// replica uses the entry of the principal it joined as.

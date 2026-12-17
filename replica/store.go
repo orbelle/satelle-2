@@ -68,10 +68,16 @@ func open(dir string, reset bool) (*Store, error) {
 	if reset {
 		return &Store{remote: r}, nil
 	}
-	// Only identity is needed here. Snapshot and every write validate the
-	// entire generation, without paying for a second fold on every CLI read.
-	var m metadata
-	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
+	if r.legacy() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		err := r.migrate(ctx)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+	}
+	m, err := r.readMeta()
+	if err != nil {
 		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
 	r.principal = m.Principal
@@ -142,8 +148,7 @@ func (s *Store) Age() (time.Duration, bool) {
 	if s.remote == nil {
 		return 0, true
 	}
-	var m metadata
-	err := s.remote.disk(func() error { return get(s.remote.path("replica/hub.json"), &m) })
+	m, err := s.remote.readMeta()
 	checked := m.Checked
 	if seen := time.UnixMilli(s.remote.confirmed.Load()); seen.After(checked) {
 		checked = seen

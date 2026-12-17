@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,11 +99,34 @@ func awaiting(t *testing.T, s *Store) <-chan error {
 	return done
 }
 
-func fileOf(t *testing.T, s *Store, name string) []byte {
+func foldSize(t *testing.T, s *Store, after uint64) int {
 	t.Helper()
-	b, err := os.ReadFile(s.remote.path("replica/" + name))
+	c, err := s.remote.client()
 	check(t, err)
-	return b
+	rep, err := c.EventsFold(t.Context(), after, 0, hub.FoldActive)
+	check(t, err)
+	for rep.Active == nil && len(rep.Events) > 0 {
+		rep, err = c.EventsFold(t.Context(), rep.Events[len(rep.Events)-1].Seq, 0, hub.FoldActive)
+		check(t, err)
+	}
+	if rep.Active == nil {
+		t.Fatalf("no active fold after %d", after)
+	}
+	b, err := json.Marshal(rep.Active)
+	check(t, err)
+	return len(b)
+}
+
+func encodeEvents(events []factory.Event) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	for _, e := range events {
+		if err := enc.Encode(hub.Event{Envelope: e.Envelope(), Hash: e.Hash}); err != nil {
+			return nil, err
+		}
+	}
+	return b.Bytes(), nil
 }
 
 func TestAC2LongPollReplyIsAppliedWithoutASecondRequest(t *testing.T) {
@@ -127,7 +151,7 @@ func TestAC2LongPollReplyIsAppliedWithoutASecondRequest(t *testing.T) {
 	if after.Sequence <= before.Sequence || after.Items[r.ID] == nil || after.Items[r.ID].Fields["title"] != "moves the head" {
 		t.Fatalf("AC2: the replica did not apply the long poll's events and fold: %d -> %d", before.Sequence, after.Sequence)
 	}
-	fold := len(fileOf(t, s, "snapshot.json"))
+	fold := foldSize(t, s, before.Sequence)
 	if received < int64(fold) || received >= 2*int64(fold) {
 		t.Fatalf("AC2: received %d bytes for one head move with a fold of %d: the fold is to cross once", received, fold)
 	}
@@ -146,8 +170,8 @@ func TestAC2ReplyVerifiedOntoHeadAsPullDoes(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		var rep hub.Reply
 		check(t, json.Unmarshal(rec.Body.Bytes(), &rep))
-		if rep.State != nil {
-			for _, it := range rep.State.Items {
+		if rep.Active != nil {
+			for _, it := range rep.Active.State.Items {
 				it.Station = "approved"
 			}
 		}
@@ -169,11 +193,15 @@ func TestAC2ReplyVerifiedOntoHeadAsPullDoes(t *testing.T) {
 
 func TestAC3PullAppendsOnlyTheNewEvents(t *testing.T) {
 	f, srv, _ := newHub(t)
+	for i := range 20 {
+		_, err := f.NewStory("bob", factory.StoryFile{Title: fmt.Sprintf("before %d", i), Body: "## Intent\nHeld before the pull"})
+		check(t, err)
+	}
 	s := join(t, f, srv.URL, "bob")
-	path := s.remote.path("replica/events.jsonl")
-	old, err := os.Stat(path)
+	old, err := os.Stat(s.remote.dbPath())
 	check(t, err)
-	prefix := fileOf(t, s, "events.jsonl")
+	before, err := s.Snapshot()
+	check(t, err)
 	_, err = f.NewStory("bob", factory.StoryFile{Title: "one"})
 	check(t, err)
 	_, err = f.NewStory("bob", factory.StoryFile{Title: "two"})
@@ -182,114 +210,22 @@ func TestAC3PullAppendsOnlyTheNewEvents(t *testing.T) {
 	check(t, err)
 	written := s.remote.written.Load()
 	check(t, s.Sync(t.Context(), false))
-	now, err := os.Stat(path)
+	now, err := os.Stat(s.remote.dbPath())
 	check(t, err)
 	if !os.SameFile(old, now) {
-		t.Fatal("AC3: events.jsonl was rewritten as a new file, not appended to")
+		t.Fatal("AC3: replica.db was rewritten as a new file, not appended to")
 	}
-	data := fileOf(t, s, "events.jsonl")
-	if !bytes.HasPrefix(data, prefix) {
-		t.Fatal("AC3: the events already held changed")
-	}
-	k := hubState.Sequence - uint64(bytes.Count(prefix, []byte("\n")))
-	tail, err := encodeEvents(hubState.Events[len(hubState.Events)-int(k):])
+	after, err := s.Snapshot()
 	check(t, err)
-	if !bytes.Equal(data[len(prefix):], tail) {
-		t.Fatalf("AC3: appended %d bytes, want the %d new events (%d bytes)", len(data)-len(prefix), k, len(tail))
+	if !reflect.DeepEqual(after.IndexSince(0)[:before.Sequence], before.IndexSince(0)) || after.Sequence != hubState.Sequence {
+		t.Fatal("AC3: the index rows already held changed")
 	}
-	small := len(fileOf(t, s, "snapshot.json")) + len(fileOf(t, s, "hub.json")) + len(fileOf(t, s, "head"))
-	if got := s.remote.written.Load() - written; got != int64(len(tail)+small) {
-		t.Fatalf("AC3: wrote %d bytes, want the new events (%d) plus snapshot.json, hub.json and head (%d)", got, len(tail), small)
-	}
-}
-
-func TestAC3CrashBetweenPublishStepsLoadsAtOldOrNewHead(t *testing.T) {
-	halted := errors.New("halted")
-	for _, at := range []struct {
-		step   string
-		moved  bool
-		suffix string
-	}{
-		{"events.jsonl", false, ""},
-		{"snapshot.json", true, ""},
-		{"hub.json", true, ""},
-		{"head", true, ""},
-		{"partial", false, `{"seq":`},
-	} {
-		t.Run(at.step, func(t *testing.T) {
-			f, srv, _ := newHub(t)
-			s := join(t, f, srv.URL, "bob")
-			before, err := s.Snapshot()
-			check(t, err)
-			_, err = f.NewStory("bob", factory.StoryFile{Title: "crash"})
-			check(t, err)
-			hubState, err := f.Snapshot()
-			check(t, err)
-			step := at.step
-			if step == "partial" {
-				step = "events.jsonl"
-			}
-			s.remote.halt = func(name string) error {
-				if name == step {
-					return halted
-				}
-				return nil
-			}
-			if err := s.Sync(t.Context(), false); !errors.Is(err, halted) {
-				t.Fatalf("AC3: the publish was not stopped after %s: %v", step, err)
-			}
-			if at.suffix != "" {
-				data := fileOf(t, s, "events.jsonl")
-				lines := bytes.SplitAfter(data, []byte("\n"))
-				keep := bytes.Join(lines[:before.Sequence], nil)
-				check(t, os.WriteFile(s.remote.path("replica/events.jsonl"), append(keep, at.suffix...), 0600))
-			}
-			reopened, err := Open(s.remote.dir)
-			check(t, err)
-			loaded, err := reopened.Snapshot()
-			if err != nil {
-				t.Fatalf("AC3: after a crash past %s the replica does not load: %v", at.step, err)
-			}
-			want := before.Sequence
-			if at.moved {
-				want = hubState.Sequence
-			}
-			if loaded.Sequence != want {
-				t.Fatalf("AC3: after a crash past %s the replica loads at %d, want %d (old %d, new %d)", at.step, loaded.Sequence, want, before.Sequence, hubState.Sequence)
-			}
-			data := fileOf(t, s, "events.jsonl")
-			if n := uint64(bytes.Count(data, []byte("\n"))); n != want || !bytes.HasSuffix(data, []byte("\n")) {
-				t.Fatalf("AC3: events.jsonl holds %d events (%d bytes) past a head at %d: not truncated", n, len(data), want)
-			}
-			var head hub.Head
-			check(t, get(s.remote.path("replica/head"), &head))
-			var m metadata
-			check(t, get(s.remote.path("replica/hub.json"), &m))
-			if head.Seq != want || m.Head != head {
-				t.Fatalf("AC3: head %d and hub.json %d after recovery, want %d", head.Seq, m.Head.Seq, want)
-			}
-			check(t, reopened.Sync(t.Context(), false))
-			caught, err := reopened.Snapshot()
-			check(t, err)
-			if caught.Sequence != hubState.Sequence {
-				t.Fatalf("AC3: the recovered replica did not catch up: %d, want %d", caught.Sequence, hubState.Sequence)
-			}
-		})
-	}
-}
-
-func TestAC3RecordedHeadOutsideTheHistoryIsStillTampering(t *testing.T) {
-	f, srv, _ := newHub(t)
-	s := join(t, f, srv.URL, "bob")
-	_, err := f.NewStory("bob", factory.StoryFile{Title: "moves"})
+	all, err := encodeEvents(hubState.Events)
 	check(t, err)
-	check(t, s.Sync(t.Context(), false))
-	var head hub.Head
-	check(t, get(s.remote.path("replica/head"), &head))
-	head.Seq--
-	check(t, put(s.remote.path("replica/head"), head))
-	if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
-		t.Fatalf("AC3: a head that is no event of the history was taken for a crash: %v", err)
+	tail, err := encodeEvents(hubState.Events[before.Sequence:])
+	check(t, err)
+	if got := s.remote.written.Load() - written; got > int64(len(tail)+foldSize(t, s, before.Sequence)) || got >= int64(len(all)) {
+		t.Fatalf("AC3: wrote %d bytes for %d new event bytes of a %d-byte history", got, len(tail), len(all))
 	}
 }
 
@@ -309,8 +245,8 @@ func (c commitCost) overspent() error {
 	if bound := int64(2*c.fold+c.events) + (64 << 10); c.received > bound {
 		return fmt.Errorf("received %d bytes for %d bytes of new events and a fold of %d, over %d", c.received, c.events, c.fold, bound)
 	}
-	if want := int64(c.events + c.fold + c.head); c.wrote != want {
-		return fmt.Errorf("wrote %d bytes, want the %d bytes of new events plus the fold (%d) and %d bytes of head", c.wrote, c.events, c.fold, c.head)
+	if bound := int64(c.events + c.fold + c.head); c.wrote > bound {
+		return fmt.Errorf("wrote %d bytes, over the %d bytes of new events plus the fold (%d) and %d bytes of head", c.wrote, c.events, c.fold, c.head)
 	}
 	return nil
 }
@@ -332,8 +268,12 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	s := join(t, f, srv.URL, "bob")
 	held, err := s.Snapshot()
 	check(t, err)
-	ledger := len(fileOf(t, s, "events.jsonl"))
-	fold := len(fileOf(t, s, "snapshot.json"))
+	whole, err := f.Snapshot()
+	check(t, err)
+	encoded, err := encodeEvents(whole.Events)
+	check(t, err)
+	ledger := len(encoded)
+	fold := foldSize(t, s, 0)
 	if held.Sequence < 6000 || ledger < 5<<20 {
 		t.Fatalf("AC5: the fixture holds %d events, %d bytes: not a factory the size of this one", held.Sequence, ledger)
 	}
@@ -351,15 +291,17 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	if !moved || k == 0 || after.Items[committed.ID] == nil {
 		t.Fatalf("AC5: the replica did not take the commit: moved %v, %d new events, requests %q", moved, k, requests)
 	}
-	events, err := encodeEvents(after.Events[held.Sequence:])
+	grown, err := f.Snapshot()
+	check(t, err)
+	events, err := encodeEvents(grown.Events[held.Sequence:after.Sequence])
 	check(t, err)
 	cost := commitCost{
 		requests: len(requests),
 		received: received,
 		wrote:    wrote,
 		events:   len(events),
-		fold:     len(fileOf(t, s, "snapshot.json")),
-		head:     len(fileOf(t, s, "hub.json")) + len(fileOf(t, s, "head")),
+		fold:     foldSize(t, s, held.Sequence),
+		head:     1 << 10,
 	}
 	if err := cost.overspent(); err != nil {
 		t.Fatalf("AC5: %v (requests %q)", err, requests)
@@ -380,7 +322,7 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	check(t, err)
 	c, err := s.remote.client()
 	check(t, err)
-	rep, err := c.Events(t.Context(), after.Sequence, 0)
+	rep, err := c.EventsFold(t.Context(), after.Sequence, 0, hub.FoldActive)
 	check(t, err)
 	var load, pull time.Duration
 	check(t, s.remote.withSync(t.Context(), func() error {
@@ -396,7 +338,7 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	}))
 	t.Logf("AC5: a ledger of %d events, %d bytes, a fold of %d bytes", held.Sequence, ledger, fold)
 	t.Logf("AC5: per commit: %d request, %d bytes received (%d new events, %d bytes, and the fold), %d bytes written (no rewrite of the %d-byte history)", cost.requests, cost.received, k, cost.events, cost.wrote, ledger)
-	t.Logf("AC5: per pull at the replica: %s on one core, of which %s loads and verifies every event held", pull.Round(time.Millisecond), load.Round(time.Millisecond))
+	t.Logf("AC5: per pull at the replica: %s on one core, of which %s loads its checkpoint", pull.Round(time.Millisecond), load.Round(time.Millisecond))
 }
 
 func TestAC6FollowRetriesWithBackoffFromOneToThirtySeconds(t *testing.T) {
@@ -439,34 +381,6 @@ func TestAC6FollowRetriesWithBackoffFromOneToThirtySeconds(t *testing.T) {
 	}
 	if nextRetry(30*time.Second, nil) != 0 || nextRetry(0, errors.New("down")) != time.Second {
 		t.Fatal("AC6: a success does not reset the backoff to one second")
-	}
-}
-
-func TestAC3ATamperedLastEventPastTheRecordedHeadIsQuarantinedNotAPanic(t *testing.T) {
-	f, srv, _ := newHub(t)
-	s := join(t, f, srv.URL, "bob")
-	for _, title := range []string{"one", "two"} {
-		_, err := f.NewStory("bob", factory.StoryFile{Title: title})
-		check(t, err)
-	}
-	check(t, s.Sync(t.Context(), false))
-	data := fileOf(t, s, "events.jsonl")
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	lines = lines[:len(lines)-1]
-	held := uint64(len(lines))
-	var last map[string]any
-	check(t, json.Unmarshal(lines[held-1], &last))
-	last["seq"] = held + 5
-	b, err := json.Marshal(last)
-	check(t, err)
-	lines[held-1] = append(b, '\n')
-	check(t, os.WriteFile(s.remote.path("replica/events.jsonl"), bytes.Join(lines, nil), 0600))
-	var head hub.Head
-	check(t, get(s.remote.path("replica/head"), &head))
-	head.Seq = held + 2
-	check(t, put(s.remote.path("replica/head"), head))
-	if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
-		t.Fatalf("AC3: a last event claiming a sequence past the history was not quarantined: %v", err)
 	}
 }
 

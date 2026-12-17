@@ -623,7 +623,7 @@ rules in its settings, manifest or inline block. Uninstall removes only manifest
 |---|---|
 | POST /v1/command | Every write (existing). The result names the new head {seq, hash}. |
 | GET /v1/snapshot | Full folded state at a head (existing). Protocol 2: no longer used by replicas (a join streams /v1/events from 0, SPEC 7.1); kept for --hub reads. |
-| GET /v1/events?after=N[&wait=S][&fold=1\|active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. On the page that reaches the head, fold=1 carries the full fold as state (every item, without events), and protocol 2's fold=active carries the active fold as active {state, stubs, pinned}: state is the header with the active set's items in full, the manifest (each item's ID, item digest and stub digest) and the seal 2 integrity; stubs are {id, kind, station, title, finished} per other item, sorted by ID; pinned is Pinned(s), the pinned sequences ascending (SPEC 7.1). A ledger still sealed with seal 1 is resealed with seal 2 for the reply, and every fold=active reply, idle polls included, carries that seal 2 integrity as its integrity. hub.ActiveFold.Verify accepts it only if factory.VerifyPartial does and every manifest entry is exactly one held item or stub. A client asks fold=1 until its replica keeps the active set (ledger story 05); a join streams these pages from 0. Any other fold value is 400. |
+| GET /v1/events?after=N[&wait=S][&fold=1\|active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. On the page that reaches the head, fold=1 carries the full fold as state (every item, without events), and protocol 2's fold=active carries the active fold as active {state, stubs, pinned}: state is the header with the active set's items in full, the manifest (each item's ID, item digest and stub digest) and the seal 2 integrity; stubs are {id, kind, station, title, finished} per other item, sorted by ID; pinned is Pinned(s), the pinned sequences ascending (SPEC 7.1). A ledger still sealed with seal 1 is resealed with seal 2 for the reply, and every fold=active reply, idle polls included, carries that seal 2 integrity as its integrity. hub.ActiveFold.Verify accepts it only if factory.VerifyPartial does and every manifest entry is exactly one held item or stub. A protocol 2 replica asks fold=active on every pull and long poll, and a join streams these pages from 0. Any other fold value is 400. |
 | GET /v1/items/<id>?at=N | Protocol 2: one item at the hub's head, under the credentials of a pull: item (its fields as stored), digest (its manifest digest), events (every event whose subject it is, envelope and hash, oldest first) and blobs [{digest, size}] (each sha256 digest its fields or events cite that the hub's blob store holds, in order of first citation). An unknown item is 404, at past the hub's head 409 diverged, a missing at 400, a protocol 1 client 400. The client checks it with Reply.CheckItem against its manifest and chain index at the same head before use: the digest is the manifest entry, every event names the item and hashes to the index hash at its sequence, and the sequences are exactly the index rows naming it (SPEC 7.1 decision 5). |
 | GET /v1/observations[?item=ID] | Protocol 2: the observe report and each harness's promotion evidence, computed at the hub over the chain and the observation log (SPEC 7.1 decision 6). The log itself is never served to replicas. |
 | PUT /v1/blobs/sha256:<hex> | Upload a blob (default limit 16 MiB); idempotent; the hub verifies the digest. |
@@ -675,12 +675,50 @@ history); the import still accepts it, and it cannot carry events.jsonl or obser
 --check renders the archive without retiring the local writer and reports, under its seed size precondition, its
 format, each part's size (tokens/ and blobs/ summed) and its head.
 
-**Replica layout** (runtime/, machine-local): replica/replica.db (SPEC 7.1 decision 7: meta, head with header,
-manifest, pinned sequences and seal, the chain index of every event, held event bodies, items in full or as stubs);
-before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head, which
-the first open by a protocol 2 binary migrates; leases/<item>.json (item, epoch, until, base, policy, session);
-outbox.jsonl; blobs/<sha256> (the active set's blobs, fetched on read, or at pull by a driver). On the hub host the
-ledger itself is the store directory and the replica is the store.
+**Replica layout** (runtime/, machine-local): replica/replica.db, the replica's SQLite database (SPEC 7.1 decision
+7); before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head,
+which the first open by a protocol 2 binary migrates; replica/QUARANTINED while quarantined; leases/<item>.json
+(item, epoch, until, base, policy, session); outbox.jsonl; blobs/<sha256> (the active set's blobs, fetched on read,
+or at pull by a driver). On the hub host the ledger itself is the store directory and the replica is the store.
+
+**replica.db** (package replica/replicadb, sto_62acd6c4) is opened through the SQLite driver and pragmas of the local
+hub's ledger.db (modernc.org/sqlite, CGO_ENABLED=0: busy_timeout 10000, synchronous FULL, foreign_keys on) with a
+rollback journal and auto_vacuum FULL, so a read writes no file and compaction returns its pages. PRAGMA
+user_version is the table layout, 1; a higher one is a newer ledger. Its tables:
+
+| Table | Rows |
+|---|---|
+| meta | one row: hub ID (fixed by trigger), URL, principal, schema, protocol, last checked (Unix ms) |
+| head | one row: sequence and hash of the head, header (the state without Items, Events, Manifest and Integrity, as JSON), manifest (JSON), pinned (the pinned sequences, a JSON array) and seal (the seal 2 integrity) |
+| chain | the index: one row per event from 1 to the head, sequence primary key, hash, op, item, actor, at; indexed by item; a trigger refuses an insert that does not follow the last row, and every UPDATE and DELETE |
+| events | held bodies only: sequence, hash, canonical (the canonical event above): every event whose subject is in the active set, and every pinned event |
+| items | every item: ID, digest (its manifest item digest), kind, station, title, finished (its stub) and fields, the item as stored in JSON for the active set and NULL for a stub |
+
+A join, and pull --reset, verify every event's link with its body as its page arrives, build the replica from the
+active fold at the head and write replica.db into a new directory that replaces runtime/replica. A pull of k events
+verifies them onto the head, verifies the fold (hub.ActiveFold.Verify), fetches with GET /v1/items/<id> every held
+item whose earlier events it does not hold (an item re-entering the active set, or one holding a pinned event) and
+checks it with Reply.CheckItem against the new index, and then writes one transaction: the k index rows, the held
+bodies (deleting every body neither held nor pinned), every item whose digest or held state changed (a stub's fields
+become NULL) and the head and meta rows. A crash at any step leaves the old head; the commit is the new one. A fetch
+answered at a later head pulls to it first. A no-op pull updates only meta's last checked.
+
+**Checkpoint load.** Every read opens replica.db in one read transaction and checks, hashing no event: the table
+layout; that the last chain row is the head row and the chain holds exactly head rows; that the header names meta's
+hub; the seal 2 over the header and the manifest at the head (factory.VerifyPartial); each item row against its
+manifest entry (its item digest and, for a held item, the digests of its fields and its stub, or for a stub, its stub
+digest); that the manifest names no item the table lacks; and that each held body is the chain row at its sequence
+(hash, op and item). Any failure quarantines the replica as before. satelle doctor --replica re-hashes every held body
+against the chain index (ledger.HashOf, and its prev against the row before), compares the chain row at the hub's head
+(or the hub's hash at the replica's head, when the hub is ahead) with the hub, and reports the database size, the
+items held in full, the stubs, the index rows and the bodies held and pinned; a body that does not hash, or a hub
+that disagrees, exits non-zero.
+
+**Migration.** The first open of a runtime holding a protocol 1 replica (replica/snapshot.json present, no
+replica.db) verifies events.jsonl and snapshot.json fully as before (factory.VerifyReplica), seals the state with seal
+2, writes replica.db holding its index, active set and pinned bodies, pulls the active fold, and only then removes
+snapshot.json, events.jsonl, head and hub.json. A crash or an unreachable hub before the removal leaves the old files,
+and the next open starts over; a read in between reads replica.db.
 
 **Protocol 2** (SPEC 7.1). hub.Protocol is 2. A client names its protocol in the Satelle-Protocol header, and the hub
 answers in that protocol (reply and header) from hub.OldestProtocol to hub.Protocol; no header is hub.Protocol, and any
@@ -802,7 +840,7 @@ normal effect.
 **Quarantine.** On a hub ID mismatch, or a hash at the replica's own sequence that differs from the hub's, the CLI
 writes replica/QUARANTINED with both heads, refuses every command but read-only ones (marked stale) and satelle
 pull --reset, and flushes no outbox. pull --reset, which a person runs, archives runtime/replica and the outbox to
-replica-<time>, pulls a snapshot, and records replica.diverged at the hub with both heads, the archived path and the
+replica-<time>, joins afresh from event 0, and records replica.diverged at the hub with both heads, the archived path and the
 outbox digest; archived observations are never merged as events.
 
 **Hub reads.** A hub process (satelle serve's /v1 handler, satelle hub serve) keeps one verified State per

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/driver"
@@ -27,11 +28,19 @@ func doctorCommand(args []string, g globals) error {
 	agents := flags.Bool("agents", false, "check that every agent in agents.toml can run as configured on this host")
 	live := flags.Bool("live", false, "with --agents, launch each agent in use once with a tiny prompt (implies --agents)")
 	timeout := flags.Duration("timeout", agentcheck.DefaultTimeout, "bound on each --live launch")
+	held := flags.Bool("replica", false, "re-hash every event the replica holds against its chain index and compare the index with the hub")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
-		return errors.New("usage: satelle doctor [--command ARGV]... | satelle doctor --agents [--live] [--timeout D]")
+		return errors.New("usage: satelle doctor [--command ARGV]... | satelle doctor --agents [--live] [--timeout D] | satelle doctor --replica")
+	}
+	if *held {
+		dir, _, err := ledgerPaths(g.dir)
+		if err != nil {
+			return err
+		}
+		return doctorReplica(context.Background(), os.Stdout, dir)
 	}
 	*agents = *agents || *live
 	dir, project, err := ledgerPaths(g.dir)
@@ -163,6 +172,44 @@ func printLedger(w io.Writer, dir string) error {
 	fmt.Fprintf(w, "ledger: %s store %s, %s, head %d %s, verified to %d\n",
 		info.Kind, info.Path, humanBytes(info.Size), info.Head.Seq, info.Head.Hash, info.Verified)
 	return nil
+}
+
+func doctorReplica(ctx context.Context, w io.Writer, dir string) error {
+	s, err := replica.Open(dir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	rep, err := s.Doctor(ctx)
+	if err != nil {
+		return err
+	}
+	return printReplicaDoctor(w, rep)
+}
+
+func printReplicaDoctor(w io.Writer, rep replica.DoctorReport) error {
+	fmt.Fprintf(w, "replica: %s, head %d %s\n", humanBytes(rep.Size), rep.Head.Seq, rep.Head.Hash)
+	fmt.Fprintf(w, "replica: %d items held, %d stubs, %d index rows, %d event bodies (%d pinned)\n", rep.Held, rep.Stubs, rep.Index, rep.Bodies, rep.Pinned)
+	var bad []error
+	if rep.FirstBad != 0 {
+		fmt.Fprintf(w, "replica: bodies: %s\n", rep.Problem)
+		bad = append(bad, errors.New(rep.Problem))
+	} else {
+		fmt.Fprintf(w, "replica: bodies: all %d re-hash to their index rows\n", rep.Bodies)
+	}
+	switch {
+	case rep.Unreachable != nil:
+		fmt.Fprintf(w, "replica: hub: unreachable, the index was not compared: %v\n", rep.Unreachable)
+	case rep.Agrees:
+		fmt.Fprintf(w, "replica: hub %s at %d: the index agrees with the hub\n", rep.Hub.Hub, rep.Hub.Head.Seq)
+	default:
+		msg := fmt.Sprintf("hub %s at %d %s: the index row there is %q; the replica diverged, inspect both heads, then a person may run satelle pull --reset",
+			rep.Hub.Hub, rep.Hub.Head.Seq, rep.Hub.Head.Hash, rep.HubHash)
+		fmt.Fprintf(w, "replica: %s\n", msg)
+		bad = append(bad, errors.New(msg))
+	}
+	return errors.Join(bad...)
 }
 
 func humanBytes(n int64) string {

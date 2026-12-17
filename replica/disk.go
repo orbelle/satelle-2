@@ -3,7 +3,6 @@
 package replica
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/replica/replicadb"
 )
 
 type metadata struct {
@@ -25,10 +25,17 @@ type metadata struct {
 	Checked   time.Time
 }
 
+func (m metadata) meta() replicadb.Meta {
+	return replicadb.Meta{Hub: m.Hub, URL: m.URL, Principal: m.Principal, Protocol: hub.Protocol, Checked: m.Checked}
+}
+
+func metadataOf(m replicadb.Meta, h replicadb.Head) metadata {
+	return metadata{hub.Position{Hub: m.Hub, Head: hub.Head{Seq: h.Seq, Hash: h.Hash}}, m.URL, m.Principal, m.Checked}
+}
+
 type view struct {
 	metadata
 	state *factory.State
-	size  int64
 }
 
 type known struct {
@@ -37,7 +44,7 @@ type known struct {
 }
 
 func (k known) idle(rep hub.Reply) bool {
-	return len(rep.Events) == 0 && rep.State == nil && rep.Position == k.Position && rep.Principal == k.Principal &&
+	return len(rep.Events) == 0 && rep.State == nil && rep.Active == nil && rep.Position == k.Position && rep.Principal == k.Principal &&
 		(k.Head.Seq == 0 || rep.Prev == k.Head.Hash) && (rep.Integrity == "" || rep.Integrity == k.Integrity)
 }
 
@@ -65,23 +72,9 @@ func (r *remote) remember(v view) known {
 	return k
 }
 
-func (r *remote) step(name string) error {
-	if r.halt == nil {
-		return nil
-	}
-	return r.halt(name)
-}
-
-func (r *remote) put(path string, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	r.written.Add(int64(len(b)))
-	return writeAtomic(path, b)
-}
-
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
+
+func (r *remote) dbPath() string { return r.path(filepath.Join("replica", replicadb.File)) }
 
 func lock(path string, fn func() error) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
@@ -152,8 +145,6 @@ func get(path string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// The view lock never spans HTTP. Recover an interrupted directory swap
-// before any reader sees it. A complete generation includes all four files.
 func (r *remote) disk(fn func() error) error {
 	return lock(r.path("view.lock"), func() error {
 		if _, err := os.Stat(r.path("replica")); errors.Is(err, os.ErrNotExist) {
@@ -167,42 +158,21 @@ func (r *remote) disk(fn func() error) error {
 	})
 }
 
-func encodeEvents(events []factory.Event) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	for _, e := range events {
-		if err := enc.Encode(hub.Event{Envelope: e.Envelope(), Hash: e.Hash}); err != nil {
-			return nil, err
-		}
-	}
-	return b.Bytes(), nil
-}
-
-func (r *remote) publish(v view) error { return r.replace(&v) }
-
-func (r *remote) replace(v *view) error {
+func (r *remote) publish(v view) error {
 	tmp, err := os.MkdirTemp(r.dir, ".incoming-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	events, err := encodeEvents(v.state.Events)
+	n, err := replicadb.Create(filepath.Join(tmp, replicadb.File), v.meta(), v.state)
+	r.written.Add(n)
 	if err != nil {
 		return err
 	}
-	r.written.Add(int64(len(events)))
-	if err := writeAtomic(filepath.Join(tmp, "events.jsonl"), events); err != nil {
+	if err := hostfs.SyncDir(tmp); err != nil {
 		return err
 	}
-	fold := *v.state
-	fold.Events = nil
-	for name, data := range map[string]any{"snapshot.json": fold, "hub.json": v.metadata, "head": v.Head} {
-		if err := r.put(filepath.Join(tmp, name), data); err != nil {
-			return err
-		}
-	}
-	err = r.disk(func() error {
+	return r.disk(func() error {
 		prev, current := r.path(".previous"), r.path("replica")
 		if err := os.RemoveAll(prev); err != nil {
 			return err
@@ -218,154 +188,92 @@ func (r *remote) replace(v *view) error {
 		}
 		return os.RemoveAll(prev)
 	})
-	if err == nil {
-		v.size = int64(len(events))
+}
+
+func (r *remote) advance(base view, v *view) error {
+	if base.Hub != v.Hub || base.Head.Seq > v.Head.Seq {
+		return r.publish(*v)
+	}
+	db, err := replicadb.Open(r.dbPath())
+	if err != nil {
+		return r.publish(*v)
+	}
+	defer db.Close()
+	m, at, err := db.Position()
+	if err != nil || m.Hub != base.Hub || at != (replicadb.Head{Seq: base.Head.Seq, Hash: base.Head.Hash}) {
+		return r.publish(*v)
+	}
+	db.Step = r.halt
+	err = db.Publish(at, v.meta(), v.state)
+	r.written.Add(db.Written)
+	if errors.Is(err, replicadb.ErrMoved) {
+		return r.publish(*v)
 	}
 	return err
 }
 
-func (r *remote) advance(base view, v *view) error {
-	appended := false
-	err := r.disk(func() error {
-		var head hub.Head
-		if base.size == 0 || base.Hub != v.Hub || base.Head.Seq > v.Head.Seq || get(r.path("replica/head"), &head) != nil || head != base.Head {
-			return nil
-		}
-		appended = true
-		return r.append(base, v)
-	})
-	if err != nil || appended {
-		return err
-	}
-	return r.replace(v)
-}
-
-func (r *remote) append(base view, v *view) error {
-	events, err := encodeEvents(v.state.Events[base.Head.Seq:])
+func (r *remote) touch(v view) error {
+	db, err := replicadb.Open(r.dbPath())
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(r.path("replica/events.jsonl"), os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	err = f.Truncate(base.size)
-	if err == nil {
-		_, err = f.WriteAt(events, base.size)
-	}
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	r.written.Add(int64(len(events)))
-	if err := r.step("events.jsonl"); err != nil {
-		return err
-	}
-	fold := *v.state
-	fold.Events = nil
-	for _, file := range []struct {
-		name string
-		data any
-	}{{"snapshot.json", fold}, {"hub.json", v.metadata}, {"head", v.Head}} {
-		if err := r.put(r.path("replica/"+file.name), file.data); err != nil {
-			return err
-		}
-		if err := r.step(file.name); err != nil {
-			return err
-		}
-	}
-	v.size = base.size + int64(len(events))
-	return nil
+	defer db.Close()
+	return db.Touch(v.meta())
 }
 
 func (r *remote) load() (v view, err error) {
-	err = r.disk(func() error {
-		stale, err := r.inspect(&v)
-		if err != nil || !stale {
-			return err
-		}
-		return r.repair(v)
-	})
+	err = r.disk(func() error { return r.inspect(&v) })
 	if err != nil {
 		err = fmt.Errorf("invalid replica (tampering or corruption): %w", err)
 	}
 	return
 }
 
-func (r *remote) repair(v view) error {
-	f, err := os.OpenFile(r.path("replica/events.jsonl"), os.O_WRONLY, 0)
+func (r *remote) read(v *view) error { return r.inspect(v) }
+
+func (r *remote) inspect(v *view) error {
+	if !r.held() && r.legacy() {
+		return r.inspectLegacy(v)
+	}
+	db, err := replicadb.Open(r.dbPath())
 	if err != nil {
 		return err
 	}
-	err = f.Truncate(v.size)
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err := r.put(r.path("replica/hub.json"), v.metadata); err != nil {
-		return err
-	}
-	return r.put(r.path("replica/head"), v.Head)
-}
-
-func (r *remote) read(v *view) error {
-	_, err := r.inspect(v)
-	return err
-}
-
-func (r *remote) inspect(v *view) (stale bool, err error) {
-	var head hub.Head
-	if err := get(r.path("replica/hub.json"), &v.metadata); err != nil {
-		return false, err
-	}
-	if err := get(r.path("replica/head"), &head); err != nil {
-		return false, err
-	}
-	if v.URL != r.url || v.Principal == "" {
-		return false, errors.New("replica hub metadata changed")
-	}
-	var s factory.State
-	if err := get(r.path("replica/snapshot.json"), &s); err != nil {
-		return false, err
-	}
-	if s.Events != nil {
-		return false, errors.New("unexpected history in replica fold")
-	}
-	data, err := os.ReadFile(r.path("replica/events.jsonl"))
+	defer db.Close()
+	m, s, err := db.Load()
 	if err != nil {
-		return false, err
+		return err
 	}
-	var size int64
-	for line := range bytes.Lines(data) {
-		if uint64(len(s.Events)) == s.Sequence {
-			break
+	if m.URL != r.url || m.Principal == "" {
+		return errors.New("replica hub metadata changed")
+	}
+	seq, hash := s.Head()
+	v.metadata = metadataOf(m, replicadb.Head{Seq: seq, Hash: hash})
+	v.state = s
+	return nil
+}
+
+func (r *remote) held() bool {
+	_, err := os.Lstat(r.dbPath())
+	return err == nil
+}
+
+func (r *remote) readMeta() (metadata, error) {
+	var m metadata
+	err := r.disk(func() error {
+		if !r.held() && r.legacy() {
+			return get(r.path("replica/hub.json"), &m)
 		}
-		if !bytes.HasSuffix(line, []byte("\n")) {
-			return false, errors.New("replica history ends inside an event")
+		db, err := replicadb.Open(r.dbPath())
+		if err != nil {
+			return err
 		}
-		var e hub.Event
-		if err := json.Unmarshal(line, &e); err != nil {
-			return false, err
-		}
-		s.Events = append(s.Events, e.Event(e.Hash))
-		size += int64(len(line))
-	}
-	if uint64(len(s.Events)) != s.Sequence {
-		return false, errors.New("replica history is shorter than its fold")
-	}
-	at := hub.At(&s)
-	switch {
-	case at.Hub != v.Hub:
-		return false, errors.New("replica history does not match head")
-	case head == v.Head && at == v.Position:
-	case head.Seq > 0 && head.Seq < at.Head.Seq && head.Seq <= uint64(len(s.Events)) && s.Events[head.Seq-1].Hash == head.Hash && (v.Head == head || v.Position == at):
-		v.Position, stale = at, true
-	default:
-		return false, errors.New("replica history does not match head")
-	}
-	if err := factory.VerifyReplica(&s); err != nil {
-		return false, err
-	}
-	v.state, v.size = &s, size
-	return stale || int64(len(data)) > size, nil
+		defer db.Close()
+		meta, head, err := db.Position()
+		m = metadataOf(meta, head)
+		return err
+	})
+	return m, err
 }
 
 var ErrQuarantined = errors.New("replica quarantined; inspect both heads, then a person may run satelle pull --reset")

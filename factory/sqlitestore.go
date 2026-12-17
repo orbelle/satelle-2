@@ -80,7 +80,7 @@ type SQLiteStore struct {
 
 var errNoSQLiteLedger = errors.New("ledger.db: no ledger yet")
 
-func sqliteDSN(path string, wal bool) string {
+func SQLiteDSN(path string, wal bool) string {
 	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(FULL)&_pragma=foreign_keys(1)"
 	if wal {
 		q += "&_pragma=journal_mode(WAL)"
@@ -97,7 +97,7 @@ func OpenSQLite(dir string) (*SQLiteStore, error) {
 		return nil, err
 	}
 	lock.Close()
-	db, err := sql.Open("sqlite", sqliteDSN(filepath.Join(dir, LedgerDB), true))
+	db, err := sql.Open("sqlite", SQLiteDSN(filepath.Join(dir, LedgerDB), true))
 	if err != nil {
 		return nil, err
 	}
@@ -674,7 +674,7 @@ func MigrateToSQLite(dir string) (Head, error) {
 				return err
 			}
 		}
-		db, err := sql.Open("sqlite", sqliteDSN(tmp, false))
+		db, err := sql.Open("sqlite", SQLiteDSN(tmp, false))
 		if err != nil {
 			return err
 		}
@@ -752,7 +752,7 @@ func HasLedger(dir string) (bool, error) {
 }
 
 func readSQLite(dir string) (*State, error) {
-	db, err := sql.Open("sqlite", sqliteDSN(filepath.Join(dir, LedgerDB), false))
+	db, err := sql.Open("sqlite", SQLiteDSN(filepath.Join(dir, LedgerDB), false))
 	if err != nil {
 		return nil, err
 	}

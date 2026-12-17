@@ -203,10 +203,14 @@ func TestRestoreAndForkQuarantineBeforeReplay(t *testing.T) {
 func TestTamperAndReset(t *testing.T) {
 	f, srv, _ := newHub(t)
 	s := join(t, f, srv.URL, "bob")
-	for _, file := range []string{"snapshot.json", "events.jsonl", "head"} {
-		check(t, writeAtomic(s.remote.path("replica/"+file), []byte("{}")))
+	for name, tamper := range map[string]func(){
+		"garbage": func() { check(t, writeAtomic(s.remote.dbPath(), []byte("{}"))) },
+		"header":  func() { execDB(t, s, `UPDATE head SET header = replace(header, '"bob"', '"eve"')`) },
+		"seal":    func() { execDB(t, s, `UPDATE head SET seal = 'sha256:00'`) },
+	} {
+		tamper()
 		if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
-			t.Fatal(file, err)
+			t.Fatal(name, err)
 		}
 		check(t, Reset(t.Context(), s.remote.dir))
 	}

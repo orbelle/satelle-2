@@ -77,7 +77,7 @@ members rm PRINCIPAL removes a binding and revokes its grants at once; the princ
 
 Only the hub writes. A joined checkout sends every write to the hub over /v1, and the local store refuses a
 write beside a replica, or where hub.local.toml names a hub ("joined replica"). The replica is a verified copy:
-rewriting its events or snapshot, even with recomputed hashes, changes nothing at the hub, and the next pull
+rewriting its replica.db, even with recomputed hashes, changes nothing at the hub, and the next pull
 finds the chain, or the hub's integrity digest at the same head, differs and quarantines the replica; commands
 are refused until a person runs satelle pull --reset. satelle-server keeps the ledger in Postgres: only satelle-server
 holds the database role, it reads SATELLE_SERVER_DATABASE_URL from its environment alone, and no /v1 reply, log
@@ -90,7 +90,7 @@ elsewhere and sessions run as a separate OS user.
 COST
 
 A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
-hub (GET /v1/events?after=HEAD&wait=25&fold=1) and apply its reply, the new events and the hub's fold, without a
+hub (GET /v1/events?after=HEAD&wait=25&fold=active) and apply its reply, the new events and the hub's fold, without a
 second request. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
 holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's cooling ending, a select's max_wait, a
 gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is the hub host's own sweep. Its claims,
@@ -105,18 +105,27 @@ takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. 
 protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
 refuses it and names the upgrade (satelle update).
 
-A pull appends the new events to runtime/replica/events.jsonl, then replaces snapshot.json, hub.json and head; a crash
-between any two of those loads at the old head or the new one, and events past the recorded head are dropped.
+A replica is runtime/replica/replica.db, a SQLite database holding the active set in full (every item not done or
+cancelled, the last landed candidates and the items they name, with their events), a stub of every other item (ID,
+kind, station, title, done or cancelled), the pinned events the driver's rules read across items, and one chain index
+row (sequence, hash, operation, item, actor, time) for every event it verified. A pull of k events adds k index rows,
+the held bodies, the changed items and the head in one transaction, compacting every item that left the active set to
+its stub; a crash loads at the old head or the new one. An item re-entering the active set is fetched with GET
+/v1/items/ID and its events verified against the index before the pull is published. A read checks the checkpoint
+(the seal over header and manifest, the last index row against the head, each item against the manifest) and hashes
+no event; satelle doctor --replica re-hashes every held event and compares the index with the hub. A protocol 1
+replica (events.jsonl, snapshot.json) is verified in full, written to replica.db and pulled on the first open by this
+build, and only then are its files removed.
 
 Cost per factory, measured on a ledger the size of this factory's (6,400 events, 5.7 MB of events, a 603 KB fold;
 replica/testdata/ledger.json.gz, TestAC5CostPerCommitOfASizedFactory and TestAC4IdleHubsCostThreeLongPollsAMinuteAndNoWrites):
 
     requests per idle minute   2.4 per long poll (one every 25s), at most 3; a serve and a tui: 4.8. No replica file written.
     bytes per commit           received: the new events and one fold (one ~590-byte event: 604 KB);
-                               written: the new events appended plus the fold, hub.json and head (604 KB),
-                               never the 5.7 MB history
-    CPU per pull               about 115 ms on one core at the replica, of which about 50 ms loads and verifies every
-                               event held (verifying from a checkpoint is a later story); none while the head stands still
+                               written: the index rows, held bodies and changed items of the new events and the
+                               head row (about 34 KB), never the 5.7 MB history
+    CPU per pull               about 90 ms on one core at the replica, of which about 45 ms loads its checkpoint;
+                               none while the head stands still
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive

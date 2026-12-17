@@ -347,8 +347,9 @@ func TestAC7ALapseIsSeenByTheOtherReplicaAndFencedWhenSentAgain(t *testing.T) {
 	check(t, d2.Sync(t.Context(), false))
 	s, err := d2.Snapshot()
 	check(t, err)
-	last := s.Events[len(s.Events)-1]
-	if last.Operation != factory.OpLapse || last.Subject != x.id || last.Epoch != e || s.Items[x.id].Lease != nil {
+	events := s.ItemEvents(x.id)
+	last := events[len(events)-1]
+	if seq, _ := s.Head(); last.Sequence != seq || last.Operation != factory.OpLapse || last.Subject != x.id || last.Epoch != e || s.Items[x.id].Lease != nil {
 		t.Fatalf("driver2's pull: %+v", last)
 	}
 	for _, r := range []*Store{d2, d} {

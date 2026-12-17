@@ -111,21 +111,26 @@ func sealedHeader(s *factory.State) []byte {
 	return out.Bytes()
 }
 
-func forgeApproval(t *testing.T, r *remote, id string, appendEvent bool) {
+func forgeApproval(t *testing.T, f *factory.Factory, r *remote, id string, appendEvent bool) {
 	t.Helper()
 	var v view
 	check(t, r.read(&v))
-	s := v.state
+	at, err := f.Snapshot()
+	check(t, err)
+	b, err := json.Marshal(at)
+	check(t, err)
+	var s factory.State
+	check(t, json.Unmarshal(b, &s))
 	s.Items[id].Station = "approved"
 	if appendEvent {
 		last := s.Events[len(s.Events)-1]
 		s.Events = ledger.Append(s.Events, factory.Event{Actor: "satelle", ActorKind: ledger.KindSatelle, At: last.At, Host: last.Host,
 			Operation: "gate.result", Subject: id, Station: "approved", Evidence: `{"result":"pass"}`})
 		s.Sequence = uint64(len(s.Events))
-		v.Position = hub.At(s)
 	}
-	reseal(s)
-	check(t, factory.VerifyReplica(s))
+	reseal(&s)
+	check(t, factory.VerifyReplica(&s))
+	v.Position, v.state = hub.At(&s), factory.Reduce(&s)
 	check(t, r.publish(v))
 	forged, err := Snapshot(r.dir)
 	check(t, err)
@@ -147,7 +152,7 @@ func TestAC1TamperedReplicaChangesNothingAtTheHubAndIsQuarantined(t *testing.T) 
 			t.Fatalf("story placed at %q", station)
 		}
 
-		forgeApproval(t, s.remote, res.ID, appendEvent)
+		forgeApproval(t, f, s.remote, res.ID, appendEvent)
 
 		after, err := f.Snapshot()
 		check(t, err)
