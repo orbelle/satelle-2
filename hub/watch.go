@@ -32,6 +32,72 @@ type headWatch struct {
 	running bool
 	changes func() <-chan struct{}
 	runs    atomic.Uint64 // watcher starts, for tests
+
+	derivedFor *factory.State
+	derived    *derived
+}
+
+type derived struct {
+	sealOnce, activeOnce sync.Once
+	sealOne              *factory.State
+	active               *ActiveFold
+}
+
+func (w *headWatch) of(s *factory.State) *derived {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.derivedFor != s {
+		w.derivedFor, w.derived = s, &derived{}
+	}
+	return w.derived
+}
+
+func (w *headWatch) sealOne(s *factory.State) *factory.State {
+	d := w.of(s)
+	d.sealOnce.Do(func() {
+		c := factory.Resealed(s, 1)
+		c.Events = nil
+		d.sealOne = c
+	})
+	return d.sealOne
+}
+
+func (w *headWatch) active(s *factory.State) *ActiveFold {
+	d := w.of(s)
+	d.activeOnce.Do(func() { d.active = activeFoldOf(s) })
+	return d.active
+}
+
+func (w *headWatch) activeIntegrity(s *factory.State) string {
+	if s.Seal == factory.SealVersion {
+		return s.Integrity
+	}
+	return w.active(s).State.Integrity
+}
+
+func (w *headWatch) integrity(s *factory.State, proto int) string {
+	if proto < 2 {
+		return w.sealOne(s).Integrity
+	}
+	return s.Integrity
+}
+
+func (w *headWatch) fold(s *factory.State, proto int) *factory.State {
+	if proto < 2 {
+		return w.sealOne(s)
+	}
+	c := *s
+	c.Events = nil
+	return &c
+}
+
+func (w *headWatch) snapshot(s *factory.State, proto int) *factory.State {
+	if proto < 2 {
+		c := *w.sealOne(s)
+		c.Events = s.Events
+		return &c
+	}
+	return s
 }
 
 var watches sync.Map // *factory.LedgerView -> *headWatch

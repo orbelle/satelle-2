@@ -209,3 +209,20 @@ func VerifyPartial(head Head, s *State, stubs []Stub) error {
 	}
 	return nil
 }
+
+func Resealed(s *State, version int) *State {
+	c := *s
+	if max(s.Seal, 1) == version {
+		return &c
+	}
+	_, head := s.Head()
+	c.Manifest, c.Integrity, c.Seal = nil, "", 0
+	if version == SealVersion {
+		c.Seal = SealVersion
+		c.Manifest = ManifestOf(c.Items)
+		c.Integrity = seal2(head, headerJSON(&c), c.Manifest)
+		return &c
+	}
+	c.Integrity = integrityAt(&c, head)
+	return &c
+}

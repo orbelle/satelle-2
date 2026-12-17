@@ -72,8 +72,9 @@ func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
 
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Satelle-Protocol", strconv.Itoa(Protocol))
-	rep := Reply{Protocol: Protocol, Commands: CommandSet}
+	proto, protoErr := servedProtocol(r.Header.Get("Satelle-Protocol"), OldestProtocol)
+	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
+	rep := Reply{Protocol: proto, Commands: CommandSet}
 	respond := func(status int, message string) {
 		rep.Error = message
 		w.Header().Set("Content-Type", "application/json")
@@ -133,10 +134,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rep.Position, rep.Integrity, rep.Principal = At(s), s.Integrity, actor
+	rep.Position, rep.Integrity, rep.Principal = At(s), watch.integrity(s, proto), actor
 	w.Header().Set("Satelle-Hub", s.HubID)
-	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
-		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
+	if protoErr != nil {
+		respond(400, protoErr.Error())
 		return
 	}
 	if retired, ok := factory.HostedRetired(s); ok && r.Method != "GET" {
@@ -153,7 +154,16 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
-		rep.State = s
+		rep.State = watch.snapshot(s, proto)
+	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
+		if proto < 2 {
+			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
+			return
+		}
+		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
 		rep.Identity = identity(s, actor, credential)
 	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):
@@ -187,6 +197,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, "expected after=N")
 			return
 		}
+		fold := q.Get("fold")
+		switch {
+		case fold == FoldActive && proto < 2:
+			respond(400, fmt.Sprintf("fold=%s needs protocol 2; this client speaks protocol %d", FoldActive, proto))
+			return
+		case fold != "" && fold != FoldFull && fold != FoldActive:
+			respond(400, fmt.Sprintf("fold must be %s or %s", FoldFull, FoldActive))
+			return
+		}
 		if wait := q.Get("wait"); wait != "" {
 			seconds, err := strconv.Atoi(strings.TrimSuffix(wait, "s"))
 			if err != nil || seconds < 0 || seconds > 30 {
@@ -203,8 +222,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return
 				}
-				rep.Position, rep.Integrity = At(s), s.Integrity
+				rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 			}
+		}
+		if fold == FoldActive {
+			rep.Integrity = watch.activeIntegrity(s)
 		}
 		if after > s.Sequence {
 			respond(409, ErrDiverged.Error())
@@ -219,10 +241,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// The compact events do not carry full item fields. Send the fold once,
 		// at the exact head of the last page, without retransmitting history.
-		if after < end && end == s.Sequence && q.Get("fold") == "1" {
-			fold := *s
-			fold.Events = nil
-			rep.State = &fold
+		if after < end && end == s.Sequence {
+			switch fold {
+			case FoldFull:
+				rep.State = watch.fold(s, proto)
+			case FoldActive:
+				rep.Active = watch.active(s)
+			}
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":
 		var c Command
@@ -368,7 +393,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, err.Error())
 			return
 		}
-		rep.Position, rep.Integrity, rep.Result = At(s), s.Integrity, &result
+		rep.Position, rep.Integrity, rep.Result = At(s), watch.integrity(s, proto), &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
 		store := h.Factory.BlobStore()
