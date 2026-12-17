@@ -36,6 +36,8 @@ var Guards = []Guard{
 	{Command: "policy apply --cancel", Role: OwnerRole},
 	{Command: "hub token", Role: OwnerRole},
 	{Command: "hub seed", Role: OwnerRole},
+	{Command: "hub invite", Role: OwnerRole},
+	{Command: "hub members", Role: OwnerRole},
 }
 
 func (s *State) orchestrates(actor, act, subject string, anyPerson bool) error {

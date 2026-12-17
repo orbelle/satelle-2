@@ -10,7 +10,7 @@ Every command, grouped; global flags go before the command.
     SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
     person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
     orchestrator). SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
-    hub init, hub grants and pull --reset are a person's acts, refused in an agent session.
+    hub init, hub grants, hub invite, hub members and pull --reset are a person's acts, refused in an agent session.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -148,6 +148,13 @@ Hub (satelle help sync)
                                                    delete its hubs.toml entry (deleted even if the hub is unreachable)
     satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
     satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
+    satelle hub invite PRINCIPAL --person --roles R,...  least role owner (a person): add the person and roles to
+                                                   the ledger and print a one-time code (7 days) entered at
+                                                   <base>/invite or with login --invite
+    satelle login [URL] --invite CODE              sign in, then redeem the code: binds this account to the principal
+    satelle hub members ls | rm PRINCIPAL          least role owner (a person): list account bindings; rm unbinds
+                                                   and revokes its grants
+                                                   (the principal and its roles stay on the ledger)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
@@ -158,11 +165,14 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE; an agent
+    satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE, or with
+                                                   [stories] keep_files = false removes FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
                                                    supersedes open story ID or an open story depends on it
-    satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
-                                                   holds (one line each; writes no ledger; commit the removal)
+    satelle story archive [--dry-run] [--raised] [ID...]
+                                                   delete the files of done and cancelled stories the ledger
+                                                   holds, or with --raised of every raised story (one line each;
+                                                   writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
     satelle story done ID --revision SHA           least role owner (a person) records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON

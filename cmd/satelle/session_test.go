@@ -224,7 +224,11 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 		"hub init": func() error {
 			return hubCommand(context.Background(), "hub", []string{"init", "https://hub.invalid"}, g)
 		},
-		"hub grants":   func() error { return grantsCommand(context.Background(), []string{"ls"}, g) },
+		"hub grants": func() error { return grantsCommand(context.Background(), []string{"ls"}, g) },
+		"hub invite": func() error {
+			return inviteCommand(context.Background(), []string{"bob2", "--person", "--roles", "owner"}, g)
+		},
+		"hub members":  func() error { return membersCommand(context.Background(), []string{"rm", "bob"}, g) },
 		"pull --reset": func() error { return hubCommand(context.Background(), "pull", []string{"--reset"}, g) },
 	} {
 		if err := run(); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "CLAUDECODE is set") {

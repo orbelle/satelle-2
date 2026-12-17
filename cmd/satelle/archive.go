@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	archiveUsage = "usage: satelle story archive [--dry-run] [ID...] (deletes the files of done and cancelled stories the ledger holds; commit the removal)"
+	archiveUsage = "usage: satelle story archive [--dry-run] [--raised] [ID...] (deletes the files of done and cancelled stories the ledger holds, or with --raised of every raised story; commit the removal)"
 	exportUsage  = "usage: satelle story export ID [--out FILE] (writes the story file from the ledger; stdout without --out)"
 )
 
@@ -50,14 +50,14 @@ func (l archiveLine) String() string {
 // digest); otherwise it stays, with the reason. With named IDs only those
 // stories are considered; each must be a finished story, else the command
 // is refused naming its state.
-func planArchive(s *factory.State, repo, project string, ids []string) ([]archiveLine, error) {
+func planArchive(s *factory.State, repo, project string, ids []string, raised bool) ([]archiveLine, error) {
 	states := map[string]frame.Story{}
 	for _, r := range frame.Build(s, frame.Settings{}).Stories {
 		states[r.ID] = r
 	}
 	bySource := map[string]*factory.Item{}
 	for _, it := range s.Stories() {
-		if p, ok := checkoutPath(it.Source); ok {
+		if p, ok := factory.CheckoutPath(it.Source); ok {
 			bySource[p] = it
 		}
 	}
@@ -67,7 +67,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 		if it == nil || it.Kind != factory.StoryKind {
 			return nil, refused(fmt.Errorf("no story %s in the ledger", id))
 		}
-		if it.Finished() == "" {
+		if it.Finished() == "" && !raised {
 			return nil, refused(fmt.Errorf("%s is %s; only done or cancelled stories are archived", id, describeState(states[id])))
 		}
 		named[id] = true
@@ -91,7 +91,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 		return nil, err
 	}
 	for p, it := range bySource {
-		if it.Finished() != "" || named[it.ID] {
+		if it.Finished() != "" || named[it.ID] || raised {
 			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(p))); err == nil {
 				paths[p] = true
 			}
@@ -101,7 +101,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 	var out []archiveLine
 	seen := map[string]bool{}
 	for _, p := range slices.Sorted(maps.Keys(paths)) {
-		l := decideArchive(s, repo, p, bySource[p], states)
+		l := decideArchive(s, repo, p, bySource[p], states, raised)
 		if len(named) > 0 && !named[l.ID] && (bySource[p] == nil || !named[bySource[p].ID]) {
 			continue
 		}
@@ -120,7 +120,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 		seen[id] = true
 		it := s.Items[id]
 		where := "it was not raised from a file"
-		if p, ok := checkoutPath(it.Source); ok {
+		if p, ok := factory.CheckoutPath(it.Source); ok {
 			where = "its file " + p + " is not in the working tree"
 		} else if it.Source != "" && it.Source != "-" {
 			where = "it was raised from " + it.Source + ", outside this checkout"
@@ -132,7 +132,7 @@ func planArchive(s *factory.State, repo, project string, ids []string) ([]archiv
 
 // decideArchive decides for the file at p (repository-relative), whose path
 // the item raised (nil when none was raised from it).
-func decideArchive(s *factory.State, repo, p string, raised *factory.Item, states map[string]frame.Story) archiveLine {
+func decideArchive(s *factory.State, repo, p string, from *factory.Item, states map[string]frame.Story, raised bool) archiveLine {
 	l := archiveLine{Path: p}
 	abs := filepath.Join(repo, filepath.FromSlash(p))
 	info, err := os.Lstat(abs)
@@ -153,7 +153,7 @@ func decideArchive(s *factory.State, repo, p string, raised *factory.Item, state
 		l.Keep = "does not parse as a story: " + err.Error()
 		return l
 	}
-	it := raised
+	it := from
 	if it == nil && cur.ID != "" {
 		it = s.Items[cur.ID]
 		if it == nil || it.Kind != factory.StoryKind {
@@ -170,7 +170,9 @@ func decideArchive(s *factory.State, repo, p string, raised *factory.Item, state
 		l.Keep = err.Error()
 		return l
 	}
-	if l.State = it.Finished(); l.State == "" {
+	if l.State = it.Finished(); l.State == "" && raised {
+		l.State = cmp.Or(states[it.ID].State, "open")
+	} else if l.State == "" {
 		l.Keep = it.ID + " is " + describeState(states[it.ID]) + "; only done or cancelled stories are archived"
 	}
 	return l
@@ -185,15 +187,6 @@ func describeState(r frame.Story) string {
 	return state
 }
 
-// checkoutPath is source as a path inside the checkout, when it is one: a
-// relative, local path ("-" for stdin and absolute paths are not).
-func checkoutPath(source string) (string, bool) {
-	if source == "" || source == "-" || filepath.IsAbs(filepath.FromSlash(source)) || !filepath.IsLocal(filepath.FromSlash(source)) {
-		return "", false
-	}
-	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(source))), true
-}
-
 // storyArchive is satelle story archive [--dry-run] [ID...]: it deletes the
 // files of finished stories from the working tree, one line per file, and
 // writes nothing to the ledger. Committing the removal is the caller's.
@@ -201,6 +194,7 @@ func storyArchive(args []string, g globals) error {
 	flags := flag.NewFlagSet("story archive", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	dryRun := flags.Bool("dry-run", false, "print what would be archived and delete nothing")
+	raised := flags.Bool("raised", false, "delete the file of every raised story, open ones too")
 	var ids []string
 	for len(args) > 0 {
 		if err := flags.Parse(args); err != nil {
@@ -226,7 +220,7 @@ func storyArchive(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	lines, err := planArchive(s, repo, filepath.Join(repo, filepath.Base(project)), ids)
+	lines, err := planArchive(s, repo, filepath.Join(repo, filepath.Base(project)), ids, *raised)
 	if err != nil {
 		return err
 	}
@@ -272,7 +266,7 @@ func finishedStoryFiles(s *factory.State, project string) int {
 	if err != nil {
 		return 0
 	}
-	lines, err := planArchive(s, repo, filepath.Join(repo, filepath.Base(project)), nil)
+	lines, err := planArchive(s, repo, filepath.Join(repo, filepath.Base(project)), nil, false)
 	if err != nil {
 		return 0
 	}
@@ -348,8 +342,9 @@ func exportStory(s *factory.State, id string) ([]byte, error) {
 	if k, _ := s.Policy.Shape(it.Kind); k != nil {
 		shape = *k
 	}
-	data := factory.StoryFromItem(it, shape).Render()
-	if err := sameStory(it, shape, data); err != nil {
+	raised := s.RaisedStory(it, shape)
+	data := raised.Render()
+	if err := sameStory(it, raised.Workflow, shape, data); err != nil {
 		return nil, fmt.Errorf("cannot export %s: %w", id, err)
 	}
 	return data, nil
@@ -361,7 +356,7 @@ func exportStory(s *factory.State, id string) ([]byte, error) {
 // that holds no criteria (one never placed under the shape: a bootstrap story
 // recorded as done, one raised before the shape was applied, one cancelled
 // in backlog) is checked by its fields alone, which keep its criteria text.
-func sameStory(it *factory.Item, shape kernel.Shape, data []byte) error {
+func sameStory(it *factory.Item, workflow string, shape kernel.Shape, data []byte) error {
 	back, err := factory.ParseStory(data)
 	if err != nil {
 		return fmt.Errorf("the story file does not parse: %w", err)
@@ -377,7 +372,7 @@ func sameStory(it *factory.Item, shape kernel.Shape, data []byte) error {
 			return fmt.Errorf("the story file does not keep field %q", k)
 		}
 	}
-	if back.ID != it.ID || back.Member != cmp.Or(it.Member, "self") || back.Workflow != it.Workflow ||
+	if back.ID != it.ID || back.Member != cmp.Or(it.Member, "self") || back.Workflow != workflow ||
 		back.Category != it.Category || !slices.Equal(back.Tags, it.Tags) {
 		return errors.New("the story file does not keep the front matter")
 	}

@@ -149,6 +149,13 @@ way:
   saying how to provide Postgres. They never skip, since check-goals refuses
   skips.
 
+The blob store's contract suite runs against a fake S3 client always, and
+against a real S3-compatible store when one is available:
+`SATELLE_TEST_S3_ENDPOINT` (with `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`), or else a throwaway `chrislusf/seaweedfs` container
+when docker holds that image (`docker pull chrislusf/seaweedfs`); the tests
+never pull it.
+
 For example, against a server you already run:
 
 ```sh

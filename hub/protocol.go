@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -16,7 +18,7 @@ const Protocol = 1
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
 // settled within the infrastructure bound (factory.HoldOverdueUpgrade).
 const OpUpgradeOverdue = "train.upgrade-overdue"
-const MaxBlob = 16 << 20
+const MaxBlob = blobstore.MaxSize
 const PageSize = 1000
 
 var ErrDiverged = errors.New("replica history diverged")
@@ -55,14 +57,16 @@ type Event struct {
 type Reply struct {
 	Protocol int `json:"protocol"`
 	Position
-	Principal string         `json:"principal"`
-	State     *factory.State `json:"state,omitempty"`
-	Events    []Event        `json:"events,omitempty"`
-	Prev      string         `json:"prev,omitempty"`
-	Result    *Result        `json:"result,omitempty"`
-	Identity  *Identity      `json:"identity,omitempty"`
-	Grants    []GrantInfo    `json:"grants,omitempty"`
-	Error     string         `json:"error,omitempty"`
+	Principal  string         `json:"principal"`
+	State      *factory.State `json:"state,omitempty"`
+	Events     []Event        `json:"events,omitempty"`
+	Prev       string         `json:"prev,omitempty"`
+	Result     *Result        `json:"result,omitempty"`
+	Identity   *Identity      `json:"identity,omitempty"`
+	Grants     []GrantInfo    `json:"grants,omitempty"`
+	Invitation *Invitation    `json:"invitation,omitempty"`
+	Members    []Member       `json:"members,omitempty"`
+	Error      string         `json:"error,omitempty"`
 }
 
 type Result struct {
@@ -112,6 +116,25 @@ type Command struct {
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string `json:"superseded_by,omitempty"`
 	WhenClear    bool   `json:"when_clear,omitempty"`
+}
+
+func (c Command) Blobs() []string {
+	var out []string
+	add := func(sum string) {
+		if factory.ValidBlobDigest(sum) && !slices.Contains(out, sum) {
+			out = append(out, sum)
+		}
+	}
+	add(c.Tree)
+	add(c.Evidence)
+	if c.Train != nil {
+		add(c.Train.Evidence)
+		add(c.Train.Output)
+		for _, r := range c.Train.Results {
+			add(r.Output)
+		}
+	}
+	return out
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
@@ -31,13 +32,30 @@ type Server struct {
 	Auth Authenticator
 	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
 	// nil answers 404 there.
-	Grants Grants
+	Grants  Grants
+	Members Members
 	// Changes, when set, returns a channel closed at the next change of the
 	// ledger: an append announced from any machine, or the announcements'
 	// listener dropping or listening anew (SPEC 22.4 decision 3). The head
 	// watcher waits on it and then reads the head; nil probes the head every
 	// watchInterval.
-	Changes func() <-chan struct{}
+	Changes    func() <-chan struct{}
+	CheckBlobs bool
+}
+
+var ErrBlobStore = blobstore.ErrUnavailable
+
+func checkBlobs(ctx context.Context, store blobstore.Store, c Command) (int, string) {
+	for _, sum := range c.Blobs() {
+		ok, err := store.Has(ctx, sum)
+		if err != nil {
+			return 503, ErrBlobStore.Error()
+		}
+		if !ok {
+			return 409, fmt.Sprintf("blob %s is not recorded for this factory: upload it before the command that names it", sum)
+		}
+	}
+	return 0, ""
 }
 
 func (h Server) authenticator() Authenticator {
@@ -116,6 +134,25 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status, message := h.serveGrants(r, s, actor, credential, &rep); status != 200 {
 			respond(status, message)
 			return
+		}
+	case r.URL.Path == "/v1/invitations" || r.URL.Path == "/v1/members" || strings.HasPrefix(r.URL.Path, "/v1/members/"):
+		f := *h.Factory
+		f.Guard = func(*factory.State) error {
+			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || nowScope != nil {
+				return errors.New("hub token revoked")
+			}
+			return nil
+		}
+		if status, message := h.serveMembers(r, &f, s, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
+		if rep.Invitation != nil {
+			if s, err = watch.current(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position = At(s)
 		}
 	case r.URL.Path == "/v1/events" && r.Method == "GET":
 		q := r.URL.Query()
@@ -221,6 +258,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
+		if h.CheckBlobs {
+			if status, message := checkBlobs(r.Context(), h.Factory.BlobStore(), c); status != 0 {
+				respond(status, message)
+				return
+			}
+		}
 		if c.Story != nil {
 			c.Story.DeriveSections()
 		}
@@ -243,12 +286,18 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result, err = c.Apply(f, actor)
 		}
+		if errors.Is(err, blobstore.ErrUnavailable) {
+			respond(503, ErrBlobStore.Error())
+			return
+		}
 		if err != nil {
 			respond(409, err.Error())
 			return
 		}
 		if c.Op == "story.new" && result.Item.Station != "" && h.Intake != nil {
-			if err := h.Intake(r.Context(), h.Factory, result.ID); err != nil {
+			if err := h.Intake(r.Context(), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
+				result.Warning = ErrBlobStore.Error()
+			} else if err != nil {
 				result.Warning = err.Error()
 			}
 		}
@@ -261,29 +310,42 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rep.Position, rep.Result = At(s), &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
+		store := h.Factory.BlobStore()
+		switch {
+		case !factory.ValidBlobDigest(sum) && r.Method == "PUT":
+			respond(400, "blob digest mismatch")
+			return
+		case !factory.ValidBlobDigest(sum):
+			respond(404, "missing or corrupt blob")
+			return
+		}
 		switch r.Method {
 		case "PUT":
-			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBlob))
-			if err != nil {
+			_, err := store.Put(r.Context(), http.MaxBytesReader(w, r.Body, MaxBlob), sum)
+			switch {
+			case errors.Is(err, blobstore.ErrTooLarge):
 				respond(413, "cannot read blob (limit 16 MiB)")
 				return
-			}
-			if factory.BlobDigest(data) != sum {
+			case errors.Is(err, blobstore.ErrMismatch), errors.Is(err, blobstore.ErrInvalid):
 				respond(400, "blob digest mismatch")
 				return
-			}
-			if _, err := h.Factory.PutBlob(data); err != nil {
-				respond(500, err.Error())
+			case err != nil:
+				respond(503, ErrBlobStore.Error())
 				return
 			}
 		case "GET":
-			data, err := h.Factory.Blob(sum)
-			if err != nil {
+			body, err := store.Open(r.Context(), sum)
+			switch {
+			case errors.Is(err, blobstore.ErrNotFound), errors.Is(err, blobstore.ErrInvalid):
 				respond(404, "missing or corrupt blob")
 				return
+			case err != nil:
+				respond(503, ErrBlobStore.Error())
+				return
 			}
+			defer body.Close()
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(data)
+			_, _ = io.Copy(w, body)
 			return
 		default:
 			respond(405, "method not allowed")

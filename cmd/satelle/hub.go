@@ -127,7 +127,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--token-file FILE] [--ca FILE] | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--token-file FILE] [--ca FILE] | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | hub invite PRINCIPAL --person --roles R,... | hub members ls | hub members rm PRINCIPAL | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -321,6 +321,10 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		return nil
 	case "grants":
 		return grantsCommand(ctx, args[1:], g)
+	case "invite":
+		return inviteCommand(ctx, args[1:], g)
+	case "members":
+		return membersCommand(ctx, args[1:], g)
 	case "serve":
 		return serveHub(ctx, args[1:], g.dir)
 	default:
