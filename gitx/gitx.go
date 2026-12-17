@@ -225,3 +225,30 @@ func Fetch(dir, remote, branch string) (string, error) {
 	}
 	return Commit(dir, own)
 }
+
+func MergeConflicts(dir, ours, theirs string) ([]string, error) {
+	out, err := Raw(dir, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs)
+	var ge *Error
+	if err != nil && !(errors.As(err, &ge) && exitCode(ge.Err) == 1) {
+		return nil, err
+	}
+	fields := strings.Split(string(out), "\x00")
+	var paths []string
+	for _, p := range fields[1:] {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if err != nil && len(paths) == 0 {
+		return nil, err
+	}
+	return paths, nil
+}
+
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return -1
+}

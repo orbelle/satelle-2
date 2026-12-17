@@ -31,6 +31,10 @@ func (f *Factory) Park(actor, id, why string) error {
 			return err
 		}
 		it := s.Items[id]
+		if it.InInbox() && it.Hold == nil {
+			s.parkInbox(actor, it, strings.TrimSpace(why))
+			return nil
+		}
 		switch {
 		case it == nil || !active(it):
 			return fmt.Errorf("%s is not an active item", id)
@@ -59,11 +63,25 @@ func (s *State) parkItem(actor string, it *Item, why string) {
 }
 
 func (f *Factory) Unpark(actor, id, why string) error {
-	return f.update(func(s *State) error {
+	_, err := f.UnparkItem(actor, id, why)
+	return err
+}
+
+func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
+	var r Result
+	err := f.update(func(s *State) error {
+		r = Result{}
 		if err := s.orchestrates(actor, "unpark", id, true); err != nil {
 			return err
 		}
 		it := s.Items[id]
+		if it.ParkedInInbox() {
+			placed, err := s.unparkInbox(actor, it, strings.TrimSpace(why))
+			if placed {
+				r = Result{ID: id, Item: it}
+			}
+			return err
+		}
 		if it == nil || !active(it) || it.Hold == nil {
 			return fmt.Errorf("%s is not a held, active item", id)
 		}
@@ -95,38 +113,13 @@ func (f *Factory) Unpark(actor, id, why string) error {
 			}
 		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure:
 		default:
-			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))
+			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
 		it.Hold, it.CheckWait = nil, nil
 		s.record(actor, OpUnpark, id, it.Station, mustJSON(map[string]string{"why": strings.TrimSpace(why)}))
 		return nil
 	})
-}
-
-const OpResume = "item.resume"
-
-func (f *Factory) Resume(actor, id, why string) error {
-	why = strings.TrimSpace(why)
-	return f.update(func(s *State) error {
-		if err := s.orchestrates(actor, "resume", id, true); err != nil {
-			return err
-		}
-		if why == "" {
-			return errors.New("a resume names why (--why REASON)")
-		}
-		it := s.Items[id]
-		switch {
-		case it == nil || !active(it) || it.Hold == nil:
-			return fmt.Errorf("%s is not a held, active item", id)
-		case it.Train != nil || it.Hold.Obligation == Parked:
-			return fmt.Errorf("%s is held for %s; satelle unpark %s releases it", id, it.Hold.Obligation, id)
-		}
-		held := it.Hold
-		delete(it.Rejections, held.Station)
-		it.Hold, it.CheckWait = nil, nil
-		s.record(actor, OpResume, id, it.Station, mustJSON(map[string]string{"why": why, "obligation": held.Obligation}))
-		return nil
-	})
+	return r, err
 }
 
 func cmpOr(a, b string) string {

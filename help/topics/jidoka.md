@@ -37,4 +37,5 @@ STATUS IN THIS BUILD: satelle fault ITEM --gate G --finding ID records a classif
 story on jidoka.correction, citing the faulted items. Ordinary rejections and unclassified findings do not
 count. A signature that already has an open correction does not open another. Enforce-mode holds on check,
 judge and approval gates (rounds or infrastructure wait bound exceeded) and abandoned leases are built;
-enforce-mode harness hooks and recovery sessions are a later stage.
+role orchestrator, or a person with role owner, releases such a hold with satelle resume ITEM --why REASON (satelle help andon).
+Enforce-mode harness hooks and recovery sessions are a later stage.

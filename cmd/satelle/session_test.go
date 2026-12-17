@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,18 @@ import (
 func orchestratedRepo(t *testing.T) (*factory.Factory, string, globals) {
 	t.Helper()
 	f, repo, _ := flowRepo(t, 10)
-	if err := f.AddPrincipal("bob", "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+	for name, roles := range map[string][]string{"orc": {factory.OrchestratorRole}, "dev": {"developer"}} {
+		if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: roles}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 2, Start: "code", Stations: map[string]kernel.Station{
+		"code": {Role: "developer", Task: "code", Next: "done"}, "done": {Terminal: true}}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, strings.Repeat("c4", 20), nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"SATELLE_ITEM", "SATELLE_EPOCH"} {
@@ -114,10 +126,14 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 		{"park", factory.OpPark, func() error { return parkCommand("park", []string{ids[0], "--why", "hold"}, g) }},
 		{"unpark", factory.OpUnpark, func() error { return parkCommand("unpark", []string{ids[0], "--why", "go"}, g) }},
 		{"resume", factory.OpResume, func() error {
-			if _, err := f.DriverHold(ids[0], "backlog", "not built"); err != nil {
+			it, err := f.Claim("dev", factory.Claim{Item: ids[0]})
+			if err != nil {
 				return err
 			}
-			return parkCommand("resume", []string{ids[0], "--why", "built"}, g)
+			if held, err := f.Lapse(ids[0], it.Lease.Epoch, factory.LapseEnded, 0, nil); !held || err != nil {
+				return fmt.Errorf("abandon held %v: %w", held, err)
+			}
+			return resumeCommand([]string{ids[0], "--why", "the harness is fixed"}, g)
 		}},
 		{"story cancel", factory.OpStoryCancel, func() error {
 			return storyCancel([]string{ids[0], "--why", "superseded", "--superseded-by", ids[1]}, g)
@@ -130,7 +146,7 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 			t.Fatalf("%s recorded by %s", step.name, got)
 		}
 	}
-	if err := parkCommand("resume", []string{ids[1]}, g); err == nil || !strings.Contains(err.Error(), "--why") {
+	if err := resumeCommand([]string{ids[1]}, g); err == nil || !strings.Contains(err.Error(), "--why") {
 		t.Fatalf("resume without why: %v", err)
 	}
 	err := storyCancel([]string{ids[1], "--why", "not wanted"}, g)

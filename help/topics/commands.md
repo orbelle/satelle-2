@@ -276,16 +276,24 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
-    satelle resume ITEM --why REASON               least role orchestrator (or any person) releases any other hold (a gate's
-                                                   exhausted rounds, an abandoned station): the item stays at its station
-                                                   with its rounds there reset, and item.resume records why. A parked
-                                                   item or a train is unparked instead
     satelle return ITEM --to STATION --why REASON  least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back to an earlier station on its workflow's route: its wait and
                                                    presentation are cleared and item.return records from, to, why and
                                                    round 0 (no rework round spent). Refused (exit 2): a principal
                                                    with neither role, SATELLE_ITEM set, a live lease, an empty --why, or a station
                                                    not earlier on the route
+    satelle resume ITEM --why REASON [--to STATION]
+                                                   least role orchestrator (or owner) releases a story held for rounds, a rebase
+                                                   conflict, abandonment or a check wait past its bound, once the cause
+                                                   is fixed: it is queued at the held station (or an earlier one with
+                                                   --to), that station's rounds reset, and item.resume records the
+                                                   hold, station, person and reason. A rebase hold is first checked:
+                                                   the story branch on origin must merge cleanly with main (else the
+                                                   conflicting files are named and the hold stays) and its tip becomes
+                                                   the recorded tip. Refused (exit 2): a principal with neither role,
+                                                   an orchestrator that performed or reviewed it, SATELLE_ITEM set,
+                                                   an unheld or parked story, a live lease, an empty --why, or a
+                                                   station later than the hold or off the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              least role orchestrator (or owner) runs the applied land command

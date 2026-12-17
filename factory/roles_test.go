@@ -87,6 +87,19 @@ func (x *orchestration) perform(actor, id string) {
 	}
 }
 
+func (x *orchestration) abandon(id string) {
+	x.t.Helper()
+	err := x.f.update(func(s *State) error {
+		it := s.Items[id]
+		it.Lease = nil
+		it.Hold = &Hold{Station: it.Station, Obligation: ResumeAbandoned, Evidence: "{}"}
+		return nil
+	})
+	if err != nil {
+		x.t.Fatal(err)
+	}
+}
+
 func (x *orchestration) check(id string, results ...string) {
 	x.t.Helper()
 	s := x.state()
@@ -133,10 +146,8 @@ func TestAC1OrchestratorRunsTheFlowCommandsRecordedAsItself(t *testing.T) {
 	}
 	x.recordedBy(OpUnpark, story, "orc")
 
-	if _, err := x.f.DriverHold(story, "code", "the x action is not built yet"); err != nil {
-		t.Fatal(err)
-	}
-	if err := x.f.Resume("orc", story, "built now"); err != nil {
+	x.abandon(story)
+	if err := x.f.Resume("orc", story, Resume{Why: "the harness is fixed"}); err != nil {
 		t.Fatal(err)
 	}
 	x.recordedBy(OpResume, story, "orc")
@@ -303,19 +314,17 @@ func TestAC4OrchestratorDoesNotJudgeItsOwnWork(t *testing.T) {
 	story := x.raise("bob", "also by orc2", "delivery")
 	successor := x.raise("bob", "successor", "delivery")
 	x.perform("orc2", story)
-	if _, err := x.f.DriverHold(story, "review", "the review action is not built yet"); err != nil {
-		t.Fatal(err)
-	}
+	x.abandon(story)
 	for name, act := range map[string]func() error{
 		"unpark": func() error { return x.f.Unpark("orc2", story, "mine") },
-		"resume": func() error { return x.f.Resume("orc2", story, "mine") },
+		"resume": func() error { return x.f.Resume("orc2", story, Resume{Why: "mine"}) },
 		"cancel": func() error { return x.f.CancelStory("orc2", story, "mine", successor) },
 	} {
 		if err := act(); err == nil || !strings.Contains(err.Error(), "does not judge its own work") {
 			t.Errorf("%s by its performer: %v", name, err)
 		}
 	}
-	if err := x.f.Resume("orc", story, "another orchestrator"); err != nil {
+	if err := x.f.Resume("orc", story, Resume{Why: "another orchestrator"}); err != nil {
 		t.Fatal(err)
 	}
 }

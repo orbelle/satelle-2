@@ -116,6 +116,7 @@ type Command struct {
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string `json:"superseded_by,omitempty"`
 	WhenClear    bool   `json:"when_clear,omitempty"`
+	Main         string `json:"main,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -160,6 +161,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		st := *c.Story
 		r.Result, err = f.NewStory(actor, st)
+	case factory.OpStoryRevise:
+		if c.Story == nil {
+			return r, errors.New("missing story")
+		}
+		r.Result, err = f.ReviseStory(actor, *c.Story, c.Evidence)
 	case "story.done":
 		err = f.RecordDone(actor, id, c.Revision)
 	case factory.OpStoryClose:
@@ -250,11 +256,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
-		err = f.Unpark(actor, id, c.Evidence)
-	case factory.OpResume:
-		err = f.Resume(actor, id, c.Evidence)
+		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.To, c.Evidence)
+	case factory.OpResume:
+		err = f.Resume(actor, id, factory.Resume{To: c.To, Why: c.Evidence, Tip: c.Revision, Main: c.Main})
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {

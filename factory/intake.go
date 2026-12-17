@@ -63,6 +63,7 @@ type StoryFile struct {
 	// (story new --superseding ID): it is raised even at the factory's
 	// limit on open work. It is a flag of the command, never front matter.
 	Superseding string `toml:"-" json:",omitempty"`
+	Park        bool   `toml:"-" json:",omitempty"`
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
@@ -608,7 +609,9 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			if ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), st.ID) != nil {
 				return idNotMinted(st.ID)
 			}
-			if other := s.Items[st.ID]; other != nil && other.Kind == StoryKind {
+			if other := s.Items[st.ID]; other.InInbox() {
+				return fmt.Errorf("story %s (%q) is already raised and waits in the inbox; the file carries its id: use satelle story revise FILE --why REASON to revise it", st.ID, other.Fields["title"])
+			} else if other != nil && other.Kind == StoryKind {
 				return fmt.Errorf("story %s (%q) is already raised; the file carries its id", st.ID, other.Fields["title"])
 			}
 			return idNotMinted(st.ID)
@@ -690,6 +693,8 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)
+	case st.Park:
+		s.parkAtSubmission(actor, it)
 	case workflow != "":
 		s.place(actor, it, workflow)
 	}

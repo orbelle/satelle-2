@@ -1,17 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 func parkCommand(name string, args []string, g globals) error {
 	use := "usage: satelle " + name + " ITEM [--why TEXT]"
-	if name == "resume" {
-		use = "usage: satelle resume ITEM --why REASON"
-	}
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(fmt.Errorf("%s runs outside a lease (a person, or role orchestrator); SATELLE_ITEM is set, so this session works an item", name))
 	}
@@ -33,7 +33,7 @@ func parkCommand(name string, args []string, g globals) error {
 	if item == "" {
 		return errors.New(use)
 	}
-	dir, _, err := ledgerPaths(g.dir)
+	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
 	}
@@ -41,17 +41,19 @@ func parkCommand(name string, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	switch name {
-	case "park":
+	var r factory.Result
+	if name == "park" {
 		err = f.Park(actor, item, why)
-	case "unpark":
-		err = f.Unpark(actor, item, why)
-	default:
-		err = f.Resume(actor, item, why)
+	} else {
+		r, err = f.UnparkItem(actor, item, why)
 	}
 	if err != nil {
 		return refused(err)
 	}
-	fmt.Printf("%s %s by %s\n", item, map[string]string{"park": "parked", "unpark": "unparked", "resume": "resumed"}[name], actor)
+	fmt.Printf("%s %sed by %s\n", item, name, actor)
+	if r.Item != nil && r.Item.Station != "" {
+		fmt.Printf("%s placed at %s\n", item, r.Item.Station)
+		runLocalIntake(context.Background(), f, project, item)
+	}
 	return nil
 }

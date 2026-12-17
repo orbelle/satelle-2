@@ -74,7 +74,7 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 		hold := mustJSON(map[string]any{"cause": "abandoned", "lapses": count, "last": cause, "epoch": epoch})
 		s.record("satelle", OpFault, id, it.Station, hold)
 		it.Hold = &Hold{Station: it.Station, Obligation: "abandoned", Evidence: hold, Role: st.Role,
-			Recovery: "find why the sessions ended without satelle done (runtime/logs), then satelle resume " + id + " --why REASON"}
+			Recovery: resumeRecovery(id, ResumeAbandoned)}
 		s.record("satelle", OpHold, id, it.Station, hold)
 		held = true
 		return nil
@@ -100,7 +100,7 @@ func (s *State) lapses(it *Item) int {
 			continue
 		}
 		switch e.Operation {
-		case OpPresent, OpAdvance, OpReturn, OpHold:
+		case OpPresent, OpAdvance, OpReturn, OpHold, OpResume:
 			return n
 		case OpLapse:
 			if _, _, unavailable := unavailableLapse(e); e.Station == it.Station && !unavailable {

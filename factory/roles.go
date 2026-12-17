@@ -23,7 +23,7 @@ type Guard struct {
 var Guards = []Guard{
 	{Command: "park", Role: OrchestratorRole, Person: true},
 	{Command: "unpark", Role: OrchestratorRole, Person: true},
-	{Command: "resume", Role: OrchestratorRole, Person: true},
+	{Command: "resume", Role: OrchestratorRole},
 	{Command: "return", Role: OrchestratorRole},
 	{Command: "land", Role: OrchestratorRole},
 	{Command: "policy apply", Role: OrchestratorRole},
