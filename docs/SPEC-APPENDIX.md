@@ -686,7 +686,7 @@ the full fold, sealed with seal 1 computed for that reply; the release after ref
 | PreToolUse hook | never: the decision uses the lease file and the replica | never |
 | After-action hook | never | tripwire results to the outbox; renew when a third of an interactive lease has passed |
 | satelle tui | long-poll with wait=25s | answers and classifications |
-| satelle serve, satelle work | continuous | renewals on a timer at a third of the lease (worker.Once's ticker) |
+| satelle serve, satelle work | continuous; a joined serve long-polls with wait=25s and applies the reply, retrying a failure after 1s to 30s | renewals on a timer at a third of the lease (worker.Once's ticker) |
 
 **Push.** push {item, epoch, from, to} is refused for a stale epoch and otherwise records to as pending; the client
 runs git push --force-with-lease=story/<id>:<from> and confirms. A failed lease reports the remote tip, and the hub

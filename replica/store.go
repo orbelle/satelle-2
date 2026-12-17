@@ -27,6 +27,8 @@ type Store struct {
 	Epoch     uint64
 	Clock     func() time.Time
 	Timeout   time.Duration
+	Poll      time.Duration
+	after     func(time.Duration) <-chan time.Time
 }
 
 func Open(dir string) (*Store, error) { return open(dir, false) }
@@ -141,7 +143,11 @@ func (s *Store) Age() (time.Duration, bool) {
 	}
 	var m metadata
 	err := s.remote.disk(func() error { return get(s.remote.path("replica/hub.json"), &m) })
-	return max(0, time.Since(m.Checked)), err == nil && !s.remote.quarantined()
+	checked := m.Checked
+	if seen := time.UnixMilli(s.remote.confirmed.Load()); seen.After(checked) {
+		checked = seen
+	}
+	return max(0, time.Since(checked)), err == nil && !s.remote.quarantined()
 }
 
 func (s *Store) Refresh(budget time.Duration, force bool) error {
