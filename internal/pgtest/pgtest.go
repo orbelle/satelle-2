@@ -9,12 +9,15 @@ package pgtest
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -118,49 +121,46 @@ func Schema(t testing.TB) string {
 	return u.String()
 }
 
-// Start runs a throwaway Image container on a free loopback port, waits
-// until it accepts connections and returns its URL and a function that
-// removes it.
+// Start runs a throwaway Image container on a free loopback port below the
+// host's ephemeral range, waits until it accepts connections and returns its
+// URL and a function that removes it.
 func Start(ctx context.Context) (string, func(), error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", nil, err
 	}
 	password := hex.EncodeToString(b[:])
+	low := ephemeralStart(portRangeFile)
 	var out []byte
 	var err error
-	// Docker picks the host port. Rootless docker can pick one another
-	// process (another test package's container) is taking at that moment,
-	// so a port collision is tried again with a fresh container.
+	var port int
 	for attempt := 1; ; attempt++ {
+		if port, err = freePort(low); err != nil {
+			return "", nil, err
+		}
 		var n [6]byte
 		if _, err := rand.Read(n[:]); err != nil {
 			return "", nil, err
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
 		out, err = exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
-			"-e", "POSTGRES_PASSWORD="+password, "-p", "127.0.0.1::5432", Image,
+			"-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
 			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
 		if err == nil {
 			break
 		}
 		_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
 		msg := stderr(err)
-		if attempt >= 5 || !portCollision(msg) || ctx.Err() != nil {
+		if attempt >= 8 || !portCollision(msg) || ctx.Err() != nil {
 			return "", nil, fmt.Errorf("docker run %s: %v%s", Image, err, msg)
 		}
-		time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
 	id := strings.TrimSpace(string(out))
 	stop := func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }
-	out, err = exec.CommandContext(ctx, "docker", "port", id, "5432/tcp").Output()
-	if err != nil {
-		stop()
-		return "", nil, fmt.Errorf("docker port: %v%s", err, stderr(err))
-	}
-	hostPort, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	u := fmt.Sprintf("postgres://postgres:%s@%s/postgres?sslmode=disable", password, strings.TrimSpace(hostPort))
+	u := fmt.Sprintf("postgres://postgres:%s@127.0.0.1:%d/postgres?sslmode=disable", password, port)
 	deadline := time.Now().Add(90 * time.Second)
+	var readyAt time.Time
 	for {
 		c, cancel := context.WithTimeout(ctx, 3*time.Second)
 		conn, err := pgx.Connect(c, u)
@@ -172,12 +172,85 @@ func Start(ctx context.Context) (string, func(), error) {
 		if err == nil {
 			return u, stop, nil
 		}
+		if readyAt.IsZero() {
+			if logs, lerr := exec.CommandContext(ctx, "docker", "logs", id).CombinedOutput(); lerr == nil && serverReady(string(logs)) {
+				readyAt = time.Now()
+			}
+		}
+		if !readyAt.IsZero() && time.Since(readyAt) >= readyGrace {
+			stop()
+			return "", nil, fmt.Errorf("postgres in container %.12s logged it is ready, but 127.0.0.1:%d still refuses connections after %s (docker context %s): "+
+				"published port not reachable from the host: %v", id, port, readyGrace, dockerContext(), err)
+		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			stop()
-			return "", nil, fmt.Errorf("postgres in container %.12s did not accept connections: %v", id, err)
+			return "", nil, fmt.Errorf("postgres in container %.12s did not accept connections on 127.0.0.1:%d: %v", id, port, err)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+const portRangeFile = "/proc/sys/net/ipv4/ip_local_port_range"
+
+const defaultEphemeralStart = 32768
+
+var readyGrace = 10 * time.Second
+
+func ephemeralStart(path string) int {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return defaultEphemeralStart
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) == 0 {
+		return defaultEphemeralStart
+	}
+	n, err := strconv.Atoi(fields[0])
+	if err != nil || n <= 1024 || n > 65535 {
+		return defaultEphemeralStart
+	}
+	return n
+}
+
+func freePort(low int) (int, error) {
+	lo := max(1024, low/2)
+	if low <= lo {
+		return 0, fmt.Errorf("no unprivileged port below the ephemeral range starting at %d", low)
+	}
+	for range 64 {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return 0, err
+		}
+		p := lo + int(binary.BigEndian.Uint32(b[:])%uint32(low-lo))
+		l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		return p, nil
+	}
+	return 0, fmt.Errorf("no free loopback port between %d and %d", lo, low-1)
+}
+
+func serverReady(logs string) bool {
+	const ready = "database system is ready to accept connections"
+	i := max(strings.LastIndex(logs, "PostgreSQL init process complete"), strings.LastIndex(logs, "Skipping initialization"))
+	return i >= 0 && strings.Contains(logs[i:], ready)
+}
+
+func dockerContext() string {
+	name := "unknown"
+	if out, err := exec.Command("docker", "context", "show").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		name = strings.TrimSpace(string(out))
+	}
+	if h := os.Getenv("DOCKER_HOST"); h != "" {
+		return fmt.Sprintf("%q (DOCKER_HOST %s)", name, h)
+	}
+	if out, err := exec.Command("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}", name).Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return fmt.Sprintf("%q (%s)", name, strings.TrimSpace(string(out)))
+	}
+	return fmt.Sprintf("%q", name)
 }
 
 // portCollision reports whether docker run's error is a host port that

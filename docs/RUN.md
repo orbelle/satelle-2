@@ -505,6 +505,29 @@ point this example at an existing installation.
 
 ## Checking a revision with make check
 
+### Prerequisites
+
+- Go at the version `go.mod` names, `make` and `git`.
+- Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
+  server whose user may create schemas, or Docker, which `cmd/with-postgres`
+  (and a plain `go test`, once per package) uses to start a throwaway
+  `postgres:17-alpine` container.
+- Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
+  three things from it: the `docker` CLI on PATH talking to a running daemon
+  (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
+  image, or the network to pull it; and a container port published on
+  `127.0.0.1` reachable from the host. It publishes on a free port it picks
+  below the host's ephemeral range (the first number in
+  `/proc/sys/net/ipv4/ip_local_port_range` on Linux, 32768 elsewhere),
+  because rootlesskit's implicit port driver with the pasta network
+  forwards only ports outside that range, and it tries another port when
+  Docker reports one already allocated. It changes no Docker or sysctl
+  setting. If Postgres in the container logs it is ready but the published
+  port still refuses connections 10 seconds later, `with-postgres` removes
+  the container and exits 1 with a message naming the port, the Docker
+  context and "published port not reachable from the host": the host's
+  port forwarding is the thing to fix.
+
 `make check` runs gofmt, `go vet`, the whole test suite under the race
 detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1
 -timeout 15m -json ./...`) and `check-goals` on that run. The train may use
