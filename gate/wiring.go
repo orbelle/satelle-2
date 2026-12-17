@@ -27,7 +27,7 @@ func VerifyReviewWiring(ctx context.Context, control, policy, repo, revision str
 		if applied[path] == entry {
 			continue
 		}
-		if path != hook.SettingsFile {
+		if path != hook.SettingsFile || repo != control {
 			return fmt.Errorf("review wiring %q differs from applied policy %s", path, policy)
 		}
 		if err := generatedWiring(ctx, control, policy, repo, revision); err != nil {

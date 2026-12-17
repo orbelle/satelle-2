@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 // Doctor compares the applied policy's generated rules with the repository
@@ -49,7 +51,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 	allow, deny := strs(perms["allow"]), strs(perms["deny"])
 	d := diagnosis{w, rules, m, allow, deny, genErr != nil}
 	if !d.failed {
-		d.checkInstallation(o.Root)
+		d.checkInstallation(o.Root, p, o.Origin)
 	}
 	conflict := false
 	diagnose := func(label, template string) {
@@ -109,15 +111,20 @@ type diagnosis struct {
 	failed      bool
 }
 
-func (d diagnosis) checkInstallation(root string) {
+func (d diagnosis) checkInstallation(root string, p *policy.Policy, origin string) {
 	w, rules := d.w, d.rules
-	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(rules.AutoMode.Allow[1:], "")), MaxProseByte)
-	expected, _ := launchSettingsBytes(rules)
+	launch, err := Generate(p, origin)
+	if err != nil {
+		fmt.Fprintln(w, "launch autoMode settings not generated:", err)
+		launch = rules
+	}
+	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(launch.AutoMode.Allow[1:], "")), MaxProseByte)
+	expected, _ := launchSettingsBytes(launch)
 	path := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision, "claude-settings.json")
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {
 		fmt.Fprintln(w, "stale or missing inline autoMode settings:", path)
 	}
-	inline, _ := json.Marshal(map[string]any{"autoMode": rules.AutoMode})
+	inline, _ := json.Marshal(map[string]any{"autoMode": launch.AutoMode})
 	fmt.Fprintf(w, "claude --settings '%s'\n", strings.ReplaceAll(string(inline), "'", `'\''`))
 	for _, e := range rules.Allow {
 		if !slices.Contains(d.allow, e.Rule) {
