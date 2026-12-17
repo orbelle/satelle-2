@@ -394,7 +394,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 

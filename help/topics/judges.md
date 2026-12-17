@@ -20,8 +20,9 @@ Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclas
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
 introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
-From round two the prompt includes the last findings and rework diff. Satelle
-moves unchanged findings into a new story; if nothing remains the gate passes.
+From round two the prompt includes the last findings and rework diff. Unchanged
+findings are deferred; if nothing else remains the gate passes. A rejected story returns with them; a passed one
+raises one follow-up per finding once it lands (satelle help workflows).
 
 Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {prompt_file},
 {session} (a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}.
