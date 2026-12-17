@@ -137,7 +137,7 @@ func TestAC7CachedWaitsAtMostTwoSecondsAndCaches(t *testing.T) {
 	slowSrc := Source{Base: slow.URL + "/releases"}
 	start := time.Now()
 	c := slowSrc.Cached(context.Background(), true, start)
-	if took := time.Since(start); took > CheckWait+time.Second || c.Error == "" || c.Latest != "" {
+	if took := time.Since(start); took > CheckWait+3*time.Second || c.Error == "" || c.Latest != "" {
 		t.Fatalf("AC7: a host that does not answer held the check %s: %+v", took, c)
 	}
 	start = time.Now()

@@ -244,9 +244,7 @@ func (s Source) Cached(ctx context.Context, network bool, now time.Time) Check {
 	if !network || !c.Checked.IsZero() && now.Sub(c.Checked) < CheckAge && now.Sub(c.Checked) >= 0 {
 		return c
 	}
-	ctx, cancel := context.WithTimeout(ctx, CheckWait)
-	defer cancel()
-	latest, err := s.Latest(ctx)
+	latest, err := s.latestWithin(ctx, CheckWait)
 	c.Checked, c.Error = now, ""
 	if err != nil {
 		c.Error = err.Error()
@@ -255,6 +253,26 @@ func (s Source) Cached(ctx context.Context, network bool, now time.Time) Check {
 	}
 	s.store(file, c)
 	return c
+}
+
+func (s Source) latestWithin(ctx context.Context, wait time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	type answer struct {
+		latest string
+		err    error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		latest, err := s.Latest(ctx)
+		done <- answer{latest, err}
+	}()
+	select {
+	case a := <-done:
+		return a.latest, a.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("asking %s/latest for the latest release: no answer within %s: %w", s.Base, wait, ctx.Err())
+	}
 }
 
 func (s Source) Record(latest string, now time.Time) {
