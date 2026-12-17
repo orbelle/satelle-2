@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
@@ -116,6 +117,7 @@ func TestAC1TamperedReplicaChangesNothingAtTheHubAndIsQuarantined(t *testing.T) 
 		check(t, Reset(t.Context(), s.remote.dir))
 		reset, err := Open(s.remote.dir)
 		check(t, err)
+		reset.Timeout = time.Minute
 		state, err := reset.Snapshot()
 		check(t, err)
 		if state.Items[res.ID].Station != station {
