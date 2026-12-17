@@ -622,7 +622,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil && it.Assessing == nil {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {

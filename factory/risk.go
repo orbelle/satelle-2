@@ -33,6 +33,7 @@ type RiskVerdict struct {
 	Reason  string       `json:"reason,omitempty"`
 	Factors []RiskFactor `json:"factors,omitempty"`
 	Defect  string       `json:"defect,omitempty"`
+	Rank    int          `json:"rank,omitempty"`
 }
 
 type Assessment struct {
@@ -70,6 +71,7 @@ type ItemRisk struct {
 	Workflow  string `json:",omitempty"`
 	Digest    string `json:",omitempty"`
 	Revision  int    `json:",omitempty"`
+	Action    string `json:",omitempty"`
 }
 
 type Assessing struct {
@@ -145,6 +147,12 @@ func (p *AppliedPolicy) assessGate(workflow string) (string, kernel.Gate, bool) 
 func (it *Item) assessedNow(workflow string) bool {
 	a := it.Assessed
 	return a != nil && a.Moment == kernel.MomentRaise && a.Workflow == workflow && a.Digest == it.SourceDigest && a.Revision == it.InboxRevision()
+}
+
+func (it *Item) returnedUnrevised(workflow string) bool {
+	r := it.Returned
+	return it.assessedNow(workflow) && it.Assessed.Action == ActionReturn && r != nil && r.Mode == string(kernel.Enforce) &&
+		r.Workflow == workflow && r.Revision == it.InboxRevision() && r.Digest == it.SourceDigest
 }
 
 func (s *State) awaitAssessment(it *Item, workflow string) bool {
@@ -246,7 +254,7 @@ func (f *Factory) RecordAssessment(before *State, id string, a Assessment, attem
 		s.append(e)
 		it.Assessing, it.CheckWait = nil, nil
 		it.Assessed = &ItemRisk{Moment: kernel.MomentRaise, Level: a.Level, Selection: a.Selection, Workflow: pending.Workflow,
-			Digest: it.SourceDigest, Revision: it.InboxRevision()}
+			Digest: it.SourceDigest, Revision: it.InboxRevision(), Action: a.Action}
 		if a.Action == ActionReturn {
 			s.returnInbox("satelle", it, pending.Workflow, assessmentFindings(a, it.SourceDigest))
 			return nil
@@ -297,7 +305,10 @@ func approvalRisk(results []CheckResult) (*ReviewAttempt, *CheckResult) {
 		}
 		for j := range r.Reviews {
 			a := &r.Reviews[j]
-			if a.Risk != nil && (a.Result == "pass" || a.Result == "reject") {
+			if a.Risk == nil || a.Result != "pass" && a.Result != "reject" {
+				continue
+			}
+			if vote == nil || a.Risk.Rank > vote.Risk.Rank || a.Risk.Rank == vote.Risk.Rank && a.Risk.Defect != "" && vote.Risk.Defect == "" {
 				vote, gate = a, r
 			}
 		}
@@ -305,7 +316,17 @@ func approvalRisk(results []CheckResult) (*ReviewAttempt, *CheckResult) {
 	return vote, gate
 }
 
-func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckResult) string {
+func (s *State) approvalRecorded(id string, a Assessment) bool {
+	for _, prior := range s.Assessments(id) {
+		if prior.Moment == kernel.MomentApproval && prior.Gate == a.Gate && prior.Station == a.Station &&
+			prior.Revision == a.Revision && prior.Policy == a.Policy && prior.Session == a.Session {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckResult, refused bool) string {
 	vote, r := approvalRisk(results)
 	if vote == nil {
 		return ""
@@ -313,19 +334,19 @@ func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckRe
 	level, declared := flow.Level(vote.Risk.Level)
 	action := ActionProceed
 	switch {
-	case r.Result != "pass":
+	case refused || r.Result != "pass":
 		action = ActionRejected
 	case declared && level.AtApproval == kernel.AtApprovalAndon:
 		action = ActionAndon
 	}
-	it.Assessed = &ItemRisk{Moment: kernel.MomentApproval, Level: vote.Risk.Level, Selection: level.Selection, Workflow: it.Workflow}
-	if vote.Reused {
-		return action
-	}
+	it.Assessed = &ItemRisk{Moment: kernel.MomentApproval, Level: vote.Risk.Level, Selection: level.Selection, Workflow: it.Workflow, Action: action}
 	a := Assessment{Moment: kernel.MomentApproval, Gate: r.Gate, Workflow: it.Workflow, Station: it.Station, Level: vote.Risk.Level,
 		Reason: vote.Risk.Reason, Factors: vote.Risk.Factors, Defect: vote.Risk.Defect, Judge: vote.Agent, Family: vote.Family,
 		Session: vote.Session, Prompt: vote.Prompt, Context: vote.Context, Output: vote.Output, Policy: r.Policy, Base: r.Base,
 		Revision: r.Revision, Mode: r.Mode, Action: action, Selection: level.Selection}
+	if s.approvalRecorded(it.ID, a) {
+		return action
+	}
 	if a.Defect != "" {
 		a.Failure = WorkflowFailure
 	}

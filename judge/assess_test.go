@@ -55,3 +55,37 @@ func TestAssessAC8ApprovalRiskLineDecidesAndAMissingOneIsHighest(t *testing.T) {
 		t.Fatalf("a skill without levels changed the verdict: %+v", v)
 	}
 }
+
+func TestAssessAC8AGarbledApprovalRiskLineIsHighestAndTheVerdictStillParses(t *testing.T) {
+	for _, raw := range []string{
+		"RISK\nAPPROVED\n",
+		"RISK: normal ok\nAPPROVED\n",
+		"risk normal ok\nAPPROVED\n",
+		"RISK normal\nAPPROVED\n",
+		"RISK normal ok\n\nAPPROVED\n",
+		"\nRISK extreme ok\nAPPROVED\n",
+	} {
+		body, v := splitApprovalRisk([]byte(raw), riskSkill)
+		if _, err := parseVerdict(body, nil); err != nil {
+			t.Errorf("%q: the verdict after the RISK line did not parse: %v (%q)", raw, err, body)
+		}
+		if raw == "RISK normal ok\n\nAPPROVED\n" {
+			if v.Level != "normal" || v.Defect != "" {
+				t.Errorf("%q: %+v", raw, v)
+			}
+			continue
+		}
+		if v.Level != "high" || v.Defect == "" || v.Rank != 1 {
+			t.Errorf("%q: %+v", raw, v)
+		}
+	}
+}
+
+func TestAssessAC8ThePointerContractAsksForTheRiskLine(t *testing.T) {
+	if c := approvalContract(riskSkill); !strings.Contains(c, "RISK LEVEL REASON") || !strings.Contains(c, "normal, high") {
+		t.Fatalf("%s", c)
+	}
+	if approvalContract(kernel.SkillRisk{}) != verdictContract {
+		t.Fatal("a skill without levels changed the contract")
+	}
+}

@@ -213,7 +213,7 @@ func TestRiskAC9AndonAtApprovalWaitsForAPersonAndAdvancesOrReturns(t *testing.T)
 			flow := s.Policy.Workflows[it.Workflow]
 			results := []CheckResult{{Gate: "approve", Kind: "approval", Result: "pass", Policy: s.Policy.Revision, Revision: rev,
 				Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Session: "s1", Result: "pass", Risk: &RiskVerdict{Level: "high", Reason: "kernel change"}}}}}
-			if action := s.recordApprovalRisk(it, flow, results); action != ActionAndon {
+			if action := s.recordApprovalRisk(it, flow, results, false); action != ActionAndon {
 				t.Fatalf("action %q", action)
 			}
 			if err := s.openRiskAndon(it, flow, rev, s.Policy.Revision, "gemini"); err != nil {

@@ -362,7 +362,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		// A prompt file goes beside the read-only checkout, in the private
 		// directory gate.Detached removes, never into the reviewed tree.
 		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
-			PromptDir: filepath.Dir(dir), Contract: verdictContract}
+			PromptDir: filepath.Dir(dir), Contract: approvalContract(r.risk)}
 		if a.Harness == "claude" {
 			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {

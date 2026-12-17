@@ -128,8 +128,12 @@ func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
 	flow := s.Policy.Workflows[workflow]
 	findings, gated := s.startFindings(it, flow)
 	if !gated || len(findings) == 0 {
+		if it.returnedUnrevised(workflow) || s.awaitAssessment(it, workflow) {
+			return false
+		}
 		it.Returned = nil
-		return s.placeAssessed(actor, it, workflow)
+		s.place(actor, it, workflow)
+		return true
 	}
 	return s.returnInbox(actor, it, workflow, findings)
 }

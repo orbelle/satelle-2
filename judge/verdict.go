@@ -169,28 +169,48 @@ func parseAssessment(raw []byte, sr kernel.SkillRisk) (factory.RiskVerdict, []st
 	if len(defects) > 0 {
 		v.Level, v.Defect = sr.Highest(), strings.Join(defects, "; ")
 	}
+	v.Rank = sr.Rank(v.Level)
 	return v, findings
 }
+
+var riskLine = regexp.MustCompile(`(?i)^risk\b`)
 
 func splitApprovalRisk(raw []byte, sr kernel.SkillRisk) ([]byte, *factory.RiskVerdict) {
 	if !sr.Declares() {
 		return raw, nil
 	}
-	v := &factory.RiskVerdict{Level: sr.Highest()}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	v := &factory.RiskVerdict{Level: sr.Highest(), Rank: sr.Rank(sr.Highest())}
+	text := strings.TrimLeft(strings.ReplaceAll(string(raw), "\r\n", "\n"), " \t\n")
 	first, rest, _ := strings.Cut(text, "\n")
-	line, ok := strings.CutPrefix(strings.TrimSpace(first), "RISK ")
-	if !ok {
+	first = strings.TrimSpace(first)
+	if !riskLine.MatchString(first) {
 		v.Defect = "no RISK line"
-		return raw, v
+		return []byte(text), v
 	}
+	rest = strings.TrimLeft(rest, " \t\n")
+	line, ok := strings.CutPrefix(first, "RISK ")
 	level, reason, _ := strings.Cut(strings.TrimSpace(line), " ")
-	if sr.Rank(level) < 0 {
+	reason = strings.TrimSpace(reason)
+	switch {
+	case !ok || level == "":
+		v.Defect = fmt.Sprintf("RISK line %q does not parse as RISK LEVEL REASON", first)
+	case sr.Rank(level) < 0:
 		v.Defect = fmt.Sprintf("level %q is not declared (levels: %s)", level, strings.Join(sr.Levels, ", "))
-	} else {
-		v.Level, v.Reason = level, strings.TrimSpace(reason)
+	case reason == "":
+		v.Defect = fmt.Sprintf("RISK line %q gives no reason", first)
+	default:
+		v.Level, v.Reason, v.Rank = level, reason, sr.Rank(level)
 	}
 	return []byte(rest), v
+}
+
+func approvalContract(sr kernel.SkillRisk) string {
+	if !sr.Declares() {
+		return verdictContract
+	}
+	return fmt.Sprintf("Print only the verdict in the format that file defines: first one line RISK LEVEL REASON, LEVEL one of %s, "+
+		"then exactly APPROVED alone, or CHANGES_REQUESTED followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). "+
+		"Print nothing else, no Markdown or commentary, and write no verdict file.", strings.Join(sr.Levels, ", "))
 }
 
 func approvalRiskInstructions(sr kernel.SkillRisk) string {

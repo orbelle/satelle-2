@@ -285,7 +285,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		}
 		action := ""
 		if reviews {
-			action = s.recordApprovalRisk(it, flow, results)
+			action = s.recordApprovalRisk(it, flow, results, len(enforced) > 0)
 		}
 		if len(enforced) > 0 {
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
