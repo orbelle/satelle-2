@@ -2231,7 +2231,9 @@ and satelle-2-factory has none.
    interactive one). Both apply: a member's adds to the factory's and cannot drop it. A single-repository factory has
    only the first. Format: Markdown with TOML front matter (title, summary). validate errors on a file that is not
    regular, on members/<name>/ naming an undeclared member and on a file above 8 KB, and advises no-constitution (a
-   policy with workflows and no factory constitution) and long-constitution (above 4 KB: it is in every prompt).
+   policy with workflows and no factory constitution), long-constitution (above 4 KB: it is in every prompt) and
+   constitution-overlap (a member's bullet or sentence, normalised and at least 40 characters, that repeats the
+   factory's or another member's: a session would receive it twice, or the copies drift).
 4. **How it reaches every session.** From the applied revision only (git show, 9.2), never the working tree, so an
    unapplied edit is inert.
    - Driver-launched sessions: the prompt carries it first, then the member's (8.2).

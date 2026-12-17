@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
+	"golang.org/x/term"
 )
 
 const loginUsage = "usage: satelle login [URL] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL]"
@@ -101,14 +102,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 			fmt.Fprint(os.Stderr, devicePrompt(url, p))
 		}}.Run(ctx)
 	} else {
-		cred, err = hub.Login{Hub: url, CA: *ca, Open: func(authorize string) error {
-			fmt.Fprintf(os.Stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
-			fmt.Fprintf(os.Stderr, "If the browser is on another machine, run satelle login %s --device instead.\n\n", url)
-			if !*noBrowser {
-				openBrowser(authorize)
-			}
-			return nil
-		}}.Run(ctx)
+		cred, err = browserLogin(url, *ca, *noBrowser, os.Stderr, term.IsTerminal(int(os.Stderr.Fd()))).Run(ctx)
 	}
 	if err != nil {
 		return refused(err)
@@ -142,6 +136,21 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 		return fmt.Errorf("signed in, but joining this checkout failed: %w", err)
 	}
 	return printSync(dir)
+}
+
+// browserLogin is the sign-in with a browser on this machine: it shows the
+// URL and the --device alternative, then says on stderr while it waits that
+// the browser must run here and how long is left (once a minute only when
+// stderr is a terminal).
+func browserLogin(url, ca string, noBrowser bool, stderr io.Writer, terminal bool) hub.Login {
+	return hub.Login{Hub: url, CA: ca, Progress: stderr, Remind: terminal, Open: func(authorize string) error {
+		fmt.Fprintf(stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
+		fmt.Fprintf(stderr, "If the browser is on another machine, run satelle login %s --device instead.\n\n", url)
+		if !noBrowser {
+			openBrowser(authorize)
+		}
+		return nil
+	}}
 }
 
 // devicePrompt is what satelle login --device prints: the host label, the
