@@ -115,7 +115,8 @@ func TestAC3ServeKeepsItsBuildAndRecordsTheHoldWhenTheNewBuildRejectsTheAppliedP
 	var execs atomic.Int32
 	r.Exec = func(string, []string, []string) error { execs.Add(1); return nil }
 	var log syncLog
-	d := &Driver{Factory: f, Control: control, Log: &log, Reload: r}
+	var sweeps atomic.Int32
+	d := &Driver{Factory: f, Control: control, Log: &log, Reload: r, Notify: func(string) error { sweeps.Add(1); return nil }}
 	served := make(chan error, 1)
 	go func() { served <- d.Serve(t.Context(), 10*time.Millisecond) }()
 	waitFor(t, "the applied [driver] settings", func() bool { _, ok := d.driverSettings(); return ok })
@@ -126,7 +127,8 @@ func TestAC3ServeKeepsItsBuildAndRecordsTheHoldWhenTheNewBuildRejectsTheAppliedP
 		rt, err := ReadRuntime(control)
 		return err == nil && rt.ReloadHold != nil
 	})
-	time.Sleep(100 * time.Millisecond)
+	heldAt := sweeps.Load()
+	waitFor(t, "three more sweeps and reload checks past the hold", func() bool { return sweeps.Load() >= heldAt+3 })
 	if execs.Load() != 0 {
 		t.Fatalf("serve re-executed into a build that rejects the applied policy\n%s", log.String())
 	}

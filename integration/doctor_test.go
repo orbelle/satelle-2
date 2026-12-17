@@ -91,3 +91,15 @@ func TestDoctorAndStatusPrintTheEffectiveReload(t *testing.T) {
 		}
 	}
 }
+
+func TestAC4DoctorSaysALocalFileHubIsNotEnforced(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	out := c.expect(0, repo, "doctor")
+	if !strings.Contains(out, "transitions attributable, not enforced: the ledger is writable by the agents' OS user") || strings.Contains(out, "transitions enforced") {
+		t.Fatalf("AC4: doctor on a local file hub:\n%s", out)
+	}
+}

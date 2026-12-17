@@ -226,6 +226,9 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 		if pos != rep.Position {
 			return bad(hub.ErrDiverged)
 		}
+		if pos == v.Position && rep.Integrity != "" && rep.Integrity != v.state.Integrity {
+			return bad(fmt.Errorf("replica state differs from the hub's at event %d", pos.Head.Seq))
+		}
 		s := v.state
 		if pos != v.Position {
 			if rep.State == nil || len(rep.State.Events) != 0 {

@@ -15,19 +15,20 @@ import (
 // ReviewAttempt names the exact inputs and raw output of one cold session.
 // Keep invalid replies and unavailable agents alongside the final verdict.
 type ReviewAttempt struct {
-	Tampered bool      `json:"tampered,omitempty"`
-	Agent    string    `json:"agent"`
-	Family   string    `json:"family"`
-	Session  string    `json:"session"`
-	Prompt   string    `json:"prompt"`
-	Context  string    `json:"context"`
-	Output   string    `json:"output"`
-	Result   string    `json:"result"`
-	Exit     int       `json:"exit"`
-	Cause    string    `json:"cause,omitempty"`
-	Reset    string    `json:"reset,omitempty"`
-	Findings []Finding `json:"findings,omitempty"`
-	Reused   bool      `json:"reused,omitempty"`
+	Tampered bool          `json:"tampered,omitempty"`
+	Agent    string        `json:"agent"`
+	Family   string        `json:"family"`
+	Session  string        `json:"session"`
+	Prompt   string        `json:"prompt"`
+	Context  string        `json:"context"`
+	Output   string        `json:"output"`
+	Result   string        `json:"result"`
+	Exit     int           `json:"exit"`
+	Cause    string        `json:"cause,omitempty"`
+	Reset    string        `json:"reset,omitempty"`
+	Findings []Finding     `json:"findings,omitempty"`
+	Reused   bool          `json:"reused,omitempty"`
+	Start    *kernel.Start `json:"start,omitempty"`
 	// Fallback is set when the agent judged as a declared backup in place
 	// of InsteadOf, the roster entry it follows (SPEC 22.3 decision 3).
 	Fallback  bool   `json:"fallback,omitempty"`
@@ -37,6 +38,8 @@ type ReviewAttempt struct {
 	// not recorded.
 	Unavailable kernel.Unavailability `json:"-"`
 }
+
+const CauseSize = "size"
 
 // availability is the agent.unavailable cause of a reviewer's failed
 // attempt: a program that cannot run is launch, another failure (an exit
@@ -152,6 +155,9 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 		if a.Agent == "" || a.Family == "" || a.Session == "" || !blobName.MatchString(a.Prompt) ||
 			!blobName.MatchString(a.Context) || !blobName.MatchString(a.Output) {
 			return 0, errors.New("incomplete review evidence")
+		}
+		if a.Cause == CauseSize {
+			continue
 		}
 		if !a.Reused {
 			sel := map[string]any{
