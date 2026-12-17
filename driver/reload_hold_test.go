@@ -126,6 +126,8 @@ func TestAC3ServeKeepsItsBuildAndRecordsTheHoldWhenTheNewBuildRejectsTheAppliedP
 		rt, err := ReadRuntime(control)
 		return err == nil && rt.ReloadHold != nil
 	})
+	// A fixed window, not a poll: the assertion is that serve does NOT
+	// re-execute while the reload is held, which no condition can signal.
 	time.Sleep(100 * time.Millisecond)
 	if execs.Load() != 0 {
 		t.Fatalf("serve re-executed into a build that rejects the applied policy\n%s", log.String())
