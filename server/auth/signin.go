@@ -116,8 +116,8 @@ func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := "/"
-	if r.URL.Query().Get("next") == DevicePath {
-		next = DevicePath
+	if n := r.URL.Query().Get("next"); n == DevicePath || n == InvitePath {
+		next = n
 	}
 	s.startNext(w, r, nil, next)
 }
@@ -296,8 +296,8 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 	next := "/"
-	if f.next == DevicePath {
-		next = DevicePath
+	if f.next == DevicePath || f.next == InvitePath {
+		next = f.next
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

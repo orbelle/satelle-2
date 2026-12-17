@@ -248,6 +248,7 @@ func sameOrigin(a, b string) bool { return normalOrigin(a) == normalOrigin(b) }
 func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	var out []hostCheck
 	out = append(out, h.controlChecks()...)
+	out = append(out, h.storyFileChecks()...)
 	out = append(out, h.substrateChecks()...)
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
@@ -331,6 +332,53 @@ func (h *factoryHost) controlChecks() []hostCheck {
 		out = append(out, pass(c, ".satelle/", "no uncommitted changes"))
 	}
 	return out
+}
+
+func (h *factoryHost) storyFileChecks() []hostCheck {
+	const c, subject = "stories", "story files"
+	if h.decl == nil || h.decl.KeepStoryFiles() || h.state == nil {
+		return nil
+	}
+	repo, err := filepath.Abs(h.control)
+	if err != nil {
+		return []hostCheck{warn(c, subject, err.Error(), "satelle story archive --raised --dry-run")}
+	}
+	lines, err := planArchive(h.state, repo, filepath.Join(repo, filepath.Base(h.project)), nil, true)
+	if err != nil {
+		return []hostCheck{warn(c, subject, err.Error(), "satelle story archive --raised --dry-run")}
+	}
+	var held []string
+	for _, l := range lines {
+		if l.Keep == "" {
+			held = append(held, l.Path)
+		}
+	}
+	tracked, err := trackedPaths(repo, held)
+	switch {
+	case err != nil:
+		return []hostCheck{warn(c, subject, "git ls-files failed: "+err.Error(), "satelle story archive --raised --dry-run")}
+	case len(tracked) == 0:
+		return []hostCheck{pass(c, subject, "[stories] keep_files = false and no tracked file holds a raised story: the ledger is the only copy")}
+	}
+	return []hostCheck{warn(c, subject, fmt.Sprintf("[stories] keep_files = false, but %d tracked files hold stories the ledger already keeps: %s",
+		len(tracked), strings.Join(tracked, ", ")), "satelle story archive --raised")}
+}
+
+func trackedPaths(dir string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := gitx.Raw(dir, []string{"GIT_OPTIONAL_LOCKS=0", "GIT_LITERAL_PATHSPECS=1"}, append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if err != nil {
+		return nil, err
+	}
+	var tracked []string
+	for p := range strings.SplitSeq(string(out), "\x00") {
+		if p != "" {
+			tracked = append(tracked, p)
+		}
+	}
+	return tracked, nil
 }
 
 // substrateChecks are AC3: satelle validate's checks at the revision, and
