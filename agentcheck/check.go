@@ -175,6 +175,9 @@ type Options struct {
 	Timeout time.Duration
 	// LookPath resolves a program (exec.LookPath when nil).
 	LookPath func(string) (string, error)
+	// RunProbe, with Live, runs an agent's declared probe (SPEC 22.3
+	// decision 5) as the driver runs it before returning to the agent.
+	RunProbe func(ctx context.Context, argv []string, timeout time.Duration) Outcome
 }
 
 // Expanded is a launch template expanded for one role.
@@ -291,6 +294,9 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 		}
 		if r.Role.Reviewer {
 			r.Live = append(r.Live, judgeLive(ctx, o, a, h, registered, name, "reviewer"))
+		}
+		if len(a.Probe) > 0 && o.RunProbe != nil {
+			r.Live = append(r.Live, JudgeProbe(a, o.RunProbe(ctx, a.Probe, o.Timeout), o.Timeout))
 		}
 	}
 	r.Status = r.status()
@@ -515,6 +521,37 @@ func Judge(p Probe, out Outcome) LiveResult {
 		return LiveResult{Status: Fail, Detail: "wrong answer", Tail: tail}
 	}
 	return LiveResult{Status: Pass}
+}
+
+// JudgeProbe decides a run of agent a's declared probe: a pass on exit 0;
+// unavailable when it exits 75, its first line is SATELLE-WAIT or its
+// output matches the agent's unavailable patterns (the driver would cool
+// the agent again); otherwise a failure with its output's tail.
+func JudgeProbe(a kernel.Agent, out Outcome, timeout time.Duration) LiveResult {
+	l := LiveResult{Role: "probe"}
+	tail := Tail(out.Output, 20)
+	cause, reset, wait := kernel.WaitLine(out.Output)
+	argv := strings.Join(a.Probe, " ")
+	switch {
+	case out.TimedOut:
+		l.Status, l.Detail, l.Tail = Fail, fmt.Sprintf("probe %q: timeout after %s", argv, timeout), tail
+	case out.Exit == 75 || wait:
+		if !wait {
+			cause = kernel.CauseQuota
+		}
+		l.Status, l.Detail = Unavailable, fmt.Sprintf("unavailable (%s) until %s", cause, orNone(reset))
+	case out.Err != nil && out.Exit < 0:
+		l.Status, l.Detail, l.Tail = Fail, fmt.Sprintf("probe %q could not start: %v; fix the probe in agents.toml through a process item", argv, out.Err), tail
+	case out.Exit != 0:
+		if c := a.Unavailable.Match(string(out.Output)); c != "" {
+			l.Status, l.Detail = Unavailable, fmt.Sprintf("unavailable (%s) until its cooldown passes", c)
+			break
+		}
+		l.Status, l.Detail, l.Tail = Fail, fmt.Sprintf("probe %q exited %d; the driver would keep the agent cooling", argv, out.Exit), tail
+	default:
+		l.Status, l.Detail = Pass, fmt.Sprintf("probe %q exited 0", argv)
+	}
+	return l
 }
 
 // Answered reports whether output holds the probe's line other than in an

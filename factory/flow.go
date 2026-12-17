@@ -1,0 +1,231 @@
+package factory
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// OpFlowDeferred records a story new by an agent that the factory's limit on
+// open work deferred: its evidence names the story file's source and content
+// digest, the open count and the limit. Nothing is raised.
+const OpFlowDeferred = "flow.deferred"
+
+// DependsOnField is the field of a "## Depends on" section.
+const DependsOnField = "depends-on"
+
+// DeferredError is story new refused by the limit on open work. The
+// deferral is recorded (flow.deferred); the story is not raised.
+type DeferredError struct {
+	Source, SHA256 string
+	Open, Limit    int
+}
+
+func (e *DeferredError) Error() string {
+	return fmt.Sprintf("open work is at the factory's limit: %d stories open, limit %d ([flow] open_limit in satelle.toml); %s was not raised and is recorded as deferred (%s); satelle status lists it, and satelle story new raises it once stories are done or cancelled below the limit",
+		e.Open, e.Limit, e.Source, OpFlowDeferred)
+}
+
+// OpenStories counts the open stories: every story neither done nor
+// cancelled, parked and held stories included.
+func (s *State) OpenStories() int {
+	n := 0
+	for _, it := range s.Items {
+		if it.Kind == StoryKind && it.Finished() == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// OpenLimit is the applied policy's limit on open work, 0 for none.
+func (s *State) OpenLimit() int {
+	if s.Policy == nil {
+		return 0
+	}
+	return s.Policy.OpenLimit
+}
+
+// checkOpenLimit decides story new against the applied limit on open work.
+// It returns a non-nil DeferredError, having recorded flow.deferred, when an
+// agent principal raises a story with the open count at or above the limit.
+// A person, a story superseding an open one (--superseding), a story an open
+// story names in its dependencies and a bootstrap story recorded as done are
+// raised as with no limit. A --superseding naming no open story is an error.
+func (s *State) checkOpenLimit(actor string, st StoryFile) (*DeferredError, error) {
+	if st.Superseding != "" {
+		switch other := s.Items[st.Superseding]; {
+		case other == nil || other.Kind != StoryKind:
+			return nil, fmt.Errorf("--superseding %s: no story %s in the ledger", st.Superseding, st.Superseding)
+		case other.Finished() != "":
+			return nil, fmt.Errorf("--superseding %s: %s is already %s; only an open story is superseded", st.Superseding, st.Superseding, other.Finished())
+		}
+	}
+	limit := s.OpenLimit()
+	p, ok := s.Authority[actor]
+	switch {
+	case limit <= 0, !ok, p.Person, st.State == StateDone, st.Superseding != "":
+		return nil, nil
+	}
+	open := s.OpenStories()
+	if open < limit || s.namedAsDependency(st) != "" {
+		return nil, nil
+	}
+	d := &DeferredError{Source: st.Source, SHA256: st.Digest(), Open: open, Limit: limit}
+	s.record(actor, OpFlowDeferred, st.Source, "", mustJSON(map[string]any{
+		"source": d.Source, "sha256": d.SHA256, "title": st.Title, "open": open, "limit": limit}))
+	return d, nil
+}
+
+// namedAsDependency returns the ID of an open story whose dependencies name
+// st, else "". Dependencies are a story's "## Depends on" section and any
+// line starting "Depends on:" in its fields; st is named by its id, its
+// source path (with or without .md) or its file name (with or without .md).
+func (s *State) namedAsDependency(st StoryFile) string {
+	names := storyNames(st)
+	if len(names) == 0 {
+		return ""
+	}
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		it := s.Items[id]
+		if it.Kind != StoryKind || it.Finished() != "" {
+			continue
+		}
+		deps := dependencyText(it.Fields)
+		for _, name := range names {
+			if mentions(deps, name) {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// storyNames are the names an open story's dependencies may use for st.
+func storyNames(st StoryFile) []string {
+	var out []string
+	add := func(n string) {
+		if n = strings.TrimSpace(n); n != "" && n != "." && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	add(st.ID)
+	if st.Source != "" && st.Source != "-" {
+		src := path.Clean(st.Source)
+		add(src)
+		add(strings.TrimSuffix(src, ".md"))
+		add(path.Base(src))
+		add(strings.TrimSuffix(path.Base(src), ".md"))
+	}
+	return out
+}
+
+// dependencyText gathers what a story names as its dependencies.
+func dependencyText(fields map[string]string) string {
+	var b strings.Builder
+	b.WriteString(fields[DependsOnField])
+	for _, k := range slices.Sorted(maps.Keys(fields)) {
+		for line := range strings.SplitSeq(fields[k], "\n") {
+			line = strings.TrimLeft(line, " \t>*-")
+			if len(line) >= len("depends on:") && strings.EqualFold(line[:len("depends on:")], "depends on:") {
+				b.WriteString("\n")
+				b.WriteString(line[len("depends on:"):])
+			}
+		}
+	}
+	return b.String()
+}
+
+// mentions reports whether text names name as a whole word: the characters
+// either side of it are not letters, digits, '_' or '-'.
+func mentions(text, name string) bool {
+	for i := 0; ; {
+		j := strings.Index(text[i:], name)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(name)
+		if (start == 0 || !nameByte(text[start-1])) && (end == len(text) || !nameByte(text[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func nameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
+// DeferredStory is a story file a flow.deferred recorded that is still waiting:
+// no story has been raised from its source or with its content since.
+type DeferredStory struct {
+	Source string `json:"source"`
+	SHA256 string `json:"sha256"`
+	Title  string `json:"title,omitempty"`
+	// At is when it was first deferred; Actor is who raised it then.
+	At    string `json:"at"`
+	Actor string `json:"actor"`
+	// Times counts its deferrals.
+	Times int `json:"times"`
+}
+
+// DeferredStories lists the deferred story files still waiting, oldest
+// first. One file deferred again is listed once, at its first deferral, with
+// the content digest of its latest deferral.
+func (s *State) DeferredStories() []DeferredStory {
+	raisedSource, raisedDigest := map[string]bool{}, map[string]bool{}
+	for _, it := range s.Items {
+		if it.Kind != StoryKind {
+			continue
+		}
+		if it.Source != "" && it.Source != "-" {
+			raisedSource[it.Source] = true
+		}
+		if it.SourceDigest != "" {
+			raisedDigest[it.SourceDigest] = true
+		}
+	}
+	type entry struct {
+		d   DeferredStory
+		seq uint64
+	}
+	byKey := map[string]*entry{}
+	for _, e := range s.Events {
+		if e.Operation != OpFlowDeferred {
+			continue
+		}
+		var ev struct {
+			Source, SHA256, Title string
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+			continue
+		}
+		key := ev.Source
+		if key == "" || key == "-" {
+			key = "sha256:" + ev.SHA256
+		}
+		if x, ok := byKey[key]; ok {
+			x.d.SHA256, x.d.Title = ev.SHA256, ev.Title
+			x.d.Times++
+			continue
+		}
+		byKey[key] = &entry{d: DeferredStory{Source: ev.Source, SHA256: ev.SHA256, Title: ev.Title, At: e.At, Actor: e.Actor, Times: 1}, seq: e.Sequence}
+	}
+	var waiting []entry
+	for _, x := range byKey {
+		if (x.d.Source != "" && x.d.Source != "-" && raisedSource[x.d.Source]) || raisedDigest[x.d.SHA256] {
+			continue
+		}
+		waiting = append(waiting, *x)
+	}
+	sort.Slice(waiting, func(i, j int) bool { return waiting[i].seq < waiting[j].seq })
+	out := make([]DeferredStory, len(waiting))
+	for i, x := range waiting {
+		out[i] = x.d
+	}
+	return out
+}

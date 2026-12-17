@@ -44,6 +44,7 @@ func executableYAML(s string) string {
 // TestNoFlyConfigInRepo pins the boundary: satelle-2 owns the hub Dockerfile
 // and never carries fly.toml or other Fly deployment configuration.
 func TestNoFlyConfigInRepo(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -84,6 +85,7 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 // TestVersionFileContract pins .version as the single version source for the
 // satelle-hub image and build targets (Makefile, Dockerfile).
 func TestVersionFileContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".version"))
 	if err != nil {
@@ -126,6 +128,7 @@ func TestVersionFileContract(t *testing.T) {
 // left in the repository deploys, pushes an image or names the retired
 // HUB_FLY_APP swap, registry.fly.io or the GHCR satelle-dev image.
 func TestNoImageWorkflow(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	if _, err := os.Stat(filepath.Join(root, ".github", "workflows", "image.yml")); !os.IsNotExist(err) {
 		t.Errorf("AC1: .github/workflows/image.yml must be deleted (stat: %v)", err)
@@ -171,6 +174,7 @@ func retiredOnly(t *testing.T, name, text string, terms ...string) {
 // mention (outside tests and the .satelle process records) is a history note
 // that says retired.
 func TestNoLiveHubFlyAppReference(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -203,6 +207,7 @@ func TestNoLiveHubFlyAppReference(t *testing.T) {
 // pull_request and workflow_dispatch only (no push trigger), ubuntu-only, and
 // cancelling concurrency.
 func TestPlatformChecksWorkflowContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "platforms.yml"))
 	if err != nil {
@@ -243,6 +248,7 @@ var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`
 // appear only in the history note that says they are retired, and README.md
 // names none.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
 	if err != nil {

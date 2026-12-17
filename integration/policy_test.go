@@ -13,6 +13,7 @@ import (
 )
 
 func TestValidatePolicyAtRevision(t *testing.T) {
+	t.Parallel()
 	clearSatelleEnv(t)
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	buildSatelle(t, bin)
@@ -60,7 +61,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	}
 	// Replace delivery.toml with a runnable workflow (without unbuilt plan/pr)
 	// to exercise committed vs working-tree validation and --plan.
-	if err := os.WriteFile(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
+	if err := writeLocked(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("init", "-q")
@@ -79,7 +80,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	}
 	write := func(path, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(project, path), []byte(content), 0600); err != nil {
+		if err := writeLocked(filepath.Join(project, path), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,6 +146,7 @@ next = "unit"
 
 // D2, D5, D11, D12 through the satelle validate CLI.
 func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0o700); err != nil {

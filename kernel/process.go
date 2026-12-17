@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Process contains declarations only. Principal grants are supplied separately.
@@ -34,6 +35,26 @@ type Repository struct {
 	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
 	Driver       Driver
 	Orchestrator Orchestrator `json:",omitzero"`
+	// Flow is the [flow] table: the factory's limit on open work. Nil (no
+	// table) sets no limit; the kernel holds no default for it.
+	Flow *FlowSettings `json:",omitempty"`
+}
+
+// FlowSettings is the [flow] table of satelle.toml.
+type FlowSettings struct {
+	// OpenLimit is how many stories may be open (neither done nor
+	// cancelled, parked stories included) before story new by an agent
+	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
+	// zero and negative values, so a declared limit is always positive.
+	OpenLimit *int `toml:"open_limit" json:",omitempty"`
+}
+
+// OpenLimit is the declared limit on open work, 0 when none is declared.
+func (r Repository) OpenLimit() int {
+	if r.Flow == nil || r.Flow.OpenLimit == nil {
+		return 0
+	}
+	return *r.Flow.OpenLimit
 }
 
 // Driver is the [driver] table of satelle.toml.
@@ -83,7 +104,30 @@ type Driver struct {
 	// checkout on this host holds the build's commit (or that the last
 	// landed release candidate landed on) is compared.
 	Member string `toml:"member" json:",omitempty"`
+	// Health is the health window of a binary reload (a Go duration,
+	// default DefaultHealth): the re-executed build must complete three
+	// sweeps that reach the hub within it, or it exits with status 75 and
+	// the service's guard restores the previous build (SPEC 22.1 decision 5).
+	Health string `toml:"health" json:",omitempty"`
 }
+
+// DefaultHealth is the health window of a binary reload when [driver]
+// declares no health.
+const DefaultHealth = 2 * time.Minute
+
+// HealthWindow is the effective [driver] health: the declared duration or
+// DefaultHealth (also when it does not parse, which validate refuses).
+func (d Driver) HealthWindow() time.Duration {
+	if h, err := time.ParseDuration(d.Health); err == nil && h > 0 {
+		return h
+	}
+	return DefaultHealth
+}
+
+// SettleUpgrade is the station settle value whose passing command waits
+// for the driver to record driver.upgraded (or driver.rolled-back) for the
+// executable it installed.
+const SettleUpgrade = "upgrade"
 
 // Reload triggers ([driver] reload).
 const (
@@ -225,6 +269,12 @@ type Agent struct {
 	// owner's subscriptions (an API key): status and tui show it in use.
 	// Declaring it a backup is the owner's authorisation of that cost.
 	Spend string `json:",omitempty"`
+	// Probe is a cheap command whose exit 0 says the agent's service is
+	// available again (SPEC 22.3 decision 5): once a cooling agent's reset
+	// or cooldown passes, the driver runs it once before offering the agent
+	// work, and records agent.recovered or cools the agent again. Without
+	// one the agent's next real launch is the test.
+	Probe []string `json:",omitempty"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

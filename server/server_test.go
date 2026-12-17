@@ -74,6 +74,7 @@ type env struct {
 	srv     *server.Server
 	logs    *syncBuffer
 	offset  atomic.Int64 // added to the sign-in clock
+	clock   atomic.Int64 // added to the token store's clock (e.at)
 	handler atomic.Pointer[http.Handler]
 }
 
@@ -119,6 +120,7 @@ func (e *env) start(edit func(*server.Config)) (*server.Server, error) {
 
 func (e *env) use(srv *server.Server) {
 	srv.SignIn.Now = func() time.Time { return time.Now().Add(time.Duration(e.offset.Load())) }
+	srv.Store.Now = func() time.Time { return time.Now().Add(time.Duration(e.clock.Load())) }
 	e.srv = srv
 	var h http.Handler = srv
 	e.handler.Store(&h)
@@ -641,7 +643,7 @@ func TestTokenFilesAndSignInTokens(t *testing.T) {
 		t.Errorf("AC5: command with a sign-in token: %s", resp.Status)
 	}
 	// An expired sign-in token is refused.
-	e.srv.Store.Now = func() time.Time { return time.Now().Add(auth.AccessTTL + time.Minute) }
+	e.at(auth.AccessTTL + time.Minute)
 	if code, _ := e.bearer("/v1/snapshot", signInToken); code != 401 {
 		t.Errorf("AC5: an expired sign-in token = %d", code)
 	}

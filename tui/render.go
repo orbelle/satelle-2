@@ -109,8 +109,12 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
+	lines = append(lines, agentsLines(f.Agents)...)
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
+	}
+	if f.Flow != nil {
+		lines = append(lines, flowLines(*f.Flow)...)
 	}
 	lines = append(lines, tabs, counts(c))
 	var body []string
@@ -154,6 +158,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
+			}
+			if q := e.story.Queue; q != "" {
+				body = append(body, wrapList("    queued: "+q, width, "      ")...)
 			}
 		}
 		if more > 0 {
@@ -221,6 +228,28 @@ func driverLine(d frame.Driver) string {
 // backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
 // with the item it serves, the agent it stands in for and, when its use is
 // paid, that it is.
+// flowLines are the open work against the factory's limit and the deferred
+// story files still waiting, oldest first.
+func flowLines(fl frame.Flow) []string {
+	line := fmt.Sprintf("open work: %d (no limit)", fl.Open)
+	if fl.Limit > 0 {
+		state := "below the limit"
+		if fl.Open >= fl.Limit {
+			state = "at the limit: story new by an agent is deferred"
+		}
+		line = fmt.Sprintf("open work: %d of %d ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	}
+	out := []string{line}
+	for _, d := range fl.Deferred {
+		what := cmp.Or(d.Source, "-")
+		if d.Title != "" {
+			what += " \"" + d.Title + "\""
+		}
+		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	return out
+}
+
 func backupsLine(bs []frame.Backup) string {
 	var parts []string
 	for _, b := range bs {
@@ -231,6 +260,37 @@ func backupsLine(bs []frame.Backup) string {
 		parts = append(parts, fmt.Sprintf("%s for %s on %s at %s", agent, b.InsteadOf, b.Item, cmp.Or(b.Station, "?")))
 	}
 	return "backups in use: " + strings.Join(parts, ", ")
+}
+
+// agentsLines shows each agent's availability on a line of its own, so
+// every agent stays visible at any width (SPEC 22.3 decision 5): available
+// (recovering once its cooling has passed, until its probe or next launch
+// proves it), cooling until T with its cause, or in use as a backup for
+// another agent with the items it serves; a paid one says so.
+func agentsLines(as []frame.Agent) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	out := []string{"agents:"}
+	for _, a := range as {
+		name := a.Agent
+		if a.Spend != "" {
+			name += " (" + a.Spend + ")"
+		}
+		switch a.State {
+		case frame.AgentCooling:
+			out = append(out, fmt.Sprintf("  %s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
+		case frame.AgentBackup:
+			out = append(out, fmt.Sprintf("  %s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
+		default:
+			if a.Recovering {
+				out = append(out, "  "+name+" available (recovering)")
+			} else {
+				out = append(out, "  "+name+" available")
+			}
+		}
+	}
+	return out
 }
 
 // counts is the summary line: active work first, then the totals that stand
@@ -385,6 +445,9 @@ func detail(s frame.Story, width int) []string {
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)
 	}
+	if s.Queue != "" {
+		lines = append(lines, wrap("Queued: "+s.Queue, width)...)
+	}
 	if h := s.Hold; h != nil {
 		kind := "needs attention"
 		if h.Parked {
@@ -447,6 +510,21 @@ func clip(s string, width int) string {
 		return s[:fit(s, width-1)] + "~"
 	}
 	return s
+}
+
+func wrapList(s string, width int, indent string) []string {
+	parts := strings.Split(clean(s), ", ")
+	line := parts[0]
+	var lines []string
+	for _, p := range parts[1:] {
+		if fit(line+", "+p, width) < len(line)+2+len(p) {
+			lines = append(lines, wrap(line+",", width)...)
+			line = indent + p
+			continue
+		}
+		line += ", " + p
+	}
+	return append(lines, wrap(line, width)...)
 }
 
 func wrap(s string, width int) []string {

@@ -13,7 +13,7 @@ import (
 )
 
 // fileSubdirs are the directories of a file store, one per kind of record.
-var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes"}
+var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh"}
 
 // files keeps the records as one JSON file each under dir (mode 0700
 // directories, files renamed into place), and device requests in memory.
@@ -80,7 +80,7 @@ func readAll[T any](dir, sub string) (names []string, records []T, err error) {
 	}
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || !validKey(name) {
+		if !ok || !validKey(name) && !grantID.MatchString(name) {
 			continue
 		}
 		var v T
@@ -150,7 +150,7 @@ func (f *files) grant(bucket, id string) (Grant, bool, error) {
 	return g, err == nil, err
 }
 
-func (f *files) grants(bucket string) ([]GrantRecord, error) {
+func (f *files) grants(bucket string) ([]TokenRecord, error) {
 	if _, err := os.Stat(filepath.Join(f.dir, bucket)); err != nil {
 		return nil, err
 	}
@@ -158,9 +158,9 @@ func (f *files) grants(bucket string) ([]GrantRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []GrantRecord
+	var out []TokenRecord
 	for i, g := range gs {
-		out = append(out, GrantRecord{ID: names[i], Grant: g})
+		out = append(out, TokenRecord{ID: names[i], Grant: g})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
 	return out, nil
@@ -172,6 +172,163 @@ func (f *files) deleteGrant(bucket, id string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (f *files) signInPath(id string) string {
+	return filepath.Join(f.dir, "grants", id+".json")
+}
+
+func (f *files) putSignIn(g GrantRecord) error {
+	return f.write(f.signInPath(g.ID), g)
+}
+
+func (f *files) signIn(id string) (GrantRecord, bool, error) {
+	var g GrantRecord
+	err := read(f.signInPath(id), &g)
+	if errors.Is(err, os.ErrNotExist) {
+		return g, false, nil
+	}
+	return g, err == nil, err
+}
+
+func (f *files) signIns() ([]GrantRecord, error) {
+	entries, err := os.ReadDir(filepath.Join(f.dir, "grants"))
+	if err != nil {
+		return nil, err
+	}
+	var out []GrantRecord
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !grantID.MatchString(id) {
+			continue
+		}
+		g, ok, err := f.signIn(id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (f *files) touchSignIn(id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g, ok, err := f.signIn(id)
+	if err != nil || !ok {
+		return err
+	}
+	g.LastUsed = at
+	return f.write(f.signInPath(id), g)
+}
+
+func (f *files) putRefresh(id string, r Refresh) error {
+	return f.write(filepath.Join(f.dir, bucketRefresh, id+".json"), r)
+}
+
+func (f *files) refresh(id string) (Refresh, bool, error) {
+	var r Refresh
+	err := read(filepath.Join(f.dir, bucketRefresh, id+".json"), &r)
+	if errors.Is(err, os.ErrNotExist) {
+		return r, false, nil
+	}
+	return r, err == nil, err
+}
+
+func (f *files) rotateRefresh(id string, at time.Time) (Refresh, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok, err := f.refresh(id)
+	if err != nil || !ok || !r.Rotated.IsZero() {
+		return r, ok, err
+	}
+	now := r
+	now.Rotated = at
+	return r, true, f.putRefresh(id, now)
+}
+
+func (f *files) revokeSignIn(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	err := os.Remove(f.signInPath(id))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	errs := []error{}
+	for _, bucket := range []string{bucketTokens, bucketRefresh} {
+		f.each(bucket, func(path, grant string, _ time.Time) {
+			if grant == id {
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err)
+				}
+			}
+		})
+	}
+	return err == nil, errors.Join(errs...)
+}
+
+func (f *files) pruneSignIns(now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	live := map[string]bool{}
+	for _, bucket := range []string{bucketTokens, bucketRefresh} {
+		f.each(bucket, func(path, grant string, expires time.Time) {
+			if grant == "" {
+				return
+			}
+			if !now.Before(expires) {
+				_ = os.Remove(path)
+			} else {
+				live[grant] = true
+			}
+		})
+	}
+	entries, err := os.ReadDir(filepath.Join(f.dir, "grants"))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), ".json"); ok && grantID.MatchString(id) && !live[id] {
+			_ = os.Remove(f.signInPath(id))
+		}
+	}
+	return nil
+}
+
+func (f *files) grantOf(bucket, id string) (string, bool, error) {
+	var rec struct {
+		Grant string `json:"grant"`
+	}
+	err := read(filepath.Join(f.dir, bucket, id+".json"), &rec)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	return rec.Grant, err == nil && rec.Grant != "", err
+}
+
+// each calls fn with every record under bucket naming a grant: its path,
+// grant id and expiry.
+func (f *files) each(bucket string, fn func(path, grant string, expires time.Time)) {
+	entries, err := os.ReadDir(filepath.Join(f.dir, bucket))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !validKey(name) {
+			continue
+		}
+		path := filepath.Join(f.dir, bucket, e.Name())
+		var rec struct {
+			Grant   string    `json:"grant"`
+			Expires time.Time `json:"expires"`
+		}
+		if read(path, &rec) == nil {
+			fn(path, rec.Grant, rec.Expires)
+		}
+	}
 }
 
 func (f *files) putCode(id string, c Code) error {

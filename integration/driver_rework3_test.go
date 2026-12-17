@@ -20,6 +20,7 @@ import (
 // launched: the probe reads a marker relative to the session's worktree,
 // so probing from the control checkout would call a live writer gone.
 func TestARestartedDriverProbesAManagerSessionWhereItRuns(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	id := x.story(t, "survives a restart under the manager", "hang")
 	first := x.inProcess(t, nil)
@@ -73,6 +74,7 @@ func stateWhy(s *factory.State, id string, epoch uint64) string {
 // session stopped, and dispatches only after the first start has ended
 // and its session was stopped.
 func TestADetachedStartInFlightFencesItsReplacement(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	id := x.story(t, "slow manager", "hang")
 	block := filepath.Join(x.agentDir, "manager-block")
@@ -84,7 +86,8 @@ func TestADetachedStartInFlightFencesItsReplacement(t *testing.T) {
 		r := s.Items[id].Run
 		return r != nil && r.State == factory.RunStarting
 	})
-	time.Sleep(200 * time.Millisecond)
+	// The manager is inside its start, blocked on manager-block.
+	waitFor(t, "the manager's start", a.log.String, func() bool { return exists(filepath.Join(x.agentDir, "manager-entered")) })
 	b := x.inProcess(t, nil)
 	b.skew.Store(int64(2 * factory.LeaseSeconds * time.Second))
 	ctxB, cancelB := context.WithCancel(context.Background())
@@ -138,6 +141,7 @@ while [ ! -f "$dir/end" ]; do sleep 0.05; done
 // waits until the harness ends; what the harness wrote meanwhile is then
 // found and waited on as well.
 func TestALaunchedInteractiveSessionFencesTheDriver(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "steered by a person", "")
 	x.toCode(t)
@@ -192,6 +196,7 @@ func TestALaunchedInteractiveSessionFencesTheDriver(t *testing.T) {
 // yields its slot to the review its presentation needs: it is stopped
 // before the reviewer is launched, for both launchers.
 func TestALingeringPerformerYieldsItsSlotToTheReview(t *testing.T) {
+	t.Parallel()
 	for _, manager := range []bool{false, true} {
 		t.Run(map[bool]string{false: "headless", true: "manager"}[manager], func(t *testing.T) {
 			x := driverRepo(t, manager)
@@ -217,6 +222,7 @@ func TestALingeringPerformerYieldsItsSlotToTheReview(t *testing.T) {
 // presents and is returned at once; the sweep reads the driver's owned
 // session while the start is still being published (run under -race).
 func TestAFastAgentUnderASlowManagerAcknowledgement(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, true)
 	writeFile(t, filepath.Join(x.agentDir, "manager-delay"), "6")
 	id := x.story(t, "fast agent", "broken-once")

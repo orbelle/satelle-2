@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ type Discovery struct {
 	Issuer                string
 	AuthorizationEndpoint string
 	TokenEndpoint         string
+	RevocationEndpoint    string // RFC 7009; empty when not advertised
 	// DeviceAuthorizationEndpoint is RFC 8628's, empty when the
 	// authorization server offers no device sign-in.
 	DeviceAuthorizationEndpoint string
@@ -124,6 +126,7 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		Issuer                string   `json:"issuer"`
 		AuthorizationEndpoint string   `json:"authorization_endpoint"`
 		TokenEndpoint         string   `json:"token_endpoint"`
+		RevocationEndpoint    string   `json:"revocation_endpoint"`
 		DeviceEndpoint        string   `json:"device_authorization_endpoint"`
 		Methods               []string `json:"code_challenge_methods_supported"`
 	}
@@ -136,12 +139,16 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 	if !slices.Contains(as.Methods, "S256") {
 		return d, errors.New("the authorization server does not support PKCE S256")
 	}
-	for _, e := range []string{as.AuthorizationEndpoint, as.TokenEndpoint} {
+	endpoints := []string{as.AuthorizationEndpoint, as.TokenEndpoint}
+	if as.RevocationEndpoint != "" {
+		endpoints = append(endpoints, as.RevocationEndpoint)
+	}
+	for _, e := range endpoints {
 		if _, err := CheckLoginURL(e); err != nil {
 			return d, fmt.Errorf("authorization server endpoint: %w", err)
 		}
 	}
-	d.AuthorizationEndpoint, d.TokenEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint
+	d.AuthorizationEndpoint, d.TokenEndpoint, d.RevocationEndpoint = as.AuthorizationEndpoint, as.TokenEndpoint, as.RevocationEndpoint
 	if as.DeviceEndpoint != "" {
 		if _, err := CheckLoginURL(as.DeviceEndpoint); err != nil {
 			return d, fmt.Errorf("authorization server endpoint: %w", err)
@@ -160,7 +167,52 @@ type Login struct {
 	Open func(authorizeURL string) error
 	// Timeout bounds the wait for the browser; 5 minutes when zero.
 	Timeout time.Duration
+	// Host labels the grant (hub grants ls shows it); the hostname when empty.
+	Host string
+	// Progress receives the wait's messages: when it starts, that the
+	// browser must run on this machine and the time limit; with Remind,
+	// the time left once a minute. Nil writes nothing.
+	Progress io.Writer
+	// Remind adds the once-a-minute lines; the CLI sets it only when
+	// stderr is a terminal.
+	Remind bool
+	// Clock times the reminders; the real clock when nil.
+	Clock Clock
 }
+
+// Clock is the time source of the sign-in wait's reminders.
+type Clock interface {
+	Now() time.Time
+	// Ticker returns a channel that receives every d, and its stop.
+	Ticker(d time.Duration) (<-chan time.Time, func())
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// ShortDuration renders d without trailing zero units: 5m, 90s, 1h30m.
+func ShortDuration(d time.Duration) string {
+	if d >= time.Second {
+		d = d.Round(time.Second)
+	}
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// ErrSignInCancelled is a sign-in wait ended by its context (Ctrl-C).
+var ErrSignInCancelled = errors.New("sign-in cancelled")
 
 func randomString() (string, error) {
 	var b [32]byte
@@ -285,22 +337,65 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	wait, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	var res callbackResult
-	select {
-	case res = <-cb.done:
-	case <-wait.Done():
-		if ctx.Err() != nil {
-			return Credential{}, fmt.Errorf("sign-in not completed: %w", ctx.Err())
-		}
-		return Credential{}, fmt.Errorf("sign-in not completed: the browser did not reach this machine's loopback callback within %s; "+
-			"to sign in from a machine whose browser is elsewhere, run satelle login %s --device", timeout, HubURL(l.Hub))
+	res, err := l.wait(ctx, cb.done, timeout, ln.Addr().String())
+	if err != nil {
+		return Credential{}, err
 	}
 	if res.err != nil {
 		return Credential{}, res.err
 	}
-	return exchange(ctx, c, d, res.code, verifier, redirect)
+	host := l.Host
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	return exchange(ctx, c, d, res.code, verifier, redirect, host)
+}
+
+// wait waits for the loopback callback, at most timeout. It tells Progress
+// that the browser must run on this machine and the time limit, and with
+// Remind the time left once a minute.
+func (l Login) wait(ctx context.Context, done <-chan callbackResult, timeout time.Duration, callback string) (callbackResult, error) {
+	clock := l.Clock
+	if clock == nil {
+		clock = realClock{}
+	}
+	say := func(format string, args ...any) {
+		if l.Progress != nil {
+			fmt.Fprintf(l.Progress, format, args...)
+		}
+	}
+	// The deadline and the ticker are fixed before the start message, so a
+	// reader that acts on that message (a clock moved on) cannot shift them.
+	deadline := clock.Now().Add(timeout)
+	var tick <-chan time.Time
+	if l.Remind && l.Progress != nil {
+		c, stop := clock.Ticker(time.Minute)
+		defer stop()
+		tick = c
+	}
+	say("Waiting for the browser: it must run on this machine, as sign-in returns to %s.\n"+
+		"Waiting up to %s; press Ctrl-C to cancel.\n", callback, ShortDuration(timeout))
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		select {
+		case res := <-done:
+			return res, nil
+		case <-tick:
+			if left := deadline.Sub(clock.Now()); left > 0 {
+				say("Still waiting for the browser: %s left.\n", ShortDuration(left))
+			}
+		case <-wait.Done():
+			if err := ctx.Err(); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return callbackResult{}, ErrSignInCancelled
+				}
+				return callbackResult{}, fmt.Errorf("sign-in not completed: %w", err)
+			}
+			return callbackResult{}, fmt.Errorf("sign-in not completed within %s: no browser reached this machine; "+
+				"use satelle login %s --device if the browser is elsewhere", ShortDuration(timeout), HubURL(l.Hub))
+		}
+	}
 }
 
 // shutdownLoopback stops the loopback listener gracefully: it lets an
@@ -314,40 +409,43 @@ func shutdownLoopback(srv *http.Server) {
 	}
 }
 
-func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect string) (Credential, error) {
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {code},
-		"code_verifier": {verifier},
-		"redirect_uri":  {redirect},
-		"client_id":     {d.ClientID},
-		"resource":      {d.Resource},
-	}
-	tr, err := postToken(ctx, c, d.TokenEndpoint, form)
-	if err != nil {
-		return Credential{}, err
-	}
-	if tr.Error != "" {
-		return Credential{}, fmt.Errorf("token request refused: %s %s", tr.status, tr.Error)
-	}
-	return tr.credential(d.Resource, KindPerson)
+// TokenError is an OAuth error answer of the token endpoint.
+type TokenError struct {
+	Status      string
+	Code        string
+	Description string
 }
 
-// tokenReply is a token endpoint's answer, successful or an error.
+func (e *TokenError) Error() string {
+	msg := "token request refused: " + e.Status + " " + e.Code
+	if e.Description != "" {
+		msg += ": " + e.Description
+	}
+	return msg
+}
+
+// tokenReply is the token endpoint's answer.
 type tokenReply struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in"`
-	Principal   string `json:"principal"`
-	Kind        string `json:"kind"`
-	Host        string `json:"host"`
-	Error       string `json:"error"`
-	status      string
+	AccessToken  string `json:"access_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+	RefreshToken string `json:"refresh_token"`
+	Principal    string `json:"principal"`
+	Kind         string `json:"kind"` // person or device
+	Host         string `json:"host"` // a device grant's host label
 }
 
-// postToken posts form to the token endpoint. An OAuth error reply comes
-// back with Error set and no Go error.
-func postToken(ctx context.Context, c *http.Client, endpoint string, form url.Values) (tokenReply, error) {
+// expiry is when the access token lapses; zero when the reply names none.
+func (tr tokenReply) expiry() time.Time {
+	if tr.ExpiresIn <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
+}
+
+// tokenRequest posts form to the token endpoint and returns a bearer
+// reply, or a *TokenError for an OAuth error answer.
+func tokenRequest(ctx context.Context, c *http.Client, endpoint string, form url.Values) (tokenReply, error) {
 	var tr tokenReply
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -360,30 +458,58 @@ func postToken(ctx context.Context, c *http.Client, endpoint string, form url.Va
 		return tr, fmt.Errorf("token request: %w", err)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tr); err != nil {
+	var out struct {
+		tokenReply
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
 		return tr, fmt.Errorf("token request: %s: invalid reply", resp.Status)
 	}
-	tr.status = resp.Status
-	if resp.StatusCode != http.StatusOK && tr.Error == "" {
-		return tr, fmt.Errorf("token request refused: %s", resp.Status)
+	if resp.StatusCode != http.StatusOK || out.Error != "" {
+		desc := strings.ToValidUTF8(out.Description, "?")
+		if len(desc) > 200 {
+			desc = desc[:200]
+		}
+		return tr, &TokenError{Status: resp.Status, Code: out.Error, Description: desc}
+	}
+	tr = out.tokenReply
+	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
+		return tr, errors.New("token request: no bearer token in the reply")
 	}
 	return tr, nil
 }
 
-// credential is the hubs.toml entry of a successful reply.
-func (tr tokenReply) credential(resource, kind string) (Credential, error) {
-	if tr.AccessToken == "" || !strings.EqualFold(tr.TokenType, "bearer") {
-		return Credential{}, errors.New("token request: no bearer token in the reply")
+func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect, host string) (Credential, error) {
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {redirect},
+		"client_id":     {d.ClientID},
+		"resource":      {d.Resource},
 	}
+	if host != "" {
+		form.Set("host_label", host)
+	}
+	tr, err := tokenRequest(ctx, c, d.TokenEndpoint, form)
+	if err != nil {
+		return Credential{}, err
+	}
+	return tr.credential(d.Resource, KindPerson)
+}
+
+// credential is the hubs.toml entry of a successful reply for a grant of
+// kind.
+func (tr tokenReply) credential(resource, kind string) (Credential, error) {
 	if tr.Principal == "" {
 		return Credential{}, errors.New("signed in, but this account is " + ErrNotMember.Error())
 	}
 	if tr.Kind != "" && tr.Kind != kind {
 		return Credential{}, fmt.Errorf("token request: a grant of kind %q, want %q", tr.Kind, kind)
 	}
-	cred := Credential{Resource: resource, Principal: tr.Principal, Kind: kind, Host: tr.Host, AccessToken: tr.AccessToken}
-	if tr.ExpiresIn > 0 {
-		cred.Expires = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
-	}
-	return cred, nil
+	return Credential{
+		Resource: resource, Principal: tr.Principal, Kind: kind, Host: tr.Host,
+		AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken, Expires: tr.expiry(),
+	}, nil
 }

@@ -16,9 +16,11 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/worktree"
+	"golang.org/x/term"
 )
 
-const loginUsage = "usage: satelle login [URL] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL]"
+const loginUsage = "usage: satelle login [URL] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
 
 // splitURL takes an optional leading URL argument, so flags may follow it.
 func splitURL(args []string) (string, []string) {
@@ -59,7 +61,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	} else if fs.NArg() != 0 {
 		return errors.New(loginUsage)
 	}
-	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *ca != "" || *device) {
+	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device) {
 		return errors.New(loginUsage)
 	}
 	project, settings, err := checkoutHub()
@@ -71,17 +73,26 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 			return errors.New("name the hub: satelle " + op + " URL (this checkout has joined none)")
 		}
 		raw = settings.Hub
-		if *ca == "" {
-			*ca = settings.CA
-		}
 	}
 	url := hub.HubURL(raw)
+	// The checkout's hub keeps the private CA it was joined with.
+	if *ca == "" && settings.Hub != "" && hub.HubURL(settings.Hub) == url {
+		*ca = settings.CA
+	}
 	if op == "logout" {
+		// The entry goes first, so a hub that cannot be reached never keeps
+		// it; the grant is then revoked at the hub (RFC 7009).
 		c, err := hub.RemoveCredential(hub.ResourceOf(url), *as)
 		if err != nil {
 			return refused(err)
 		}
 		fmt.Printf("Signed out of %s (%s)\n", url, c.Principal)
+		if err := hub.RevokeCredential(ctx, c, url, *ca); err != nil {
+			fmt.Fprintf(os.Stderr, "satelle: server-side revocation was not confirmed: %v\n"+
+				"satelle: the hubs.toml entry is deleted; revoke the grant from another sign-in with satelle hub grants rm\n", err)
+			return nil
+		}
+		fmt.Println("The hub revoked this sign-in's grant")
 		return nil
 	}
 	if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
@@ -101,14 +112,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 			fmt.Fprint(os.Stderr, devicePrompt(url, p))
 		}}.Run(ctx)
 	} else {
-		cred, err = hub.Login{Hub: url, CA: *ca, Open: func(authorize string) error {
-			fmt.Fprintf(os.Stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
-			fmt.Fprintf(os.Stderr, "If the browser is on another machine, run satelle login %s --device instead.\n\n", url)
-			if !*noBrowser {
-				openBrowser(authorize)
-			}
-			return nil
-		}}.Run(ctx)
+		cred, err = browserLogin(url, *ca, *noBrowser, os.Stderr, term.IsTerminal(int(os.Stderr.Fd()))).Run(ctx)
 	}
 	if err != nil {
 		return refused(err)
@@ -138,10 +142,90 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	if err := checkJoinPaths(dir); err != nil {
 		return err
 	}
-	if err := replica.JoinLogin(ctx, dir, url, cred.AccessToken, *ca); err != nil {
+	if err := replica.JoinLogin(ctx, dir, url, cred.Principal, *ca); err != nil {
 		return fmt.Errorf("signed in, but joining this checkout failed: %w", err)
 	}
 	return printSync(dir)
+}
+
+// whoamiCommand is satelle whoami [URL] (SPEC 17.3): the hub URL, and the
+// principal, its kind and roles as the hub sees this checkout's credential
+// (or, with URL, the sign-in entry hubs.toml holds for it).
+func whoamiCommand(ctx context.Context, args []string, g globals) error {
+	raw, rest := splitURL(args)
+	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ca := fs.String("ca", "", "private CA certificate file")
+	if fs.Parse(rest) != nil || fs.NArg() > 1 || raw != "" && fs.NArg() != 0 {
+		return errors.New("usage: satelle whoami [URL] [--ca FILE]")
+	}
+	if raw == "" {
+		raw = fs.Arg(0)
+	}
+	var c *hub.Client
+	var url string
+	if raw != "" {
+		url = hub.HubURL(raw)
+		if _, err := hub.CheckLoginURL(url); err != nil {
+			return refused(err)
+		}
+		var err error
+		if c, _, err = hub.SignInClient(url, g.actor, *ca); err != nil {
+			return refused(err)
+		}
+	} else {
+		dir, err := runtimeDir(g)
+		if err != nil {
+			return err
+		}
+		if c, url, err = replica.Client(dir); err != nil {
+			return refused(err)
+		}
+	}
+	id, err := c.Whoami(ctx)
+	if err != nil {
+		return refused(err)
+	}
+	if g.actor != "" && g.actor != id.Principal {
+		return refused(errors.New("actor does not match hub token"))
+	}
+	roles := strings.Join(id.Roles, ", ")
+	if roles == "" {
+		roles = "(none)"
+	}
+	fmt.Printf("hub:        %s\nprincipal:  %s\nkind:       %s\nroles:      %s\ncredential: %s\n", url, id.Principal, id.Kind, roles, id.Credential)
+	return nil
+}
+
+// runtimeDir is this checkout's runtime directory: --dir, a story
+// worktree's control checkout, or the project's .satelle/runtime.
+func runtimeDir(g globals) (string, error) {
+	if g.dir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		if p, _, ok := worktree.ReadPointer(cwd); ok {
+			g.dir = filepath.Join(p.Project, "runtime")
+		}
+	}
+	dir, _, err := ledgerPaths(g.dir)
+	return dir, err
+}
+
+// browserLogin is the sign-in with a browser on this machine: it shows the
+// URL and the --device alternative, then says on stderr while it waits that
+// the browser must run here and how long is left (once a minute only when
+// stderr is a terminal).
+func browserLogin(url, ca string, noBrowser bool, stderr io.Writer, terminal bool) hub.Login {
+	return hub.Login{Hub: url, CA: ca, Progress: stderr, Remind: terminal, Open: func(authorize string) error {
+		fmt.Fprintf(stderr, "To sign in to %s, open this URL in a browser:\n\n    %s\n\n", url, authorize)
+		fmt.Fprintf(stderr, "If the browser is on another machine, run satelle login %s --device instead.\n\n", url)
+		if !noBrowser {
+			openBrowser(authorize)
+		}
+		return nil
+	}}
 }
 
 // devicePrompt is what satelle login --device prints: the host label, the

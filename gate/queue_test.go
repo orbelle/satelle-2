@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -482,5 +483,387 @@ func TestReviewSlotsBoundedAndSeparate(t *testing.T) {
 	paths, err := ReviewLockPaths(0)
 	if err != nil || len(paths) != 1 || paths[0] != filepath.Join(scope, "review-0.lock") {
 		t.Fatalf("ReviewLockPaths(0) = %v, %v", paths, err)
+	}
+}
+
+// trainTickets lists the train-class tickets of the default slot's queue.
+func trainTickets(t *testing.T) []Queued {
+	t.Helper()
+	q, err := Queue(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Queued
+	for _, e := range q {
+		if e.Priority == PriorityTrain {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// AC1 (sto_6edba8de): a train waiter that gave up at its bound keeps a
+// place that story waiters cannot pass: the slot released while it is away
+// stays free for it, and on return it takes the slot before every story
+// queued meanwhile, which follow in arrival order.
+func TestAKeptTrainPlaceHoldsTheSlotAgainstStories(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := Ticket{Priority: PriorityTrain, Key: "cnd_a@failed-without-sto_b"}
+	if _, err := AcquireTicket(t.Context(), probe, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("the probe behind a held slot: %v, want %v", err, ErrQueueWait)
+	}
+	var mu sync.Mutex
+	var got []string
+	var wg sync.WaitGroup
+	take := func(name string, tk Ticket) {
+		defer wg.Done()
+		slot, err := AcquireTicket(t.Context(), tk, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		mu.Lock()
+		got = append(got, name)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		slot.Close()
+	}
+	for i, name := range []string{"story-1", "story-2", "story-3"} {
+		wg.Add(1)
+		go take(name, Ticket{Key: "sto_" + name + "@rev"})
+		until(t, name+" queued", func() bool { return live(t) >= i+1 })
+	}
+	held.Close() // the slow check ends while the probe is away
+	// Not a poll: a window in which no story check may take the slot.
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	early := slices.Clone(got)
+	mu.Unlock()
+	if len(early) != 0 {
+		t.Fatalf("AC1: stories %v took the slot the probe keeps its place for", early)
+	}
+	wg.Add(1)
+	go take("probe", probe)
+	wg.Wait()
+	if strings.Join(got, ",") != "probe,story-1,story-2,story-3" {
+		t.Fatalf("AC1: served %v, want the probe before every story", got)
+	}
+	// A kept place of the same class is still skipped: a train waiter
+	// never idles the slot for another train waiter that is away.
+	held, err = Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "cnd_a@x"}, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatal(err)
+	}
+	held.Close()
+	other, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "cnd_b@y"}, time.Second)
+	if err != nil {
+		t.Fatalf("a train waiter waited behind another train's kept place: %v", err)
+	}
+	other.Close()
+}
+
+// AC2 (sto_6edba8de): a suite run under WithQueueKey keeps one place by
+// that key while its revision changes between attempts (a probe rebuilt on
+// every sweep): the same ticket, at the same place, ahead of a later train
+// waiter.
+func TestAQueueKeyKeepsOnePlaceAcrossRevisions(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	prev := QueueWait
+	QueueWait = 50 * time.Millisecond
+	t.Cleanup(func() { QueueWait = prev })
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	f := &factory.Factory{Dir: t.TempDir()}
+	it := &factory.Item{ID: "cnd_a"}
+	ctx := WithQueueKey(WithPriority(t.Context(), PriorityTrain), "cnd_a@failed-without-sto_b")
+	if QueueKeyOf(ctx) != "cnd_a@failed-without-sto_b" || QueueKeyOf(t.Context()) != "" {
+		t.Fatal("AC2: the queue key is not carried by the context")
+	}
+	suite := func(revision string) {
+		t.Helper()
+		results, err := executeSuite(ctx, f, "", it, []check{{name: "it"}}, factory.CheckResult{Result: "pass", Revision: revision})
+		if err != nil || len(results) != 1 || results[0].Cause != "queue" {
+			t.Fatalf("AC2: suite behind a held slot: %+v %v", results, err)
+		}
+	}
+	suite("1111111111111111111111111111111111111111")
+	first := trainTickets(t)
+	if len(first) != 1 || first[0].Live || first[0].Key != KeyDigest("cnd_a@failed-without-sto_b") || first[0].Kept.IsZero() {
+		t.Fatalf("AC2: the probe's kept ticket: %+v", first)
+	}
+	// A later train waiter arrives while the probe is away.
+	if _, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "cnd_z@rev"}, 20*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatal(err)
+	}
+	suite("2222222222222222222222222222222222222222") // rebuilt: another revision, the same key
+	again := trainTickets(t)
+	if len(again) != 2 || again[0].Name != first[0].Name || again[0].Seq != first[0].Seq {
+		t.Fatalf("AC2: the probe's ticket moved: before %+v, after %+v", first, again)
+	}
+}
+
+// AC3/AC1 (sto_6edba8de): Reserve keeps places for waiters that have not
+// asked yet, in order, ahead of story waiters; each claims its own place
+// when it asks; Forget gives up a place no waiter will take.
+func TestReserveKeepsPlacesAndForgetGivesThemUp(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain}); err == nil {
+		t.Fatal("an unkeyed reservation was accepted")
+	}
+	for _, key := range []string{"p1", "p2"} {
+		if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Reserving again renews a place, never adds one.
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	q := trainTickets(t)
+	if len(q) != 2 || q[0].Key != KeyDigest("p1") || q[1].Key != KeyDigest("p2") {
+		t.Fatalf("reserved places: %+v", q)
+	}
+	// A story waiter waits behind the reserved places, though the slot is free.
+	if _, err := AcquireTicket(t.Context(), Ticket{Key: "sto_a@rev"}, 100*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("a story took the slot reserved for the probes: %v", err)
+	}
+	p1, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "p1"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1.Close()
+	if err := Forget(t.Context(), "", "p2"); err != nil {
+		t.Fatal(err)
+	}
+	if q := trainTickets(t); len(q) != 0 {
+		t.Fatalf("places left after the probes: %+v", q)
+	}
+	story, err := AcquireTicket(t.Context(), Ticket{Key: "sto_a@rev"}, time.Second)
+	if err != nil {
+		t.Fatalf("the story still waits once the probes are done: %v", err)
+	}
+	story.Close()
+}
+
+// AC4 (sto_6edba8de): SlotHolder names who holds the slot (its key and
+// class) while it is held, and nobody once it is released.
+func TestSlotHolderNamesTheHolder(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	if _, held, err := SlotHolder(t.Context(), ""); err != nil || held {
+		t.Fatalf("a slot never taken is held: %v %v", held, err)
+	}
+	slot, err := AcquireTicket(t.Context(), Ticket{Key: "sto_slow@rev"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, held, err := SlotHolder(t.Context(), "")
+	if err != nil || !held || h.Key != "sto_slow@rev" || h.Priority != PriorityStory || h.PID != os.Getpid() || h.Since.IsZero() {
+		t.Fatalf("AC4: holder %+v held %v: %v", h, held, err)
+	}
+	if s := h.String(); !strings.Contains(s, "sto_slow@rev") || !strings.Contains(s, "story class") {
+		t.Fatalf("AC4: holder named %q", s)
+	}
+	slot.Close()
+	if _, held, err := SlotHolder(t.Context(), ""); err != nil || held {
+		t.Fatalf("AC4: a released slot is still held: %v %v", held, err)
+	}
+	// Looking does not take the slot from a waiter.
+	again, err := AcquireTicket(t.Context(), Ticket{}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+}
+
+// AC1 (sto_6edba8de): reserving a place again renews its keep from now
+// where it stands, and leaves alone a place whose waiter waits on it.
+func TestAC1ReserveRenewsAKeptPlaceAndLeavesALiveOneAlone(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	prev := QueueKeep
+	QueueKeep = time.Minute
+	t.Cleanup(func() { QueueKeep = prev })
+	for _, key := range []string{"p1", "p2"} {
+		if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := trainTickets(t)
+	time.Sleep(20 * time.Millisecond)
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: "p2"}); err != nil {
+		t.Fatal(err)
+	}
+	after := trainTickets(t)
+	if len(after) != 2 || after[1].Name != before[1].Name || !after[1].Kept.After(before[1].Kept) || !after[0].Kept.Equal(before[0].Kept) {
+		t.Fatalf("AC1: renewing p2: before %+v after %+v", before, after)
+	}
+	slot, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "holder"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		f, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "p1"}, 5*time.Second)
+		if err == nil {
+			f.Close()
+		}
+		waiting <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if q := trainTickets(t); len(q) == 2 && q[0].Live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("p1's waiter never took its place")
+		}
+	}
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := trainTickets(t); len(q) != 2 || q[0].Name != before[0].Name || !q[0].Live {
+		t.Fatalf("AC1: reserving a live waiter's place changed the queue: %+v", q)
+	}
+	slot.Close()
+	if err := <-waiting; err != nil {
+		t.Fatal(err)
+	}
+	if q := trainTickets(t); len(q) != 1 || q[0].Name != before[1].Name {
+		t.Fatalf("AC1: after p1 took the slot: %+v", q)
+	}
+}
+
+// AC2 (sto_b1a7c304): a context scoped with WithSlotDir takes its check and
+// review slots in its own directory, so two embedded drivers in one process
+// (parallel tests) never wait on each other's slots, while the process
+// scope (SATELLE_GATE_LOCK) is left as it is.
+func TestWithSlotDirIsolatesSlotsWithinAProcess(t *testing.T) {
+	process := t.TempDir()
+	t.Setenv(LockDirEnv, process)
+	a, b := t.TempDir(), t.TempDir()
+	ctxA, ctxB := WithSlotDir(t.Context(), a), WithSlotDir(t.Context(), b)
+	if WithSlotDir(t.Context(), " ") != t.Context() {
+		t.Fatal("an empty slot dir changed the context")
+	}
+
+	// Every review slot of scope a is held: scope b and the process scope
+	// still admit a review at once, and a third review in a queues.
+	var held []*os.File
+	defer func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}()
+	for range 2 {
+		slot, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, slot)
+	}
+	if _, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("third review in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	for name, ctx := range map[string]context.Context{"scope b": ctxB, "process scope": t.Context()} {
+		slot, err := AcquireReviewWithin(ctx, 1, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("%s waited on scope a's review slots: %v", name, err)
+		}
+		held = append(held, slot)
+	}
+
+	// The host check slot likewise: held in a, free in b.
+	host, err := AcquireWithin(ctxA, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held = append(held, host)
+	if _, err := AcquireWithin(ctxA, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("second check in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	other, err := AcquireResourceWithin(ctxB, "", 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("scope b waited on scope a's check slot: %v", err)
+	}
+	held = append(held, other)
+
+	for dir, want := range map[string][]string{
+		a:       {"gate.lock", "review-0.lock", "review-1.lock"},
+		b:       {"gate.lock", "review-0.lock"},
+		process: {"review-0.lock"},
+	} {
+		for _, name := range want {
+			if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+				t.Errorf("%s not in its scope %s: %v", name, dir, err)
+			}
+		}
+	}
+	if path, err := LockPath(); err != nil || path != filepath.Join(process, "gate.lock") {
+		t.Fatalf("LockPath = %q, %v: the process scope moved", path, err)
+	}
+}
+
+func TestAC4QueuedSuitesKeepArrivalOrderBehindTheTrain(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireTicket(t.Context(), Ticket{Key: "sto_a@rev"}, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("AC4: the first suite's wait: %v, want %v", err, ErrQueueWait)
+	}
+	queued := make(chan string, 1)
+	var mu sync.Mutex
+	var order []string
+	running := 0
+	overlap := false
+	var wg sync.WaitGroup
+	for _, w := range []struct {
+		name string
+		t    Ticket
+	}{
+		{"later", Ticket{Key: "sto_b@rev"}},
+		{"returning", Ticket{Key: "sto_a@rev"}},
+		{"train", Ticket{Priority: PriorityTrain, Key: "cnd_c@rev"}},
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx := WithQueued(t.Context(), func() { queued <- w.name })
+			slot, err := AcquireTicket(ctx, w.t, 0)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			order = append(order, w.name)
+			running++
+			overlap = overlap || running > 1
+			mu.Unlock()
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			running--
+			mu.Unlock()
+			slot.Close()
+		}()
+		if got := <-queued; got != w.name {
+			t.Fatalf("AC4: %s reported its place, want %s", got, w.name)
+		}
+	}
+	held.Close()
+	wg.Wait()
+	if strings.Join(order, ",") != "train,returning,later" {
+		t.Fatalf("AC4: served %v, want train,returning,later", order)
+	}
+	if overlap {
+		t.Fatal("AC4: two suites held one slot at once")
 	}
 }
