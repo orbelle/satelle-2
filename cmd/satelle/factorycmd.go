@@ -252,6 +252,7 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
 	out = append(out, h.programChecks()...)
+	out = append(out, h.orchestratorChecks()...)
 	out = append(out, h.binaryCheck())
 	out = append(out, h.v1Checks()...)
 	out = append(out, h.hubChecks(ctx)...)
@@ -867,6 +868,9 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 	}
 	if h.state != nil && h.state.Policy == nil {
 		out = append(out, "satelle policy apply main   the owner applies the first policy")
+	}
+	if grant, missing := orchestratorGrant(h.state); missing {
+		out = append(out, orchestratorStep(grant))
 	}
 	u := "$USER"
 	if cur, err := user.Current(); err == nil {

@@ -43,6 +43,7 @@ type setupRun struct {
 	person  bool
 	left    []string
 	refusal error
+	ask     func(string) bool
 }
 
 func (r *setupRun) report(step, result, detail string) {
@@ -81,7 +82,7 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	if err != nil {
 		return err
 	}
-	r := &setupRun{ctx: ctx, g: g, root: root, clone: clone, h: h}
+	r := &setupRun{ctx: ctx, g: g, root: root, clone: clone, h: h, ask: stdinAsker()}
 	if r.programsMissing() {
 		return exitStatus(1)
 	}
@@ -99,6 +100,7 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 		}
 		r.principals()
 		r.applyPolicy()
+		r.orchestrator()
 		if err := r.reopen(); err != nil {
 			return err
 		}
