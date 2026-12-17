@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -290,6 +291,7 @@ type Factory struct {
 	// factory/storetest). Nil in production.
 	EventClock func() time.Time
 	Entropy    io.Reader
+	Blobs      blobstore.Store
 	// sealAt is the seal version a transaction writes; 0 is SealVersion.
 	// Tests set 1 to measure and keep a seal 1 ledger.
 	sealAt int
