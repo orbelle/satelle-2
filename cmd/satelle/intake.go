@@ -54,7 +54,7 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 	}
 	st.Source = storySource(project, path)
 	st.Superseding, st.Park = superseding, park
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 	if st.ID == "" {
 		return refused(fmt.Errorf("%s carries no id; story revise revises the story its id names (satelle story export ID --out FILE writes it)", path))
 	}
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}

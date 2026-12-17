@@ -62,7 +62,7 @@ func askCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -83,6 +83,9 @@ func answerCommand(args []string, g globals) error {
 	const use = "usage: satelle answer REQ ANSWER [--receipt R]"
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(errors.New("answering is a person's act; SATELLE_ITEM is set, so this is not an operator (SPEC 15.4)"))
+	}
+	if err := personAct("answering", "a person with role operator"); err != nil {
+		return err
 	}
 	var req, answer, receipt string
 	for i := 0; i < len(args); i++ {
@@ -197,7 +200,7 @@ func faultCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
