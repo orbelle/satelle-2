@@ -9,6 +9,15 @@ settleable by a workflow route or delegated remedy? a waiver of a gate (refused:
 duplicate? an approval in disguise? Only forwarded requests reach the operator. Quota and lock errors are waits,
 never requests.
 
+The day-to-day flow is not a request. An agent principal with role orchestrator runs park, unpark, resume,
+return, story new, story cancel --superseded-by, and land and policy apply for an item whose every gated
+station passed on the reviewed revision, recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did
+not perform or review. A held or
+superseded story never waits for the owner to type a command. What stays with the owner (a person with role
+owner) is trust: principal add and any other grant, policy apply with no item at its apply station, story
+cancel with no superseding story, story close and done, and advisory accept. An orchestrator refused one of
+these asks for it through the cord. satelle help commands names each command's least role.
+
 FORMAT (.satelle/requests.toml; the screener roster lives in agents.toml)
 
 ~~~toml
@@ -45,9 +54,9 @@ RECOVERY
 A held story waits for a person; satelle show ITEM prints its recovery. Parked, not-built, launch and
 infrastructure holds and held train candidates are released by satelle unpark ITEM. A story held for rounds,
 a rebase conflict, abandonment or a check wait past its bound is released by satelle resume ITEM --why REASON
-[--to STATION] once its cause is fixed (a person with role owner): it is queued at the station it was held at,
+[--to STATION] once its cause is fixed (role orchestrator, or a person with role owner): it is queued at the station it was held at,
 or at an earlier station of its route, with that station's rounds reset, and item.resume records the hold, the
-station, the person and the reason. For a rebase hold, merge main into the story branch in its worktree,
+station, the principal and the reason. For a rebase hold, merge main into the story branch in its worktree,
 resolve the conflicts and push the branch first: resume refuses while the branch still conflicts with main,
 naming the files, and otherwise records the pushed tip as the one the rebase station updates from.
 

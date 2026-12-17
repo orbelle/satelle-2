@@ -190,15 +190,15 @@ func TestAC4ResumeRefusesAnUnheldParkedOrLeasedStory(t *testing.T) {
 	}
 }
 
-func TestAC5ResumeIsAnOwnersAct(t *testing.T) {
+func TestAC5ResumeNeedsAnOwnerOrAnOrchestrator(t *testing.T) {
 	f, id := roundsHeld(t)
 	if err := f.AddPrincipal("bob", "alice", kernel.Principal{Person: true, Roles: []string{"operator"}}); err != nil {
 		t.Fatal(err)
 	}
 	before := len(snap(t, f).Events)
 	for _, c := range []struct{ actor, why, want string }{
-		{"alice", "x", "lacks role owner"},
-		{"claude", "x", "is an agent"},
+		{"alice", "x", "not a person with role owner"},
+		{"claude", "x", "(an agent) lacks role orchestrator"},
 		{"mallory", "x", "not declared"},
 		{"bob", "  ", "names why"},
 	} {

@@ -49,7 +49,7 @@ func storyFlags(args []string, use string, names ...string) (string, map[string]
 // person's acts, never an agent session's.
 func personOnly(act string) error {
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(fmt.Errorf("%s is a person's act; SATELLE_ITEM is set, so this is not an operator", act))
+		return refused(fmt.Errorf("%s runs outside a lease; SATELLE_ITEM is set, so this session works an item", act))
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func storyClose(args []string, g globals) error {
 	if project == "" {
 		return refused(errors.New("story close needs the control repository, to find the member's checkout: run it inside the repository whose .satelle/ holds satelle.toml"))
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -145,7 +145,7 @@ func storyCancel(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
