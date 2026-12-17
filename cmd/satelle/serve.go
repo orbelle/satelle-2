@@ -117,11 +117,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return appliedSource(control, rev, nil, &harnessCommitted)
 	}
 	d.Applied = func(rep factory.ApplyReport) {
-		if harnessCommitted {
-			afterApplyHarness(control, rep.Revision, os.Stdout)
-		} else {
-			regenerateHarness(control, os.Stdout)
-		}
+		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
 	}
 	if !*once {
 		// [driver] reload decides, between sweeps, whether this process

@@ -104,5 +104,5 @@ escape is not built: the hooks honour a person's escape already in the ledger, b
 hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
 that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story
 worktree install generates from the worktree's policy, satelle validate refuses harness drift, and satelle policy
-apply never writes them in the control checkout (it refuses a drifted revision). Only a blank install's manifest,
-at the first apply, is still regenerated in place.
+apply never writes them in the control checkout (it refuses a drifted revision, and reports stale tracked files, such
+as a blank install's at the first apply, with the process story route). Only untracked files are regenerated in place.

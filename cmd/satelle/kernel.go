@@ -407,12 +407,17 @@ func policyCommand(args []string, g globals) error {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
 	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
-	if harnessCommitted {
-		afterApplyHarness(repo, rep.Revision, os.Stdout)
-	} else {
-		regenerateHarness(repo, os.Stdout)
-	}
+	harnessApplied(repo, rep.Revision, harnessCommitted, os.Stdout)
 	return nil
+}
+
+func harnessApplied(repo, rev string, committed bool, w io.Writer) {
+	switch {
+	case committed:
+		afterApplyHarness(repo, rev, w)
+	case !staleHarness(repo, rev, w):
+		regenerateHarness(repo, w)
+	}
 }
 
 func viaNote(via string) string {

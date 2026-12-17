@@ -227,7 +227,7 @@ func Install(o InstallOptions) (InstallResult, error) {
 	if err != nil {
 		return res, err
 	}
-	g, err := render(settings, manifest, o.Policy, o.Origin, res.Settings, res.Manifest)
+	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest)
 	if err != nil {
 		return res, err
 	}
@@ -270,11 +270,11 @@ type Generated struct {
 // again gives the same bytes. That is what lets a process story commit the
 // files with the policy they were generated from, and validate and policy
 // apply check them (Drift).
-func Render(settings, manifest []byte, p *policy.Policy, origin string) (Generated, error) {
-	return render(settings, manifest, p, origin, SettingsFile, ManifestFile)
+func Render(settings, manifest []byte, p *policy.Policy) (Generated, error) {
+	return render(settings, manifest, p, SettingsFile, ManifestFile)
 }
 
-func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, manifestName string) (Generated, error) {
+func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string) (Generated, error) {
 	var g Generated
 	cfg, err := parseSettings(settings, settingsName)
 	if err != nil {
@@ -303,7 +303,7 @@ func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, m
 		m.Hooks = append(m.Hooks, ManifestHook{Event: ev, Command: cmd})
 	}
 	if p != nil {
-		rules, err := Generate(p, origin)
+		rules, err := Generate(p, PolicyOrigin(p))
 		if err != nil {
 			return g, fmt.Errorf("auto-mode generation failed: %w", err)
 		}
@@ -350,7 +350,7 @@ func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, m
 // commit with the policy. checked is false when there is nothing to hold to
 // the policy: no manifest, or a blank install's (no policy has been generated
 // into it yet; the first apply generates it and the owner commits it).
-func Drift(settings, manifest []byte, p *policy.Policy, origin string) (drift []string, checked bool, err error) {
+func Drift(settings, manifest []byte, p *policy.Policy) (drift []string, checked bool, err error) {
 	m, err := parseManifest(manifest, ManifestFile)
 	if err != nil {
 		return []string{ManifestFile}, true, err
@@ -358,7 +358,7 @@ func Drift(settings, manifest []byte, p *policy.Policy, origin string) (drift []
 	if m == nil || m.Policy == "" {
 		return nil, false, nil
 	}
-	g, err := Render(settings, manifest, p, origin)
+	g, err := Render(settings, manifest, p)
 	if err != nil {
 		return nil, true, err
 	}
