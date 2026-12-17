@@ -152,6 +152,8 @@ func TestPostgresStoreContract(t *testing.T) { storetest.Contract(t, PG) }
 // states and chains.
 func TestParityFileAndPostgres(t *testing.T) { storetest.Parity(t, storetest.File, PG) }
 
+func TestAC5SeedRendersFromPostgres(t *testing.T) { storetest.Seed(t, PG) }
+
 // AC1: the migrations create the four tables with their keys, and record
 // their version; a second open applies nothing.
 func TestMigrationsCreateTheLedgerTables(t *testing.T) {

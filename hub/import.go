@@ -2,6 +2,8 @@ package hub
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -145,7 +147,8 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 	hash := sha256.New()
 	stream := io.TeeReader(body, hash)
 	tr := tar.NewReader(stream)
-	for {
+	parts := ledgerParts{format: 1, seen: map[string]bool{}}
+	for first := true; ; first = false {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -153,14 +156,29 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 		if err != nil {
 			return nil, err
 		}
-		limit := seedLimit(h.Name)
+		if first && h.Name == seedManifest && h.Typeflag == tar.TypeReg && h.Size <= maxManifest {
+			if parts.format, err = readManifest(tr); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		limit := seedLimit(h.Name, parts.format)
 		if h.Typeflag != tar.TypeReg || limit == 0 || h.Size > limit {
 			return nil, errors.New("invalid seed entry")
 		}
 		if rules.signIn() && !rules.TokenFiles && strings.HasPrefix(h.Name, "tokens/") {
 			return nil, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-dev with --token-files to import them")
 		}
+		if parts.format == SeedFormat && (h.Name == seedState || h.Name == seedEvents) {
+			if err := parts.read(h.Name, tr); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		path := filepath.Join(tmp, h.Name)
+		if h.Name == seedObservations {
+			path = factory.ObservationLogPath(tmp)
+		}
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return nil, err
 		}
@@ -180,6 +198,11 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 	if n, err := io.Copy(io.Discard, stream); err != nil || n != 0 || fmt.Sprintf("sha256:%x", hash.Sum(nil)) != sum {
 		return nil, errors.New("seed digest mismatch")
 	}
+	if parts.format == SeedFormat {
+		if err := parts.commit(tmp); err != nil {
+			return nil, err
+		}
+	}
 	state, err := factory.ReadSnapshot(tmp)
 	if err != nil {
 		return nil, err
@@ -189,6 +212,11 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 	}
 	if !state.Blank {
 		return nil, errors.New("not a kernel ledger")
+	}
+	if parts.format == SeedFormat {
+		if _, err := state.VerifyObservations(); err != nil {
+			return nil, fmt.Errorf("%s: %w", seedObservations, err)
+		}
 	}
 	tokens, err := os.ReadDir(filepath.Join(tmp, "tokens"))
 	if err != nil && !(rules.signIn() && errors.Is(err, os.ErrNotExist)) {
@@ -215,6 +243,99 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 	return state, nil
 }
 
+func readManifest(r io.Reader) (int, error) {
+	var m seedHeader
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return 0, fmt.Errorf("%s: %w", seedManifest, err)
+	}
+	if m.Format != SeedFormat {
+		return 0, fmt.Errorf("%s: seed format %d is not one this hub reads: 1 (no seed.json) or %d", seedManifest, m.Format, SeedFormat)
+	}
+	return m.Format, nil
+}
+
+type ledgerParts struct {
+	format int
+	seen   map[string]bool
+	state  *factory.State
+	events []factory.Event
+	head   factory.Head
+}
+
+func (p *ledgerParts) read(name string, r io.Reader) error {
+	if p.seen[name] {
+		return fmt.Errorf("the seed holds %s twice", name)
+	}
+	p.seen[name] = true
+	if name == seedEvents {
+		return p.readEvents(r)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	var s factory.State
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("%s: %w", seedState, err)
+	}
+	p.state = &s
+	return nil
+}
+
+func (p *ledgerParts) readEvents(r io.Reader) error {
+	lines := bufio.NewReaderSize(r, 1<<16)
+	for n := 1; ; n++ {
+		line, err := lines.ReadBytes('\n')
+		if err == io.EOF && len(line) == 0 {
+			return nil
+		}
+		if err == io.EOF {
+			return fmt.Errorf("%s line %d: incomplete (no newline)", seedEvents, n)
+		}
+		if err != nil {
+			return err
+		}
+		e, err := parseEventLine(line)
+		if err == nil {
+			err = factory.VerifyOnto(p.head, []factory.Event{e})
+		}
+		if err != nil {
+			return fmt.Errorf("%s line %d: %w", seedEvents, n, err)
+		}
+		p.events = append(p.events, e)
+		p.head = factory.Head{Seq: e.Sequence, Hash: e.Hash}
+	}
+}
+
+func parseEventLine(line []byte) (factory.Event, error) {
+	var ev Event
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ev); err != nil {
+		return factory.Event{}, err
+	}
+	e := ev.Envelope.Event(ev.Hash)
+	if canonical, err := eventLine(e); err != nil || !bytes.Equal(canonical, line) {
+		return factory.Event{}, errors.New("not one canonical event with its hash")
+	}
+	return e, nil
+}
+
+func (p *ledgerParts) commit(dir string) error {
+	switch {
+	case p.state == nil:
+		return fmt.Errorf("the format %d seed has no %s", SeedFormat, seedState)
+	case !p.seen[seedEvents]:
+		return fmt.Errorf("the format %d seed has no %s", SeedFormat, seedEvents)
+	}
+	if err := factory.CheckSealed(p.head, p.state); err != nil {
+		return fmt.Errorf("%s ends at event %d, and %s does not verify onto it: %w", seedEvents, p.head.Seq, seedState, err)
+	}
+	return factory.NewFileStore(dir).Commit(factory.Head{}, p.events, p.state)
+}
+
 // isOwner reports whether principal is a person with role owner.
 func isOwner(a kernel.Authority, principal string) bool {
 	p, ok := a[principal]
@@ -229,7 +350,7 @@ func publish(dir, tmp string) error {
 			return err
 		}
 	}
-	for _, sub := range []string{"tokens", "blobs", "."} {
+	for _, sub := range []string{"tokens", "blobs", "observations", "."} {
 		if err := hostfs.SyncDir(filepath.Join(tmp, sub)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
