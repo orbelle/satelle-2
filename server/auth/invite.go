@@ -105,7 +105,7 @@ func (s *Store) revokeMember(b Binding) error {
 	var errs []error
 	for _, g := range grants {
 		if g.actsAsBinding() && g.Account == b.Account || g.Kind == KindDevice && g.Principal == b.Principal {
-			if _, err := s.b.revokeSignIn(g.ID); err != nil {
+			if _, err := s.revoke(g.ID); err != nil {
 				errs = append(errs, err)
 			}
 		}

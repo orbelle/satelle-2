@@ -89,6 +89,26 @@ func (p *factoryPages) member(account string, s *factory.State) (string, bool, e
 	return b.Principal, true, nil
 }
 
+func (p *factoryPages) factory() (string, error) {
+	slug, _, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return "", err
+	}
+	return slug, nil
+}
+
+func (p *factoryPages) personFactories(account string) ([]string, error) {
+	slug, s, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return nil, err
+	}
+	principal, ok, err := p.member(account, s)
+	if err != nil || !ok || !s.Authority[principal].Person {
+		return nil, err
+	}
+	return []string{slug}, nil
+}
+
 func getOnly(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
