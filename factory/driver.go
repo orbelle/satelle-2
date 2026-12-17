@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -20,7 +21,8 @@ const (
 	OpSelected = "agent.selected"
 	// OpLaunch records a session started under a lease: the agent, the
 	// launcher, the session name, the prompt's blob and the log.
-	OpLaunch = "session.launch"
+	OpLaunch     = "session.launch"
+	OpSuperseded = "session.superseded"
 	// OpLapse records a lease whose session is gone without satelle done.
 	OpLapse = "lease.lapse"
 	// OpDriverWait records a station the driver cannot work yet.
@@ -178,6 +180,36 @@ type Run struct {
 // Unresolved reports whether a session may still be running.
 func (r *Run) Unresolved() bool { return r != nil && r.State != RunStopped }
 
+func (r *Run) Host() string {
+	if r == nil {
+		return ""
+	}
+	host, _, _ := strings.Cut(r.Driver, ":")
+	return host
+}
+
+func (r *Run) supersedable(host string) bool {
+	return r != nil && !r.Interactive && host != "" && r.Host() != "" && r.Host() != host
+}
+
+func (it *Item) supersededOn(host string) *Run {
+	for i := range it.Superseded {
+		if r := &it.Superseded[i]; r.Unresolved() && (host == "" || r.Host() == "" || r.Host() == host) {
+			return r
+		}
+	}
+	return nil
+}
+
+func (it *Item) superseded(epoch uint64) *Run {
+	for i := range it.Superseded {
+		if it.Superseded[i].Epoch == epoch {
+			return &it.Superseded[i]
+		}
+	}
+	return nil
+}
+
 // RecordLaunch records a session about to start under a live lease, in
 // state starting, with evidence for session.launch. The item's previous
 // session must be confirmed stopped.
@@ -247,10 +279,15 @@ func (f *Factory) setRunState(actor, id string, epoch uint64, state string, proc
 	err := f.update(func(s *State) error {
 		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
-		if it == nil || it.Run == nil || it.Run.Epoch != epoch {
+		if it == nil {
 			return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
 		}
 		r := it.Run
+		if r == nil || r.Epoch != epoch {
+			if r = it.superseded(epoch); r == nil || actor != "satelle" {
+				return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
+			}
+		}
 		if actor != "satelle" && (!r.Interactive || r.Owner != actor) {
 			return fmt.Errorf("%w: %s's session %s is not %s's interactive session", ErrFenced, id, r.Session, actor)
 		}
@@ -277,7 +314,16 @@ func (f *Factory) setRunState(actor, id string, epoch uint64, state string, proc
 		if why != "" {
 			ev["why"] = why
 		}
+		if r != it.Run {
+			ev["superseded"] = true
+		}
 		s.recordEpoch(actor, OpRunState, id, it.Station, epoch, mustJSON(ev))
+		if r != it.Run && state == RunStopped {
+			it.Superseded = slices.DeleteFunc(it.Superseded, func(o Run) bool { return o.Epoch == epoch })
+			if len(it.Superseded) == 0 {
+				it.Superseded = nil
+			}
+		}
 		wrote = true
 		return nil
 	})
@@ -414,6 +460,16 @@ func (s *State) RunDispatchedBy(actor, id string, epoch uint64) error {
 	it := s.Items[id]
 	if actor != "" && it != nil && it.Run != nil && it.Run.Epoch == epoch && !it.Run.Interactive && it.Run.Dispatcher == actor {
 		return nil
+	}
+	return fmt.Errorf("%w: %s's session of epoch %d was not dispatched by %s", ErrFenced, id, epoch, actor)
+}
+
+func (s *State) SupersededDispatchedBy(actor, id string, epoch uint64) error {
+	it := s.Items[id]
+	if actor != "" && it != nil {
+		if r := it.superseded(epoch); r != nil && r.Dispatcher == actor {
+			return nil
+		}
 	}
 	return fmt.Errorf("%w: %s's session of epoch %d was not dispatched by %s", ErrFenced, id, epoch, actor)
 }

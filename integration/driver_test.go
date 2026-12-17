@@ -27,7 +27,9 @@ import (
 // when the prompt carries that finding), wait-peer (start only once
 // another story's session has started too), slow (work after 2s), hang
 // (never finish), break-on-rework (from epoch 2 commit the rejected
-// file) or await (record its pid, then work only once go-<item> exists).
+// file), await (record its pid, then work only once go-<item> exists) or
+// unpushed-hang (at epoch 1 commit without pushing, record its pid and
+// never finish; later epochs work).
 // Every session appends itself to writers-<item>; when watch names a pid,
 // it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
@@ -78,6 +80,15 @@ bind-quota-once)
 		exit 75
 	fi ;;
 die) exit 3 ;;
+unpushed-hang)
+	if [ "$SATELLE_EPOCH" -eq 1 ]; then
+		echo "unpushed $SATELLE_ITEM" > "unpushed-$SATELLE_ITEM.txt"
+		git add "unpushed-$SATELLE_ITEM.txt"
+		"$SATELLE_BIN" commit -m "unpushed work on $SATELLE_ITEM"
+		echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		exec sleep 600
+	fi ;;
 slow) sleep 2 ;;
 hang)
 	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -178,7 +177,7 @@ func wantedAgents(p *kernel.Process, st kernel.Station) []string {
 // period unprobed. It reports whether a probe's outcome was recorded, so
 // the caller selects from a fresh snapshot.
 func (d *Driver) recoverAgents(ctx context.Context, pol *policy.Policy, s *factory.State, it *factory.Item, agents []string) bool {
-	host, _ := os.Hostname()
+	host := d.host()
 	recovering := s.Recovering(host, d.Factory.Now())
 	recorded := false
 	for _, name := range agents {

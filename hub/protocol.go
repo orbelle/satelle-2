@@ -92,6 +92,7 @@ type Reply struct {
 	Digest     string         `json:"digest,omitempty"`
 	Blobs      []BlobRef      `json:"blobs,omitempty"`
 	Error      string         `json:"error,omitempty"`
+	Now        int64          `json:"now,omitempty"`
 }
 
 type Result struct {

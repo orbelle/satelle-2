@@ -70,6 +70,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
 
     # hub.local.toml (machine-local)
     token_file = "~/.config/satelle/tokens/satelle-2-factory"
+    host = "build-box"                       # optional: the host a joined serve records at the hub (default: hostname)
 
     # factory.toml in a member (tracked)
     factory = "git@github.com:orbelle/satelle-2-factory.git"
@@ -764,7 +765,7 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 |---|---|---|
 | claim {item, for, selection} | | Claim: agent.selected, then the lease with owner for, dispatcher the driver principal and its host (the command's origin host); a claim carrying for or a selection needs role driver (403 otherwise), and is refused unless for is declared and holds the station's role; a driver dispatching to itself names itself as for |
 | session.launch {dispatched: true} | run, launch (evidence) | RecordLaunch; the run records its dispatcher |
-| session.state {dispatched: true} | state, group, cause | SetRunState, only for a run the driver principal dispatched |
+| session.state {dispatched: true} | state, group, cause | SetRunState, only for a run the driver principal dispatched; a run another host's claim superseded (session.superseded) is settled at its own epoch, not the item's |
 | session.adopt | driver, cause | AdoptRun, only for a run the driver principal dispatched |
 | lease.lapse | cause, redispatch, detail | Lapse |
 | lease.lapse-unavailable | unavailable, declared, detail | LapseUnavailable |

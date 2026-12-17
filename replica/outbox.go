@@ -49,6 +49,10 @@ func (s *Store) Observe(op, item string, evidence any, once bool) (bool, error) 
 	if err := o.Validate(); err != nil {
 		return false, err
 	}
+	if r.acting != "" {
+		_, err := s.run(r.acting, hub.Command{Op: "observe", Observation: &o})
+		return err == nil, err
+	}
 	err = lock(r.path("outbox.lock"), func() error {
 		if r.quarantined() {
 			return ErrQuarantined

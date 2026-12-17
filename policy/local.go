@@ -65,6 +65,7 @@ type HubSettings struct {
 	CA        string `toml:"ca,omitempty"`
 	Auth      string `toml:"auth,omitempty"`
 	TokenFile string `toml:"token_file,omitempty"`
+	Host      string `toml:"host,omitempty"`
 }
 
 // AuthLogin is HubSettings.Auth for a checkout joined by sign-in.
