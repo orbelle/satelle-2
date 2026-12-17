@@ -50,14 +50,7 @@ type settingsFile struct {
 	Permissions struct {
 		Deny []string `json:"deny"`
 	} `json:"permissions"`
-	Sandbox struct {
-		Enabled                  bool `json:"enabled"`
-		AllowUnsandboxedCommands bool `json:"allowUnsandboxedCommands"`
-		Filesystem               struct {
-			AllowWrite []string `json:"allowWrite"`
-			DenyRead   []string `json:"denyRead"`
-		} `json:"filesystem"`
-	} `json:"sandbox"`
+	Sandbox json.RawMessage `json:"sandbox"`
 }
 
 func orchestratorPolicy(t *testing.T, extra string) *policy.Policy {
@@ -237,7 +230,7 @@ func TestAC10OrchestratorSessionStartContextNamesTheRoleHarnessAndRevision(t *te
 	}
 }
 
-func TestAC3OrchestratorSettingsConfineShellWritesToTheBoundaryAndDenyReadingTheRuntimeCredentials(t *testing.T) {
+func TestAC1OrchestratorAndWorkerLaunchSettingsHoldNoSandboxAndDenyReadingTheRuntimeCredentials(t *testing.T) {
 	p := orchestratorPolicy(t, "")
 	root := testutil.TempDir(t)
 	if err := os.MkdirAll(filepath.Join(root, ".satelle"), 0o755); err != nil {
@@ -254,23 +247,15 @@ func TestAC3OrchestratorSettingsConfineShellWritesToTheBoundaryAndDenyReadingThe
 	if err != nil {
 		t.Fatal(err)
 	}
-	orch, worker := readSettingsFile(t, path), readSettingsFile(t, wpath)
-	sb := orch.Sandbox
-	if !reflect.DeepEqual(sb, worker.Sandbox) {
-		t.Fatalf("orchestrator sandbox differs from the worker's:\n%+v\n%+v", sb, worker.Sandbox)
-	}
-	if !sb.Enabled || sb.AllowUnsandboxedCommands {
-		t.Fatalf("orchestrator shell commands are not sandboxed: %+v", sb)
-	}
-	if !slices.Contains(sb.Filesystem.AllowWrite, "/"+physicalPath(root)) {
-		t.Fatalf("allowWrite lacks the control checkout %s: %v", root, sb.Filesystem.AllowWrite)
-	}
-	for _, token := range []string{"/" + filepath.Join(physicalPath(root), ".satelle", "runtime", "hub.token"), "//secrets/hub.token"} {
-		if !slices.Contains(sb.Filesystem.DenyRead, token) || !slices.Contains(orch.Permissions.Deny, "Read("+token+")") {
-			t.Errorf("a shell or the Read tool may read %s: %v %v", token, sb.Filesystem.DenyRead, orch.Permissions.Deny)
+	for _, f := range []string{path, wpath} {
+		s := readSettingsFile(t, f)
+		if s.Sandbox != nil {
+			t.Fatalf("%s holds a sandbox key: %s", f, s.Sandbox)
 		}
-	}
-	if c := Containment("claude", path); slices.Contains(c.Missing, "sandbox settings") {
-		t.Fatalf("the orchestrator settings alone do not count as installed sandbox settings: %+v", c)
+		for _, token := range []string{"/" + filepath.Join(physicalPath(root), ".satelle", "runtime", "hub.token"), "//secrets/hub.token"} {
+			if !slices.Contains(s.Permissions.Deny, "Read("+token+")") {
+				t.Errorf("%s: the Read tool may read %s: %v", f, token, s.Permissions.Deny)
+			}
+		}
 	}
 }

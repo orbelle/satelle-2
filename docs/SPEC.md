@@ -749,8 +749,8 @@ Goals state them as hook-dependent.
   raises a correction. Forge branch protection (Level 0) is the preventive control.
 
 Writes by shell, or directly by a Code Mode script, **outside every declared checkout** (home, other repositories) are not
-seen by git status. Only OS isolation stops them: 9.7 confines them with the harness's sandbox where one exists, and the
-tripwire there catches the commonest case it can see, a new entry beside the factory's checkouts.
+seen by git status. Only OS isolation would stop them, and Satelle configures none (9.7): the tripwire there catches the
+commonest case it can see, a new entry beside the factory's checkouts.
 
 ### 9.5 Refusal
 
@@ -798,10 +798,12 @@ orchestrator no approval, answer or escape power.
 
 ### 9.7 The factory boundary
 
-Containment is a property Satelle enforces and reports, never an agent's promise. A factory's **boundary** is the
-control checkout, each member's checkout and worktree root (members.local.toml), the factory's runtime and its declared
-scratch directory (members.local.toml scratch); a session's own checkout is always inside it. Nothing else is
-writable to a factory session. satelle factory doctor --json prints it.
+Containment is the factory boundary: a session works only inside its factory's repositories, and everything inside its
+own factory, pushing to the factory's own remotes included, works as it would without Satelle. It is a property Satelle
+enforces and reports, never an agent's promise. A factory's **boundary** is the control checkout, each member's checkout
+and worktree root (members.local.toml), the factory's runtime and its declared scratch directory (members.local.toml
+scratch); a session's own checkout is always inside it. Nothing else is writable to a factory session. satelle factory
+doctor --json prints it.
 
 - **File tools.** A write outside the boundary is refused before it happens, rule outside-factory, naming the path and
   the boundary, and recorded as refused, for every session started in a factory checkout or worktree (bound, unbound
@@ -810,21 +812,24 @@ writable to a factory session. satelle factory doctor --json prints it.
   stop it (10.2); a write outside the factory is never governed work, and it lands in another factory or on the host,
   where no hold or rollback of this factory undoes it. Inside the boundary scope stays as it is: the rules of 9.1 keep
   the mode of 10.1.
-- **Shell.** Confined by the harness and the OS, never by parsing command text (9.1). install generates the harness's
-  sandbox settings: for Claude Code a Satelle-owned sandbox block in the committed settings (enabled, no unsandboxed
-  retry, the runtime's credentials unreadable by the sandbox and by the Read tool), part of the drift-checked harness
-  files (A.9), and the host's boundary as the writable paths in the launch settings, written as absolute //paths.
-  Satelle sets no network rule. Reads outside the boundary are not refused.
-- **Where shell writes cannot be confined** (no bubblewrap or socat on the host, sandbox settings not installed or
-  overridden, or a harness with no sandbox Satelle configures), doctor and the session-start context say so and name
-  what would enforce it; containment is reported enforced only from the settings the session reads, never from the
-  host alone. The tripwire lists the entries beside the boundary's checkouts before and after each shell call, never
-  the scratch directory's parent or the host's temporary directories: a new one outside the boundary holds the bound
-  item (obligation containment) in every mode. Only the lease's owner or its dispatcher may send that hold to a hub.
+- **Shell.** Watched by the tripwire, never by parsing command text (9.1). The tripwire lists the entries beside
+  the boundary's checkouts before and after each shell call, never the scratch directory's parent or the host's
+  temporary directories: a new one outside the boundary holds the bound item (obligation containment) in every mode.
+  Only the lease's owner or its dispatcher may send that hold to a hub. Reads outside the boundary are not refused.
+- **No OS sandbox.** Satelle configures no OS sandbox for any harness: install and the launch settings carry no
+  sandbox key, and doctor and the session-start context state the boundary's roots and that shell writes are watched by
+  the tripwire, never a missing sandbox as a fault. A sandbox key a person sets is theirs; install removes only what an
+  earlier Satelle wrote, by its manifest. The generated settings deny the Read tool the runtime's credentials.
+- **What a later sandbox story must solve first.** A sandbox that leaves a session unable to finish its story is not
+  containment. Before Satelle configures one, a story must show under the real sandbox, with no stub, that a session
+  can still (1) push: satelle push reaches the factory's own remotes with the network and the Git key it needs; (2)
+  present: the placeholder entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not
+  make satelle done refuse it; and (3) test: the member's test command can write its build caches (the Go build cache
+  and the like).
 - **Outside every factory** a session is not governed: Satelle refuses and records nothing. Host setup and work across
   factories are done from such a session.
 
-Network egress, which remotes a session may push to, macOS and Windows sandboxes and separating sessions from the
+Network egress, which remotes a session may push to, any OS sandbox, macOS and Windows and separating sessions from the
 driver's OS user are outside 9.7.
 
 ## 10. Modes, promotion and escape

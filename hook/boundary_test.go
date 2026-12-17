@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func (r *repo) declareMembers(scratch string) (member, worktrees string) {
@@ -162,49 +161,35 @@ func TestAC2OutsideFactoryRefusedInEveryMode(t *testing.T) {
 	})
 }
 
-func TestAC4SessionContextSaysWhetherShellContainmentIsEnforced(t *testing.T) {
-	defer func(old func(string) (string, error)) { lookPath = old }(lookPath)
+func TestAC4SessionContextStatesTheBoundaryAndTheTripwireAndNoSandboxRemedy(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
-	lookPath = func(string) (string, error) { return "", os.ErrNotExist }
-	text := context(t, r.run("SessionStart", "s1", nil), "SessionStart")
-	if !strings.Contains(text, "Shell containment is not enforced for claude") || !strings.Contains(text, "bwrap, socat") ||
-		!strings.Contains(text, "install bubblewrap and socat") || !strings.Contains(text, "Factory boundary: ") {
-		t.Fatalf("context:\n%s", text)
-	}
-	lookPath = func(p string) (string, error) { return "/usr/bin/" + p, nil }
-	text = context(t, r.run("SessionStart", "s2", nil), "SessionStart")
-	if !strings.Contains(text, "not enforced for claude on this host (missing: sandbox settings)") || !strings.Contains(text, "satelle install --harness claude") {
-		t.Fatalf("binaries alone are not containment; the sandbox settings must be installed:\n%s", text)
-	}
+	scratch := filepath.Join(filepath.Dir(r.root), "scratch")
+	member, _ := r.declareMembers(scratch)
 	o := opts(r)
 	o.Policy = r.policyAt()
 	if _, err := Install(o); err != nil {
 		t.Fatal(err)
 	}
-	text = context(t, r.run("SessionStart", "s3", nil), "SessionStart")
-	if !strings.Contains(text, "shell writes are confined to the factory boundary") {
-		t.Fatalf("context:\n%s", text)
+	text := context(t, r.run("SessionStart", "s1", nil), "SessionStart")
+	for _, want := range []string{"Containment is the factory boundary: ", physicalPath(r.root), resolveExisting(member), resolveExisting(scratch),
+		"shell writes are watched by the tripwire", "Satelle configures no OS sandbox", "rule " + RuleOutsideFactory} {
+		if !strings.Contains(text, want) {
+			t.Errorf("session-start context lacks %q:\n%s", want, text)
+		}
 	}
-	local := filepath.Join(r.root, ".claude", "settings.local.json")
-	write(t, local, `{"sandbox": {"enabled": false}}`)
-	if c := Containment("claude", ClaudeSettings(r.root)...); c.Enforced || !slices.Contains(c.Missing, "sandbox settings") {
-		t.Fatalf("a local override turning the sandbox off is not containment: %+v", c)
+	for _, banned := range []string{"not enforced", "bubblewrap", "bwrap", "socat", "sandbox settings", "sandbox.enabled"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("session-start context reports a missing sandbox or a sandbox remedy (%q):\n%s", banned, text)
+		}
 	}
-	launched := filepath.Join(t.TempDir(), "claude-settings.json")
-	write(t, launched, `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false}}`)
-	t.Setenv(SettingsEnv, launched)
-	if c := Containment("claude", ClaudeSettings(r.root)...); !c.Enforced {
-		t.Fatalf("the launch settings Satelle passes with --settings take precedence: %+v", c)
+	c, err := FactoryContainment(r.root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	os.Remove(local)
-	if c := Containment("grok", ClaudeSettings(r.root)...); c.Enforced || !strings.Contains(c.Line(), "not enforced for grok") || !strings.Contains(c.Line(), "OS sandbox") {
-		t.Fatalf("grok: %+v", c)
-	}
-	p := r.policyAt()
-	p.Agents = map[string]kernel.Agent{"g": {Harness: "grok"}, "c": {Harness: "claude"}}
-	if got := Harnesses(p); !slices.Equal(got, []string{"claude", "grok"}) {
-		t.Fatalf("harnesses: %v", got)
+	b, _ := LoadBoundary(r.root, filepath.Join(r.project, "runtime"))
+	if !slices.Equal(c.Roots, b.Roots()) || c.Shell != ShellTripwire {
+		t.Fatalf("containment: %+v want roots %v", c, b.Roots())
 	}
 }
 
