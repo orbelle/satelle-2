@@ -22,7 +22,6 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/replica"
-	"github.com/orbelle/satelle/v2/worktree"
 )
 
 const readBudget = 2 * time.Second
@@ -136,15 +135,6 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		reset := op == "pull" && len(args) == 1 && args[0] == "--reset"
 		if !reset && len(args) != 0 {
 			return errors.New(hubUsage)
-		}
-		if g.dir == "" {
-			cwd, err := os.Getwd()
-			if err != nil {
-				return err
-			}
-			if p, _, ok := worktree.ReadPointer(cwd); ok {
-				g.dir = filepath.Join(p.Project, "runtime")
-			}
 		}
 		dir, _, err := ledgerPaths(g.dir)
 		if err != nil {

@@ -146,3 +146,74 @@ func TestAC5AWriteFromAMemberCheckoutActsOnTheResolvedFactoryAndAReadSeesIt(t *t
 		t.Fatalf("status from the member checkout lacks %s", id)
 	}
 }
+
+func doctorControl(t *testing.T, c *cli, dir string, args ...string) string {
+	t.Helper()
+	_, out, errOut := c.exec(dir, "", nil, append(args, "factory", "doctor", "--json")...)
+	var r doctorJSON
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.Boundary == nil {
+		t.Fatalf("factory doctor --json in %s: %v\n%s%s", dir, err, out, errOut)
+	}
+	return r.Boundary.Control
+}
+
+func TestAC1AC2ConstitutionAndFactoryDoctorInAMemberCheckoutOrAStoryWorktreeResolveToTheFactory(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, _, root, _ := worktreeRepoWith(t, c, nil)
+	docs := memberBeside(t, c, repo)
+	docsWorktree := filepath.Join(docs+"-wt", "sto_handmade")
+	git(t, docs, "worktree", "add", "-q", "-b", "story/handmade", docsWorktree)
+	controlWorktree := filepath.Join(root, "handmade")
+	git(t, repo, "worktree", "add", "-q", "-b", "story/control-handmade", controlWorktree)
+	want := c.expect(0, repo, "constitution")
+	for _, dir := range []string{docs, filepath.Join(docs, "guide", "deep"), docsWorktree, controlWorktree} {
+		if got := c.expect(0, dir, "constitution"); got != want {
+			t.Fatalf("constitution in %s:\n%s\nwant\n%s", dir, got, want)
+		}
+		if got := doctorControl(t, c, dir); got != repo {
+			t.Fatalf("factory doctor in %s inspects %s, want %s", dir, got, repo)
+		}
+	}
+}
+
+func TestAC3RootNamesTheFactoryEvenInsideAStoryWorktreeOrAMemberCheckout(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, _, root, _ := worktreeRepoWith(t, c, nil)
+	docs := memberBeside(t, c, repo)
+	controlWorktree := filepath.Join(root, "handmade")
+	git(t, repo, "worktree", "add", "-q", "-b", "story/control-handmade", controlWorktree)
+	stray := filepath.Join(testutil.TempDir(t), "stray")
+	if err := os.Mkdir(stray, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, stray, "init", "-q", "-b", "main")
+	for _, dir := range []string{controlWorktree, docs} {
+		for _, args := range [][]string{{"constitution"}, {"factory", "doctor"}, {"sync"}, {"pull"}, {"whoami"}} {
+			got, out, errOut := c.exec(dir, "", nil, append([]string{"--root", stray}, args...)...)
+			if got == 0 || !strings.Contains(out+errOut, "no factory governs "+stray) || !strings.Contains(out+errOut, "--root DIR") {
+				t.Fatalf("--root %s %v in %s: exit %d\n%s%s", stray, args, dir, got, out, errOut)
+			}
+		}
+	}
+	if got := doctorControl(t, c, stray, "--root", docs); got != repo {
+		t.Fatalf("factory doctor --root at the member checkout inspects %s, want %s", got, repo)
+	}
+	c.expect(0, stray, "--root", controlWorktree, "constitution")
+}
+
+func TestAC4ConstitutionAndFactoryDoctorRefuseACheckoutTwoControlRepositoriesList(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, _, _, _ := worktreeRepoWith(t, c, nil)
+	docs := memberBeside(t, c, repo)
+	other, _, _ := appliedRepo(t, c)
+	c.expect(0, other, "member", "add", "docs", "--checkout", docs, "--worktrees", docs+"-wt")
+	for _, args := range [][]string{{"constitution"}, {"factory", "doctor"}} {
+		out := c.expect(2, docs, args...)
+		if !strings.Contains(out, "listed by 2 control repositories") || !strings.Contains(out, repo+" (member docs)") || !strings.Contains(out, other+" (member docs)") {
+			t.Fatalf("%v in the member checkout names both control repositories: %s", args, out)
+		}
+	}
+}

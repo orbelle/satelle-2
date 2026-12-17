@@ -16,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
-	"github.com/orbelle/satelle/v2/worktree"
 	"golang.org/x/term"
 )
 
@@ -200,18 +199,7 @@ func whoamiCommand(ctx context.Context, args []string, g globals) error {
 	return nil
 }
 
-// runtimeDir is this checkout's runtime directory: --dir, a story
-// worktree's control checkout, or the project's .satelle/runtime.
 func runtimeDir(g globals) (string, error) {
-	if g.dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", err
-		}
-		if p, _, ok := worktree.ReadPointer(cwd); ok {
-			g.dir = filepath.Join(p.Project, "runtime")
-		}
-	}
 	dir, _, err := ledgerPaths(g.dir)
 	return dir, err
 }
