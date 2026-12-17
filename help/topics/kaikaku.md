@@ -150,6 +150,19 @@ next = "done"
 terminal = true
 ~~~
 
+COMPATIBILITY
+
+A kernel release must not stop a factory's process route. A new validation rule that rejects a policy the
+previous release accepted is a tightening: it is reported as an advisory naming the release in which it becomes an
+error ("ambiguous-selection: ...; an error from release 2.4.0"), so validate, the validate gate and policy apply
+still pass and the owner migrates the policy through a process story in time. The kernel's tests hold every
+tightening to a later release than the current one, and validate the reference packs and the policy fixtures of
+the previous release (policy/testdata/compat/RELEASE) with no error that release did not report. Two checks guard
+the factory as well: a kernel candidate's integration gate runs satelle validate --candidate on the applied policy
+(satelle help release, A KERNEL CANDIDATE), and satelle serve does not reload onto a build that rejects it (satelle
+help workflows, DRIVER SELF-RELOAD). When the applied policy has an error under the running build, satelle status
+and satelle factory doctor say so on their first lines (POLICY INVALID) with each diagnostic and its repair.
+
 EXAMPLE
 
     satelle principal add claude --kind agent --roles developer

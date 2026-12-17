@@ -622,3 +622,15 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestAC2KaikakuExplainsHowATighteningRuleBecomesAnError(t *testing.T) {
+	topic, ok := Lookup("kaikaku")
+	if !ok {
+		t.Fatal("no kaikaku topic")
+	}
+	for _, want := range []string{"COMPATIBILITY", "an error from release", "validate --candidate", "POLICY INVALID", "does not reload"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Fatalf("kaikaku lacks %q", want)
+		}
+	}
+}

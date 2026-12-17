@@ -125,6 +125,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
 		} else {
 			d.Reload.Claim = claim // the re-executed image keeps it
+			d.Reload.Admit = func(path, rev string) error { return admitBuild(ctx, control, rev, path) }
 		}
 	}
 	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick, Bin: bin}
