@@ -76,13 +76,17 @@ func validateCommand(args []string) error {
 	// ledger (SPEC 10.2); policy apply runs the same check inside its
 	// transaction. A story or check worktree has no ledger of its own: the
 	// evidence is the control repository's.
-	evidence := ledgerState
+	evidence, runtime := ledgerState, filepath.Join(project, "runtime")
 	if evidence == nil {
-		if evidence, err = controlLedger(repo); err != nil {
+		if evidence, runtime, err = controlLedger(repo); err != nil {
 			return err
 		}
 	}
-	if ds := factory.CheckHookPromotion(evidence, p.Process); len(ds) != 0 {
+	ds, unavailable := hookPromotion(runtime, evidence, p.Process)
+	if unavailable != "" {
+		fmt.Println(unavailable)
+	}
+	if len(ds) != 0 {
 		return fmt.Errorf("%w: %w", errAgentStopped, ds)
 	}
 	for _, d := range localDiagnostics(repo, p) {
@@ -108,7 +112,7 @@ func validateCommand(args []string) error {
 // own: a story worktree's pointer names its factory, and a detached check
 // worktree (gate.Detached) shares the control repository's git directory.
 // No ledger found is nil, not an error.
-func controlLedger(repo string) (*factory.State, error) {
+func controlLedger(repo string) (*factory.State, string, error) {
 	var candidates []string
 	if ptr, _, ok := worktree.ReadPointer(repo); ok {
 		candidates = append(candidates, filepath.Join(ptr.Project, "runtime"))
@@ -122,13 +126,13 @@ func controlLedger(repo string) (*factory.State, error) {
 		}
 		state, err := replica.Snapshot(dir)
 		if err == nil {
-			return state, nil
+			return state, dir, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // localDiagnostics checks this machine's members.local.toml against the

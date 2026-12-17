@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -101,7 +102,19 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	if code, out := c.satelleCode("doctor"); code != 0 || !strings.Contains(out, "observations: 2 lines") {
 		t.Fatalf("doctor on an untouched log: %d %s", code, out)
 	}
-	path := filepath.Join(runtime, "observations", "log.jsonl")
+	if _, err := os.Stat(filepath.Join(runtime, factory.LedgerDB)); err == nil {
+		tamperLogTable(t, runtime)
+	} else {
+		tamperLogFile(t, filepath.Join(runtime, "observations", "log.jsonl"))
+	}
+	code, out := c.satelleCode("doctor")
+	if code == 0 || !strings.Contains(out, "observation log tampered: line 1") {
+		t.Fatalf("doctor on a tampered log: %d %s", code, out)
+	}
+}
+
+func tamperLogFile(t *testing.T, path string) {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -113,8 +126,26 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	if err := os.WriteFile(path, tampered, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out := c.satelleCode("doctor")
-	if code == 0 || !strings.Contains(out, "observation log tampered: line 1") {
-		t.Fatalf("doctor on a tampered log: %d %s", code, out)
+}
+
+func tamperLogTable(t *testing.T, runtime string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(runtime, "observations", "log.jsonl")); err == nil {
+		t.Fatal("the SQLite store kept a file log beside its observations table")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(runtime, factory.LedgerDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DROP TRIGGER observations_no_update"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE observations SET evidence = replace(evidence, '"rule":"no-lease"', '"rule":"edited!"') WHERE line = 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatal("fixture: no first line to change")
 	}
 }

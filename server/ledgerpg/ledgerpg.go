@@ -133,6 +133,7 @@ var migrations = []string{
 		FOR EACH ROW EXECUTE FUNCTION hub_heads_move();
 	CREATE TRIGGER hub_heads_no_truncate BEFORE TRUNCATE ON hub_heads
 		FOR EACH STATEMENT EXECUTE FUNCTION hub_events_append_only();`,
+	observationsMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 )
 
@@ -54,9 +53,9 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 	if err := o.Validate(); err != nil {
 		return err
 	}
-	dir := f.obsDir()
+	log := f.observationLog()
 	run := f.read
-	if dir == "" || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
+	if log == nil || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
 		run = f.update // it may stay in the chain
 	} else if err := f.logReady(); err != nil {
 		return err
@@ -65,8 +64,12 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 		if _, ok := s.Authority[actor]; !ok {
 			return errors.New("unknown principal")
 		}
+		subject := o.Item
+		if lease := o.LeaseItem; o.Op == OpRefused && o.Epoch != 0 && lease != "" && s.Items[lease] != nil {
+			subject = lease
+		}
 		for _, e := range s.Events {
-			if e.Operation != o.Op || e.Subject != o.Item || e.Session != f.Origin.Session {
+			if e.Operation != o.Op || e.Subject != subject || e.Session != f.Origin.Session {
 				continue
 			}
 			var old struct {
@@ -93,10 +96,10 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 			data[k] = json.RawMessage(mustJSON(v))
 		}
 		evidence := mustJSON(data)
-		if dir != "" && logged(o.Op, []byte(evidence), s.Items[o.Item] != nil) {
-			return f.recordLateInLog(actor, o, []byte(evidence))
+		if log != nil && logged(o.Op, []byte(evidence), s.Items[subject] != nil) {
+			return f.recordLateInLog(log, actor, o, []byte(evidence))
 		}
-		s.recordEpoch(actor, o.Op, o.Item, "", o.Epoch, evidence)
+		s.recordEpoch(actor, o.Op, subject, "", o.Epoch, evidence)
 		return nil
 	})
 }
@@ -104,21 +107,18 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 // recordLateInLog appends a late observation to the log once: a line with
 // the same observation ID from the same principal, or for session.seen the
 // same session, means it is already recorded.
-func (f *Factory) recordLateInLog(actor string, o Observation, evidence []byte) error {
-	l := obsLog{f.obsDir()}
+func (f *Factory) recordLateInLog(log ObservationLog, actor string, o Observation, evidence []byte) error {
 	line := f.obsLine(actor, o.ID, o.Op, o.Item, o.Epoch, evidence)
-	needle := [][]byte{[]byte(strconv.Quote(o.ID))}
-	dup := func(x ObsLine) bool { return x.ID == o.ID && x.Actor == actor }
+	m := ObsMatch{ID: o.ID}
+	dup := func(x ObsLine) bool { return x.ID == o.ID }
 	if o.Op == OpSessionSeen {
-		needle = [][]byte{needleOp(o.Op)}
+		m = ObsMatch{Ops: []string{o.Op}}
 		dup = func(x ObsLine) bool {
-			return x.Op == o.Op && x.Subject == o.Item && x.Session == line.Session || x.ID == o.ID && x.Actor == actor
+			return x.Op == o.Op && x.Subject == o.Item && x.Session == line.Session || x.ID == o.ID
 		}
 	}
-	return l.locked(true, func() error {
-		_, err := l.add(line, needle, dup)
-		return err
-	})
+	_, err := log.AppendObservation(line, m, dup)
+	return err
 }
 
 // RecordOrphan is evidence only. It cannot change the recorded branch tip.

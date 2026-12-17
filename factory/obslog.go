@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,11 +70,12 @@ type Anchor struct {
 	Line uint64 `json:"line"`
 	Hash string `json:"hash"`
 	// Offset is the byte length of the log through Line.
-	Offset int64 `json:"offset"`
+	Offset int64 `json:"offset,omitempty"`
 	// From is the line the anchor before it covered (0 for the first).
 	From uint64 `json:"from"`
 	// Counts is the number of lines per operation after From through Line.
 	Counts map[string]int `json:"counts"`
+	Totals map[string]int `json:"totals,omitempty"`
 }
 
 func lineHash(b []byte) string {
@@ -80,15 +83,109 @@ func lineHash(b []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// obsLog is the observation log in a directory.
-type obsLog struct{ dir string }
+func ObsLineHash(b []byte) string { return lineHash(b) }
 
-func (l obsLog) path() string { return filepath.Join(l.dir, obsLogFile) }
+func (o ObsLine) Canonical() ([]byte, error) {
+	if o.Evidence == nil {
+		o.Evidence = json.RawMessage("null")
+	}
+	return json.Marshal(o)
+}
+
+func NextObsLine(line ObsLine, tail uint64, prev string) (ObsLine, []byte, error) {
+	line.N, line.Prev, line.Hash = tail+1, prev, ""
+	if line.Evidence == nil {
+		line.Evidence = json.RawMessage("null")
+	}
+	evidence, err := json.Marshal(line.Evidence)
+	if err != nil {
+		return ObsLine{}, nil, err
+	}
+	line.Evidence = evidence
+	b, err := line.Canonical()
+	if err != nil {
+		return ObsLine{}, nil, err
+	}
+	line.Hash = lineHash(b)
+	return line, b, nil
+}
+
+func DecodeObsLine(raw []byte) (ObsLine, error) {
+	var o ObsLine
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return ObsLine{}, err
+	}
+	o.Hash = lineHash(raw)
+	return o, nil
+}
+
+type ObservationLog interface {
+	AppendObservation(line ObsLine, match ObsMatch, dup func(ObsLine) bool) (bool, error)
+	ScanObservations(match ObsMatch, fn func(ObsLine) bool) error
+	ObservationTail() (uint64, string, error)
+}
+
+type ObsMatch struct {
+	After uint64
+	Ops   []string
+	ID    string
+}
+
+func (m ObsMatch) Matches(o ObsLine) bool {
+	return o.N > m.After && (len(m.Ops) == 0 || slices.Contains(m.Ops, o.Op)) && (m.ID == "" || o.ID == m.ID)
+}
+
+func (m ObsMatch) needles() [][]byte {
+	if m.ID != "" {
+		return [][]byte{[]byte(strconv.Quote(m.ID))}
+	}
+	var out [][]byte
+	for _, op := range m.Ops {
+		out = append(out, needleOp(op))
+	}
+	return out
+}
+
+func ObservationLogOf(store LedgerStore) ObservationLog {
+	switch st := store.(type) {
+	case nil, failedStore:
+		return nil
+	case *FileStore:
+		if st.Dir == "" {
+			return nil
+		}
+		return fileLog{filepath.Join(st.Dir, "observations")}
+	case *heldFile:
+		return ObservationLogOf(st.fs)
+	case *CachedLedger:
+		return ObservationLogOf(st.Store)
+	case ObservationLog:
+		return st
+	}
+	return nil
+}
+
+func ScanAll(log ObservationLog, m ObsMatch) ([]ObsLine, error) {
+	var out []ObsLine
+	if log == nil {
+		return nil, nil
+	}
+	err := log.ScanObservations(m, func(o ObsLine) bool {
+		out = append(out, o)
+		return true
+	})
+	return out, err
+}
+
+// fileLog is the observation log in a directory.
+type fileLog struct{ dir string }
+
+func (l fileLog) path() string { return filepath.Join(l.dir, obsLogFile) }
 
 // locked runs fn under the log's own lock (never the store's: an
 // observation takes only this one). With create unset, a log directory that
 // does not exist runs nothing and returns nil.
-func (l obsLog) locked(create bool, fn func() error) error {
+func (l fileLog) locked(create bool, fn func() error) error {
 	if create {
 		if err := os.MkdirAll(l.dir, 0o700); err != nil {
 			return err
@@ -101,7 +198,7 @@ func (l obsLog) locked(create bool, fn func() error) error {
 
 // tail returns the last line's number and hash and the log's length; zeros
 // for an empty or missing log. The caller holds the lock.
-func (l obsLog) tail() (n uint64, hash string, size int64, err error) {
+func (l fileLog) tail() (n uint64, hash string, size int64, err error) {
 	f, err := os.Open(l.path())
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, "", 0, nil
@@ -141,50 +238,70 @@ func (l obsLog) tail() (n uint64, hash string, size int64, err error) {
 	}
 }
 
-// add appends line after the log's last line, unless dup reports a line
-// already there (dup is checked only on lines containing one of needles). It
-// returns whether it wrote. The caller holds the lock.
-func (l obsLog) add(line ObsLine, needles [][]byte, dup func(ObsLine) bool) (bool, error) {
-	if dup != nil {
-		found := false
-		err := l.scan(needles, func(o ObsLine) bool {
-			found = dup(o)
-			return !found
-		})
-		if err != nil || found {
-			return false, err
+func (l fileLog) ObservationTail() (uint64, string, error) {
+	var n uint64
+	var hash string
+	err := l.locked(false, func() error {
+		var err error
+		n, hash, _, err = l.tail()
+		return err
+	})
+	return n, hash, err
+}
+
+func (l fileLog) AppendObservation(line ObsLine, m ObsMatch, dup func(ObsLine) bool) (bool, error) {
+	written := false
+	err := l.locked(true, func() error {
+		if dup != nil {
+			found := false
+			err := l.scan(m.needles(), func(o ObsLine) bool {
+				found = m.Matches(o) && dup(o)
+				return !found
+			})
+			if err != nil || found {
+				return err
+			}
 		}
-	}
-	n, hash, _, err := l.tail()
-	if err != nil {
-		return false, err
-	}
-	line.N, line.Prev = n+1, hash
-	if line.Evidence == nil {
-		line.Evidence = json.RawMessage("null")
-	}
-	b, err := json.Marshal(line)
-	if err != nil {
-		return false, err
-	}
-	f, err := os.OpenFile(l.path(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return false, err
-	}
-	_, err = f.Write(append(b, '\n'))
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err == nil, err
+		n, hash, _, err := l.tail()
+		if err != nil {
+			return err
+		}
+		_, b, err := NextObsLine(line, n, hash)
+		if err != nil {
+			return err
+		}
+		f, err := os.OpenFile(l.path(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(append(b, '\n'))
+		if err == nil {
+			err = f.Sync()
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		written = err == nil
+		return err
+	})
+	return written, err
+}
+
+func (l fileLog) ScanObservations(m ObsMatch, fn func(ObsLine) bool) error {
+	return l.locked(false, func() error {
+		return l.scan(m.needles(), func(o ObsLine) bool {
+			if !m.Matches(o) {
+				return true
+			}
+			return fn(o)
+		})
+	})
 }
 
 // scan calls fn on each line containing one of needles (every line when
 // there are none), in order, until fn returns false. The caller holds the
 // lock.
-func (l obsLog) scan(needles [][]byte, fn func(ObsLine) bool) error {
+func (l fileLog) scan(needles [][]byte, fn func(ObsLine) bool) error {
 	b, err := os.ReadFile(l.path())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -211,11 +328,10 @@ func (l obsLog) scan(needles [][]byte, fn func(ObsLine) bool) error {
 		if len(raw) == 0 || !match(raw) {
 			continue
 		}
-		var o ObsLine
-		if json.Unmarshal(raw, &o) != nil {
+		o, err := DecodeObsLine(raw)
+		if err != nil {
 			continue // doctor reports a damaged line; a scan skips it
 		}
-		o.Hash = lineHash(raw)
 		if !fn(o) {
 			return nil
 		}
@@ -223,81 +339,100 @@ func (l obsLog) scan(needles [][]byte, fn func(ObsLine) bool) error {
 	return nil
 }
 
-// read returns the lines of the log of operations ops (every line when
-// there are none), under its lock.
-func (l obsLog) read(ops ...string) ([]ObsLine, error) {
-	var needles [][]byte
-	for _, op := range ops {
-		needles = append(needles, needleOp(op))
-	}
-	var out []ObsLine
+func (l fileLog) rawLines() ([][]byte, bool, error) {
+	var raws [][]byte
+	unterminated := false
 	err := l.locked(false, func() error {
-		return l.scan(needles, func(o ObsLine) bool {
-			if len(ops) == 0 || slices.Contains(ops, o.Op) {
-				out = append(out, o)
-			}
-			return true
-		})
+		b, err := os.ReadFile(l.path())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		for raw := range bytes.Lines(b) {
+			raws = append(raws, bytes.TrimSuffix(raw, []byte("\n")))
+		}
+		unterminated = len(b) > 0 && b[len(b)-1] != '\n'
+		return err
 	})
-	return out, err
+	return raws, unterminated, err
+}
+
+type rawLog interface {
+	rawLines() ([][]byte, bool, error)
+}
+
+func rawLinesOf(log ObservationLog) ([][]byte, bool, error) {
+	if r, ok := log.(rawLog); ok {
+		return r.rawLines()
+	}
+	var raws [][]byte
+	var failed error
+	err := log.ScanObservations(ObsMatch{}, func(o ObsLine) bool {
+		b, err := o.Canonical()
+		if err != nil {
+			failed = err
+			return false
+		}
+		raws = append(raws, b)
+		return true
+	})
+	return raws, false, errors.Join(err, failed)
 }
 
 // needleOp is the bytes every line of operation op contains.
 func needleOp(op string) []byte { return []byte(`"op":` + strconv.Quote(op)) }
 
-func (f *Factory) obsDir() string {
-	switch store := f.ledger().(type) {
-	case *FileStore:
-		if store.Dir != "" {
-			return filepath.Join(store.Dir, "observations")
-		}
-	case *SQLiteStore:
-		if store.Dir != "" {
-			return filepath.Join(store.Dir, "observations")
-		}
-	}
-	return ""
-}
+func (f *Factory) observationLog() ObservationLog { return ObservationLogOf(f.ledger()) }
 
 func (f *Factory) ReadObservationLog(fn func(log io.Reader, size int64) error) (bool, error) {
-	dir := f.obsDir()
-	if dir == "" {
+	log := f.observationLog()
+	if log == nil {
 		return false, nil
 	}
-	l := obsLog{dir}
-	found := false
-	err := l.locked(false, func() error {
-		file, err := os.Open(l.path())
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			return err
-		}
-		found = true
-		return fn(io.LimitReader(file, info.Size()), info.Size())
-	})
-	return found, err
+	if l, ok := log.(fileLog); ok {
+		found := false
+		err := l.locked(false, func() error {
+			file, err := os.Open(l.path())
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				return err
+			}
+			found = true
+			return fn(io.LimitReader(file, info.Size()), info.Size())
+		})
+		return found, err
+	}
+	raws, _, err := rawLinesOf(log)
+	if err != nil || len(raws) == 0 {
+		return false, err
+	}
+	var buf bytes.Buffer
+	for _, raw := range raws {
+		buf.Write(raw)
+		buf.WriteByte('\n')
+	}
+	return true, fn(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 }
 
 func ObservationLogPath(dir string) string {
-	return obsLog{filepath.Join(dir, "observations")}.path()
+	return fileLog{filepath.Join(dir, "observations")}.path()
 }
 
 // attach gives a state read through f the observation log to fold.
 func (f *Factory) attach(s *State) *State {
 	if s != nil {
-		s.obsDir = f.obsDir()
+		s.obs = f.observationLog()
 	}
 	return s
 }
 
-func (s *State) leaveObservationsUnanchored() { s.obsDir = "" }
+func (s *State) leaveObservationsUnanchored() { s.obs = nil }
 
 // logged reports whether a hook observation goes to the observation log:
 // session.seen, hook.gap, hook.run and tripwire always; would_refuse when a
@@ -331,7 +466,7 @@ func (f *Factory) logReady() error {
 	case *SQLiteStore:
 		dir, path = store.Dir, store.path()
 	default:
-		return errors.New("no observation log for this store")
+		return nil
 	}
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("no ledger to observe into: %w", err)
@@ -355,10 +490,20 @@ func (f *Factory) obsLine(actor, id, op, subject string, epoch uint64, evidence 
 		host = hostname()
 	}
 	if id == "" {
-		id = "obs_" + strings.ToLower(rand.Text())
+		id = f.observationID()
 	}
 	return ObsLine{ID: id, At: now.UTC().Format(time.RFC3339Nano), Actor: actor, Host: host, Session: f.Origin.Session,
 		Op: op, Subject: subject, Epoch: epoch, Evidence: json.RawMessage(evidence)}
+}
+
+func (f *Factory) observationID() string {
+	if f.Entropy != nil {
+		b := make([]byte, 16)
+		if _, err := io.ReadFull(f.Entropy, b); err == nil {
+			return "obs_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+		}
+	}
+	return "obs_" + strings.ToLower(rand.Text())
 }
 
 // evidenceEpoch is the lease epoch an observation's evidence names, if any.
@@ -370,23 +515,21 @@ func evidenceEpoch(evidence []byte) uint64 {
 	return d.Epoch
 }
 
-// observeInLog appends a hook observation to the log. With once set, a
-// line of the same operation, subject and session already there writes
-// nothing (session.seen is once per session, deduplicated from the log).
-func (f *Factory) observeInLog(op, subject string, evidence []byte, once bool) (bool, error) {
-	l := obsLog{f.obsDir()}
-	line := f.obsLine("satelle", "", op, subject, evidenceEpoch(evidence), evidence)
-	var dup func(ObsLine) bool
-	if once {
-		dup = func(o ObsLine) bool { return o.Op == op && o.Subject == subject && o.Session == line.Session }
+func observeInLog(log ObservationLog, line ObsLine, once bool) (bool, error) {
+	if !once {
+		return log.AppendObservation(line, ObsMatch{}, nil)
 	}
-	written := false
-	err := l.locked(true, func() error {
-		var err error
-		written, err = l.add(line, [][]byte{needleOp(op)}, dup)
-		return err
-	})
-	return written, err
+	dup := func(o ObsLine) bool { return o.Op == line.Op && o.Subject == line.Subject && o.Session == line.Session }
+	return log.AppendObservation(line, ObsMatch{Ops: []string{line.Op}}, dup)
+}
+
+func observeOnce(log ObservationLog, line ObsLine, once bool) (bool, error) {
+	if once {
+		return log.AppendObservation(line, ObsMatch{Ops: []string{line.Op}}, func(o ObsLine) bool {
+			return o.ID == line.ID || o.Op == line.Op && o.Subject == line.Subject && o.Session == line.Session
+		})
+	}
+	return log.AppendObservation(line, ObsMatch{ID: line.ID}, func(o ObsLine) bool { return o.ID == line.ID })
 }
 
 // lastAnchor is the chain's last observe.anchor, and when it was written.
@@ -409,44 +552,37 @@ func lastAnchor(events []Event) (Anchor, time.Time, bool) {
 // observations are unanchored and the last anchor is older than AnchorAge
 // or AnchorLines or more lines behind (always, when none exists yet). A log
 // it cannot read is left for doctor: anchoring never blocks a command.
-func anchorObservations(s *State, dir string) {
-	l := obsLog{dir}
+func anchorObservations(s *State, log ObservationLog) {
 	prev, at, ok := lastAnchor(s.Events)
-	var a Anchor
-	err := l.locked(false, func() error {
-		n, hash, size, err := l.tail()
-		if err != nil || n <= prev.Line {
-			return err
-		}
-		if ok && s.wallNow().Sub(at) < AnchorAge && n-prev.Line < AnchorLines {
-			return nil
-		}
-		f, err := os.Open(l.path())
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		from := prev.Offset
-		if from < 0 || from > size {
-			from = 0
-		}
-		buf := make([]byte, size-from)
-		if _, err := f.ReadAt(buf, from); err != nil && err != io.EOF {
-			return err
-		}
-		counts := map[string]int{}
-		for raw := range bytes.Lines(buf) {
-			var o ObsLine
-			if json.Unmarshal(raw, &o) == nil && o.N > prev.Line {
-				counts[o.Op]++
-			}
-		}
-		a = Anchor{Line: n, Hash: hash, Offset: size, From: prev.Line, Counts: counts}
-		return nil
-	})
-	if err == nil && a.Line != 0 {
-		s.record("satelle", OpObserveAnchor, s.HubID, "", mustJSON(a))
+	n, hash, err := log.ObservationTail()
+	if err != nil || n <= prev.Line {
+		return
 	}
+	if ok && s.wallNow().Sub(at) < AnchorAge && n-prev.Line < AnchorLines {
+		return
+	}
+	totals := map[string]int{}
+	after := prev.Line
+	if ok && prev.Totals != nil {
+		maps.Copy(totals, prev.Totals)
+	} else {
+		after = 0
+	}
+	counts := map[string]int{}
+	err = log.ScanObservations(ObsMatch{After: after}, func(o ObsLine) bool {
+		if o.N > n {
+			return false
+		}
+		totals[o.Op]++
+		if o.N > prev.Line {
+			counts[o.Op]++
+		}
+		return true
+	})
+	if err != nil {
+		return
+	}
+	s.record("satelle", OpObserveAnchor, s.HubID, "", mustJSON(Anchor{Line: n, Hash: hash, From: prev.Line, Counts: counts, Totals: totals}))
 }
 
 // ObsTampered is a log that no longer hashes to its own chain or to the
@@ -472,23 +608,10 @@ func (e *ObsTampered) Error() string {
 // *ObsTampered naming the first line that no longer hashes to the anchored
 // chain. A state with no log (a replica) verifies nothing.
 func (s *State) VerifyObservations() (int, error) {
-	if s.obsDir == "" {
+	if s.obs == nil {
 		return 0, nil
 	}
-	l := obsLog{s.obsDir}
-	var raws [][]byte
-	unterminated := false
-	err := l.locked(false, func() error {
-		b, err := os.ReadFile(l.path())
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		for raw := range bytes.Lines(b) {
-			raws = append(raws, bytes.TrimSuffix(raw, []byte("\n")))
-		}
-		unterminated = len(b) > 0 && b[len(b)-1] != '\n'
-		return err
-	})
+	raws, unterminated, err := rawLinesOf(s.obs)
 	if err != nil {
 		return 0, err
 	}
@@ -596,11 +719,10 @@ func (o ObsLine) observed() Observed {
 // ObservationLines reads the hub's observation log (none on a replica):
 // the lines of operations ops, or every line when none are named.
 func (s *State) ObservationLines(ops ...string) ([]ObsLine, error) {
-	if s.obsDir == "" {
-		return nil, nil
-	}
-	return obsLog{s.obsDir}.read(ops...)
+	return ScanAll(s.obs, ObsMatch{Ops: ops})
 }
+
+func (s *State) HoldsObservationLog() bool { return s.obs != nil }
 
 // Observations is the chain's events merged, in time order, with the lines
 // of the hub's observation log: what readers of hook observations fold, so
@@ -661,36 +783,38 @@ func mergeObserved(events []Event, lines []ObsLine) []Observed {
 // the hub's log, reading only the log lines that name op.
 func (s *State) CountObserved(op string) (int, error) {
 	n := len(s.IndexByOperation(op))
-	if s.obsDir == "" {
+	if s.obs == nil {
 		return n, nil
 	}
-	l := obsLog{s.obsDir}
-	err := l.locked(false, func() error {
-		return l.scan([][]byte{needleOp(op)}, func(o ObsLine) bool {
-			if o.Op == op {
-				n++
-			}
-			return true
-		})
+	err := s.obs.ScanObservations(ObsMatch{Ops: []string{op}}, func(ObsLine) bool {
+		n++
+		return true
 	})
 	return n, err
 }
 
+func (s *State) SessionsRecorded() (int, error) {
+	if s.obs != nil {
+		return s.CountObserved(OpSessionSeen)
+	}
+	n := len(s.IndexByOperation(OpSessionSeen))
+	if e, ok := s.LatestAnchor(); ok {
+		var a Anchor
+		if json.Unmarshal([]byte(e.Evidence), &a) == nil {
+			n += a.Totals[OpSessionSeen]
+		}
+	}
+	return n, nil
+}
+
 // findObservation is the log line with observation ID id.
 func (s *State) findObservation(id string) (ObsLine, bool, error) {
-	if s.obsDir == "" {
+	if s.obs == nil {
 		return ObsLine{}, false, nil
 	}
-	var found ObsLine
-	ok := false
-	l := obsLog{s.obsDir}
-	err := l.locked(false, func() error {
-		return l.scan([][]byte{[]byte(strconv.Quote(id))}, func(o ObsLine) bool {
-			if o.ID == id {
-				found, ok = o, true
-			}
-			return !ok
-		})
-	})
-	return found, ok, err
+	lines, err := ScanAll(s.obs, ObsMatch{ID: id})
+	if err != nil || len(lines) == 0 {
+		return ObsLine{}, false, err
+	}
+	return lines[0], true, nil
 }
