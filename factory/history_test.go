@@ -66,7 +66,7 @@ func TestAC1AFullStateIsTheHistoryAndAReducedOneHoldsStubs(t *testing.T) {
 			it.Member != "" || it.Tags != nil || it.Category != "" || it.Route != nil || it.Criteria != nil || it.Source != "" {
 			t.Fatalf("AC1: stub of %s: %+v, want %+v", id, it, want)
 		}
-		if it.HeldDigest() != factory.ItemDigest(full.Items[id]) || !strings.HasPrefix(factory.StubDigest(want), "sha256:") {
+		if it.HeldDigest() != factory.ItemDigest(full.Items[id]) || !strings.HasPrefix(want.Digest(), "sha256:") {
 			t.Fatalf("AC1: digests of %s", id)
 		}
 	}

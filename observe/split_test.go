@@ -168,14 +168,6 @@ func summarise(t *testing.T, s *factory.State) summary {
 	return out
 }
 
-// sto_dc54c163 AC6: hook observations split between chain events recorded
-// before the observation log and log lines read the same as a fixture
-// holding all of them in the chain: satelle status --observe's report
-// (runs, would-refuse events, classifications), State.Evidence (runs,
-// items, would-refuse, unclassified, false positives: promotion at policy
-// apply), and the frame's session list. The frame's per-story would-refuse
-// count reads the chain only (sto_b1119b83 AC5, SPEC 7.1 decision 6
-// revision c), so it counts the would-refuses chained before the split.
 func TestSplitObservationsReadAsAllInTheChain(t *testing.T) {
 	chain := summarise(t, fixture(t, len(steps)))
 	if chain.Log != 0 || chain.Chain != len(steps) {

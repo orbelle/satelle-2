@@ -2,8 +2,6 @@ package factory
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -21,14 +19,6 @@ type IndexRow struct {
 	Item      string
 	Actor     string
 	At        string
-}
-
-type Stub struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Station  string `json:"station"`
-	Title    string `json:"title"`
-	Finished string `json:"finished"`
 }
 
 type History interface {
@@ -356,28 +346,8 @@ func (it *Item) Stub() Stub {
 	if it.stub != nil {
 		return *it.stub
 	}
-	st := Stub{ID: it.ID, Kind: it.Kind, Station: it.Station, Title: it.Fields["title"], Finished: it.Finished()}
-	if it.Done {
-		st.Station = ""
-		if n := len(it.Route); n > 0 {
-			st.Station = it.Route[n-1]
-		}
-	}
-	return st
+	return StubOf(it)
 }
-
-func digestOf(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func ItemDigest(it *Item) string { return digestOf(it) }
-
-func StubDigest(st Stub) string { return digestOf(st) }
 
 func stubItem(it *Item) *Item {
 	st := it.Stub()

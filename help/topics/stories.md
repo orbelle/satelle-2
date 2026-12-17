@@ -11,6 +11,22 @@ kind story), records the file's repository path and a digest of its content, and
 file's front matter as id = "...". Commit the file with its ID so the tracked story and the ledger stay linked. A
 file is raised once: the same id, the same path or the same content is refused (exit 2, naming the story).
 
+WHERE A STORY LIVES: before it is raised, a story is a file you write (drafts held in the hub's inbox are not
+built yet); after it is raised, the ledger holds it whole, and what happens to the file is the applied
+satelle.toml's [stories] keep_files (before the first apply, the working tree's):
+
+    [stories]
+    keep_files = false     # the ledger is the only copy; absent or true keeps files
+
+- keep_files absent or true: story new writes the id back into the file, which stays (commit it), and stays
+  after the story finishes until satelle story archive removes it.
+- keep_files = false: story new writes the id into no file and removes the file it raised from the working tree
+  (a file outside the checkout is left as it is); it prints the id on stdout and, on stderr, the path removed and
+  satelle story export ID, which writes the story out again. When a story is done or cancelled, satelle serve
+  removes any file still holding it from the control checkout in its next sweep and records story.file.removed
+  naming the path. satelle factory doctor lists the tracked files that still hold raised stories and names
+  satelle story archive --raised, which removes them. Committing the removals is yours.
+
 Story ids are minted by Satelle: never write an id line yourself. A file whose id the ledger does not hold, or
 whose id is not <prefix>_<8 lowercase hex>, is refused with exit 1 and nothing is recorded; remove the id line
 and run satelle story new again to raise it under a minted ID.
@@ -111,7 +127,7 @@ ARCHIVING AND EXPORTING: the ledger keeps a raised story whole (its front matter
 path it was raised from and the digest of its content), so a finished story's file is not needed to list, show or
 run it. The tracked directory, .satelle/stories, holds active and backlog stories; finished ones leave it.
 
-    satelle story archive [--dry-run] [ID...]
+    satelle story archive [--dry-run] [--raised] [ID...]
     satelle story export ID [--out FILE]
 
 story archive deletes from the working tree the files of done and cancelled stories: every file under
@@ -122,14 +138,16 @@ digest recorded when it was raised. It prints one line per file: "ID STATE PATH"
 holds another story, a file edited after raising). It writes nothing to the ledger, and it never commits:
 commit the removal yourself. --dry-run prints the same lines and deletes nothing. With IDs only those stories
 are considered, with the same checks; an ID that is not a done or cancelled story is refused (exit 2), naming
-its state, and nothing is deleted. satelle doctor reports, as an advisory, how many finished stories' files are
+its state, and nothing is deleted. --raised archives the files of every raised story, open ones too, with the
+same checks: the ledger already holds them (keep_files = false). satelle doctor reports, as an advisory, how many finished stories' files are
 still present and names satelle story archive.
 
 story export writes a story's file back out from the ledger, to stdout or to a new FILE (an existing file is
 refused): front matter id, title, member, workflow, origin, category and tags, then the body as it was raised,
 each section as its ## heading with the criteria as written; a story raised with no body (a jidoka correction)
 gets each field as its section and its criteria numbered 1., 2., ... The file parses back to the same fields and
-criteria as the ledger item. A path is raised once, even after its file is archived: story new refuses a new
+criteria as the ledger item, and its content has the digest recorded when the story was raised; it carries the
+story's id, so story new refuses it as already raised. A path is raised once, even after its file is archived: story new refuses a new
 file at an archived path, naming the archived story; give a new story a new file name.
 
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.

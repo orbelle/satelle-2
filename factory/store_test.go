@@ -16,6 +16,9 @@ import (
 
 func TestTrialVolumeSeal(t *testing.T) {
 	f := newBlank(t)
+	// The trial's ledgers were sealed with seal 1 and stay so until written.
+	toSealOne(t, f.Dir)
+	f.sealAt = 1
 	if _, err := f.ApplyPolicy("bob", "", source(process(), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
