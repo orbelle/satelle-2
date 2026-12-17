@@ -128,8 +128,9 @@ type State struct {
 	// so that a replica verifies the items it holds without the rest.
 	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
-	Accepted    map[string]Acceptance `json:",omitempty"`
-	DriverLease *DriverLease          `json:",omitempty"`
+	Accepted      map[string]Acceptance  `json:",omitempty"`
+	DriverLease   *DriverLease           `json:",omitempty"`
+	TagPriorities map[string]TagPriority `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
