@@ -35,6 +35,17 @@ serve` with token files remains for local and self-hosted use and is never the
 hosted surface. The hosted image and the hosted Fly app are the server's, not
 a hub's.
 
+**The factory at the server** (SPEC 17.4.1): a signed-in browser is sent
+from `/` to `/f`, which lists the factory the account is bound in (its slug,
+the account's principal and roles, and the activity counts), or says how a
+person is added (`satelle hub invite`). `/f/<slug>` is the factory's live
+activity, as `satelle tui` shows it, and `/f/<slug>/members` its members and
+principals; both need a browser bound to a principal of the factory. The
+slug is `SATELLE_DEV_FACTORY` (set it on a hosted deployment) or, unset, the
+applied policy's name. While the volume awaits its owner, or no policy is
+applied and the setting is unset, `/f` says so and every `/f/<slug>` page
+answers 503.
+
 **Image build and deploy** (December 2026): the server image is built from
 `satelle-dev.Dockerfile` and pinned by satelle-2-infra's
 `scripts/build-image.sh`, which builds one full commit SHA of this repository,
@@ -332,6 +343,7 @@ which it never reads:
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
+| `SATELLE_DEV_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-dev, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_DEV_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-dev uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
 | `SATELLE_DEV_BLOB_BUCKET` | Setting (optional) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_DEV_DATABASE_URL`, where blobs are indexed; set without it, satelle-dev does not start. Unset, blobs stay on the volume as before |
 | `SATELLE_DEV_BLOB_ENDPOINT` | Setting (optional) | The bucket's S3 endpoint; default `https://fly.storage.tigris.dev`. Requests use path-style addressing |
@@ -343,7 +355,7 @@ opaque and looked up by digest.
 
 #### Sign-in records in Postgres
 
-SPEC 17.3 keeps accounts, bindings, grants, invitations and workspaces in one
+SPEC 17.3 keeps accounts, bindings, grants and invitations in one
 Postgres database, so that more than one machine can serve sign-in. With
 `SATELLE_DEV_DATABASE_URL` set, satelle-dev keeps there: accounts (keyed on
 namespace and subject), account-to-principal bindings (the owner and the
@@ -471,7 +483,7 @@ In token-file mode no other environment variables or secrets are read by the hub
 
 #### The GitHub App (designed, SPEC 24; not built)
 
-A workspace's GitHub integration (SPEC 24, docs/stories-integrations/) uses
+A hosted factory's GitHub integration (SPEC 24, docs/stories-integrations/) uses
 one App, satelle-2, registered by the owner. None of these is read by the
 server until docs/stories-integrations/03 lands; without them the
 integrations page says the App is not configured and `POST /github/webhook`

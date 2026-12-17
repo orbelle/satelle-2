@@ -539,9 +539,16 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return nil
 		}
 		members := map[string]string{}
+		var origins map[string]string
 		var routes map[string]map[string]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if o := StripUserinfo(m.Origin); o != "" {
+				if origins == nil {
+					origins = map[string]string{}
+				}
+				origins[name] = o
+			}
 			if len(m.Workflows) != 0 {
 				if routes == nil {
 					routes = map[string]map[string]string{}
@@ -561,7 +568,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window

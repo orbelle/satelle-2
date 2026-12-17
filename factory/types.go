@@ -59,6 +59,7 @@ type AppliedPolicy struct {
 	Kinds map[string]string
 	// Members maps each declared member to its default workflow ("" none).
 	Members map[string]string
+	Origins map[string]string `json:",omitempty"`
 	// Routes maps member -> story category -> workflow, from the applied
 	// [members.<m>.workflows] tables: a story that names no workflow is
 	// placed by its category before the member's default workflow.

@@ -130,8 +130,8 @@ func TestClerkSignInBindsOwner(t *testing.T) {
 	if session == nil || session.Value == "" {
 		t.Fatal("AC2: no browser session")
 	}
-	if _, body := e.get("/", nil, session); !strings.Contains(body, "Signed in as <strong>bob</strong>") {
-		t.Errorf("AC2: landing page with the session:\n%s", body)
+	if p := e.boundPrincipal(session); p != "bob" {
+		t.Errorf("AC2: the session is bound to %q, not bob", p)
 	}
 
 	// The key is chosen by kid: the same signature under the other kid of
