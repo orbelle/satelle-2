@@ -523,6 +523,16 @@ Read
                                                    open story's tags (one story.tag event naming what was added
                                                    and removed); a tag the story shape refuses, a done or
                                                    cancelled story, or an agent session's lease is refused
+    satelle priority set (--tag TAG | --story ITEM) LEVEL
+                                                   role orchestrator or operator, outside a lease: LEVEL urgent,
+                                                   high or low on every story carrying TAG (one priority.set
+                                                   event naming the tag, the level and who set it) or on one
+                                                   story's own priority tag (story.tag); drivers claim by the
+                                                   highest of a story's own and its tags' priorities, then age
+    satelle priority clear (--tag TAG | --story ITEM)
+                                                   one priority.clear event (or story.tag); the order falls back
+    satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
+                                                   open stories carry it
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,

@@ -36,23 +36,27 @@ func PriorityRank(tags []string) int {
 
 func (s *State) Queue() []*Item {
 	out := s.Stories()
-	sort.SliceStable(out, func(i, j int) bool { return PriorityRank(out[i].Tags) < PriorityRank(out[j].Tags) })
+	sort.SliceStable(out, func(i, j int) bool { return s.PriorityOf(out[i]) < s.PriorityOf(out[j]) })
 	return out
 }
 
 func (s *State) requireTagger(actor string, now int64) error {
+	return s.requireScheduler(actor, "story tag", now)
+}
+
+func (s *State) requireScheduler(actor, act string, now int64) error {
 	p, ok := s.Authority[actor]
 	switch {
 	case actor == "" || !ok:
-		return fmt.Errorf("principal %q is not declared; story tag needs role %s or operator", actor, OrchestratorRole)
+		return fmt.Errorf("principal %q is not declared; %s needs role %s or operator", actor, act, OrchestratorRole)
 	case !p.Person && s.leaseHolder(actor, now) != "":
-		return fmt.Errorf("principal %q holds the lease of %s: a session bound to a story does not reorder the queue; story tag is the orchestrator's or an operator's act", actor, s.leaseHolder(actor, now))
+		return fmt.Errorf("principal %q holds the lease of %s: a session bound to a story does not reorder the queue; %s is the orchestrator's or an operator's act", actor, s.leaseHolder(actor, now), act)
 	case p.Person && slices.Contains(p.Roles, OwnerRole):
 		return nil
 	case slices.ContainsFunc(TaggerRoles, func(r string) bool { return slices.Contains(p.Roles, r) }):
 		return nil
 	}
-	return fmt.Errorf("principal %q lacks role %s or operator, which story tag needs", actor, OrchestratorRole)
+	return fmt.Errorf("principal %q lacks role %s or operator, which %s needs", actor, OrchestratorRole, act)
 }
 
 func (s *State) leaseHolder(actor string, now int64) string {

@@ -21,8 +21,9 @@ Tools, every one naming a factory except list_factories and get_guide:
 - status(factory): the activity frame (in progress, held, approvals, next queued, counts).
 - list_requests(factory): requests forwarded to a person, with their screening. (1.x list_requests, get_request and list_inbox.)
 - story_template(factory): the applied story shape: each section's heading, whether it is required, its template and which holds the acceptance criteria (Intent and Acceptance when no shape applies), with the shape's categories, require_category and tags and the declared members.
-- create_story(factory, title, sections, member, workflow, tags, category, park): one of the two tools that write. Needs scope satelle.write and role intake. Raises a story (story.new) with sections keyed by the headings story_template returns, and the answer names id, revision, state, inbox state, station and any shape findings. The same content raised twice is refused. park = true submits it parked. (1.x create_item.)
-- revise_story(factory, id, title, sections, member, workflow, tags, category, why): the other tool that writes. Needs scope satelle.write and role intake or operator. Records a new revision (story.revise) of a story still in the inbox, with why it was made; member, workflow, tags and category keep their current values when left out. A placed story is refused. (1.x update_item, for the inbox only.)
+- create_story(factory, title, sections, member, workflow, tags, category, park): one of the three tools that write. Needs scope satelle.write and role intake. Raises a story (story.new) with sections keyed by the headings story_template returns, and the answer names id, revision, state, inbox state, station and any shape findings. The same content raised twice is refused. park = true submits it parked. (1.x create_item.)
+- revise_story(factory, id, title, sections, member, workflow, tags, category, why): a tool that writes. Needs scope satelle.write and role intake or operator. Records a new revision (story.revise) of a story still in the inbox, with why it was made; member, workflow, tags and category keep their current values when left out. A placed story is refused. (1.x update_item, for the inbox only.)
+- set_priority(factory, tag or story, level): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Sets the priority (urgent, high or low; none clears it) of every story carrying a tag, an epic:NAME or sprint:NAME, in one priority.set or priority.clear event, or of one story through its priority tag (story.tag). Drivers pull queued stories by priority then age: a story's priority is the highest of its own priority tag and the priorities on its tags, a story raised later with the tag takes it, and list_items rows show it. Nothing is pushed to a worker and no priority names one.
 
 The inbox: a raised story enters the factory's inbox. The kernel places it on its workflow in the same transaction when its start gates pass and it was not submitted parked; otherwise it waits there: parked (until a person unparks it with satelle unpark ID), returned (its start gates found something, with the findings and the revision they were found on), or held (its rounds are spent, until a person resumes it). While it waits, revise_story, the item page in the web UI or satelle story revise records a new revision, and each revision is submitted to the start gates again unless it is parked.
 
@@ -45,7 +46,7 @@ Replacing a story: nothing in create_story links a new story to one it replaces.
 Call get_guide with a factory to see the principal and roles you act as there.`
 
 func Tools() []Tool {
-	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory()}
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory(), SetPriority()}
 }
 
 func GetGuide() Tool {

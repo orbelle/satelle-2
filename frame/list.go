@@ -129,6 +129,7 @@ type Row struct {
 	RaisedBy string `json:"raised_by"`
 	Raised   string `json:"raised"`
 	Activity string `json:"activity"`
+	Priority string `json:"priority"`
 }
 
 type StateCount struct {
@@ -272,7 +273,7 @@ func (x *Index) refresh(id string, now time.Time) {
 		}
 	}
 	row := Row{Story: story(s, it, claim, now), Kind: it.Kind, RaisedBy: e.raisedBy,
-		Raised: stamp(e.raised), Activity: stamp(e.activity)}
+		Raised: stamp(e.raised), Activity: stamp(e.activity), Priority: factory.PriorityName(s.PriorityOf(it))}
 	row.WouldRefuse = e.refusals
 	e.row, e.title = row, strings.ToLower(row.Title)
 }

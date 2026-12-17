@@ -129,6 +129,22 @@ priority, then age: priority:urgent, priority:high, no priority tag, priority:lo
 within each. satelle story list --tag epic:NAME lists exactly the stories carrying that tag; --json rows carry
 every tag.
 
+A priority on a set: an operator places a priority on every story carrying a tag (an epic, a sprint, any set) in
+one act, by role orchestrator or operator (or the owner), outside a lease:
+
+    satelle priority set --tag epic:ledger urgent      LEVEL is urgent, high or low
+    satelle priority set --story ITEM high             one story: sets its own priority tag (story.tag)
+    satelle priority ls [--json]                       each tag with a priority: level, who set it, open stories
+    satelle priority clear --tag epic:ledger           the order falls back
+    satelle priority clear --story ITEM                removes the story's own priority tag
+
+The ledger records one priority.set (or priority.clear) event naming the tag, the level and who set it, and no
+event per story. A story's priority is the highest of its own priority tag and the priorities set on the tags it
+carries, so a story raised later with the tag takes the tag's priority. Scheduling is a pull: every driver joined
+to the hub claims queued stories in that order, then age, and no priority names a driver or a host. satelle story
+list --json and the MCP list_items rows show each story's effective priority (urgent, high, none or low); the MCP
+set_priority tool records the same events.
+
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
     +++

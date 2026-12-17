@@ -52,9 +52,10 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 		"service": serviceCommand, "update": updateCommand,
-		"migrate": migrateCommand,
-		"ledger":  ledgerCommand,
-		"flow":    flowCommand,
+		"migrate":  migrateCommand,
+		"ledger":   ledgerCommand,
+		"flow":     flowCommand,
+		"priority": priorityCommand,
 	}[op]
 	if run == nil {
 		return false, nil
