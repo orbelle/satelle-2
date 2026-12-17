@@ -326,6 +326,7 @@ which it never reads:
 | Name | Kind | Meaning |
 |---|---|---|
 | `SATELLE_DEV_BASE_URL` | Setting | Public HTTPS origin; the issuer and resource (`<base>/v1`) derive from it |
+| `SATELLE_DEV_SITE_URL` | Setting (optional) | The public site's origin, linked from the signed-out page at `/`. Checked like `SATELLE_DEV_BASE_URL` (HTTPS unless loopback, no path, query, fragment or userinfo); a malformed value stops satelle-dev. Unset, no site link is shown |
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
