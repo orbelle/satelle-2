@@ -1,11 +1,11 @@
 # Canonical version for the satelle-hub container image and satelle binary,
-# (satelle-dev.version) for the satelle-dev image and binary, and
+# (satelle-server.version) for the satelle-server image and binary, and
 # (satelle-site.version) for the satelle-site image and binary.
-# Read by Dockerfile, satelle-dev.Dockerfile, satelle-site.Dockerfile and Makefile
+# Read by Dockerfile, satelle-server.Dockerfile, satelle-site.Dockerfile and Makefile
 # (-ldflags -X main.Version=...).
 # .version is a build-time source file and is not copied into the final
 # scratch images.
 
 satelle-hub.version: 2.2
-satelle-dev.version: 0.1.0-dev
+satelle-server.version: 0.1.0-dev
 satelle-site.version: 0.1.0-dev

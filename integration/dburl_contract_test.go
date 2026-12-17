@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestAC3OnlySatelleDevHoldsTheDatabaseCredential(t *testing.T) {
+func TestAC3OnlySatelleServerHoldsTheDatabaseCredential(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	for _, p := range deps(t, root, "./cmd/satelle") {
@@ -26,7 +26,7 @@ func TestAC3OnlySatelleDevHoldsTheDatabaseCredential(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel == "server" || rel == filepath.Join("cmd", "satelle-dev") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
+			if rel == "server" || rel == filepath.Join("cmd", "satelle-server") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -40,7 +40,7 @@ func TestAC3OnlySatelleDevHoldsTheDatabaseCredential(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "DATABASE_URL") {
-				t.Errorf("AC3: %s reads a database URL outside satelle-dev: %s", rel, lit.Value)
+				t.Errorf("AC3: %s reads a database URL outside satelle-server: %s", rel, lit.Value)
 			}
 			return true
 		})
@@ -51,15 +51,15 @@ func TestAC3OnlySatelleDevHoldsTheDatabaseCredential(t *testing.T) {
 	}
 }
 
-func TestAC3SatelleDevTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
+func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	for _, flag := range []string{"--database-url", "--database", "--db"} {
-		cmd := exec.Command("go", "run", "./cmd/satelle-dev", "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle")
+		cmd := exec.Command("go", "run", "./cmd/satelle-server", "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle")
 		cmd.Dir = root
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {
-			t.Errorf("AC3: satelle-dev serve %s: %v\n%s", flag, err, out)
+			t.Errorf("AC3: satelle-server serve %s: %v\n%s", flag, err, out)
 		}
 	}
 }

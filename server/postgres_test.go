@@ -32,7 +32,7 @@ func withDatabase(u string, more ...func(*server.Config)) func(*server.Config) {
 	}
 }
 
-// restart starts another satelle-dev on e's volume and database, as a
+// restart starts another satelle-server on e's volume and database, as a
 // restart or a second machine would, and serves it.
 func (e *env) restart(edit func(*server.Config)) {
 	e.t.Helper()
@@ -54,7 +54,7 @@ func passwordOf(t *testing.T, u string) string {
 	return p
 }
 
-// AC2: with SATELLE_DEV_DATABASE_URL set, accounts, bindings, sessions,
+// AC2: with SATELLE_SERVER_DATABASE_URL set, accounts, bindings, sessions,
 // tokens, codes and device requests live in Postgres: sign-in, satelle
 // login and a device approval work, nothing is written under auth/, and
 // all of it survives a restart (or a second machine). AC6: no log line
@@ -132,7 +132,7 @@ func TestDatabasePendingOwner(t *testing.T) {
 }
 
 // AC2: a connection failure at start is a startup error naming
-// SATELLE_DEV_DATABASE_URL, never a fallback to the files; AC6: neither the
+// SATELLE_SERVER_DATABASE_URL, never a fallback to the files; AC6: neither the
 // error nor the log carries the URL's password.
 func TestDatabaseUnreachableIsAStartupError(t *testing.T) {
 	pgServer, err := url.Parse(pgtest.URL(t))
@@ -152,7 +152,7 @@ func TestDatabaseUnreachableIsAStartupError(t *testing.T) {
 	e := newEnv(t, volume(t), nil) // a file store first: the volume holds auth/ files
 	for name, u := range map[string]string{"wrong password": wrong.String(), "refused": refused.String(), "not a URL": "postgres://u:" + password + "@[::1"} {
 		srv, err := e.start(withDatabase(u))
-		if err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_DATABASE_URL") {
+		if err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_DATABASE_URL") {
 			t.Errorf("AC2: %s: %v", name, err)
 			continue
 		}
@@ -166,7 +166,7 @@ func TestDatabaseUnreachableIsAStartupError(t *testing.T) {
 }
 
 // AC4: a volume with auth/ files and an empty database: without
-// --import-auth-files satelle-dev refuses to start and says what to do;
+// --import-auth-files satelle-server refuses to start and says what to do;
 // with it every record is copied in one transaction, the counts are logged,
 // the files stay, the imported sign-ins keep working, and a second start
 // does not import again.
@@ -216,11 +216,11 @@ func TestDatabaseImportsAuthFiles(t *testing.T) {
 	}
 }
 
-// AC1: without SATELLE_DEV_DATABASE_URL the records stay in the volume's
+// AC1: without SATELLE_SERVER_DATABASE_URL the records stay in the volume's
 // auth/ files, and --import-auth-files alone is refused.
 func TestNoDatabaseKeepsFiles(t *testing.T) {
 	if c := server.FromEnv(func(k string) string {
-		if k == "SATELLE_DEV_DATABASE_URL" {
+		if k == "SATELLE_SERVER_DATABASE_URL" {
 			return " postgres://x "
 		}
 		return ""
@@ -235,7 +235,7 @@ func TestNoDatabaseKeepsFiles(t *testing.T) {
 	if e.count("sessions") != 1 || e.count("bindings") != 1 || e.count("accounts") != 1 {
 		t.Fatal("AC1: the sign-in was not kept in files")
 	}
-	if _, err := e.start(func(c *server.Config) { c.ImportAuthFiles = true }); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_DATABASE_URL") {
+	if _, err := e.start(func(c *server.Config) { c.ImportAuthFiles = true }); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_DATABASE_URL") {
 		t.Fatalf("AC1: --import-auth-files without a database: %v", err)
 	}
 }
@@ -257,7 +257,7 @@ func treeOf(t *testing.T, dir string) string {
 	return b.String()
 }
 
-// AC5, AC7: docs/HOSTING.md lists SATELLE_DEV_DATABASE_URL as a secret, the
+// AC5, AC7: docs/HOSTING.md lists SATELLE_SERVER_DATABASE_URL as a secret, the
 // migration and the import flag, and no longer says there are no database
 // credentials; README's Local checks say how the tests get Postgres.
 func TestDocsDescribeTheDatabase(t *testing.T) {
@@ -269,7 +269,7 @@ func TestDocsDescribeTheDatabase(t *testing.T) {
 		return string(b)
 	}
 	hosting := read("docs/HOSTING.md")
-	for _, want := range []string{"| `SATELLE_DEV_DATABASE_URL` | **Secret**", "auth_migrations", "advisory lock", "--import-auth-files"} {
+	for _, want := range []string{"| `SATELLE_SERVER_DATABASE_URL` | **Secret**", "auth_migrations", "advisory lock", "--import-auth-files"} {
 		if !strings.Contains(hosting, want) {
 			t.Errorf("AC7: docs/HOSTING.md lacks %q", want)
 		}

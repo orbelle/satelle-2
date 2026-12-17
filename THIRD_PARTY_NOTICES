@@ -1,4 +1,4 @@
-Go runtime and standard library; golang.org/x/sys (Windows); golang.org/x/sync and golang.org/x/text (satelle-dev)
+Go runtime and standard library; golang.org/x/sys (Windows); golang.org/x/sync and golang.org/x/text (satelle-server)
 
 Copyright 2009 The Go Authors.
 
@@ -57,7 +57,7 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-github.com/jackc/pgx/v5 (satelle-dev)
+github.com/jackc/pgx/v5 (satelle-server)
 
 Copyright (c) 2013-2021 Jack Christensen
 
@@ -84,7 +84,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-github.com/jackc/puddle/v2 (satelle-dev)
+github.com/jackc/puddle/v2 (satelle-server)
 
 Copyright (c) 2018 Jack Christensen
 
@@ -111,7 +111,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-github.com/jackc/pgpassfile (satelle-dev)
+github.com/jackc/pgpassfile (satelle-server)
 
 Copyright (c) 2019 Jack Christensen
 
@@ -138,7 +138,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-github.com/jackc/pgservicefile (satelle-dev)
+github.com/jackc/pgservicefile (satelle-server)
 
 Copyright (c) 2020 Jack Christensen
 
@@ -166,7 +166,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 --------------------------------------------------------------------------------
 
 Space Grotesk (web/assets/static/fonts/space-grotesk-latin.woff2, embedded by
-satelle-site and satelle-dev)
+satelle-site and satelle-server)
 
 Copyright 2020 The Space Grotesk Project Authors
 (https://github.com/floriankarsten/space-grotesk)
@@ -264,7 +264,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-github.com/aws/aws-sdk-go-v2 and its modules (aws, config, credentials, feature/ec2/imds, internal/*, service/s3, service/internal/*, service/signin, service/sso, service/ssooidc, service/sts) and github.com/aws/smithy-go (satelle-dev)
+github.com/aws/aws-sdk-go-v2 and its modules (aws, config, credentials, feature/ec2/imds, internal/*, service/s3, service/internal/*, service/signin, service/sso, service/ssooidc, service/sts) and github.com/aws/smithy-go (satelle-server)
 
 AWS SDK for Go
 Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.

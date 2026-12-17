@@ -35,7 +35,7 @@ const (
 type SignIn struct {
 	RP        *RP
 	Store     *Store
-	Base      string // origin of satelle-dev, no path
+	Base      string // origin of satelle-server, no path
 	Site      string
 	Namespace string // namespace of the provider's subjects
 	// OwnerEmail and OwnerPrincipal bind the owner (SPEC 17.3).
@@ -90,7 +90,7 @@ func (s *SignIn) CheckOwner() error {
 		return nil
 	}
 	if strings.TrimSpace(s.OwnerEmail) == "" || strings.TrimSpace(s.OwnerPrincipal) == "" {
-		return errors.New("no owner is bound: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+		return errors.New("no owner is bound: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 	}
 	return nil
 }

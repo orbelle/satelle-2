@@ -48,7 +48,7 @@ func (c *Client) Seed(ctx context.Context, f *factory.Factory, actor string) (Po
 	return c.seed(ctx, f, actor, false)
 }
 
-// SeedSignedIn seeds a sign-in hub (satelle-dev) awaiting its owner with the
+// SeedSignedIn seeds a sign-in hub (satelle-server) awaiting its owner with the
 // pending owner's sign-in credential (SPEC 17.3). The archive carries no
 // tokens/ directory, so no hub token add comes first. Before the source is
 // frozen it checks that the hub's pending owner is actor, a person with role

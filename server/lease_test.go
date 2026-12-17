@@ -58,7 +58,7 @@ func leaseVolume(t *testing.T) (string, []string) {
 	return data, ids
 }
 
-// leaseEnv is satelle-dev over leaseVolume, on a hub clock the test moves,
+// leaseEnv is satelle-server over leaseVolume, on a hub clock the test moves,
 // with device grants for driver and driver2 approved by bob, the owner,
 // and a sign-in of bob's.
 type leaseEnv struct {

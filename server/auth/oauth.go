@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// satelle-dev as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
+// satelle-server as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
 // protected-resource metadata for the factory's resource, RFC 8414
 // authorization-server metadata, /oauth/authorize (which starts the upstream
 // sign-in) and /oauth/token. The CLI is the public client satelle-cli,

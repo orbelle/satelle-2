@@ -120,11 +120,11 @@ func TestBinaryCheck(t *testing.T) {
 
 func TestRunsSatelle(t *testing.T) {
 	for cmd, want := range map[string]bool{
-		"satelle validate --rev HEAD":      true,
-		"make lint && satelle validate":    true,
-		"/opt/s2/satelle validate":         false,
-		"go test ./... # satelle-free":     false,
-		"sh {scripts}/land.sh satelle-dev": false,
+		"satelle validate --rev HEAD":         true,
+		"make lint && satelle validate":       true,
+		"/opt/s2/satelle validate":            false,
+		"go test ./... # satelle-free":        false,
+		"sh {scripts}/land.sh satelle-server": false,
 	} {
 		if got := runsSatelle(cmd); got != want {
 			t.Errorf("runsSatelle(%q) = %v, want %v", cmd, got, want)

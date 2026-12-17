@@ -313,7 +313,7 @@ func (s *Store) Grants() ([]GrantRecord, error) {
 	return all, nil
 }
 
-// The hub.Grants of satelle-dev: /v1/grants lists and revokes these.
+// The hub.Grants of satelle-server: /v1/grants lists and revokes these.
 
 // ListGrants is Grants as the hub serves it.
 func (s *Store) ListGrants() ([]hub.GrantInfo, error) {

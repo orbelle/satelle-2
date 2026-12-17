@@ -1,4 +1,4 @@
-// Package web is satelle-dev's pages (SPEC 17.3, 17.4.2): the signed-out
+// Package web is satelle-server's pages (SPEC 17.3, 17.4.2): the signed-out
 // page, sign-out, the account's connections, and the /device and /invite
 // pages, all rendered with the layout partials shared with satelle-site
 // (web/assets); Static serves their files.
