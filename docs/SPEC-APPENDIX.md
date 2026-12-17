@@ -622,8 +622,8 @@ rules in its settings, manifest or inline block. Uninstall removes only manifest
 |---|---|
 | POST /v1/command | Every write (existing). The result names the new head {seq, hash}. |
 | GET /v1/snapshot | Full folded state at a head (existing). Protocol 2: no longer used by replicas (a join streams /v1/events from 0, SPEC 7.1); kept for --hub reads. |
-| GET /v1/events?after=N[&wait=S][&fold=active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. Protocol 2: on the last page fold=active carries the active fold: the header, the active set's items in full, a stub (ID, kind, station, title, done or cancelled) per other item, the manifest (each item's ID, item digest and stub digest), the pinned sequences and the seal 2 integrity (SPEC 7.1). |
-| GET /v1/items/<id>?at=N | Protocol 2: one item at the hub's head: its fields, manifest digest, every event naming it (envelope and hash) and the blob digests it cites; the client verifies it against the manifest and its chain index before use (SPEC 7.1 decision 5). |
+| GET /v1/events?after=N[&wait=S][&fold=1\|active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. On the page that reaches the head, fold=1 carries the full fold as state (every item, without events), and protocol 2's fold=active carries the active fold as active {state, stubs, pinned}: state is the header with the active set's items in full, the manifest (each item's ID, item digest and stub digest) and the seal 2 integrity; stubs are {id, kind, station, title, finished} per other item, sorted by ID; pinned is Pinned(s), the pinned sequences ascending (SPEC 7.1). A ledger still sealed with seal 1 is resealed with seal 2 for the reply. hub.ActiveFold.Verify accepts it only if factory.VerifyPartial does and every manifest entry is exactly one held item or stub. A client asks fold=1 until its replica keeps the active set (ledger story 05); a join streams these pages from 0. Any other fold value is 400. |
+| GET /v1/items/<id>?at=N | Protocol 2: one item at the hub's head, under the credentials of a pull: item (its fields as stored), digest (its manifest digest), events (every event whose subject it is, envelope and hash, oldest first) and blobs [{digest, size}] (each sha256 digest its fields or events cite that the hub's blob store holds, in order of first citation). An unknown item is 404, at past the hub's head 409 diverged, a missing at 400, a protocol 1 client 400. The client checks it with Reply.CheckItem against its manifest and chain index at the same head before use: the digest is the manifest entry, every event names the item and hashes to the index hash at its sequence, and the sequences are exactly the index rows naming it (SPEC 7.1 decision 5). |
 | GET /v1/observations[?item=ID] | Protocol 2: the observe report and each harness's promotion evidence, computed at the hub over the chain and the observation log (SPEC 7.1 decision 6). The log itself is never served to replicas. |
 | PUT /v1/blobs/sha256:<hex> | Upload a blob (default limit 16 MiB); idempotent; the hub verifies the digest. |
 | GET /v1/blobs/sha256:<hex> | Read a blob (evidence output, attachments, logs). |
@@ -681,8 +681,16 @@ the first open by a protocol 2 binary migrates; leases/<item>.json (item, epoch,
 outbox.jsonl; blobs/<sha256> (the active set's blobs, fetched on read, or at pull by a driver). On the hub host the
 ledger itself is the store directory and the replica is the store.
 
-**Protocol 2** (SPEC 7.1). Hub.Protocol becomes 2. A protocol 2 hub answers a protocol 1 client for one release with
-the full fold, sealed with seal 1 computed for that reply; the release after refuses protocol 1 naming the upgrade.
+**Protocol 2** (SPEC 7.1). hub.Protocol is 2. A client names its protocol in the Satelle-Protocol header, and the hub
+answers in that protocol (reply and header) from hub.OldestProtocol to hub.Protocol; no header is hub.Protocol, and any
+other value is 400 protocol mismatch. While hub.OldestProtocol is 1 (this release), a protocol 1 client gets the full
+fold sealed with seal 1 computed for that reply (factory.Resealed, without the manifest), on /v1/snapshot and
+/v1/events?fold=1, and every reply's integrity is that seal 1 digest, so the VerifyReplica of a protocol 1 build
+accepts it; fold=active and /v1/items are 400 for it. The hub computes the seal 1 fold and the active fold once per
+head. The release after sets hub.OldestProtocol to 2: a protocol 1 client is then refused with 400, in a protocol 1
+reply so that it prints the message, "protocol 1 is no longer served: ... upgrade satelle on this machine to a build
+of protocol 2 (satelle update)". A protocol 2 client that meets a protocol 1 hub reports that the hub must be
+upgraded (hub.ErrHubUpgrade).
 
 **When the CLI and hooks move data:**
 

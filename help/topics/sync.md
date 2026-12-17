@@ -97,6 +97,11 @@ no timer, and --interval is the hub host's own sweep. When the hub does not answ
 doubling to 30s, and the serve prints the replica's age; commands are still refused until the hub takes them. Reads
 pull on demand when the replica is older than 2s.
 
+A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
+takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A
+protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
+refuses it and names the upgrade (satelle update).
+
 A pull appends the new events to runtime/replica/events.jsonl, then replaces snapshot.json, hub.json and head; a crash
 between any two of those loads at the old head or the new one, and events past the recorded head are dropped.
 
