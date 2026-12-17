@@ -636,8 +636,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			// The station at the item's effective risk (SPEC 22.3): the
 			// selection, a wait's performers and the prompt all use it.
-			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			sp := d.planStart(pol, s, it, risked)
+			sel, st := SelectSized(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()), d.fitter(pol, set, it, sp))
+			sp.record(&sel)
 			if sel.Chosen == "" {
+				if d.holdOverLimit(pol, it, st, sel, sp) {
+					continue
+				}
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
 				} else {
@@ -796,10 +801,7 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
-	summary := ""
-	for _, r := range results {
-		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
-	}
+	summary := gatesSummary(results)
 	after, _ := d.Factory.Snapshot()
 	where := ""
 	if after != nil {
@@ -818,6 +820,20 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		}
 	}
 	d.logf("%s: gates at %s:%s%s", it.ID, it.Station, summary, where)
+}
+
+// gatesSummary is the serve log's account of a suite: each gate and its
+// result, and for a queue wait the resource and how many of its slots are
+// busy.
+func gatesSummary(results []factory.CheckResult) string {
+	summary := ""
+	for _, r := range results {
+		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
+		if r.Slots != nil {
+			summary += fmt.Sprintf(" (%s on %s)", r.Cause, r.Slots)
+		}
+	}
+	return summary
 }
 
 // judge asks the Judge about a judge or approval station. Through this
@@ -860,22 +876,23 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 
 // launched is the session.launch evidence.
 type launched struct {
-	Agent     string   `json:"agent"`
-	Principal string   `json:"principal,omitempty"`
-	Harness   string   `json:"harness,omitempty"`
-	Model     string   `json:"model,omitempty"`
-	Session   string   `json:"session"`
-	Launcher  string   `json:"launcher"`
-	Fallback  string   `json:"fallback,omitempty"`
-	Alive     []string `json:"alive,omitempty"`
-	Stop      []string `json:"stop,omitempty"`
-	Prompt    string   `json:"prompt"`
-	Context   string   `json:"context"`
-	Log       string   `json:"log"`
-	Situation string   `json:"situation"`
-	Worktree  string   `json:"worktree"`
-	Branch    string   `json:"branch"`
-	Base      string   `json:"base"`
+	Agent     string        `json:"agent"`
+	Principal string        `json:"principal,omitempty"`
+	Harness   string        `json:"harness,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	Session   string        `json:"session"`
+	Launcher  string        `json:"launcher"`
+	Fallback  string        `json:"fallback,omitempty"`
+	Alive     []string      `json:"alive,omitempty"`
+	Stop      []string      `json:"stop,omitempty"`
+	Prompt    string        `json:"prompt"`
+	Context   string        `json:"context"`
+	Log       string        `json:"log"`
+	Situation string        `json:"situation"`
+	Worktree  string        `json:"worktree"`
+	Branch    string        `json:"branch"`
+	Base      string        `json:"base"`
+	Start     *kernel.Start `json:"start,omitempty"`
 }
 
 // setRun records a session state change, logging a failure.
@@ -1249,22 +1266,16 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 
-	// The context, also the prompt (SPEC 8.2), recorded as a blob.
-	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
-		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
-	if brief.Situation == Resume {
-		brief.LogTail = logTail(d.previousLog(before, id, epoch))
-	}
-	prompt := brief.Prompt()
+	brief := d.brief(pol, before, cur, st, w.Path, epoch)
+	prompt, start := brief.Compose()
 	digest, err := f.PutBlob([]byte(prompt))
 	if err != nil {
 		fail("the prompt cannot be stored: " + err.Error())
 		return
 	}
-	name := fmt.Sprintf("%s-%d", id, epoch)
-	contextPath := filepath.Join(d.runtime(), "context", name+".md")
-	logPath := filepath.Join(d.runtime(), "logs", name+".log")
+	vars, contextPath := d.sessionVars(it, epoch, w.Path, agent)
+	logPath := vars.Log
+	name := vars.Session
 	for _, p := range []string{contextPath, logPath} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			fail(err.Error())
@@ -1281,8 +1292,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	defer logFile.Close()
-	vars := Vars{Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
-	vars.promptVars(agent.Launch, prompt, contextPath)
+	if over := agent.OverPrompt(start.Total); over != "" {
+		fail(start.Refusal(over) + "; not launched")
+		return
+	}
 	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {
 		settings, err := hook.LaunchSettings(d.Control, pol, d.Origin)
 		if err != nil {
@@ -1291,17 +1304,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		vars.Settings = settings
 	}
-	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
-	if vars.Settings != "" {
-		env = append(env, hook.SettingsEnv+"="+vars.Settings)
-	}
-	if d.Bin != "" {
-		// The session's satelle is this driver's binary, first on PATH, so
-		// a satelle of another major version earlier on the host's PATH is
-		// never the one it runs (x01 D4), even when this binary is named
-		// satelle-2 beside a 1.x satelle (SessionPATH).
-		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+SessionPATH(d.Control, d.Bin, os.Getenv("PATH")))
-	}
+	env := d.sessionEnv(id, epoch, name, vars.Settings)
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)
 		if err != nil {
@@ -1320,11 +1323,19 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	launcher, fallback, why := Choose(set, agent, d.installed)
-	plan := Resolve(launcher, agent, vars, env)
+	fit := FitLaunch(launcher, agent, vars, prompt, contextPath, env, os.Environ())
+	start.Exec, start.Delivery = fit.Exec, fit.Delivery
+	if fit.Refused != "" {
+		fail(start.Refusal(fit.Refused) + "; not launched")
+		return
+	}
+	vars = fit.Vars
+	plan := fit.Plan
 	plan.Fallback = why
 	fb := Resolve(fallback, agent, vars, env)
 	rec := launched{Agent: agentName, Principal: principal, Harness: agent.Harness, Model: agent.Model, Session: name,
-		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base}
+		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base,
+		Start: &start}
 	record := func(p Plan) error {
 		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop = p.Launcher, p.Fallback, p.Alive, p.Stop
 		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
@@ -1505,14 +1516,6 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 		}
 	}
-}
-
-// previousLog is the log of the item's last session before epoch.
-func (d *Driver) previousLog(s *factory.State, id string, epoch uint64) string {
-	if epoch < 2 {
-		return ""
-	}
-	return filepath.Join(d.runtime(), "logs", fmt.Sprintf("%s-%d.log", id, s.Items[id].Epoch))
 }
 
 // memberPlace is where member's checkout and worktree root are on this

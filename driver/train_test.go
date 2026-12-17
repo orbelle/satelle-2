@@ -342,7 +342,7 @@ func TestTrainGatesQueueWithTrainPriorityAndLogAWaitOnce(t *testing.T) {
 	s, _ := f.Snapshot()
 	first, events := *s.Items[c.ID].CheckWait, len(s.Events)
 	logged := log.String()
-	if strings.Count(logged, "waits at check: gate it waits (queue)") != 1 {
+	if strings.Count(logged, "waits at check: gate it waits (queue on the default slot, 1 of 1 slots busy)") != 1 {
 		t.Fatalf("first wait not logged once: %q", logged)
 	}
 	sweep()

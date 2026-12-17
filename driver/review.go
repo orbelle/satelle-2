@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -107,14 +108,20 @@ func (d *Driver) holdUnlaunchable(pol *policy.Policy, it *factory.Item, res judg
 		if r.Result != "wait" || r.Cause != judge.CauseExec {
 			continue
 		}
-		var agents []string
+		reasons := map[string]string{}
 		for _, a := range r.Reviews {
-			if a.Cause == judge.CauseExec && !a.Reused && !slices.Contains(agents, a.Agent) {
-				agents = append(agents, a.Agent)
+			if (a.Cause == judge.CauseExec || a.Cause == factory.CauseSize) && !a.Reused {
+				if _, seen := reasons[a.Agent]; !seen {
+					reasons[a.Agent] = d.reason(a.Output)
+				}
 			}
 		}
-		slices.Sort(agents)
-		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), d.reason(r.Output))
+		agents := slices.Sorted(maps.Keys(reasons))
+		var each []string
+		for _, a := range agents {
+			each = append(each, a+": "+reasons[a])
+		}
+		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), strings.Join(each, "; "))
 		wrote, err := d.Factory.LaunchHold(it.ID, it.Station, why, map[string]any{
 			"gate": r.Gate, "agents": agents, "depends": d.launchDepends(pol, agents)})
 		switch {

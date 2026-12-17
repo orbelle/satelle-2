@@ -278,11 +278,13 @@ type Agent struct {
 	// SuitedTo lists the task types a station may declare that this agent
 	// performs; MaxRisk is the highest effective risk it may take (default
 	// low): the station's, raised by the story and [selection] (risk.go).
-	SuitedTo    []string `toml:"suited_to"`
-	MaxRisk     string   `toml:"max_risk"`
-	MaxParallel int      `toml:"max_parallel"`
-	Launch      []string
-	ReadOnly    bool `toml:"read_only"`
+	SuitedTo       []string `toml:"suited_to"`
+	MaxRisk        string   `toml:"max_risk"`
+	MaxParallel    int      `toml:"max_parallel"`
+	Launch         []string
+	MaxArgBytes    *int `toml:"max_arg_bytes" json:",omitempty"`
+	MaxPromptBytes *int `toml:"max_prompt_bytes" json:",omitempty"`
+	ReadOnly       bool `toml:"read_only"`
 	// Launcher overrides the default launcher for this agent.
 	Launcher string `json:",omitempty"`
 	// Unavailable is [agents.X.unavailable]: how a launch that found the
@@ -349,6 +351,28 @@ type Gate struct {
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
 	Rerun    string `json:",omitempty"`
+	// Capacity is how many runs of the gates sharing Resource proceed at once
+	// on one host (1 to MaxCapacity). Nil is one, as for a resource that
+	// declares none; a declared value outside the range fails validation.
+	Capacity *int `json:",omitempty"`
+}
+
+// MaxCapacity bounds a check resource's declared capacity.
+const MaxCapacity = 16
+
+// Slots is how many runs g's resource admits at once: its capacity, one
+// when it declares none.
+func (g Gate) Slots() int {
+	if g.Capacity == nil {
+		return 1
+	}
+	return SlotsFor(*g.Capacity)
+}
+
+// SlotsFor bounds a capacity to the slots a resource may admit: 1 to
+// MaxCapacity.
+func SlotsFor(capacity int) int {
+	return min(max(capacity, 1), MaxCapacity)
 }
 
 type RequestDeclarations struct {
