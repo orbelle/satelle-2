@@ -1,10 +1,14 @@
 package hub
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,14 +18,16 @@ import (
 )
 
 // Credential is one sign-in entry of hubs.toml (SPEC 17.3): the grant of
-// one principal at one resource (<hub>/v1).
+// one principal at one resource (<hub>/v1). Expires is the access token's;
+// the refresh token rotates on every use.
 type Credential struct {
-	Resource    string    `toml:"resource"`
-	Principal   string    `toml:"principal"`
-	Kind        string    `toml:"kind"`           // person or device
-	Host        string    `toml:"host,omitempty"` // a device grant's host label
-	AccessToken string    `toml:"access_token"`
-	Expires     time.Time `toml:"expires"`
+	Resource     string    `toml:"resource"`
+	Principal    string    `toml:"principal"`
+	Kind         string    `toml:"kind"`           // person or device
+	Host         string    `toml:"host,omitempty"` // a device grant's host label
+	AccessToken  string    `toml:"access_token"`
+	RefreshToken string    `toml:"refresh_token,omitempty"`
+	Expires      time.Time `toml:"expires"`
 }
 
 // Grant kinds: a person's browser sign-in, and a device grant (satelle
@@ -83,8 +89,12 @@ func readCredentials(path string) ([]Credential, error) {
 	return f.Hub, nil
 }
 
+// errUnchanged, returned by an edit, leaves hubs.toml as it is.
+var errUnchanged = errors.New("hubs.toml unchanged")
+
 // updateCredentials rewrites hubs.toml (mode 0600, by rename) under an
-// exclusive lock on the sibling hubs.toml.lock, never on hubs.toml itself.
+// exclusive lock on the sibling hubs.toml.lock, never on hubs.toml itself,
+// which the rename replaces. An edit returning errUnchanged writes nothing.
 func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
 	path, err := CredentialsPath()
 	if err != nil {
@@ -107,6 +117,9 @@ func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
 		return err
 	}
 	all, err = edit(all)
+	if errors.Is(err, errUnchanged) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -211,8 +224,10 @@ func SelectCredential(all []Credential, resource, principal string) (Credential,
 	return Credential{}, fmt.Errorf("hubs.toml holds several entries for %s: %s; name one with --actor", resource, strings.Join(names, ", "))
 }
 
-// SignedIn returns the live sign-in bearer hubs.toml holds for hubURL, or
-// ErrNotSignedIn. An expired entry is refused, naming satelle login.
+// SignedIn returns the sign-in entry hubs.toml holds for hubURL, or
+// ErrNotSignedIn. An entry whose access token expired is returned when it
+// holds a refresh token (the first 401 refreshes it); without one it is
+// refused, naming satelle login.
 func SignedIn(hubURL, principal string) (Credential, error) {
 	all, err := LoadCredentials()
 	if err != nil {
@@ -222,8 +237,123 @@ func SignedIn(hubURL, principal string) (Credential, error) {
 	if err != nil {
 		return c, err
 	}
-	if !c.Expires.IsZero() && !time.Now().Before(c.Expires) {
+	if c.RefreshToken == "" && !c.Expires.IsZero() && !time.Now().Before(c.Expires) {
 		return c, fmt.Errorf("the sign-in to %s as %s expired; run satelle login %s", HubURL(hubURL), c.Principal, HubURL(hubURL))
 	}
 	return c, nil
+}
+
+// SignInClient is a client of hubURL acting with the hubs.toml entry
+// SelectCredential chooses for principal. On HTTP 401 it refreshes that
+// entry once (RefreshCredential) and retries the request once.
+func SignInClient(hubURL, principal, ca string) (*Client, Credential, error) {
+	cred, err := SignedIn(hubURL, principal)
+	if err != nil {
+		return nil, cred, err
+	}
+	c, err := NewClientCA(hubURL, cred.AccessToken, ca)
+	if err != nil {
+		return nil, cred, err
+	}
+	c.refresh = func(ctx context.Context, failed string) (string, error) {
+		fresh, err := RefreshCredential(ctx, c.http, hubURL, cred.Principal, failed)
+		return fresh.AccessToken, err
+	}
+	return c, cred, nil
+}
+
+// ErrSignInEnded is a sign-in the hub no longer honours: its refresh token
+// was refused (revoked, rotated elsewhere, or unused for 30 days).
+var ErrSignInEnded = errors.New("sign-in ended")
+
+// RefreshCredential rotates the (hubURL, principal) entry whose access
+// token failed (got HTTP 401). Under an exclusive lock on hubs.toml.lock it
+// re-reads the entry: when another process has already rotated it (its
+// access token differs from failed), it returns that pair; otherwise it
+// redeems the refresh token once at the token endpoint, writes the rotated
+// pair atomically and returns it. A refused refresh is ErrSignInEnded,
+// naming satelle login URL; the entry is left for logout to remove.
+func RefreshCredential(ctx context.Context, hc *http.Client, hubURL, principal, failed string) (Credential, error) {
+	url := HubURL(hubURL)
+	resource := ResourceOf(url)
+	var out Credential
+	err := updateCredentials(func(all []Credential) ([]Credential, error) {
+		i := slices.IndexFunc(all, func(c Credential) bool { return c.Resource == resource && c.Principal == principal })
+		if i < 0 {
+			return nil, fmt.Errorf("%w to %s as %s; run satelle login %s", ErrNotSignedIn, url, principal, url)
+		}
+		e := all[i]
+		if e.AccessToken != failed {
+			out = e
+			return nil, errUnchanged
+		}
+		if e.RefreshToken == "" {
+			return nil, fmt.Errorf("%w: the sign-in to %s as %s expired; run satelle login %s", ErrSignInEnded, url, principal, url)
+		}
+		d, err := Discover(ctx, hc, url)
+		if err != nil {
+			return nil, err
+		}
+		tr, err := tokenRequest(ctx, hc, d.TokenEndpoint, neturl.Values{
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {e.RefreshToken},
+			"client_id":     {d.ClientID},
+			"resource":      {d.Resource},
+		})
+		var refused *TokenError
+		if errors.As(err, &refused) && refused.Code == "invalid_grant" {
+			return nil, fmt.Errorf("%w: the sign-in to %s as %s was refused (%s); run satelle login %s", ErrSignInEnded, url, principal, refused.Description, url)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tr.RefreshToken == "" {
+			return nil, errors.New("refresh: the hub returned no refresh token")
+		}
+		e.AccessToken, e.RefreshToken, e.Expires = tr.AccessToken, tr.RefreshToken, tr.expiry()
+		all[i], out = e, e
+		return all, nil
+	})
+	return out, err
+}
+
+// RevokeCredential asks the hub's revocation endpoint (RFC 7009) to revoke
+// c's grant, presenting its refresh token (its access token when it holds
+// none). An error means the revocation was not confirmed.
+func RevokeCredential(ctx context.Context, c Credential, hubURL, ca string) error {
+	u, err := CheckLoginURL(hubURL)
+	if err != nil {
+		return err
+	}
+	hc, err := httpClient(u.Scheme, ca)
+	if err != nil {
+		return err
+	}
+	hc.Timeout = 15 * time.Second
+	d, err := Discover(ctx, hc, hubURL)
+	if err != nil {
+		return err
+	}
+	if d.RevocationEndpoint == "" {
+		return errors.New("the hub advertises no revocation endpoint")
+	}
+	token, hint := c.RefreshToken, "refresh_token"
+	if token == "" {
+		token, hint = c.AccessToken, "access_token"
+	}
+	form := neturl.Values{"token": {token}, "token_type_hint": {hint}, "client_id": {d.ClientID}}
+	req, err := http.NewRequestWithContext(ctx, "POST", d.RevocationEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("hub unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("revocation refused: %s", resp.Status)
+	}
+	return nil
 }

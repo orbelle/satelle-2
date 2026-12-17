@@ -14,7 +14,12 @@ import (
 	"github.com/orbelle/satelle/v2/server/auth"
 )
 
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+func TestMain(m *testing.M) {
+	if url := os.Getenv("SATELLE_TEST_REFRESH_CHILD"); url != "" {
+		os.Exit(refreshChild(url))
+	}
+	os.Exit(pgtest.Main(m))
+}
 
 // withDatabase is a config edit keeping the sign-in records in the
 // database at u.
