@@ -350,7 +350,10 @@ type Agent struct {
 	Probe []string `json:",omitempty"`
 }
 
-type GateDeclarations struct{ Gates map[string]Gate }
+type GateDeclarations struct {
+	Gates map[string]Gate
+	Needs map[string][]string `json:",omitempty"`
+}
 
 // ReviewRoster resolves A.3's role-only approval. A companion judge supplies
 // the defaults, not an approval: the role must still be checked at dispatch.

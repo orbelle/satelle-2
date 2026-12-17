@@ -249,6 +249,8 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.substrateChecks()...)
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
+	out = append(out, h.programChecks()...)
+	out = append(out, h.orchestratorChecks()...)
 	out = append(out, h.binaryCheck())
 	out = append(out, h.v1Checks()...)
 	out = append(out, h.hubChecks(ctx)...)
@@ -629,6 +631,25 @@ func (h *factoryHost) agentChecks() []hostCheck {
 	return out
 }
 
+func (h *factoryHost) programChecks() []hostCheck {
+	if h.decl == nil {
+		return nil
+	}
+	needed := h.decl.ProgramsNeeded()
+	var out []hostCheck
+	for _, program := range slices.Sorted(maps.Keys(needed)) {
+		gates := needed[program]
+		by := "gate " + strings.Join(gates, ", gate ")
+		if path, err := exec.LookPath(program); err == nil {
+			out = append(out, pass("program", program, fmt.Sprintf("found at %s; needed by %s", path, by)))
+			continue
+		}
+		out = append(out, fail("program", program, fmt.Sprintf("not found on this host's PATH; %s needs it, so a story fails there", by),
+			fmt.Sprintf("install %s on this host (gates.toml [needs] %s), then satelle factory doctor", program, strings.Join(gates, ", "))))
+	}
+	return out
+}
+
 func firstWord(argv []string) string {
 	if len(argv) == 0 || argv[0] == "" {
 		return "(no launch command)"
@@ -845,6 +866,9 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 	}
 	if h.state != nil && h.state.Policy == nil {
 		out = append(out, "satelle policy apply main   the owner applies the first policy")
+	}
+	if grant, missing := orchestratorGrant(h.state); missing {
+		out = append(out, orchestratorStep(grant))
 	}
 	u := "$USER"
 	if cur, err := user.Current(); err == nil {
