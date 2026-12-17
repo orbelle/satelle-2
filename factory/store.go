@@ -626,13 +626,18 @@ func publishOnce(path string, data []byte) error {
 }
 
 func install(path string, data []byte, once bool) error {
+	_, err := installed(path, data, once)
+	return err
+}
+
+func installed(path string, data []byte, once bool) (os.FileInfo, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	tmp, err := os.CreateTemp(dir, ".satelle-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
@@ -643,29 +648,33 @@ func install(path string, data []byte, once bool) error {
 		err = closeErr
 	}
 	if err != nil {
-		return err
+		return nil, err
+	}
+	info, err := os.Stat(tmp.Name())
+	if err != nil {
+		return nil, err
 	}
 	if once {
 		err = os.Link(tmp.Name(), path)
 		if errors.Is(err, os.ErrExist) {
-			info, statErr := os.Lstat(path)
-			if statErr != nil || !info.Mode().IsRegular() {
-				return fmt.Errorf("expected a regular publication at %s", path)
+			published, statErr := os.Lstat(path)
+			if statErr != nil || !published.Mode().IsRegular() {
+				return nil, fmt.Errorf("expected a regular publication at %s", path)
 			}
 			existing, readErr := os.ReadFile(path)
 			if readErr != nil {
-				return readErr
+				return nil, readErr
 			}
 			if !bytes.Equal(data, existing) {
-				return fmt.Errorf("publication conflict at %s", path)
+				return nil, fmt.Errorf("publication conflict at %s", path)
 			}
-			err = nil
+			info, err = published, nil
 		}
 	} else {
 		err = hostfs.Replace(tmp.Name(), path)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return hostfs.SyncDir(dir)
+	return info, hostfs.SyncDir(dir)
 }

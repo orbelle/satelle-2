@@ -469,7 +469,7 @@ func TestDeviceGrantStored(t *testing.T) {
 	}
 }
 
-// AC3, AC5, AC7 (CLI against satelle-dev): hub.DeviceLogin polls at the
+// AC3, AC5, AC7 (CLI against satelle-server): hub.DeviceLogin polls at the
 // returned interval and returns the device entry of the principal approved;
 // a denial or expiry returns access_denied or expired_token.
 func TestDeviceLoginRun(t *testing.T) {

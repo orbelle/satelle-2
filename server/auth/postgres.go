@@ -28,7 +28,7 @@ const (
 	lockClients int64 = 0x5a7e11e0a0000004
 )
 
-// MigrationLock is the advisory lock every schema migration of satelle-dev's
+// MigrationLock is the advisory lock every schema migration of satelle-server's
 // database runs under (the sign-in records here, the ledger in
 // server/ledgerpg), so machines starting together apply each once.
 const MigrationLock = lockMigrate
@@ -245,7 +245,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		return 0, err
 	}
 	if have > len(migrations) {
-		return have, fmt.Errorf("the database's sign-in schema is at version %d, newer than this satelle-dev's %d", have, len(migrations))
+		return have, fmt.Errorf("the database's sign-in schema is at version %d, newer than this satelle-server's %d", have, len(migrations))
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		if _, err := tx.Exec(ctx, migrations[v-1]); err != nil {

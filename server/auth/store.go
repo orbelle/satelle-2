@@ -1,4 +1,4 @@
-// Package auth is satelle-dev's sign-in (SPEC 17.3): an OIDC relying party
+// Package auth is satelle-server's sign-in (SPEC 17.3): an OIDC relying party
 // of the upstream identity provider, accounts keyed on (namespace, subject),
 // bindings from account to principal, browser sessions, opaque bearer tokens
 // and device requests. The records live either under the volume's auth/

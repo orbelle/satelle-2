@@ -134,7 +134,7 @@ make test-postgres  # only the Postgres tests (internal/pgtest, server/...)
 go test -race -count=1 ./...
 ```
 
-Some tests need a real Postgres server: the satelle-dev sign-in store runs
+Some tests need a real Postgres server: the satelle-server sign-in store runs
 one contract suite against its files and against Postgres. They get one this
 way:
 

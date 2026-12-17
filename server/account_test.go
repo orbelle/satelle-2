@@ -79,16 +79,16 @@ func TestSiteURLSettingAC1(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"http://satelle.dev", "https://satelle.dev/docs", "https://u:p@satelle.dev", "https://satelle.dev?x=1", "https://satelle.dev#x", "satelle.dev", "ftp://satelle.dev"} {
-		if _, err := server.Site(raw); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_SITE_URL") {
-			t.Errorf("AC1: Site(%q) = %v, want an error naming SATELLE_DEV_SITE_URL", raw, err)
+		if _, err := server.Site(raw); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_SITE_URL") {
+			t.Errorf("AC1: Site(%q) = %v, want an error naming SATELLE_SERVER_SITE_URL", raw, err)
 		}
 	}
 	e := newEnv(t, volume(t), nil)
-	if _, err := e.start(func(c *server.Config) { c.SiteURL = "https://satelle.dev/path" }); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_SITE_URL") {
+	if _, err := e.start(func(c *server.Config) { c.SiteURL = "https://satelle.dev/path" }); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_SITE_URL") {
 		t.Errorf("AC1: a malformed site URL starts the server: %v", err)
 	}
 	cfg := server.FromEnv(func(k string) string {
-		if k == "SATELLE_DEV_SITE_URL" {
+		if k == "SATELLE_SERVER_SITE_URL" {
 			return " https://satelle.dev "
 		}
 		return ""

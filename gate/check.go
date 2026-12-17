@@ -471,7 +471,7 @@ func unavailable(r *factory.CheckResult, cause string, err error) []byte {
 	return []byte(err.Error())
 }
 
-// The fields check and its helpers are shared with satelle-dev (package intake).
+// The fields check and its helpers are shared with satelle-server (package intake).
 var (
 	fields     = intake.Fields
 	assessed   = intake.Assessed

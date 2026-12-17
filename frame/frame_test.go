@@ -38,7 +38,7 @@ func TestBlankFrameListsRaisedStories(t *testing.T) {
 		t.Fatalf("stories: %+v", fr.Stories)
 	}
 	got := fr.Stories[0]
-	if got.State != "queued" || got.Member != "self" || got.Station != "" || got.Who != nil || got.Progress != 0 {
+	if got.State != "unplaced" || got.Member != "self" || got.Station != "" || got.Who != nil || got.Progress != 0 {
 		t.Fatalf("unplaced story: %+v", got)
 	}
 	data, err := json.Marshal(fr)
@@ -367,7 +367,7 @@ func TestHoldReasonsCountsAndRejections(t *testing.T) {
 	for _, st := range fr.Stories {
 		byID[st.ID] = st
 	}
-	if h := byID[ids[0]].Hold; byID[ids[0]].State != "held" || h == nil || !h.Parked || h.Reason != "waiting on the vendor API" ||
+	if h := byID[ids[0]].Hold; byID[ids[0]].State != "parked" || h == nil || !h.Parked || h.Reason != "waiting on the vendor API" ||
 		h.Station != "backlog" || h.Recovery != "satelle unpark "+ids[0] {
 		t.Fatalf("parked hold: %+v", h)
 	}
@@ -385,7 +385,7 @@ func TestHoldReasonsCountsAndRejections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"counts":{"running":0,"gates":0,"waiting":0,"held":1,"approvals":0,"parked":1,"queued":2,"done":1,"cancelled":0}`,
+	for _, key := range []string{`"counts":{"running":0,"gates":0,"waiting":0,"held":1,"approvals":0,"parked":1,"queued":2,"unplaced":0,"done":1,"cancelled":0}`,
 		`"hold":{"station":"backlog","reason":"waiting on the vendor API","parked":true`, `"rejections":1`} {
 		if !strings.Contains(string(data), key) {
 			t.Fatalf("frame JSON lacks %s: %s", key, data)

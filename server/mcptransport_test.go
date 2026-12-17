@@ -210,7 +210,7 @@ func TestMCPOriginAC5(t *testing.T) {
 		t.Errorf("AC5: a foreign Origin without a token: %s", resp.Status)
 	}
 	if _, err := e.start(func(c *server.Config) { c.MCPOrigins = []string{"https://ok.example/path"} }); err == nil || !strings.Contains(err.Error(), server.MCPOriginsSetting) {
-		t.Errorf("AC5: a SATELLE_DEV_MCP_ORIGINS entry that is not an origin started: %v", err)
+		t.Errorf("AC5: a SATELLE_SERVER_MCP_ORIGINS entry that is not an origin started: %v", err)
 	}
 	cfg := server.FromEnv(func(k string) string {
 		if k == server.MCPOriginsSetting {

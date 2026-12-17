@@ -168,6 +168,19 @@ if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 const fakeReviewer = `#!/bin/sh
 dir=%s
 item=${SATELLE_SESSION%%%%-*}
+case "$SATELLE_SESSION" in
+*-kaizen-*)
+	echo "$1" > "$dir/kaizen-prompt-$item"
+	case "$(cat "$dir/kaizen-$item" 2>/dev/null || echo none)" in
+	none) echo '{"change": false}' ;;
+	hold)
+		n=0
+		while [ ! -e "$dir/release-kaizen-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
+		echo '{"change": false}' ;;
+	garbage) echo 'APPROVED' ;;
+	esac
+	exit 0 ;;
+esac
 echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
 case "$(cat "$dir/review-$item" 2>/dev/null || echo wait)" in
 approve) echo APPROVED ;;

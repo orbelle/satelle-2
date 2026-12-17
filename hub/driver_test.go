@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -205,7 +206,7 @@ func TestAC9OlderHubRefusalNamesItsProtocolAndAsksForAnUpgrade(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "error": message})
+		_ = json.NewEncoder(w).Encode(map[string]any{"protocol": Protocol, "error": message})
 	}))
 	t.Cleanup(old.Close)
 	cl, err := NewClient(old.URL, "d")
@@ -215,8 +216,8 @@ func TestAC9OlderHubRefusalNamesItsProtocolAndAsksForAnUpgrade(t *testing.T) {
 	for _, c := range append(driverCommands(), Command{Op: factory.OpClaim, Selection: `{"agent":"agent"}`}) {
 		_, err := cl.Command(context.Background(), c)
 		var up UpgradeError
-		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Protocol != 1 ||
-			!strings.Contains(err.Error(), "protocol 1") || !strings.Contains(err.Error(), "the hub must be upgraded") {
+		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Protocol != Protocol ||
+			!strings.Contains(err.Error(), fmt.Sprintf("protocol %d", Protocol)) || !strings.Contains(err.Error(), "the hub must be upgraded") {
 			t.Fatalf("%s at an older hub: %v", c.Op, err)
 		}
 	}

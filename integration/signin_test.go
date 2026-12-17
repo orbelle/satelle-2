@@ -46,7 +46,7 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// devHub is satelle-dev serving HTTPS on 127.0.0.1 against a fixture
+// devHub is satelle-server serving HTTPS on 127.0.0.1 against a fixture
 // issuer, with a private CA the CLI is given by --ca.
 type devHub struct {
 	t       *testing.T
@@ -54,7 +54,7 @@ type devHub struct {
 	iss     *oidctest.Issuer
 	data    string
 	ca      string
-	owner   string // SATELLE_DEV_OWNER_PRINCIPAL
+	owner   string // SATELLE_SERVER_OWNER_PRINCIPAL
 	logs    *lockedBuffer
 	srv     *server.Server
 	handler atomic.Pointer[http.Handler]
@@ -69,12 +69,12 @@ func startDevHub(t *testing.T) *devHub {
 	return startDevHubOn(t, data, "bob")
 }
 
-// startDevHubOn serves satelle-dev on the volume data, with owner as
-// SATELLE_DEV_OWNER_PRINCIPAL and bob@example.com as the owner email.
+// startDevHubOn serves satelle-server on the volume data, with owner as
+// SATELLE_SERVER_OWNER_PRINCIPAL and bob@example.com as the owner email.
 func startDevHubOn(t *testing.T, data, owner string) *devHub {
 	t.Helper()
 	d := &devHub{t: t, data: data, owner: owner, logs: &lockedBuffer{}}
-	d.iss = oidctest.New(t, "satelle-dev-test", "fixture-secret")
+	d.iss = oidctest.New(t, "satelle-server-test", "fixture-secret")
 	d.ts = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*d.handler.Load()).ServeHTTP(w, r)
 	}))
@@ -86,12 +86,12 @@ func startDevHubOn(t *testing.T, data, owner string) *devHub {
 	return d
 }
 
-// serve (re)starts satelle-dev on the volume, with or without --token-files.
+// serve (re)starts satelle-server on the volume, with or without --token-files.
 func (d *devHub) serve(tokenFiles bool) {
 	d.t.Helper()
 	srv, err := server.New(server.Config{
 		Data: d.data, TokenFiles: tokenFiles, BaseURL: d.ts.URL, Issuer: d.iss.URL,
-		ClientID: "satelle-dev-test", ClientSecret: "fixture-secret", Namespace: "fixture",
+		ClientID: "satelle-server-test", ClientSecret: "fixture-secret", Namespace: "fixture",
 		OwnerEmail: "bob@example.com", OwnerPrincipal: d.owner, Log: log.New(d.logs, "", 0),
 	})
 	if err != nil {
@@ -225,7 +225,7 @@ func (d *devHub) head() string {
 var signInBob = oidctest.Identity{Subject: "sub-bob", Email: "Bob@Example.com", EmailVerified: true}
 
 // The owner signs in with satelle login and syncs with no token file
-// (SPEC 17.3, story login-01b), against satelle-dev and the fixture issuer.
+// (SPEC 17.3, story login-01b), against satelle-server and the fixture issuer.
 func TestSignInCLI(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -256,7 +256,7 @@ func TestSignInCLI(t *testing.T) {
 	}
 	bearer := creds[0].AccessToken
 	if strings.Contains(d.logs.String(), bearer) {
-		t.Error("AC5: the access token appears in satelle-dev's log")
+		t.Error("AC5: the access token appears in satelle-server's log")
 	}
 
 	// AC6 (CLI): another account signs in; nothing binds or is stored.
@@ -400,11 +400,11 @@ func TestSignInCLI(t *testing.T) {
 	}
 	c.expect(0, repo, "sync")
 
-	// No bearer ever reaches satelle-dev's log.
+	// No bearer ever reaches satelle-server's log.
 	logs := d.logs.String()
 	for _, secret := range []string{token, credentials(t, config)[0].AccessToken} {
 		if strings.Contains(logs, secret) {
-			t.Errorf("a bearer appears in satelle-dev's log")
+			t.Errorf("a bearer appears in satelle-server's log")
 		}
 	}
 }

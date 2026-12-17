@@ -21,7 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
-const FactorySetting = "SATELLE_DEV_FACTORY"
+const FactorySetting = "SATELLE_SERVER_FACTORY"
 
 const maxSlug = 63
 
@@ -56,16 +56,40 @@ type factoryPages struct {
 	claim  *hub.Claim
 	slug   string
 	poll   time.Duration
+	index  *frame.Index
+}
+
+func (p *factoryPages) prime(logger interface{ Printf(string, ...any) }) {
+	began := time.Now()
+	s, err := p.hub.Current()
+	if err != nil {
+		logger.Printf("factory pages: the snapshot is not loaded at start: %v", err)
+		return
+	}
+	loaded := time.Since(began)
+	p.index.Sync(s, time.Now())
+	logger.Printf("factory pages: snapshot verified at sequence %d in %s, story index built in %s", s.Sequence,
+		loaded.Round(time.Millisecond), (time.Since(began) - loaded).Round(time.Millisecond))
 }
 
 func (p *factoryPages) resolve() (string, *factory.State, string, error) {
+	slug, s, cause, stale, err := p.resolveStale()
+	return slug, s, cause, cmp.Or(err, stale)
+}
+
+func (p *factoryPages) resolveStale() (string, *factory.State, string, error, error) {
 	if p.claim != nil && !p.claim.Ready() {
-		return "", nil, web.AwaitingOwner, nil
+		return "", nil, web.AwaitingOwner, nil, nil
 	}
-	s, err := p.hub.Current()
-	if err != nil {
-		return "", nil, "", err
+	s, stale := p.hub.Verified()
+	if s == nil {
+		return "", nil, "", nil, stale
 	}
+	slug, s, cause, err := p.named(s)
+	return slug, s, cause, stale, err
+}
+
+func (p *factoryPages) named(s *factory.State) (string, *factory.State, string, error) {
 	if p.slug != "" {
 		return p.slug, s, "", nil
 	}
@@ -187,7 +211,10 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 	if !getOnly(w, r) {
 		return
 	}
-	slug, s, cause, err := p.resolve()
+	slug, s, cause, stale, err := p.resolveStale()
+	if stale != nil && !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/stories") {
+		err = stale
+	}
 	if err != nil {
 		p.unavailable(w, err)
 		return
@@ -220,6 +247,8 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.home(w, slug, s)
 	case "members":
 		p.members(w, slug, s, principal)
+	case "stories", "stories/":
+		p.stories(w, r, slug, s, principal, stale)
 	case "head":
 		p.head(w, r, s)
 	default:
@@ -233,8 +262,38 @@ func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State
 	web.Factory(w, http.StatusOK, web.FactoryView{
 		Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: f.Mode,
 		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: web.CountsLine(f.Counts), Activity: web.ActivityOf(f),
-		Members: home + "/members", Reload: home, Poll: home + "/head",
+		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: web.StoriesPath(slug),
 	})
+}
+
+func (p *factoryPages) stories(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, stale error) {
+	now := time.Now()
+	q, err := frame.ParseQuery(r.URL.Query(), principal)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p.index.Sync(s, now)
+	page, err := p.index.List(q, now)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fault := ""
+	if stale != nil {
+		fault = stale.Error()
+	}
+	if r.URL.Query().Get("format") == "json" {
+		h := w.Header()
+		h.Set("Content-Type", "application/json")
+		h.Set("X-Content-Type-Options", "nosniff")
+		_ = json.NewEncoder(w).Encode(struct {
+			frame.Page
+			Stale string `json:"stale,omitempty"`
+		}{page, fault})
+		return
+	}
+	web.Stories(w, http.StatusOK, web.StoriesOf(slug, q, page, fault))
 }
 
 type Head struct {
@@ -300,3 +359,5 @@ func sortedKeys[V any](m map[string]V) []string {
 	slices.Sort(keys)
 	return keys
 }
+
+func newIndex() *frame.Index { return &frame.Index{} }

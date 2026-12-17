@@ -32,7 +32,7 @@ type InitRequest struct {
 	Name string `json:"name,omitempty"` // the factory's name; "factory" when empty
 }
 
-// Claim serves the /v1 of a sign-in hub (satelle-dev) on an empty volume
+// Claim serves the /v1 of a sign-in hub (satelle-server) on an empty volume
 // awaiting its owner (SPEC 17.3). Every route but seed and init answers 503
 // awaiting owner. Seed (GET /v1/seed, POST /v1/seed/sha256:...) and init
 // (POST /v1/init) answer 401 without a valid bearer and 403 to any account
@@ -58,8 +58,8 @@ type Claim struct {
 // unpacked onto the volume.
 var ErrSeedIntoStore = errors.New("this hub keeps its ledger in Postgres: a seed is not unpacked onto its volume; import the ledger into the database instead")
 
-// InStore makes POST /v1/init create the ledger in f's store (satelle-dev
-// with SATELLE_DEV_DATABASE_URL) with create, after which Claim serves f;
+// InStore makes POST /v1/init create the ledger in f's store (satelle-server
+// with SATELLE_SERVER_DATABASE_URL) with create, after which Claim serves f;
 // a seed is refused (ErrSeedIntoStore).
 func (c *Claim) InStore(f *factory.Factory, create func(name, owner string) (Position, error)) {
 	c.next.Factory = f
@@ -69,7 +69,7 @@ func (c *Claim) InStore(f *factory.Factory, create func(name, owner string) (Pos
 // NewClaim checks that dir is an empty volume (auth/ ignored) and returns
 // its handler. auth maps a bearer to a principal; owner returns the pending
 // owner's principal, or "" while none is bound; tokenFiles lets a seed
-// carry token files (satelle-dev --token-files). next serves the ledger at
+// carry token files (satelle-server --token-files). next serves the ledger at
 // dir/authority once it exists.
 func NewClaim(dir string, auth Authenticator, owner func() (string, error), tokenFiles bool, next Server) (*Claim, error) {
 	if auth == nil || owner == nil {

@@ -24,7 +24,7 @@ func fixture() frame.Frame {
 			{ID: "sto_00000001", Title: "Retry", State: "waiting", Station: "unit", Route: route, Waiting: &wait},
 			{ID: "sto_00000002", Title: "Scope", State: "held", Station: "pr", Route: route, Obligation: "diff",
 				Hold: &frame.Hold{Station: "pr", Reason: "diff touched cmd/", Recovery: "fix the cause"}},
-			{ID: "sto_00000004", Title: "Shelved", State: "held", Station: "code", Route: route, Obligation: "parked",
+			{ID: "sto_00000004", Title: "Shelved", State: "parked", Station: "code", Route: route, Obligation: "parked",
 				Hold: &frame.Hold{Station: "code", Reason: "waiting on vendor", Parked: true}},
 			{ID: "sto_00000003", Title: "Queued", State: "queued"},
 		},
@@ -99,7 +99,7 @@ func backlog(n int) frame.Frame {
 		case 0:
 			s.State, s.Station = "done", "done"
 		case 1:
-			s.State, s.Obligation = "held", "parked"
+			s.State, s.Obligation = "parked", "parked"
 			s.Hold = &frame.Hold{Station: "backlog", Reason: "later", Parked: true}
 		}
 		f.Stories = append(f.Stories, s)

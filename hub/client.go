@@ -196,7 +196,7 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		return rep, fmt.Errorf("hub %s: invalid reply: %w", resp.Status, err)
 	}
 	if rep.Protocol != Protocol {
-		return rep, fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, rep.Protocol)
+		return rep, protocolMismatch(rep.Protocol, rep.Error)
 	}
 	if rep.Now != 0 && c.skew != nil {
 		c.skew(time.UnixMilli(rep.Now).Sub(time.Now()))
@@ -214,12 +214,26 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	return rep, nil
 }
 
+func protocolMismatch(hubProtocol int, refusal string) error {
+	if hubProtocol > 0 && hubProtocol < Protocol {
+		return fmt.Errorf("protocol mismatch: client %d, hub %d: %w", Protocol, hubProtocol, ErrHubUpgrade)
+	}
+	if refusal != "" {
+		return fmt.Errorf("protocol mismatch: client %d, hub %d: %s", Protocol, hubProtocol, refusal)
+	}
+	return fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, hubProtocol)
+}
+
 func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
 	return c.call(ctx, "GET", "/v1/snapshot", nil, nil)
 }
 
 func (c *Client) Events(ctx context.Context, after uint64, wait int) (Reply, error) {
-	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=1", after, wait), nil, nil)
+	return c.EventsFold(ctx, after, wait, FoldFull)
+}
+
+func (c *Client) EventsFold(ctx context.Context, after uint64, wait int, fold string) (Reply, error) {
+	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=%s", after, wait, fold), nil, nil)
 }
 
 func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {

@@ -576,6 +576,10 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		s.Policy.OpenLimit = proc.OpenLimit()
+		s.Policy.FlowWindow, s.Policy.StaleAge = proc.FlowWindow(), proc.StaleAge()
+		if k := proc.KaizenSettings(); k.Skill != "" {
+			s.Policy.Kaizen = &k
+		}
 		s.Policy.DropStoryFiles = !proc.KeepStoryFiles()
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
@@ -620,6 +624,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				ev["fenced_epoch"] = fenced
 			}
 			s.record(actor, "item.advance", applying.ID, advanceTo, mustJSON(ev))
+			s.storyDone(applying)
 			if applying.Lease != nil {
 				applying.Lease = nil
 				applying.Epoch++

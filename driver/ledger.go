@@ -41,4 +41,7 @@ type Ledger interface {
 	RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error)
 	RecordStoryFileRemoved(id, path string) error
 	RecordDriverUpdated(u factory.DriverUpdated) error
+	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)
+	RecordImprovementWait(id, cause, reason string) (bool, error)
+	RecordImprovementFailure(id string, in factory.ImprovementFailure) error
 }

@@ -43,7 +43,7 @@ func (e *env) refreshForm(refresh string) url.Values {
 	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {"satelle-cli"}, "resource": {e.ts.URL + "/v1"}}
 }
 
-// at moves satelle-dev's token clock by d (until the test ends).
+// at moves satelle-server's token clock by d (until the test ends).
 func (e *env) at(d time.Duration) { e.clock.Store(int64(d)) }
 
 func (e *env) grantRecords() []auth.GrantRecord {

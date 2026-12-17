@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -80,7 +81,11 @@ func CountsLine(c frame.Counts) string {
 		parts = append(parts, fmt.Sprintf("%d waiting", c.Waiting))
 	}
 	parts = append(parts, fmt.Sprintf("%d held", c.Held), fmt.Sprintf("%d approvals", c.Approvals),
-		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued), fmt.Sprintf("%d done", c.Done))
+		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued))
+	if c.Unplaced > 0 {
+		parts = append(parts, fmt.Sprintf("%d unplaced", c.Unplaced))
+	}
+	parts = append(parts, fmt.Sprintf("%d done", c.Done))
 	return strings.Join(parts, "  ")
 }
 
@@ -116,7 +121,7 @@ func ActivityOf(f frame.Frame) Activity {
 			if s.Hold == nil || !s.Hold.Parked {
 				a.Held = append(a.Held, row(s))
 			}
-		case "done", "cancelled":
+		case "done", "cancelled", "parked":
 		default:
 			if s.Progress > 0 || s.Rejections > 0 {
 				inFlight = append(inFlight, row(s))
@@ -175,6 +180,7 @@ type FactoryView struct {
 	Counts                   string
 	Activity                 Activity
 	Members, Reload, Poll    string
+	Stories                  string
 }
 
 var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
@@ -182,7 +188,7 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 {{template "header" .Layout}}
 <main class="prose" data-live="{{.Poll}}" data-seq="{{.Seq}}">
 <h1>{{.Slug}}</h1>
-<p>{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · {{.Mode}} · <a href="{{.Members}}">Members</a></p>
+<p>{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · {{.Mode}} · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{.Counts}}</p>
 {{with .Activity}}<h2>In progress ({{len .InProgress}})</h2>
 {{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p>Nothing in progress.</p>
@@ -279,4 +285,130 @@ func Members(w http.ResponseWriter, status int, v MembersView) {
 func live(l assets.Layout) assets.Layout {
 	l.Scripts = []string{"js/live.js"}
 	return l
+}
+
+func StoriesPath(slug string) string { return FactoryPath(slug) + "/stories" }
+
+type Chip struct {
+	State, Href string
+	Count       int
+	Active      bool
+}
+
+type ListRow struct {
+	ID, Href, Title, Member, State, Station, Progress, Who, Activity string
+	Round, Rejections                                                int
+}
+
+type SortLink struct {
+	Sort, Href string
+	Active     bool
+}
+
+type Filter struct {
+	Name, Label, Value string
+}
+
+type StoriesView struct {
+	Slug, Home, Action string
+	Filters            []Filter
+	Tags               []string
+	Mine               bool
+	Sort, Limit        string
+	Sorts              []SortLink
+	All                Chip
+	Chips              []Chip
+	Rows               []ListRow
+	Total              int
+	Next               string
+	Seq                uint64
+	Stale              string
+}
+
+var stories = assets.Page("stories", `{{template "head" .Layout}}
+<body>
+{{template "header" .Layout}}
+<main class="prose">
+<h1><a href="{{.Home}}">{{.Slug}}</a>: stories</h1>
+{{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
+{{end}}<form method="get" action="{{.Action}}" class="filters">
+{{range .Filters}}<label>{{.Label}} <input name="{{.Name}}" value="{{.Value}}"></label>
+{{end}}{{range .Tags}}<label>Tag <input name="tag" value="{{.}}"></label>
+{{end}}<label>Tag <input name="tag" value=""></label>
+<label><input type="checkbox" name="mine" value="1"{{if .Mine}} checked{{end}}> mine</label>
+<input type="hidden" name="sort" value="{{.Sort}}">{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
+<button type="submit">Filter</button> <a href="{{.Action}}">Clear</a>
+</form>
+<p class="chips">{{with .All}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>all {{.Count}}</a>{{end}}{{range .Chips}} <a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.State}} {{.Count}}</a>{{end}}</p>
+<p>Sort: {{range .Sorts}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Sort}}</a> {{end}}· {{.Total}} matching</p>
+{{if .Rows}}<table>
+<thead><tr><th>Story</th><th>Title</th><th>Member</th><th>State</th><th>Station</th><th>Progress</th><th>r:round/rej</th><th>Who</th><th>Last activity</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td><a href="{{.Href}}">{{.ID}}</a></td><td>{{.Title}}</td><td>{{.Member}}</td><td>{{.State}}</td><td>{{.Station}}</td><td>{{.Progress}}</td><td>r{{.Round}}/{{.Rejections}}</td><td>{{.Who}}</td><td>{{.Activity}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No story matches.</p>
+{{end}}{{if .Next}}<p><a href="{{.Next}}" rel="next">Next page</a></p>
+{{end}}<p class="head">Listed at ledger sequence {{.Seq}}.</p>
+</main>
+{{template "footer" .Layout}}
+</body>
+</html>
+`)
+
+func Stories(w http.ResponseWriter, status int, v StoriesView) {
+	headers(w, assets.CSP+"; form-action 'self'")
+	w.WriteHeader(status)
+	_ = stories.Execute(w, struct {
+		Layout assets.Layout
+		StoriesView
+	}{layout("Satelle: "+v.Slug+" stories", true, ""), v})
+}
+
+func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesView {
+	base := StoriesPath(slug)
+	link := func(v url.Values) string {
+		if len(v) == 0 {
+			return base
+		}
+		return base + "?" + v.Encode()
+	}
+	v := StoriesView{Slug: slug, Home: FactoryPath(slug), Action: base, Tags: q.Tags, Mine: q.Mine != "",
+		Total: p.Total, Seq: p.Seq, Stale: stale}
+	if q.Sort != frame.SortActivity {
+		v.Sort = q.Sort
+	}
+	if q.Limit != frame.DefaultLimit {
+		v.Limit = fmt.Sprint(q.Limit)
+	}
+	for _, f := range [][3]string{{"state", "State", q.State}, {"station", "Station", q.Station}, {"member", "Member", q.Member},
+		{"kind", "Kind", q.Kind}, {"category", "Category", q.Category}, {"raised_by", "Raised by", q.RaisedBy},
+		{"q", "Title", q.Q}, {"id", "Id prefix", q.ID}} {
+		v.Filters = append(v.Filters, Filter{Name: f[0], Label: f[1], Value: f[2]})
+	}
+	all := q
+	all.State = ""
+	v.All = Chip{State: "all", Href: link(all.Values()), Active: q.State == ""}
+	for _, c := range p.Counts {
+		chip := q
+		chip.State = c.State
+		v.All.Count += c.Count
+		v.Chips = append(v.Chips, Chip{State: c.State, Count: c.Count, Href: link(chip.Values()), Active: q.State == c.State})
+	}
+	for _, s := range frame.Sorts {
+		sorted := q
+		sorted.Sort = s
+		v.Sorts = append(v.Sorts, SortLink{Sort: s, Href: link(sorted.Values()), Active: p.Sort == s})
+	}
+	for _, r := range p.Rows {
+		v.Rows = append(v.Rows, ListRow{ID: r.ID, Href: base + "/" + url.PathEscape(r.ID), Title: r.Title, Member: r.Member,
+			State: r.State, Station: cmp.Or(r.Station, "-"), Progress: progress(r.Story), Who: who(r.Story),
+			Activity: cmp.Or(r.Activity, "-"), Round: r.Round, Rejections: r.Rejections})
+	}
+	if p.Next != "" {
+		next := q.Values()
+		next.Set("cursor", p.Next)
+		v.Next = link(next)
+	}
+	return v
 }

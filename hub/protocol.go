@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
@@ -13,7 +14,22 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const Protocol = 1
+const Protocol = 2
+
+const OldestProtocol = 1
+
+func servedProtocol(header string, oldest int) (int, error) {
+	v, err := strconv.Atoi(header)
+	switch {
+	case header == "":
+		return Protocol, nil
+	case err != nil || v < 1 || v > Protocol:
+		return Protocol, fmt.Errorf("protocol mismatch: client %s, hub %d", header, Protocol)
+	case v < oldest:
+		return v, fmt.Errorf("protocol %d is no longer served: this hub speaks protocol %d; upgrade satelle on this machine to a build of protocol %d (satelle update)", v, Protocol, Protocol)
+	}
+	return v, nil
+}
 
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
 // settled within the infrastructure bound (factory.HoldOverdueUpgrade).
@@ -71,6 +87,10 @@ type Reply struct {
 	Info       *HubInfo       `json:"info,omitempty"`
 	Invitation *Invitation    `json:"invitation,omitempty"`
 	Members    []Member       `json:"members,omitempty"`
+	Active     *ActiveFold    `json:"active,omitempty"`
+	Item       *factory.Item  `json:"item,omitempty"`
+	Digest     string         `json:"digest,omitempty"`
+	Blobs      []BlobRef      `json:"blobs,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	Now        int64          `json:"now,omitempty"`
 }
@@ -80,11 +100,12 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented   *factory.Presentation `json:"presented,omitempty"`
-	Warning     string                `json:"warning,omitempty"`
-	Wrote       bool                  `json:"wrote,omitempty"`
-	Unavailable *factory.Unavailable  `json:"unavailable,omitempty"`
-	Results     []factory.CheckResult `json:"results,omitempty"`
+	Presented   *factory.Presentation       `json:"presented,omitempty"`
+	Warning     string                      `json:"warning,omitempty"`
+	Wrote       bool                        `json:"wrote,omitempty"`
+	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
+	Results     []factory.CheckResult       `json:"results,omitempty"`
+	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
 }
 
 type Command struct {

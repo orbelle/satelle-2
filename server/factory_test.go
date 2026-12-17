@@ -77,7 +77,7 @@ func TestFactorySlugAC1(t *testing.T) {
 	set := newEnv(t, appliedVolume(t), func(c *server.Config) { c.Factory = "home" })
 	bobS = set.session(bob)
 	if _, body := set.get("/f", nil, bobS); !strings.Contains(body, `href="/f/home"`) {
-		t.Errorf("AC1: set, the slug is not SATELLE_DEV_FACTORY:\n%s", body)
+		t.Errorf("AC1: set, the slug is not SATELLE_SERVER_FACTORY:\n%s", body)
 	}
 	if resp, _ := set.get("/f/home", nil, bobS); resp.StatusCode != 200 {
 		t.Errorf("AC1: /f/home = %s", resp.Status)
@@ -87,12 +87,12 @@ func TestFactorySlugAC1(t *testing.T) {
 	}
 
 	for _, bad := range []string{"Home", "my factory", "a_b", strings.Repeat("a", 64), "f/x"} {
-		if _, err := set.start(func(c *server.Config) { c.Factory = bad }); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_FACTORY") {
-			t.Errorf("AC1: SATELLE_DEV_FACTORY=%q starts: %v", bad, err)
+		if _, err := set.start(func(c *server.Config) { c.Factory = bad }); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_FACTORY") {
+			t.Errorf("AC1: SATELLE_SERVER_FACTORY=%q starts: %v", bad, err)
 		}
 	}
 	cfg := server.FromEnv(func(k string) string {
-		if k == "SATELLE_DEV_FACTORY" {
+		if k == "SATELLE_SERVER_FACTORY" {
 			return " home "
 		}
 		return ""
@@ -104,8 +104,8 @@ func TestFactorySlugAC1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(hosting), "| `SATELLE_DEV_FACTORY` |") || !strings.Contains(string(hosting), "set it") {
-		t.Errorf("AC1: HOSTING.md does not tell hosted deployments to set SATELLE_DEV_FACTORY")
+	if !strings.Contains(string(hosting), "| `SATELLE_SERVER_FACTORY` |") || !strings.Contains(string(hosting), "set it") {
+		t.Errorf("AC1: HOSTING.md does not tell hosted deployments to set SATELLE_SERVER_FACTORY")
 	}
 }
 

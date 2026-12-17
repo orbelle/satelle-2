@@ -242,7 +242,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 		v.Hold = &showHold{Station: h.Station, Obligation: h.Obligation, Reason: frame.HoldReason(h), Role: h.Role,
 			Recovery: factory.HoldRecovery(it), Evidence: h.Evidence}
 	}
-	v.State = showState(s, it, now)
+	v.State = frame.StateOf(s, it, now)
 	if it.Station != "" && !it.Done && !it.Cancelled {
 		v.Pending = frame.PendingOf(s, now)
 	}
@@ -279,31 +279,6 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 		v.Request = r
 	}
 	return v, nil
-}
-
-func showState(s *factory.State, it *factory.Item, now time.Time) string {
-	_, presented := s.PresentedRevision(it.ID)
-	switch {
-	case it.Cancelled:
-		return "cancelled"
-	case it.Done:
-		return "done"
-	case it.Hold != nil && it.Hold.Obligation == factory.Parked:
-		return "parked"
-	case it.Hold != nil:
-		return "held"
-	case it.Train != nil && it.Train.Starved != nil:
-		return "starved"
-	case it.CheckWait != nil:
-		return "waiting"
-	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
-		return "running"
-	case it.Station == "":
-		return "unplaced"
-	case presented:
-		return "gates"
-	}
-	return "queued"
 }
 
 func showTrain(s *factory.State, it *factory.Item, now time.Time, blob func(string) ([]byte, error)) *showCandidate {

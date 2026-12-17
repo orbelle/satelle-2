@@ -228,6 +228,24 @@ func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
 	return err
 }
 
+func (s *Store) RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error) {
+	r, err := s.driveItem(hub.OpImprovementFinding, id, hub.Act{Improvement: &rep})
+	if r.Improvement != nil {
+		return *r.Improvement, err
+	}
+	return factory.ImprovementOutcome{}, err
+}
+
+func (s *Store) RecordImprovementWait(id, cause, reason string) (bool, error) {
+	r, err := s.driveItem(hub.OpImprovementWait, id, hub.Act{Cause: cause, Reason: reason})
+	return r.Wrote, err
+}
+
+func (s *Store) RecordImprovementFailure(id string, in factory.ImprovementFailure) error {
+	_, err := s.driveItem(hub.OpImprovementFailed, id, hub.Act{Failure: &in})
+	return err
+}
+
 func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, error) {
 	if s.Local != nil {
 		return s.local().ApplyPending(load)

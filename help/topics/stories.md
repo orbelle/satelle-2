@@ -38,7 +38,9 @@ the limit and the count, records flow.deferred with the file's path and content 
 unchanged. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
 story names in its dependencies are raised as with no limit. satelle status lists the deferred files still
 waiting, oldest first; raise one with story new FILE once stories are done or cancelled below the limit
-(satelle help workflows).
+(satelle help workflows). An agent's story with origin = "improvement" at the limit is raised and waits parked in
+the inbox, its hold naming the limit; a person unparks it (satelle unpark ID). The raised and done rates satelle
+status shows never refuse anything.
 
 The story's shape is substrate, not kernel. Every ## section becomes a field named after its heading in lower
 case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.
@@ -99,9 +101,13 @@ rounds, or the owner cancels it. In observe the failure is recorded as would_ref
 would_hold), the story is placed and frozen as it is, and the findings stay on the item (satelle status shows
 them); the author's route is then a superseding story.
 
-satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] lists the stories the monitor frame
-shows, from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval,
-held, escaped, done, cancelled, and inbox. --state inbox lists each inbox story with its revision and its inbox
+satelle story list lists the stories from the ledger, the same rows the web's story list shows for the same
+filters (frame.List): --state, --station, --member, --kind, --tag (repeat: every tag given must be carried),
+--category, --raised-by, --mine (raised or held by me), --q (text in the title) and --id (an id prefix), all of
+which must match. States are queued, unplaced, running, gates, waiting, held, parked, done and cancelled; every
+story is in exactly one, and any other state is refused. --sort orders by last activity (activity, the default,
+newest first), id or raised (oldest first), ties broken by id; --limit N prints a page of N rows (at most 200)
+and names the --cursor of the next. --state inbox lists each inbox story with its revision and its inbox
 state: submitted, returned, parked or held. satelle status counts the inbox (returned, parked, held), and satelle
 tui shows it in the schedule with each returned or held story's findings. The frame (status --json) carries each
 story's tags, category, criteria count and, for an inbox story, its state, revision and findings. A finished

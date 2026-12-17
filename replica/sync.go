@@ -89,20 +89,46 @@ func Client(dir string) (*hub.Client, string, error) {
 }
 
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
-	rep, err := c.Snapshot(ctx)
-	if err != nil {
-		return view{}, err
+	var events []factory.Event
+	var pos hub.Position
+	for {
+		rep, err := c.Events(ctx, pos.Head.Seq, 0)
+		if err != nil {
+			return view{}, err
+		}
+		if pos.Head.Seq == 0 {
+			pos.Hub = rep.Hub
+		}
+		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
+			return view{}, hub.ErrDiverged
+		}
+		for _, wire := range rep.Events {
+			e := wire.Event(wire.Hash)
+			if e.Sequence != pos.Head.Seq+1 || e.Prev != pos.Head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
+				return view{}, fmt.Errorf("invalid hash chain at event %d", e.Sequence)
+			}
+			events = append(events, e)
+			pos.Head = hub.Head{Seq: e.Sequence, Hash: e.Hash}
+		}
+		if pos.Head.Seq < rep.Head.Seq && len(rep.Events) > 0 {
+			continue
+		}
+		if pos != rep.Position || rep.State == nil || len(rep.State.Events) != 0 || rep.Principal == "" {
+			return view{}, hub.ErrDiverged
+		}
+		s := rep.State
+		s.Events = events
+		if err := factory.VerifyReplica(s); err != nil {
+			return view{}, err
+		}
+		if hub.At(s) != pos {
+			return view{}, hub.ErrDiverged
+		}
+		if _, ok := s.Authority[rep.Principal]; !ok {
+			return view{}, errors.New("unknown hub principal")
+		}
+		return view{metadata: metadata{pos, url, rep.Principal, time.Now()}, state: s}, nil
 	}
-	if err := factory.VerifyReplica(rep.State); err != nil {
-		return view{}, err
-	}
-	if hub.At(rep.State) != rep.Position || rep.Principal == "" {
-		return view{}, hub.ErrDiverged
-	}
-	if _, ok := rep.State.Authority[rep.Principal]; !ok {
-		return view{}, errors.New("unknown hub principal")
-	}
-	return view{metadata: metadata{rep.Position, url, rep.Principal, time.Now()}, state: rep.State}, nil
 }
 
 // Join pins the URL alongside the credential. Never send a stored bearer to

@@ -1,4 +1,4 @@
-// Package ledgerpg keeps factory ledgers in satelle-dev's Postgres database
+// Package ledgerpg keeps factory ledgers in satelle-server's Postgres database
 // (SPEC 22.4 decisions 1 to 4 and 8): one hash chain per factory in
 // hub_events, and the sealed state at its head in hub_heads, written in one
 // transaction that compares and appends on the factory's head. After each
@@ -138,7 +138,7 @@ var migrations = []string{
 // SchemaVersion is the ledger schema version this build migrates to.
 func SchemaVersion() int { return len(migrations) }
 
-// DB is satelle-dev's ledger database: a connection pool and the URL its
+// DB is satelle-server's ledger database: a connection pool and the URL its
 // errors are redacted against.
 type DB struct {
 	pool *pgxpool.Pool
@@ -213,7 +213,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		return 0, err
 	}
 	if have > len(migrations) {
-		return have, fmt.Errorf("the database's ledger schema is at version %d, newer than this satelle-dev's %d", have, len(migrations))
+		return have, fmt.Errorf("the database's ledger schema is at version %d, newer than this satelle-server's %d", have, len(migrations))
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		if _, err := tx.Exec(ctx, migrations[v-1]); err != nil {

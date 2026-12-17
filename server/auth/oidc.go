@@ -54,7 +54,7 @@ func (p *Provider) IATFreshness() bool {
 // auth_time: started - IATSkew <= iat <= now + IATSkew.
 const IATSkew = 60 * time.Second
 
-// IDClaims are the ID token claims satelle-dev reads.
+// IDClaims are the ID token claims satelle-server reads.
 type IDClaims struct {
 	Issuer        string          `json:"iss"`
 	Subject       string          `json:"sub"`
@@ -88,7 +88,7 @@ func (c IDClaims) audiences() []string {
 	return many
 }
 
-// RP is satelle-dev as a confidential OIDC relying party of the upstream
+// RP is satelle-server as a confidential OIDC relying party of the upstream
 // provider: discovery, its signing keys, the code exchange and the ID
 // token's checks (issuer, audience = client id, signature in RS256 or
 // ES256, expiry, nonce and auth_time).

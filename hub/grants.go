@@ -16,7 +16,7 @@ import (
 // Hub administration of sign-in grants and the caller's identity (SPEC
 // 17.3, story 02): GET /v1/whoami, GET /v1/grants and DELETE
 // /v1/grants/ID. The hub decides roles from the ledger; the grant store
-// (satelle-dev's) only knows which grants exist.
+// (satelle-server's) only knows which grants exist.
 
 // KindLease is the grant kind of a lease credential (story 06); KindPerson
 // and KindDevice are in credentials.go.
@@ -39,7 +39,7 @@ type GrantInfo struct {
 	Scope      string   `json:"scope,omitempty"`
 }
 
-// Grants is the sign-in grant store behind /v1/grants (satelle-dev). A hub
+// Grants is the sign-in grant store behind /v1/grants (satelle-server). A hub
 // without one (satelle hub serve with token files) answers 404 there.
 type Grants interface {
 	ListGrants() ([]GrantInfo, error)
