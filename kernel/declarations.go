@@ -106,6 +106,7 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	out = append(out, p.diagnosePool()...)
+	out = append(out, p.diagnoseRiskRules()...)
 	out = append(out, p.diagnoseUnavailable()...)
 	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)

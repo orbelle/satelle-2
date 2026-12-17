@@ -50,6 +50,10 @@ type StoryFile struct {
 	// Tags and Category label the story; the allowed values are substrate.
 	Tags     []string `toml:"tags"`
 	Category string   `toml:"category"`
+	// Risk is the story's own risk (low, medium or high): it raises the
+	// effective risk an agent must be allowed at every station, and never
+	// lowers it below the station's (SPEC 22.3 decision 1).
+	Risk string `toml:"risk"`
 
 	// Source is where the file was read from: a repository-relative path,
 	// an absolute path outside the repository, or "-" for stdin.
@@ -64,7 +68,7 @@ type StoryFile struct {
 }
 
 // StoryKeys are the front-matter keys a story file may use.
-const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category"
+const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category, risk"
 
 var (
 	nameShape     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -185,6 +189,9 @@ func (st StoryFile) check() error {
 	if st.Category != "" && !kernel.ValidLabel(st.Category) {
 		return fmt.Errorf("category %q must be a plain name", st.Category)
 	}
+	if st.Risk != "" && kernel.Level(st.Risk, "") < 0 {
+		return fmt.Errorf("risk %q must be low, medium or high", st.Risk)
+	}
 	for i, tag := range st.Tags {
 		switch {
 		case !kernel.ValidLabel(tag):
@@ -246,7 +253,7 @@ func (st StoryFile) Digest() string {
 		tags = []string{}
 	}
 	return digest(storyContent{Format: DigestFormat, Title: st.Title, Member: st.Member, Workflow: st.Workflow,
-		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Body: st.Body})
+		Origin: st.Origin, State: st.State, Revision: st.Revision, Tags: tags, Category: st.Category, Risk: st.Risk, Body: st.Body})
 }
 
 // storyContent is the format 2 content representation: explicit JSON keys,
@@ -261,16 +268,19 @@ type storyContent struct {
 	Revision string   `json:"revision"`
 	Tags     []string `json:"tags"`
 	Category string   `json:"category"`
-	Body     string   `json:"body"`
+	// Risk is omitted when empty, so a story without one keeps the digest
+	// it was raised with before the key existed.
+	Risk string `json:"risk,omitempty"`
+	Body string `json:"body"`
 }
 
-// legacyDigest is the format 1 digest a story without tags or category was
-// raised with before format 2: the JSON of the StoryFile struct of that day,
-// whose Intent and Acceptance were its ## Intent and ## Acceptance sections
-// (headings compared in lower case, the first of each). A labelled story
-// cannot have been raised then, so it has none.
+// legacyDigest is the format 1 digest a story without tags, category or risk
+// was raised with before format 2: the JSON of the StoryFile struct of that
+// day, whose Intent and Acceptance were its ## Intent and ## Acceptance
+// sections (headings compared in lower case, the first of each). A labelled
+// story, or one with a risk, cannot have been raised then, so it has none.
 func (st StoryFile) legacyDigest() (string, bool) {
-	if len(st.Tags) > 0 || st.Category != "" {
+	if len(st.Tags) > 0 || st.Category != "" || st.Risk != "" {
 		return "", false
 	}
 	if st.Member == "" {
@@ -352,7 +362,7 @@ func (st StoryFile) Holds(it *Item) error {
 // then the rest by name, with the criteria numbered 1., 2., ... as AC1, AC2.
 func StoryFromItem(it *Item, shape kernel.Shape) StoryFile {
 	st := StoryFile{ID: it.ID, Title: it.Fields["title"], Member: cmpOr(it.Member, "self"), Workflow: it.Workflow,
-		Origin: it.Fields["origin"], Category: it.Category, Tags: slices.Clone(it.Tags), Body: it.Fields["body"]}
+		Origin: it.Fields["origin"], Category: it.Category, Tags: slices.Clone(it.Tags), Risk: it.Risk, Body: it.Fields["body"]}
 	if st.Body == "" {
 		st.Body = renderSections(it, shape)
 	}
@@ -420,7 +430,8 @@ func (st StoryFile) Render() []byte {
 		Revision string   `toml:"revision,omitempty"`
 		Category string   `toml:"category,omitempty"`
 		Tags     []string `toml:"tags,omitempty"`
-	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, st.Category, st.Tags}); err != nil {
+		Risk     string   `toml:"risk,omitempty"`
+	}{st.ID, st.Title, st.Member, st.Workflow, st.Origin, st.State, st.Revision, st.Category, st.Tags, st.Risk}); err != nil {
 		panic(err) // strings only
 	}
 	b.WriteString("+++\n")
@@ -641,7 +652,7 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 		return Result{}, err
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
-		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category}
+		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category, Risk: st.Risk}
 	s.Items[id] = it
 	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
@@ -654,6 +665,9 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	if st.Superseding != "" {
 		raised["superseding"] = st.Superseding
+	}
+	if it.Risk != "" {
+		raised["risk"] = it.Risk
 	}
 	s.record(actor, "story.new", id, "", mustJSON(raised))
 	switch {

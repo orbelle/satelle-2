@@ -58,7 +58,14 @@ type reconcileFixture struct {
 // presentation).
 func newReconcileFixture(t *testing.T) *reconcileFixture {
 	t.Helper()
-	x := &reconcileFixture{t: t, f: ownedLedger(t), v1: reconcileProc(nil), clock: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)}
+	return newReconcileFixtureOn(t, reconcileProc(nil), "unit")
+}
+
+// newReconcileFixtureOn is newReconcileFixture under v1, passing checks
+// (one gate per check station, in route order) on the way to approval.
+func newReconcileFixtureOn(t *testing.T, v1 kernel.Process, checks ...string) *reconcileFixture {
+	t.Helper()
+	x := &reconcileFixture{t: t, f: ownedLedger(t), v1: v1, clock: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)}
 	x.f.Clock = func() time.Time { return x.clock }
 	if err := x.f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer"}}); err != nil {
 		t.Fatal(err)
@@ -89,7 +96,9 @@ func newReconcileFixture(t *testing.T) *reconcileFixture {
 	if err := x.f.AdvanceUngated(x.state(), x.id); err != nil {
 		t.Fatal(err)
 	}
-	x.pass("unit")
+	for _, gate := range checks {
+		x.pass(gate)
+	}
 	if it := x.state().Items[x.id]; it.Station != "approval" {
 		t.Fatalf("at %s, not approval", it.Station)
 	}
@@ -557,5 +566,123 @@ func TestReconcileRoutesBackToAStationMovedOntoTheWay(t *testing.T) {
 	unitFirst.Workflows = map[string]kernel.Flow{"delivery": f}
 	if to, _ := changedOnTheWay(unitFirst, DefsOf(polV2, reconcileProc(nil)), "delivery", "code", "approval"); to != "unit" {
 		t.Fatalf("a station moved from before the presenting station: route back to %q, want unit", to)
+	}
+}
+
+const polV3 = "9999999999999999999999999999999999999999"
+
+// timeoutGate is a policy edit that changes gate's definition (its timeout).
+func timeoutGate(gate, timeout string) func(map[string]kernel.Station, map[string]kernel.Gate) {
+	return func(_ map[string]kernel.Station, gates map[string]kernel.Gate) {
+		g := gates[gate]
+		g.Timeout = timeout
+		gates[gate] = g
+	}
+}
+
+// AC1 (follow-up of sto_375bc707): a check station that re-presents a
+// stale presentation (checks.go) records the presenting station whose work
+// it re-presents, not itself. A later policy that changes that same check
+// station routes the item back to it instead of re-presenting it.
+func TestReconcileRepresentedAtACheckStationStillSeesThatStationChange(t *testing.T) {
+	x := newReconcileFixture(t)
+	v2 := reconcileProc(timeoutGate("unit", "6m"))
+	x.apply(v2, polV2)
+	r, ok := x.plan()
+	if !ok || r.To != "unit" {
+		t.Fatalf("v2 plan %+v %v", r, ok)
+	}
+	if err := x.f.RecordReconcile(x.state(), r); err != nil {
+		t.Fatal(err)
+	}
+	x.pass("unit")
+	s := x.state()
+	presents := x.events(OpPresent)
+	last := presents[len(presents)-1]
+	if last.Actor != "satelle" || last.Station != "unit" {
+		t.Fatalf("unit did not re-present: %+v", last)
+	}
+	var ev map[string]any
+	if err := json.Unmarshal([]byte(last.Evidence), &ev); err != nil || ev["presenting"] != "code" {
+		t.Fatalf("AC1: the re-presentation at unit does not carry the presenting station code: %v %v", ev, err)
+	}
+	if p, ok := s.LastPresentation(x.id); !ok || p.Station != "code" || p.Policy != polV2 {
+		t.Fatalf("AC1: last presentation %+v %v", p, ok)
+	}
+	if got, ok := s.ReviewPresentation(x.id); !ok || got.Station != "unit" {
+		t.Fatalf("approval reviews %+v %v", got, ok)
+	}
+
+	x.apply(reconcileProc(timeoutGate("unit", "7m")), polV3)
+	s = x.state()
+	prior := func(rev string) (PolicyDefs, error) {
+		switch rev {
+		case polV1:
+			return DefsOf(polV1, x.v1), nil
+		case polV2:
+			return DefsOf(polV2, v2), nil
+		}
+		return PolicyDefs{}, errors.New("unknown revision " + rev)
+	}
+	again, ok, err := PlanReconcile(s, x.id, s.Policy.Defs(), prior)
+	if err != nil || !ok || again.To != "unit" || again.Previous != polV2 || !strings.Contains(again.Reason, "definition of gate unit") {
+		t.Fatalf("AC1: v3 changed unit after unit re-presented under v2; plan %+v %v %v", again, ok, err)
+	}
+	if err := x.f.RecordReconcile(s, again); err != nil {
+		t.Fatal(err)
+	}
+	if it := x.state().Items[x.id]; it.Station != "unit" {
+		t.Fatalf("AC1: routed to %s, not back to unit", it.Station)
+	}
+}
+
+// AC1 (follow-up of sto_375bc707): after a check station re-presents, a
+// later policy that changes an earlier check station on the route (lint,
+// before the re-presenting unit) routes the item back to that station.
+func TestReconcileRepresentedAtACheckStationStillSeesAnEarlierStationChange(t *testing.T) {
+	withLint := func(edit func(map[string]kernel.Station, map[string]kernel.Gate)) kernel.Process {
+		return reconcileProc(func(st map[string]kernel.Station, gates map[string]kernel.Gate) {
+			c := st["code"]
+			c.Next = "lint"
+			st["code"] = c
+			st["lint"] = kernel.Station{Gates: []string{"lint"}, Failure: "code", Rounds: 3, Next: "unit"}
+			gates["lint"] = kernel.Gate{Kind: "check", Command: "vet", Mode: kernel.Enforce}
+			if edit != nil {
+				edit(st, gates)
+			}
+		})
+	}
+	v1, v2 := withLint(nil), withLint(timeoutGate("unit", "6m"))
+	x := newReconcileFixtureOn(t, v1, "lint", "unit")
+	x.apply(v2, polV2)
+	r, ok := x.plan()
+	if !ok || r.To != "unit" {
+		t.Fatalf("v2 plan %+v %v", r, ok)
+	}
+	if err := x.f.RecordReconcile(x.state(), r); err != nil {
+		t.Fatal(err)
+	}
+	x.pass("unit")
+	if p, ok := x.state().LastPresentation(x.id); !ok || p.Station != "code" || p.Policy != polV2 || p.By != "satelle" {
+		t.Fatalf("AC1: last presentation %+v %v", p, ok)
+	}
+
+	x.apply(withLint(func(st map[string]kernel.Station, gates map[string]kernel.Gate) {
+		timeoutGate("unit", "6m")(st, gates)
+		timeoutGate("lint", "9m")(st, gates)
+	}), polV3)
+	s := x.state()
+	prior := func(rev string) (PolicyDefs, error) {
+		switch rev {
+		case polV1:
+			return DefsOf(polV1, v1), nil
+		case polV2:
+			return DefsOf(polV2, v2), nil
+		}
+		return PolicyDefs{}, errors.New("unknown revision " + rev)
+	}
+	again, ok, err := PlanReconcile(s, x.id, s.Policy.Defs(), prior)
+	if err != nil || !ok || again.To != "lint" || !strings.Contains(again.Reason, "definition of gate lint") {
+		t.Fatalf("AC1: v3 changed lint before the re-presenting unit; plan %+v %v %v", again, ok, err)
 	}
 }

@@ -529,6 +529,31 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 	if strings.Join(got, ",") != "story-shape=pass,scope=pass,unit=pass,review=wait,approve=wait" {
 		t.Fatalf("gate results: %v", got)
 	}
+	// Story sto_5c430ce3 AC1, AC2: the performer's prompt holds the
+	// constitution section before the principle and skill, and the
+	// judge's recorded prompt holds the same section.
+	section := "## Constitution\n\nThe factory's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n" +
+		"\n### .satelle/constitution.md\n\nCONSTITUTION-TEXT: stop at the source.\n"
+	if c, p := strings.Index(prompt, section), strings.Index(prompt, "PRINCIPLE-TEXT"); c < 0 || p < c {
+		t.Fatalf("the performer's prompt lacks the constitution before its principle:\n%s", prompt)
+	}
+	f, err := factory.Open(filepath.Join(x.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := 0
+	for _, r := range results {
+		for _, a := range r.Reviews {
+			blob, err := f.Blob(a.Prompt)
+			if err != nil || !strings.Contains(string(blob), section) {
+				t.Fatalf("%s: the reviewer's recorded prompt %s lacks the constitution (%v):\n%s", r.Gate, a.Prompt, err, blob)
+			}
+			judged++
+		}
+	}
+	if judged == 0 {
+		t.Fatal("no reviewer prompt was recorded")
+	}
 	n := len(s.Events)
 	x.serve(t)
 	if after := snapshotOf(t, x.project); len(after.Events) != n {

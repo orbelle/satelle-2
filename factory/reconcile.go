@@ -63,7 +63,12 @@ type Reconcile struct {
 }
 
 // LastPresentation is the item's last present event, whatever its policy,
-// epoch or station: the presentation a judge station would review.
+// epoch or station: the presentation a judge station would review. Its
+// Station is the station whose work it presents: the event's station, or,
+// for a reconciliation's re-presentation, the presenting station it
+// carries (represent), so a re-presentation made at a check station never
+// hides that check station, or one before it, from a later policy's
+// reconciliation (changedOnTheWay).
 func (s *State) LastPresentation(id string) (Presentation, bool) {
 	for i := len(s.Events) - 1; i >= 0; i-- {
 		e := s.Events[i]
@@ -71,10 +76,13 @@ func (s *State) LastPresentation(id string) (Presentation, bool) {
 			continue
 		}
 		var p Presentation
-		if json.Unmarshal([]byte(e.Evidence), &p) != nil {
+		var ev struct {
+			Presenting string `json:"presenting"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &p) != nil || json.Unmarshal([]byte(e.Evidence), &ev) != nil {
 			return Presentation{}, false
 		}
-		p.Station, p.By, p.Seq, p.Epoch = e.Station, e.Actor, e.Sequence, e.Epoch
+		p.Station, p.By, p.Seq, p.Epoch = cmpOr(ev.Presenting, e.Station), e.Actor, e.Sequence, e.Epoch
 		return p, true
 	}
 	return Presentation{}, false
@@ -331,12 +339,20 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 
 // represent records a presentation by satelle of the item's confirmed tip
 // and base under the applied policy, at its current station and epoch,
-// replacing stale (made under an earlier policy); no round is counted.
+// replacing stale (made under an earlier policy); no round is counted. The
+// event carries stale's presenting station (presenting): the work is still
+// that station's, so a later policy that changes a station after it (the
+// check station re-presenting, or one before it) still routes the item
+// back there (LastPresentation, changedOnTheWay).
 func (s *State) represent(it *Item, stale Presentation) Presentation {
 	np := Presentation{Station: it.Station, Revision: it.Git.Pushed, Base: it.Git.Base, Policy: s.Policy.Revision, By: "satelle", Epoch: it.Epoch}
-	s.recordEpoch("satelle", OpPresent, it.ID, it.Station, it.Epoch, mustJSON(map[string]any{
+	ev := map[string]any{
 		"epoch": it.Epoch, "revision": np.Revision, "base": np.Base, "policy": np.Policy, "branch": it.Git.Branch,
-		"reconcile": true, "previous": stale.Policy, "presented": stale.Seq}))
+		"reconcile": true, "previous": stale.Policy, "presented": stale.Seq}
+	if stale.Station != "" {
+		ev["presenting"] = stale.Station
+	}
+	s.recordEpoch("satelle", OpPresent, it.ID, it.Station, it.Epoch, mustJSON(ev))
 	np.Seq = s.Sequence
 	return np
 }

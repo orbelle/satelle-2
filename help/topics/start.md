@@ -126,7 +126,8 @@ install/uninstall (claude), doctor, member add, open, commit, push, done, status
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
 (satelle serve), its update of a story branch with main before review (action = "rebase"; satelle help
 workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
-satelle help release).
+satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
+its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
 Station types not built in this build (validate reports an error for the first three):

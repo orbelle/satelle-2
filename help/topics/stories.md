@@ -62,6 +62,7 @@ FORMAT: TOML front matter between +++ lines, then Markdown.
     category = "feature"                        # one value; the kind's shape may list the allowed ones
     tags = ["surface:cli", "priority:high"]     # plain names; the kind's shape may list the allowed ones
     origin = "bootstrap"                        # optional: work recorded while Satelle was being set up
+    risk = "high"                               # optional: low, medium or high; raises the agent's required risk
     +++
     ## Description
     As an operator, I want each story's lease holder in satelle status, so that I can see who works on what.
