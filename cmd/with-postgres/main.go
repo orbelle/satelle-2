@@ -1,8 +1,10 @@
 // Command with-postgres runs a command with SATELLE_TEST_POSTGRES_URL set,
 // for the Postgres tests (README, Local checks). With the variable already
 // set it runs the command unchanged; otherwise it starts a throwaway
-// postgres:17-alpine container with docker on a free port, exports its URL,
-// runs the command and removes the container. Without docker it runs the
+// postgres:17-alpine container with docker on a free port below the host's
+// ephemeral range, exports its URL, runs the command and removes the
+// container; when the container cannot be started or reached it exits 1
+// with the reason and runs nothing. Without docker it runs the
 // command as is, and the Postgres tests fail saying how to provide one. It
 // exits with the command's status. A development tool, not shipped.
 package main
@@ -43,11 +45,11 @@ func run(args []string, getenv func(string) string, lookPath func(string) (strin
 		} else {
 			url, stop, err := start(context.Background())
 			if err != nil {
-				fmt.Fprintf(stderr, "with-postgres: %v: the Postgres tests will fail\n", err)
-			} else {
-				defer stop()
-				env = append(env, pgtest.Env+"="+url)
+				fmt.Fprintf(stderr, "with-postgres: %v\n", err)
+				return 1
 			}
+			defer stop()
+			env = append(env, pgtest.Env+"="+url)
 		}
 	}
 	cmd := exec.Command(args[0], args[1:]...)
