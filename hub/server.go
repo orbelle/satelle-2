@@ -31,7 +31,8 @@ type Server struct {
 	Auth Authenticator
 	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
 	// nil answers 404 there.
-	Grants Grants
+	Grants  Grants
+	Members Members
 	// Changes, when set, returns a channel closed at the next change of the
 	// ledger: an append announced from any machine, or the announcements'
 	// listener dropping or listening anew (SPEC 22.4 decision 3). The head
@@ -116,6 +117,25 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status, message := h.serveGrants(r, s, actor, credential, &rep); status != 200 {
 			respond(status, message)
 			return
+		}
+	case r.URL.Path == "/v1/invitations" || r.URL.Path == "/v1/members" || strings.HasPrefix(r.URL.Path, "/v1/members/"):
+		f := *h.Factory
+		f.Guard = func(*factory.State) error {
+			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || nowScope != nil {
+				return errors.New("hub token revoked")
+			}
+			return nil
+		}
+		if status, message := h.serveMembers(r, &f, s, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
+		if rep.Invitation != nil {
+			if s, err = watch.current(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position = At(s)
 		}
 	case r.URL.Path == "/v1/events" && r.Method == "GET":
 		q := r.URL.Query()
