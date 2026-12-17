@@ -211,7 +211,7 @@ func TestItemPageListsPresentationsAndGatesAC2(t *testing.T) {
 	if i, j := strings.Index(page, fmt.Sprintf("<td>#%d</td>", x.check)), strings.Index(page, fmt.Sprintf("<td>#%d</td>", x.judge)); i < 0 || j < i {
 		t.Errorf("AC2: gate results are not in ledger order")
 	}
-	if !strings.Contains(page, "<li>#"+fmt.Sprint(x.check)+" gate.result <code>"+x.output+"</code></li>") {
+	if !strings.Contains(page, "<li>#"+fmt.Sprint(x.check)+" gate.result gate unit at backlog output <a href=\"/f/satelle-2-factory/blobs/"+strings.TrimPrefix(x.output, "sha256:")+"\"><code>"+x.output+"</code></a></li>") {
 		t.Errorf("AC2: the evidence blob of the unit result is not cited")
 	}
 }

@@ -1,10 +1,12 @@
 package web
 
 import (
+	"html/template"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 	"net/url"
 	"regexp"
-	"strings"
 
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -108,6 +110,18 @@ type RouteStep struct {
 	Current bool
 }
 
+type Rendered struct {
+	HTML  template.HTML
+	Large bool
+	Href  string
+	Size  int
+}
+
+type EvidenceRow struct {
+	frame.ItemEvidence
+	Href string
+}
+
 type ItemView struct {
 	Slug, Home, Stories, Events string
 	frame.Item
@@ -116,13 +130,31 @@ type ItemView struct {
 	PushedHref               string
 	Seq                      uint64
 	Head                     string
+	IntentText, BodyText     Rendered
+	Blobs                    []EvidenceRow
 }
 
 func ItemPath(slug, id string) string { return StoriesPath(slug) + "/" + url.PathEscape(id) }
 
+func BlobPath(slug, sum string) string {
+	return FactoryPath(slug) + "/blobs/" + strings.TrimPrefix(sum, "sha256:")
+}
+
+func render(src, href string) Rendered {
+	if len(src) > InlineLimit {
+		return Rendered{Large: true, Href: href, Size: len(src)}
+	}
+	return Rendered{HTML: Markdown(src)}
+}
+
 func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	v := ItemView{Slug: slug, Home: FactoryPath(slug), Stories: StoriesPath(slug), Events: ItemPath(slug, it.ID) + "/events",
 		Item: it, Seq: seq, Head: head}
+	v.IntentText = render(it.Intent, ItemPath(slug, it.ID)+"/intent")
+	v.BodyText = render(it.Body, ItemPath(slug, it.ID)+"/body")
+	for _, e := range it.Evidence {
+		v.Blobs = append(v.Blobs, EvidenceRow{ItemEvidence: e, Href: BlobPath(slug, e.Digest)})
+	}
 	for _, st := range it.Route {
 		v.Steps = append(v.Steps, RouteStep{Station: st, Current: st == it.Station})
 	}
@@ -152,8 +184,10 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 </tbody>
 </table>
 <h2>Intent</h2>
-{{if .Intent}}<p class="intent">{{.Intent}}</p>{{else}}<p>No intent recorded.</p>{{end}}
-<h2>Acceptance criteria</h2>
+{{if .Intent}}{{template "rendered" .IntentText}}{{else}}<p>No intent recorded.</p>{{end}}
+{{if .Body}}<h2>Story</h2>
+{{template "rendered" .BodyText}}
+{{end}}<h2>Acceptance criteria</h2>
 {{if .Criteria}}<ul class="criteria">
 {{range .Criteria}}<li><strong>{{.ID}}</strong> {{.Text}}</li>
 {{end}}</ul>
@@ -210,8 +244,8 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 </table>
 {{else}}<p>No requests raised on this item.</p>
 {{end}}<h2>Evidence</h2>
-{{if .Evidence}}<ul class="evidence">
-{{range .Evidence}}<li>#{{.Seq}} {{.Op}} <code>{{.Digest}}</code></li>
+{{if .Blobs}}<ul class="evidence">
+{{range .Blobs}}<li>#{{.Seq}} {{.Op}}{{if .Gate}} gate {{.Gate}}{{end}}{{if .Station}} at {{.Station}}{{end}} {{.Field}} <a href="{{.Href}}"><code>{{.Digest}}</code></a></li>
 {{end}}</ul>
 {{else}}<p>No evidence blobs cited.</p>
 {{end}}<p><a href="{{.Events}}">Events of {{.ID}}</a></p>
@@ -220,7 +254,8 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{template "footer" .Layout}}
 </body>
 </html>
-`)
+{{define "rendered"}}{{if .Large}}<p class="large">Over 256 KiB ({{.Size}} bytes), not shown here: <a href="{{.Href}}">download it</a>.</p>{{else}}<div class="markdown">
+{{.HTML}}</div>{{end}}{{end}}`)
 
 func ItemPage(w http.ResponseWriter, status int, v ItemView) {
 	headers(w, assets.CSP)
@@ -303,4 +338,22 @@ func Events(w http.ResponseWriter, status int, v EventsView) {
 		Layout assets.Layout
 		EventsView
 	}{layout("Satelle: "+v.Slug+" "+v.Title, true, ""), v})
+}
+
+const BlobCSP = "default-src 'none'; sandbox"
+
+func Body(w http.ResponseWriter, name string, data []byte) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", BlobCSP)
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	if utf8.Valid(data) {
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"time"
@@ -27,6 +26,7 @@ type Item struct {
 	Station       string               `json:"station"`
 	Route         []string             `json:"route"`
 	Intent        string               `json:"intent,omitempty"`
+	Body          string               `json:"body,omitempty"`
 	Category      string               `json:"category,omitempty"`
 	Tags          []string             `json:"tags,omitempty"`
 	Risk          string               `json:"risk,omitempty"`
@@ -120,6 +120,8 @@ type ItemEvidence struct {
 	Seq     uint64 `json:"seq"`
 	Op      string `json:"op"`
 	Station string `json:"station,omitempty"`
+	Gate    string `json:"gate,omitempty"`
+	Field   string `json:"field"`
 	Digest  string `json:"digest"`
 	Local   bool   `json:"local"`
 }
@@ -191,8 +193,6 @@ type ItemRequest struct {
 	AnsweredBy string       `json:"answered_by,omitempty"`
 }
 
-var BlobRef = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
-
 func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byte, error)) (Item, error) {
 	it := s.Items[id]
 	if it == nil {
@@ -213,7 +213,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	}
 	v := Item{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
+		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
 	if s.Policy != nil {
@@ -278,10 +278,11 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 				}
 			}
 		}
-		for _, sum := range BlobRef.FindAllString(e.Evidence, -1) {
-			if !seen[sum] {
-				seen[sum] = true
-				v.Evidence = append(v.Evidence, ItemEvidence{Seq: e.Sequence, Op: e.Operation, Station: e.Station, Digest: sum, Local: local(sum)})
+		for _, c := range Cited(e) {
+			if !seen[c.Digest] {
+				seen[c.Digest] = true
+				v.Evidence = append(v.Evidence, ItemEvidence{Seq: e.Sequence, Op: e.Operation, Station: e.Station, Gate: c.Gate,
+					Field: c.Field, Digest: c.Digest, Local: local(c.Digest)})
 			}
 		}
 	}
