@@ -323,7 +323,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
 	stopped := func(why string) {
-		if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunStopped, 0, why); err != nil {
+		if err := f.SetOwnRunState(actor, lf.Item, lf.Epoch, factory.RunStopped, 0, why); err != nil {
 			fmt.Fprintf(os.Stderr, "satelle: the session's end could not be recorded: %v\n", err)
 		}
 	}
@@ -354,7 +354,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 		finishLaunch(f, actor, lf)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
-	if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunLive, cmd.Process.Pid, ""); err != nil {
+	if err := f.SetOwnRunState(actor, lf.Item, lf.Epoch, factory.RunLive, cmd.Process.Pid, ""); err != nil {
 		release.Close() // the harness exits at the gate, unstarted
 		_ = cmd.Wait()
 		stopped("could not be registered")

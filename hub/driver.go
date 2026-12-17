@@ -1,0 +1,282 @@
+package hub
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+const CommandSet = 2
+
+const (
+	OpDriverHold         = "driver.hold"
+	OpInfrastructureHold = "driver.hold-infrastructure"
+	OpDriverWait         = "driver.wait"
+	OpDriverWaitQuota    = "driver.wait-quota"
+	OpLapse              = factory.OpLapse
+	OpLapseUnavailable   = "lease.lapse-unavailable"
+	OpProbeUnavailable   = factory.OpUnavailable
+	OpRecovered          = factory.OpRecovered
+	OpLaunchHold         = "launch.hold"
+	OpLaunchRelease      = "launch.release"
+	OpVerdict            = "judge.verdict"
+	OpGateResults        = "gate.results"
+	OpGateAdvance        = "gate.advance"
+	OpGateReviews        = "gate.reviews"
+	OpRebase             = factory.OpRebase
+	OpRebaseConflict     = "driver.rebase-conflict"
+	OpAdopt              = "session.adopt"
+	OpReconcile          = "item.reconcile"
+	OpApplyOverdue       = "policy.apply-overdue"
+	OpApplyDrop          = "policy.apply-drop"
+	OpDispatchedLaunch   = factory.OpLaunch
+	OpDispatchedRunState = factory.OpRunState
+)
+
+var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
+	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop}
+
+type Act struct {
+	Station     string                  `json:"station,omitempty"`
+	Cause       string                  `json:"cause,omitempty"`
+	Reset       string                  `json:"reset,omitempty"`
+	Redispatch  int                     `json:"redispatch,omitempty"`
+	Detail      map[string]any          `json:"detail,omitempty"`
+	Agents      []string                `json:"agents,omitempty"`
+	Verdict     *factory.Verdict        `json:"verdict,omitempty"`
+	Unavailable *factory.Unavailable    `json:"unavailable,omitempty"`
+	Declared    *kernel.Unavailability  `json:"declared,omitempty"`
+	Recovered   *factory.Recovered      `json:"recovered,omitempty"`
+	Rebase      *factory.Rebase         `json:"rebase,omitempty"`
+	Conflict    *factory.RebaseConflict `json:"conflict,omitempty"`
+	Results     []factory.CheckResult   `json:"results,omitempty"`
+	Reconcile   *factory.Reconcile      `json:"reconcile,omitempty"`
+	Run         *factory.Run            `json:"run,omitempty"`
+	Launch      json.RawMessage         `json:"launch,omitempty"`
+	State       string                  `json:"state,omitempty"`
+	Group       int                     `json:"group,omitempty"`
+	Driver      string                  `json:"driver,omitempty"`
+	Seq         uint64                  `json:"seq,omitempty"`
+	Limit       time.Duration           `json:"limit,omitempty"`
+	Pre         *factory.Precondition   `json:"pre,omitempty"`
+}
+
+func (c Command) DriverCommand() bool {
+	return slices.Contains(DriverOps, c.Op) || c.Dispatched && (c.Op == OpDispatchedLaunch || c.Op == OpDispatchedRunState)
+}
+
+func (c Command) needs() int {
+	if c.DriverCommand() || c.Selection != "" {
+		return CommandSet
+	}
+	return 1
+}
+
+var ErrHubUpgrade = errors.New("the hub must be upgraded")
+
+type UpgradeError struct {
+	Op                 string
+	Protocol, Commands int
+	Refusal            string
+}
+
+func (e UpgradeError) Error() string {
+	return fmt.Sprintf("the hub speaks protocol %d with command set %d and refused %s (%s), which needs command set %d: %v",
+		e.Protocol, e.Commands, e.Op, e.Refusal, CommandSet, ErrHubUpgrade)
+}
+
+func (e UpgradeError) Unwrap() error { return ErrHubUpgrade }
+
+func (c Command) act() (Act, error) {
+	if c.Act == nil {
+		return Act{}, fmt.Errorf("%s: missing act", c.Op)
+	}
+	return *c.Act, nil
+}
+
+func (c Command) precondition(a Act) (factory.Precondition, error) {
+	if a.Pre == nil {
+		return factory.Precondition{}, fmt.Errorf("%s: missing precondition", c.Op)
+	}
+	return *a.Pre, nil
+}
+
+func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
+	if !c.DriverCommand() {
+		return r, fmt.Errorf("operation %q not allowed at the hub", c.Op)
+	}
+	a, err := c.act()
+	if err != nil {
+		return r, err
+	}
+	id, n := c.Item, c.Epoch
+	switch c.Op {
+	case OpDriverHold:
+		r.Wrote, err = f.DriverHold(id, a.Station, a.Cause)
+	case OpInfrastructureHold:
+		r.Wrote, err = f.InfrastructureHold(id, a.Station, a.Cause, a.Agents)
+	case OpDriverWait:
+		r.Wrote, err = f.DriverWait(id, a.Station, a.Cause)
+	case OpDriverWaitQuota:
+		r.Wrote, err = f.DriverWaitQuota(id, a.Station, a.Cause, a.Reset)
+	case OpLapse:
+		r.Wrote, err = f.Lapse(id, n, a.Cause, a.Redispatch, a.Detail)
+	case OpLapseUnavailable, OpProbeUnavailable:
+		if a.Unavailable == nil {
+			return r, fmt.Errorf("%s: missing unavailable record", c.Op)
+		}
+		var decl kernel.Unavailability
+		if a.Declared != nil {
+			decl = *a.Declared
+		}
+		var u factory.Unavailable
+		if c.Op == OpLapseUnavailable {
+			u, err = f.LapseUnavailable(id, n, *a.Unavailable, decl, a.Detail)
+		} else {
+			u, r.Wrote, err = f.RecordProbeUnavailable(id, a.Station, *a.Unavailable, decl)
+		}
+		r.Unavailable = &u
+	case OpRecovered:
+		if a.Recovered == nil {
+			return r, fmt.Errorf("%s: missing recovery", c.Op)
+		}
+		r.Wrote, err = f.RecordRecovered(id, a.Station, *a.Recovered)
+	case OpLaunchHold:
+		r.Wrote, err = f.LaunchHold(id, a.Station, a.Cause, a.Detail)
+	case OpLaunchRelease:
+		r.Wrote, err = f.ReleaseLaunchHold(id, a.Cause)
+	case OpVerdict:
+		if a.Verdict == nil {
+			return r, fmt.Errorf("%s: missing verdict", c.Op)
+		}
+		r.Wrote, err = f.RecordVerdict(id, a.Station, *a.Verdict)
+	case OpGateResults, OpGateAdvance, OpGateReviews, OpRebase, OpRebaseConflict, OpReconcile:
+		var pre factory.Precondition
+		if pre, err = c.precondition(a); err != nil {
+			return r, err
+		}
+		switch {
+		case c.Op == OpGateResults:
+			err = f.RecordChecksAt(pre, id, a.Results)
+		case c.Op == OpGateReviews:
+			err = f.RecordReviewsAt(pre, id, a.Results)
+		case c.Op == OpGateAdvance:
+			err = f.AdvanceUngatedAt(pre, id)
+		case c.Op == OpRebase && a.Rebase != nil:
+			err = f.RecordRebaseAt(pre, id, *a.Rebase)
+		case c.Op == OpRebaseConflict && a.Conflict != nil:
+			err = f.RecordRebaseConflictAt(pre, id, *a.Conflict)
+		case c.Op == OpReconcile && a.Reconcile != nil && a.Reconcile.Item == id:
+			err = f.RecordReconcileAt(pre, *a.Reconcile)
+		default:
+			err = fmt.Errorf("%s: missing record", c.Op)
+		}
+		r.Results = a.Results
+	case OpAdopt:
+		err = f.AdoptRun(id, n, a.Driver, a.Cause)
+	case OpApplyOverdue:
+		r.Wrote, err = f.RecordApplyOverdue(a.Seq, a.Limit, a.Cause)
+	case OpApplyDrop:
+		err = f.DropPendingApply(a.Seq, a.Cause)
+	case OpDispatchedLaunch:
+		if a.Run == nil {
+			return r, fmt.Errorf("%s: missing run", c.Op)
+		}
+		err = f.RecordLaunch(id, n, *a.Run, a.Launch)
+	case OpDispatchedRunState:
+		r.Wrote, err = f.SetRunState(id, n, a.State, a.Group, a.Cause)
+	default:
+		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
+	}
+	return r, err
+}
+
+func (c Command) driverFence(s *factory.State, actor string, now time.Time) error {
+	if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
+		return err
+	}
+	it := s.Items[c.Item]
+	switch c.Op {
+	case OpApplyOverdue, OpApplyDrop:
+		return nil
+	case OpRecovered, OpProbeUnavailable:
+		if it == nil {
+			return nil
+		}
+	}
+	if it == nil {
+		return fmt.Errorf("%w: no item %s", factory.ErrFenced, c.Item)
+	}
+	if c.Epoch != it.Epoch {
+		return fmt.Errorf("%w: %s is at epoch %d, not %d", factory.ErrFenced, c.Item, it.Epoch, c.Epoch)
+	}
+	switch c.Op {
+	case OpDispatchedLaunch:
+		return s.Fenced(actor, c.Item, c.Epoch, now)
+	case OpDispatchedRunState, OpAdopt:
+		return s.RunDispatchedBy(actor, c.Item, c.Epoch)
+	}
+	return nil
+}
+
+func (c Command) Blobs() []string {
+	if c.Act == nil {
+		return nil
+	}
+	a := c.Act
+	var out []string
+	add := func(sums ...string) {
+		for _, sum := range sums {
+			if sum != "" && !slices.Contains(out, sum) {
+				out = append(out, sum)
+			}
+		}
+	}
+	addAttempt := func(at *factory.ReviewAttempt) {
+		if at != nil {
+			add(at.Prompt, at.Context, at.Output)
+		}
+	}
+	if u := a.Unavailable; u != nil {
+		add(u.Output)
+		addAttempt(u.Attempt)
+	}
+	if a.Recovered != nil {
+		add(a.Recovered.Output)
+	}
+	if a.Rebase != nil {
+		add(a.Rebase.Output)
+	}
+	if a.Conflict != nil {
+		add(a.Conflict.Output)
+	}
+	if a.Verdict != nil && factory.ValidBlobDigest(a.Verdict.Evidence) {
+		add(a.Verdict.Evidence)
+	}
+	for _, r := range a.Results {
+		add(r.Output)
+		for i := range r.Reviews {
+			addAttempt(&r.Reviews[i])
+		}
+	}
+	for _, v := range a.Detail {
+		if sum, ok := v.(string); ok && factory.ValidBlobDigest(sum) {
+			add(sum)
+		}
+	}
+	var launch map[string]any
+	if json.Unmarshal(a.Launch, &launch) == nil {
+		for _, v := range launch {
+			if sum, ok := v.(string); ok && factory.ValidBlobDigest(sum) {
+				add(sum)
+			}
+		}
+	}
+	return out
+}

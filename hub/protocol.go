@@ -54,6 +54,7 @@ type Event struct {
 
 type Reply struct {
 	Protocol int `json:"protocol"`
+	Commands int `json:"commands,omitempty"`
 	Position
 	Principal string         `json:"principal"`
 	State     *factory.State `json:"state,omitempty"`
@@ -70,8 +71,11 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented *factory.Presentation `json:"presented,omitempty"`
-	Warning   string                `json:"warning,omitempty"`
+	Presented   *factory.Presentation `json:"presented,omitempty"`
+	Warning     string                `json:"warning,omitempty"`
+	Wrote       bool                  `json:"wrote,omitempty"`
+	Unavailable *factory.Unavailable  `json:"unavailable,omitempty"`
+	Results     []factory.CheckResult `json:"results,omitempty"`
 }
 
 type Command struct {
@@ -112,6 +116,9 @@ type Command struct {
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string `json:"superseded_by,omitempty"`
 	WhenClear    bool   `json:"when_clear,omitempty"`
+	Selection    string `json:"selection,omitempty"`
+	Dispatched   bool   `json:"dispatched,omitempty"`
+	Act          *Act   `json:"act,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -144,7 +151,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpStoryCancel:
 		err = f.CancelStory(actor, id, c.Evidence, c.SupersededBy)
 	case factory.OpClaim:
-		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For})
+		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For, Selection: c.Selection})
 		if err == nil {
 			r.ID = r.Item.ID
 			r.LeaseSeconds = factory.LeaseSeconds
@@ -185,22 +192,18 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing observation")
 		}
 		err = f.RecordLate(actor, *c.Observation)
-	case factory.OpLaunch:
+	case factory.OpLaunch, factory.OpRunState:
+		if c.Dispatched {
+			return c.applyDriver(f)
+		}
+		if c.Op == factory.OpRunState {
+			return c.applyRunState(f, actor)
+		}
 		var run factory.Run
 		if err := json.Unmarshal([]byte(c.Evidence), &run); err != nil {
 			return r, fmt.Errorf("session.launch: %w", err)
 		}
 		err = f.LaunchInteractive(actor, id, n, run)
-	case factory.OpRunState:
-		var st struct {
-			State string `json:"state"`
-			Pid   int    `json:"pid"`
-			Why   string `json:"why"`
-		}
-		if err := json.Unmarshal([]byte(c.Evidence), &st); err != nil {
-			return r, fmt.Errorf("session.state: %w", err)
-		}
-		_, err = f.SetOwnRunState(actor, id, n, st.State, st.Pid, st.Why)
 	case "lease.orphan":
 		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
 	case "replica.diverged":
@@ -259,7 +262,20 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case OpUpgradeOverdue:
 		_, err = f.HoldOverdueUpgrade(actor, id)
 	default:
-		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
+		return c.applyDriver(f)
 	}
+	return r, err
+}
+
+func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err error) {
+	var st struct {
+		State string `json:"state"`
+		Pid   int    `json:"pid"`
+		Why   string `json:"why"`
+	}
+	if err := json.Unmarshal([]byte(c.Evidence), &st); err != nil {
+		return r, fmt.Errorf("session.state: %w", err)
+	}
+	_, err = f.SetOwnRunState(actor, c.Item, c.Epoch, st.State, st.Pid, st.Why)
 	return r, err
 }

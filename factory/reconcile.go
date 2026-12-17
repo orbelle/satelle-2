@@ -302,12 +302,18 @@ func wayStart(flow kernel.Flow, route []string, presenting string, cur int) int 
 // satelle at the item's epoch binding its confirmed tip and base to the
 // applied policy, so ReviewPresentation accepts it.
 func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
+	return f.RecordReconcileAt(PreconditionOf(before, r.Item), r)
+}
+
+func (f *Factory) RecordReconcileAt(pre Precondition, r Reconcile) error {
 	return f.update(func(s *State) error {
 		it := s.Items[r.Item]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != r.Station || !s.Blank ||
-			s.Policy == nil || before == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.Policy.Revision != r.Policy || s.HubID != before.HubID || !SameItem(it, before.Items[r.Item]) {
+			s.Policy == nil || s.Policy.Revision != r.Policy {
 			return errChanged
+		}
+		if err := pre.Check(s, r.Item); err != nil {
+			return err
 		}
 		p, ok := s.LastPresentation(r.Item)
 		if !ok || p.Seq != r.Presented || p.Policy == s.Policy.Revision || !currentButPolicy(it, p) ||

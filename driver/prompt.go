@@ -62,7 +62,9 @@ type Failure struct {
 
 // lastReturn is the failures of the item's last return to its current
 // station, if the item has been at no other station since.
-func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
+func lastReturn(s *factory.State, f interface {
+	Blob(sum string) ([]byte, error)
+}, id string) []Failure {
 	for i := len(s.Events) - 1; i >= 0; i-- {
 		e := s.Events[i]
 		if e.Subject != id {

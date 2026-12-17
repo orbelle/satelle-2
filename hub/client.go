@@ -204,7 +204,12 @@ func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	if err != nil {
 		return Reply{}, err
 	}
-	return c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
+	rep, err := c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
+	var remote pool.RemoteError
+	if err != nil && max(rep.Commands, 1) < cmd.needs() && errors.As(err, &remote) && (remote.StatusCode == 400 || remote.StatusCode == 409) {
+		return rep, UpgradeError{Op: cmd.Op, Protocol: rep.Protocol, Commands: max(rep.Commands, 1), Refusal: remote.Message}
+	}
+	return rep, err
 }
 
 func (c *Client) PutBlob(ctx context.Context, data []byte) (string, error) {

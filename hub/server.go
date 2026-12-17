@@ -52,7 +52,7 @@ func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(Protocol))
-	rep := Reply{Protocol: Protocol}
+	rep := Reply{Protocol: Protocol, Commands: CommandSet}
 	respond := func(status int, message string) {
 		rep.Error = message
 		w.Header().Set("Content-Type", "application/json")
@@ -177,6 +177,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if c.DriverCommand() {
+			if status, message := h.admitDriver(s, actor, c); status != 0 {
+				respond(status, message)
+				return
+			}
+		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
 			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
@@ -199,6 +205,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, ok := current.Authority[actor]; !ok {
 				return errors.New("unknown principal")
+			}
+			if c.DriverCommand() {
+				if err := c.driverFence(current, actor, f.Now()); err != nil {
+					return err
+				}
 			}
 			switch c.Op {
 			case "policy.apply", factory.OpApplyCancel:
@@ -290,4 +301,19 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(200, "")
+}
+
+func (h Server) admitDriver(s *factory.State, actor string, c Command) (int, string) {
+	if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
+		return 403, fmt.Sprintf("%s is the driver's act: %v", c.Op, err)
+	}
+	if err := c.driverFence(s, actor, h.Factory.Now()); err != nil {
+		return 409, err.Error()
+	}
+	for _, sum := range c.Blobs() {
+		if _, err := h.Factory.Blob(sum); err != nil {
+			return 409, fmt.Sprintf("%s names blob %s, which the hub does not hold; upload it first (PUT /v1/blobs/%s)", c.Op, sum, sum)
+		}
+	}
+	return 0, ""
 }
