@@ -1300,7 +1300,7 @@ one factory at the server.
    inside that command, exactly as for the CLI.
 4. Read access is membership. A signed-in account bound to a principal of a factory reads all of that factory's
    ledger and the blobs its events cite (as every principal can through /v1 today, docs/HOSTING.md). An account bound
-   to none gets 403 "not a member of this factory" and reads nothing.
+   to none gets 403 "not a member of this workspace" (the hosted word, 24.3) and reads nothing.
 
 #### 17.4.1 The factory at the server (the workspace, 24)
 
@@ -2694,8 +2694,8 @@ the rule becomes enforced.
 | item.land, policy.apply naming an item (the land and apply stations' steps, 13) | refused | refused until a story makes the driver perform them; then only under a live lease it holds on that item | role owner (satelle land; policy apply with SATELLE_ITEM) |
 | observe | own item only | yes | yes |
 | story.new | refused | follow-up stories the driver opens (12.1) | role intake |
-| story.new with a source, source.note, integration.unlinked, .suspended, .resumed, .removed and .failed from the provider's side (24.4, 24.6, 24.7) | refused | refused | refused: recorded only by the server in-process as the workspace's integration principal, which holds no credential |
-| integration.add, link, unlink, route, remove (24.4) | refused | refused | role owner |
+| story.new with a source, source.note, integration.unlinked, .suspended, .resumed, .removed and .failed from the provider's side, and integration.routed back to parked when a linked repository becomes public (24.4, 24.6, 24.7, 24.12) | refused | refused | refused: recorded only by the server in-process as the workspace's integration principal, which holds no credential |
+| integration.add, link, unlink, route, remove (24.4) | refused | refused | role owner (integration.routed back to parked is also the server's, in the provider-side row above) |
 | integration.retry (24.9) | refused | refused | role owner or operator |
 | story.revise (22.6 decision 5: inbox stories only, refused once placed) | refused | refused | role intake or operator |
 | host.register, host.renew, host.leave (22.6 decision 8) | refused | for its own host ID only | refused |
@@ -3855,7 +3855,7 @@ question 5), and its MCP tool answers with a tool error naming the new tool for 
 | Setting | SATELLE_DEV_FACTORY (web-02, not built) | SATELLE_DEV_WORKSPACE (SATELLE_SERVER_WORKSPACE once infra-06 renames the prefix, C6) | Names the workspace's slug |
 | Postgres | hub_factories, hub_heads, hub_events (22.4) | Unchanged | They store the kernel's ledger; renaming them is a migration for no reader |
 | New server tables | none | integrations, integration_installations, integration_installation_links, integration_repositories, integration_deliveries, integration_outbox (24.4) | New, so named in the hosted word, each keyed by the workspace's hub_factories row |
-| Built pages | Signed-out page "the hub of a Satelle factory"; /invite "Join a factory" | "the hub of a Satelle workspace"; "Join a workspace" | Built today; docs/stories-integrations/01 changes them |
+| Built pages and handler text | Signed-out page "the hub of a Satelle factory"; /invite "Join a factory" (server/web/invite.go) and its handler-rendered results "You joined this factory as" (server/auth/invitepage.go) and "this account is already bound to another principal of the factory" (server/auth/invite.go ErrAccountBound, rendered by invitepage.go); /device's 403 "not a member of this factory" (server/auth/device.go, and 17.4 rule 4) and its errors "the factory's ledger is not available" and "principal … is not on the factory's ledger" | "the hub of a Satelle workspace"; "Join a workspace"; "You joined this workspace as"; "already bound to another principal of the workspace"; "not a member of this workspace"; "the workspace's ledger is not available"; "principal … is not on the workspace's ledger" | Built today; docs/stories-integrations/01 changes every user-visible string, in a template or rendered by a handler; operator log lines keep factory, as they name the kernel's ledger |
 | Help topics | sync.md and start.md speak of a hosted factory | "workspace" where the hosted service is meant, "factory" for the kernel's unit | One vocabulary per side |
 | docs/HOSTING.md | "a hosted factory" | "a workspace" where the server is meant | As above |
 | SPEC vocabulary | 3.3 Factory row: "At the server a factory is the online connection to its members; it replaces 1.x's workspace" | A Workspace row (3.3, amended) | The model keeps factory; the workspace is its hosted face |
@@ -3900,7 +3900,7 @@ chain says when a repository could raise stories into it:
 |---|---|---|
 | integration.added | The owner adds a provider to the workspace | provider; the integration principal added (below) |
 | integration.linked | The owner links a member to a repository | provider, installation id, member, repository id and owner/name, routing |
-| integration.routed | The owner changes a link's routing | provider, member, repository id, the new routing |
+| integration.routed | The owner changes a link's routing, or the server turns a link's submit back to parked because its repository became public (repository publicized, 24.12) | provider, member, repository id, the new routing, reason (owner, publicized) |
 | integration.unlinked | The owner unlinks, or the provider removes the repository from the installation, or the member leaves the applied policy | provider, member, repository id, reason (owner, provider, policy) |
 | integration.suspended, integration.resumed | The provider suspends or unsuspends the installation | provider, installation id |
 | integration.removed | The owner removes the integration, or the provider deletes the installation | provider, installation id, reason |
@@ -3916,7 +3916,10 @@ in-process, through the same command entry the web and MCP use (17.4, rules 2 an
 22.5's row below. It holds no station role, so no claim can name it.
 
 **Who configures.** Every configuration change is a person's act with role owner (22.5 decision 4), refused to every
-other credential:
+other credential. The provider's side only ever narrows what an integration may do: it unlinks, suspends, resumes,
+removes, and turns a link's submit back to parked when its repository becomes public (integration.routed, reason
+publicized, 24.12); the server records those in-process as the integration principal (22.5's provider-side row), and
+never widens a link beyond what the owner set:
 
 | Act | Command | Credential | Where |
 |---|---|---|---|
@@ -3971,7 +3974,11 @@ bodies are not logged or stored: only the status, the error class and the reques
    - **source record**, on the story.new event and shown on the item: provider, repository id and owner/name, issue
      number, issue URL, delivery id, the event and action that raised it, and the issue's author and the labeller as
      provider logins. They are text about the source, never principals: no binding, role or grant follows from them;
-   - **actor:** the integration principal, actor kind integration, host "github", session the delivery id.
+   - **actor:** the integration principal, actor kind agent, host "github", session the delivery id. actor_kind keeps
+     its three values (A.2): the integration principal is a non-person principal, so factory.State.actorKind already
+     classifies it agent, and ledger.ValidKind, ledger.Verify and factory.CheckCommit accept it unchanged; no new kind
+     is added, so a replica of an older version (17.1) verifies these events as it verifies any agent's. What says the
+     event came from a provider is the host "github" and the source record, not the kind.
 4. **Parked or placed.** By default the story is submitted parked (22.6 decision 5b): it waits in the inbox, with no
    station and no criteria IDs, until a person reads it and unparks it, which runs its start gates and places it. A
    link whose routing says placed submits it unparked, so the kernel places it when its start gates pass, as for any
@@ -4113,7 +4120,9 @@ Nothing else: no contents (the hub reads no code), no pull requests (the hub ope
 commit statuses (check runs replace them), no administration, no members.
 
 **Events.** issues (actions opened, edited, labeled, unlabeled, closed, reopened, deleted, transferred) and repository
-(renamed, transferred), plus installation and installation_repositories, which GitHub always sends to an App. No push,
+(renamed, transferred, publicized, privatized), plus installation and installation_repositories, which GitHub always
+sends to an App. renamed and transferred update a link's owner/name (24.4); publicized turns a link's submit back to
+parked with integration.routed (24.12); privatized changes nothing, since placed is only ever the owner's choice. No push,
 pull_request, check_run, check_suite or workflow events.
 
 **Routing an issue into the inbox.** An issues event raises a story when the issue carries the link's routing label
@@ -4207,8 +4216,9 @@ Open question 1 asks the owner what else strained.
   and a checkout, would otherwise reach an agent as soon as its start gates passed. Parked, a person reads the exact
   revision before it is placed; unpark runs the start gates on what they read. **Placed is allowed** only for a link
   to a private repository, chosen by the owner per link, because there only the organisation's members can open an
-  issue; the server refuses it for a public repository and turns it back to parked (with integration.routed) if the
-  repository becomes public (a repository event).
+  issue; the server refuses it for a public repository and turns it back to parked (integration.routed, reason
+  publicized, recorded by the server in-process as the integration principal, 22.5) on the repository publicized
+  event, which 24.11 reads for this.
 - **The external author is never a principal.** The issue's author and labeller are text on the source record. No
   account, binding or role follows from a provider login, and the integration principal holds role intake only.
 

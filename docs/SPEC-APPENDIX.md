@@ -628,12 +628,13 @@ credential can send them over /v1.
 | integration.add | {provider} | Owner only: records integration.added and adds the integration principal (role intake, no grant) |
 | integration.link | {provider, member, repository_id} | Owner only: the repository must be listed by a linked installation and be the member's origin; records integration.linked |
 | integration.unlink | {provider, member} | Owner only (or the server, reason provider or policy): records integration.unlinked |
-| integration.route | {provider, member, label, submit, workflow, post_status} | Owner only: records integration.routed; submit placed is refused for a public repository |
+| integration.route | {provider, member, label, submit, workflow, post_status} | Owner only: records integration.routed (reason owner); submit placed is refused for a public repository. The server alone, in-process as the integration principal, also records integration.routed (reason publicized) turning submit back to parked on a repository publicized event (SPEC 24.12) |
 | integration.remove | {provider} | Owner only (or the server when the installation is deleted): records integration.removed |
 | integration.retry | {row} | Owner or operator: resets a failed delivery or outbox row's attempts |
 | source.note | {item, event, action, delivery, text_blob?} | Integration principal only, for an item whose source is its own: records the note; changes no field, criterion or station |
 
-story.new from the integration principal carries a source key in story.source (github:<repository id>#<issue
+story.new from the integration principal is recorded with actor_kind agent, one of the three kinds above (a non-person
+principal), host github and session the delivery id; actor_kind gains no value, so replicas verify it unchanged. It carries a source key in story.source (github:<repository id>#<issue
 number>) and a source record {provider, repository_id, repository, issue, url, delivery, event, action, author,
 labeller}; factory.NewStory refuses a source key already raised. Server endpoints outside the chain:
 GET /v1/integrations (any bound principal; never a secret or a raw delivery body), POST /github/webhook (24.12) and
