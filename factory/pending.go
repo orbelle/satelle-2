@@ -106,6 +106,15 @@ func (s *State) waitsOnGate(it *Item, rev string, before uint64) bool {
 	return ok && s.driverChecks(st)
 }
 
+func (s *State) keepOrigin(it *Item) {
+	if it.Git == nil || it.Git.Origin != 0 {
+		return
+	}
+	if last, ok := s.LastPresentation(it.ID); ok {
+		it.Git.Origin = last.Seq
+	}
+}
+
 func (s *State) driverChecks(st kernel.Station) bool {
 	if st.Terminal || st.Performed() || st.Wait != "" || st.Command != "" || len(st.Outputs) != 0 {
 		return false
@@ -140,8 +149,15 @@ func (s *State) describeWaiting(ids []string) string {
 	for _, id := range ids {
 		it := s.Items[id]
 		var p Presentation
-		if it.Git != nil && it.Git.Presented != nil {
+		ok := it.Git != nil && it.Git.Presented != nil
+		if ok {
 			p = *it.Git.Presented
+		} else {
+			p, ok = s.LastPresentation(id)
+		}
+		if !ok {
+			waiting = append(waiting, fmt.Sprintf("%s at %s", id, it.Station))
+			continue
 		}
 		at := ""
 		if p.Station != it.Station {

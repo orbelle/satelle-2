@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -136,5 +137,66 @@ func TestAC3ARepeatedWhenClearNamesTheStoriesStatusNames(t *testing.T) {
 	x.pass(two, polA)
 	if again, err = x.apply(tipC, true); err != nil || !slices.Equal(again.Pending.Waits, x.state().ApplyBlockers()) || !slices.Equal(again.Pending.Waits, []string{two}) {
 		t.Fatalf("AC3: at update, policy apply names %+v (%v), status names %v", again.Pending, err, x.state().ApplyBlockers())
+	}
+}
+
+func TestAC1AStoryPresentedBeforeOriginsWereRecordedKeepsItsRebaseGateRunAfterThePendingApply(t *testing.T) {
+	x := newPendingFixture(t, pendingChecked())
+	legacy := x.presentOn("legacy", "checked")
+	presented := x.state().Items[legacy].Git.Presented.Seq
+	if err := x.f.update(func(s *State) error {
+		s.Items[legacy].Git.Origin = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := x.state().Items[legacy].Git.Origin; got != 0 {
+		t.Fatalf("the fixture keeps origin %d", got)
+	}
+	if _, err := x.apply(tipC, true); err != nil {
+		t.Fatal(err)
+	}
+	x.pass(legacy, polA)
+	x.pass(legacy, polA)
+	x.at(legacy, "update")
+	x.rebase(legacy)
+	s := x.state()
+	if g := s.Items[legacy].Git; g.Presented.Seq <= s.Pending.Seq || g.Origin != presented {
+		t.Fatalf("AC1: after the rebase presented %+v origin %d, want origin %d", g.Presented, g.Origin, presented)
+	}
+	if !slices.Equal(s.ApplyBlockers(), []string{legacy}) || !s.GateRunAllowed(legacy) {
+		t.Fatalf("AC1: a story presented before the pending apply was dropped after its rebase: blockers %v", s.ApplyBlockers())
+	}
+	if _, err := x.f.ApplyPending(source(x.proc, tipC, nil)); err == nil || !strings.Contains(err.Error(), legacy) {
+		t.Fatalf("AC2: applied while %s waits on its rebase gates: %v", legacy, err)
+	}
+}
+
+func TestAC4TheOverdueEvidenceNamesThePresentationOfAStoryWaitingAtACheckStation(t *testing.T) {
+	x := newPendingFixture(t, pendingChecked())
+	id := x.presentOn("waiting", "checked")
+	if _, err := x.apply(tipC, true); err != nil {
+		t.Fatal(err)
+	}
+	x.pass(id, polA)
+	x.at(id, "unit")
+	s := x.state()
+	if s.Items[id].Git.Presented != nil {
+		t.Fatalf("the fixture keeps the presentation at unit: %+v", s.Items[id].Git.Presented)
+	}
+	want := id + " at unit (presented " + short(tipB) + " at code under policy " + short(polA) + ")"
+	if got := s.describeWaiting(s.ApplyBlockers()); got != want {
+		t.Fatalf("AC4: waiting reads %q, want %q", got, want)
+	}
+	x.clock = x.clock.Add(11 * time.Minute)
+	if wrote, err := x.f.RecordApplyOverdue(s.Pending.Seq, kernel.Driver{}.ApplyLimit(), ""); !wrote || err != nil {
+		t.Fatalf("AC4: overdue %v %v", wrote, err)
+	}
+	andons := eventsOf(x.state(), OpApplyOverdue)
+	if len(andons) != 1 || !strings.Contains(andons[0].Evidence, want) || strings.Contains(andons[0].Evidence, "presented  at") {
+		t.Fatalf("AC4: the andon reads %+v", andons)
+	}
+	if _, err := x.f.ApplyPending(source(x.proc, tipC, nil)); err == nil || !strings.Contains(err.Error(), id+" at unit") {
+		t.Fatalf("AC4: the pending refusal reads %v", err)
 	}
 }
