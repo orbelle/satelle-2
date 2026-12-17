@@ -115,6 +115,8 @@ type Flow struct {
 	Open     int                     `json:"open"`
 	Limit    int                     `json:"limit,omitempty"`
 	Deferred []factory.DeferredStory `json:"deferred"`
+	Window   string                  `json:"flake_window,omitempty"`
+	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
 }
 
 // Driver states (Driver.State).
@@ -433,10 +435,15 @@ func Build(s *factory.State, set Settings) Frame {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
 	f.Agents = agents(s, set, f.Backups)
-	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 {
+	window, windowText := s.FlakeWindow()
+	flakes := s.Flakes(set.Now, window)
+	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 || len(flakes) > 0 {
 		f.Flow = &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred}
 		if f.Flow.Deferred == nil {
 			f.Flow.Deferred = []factory.DeferredStory{}
+		}
+		if len(flakes) > 0 {
+			f.Flow.Window, f.Flow.Flakes = windowText, flakes
 		}
 	}
 	f.Approvals = approvals(s)

@@ -62,6 +62,8 @@ type Finding struct {
 	Criteria     []string `json:"criteria,omitempty"`
 	Scope        string   `json:"scope,omitempty"`
 	Unclassified bool     `json:"unclassified,omitempty"`
+	Test         string   `json:"test,omitempty"`
+	Flake        bool     `json:"flake,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later

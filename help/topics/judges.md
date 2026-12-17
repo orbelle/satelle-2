@@ -67,7 +67,10 @@ whichever finishes first. Reviewers never take a performer slot ([driver] max_pa
 dispatched while reviews run, and a story ready for review beyond max_reviewers waits without taking one.
 
 Before launching any reviewer, Satelle compares the revision's harness wiring with the applied policy.
-Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. For Claude,
+Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. A changed
+.claude/settings.json is accepted only when it and .satelle/harness/claude.manifest are exactly what the revision's
+own policy generates and its other settings are unchanged; otherwise the wait names the file and the first differing
+rule. For Claude,
 Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle
 binary. Omit those flags from launch or use --settings {settings} for the applied settings.
 
