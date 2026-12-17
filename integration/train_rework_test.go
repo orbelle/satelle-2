@@ -27,6 +27,7 @@ import (
 // Must-fix 1: the release-train pack's integration gate is enforced, so a
 // repository in observe still extracts a failing story and never lands it.
 func TestReleaseTrainPackEnforcesIntegration(t *testing.T) {
+	t.Parallel()
 	dir, err := fs.Sub(policy.Packs, "packs/release-train")
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestReleaseTrainPackEnforcesIntegration(t *testing.T) {
 // The driver reloads the applied policy, rebuilds, retests under it and
 // lands only on that enforced pass.
 func TestTrainRetestsUnderAPolicyAppliedSinceItPassed(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	applied := ""
@@ -111,6 +113,7 @@ func (h *hubDown) RecordTrain(actor, id string, epoch uint64, step factory.Train
 // The hub stops answering after the candidate passed: nothing lands; once
 // it answers again the candidate lands.
 func TestTrainRenewsRightBeforeLanding(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	before := x.remoteMain()
@@ -169,6 +172,7 @@ func TestTrainWorkStopsWhenItsLeaseLapses(t *testing.T) {
 // it once the lease lapses, fetches the revision from its ref and lands it
 // as tested: no rebuild, no retest, no not-fast-forward hold.
 func TestASecondMachineLandsACandidateTheFirstTested(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	f := x.ledger(filepath.Join(x.root, "hub"))
 	srv := httptest.NewServer(hub.NewHandler(f))

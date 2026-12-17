@@ -431,7 +431,7 @@ func TestArchivedPathIsNotRaisedAgain(t *testing.T) {
 	}
 	r.write(".satelle/stories/done.md", "+++\ntitle = \"A new story\"\n+++\n## Description\nAs a, I want new, so that n.\n")
 	_, err := stdout(t, func() error {
-		return storyNew(context.Background(), r.f.Dir, r.project, "bob", filepath.Join(r.repo, ".satelle", "stories", "done.md"))
+		return storyNew(context.Background(), r.f.Dir, r.project, "bob", filepath.Join(r.repo, ".satelle", "stories", "done.md"), "")
 	})
 	if !errors.Is(err, errRefused) {
 		t.Fatalf("AC6: raised again: %v", err)

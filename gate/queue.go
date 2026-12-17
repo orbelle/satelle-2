@@ -68,27 +68,51 @@ type Ticket struct {
 	Key      string
 }
 
+type slotDirKey struct{}
+
+// WithSlotDir returns ctx whose check and review slots (Acquire, AcquireResource,
+// AcquireReview and their variants) live in dir instead of the process's scope
+// (SATELLE_GATE_LOCK or the user cache). An embedded driver, such as a test's,
+// then takes slots of its own without changing the process environment. An
+// empty dir leaves ctx's scope as it is.
+func WithSlotDir(ctx context.Context, dir string) context.Context {
+	if strings.TrimSpace(dir) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, slotDirKey{}, dir)
+}
+
 // LockPath returns the lock file for the active slot scope: SATELLE_GATE_LOCK/gate.lock
 // when set, otherwise os.UserCacheDir()/satelle/gate.lock. It is the default
 // host check slot, shared by command checks that declare no resource.
 func LockPath() (string, error) {
-	return slotPath("gate.lock")
+	return slotPath(context.Background(), "gate.lock")
 }
 
 // ResourceLockPath returns the lock file of a named check resource, beside the
 // default host check slot (gate-<resource>.lock). An empty resource is the
 // default slot, LockPath.
 func ResourceLockPath(resource string) (string, error) {
+	return resourceLockPath(context.Background(), resource)
+}
+
+// resourceLockPath is ResourceLockPath in ctx's slot scope (WithSlotDir).
+func resourceLockPath(ctx context.Context, resource string) (string, error) {
 	if resource == "" {
-		return LockPath()
+		return slotPath(ctx, "gate.lock")
 	}
 	if !kernel.ValidResource(resource) {
 		return "", fmt.Errorf("invalid gate resource %q", resource)
 	}
-	return slotPath("gate-" + resource + ".lock")
+	return slotPath(ctx, "gate-"+resource+".lock")
 }
 
-func slotPath(name string) (string, error) {
+// slotPath is name in ctx's slot directory (WithSlotDir), else in the
+// process's scope.
+func slotPath(ctx context.Context, name string) (string, error) {
+	if dir, ok := ctx.Value(slotDirKey{}).(string); ok {
+		return filepath.Join(dir, name), nil
+	}
 	if dir := strings.TrimSpace(os.Getenv(LockDirEnv)); dir != "" {
 		return filepath.Join(dir, name), nil
 	}
@@ -147,7 +171,7 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path, err := ResourceLockPath(resource)
+	path, err := resourceLockPath(ctx, resource)
 	if err != nil {
 		return nil, err
 	}
@@ -214,10 +238,15 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 // the host check slot. They are separate from every check slot: a review run
 // never holds or waits on gate.lock.
 func ReviewLockPaths(n int) ([]string, error) {
+	return reviewLockPaths(context.Background(), n)
+}
+
+// reviewLockPaths is ReviewLockPaths in ctx's slot scope (WithSlotDir).
+func reviewLockPaths(ctx context.Context, n int) ([]string, error) {
 	n = max(n, 1)
 	paths := make([]string, n)
 	for i := range paths {
-		path, err := slotPath(fmt.Sprintf("review-%d.lock", i))
+		path, err := slotPath(ctx, fmt.Sprintf("review-%d.lock", i))
 		if err != nil {
 			return nil, err
 		}
@@ -235,7 +264,7 @@ func AcquireReview(ctx context.Context, n int) (*os.File, error) {
 
 // AcquireReviewWithin is AcquireReview bounded by wait.
 func AcquireReviewWithin(ctx context.Context, n int, wait time.Duration) (*os.File, error) {
-	paths, err := ReviewLockPaths(n)
+	paths, err := reviewLockPaths(ctx, n)
 	if err != nil {
 		return nil, err
 	}

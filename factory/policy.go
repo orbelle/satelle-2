@@ -536,6 +536,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
+		s.Policy.OpenLimit = proc.OpenLimit()
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
 			versions[name] = flow.Version
