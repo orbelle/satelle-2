@@ -96,7 +96,7 @@ func (s *SignIn) Invite(w http.ResponseWriter, r *http.Request) {
 		render(http.StatusOK, web.InviteSignIn, "")
 		return
 	}
-	view.CSRF = csrfToken(c.Value)
+	view.SignedIn, view.CSRF = true, csrfToken(c.Value)
 	if b, ok, err := s.Store.Binding(account); err != nil {
 		s.logf("invite page: read binding: %v", err)
 		http.Error(w, "invitation failed", http.StatusInternalServerError)
