@@ -240,3 +240,30 @@ func lastLanded(s *factory.State) landings {
 	}
 	return out
 }
+
+var poolCache struct {
+	sync.Mutex
+	key  string
+	pool *frame.Pool
+}
+
+func appliedPool(s *factory.State, project string) *frame.Pool {
+	if project == "" || s == nil || s.Policy == nil || s.Policy.Revision == "" {
+		return nil
+	}
+	control := filepath.Dir(project)
+	key := control + " " + s.Policy.Revision
+	poolCache.Lock()
+	defer poolCache.Unlock()
+	if poolCache.key == key {
+		return poolCache.pool
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return nil
+	}
+	host, _ := os.Hostname()
+	poolCache.key = key
+	poolCache.pool = &frame.Pool{Limit: pol.Driver.MaxParallel, Performers: pol.Process.Performers, Host: host}
+	return poolCache.pool
+}
