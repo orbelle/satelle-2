@@ -176,16 +176,26 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*replica.Store, string, error) {
+func openStore(dir string) (*replica.Store, error) {
 	f, err := replica.Open(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	f.Origin = localOrigin()
 	if f.Local == nil {
 		if _, ok := f.Age(); !ok {
-			return nil, "", refused(replica.ErrQuarantined)
+			return nil, refused(replica.ErrQuarantined)
 		}
+	}
+	return f, nil
+}
+
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := openStore(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if f.Local == nil {
 		if actor != "" && actor != f.Principal {
 			return nil, "", refused(errors.New("actor does not match hub token"))
 		}

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -62,7 +64,7 @@ func TestAC3AnAgentSessionWithNoLeaseNeverActsAsTheHostsPerson(t *testing.T) {
 		want             []string
 	}{
 		"no declared principal": {"", "", []string{"CLAUDECODE is set", "no declared principal", principalEnv + "=NAME", "satelle principal add NAME --kind agent --roles orchestrator"}},
-		"the host's person":     {"bob", "", []string{"never as person \"bob\"", principalEnv + "=NAME"}},
+		"the host's person":     {"bob", "", []string{"no declared principal", principalEnv + "=NAME"}},
 		"a person by principal": {"", "bob", []string{"never as person \"bob\""}},
 		"an undeclared agent":   {"", "ghost", []string{"\"ghost\" is not declared", principalEnv + "=NAME"}},
 	} {
@@ -167,6 +169,89 @@ func TestAC5HelpCommandsNamesEachGuardedCommandsLeastRole(t *testing.T) {
 		}
 		if g.Person && !strings.Contains(entry, "or any person") {
 			t.Errorf("satelle %s does not say any person may run it: %s", g.Command, entry)
+		}
+	}
+}
+
+func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
+	f, repo, g := orchestratedRepo(t)
+	if err := f.AddPrincipal("bob", "orc2", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := writeStory(t, repo, "stories/a.md", "a")
+	if err := storyNew(context.Background(), f.Dir, "", "bob", p, ""); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	id := s.Stories()[0].ID
+	t.Setenv("CLAUDECODE", "1")
+	before := sequence(t, f)
+	for name, c := range map[string]struct {
+		actor, principal, item, epoch string
+		want                          string
+	}{
+		"an epoch with no lease":            {"", "", "", "1", "not a live lease"},
+		"an item and epoch nobody holds":    {"", "orc", id, "1", "not a live lease"},
+		"-actor names the host's person":    {"bob", "orc", "", "", "-actor bob is not orc"},
+		"-actor names another orchestrator": {"orc2", "orc", "", "", "-actor orc2 is not orc"},
+		"-actor with no declared principal": {"orc", "", "", "", "no declared principal"},
+	} {
+		t.Setenv(principalEnv, c.principal)
+		t.Setenv("SATELLE_ITEM", c.item)
+		t.Setenv("SATELLE_EPOCH", c.epoch)
+		_, _, err := guardedLedger(g.dir, c.actor)
+		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	t.Setenv("SATELLE_ITEM", "")
+	t.Setenv("SATELLE_EPOCH", "")
+	t.Setenv(principalEnv, "")
+	ask := filepath.Join(repo, "ask.toml")
+	if err := os.WriteFile(ask, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func() error{
+		"ask":      func() error { return askCommand([]string{"--file", ask}, g) },
+		"fault":    func() error { return faultCommand([]string{id, "--gate", "unit"}, g) },
+		"classify": func() error { return classifyCommand([]string{"1", "fp"}, g) },
+		"open":     func() error { return openCommand([]string{id, "--no-launch"}, g) },
+		"answer":   func() error { return answerCommand([]string{"req_1", "yes"}, g) },
+		"hub seed": func() error { return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir) },
+	} {
+		if err := run(); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "CLAUDECODE is set") {
+			t.Errorf("%s in an unleased agent session: %v", name, err)
+		}
+	}
+	if after := sequence(t, f); after != before {
+		t.Fatalf("refusals wrote %d events", after-before)
+	}
+	t.Setenv(principalEnv, "orc")
+	if _, actor, err := guardedLedger(g.dir, "orc"); err != nil || actor != "orc" {
+		t.Fatalf("its own name: %s %v", actor, err)
+	}
+}
+
+func TestAC3ALeasedAgentSessionActsAsItsLeaseHolder(t *testing.T) {
+	const now = int64(1_000_000)
+	s := &factory.State{
+		Authority: kernel.Authority{"claude": {Roles: []string{"developer"}}, "bob": {Person: true, Roles: []string{factory.OwnerRole}}},
+		Items: map[string]*factory.Item{
+			"sto_a": {ID: "sto_a", Lease: &factory.Lease{Owner: "claude", Epoch: 2, Until: now + 1}},
+			"sto_p": {ID: "sto_p", Lease: &factory.Lease{Owner: "bob", Epoch: 1, Until: now + 1}},
+			"sto_x": {ID: "sto_x", Lease: &factory.Lease{Owner: "claude", Epoch: 3, Until: now}},
+		}}
+	if got, err := sessionPrincipal(s, "CLAUDECODE", "sto_a", "2", "orc", now); err != nil || got != "claude" {
+		t.Fatalf("leased agent: %q %v", got, err)
+	}
+	for name, c := range map[string]struct{ item, epoch, want string }{
+		"a person's lease": {"sto_p", "1", "never as person \"bob\""},
+		"a stale epoch":    {"sto_a", "1", "not a live lease"},
+		"an expired lease": {"sto_x", "3", "not a live lease"},
+		"no item":          {"", "2", "not a live lease"},
+	} {
+		if _, err := sessionPrincipal(s, "CLAUDECODE", c.item, c.epoch, "", now); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
 }

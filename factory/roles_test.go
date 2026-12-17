@@ -19,7 +19,8 @@ func orchestrationFlows(version int) kernel.Process {
 		"review": {Next: "done"},
 		"done":   {Terminal: true}}}
 	substrate := kernel.Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: version, Start: "code", Stations: map[string]kernel.Station{
-		"code":  {Role: "developer", Task: "code", Worktree: true, Next: "land"},
+		"code":  {Role: "developer", Task: "code", Worktree: true, Next: "check"},
+		"check": {Gates: []string{"unit", "lint"}, Failure: "code", Rounds: 3, Mode: kernel.Observe, Next: "land"},
 		"land":  {Command: "land", Next: "apply"},
 		"apply": {Action: "apply", Next: "done"},
 		"done":  {Terminal: true}}}
@@ -86,6 +87,24 @@ func (x *orchestration) perform(actor, id string) {
 	}
 }
 
+func (x *orchestration) check(id string, results ...string) {
+	x.t.Helper()
+	s := x.state()
+	it := s.Items[id]
+	var given []CheckResult
+	for i, g := range []string{"unit", "lint"} {
+		r := passing(g, it.Git.Pushed, it.Git.Base)
+		r.Mode = kernel.Observe
+		if i < len(results) {
+			r.Result = results[i]
+		}
+		given = append(given, r)
+	}
+	if err := x.f.RecordChecks(s, id, given); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
 func (x *orchestration) recordedBy(op, subject, actor string) {
 	x.t.Helper()
 	s := x.state()
@@ -139,10 +158,14 @@ func TestAC1OrchestratorRunsTheFlowCommandsRecordedAsItself(t *testing.T) {
 
 	change := x.raise("bob", "a process change", "substrate")
 	x.perform("dev", change)
+	x.check(change)
 	if err := x.f.RecordLanding("orc", change, 0, revC); err != nil {
 		t.Fatal(err)
 	}
 	x.recordedBy("item.land", change, "orc")
+	if err := x.state().MayApply("orc", change); err != nil {
+		t.Fatalf("MayApply: %v", err)
+	}
 	rep, err := x.f.ApplyFromStation("orc", change, 0, "", source(x.candidate, revC, nil))
 	if err != nil || rep.Via != change {
 		t.Fatalf("apply: %+v %v", rep, err)
@@ -157,6 +180,7 @@ func TestAC1OrchestratorLandsOnlyAnItemThatPassedEveryGate(t *testing.T) {
 	x := newOrchestration(t)
 	change := x.raise("bob", "a held change", "substrate")
 	x.perform("dev", change)
+	x.check(change)
 	if _, err := x.f.DriverWait(change, "land", "the main checkout is busy"); err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +192,53 @@ func TestAC1OrchestratorLandsOnlyAnItemThatPassedEveryGate(t *testing.T) {
 	}
 	if err := x.f.RecordLanding("orc", change, 0, revC); err == nil || !strings.Contains(err.Error(), "passed every gate") {
 		t.Fatalf("landed a held item: %v", err)
+	}
+}
+
+func TestAC1OrchestratorLandsAndAppliesOnlyWhatEveryEarlierGatePassed(t *testing.T) {
+	x := newOrchestration(t)
+	failed := x.raise("bob", "failed in observe mode", "substrate")
+	x.perform("dev", failed)
+	x.check(failed, "pass", "reject")
+	if it := x.state().Items[failed]; it.Station != "land" {
+		t.Fatalf("an observe-mode failure did not take the normal edge: %+v", it)
+	}
+	if err := x.f.RecordLanding("orc", failed, 0, revC); err == nil || !strings.Contains(err.Error(), "has not passed gate lint at check") {
+		t.Fatalf("landed past a failed observe-mode gate: %v", err)
+	}
+	if err := x.state().MayLand("orc", failed); err == nil || !strings.Contains(err.Error(), "gate lint at check") {
+		t.Fatalf("MayLand allowed a failed gate: %v", err)
+	}
+	if err := x.f.RecordLanding("bob", failed, 0, revC); err != nil {
+		t.Fatalf("the owner lands on their own judgement: %v", err)
+	}
+	if err := x.state().MayApply("orc", failed); err == nil || !strings.Contains(err.Error(), "gate lint at check") {
+		t.Fatalf("MayApply allowed a failed gate: %v", err)
+	}
+	if _, err := x.f.ApplyFromStation("orc", failed, 0, "", source(x.candidate, revC, nil)); err == nil || !strings.Contains(err.Error(), "passed every gate") {
+		t.Fatalf("applied past a failed observe-mode gate: %v", err)
+	}
+
+	stale := x.raise("bob", "passed on another revision", "substrate")
+	x.perform("dev", stale)
+	x.check(stale)
+	s := x.state()
+	s.Items[stale].Git.Pushed = revD
+	if err := s.MayLand("orc", stale); err == nil || !strings.Contains(err.Error(), "not the reviewed revision "+revD) {
+		t.Fatalf("landed gates of another revision: %v", err)
+	}
+
+	skipped := x.raise("bob", "moved past its gates", "substrate")
+	x.perform("dev", skipped)
+	s = x.state()
+	s.Items[skipped].Station = "land"
+	if err := s.MayLand("orc", skipped); err == nil || !strings.Contains(err.Error(), "has not passed gate unit at check") {
+		t.Fatalf("landed an item no gate judged: %v", err)
+	}
+
+	ungated := &State{Policy: s.Policy, Items: map[string]*Item{"sto_x": {ID: "sto_x", Workflow: "delivery", Station: "review"}}}
+	if err := ungated.passedGates(ungated.Items["sto_x"]); err == nil || !strings.Contains(err.Error(), "declares no gate") {
+		t.Fatalf("an unjudged workflow passed: %v", err)
 	}
 }
 
@@ -190,6 +261,9 @@ func TestAC2OrchestratorIsRefusedTheOwnersActs(t *testing.T) {
 		"story cancel without a successor": func(a string) error { return x.f.CancelStory(a, story, "not wanted", "") },
 		"advisory accept":                  func(a string) error { return x.f.AcceptAdvisory(a, "W001@x.toml:1", "fine") },
 		"story close":                      func(a string) error { return x.f.CloseStory(a, story, landedSHA, "landed") },
+		"remote policy apply without an item": func(a string) error {
+			return x.state().MayApply(a, "")
+		},
 	} {
 		for _, actor := range []string{"orc", "olive"} {
 			if err := act(actor); err == nil || !strings.Contains(err.Error(), "role owner") {
@@ -215,6 +289,7 @@ func TestAC4OrchestratorDoesNotJudgeItsOwnWork(t *testing.T) {
 	x := newOrchestration(t)
 	change := x.raise("bob", "performed by orc2", "substrate")
 	x.perform("orc2", change)
+	x.check(change)
 	if err := x.f.RecordLanding("orc2", change, 0, revC); err == nil || !strings.Contains(err.Error(), "does not judge its own work") {
 		t.Fatalf("orc2 landed its own work: %v", err)
 	}
@@ -256,5 +331,29 @@ func TestAC4AReviewerIsJudgedByItsGateResult(t *testing.T) {
 	}
 	if got := s.judgedBy("orc", "sto_1"); got != "" {
 		t.Fatalf("parking is not judging: %q", got)
+	}
+}
+
+func TestAC4EveryPerformerAndReviewerIsJudgedByTheLedger(t *testing.T) {
+	reviews := mustJSON(CheckResult{Gate: "approve", Result: "wait", Reviews: []ReviewAttempt{{Agent: "gemini", Result: "reject"}, {Agent: "flash", Result: "wait"}}})
+	s := &State{Items: map[string]*Item{"sto_1": {ID: "sto_1"}, "sto_2": {ID: "sto_2", Performer: "agent:pat"}},
+		Events: []Event{
+			{Actor: "driver", Operation: OpClaim, Subject: "sto_1", Evidence: mustJSON(map[string]any{"epoch": 1, "for": "claude"})},
+			{Actor: "satelle", Operation: OpGateResult, Subject: "sto_1", Evidence: reviews},
+			{Actor: "kim", Operation: OpGateResult, Subject: "sto_1", Evidence: "{}"},
+		}}
+	for _, c := range []struct{ actor, id, want string }{
+		{"claude", "sto_1", "sto_1"},
+		{"agent:claude", "sto_1", "sto_1"},
+		{"driver", "sto_1", ""},
+		{"gemini", "sto_1", "sto_1"},
+		{"flash", "sto_1", "sto_1"},
+		{"agent:kim", "sto_1", "sto_1"},
+		{"pat", "sto_2", "sto_2"},
+		{"orc", "sto_1", ""},
+	} {
+		if got := s.judgedBy(c.actor, c.id); got != c.want {
+			t.Errorf("judgedBy(%s, %s) = %q, want %q", c.actor, c.id, got, c.want)
+		}
 	}
 }

@@ -10,8 +10,9 @@ duplicate? an approval in disguise? Only forwarded requests reach the operator. 
 never requests.
 
 The day-to-day flow is not a request. An agent principal with role orchestrator runs park, unpark, resume,
-return, story new, story cancel --superseded-by, and land and policy apply for an item that passed every gate,
-recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did not perform or review. A held or
+return, story new, story cancel --superseded-by, and land and policy apply for an item whose every gated
+station passed on the reviewed revision, recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did
+not perform or review. A held or
 superseded story never waits for the owner to type a command. What stays with the owner (a person with role
 owner) is trust: principal add and any other grant, policy apply with no item at its apply station, story
 cancel with no superseding story, story close and done, and advisory accept. An orchestrator refused one of

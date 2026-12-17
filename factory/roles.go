@@ -2,10 +2,10 @@ package factory
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/orbelle/satelle/v2/kernel"
+	"strings"
 )
 
 const (
@@ -59,62 +59,134 @@ func (s *State) MayLand(actor, id string) error {
 	if err := s.orchestrates(actor, "landing", id, false); err != nil {
 		return err
 	}
-	it := s.Items[id]
-	if s.ownerPerson(actor) || it == nil || s.Policy == nil {
+	if s.ownerPerson(actor) {
 		return nil
 	}
-	flow, _ := s.Policy.Workflow(it.Workflow)
-	if err := s.passedGates(it, flow.Stations[it.Station]); err != nil {
+	it := s.Items[id]
+	if it == nil {
+		return fmt.Errorf("no item %s", id)
+	}
+	if err := s.passedGates(it); err != nil {
 		return fmt.Errorf("landing needs an item that passed every gate of its workflow: %w", err)
 	}
 	return nil
 }
 
+func (s *State) MayApply(actor, item string) error {
+	if s.ownerPerson(actor) {
+		return nil
+	}
+	if item == "" {
+		return fmt.Errorf("principal %q: policy apply without an item at its apply station needs a person with role %s", actor, OwnerRole)
+	}
+	if err := s.orchestrates(actor, "policy apply", item, false); err != nil {
+		return err
+	}
+	it := s.Items[item]
+	if it == nil {
+		return fmt.Errorf("no item %s", item)
+	}
+	if err := s.passedGates(it); err != nil {
+		return fmt.Errorf("policy apply needs an item that passed every gate of its workflow: %w", err)
+	}
+	return nil
+}
+
+func principalName(name string) string {
+	return strings.TrimPrefix(name, "agent:")
+}
+
 func (s *State) judgedBy(actor, id string) string {
+	me := principalName(actor)
 	subjects := []string{id}
 	if it := s.Items[id]; it != nil && it.Train != nil {
 		subjects = append(subjects, it.Train.Stories...)
 	}
-	for _, e := range s.Events {
-		if e.Actor != actor || !slices.Contains(subjects, e.Subject) {
-			continue
+	for _, subject := range subjects {
+		if it := s.Items[subject]; it != nil && (principalName(it.Performer) == me || principalName(it.ApprovedBy) == me) {
+			return subject
 		}
-		switch e.Operation {
-		case OpClaim, OpPush, OpPresent, OpGateResult:
+	}
+	for _, e := range s.Events {
+		if slices.Contains(subjects, e.Subject) && judgedIn(e, me) {
 			return e.Subject
 		}
 	}
 	return ""
 }
 
-func (s *State) passedGates(it *Item, st kernel.Station) error {
-	if it.Hold != nil {
-		return fmt.Errorf("%s is held at %s for %s", it.ID, it.Hold.Station, it.Hold.Obligation)
-	}
-	if it.CheckWait != nil {
-		return fmt.Errorf("%s is waiting on the gates of %s", it.ID, it.Station)
-	}
-	results := map[string]CheckResult{}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
-		if e.Subject != it.ID || e.Station != it.Station {
-			continue
+func judgedIn(e Event, me string) bool {
+	switch e.Operation {
+	case OpClaim:
+		var c struct {
+			For string `json:"for"`
 		}
-		if e.Operation == OpAdvance || e.Operation == OpReturn || e.Operation == "item.place" {
-			break
+		if json.Unmarshal([]byte(e.Evidence), &c) == nil && c.For != "" {
+			return principalName(c.For) == me
+		}
+		return principalName(e.Actor) == me
+	case OpPush, OpPresent:
+		return principalName(e.Actor) == me
+	case OpGateResult:
+		if principalName(e.Actor) == me {
+			return true
 		}
 		var r CheckResult
-		if e.Operation == OpGateResult && json.Unmarshal([]byte(e.Evidence), &r) == nil {
-			if _, later := results[r.Gate]; !later {
-				results[r.Gate] = r
+		if json.Unmarshal([]byte(e.Evidence), &r) != nil {
+			return false
+		}
+		return slices.ContainsFunc(r.Reviews, func(a ReviewAttempt) bool { return principalName(a.Agent) == me })
+	}
+	return false
+}
+
+func (s *State) passedGates(it *Item) error {
+	switch {
+	case it.Hold != nil:
+		return fmt.Errorf("%s is held at %s for %s", it.ID, it.Hold.Station, it.Hold.Obligation)
+	case it.CheckWait != nil:
+		return fmt.Errorf("%s is waiting on the gates of %s", it.ID, it.Station)
+	case s.Policy == nil:
+		return errors.New("no policy is applied")
+	}
+	flow, ok := s.Policy.Workflows[it.Workflow]
+	if !ok {
+		return fmt.Errorf("%s is on no workflow of the applied policy", it.ID)
+	}
+	route := Route(flow)
+	at := slices.Index(route, it.Station)
+	if at < 0 {
+		return fmt.Errorf("%s is at %s, which the route of workflow %s does not reach", it.ID, it.Station, it.Workflow)
+	}
+	latest := map[[2]string]CheckResult{}
+	for _, e := range s.Events {
+		var r CheckResult
+		if e.Subject == it.ID && e.Operation == OpGateResult && json.Unmarshal([]byte(e.Evidence), &r) == nil {
+			latest[[2]string{e.Station, r.Gate}] = r
+		}
+	}
+	reviewed := ""
+	if it.Git != nil {
+		reviewed = it.Git.Pushed
+	}
+	gates := 0
+	for i := at; i >= 0; i-- {
+		station := route[i]
+		for _, g := range flow.Stations[station].Gates {
+			gates++
+			r, ok := latest[[2]string{station, g}]
+			switch {
+			case !ok || r.Result != "pass":
+				return fmt.Errorf("%s has not passed gate %s at %s", it.ID, g, station)
+			case reviewed == "":
+				reviewed = r.Revision
+			case r.Revision != reviewed:
+				return fmt.Errorf("%s passed gate %s at %s on revision %s, not the reviewed revision %s", it.ID, g, station, r.Revision, reviewed)
 			}
 		}
 	}
-	for _, g := range st.Gates {
-		r, ok := results[g]
-		if !ok || (r.Result != "pass" && r.Mode == kernel.Enforce) {
-			return fmt.Errorf("%s has not passed gate %s at %s", it.ID, g, it.Station)
-		}
+	if gates == 0 {
+		return fmt.Errorf("workflow %s declares no gate before %s, so nothing judged %s", it.Workflow, it.Station, it.ID)
 	}
 	return nil
 }

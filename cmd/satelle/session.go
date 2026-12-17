@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/replica"
@@ -23,18 +25,19 @@ func agentSession() string {
 
 const principalRepair = "repair: the owner declares the session's agent (satelle principal add NAME --kind agent --roles orchestrator) and the session runs with " + principalEnv + "=NAME"
 
+func personAct(act string) error {
+	if marker := agentSession(); marker != "" {
+		return refused(fmt.Errorf("%s is a person's act; this is an agent session (%s is set), which never acts as the host's person", act, marker))
+	}
+	return nil
+}
+
 func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 	marker := agentSession()
-	if marker == "" || os.Getenv("SATELLE_EPOCH") != "" {
+	if marker == "" {
 		return openLedger(dir, actor)
 	}
-	if actor == "" {
-		actor = os.Getenv(principalEnv)
-	}
-	if actor == "" {
-		return nil, "", refused(fmt.Errorf("this is an agent session (%s is set) with no lease and no declared principal; it never acts as the host's person; %s", marker, principalRepair))
-	}
-	f, actor, err := openLedger(dir, actor)
+	f, err := openStore(dir)
 	if err != nil {
 		return nil, "", err
 	}
@@ -42,19 +45,38 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if err := sessionPrincipal(s, actor, marker); err != nil {
+	self, err := sessionPrincipal(s, marker, os.Getenv("SATELLE_ITEM"), os.Getenv("SATELLE_EPOCH"), os.Getenv(principalEnv), time.Now().UnixMilli())
+	if err != nil {
 		return nil, "", refused(err)
 	}
-	return f, actor, nil
+	if actor != "" && actor != self {
+		return nil, "", refused(fmt.Errorf("-actor %s is not %s, this agent session's principal; an agent session acts only as itself", actor, self))
+	}
+	if f.Local == nil && f.Principal != self {
+		return nil, "", refused(fmt.Errorf("this checkout's hub token is %s's, not %s's, this agent session's principal; %s", f.Principal, self, principalRepair))
+	}
+	return f, self, nil
 }
 
-func sessionPrincipal(s *factory.State, actor, marker string) error {
-	p, declared := s.Authority[actor]
-	switch {
-	case !declared:
-		return fmt.Errorf("this agent session's principal %q is not declared; %s", actor, principalRepair)
-	case p.Person:
-		return fmt.Errorf("this is an agent session (%s is set): it acts as its own agent principal, never as person %q; %s", marker, actor, principalRepair)
+func sessionPrincipal(s *factory.State, marker, item, epoch, declared string, now int64) (string, error) {
+	name, source := declared, principalEnv
+	if item != "" || epoch != "" {
+		it := s.Items[item]
+		n, err := strconv.ParseUint(epoch, 10, 64)
+		if err != nil || it == nil || it.Lease == nil || it.Lease.Epoch != n || it.Lease.Until <= now {
+			return "", fmt.Errorf("this agent session (%s is set) names the lease of %q at epoch %q, which is not a live lease; it never falls back to the host's person; %s", marker, item, epoch, principalRepair)
+		}
+		name, source = it.Lease.Owner, "the lease holder of "+item
 	}
-	return nil
+	if name == "" {
+		return "", fmt.Errorf("this is an agent session (%s is set) with no lease and no declared principal; it never acts as the host's person; %s", marker, principalRepair)
+	}
+	p, ok := s.Authority[name]
+	switch {
+	case !ok:
+		return "", fmt.Errorf("this agent session's principal (%s) %q is not declared; %s", source, name, principalRepair)
+	case p.Person:
+		return "", fmt.Errorf("this is an agent session (%s is set): it acts as its own agent principal, never as person %q (%s); %s", marker, name, source, principalRepair)
+	}
+	return name, nil
 }

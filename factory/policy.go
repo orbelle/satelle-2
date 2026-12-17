@@ -382,9 +382,9 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
 			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
 		}
-		if epoch == 0 && !s.ownerPerson(actor) {
-			if err := s.passedGates(it, st); err != nil {
-				return fmt.Errorf("landing needs an item that passed every gate of its workflow: %w", err)
+		if epoch == 0 {
+			if err := s.MayLand(actor, id); err != nil {
+				return err
 			}
 		}
 		landedAt := it.Station
@@ -420,13 +420,8 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 				return fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", via, OwnerRole)
 			}
 			if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
-				if err := s.orchestrates(actor, "policy apply", via, false); err != nil {
+				if err := s.MayApply(actor, via); err != nil {
 					return err
-				}
-				if !s.ownerPerson(actor) {
-					if err := s.passedGates(it, st); err != nil {
-						return fmt.Errorf("policy apply needs an item that passed every gate of its workflow: %w", err)
-					}
 				}
 			} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
 				return err

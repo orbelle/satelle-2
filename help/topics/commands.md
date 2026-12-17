@@ -4,10 +4,12 @@ Every command, grouped; global flags go before the command.
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
     your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
-    satelle login URL saved (-actor picks one of several). An agent session with no lease (SATELLE_PRINCIPAL,
-    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI or AI_AGENT set, no SATELLE_EPOCH) runs a guarded
-    command as SATELLE_PRINCIPAL, a declared agent principal, never as the OS user's person; with none, or a
-    person, it is refused with the repair (the owner adds the agent, role orchestrator).
+    satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
+    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI or AI_AGENT set) runs a guarded command, ask, fault, classify or
+    open as its own agent principal, never as the OS user's person: the holder of the live lease that
+    SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
+    person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
+    orchestrator). answer and hub seed are a person's acts, refused in an agent session.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -102,9 +104,11 @@ Setup
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
                                                    Until the driver performs that station, role orchestrator (an
-                                                   item that passed every gate, which it did not perform or
-                                                   review) or a person with role owner runs it (SATELLE_ITEM, no
-                                                   lease); any other principal is refused.
+                                                   item whose every gated station on its route passed on the
+                                                   reviewed revision, an observe-mode failure not a pass, and
+                                                   which it did not perform or review) or a person with role owner runs it
+                                                   (SATELLE_ITEM, no lease), on a joined hub too; any other
+                                                   principal is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
                                                    leaves the station. Refuses a revision whose committed
                                                    harness files drift from its policy; writes no tracked file
@@ -268,8 +272,10 @@ Work
     satelle land ITEM                              least role orchestrator (or owner) runs the applied land command
                                                    and records the control-branch tip, when that tip contains the
                                                    reviewed revision and the same .satelle tree. An orchestrator
-                                                   lands only an item that passed every gate and that it did not
-                                                   perform or review. Until the driver performs this station
+                                                   lands only an item whose every gated station on its route
+                                                   passed on the reviewed revision (an observe-mode failure is
+                                                   not a pass), and that it did not perform, claim, push,
+                                                   present or review. Until the driver performs this station
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as

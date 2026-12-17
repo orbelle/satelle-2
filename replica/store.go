@@ -307,8 +307,8 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, loa
 	if err != nil {
 		return report, err
 	}
-	if !state.Authority[actor].Person || kernel.Require(state.Authority, actor, "owner") != nil {
-		return report, errors.New("policy apply requires a person with role owner")
+	if err := state.MayApply(actor, item); err != nil {
+		return report, err
 	}
 	control := branch
 	if state.Policy != nil {

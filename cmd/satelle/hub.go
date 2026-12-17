@@ -209,6 +209,9 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if err != nil {
 			return err
 		}
+		if err := personAct("hub seed"); err != nil {
+			return err
+		}
 		f, _, err := hubFactory(g.dir)
 		if err != nil {
 			return err
@@ -378,6 +381,9 @@ func printGrants(w io.Writer, grants []hub.GrantInfo) {
 // local writer as token-file seeding does, then joins this checkout in
 // sign-in mode (auth = "login") and pulls the initial replica.
 func seedSignedIn(ctx context.Context, url, ca, dir string) error {
+	if err := personAct("hub seed"); err != nil {
+		return err
+	}
 	f, project, err := hubFactory(dir)
 	if err != nil {
 		return err

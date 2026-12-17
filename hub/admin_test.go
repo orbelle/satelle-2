@@ -91,3 +91,37 @@ func TestOwnerOnlyAndPolicyBinding(t *testing.T) {
 		t.Fatal(event)
 	}
 }
+
+func TestAC1RemotePolicyApplyAdmitsAnOrchestratorOnlyThroughAnItemsGates(t *testing.T) {
+	ctx := t.Context()
+	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(NewHandler(f))
+	defer srv.Close()
+	if err := f.AddPrincipal("owner", "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := AddToken(f, "owner", "orc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orc, err := NewClient(srv.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := orc.UploadPolicy(ctx, map[string][]byte{"satelle.toml": []byte("name='test'\n[members.self]\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := Command{Op: "policy.apply", Revision: strings.Repeat("a", 40), Branch: "main", Tree: tree}
+	if _, err := orc.Command(ctx, apply); err == nil || !strings.Contains(err.Error(), "needs a person with role owner") {
+		t.Fatalf("an orchestrator applied with no item: %v", err)
+	}
+	station := apply
+	station.Item = "sto_12345678"
+	if _, err := orc.Command(ctx, station); err == nil || strings.Contains(err.Error(), "role owner") || !strings.Contains(err.Error(), "sto_12345678") {
+		t.Fatalf("an orchestrator's apply through an item was judged on ownership, not on the item: %v", err)
+	}
+}
