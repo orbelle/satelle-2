@@ -29,11 +29,13 @@ type validateReport struct {
 	Version     string             `json:"version"`
 	Diagnostics kernel.Diagnostics `json:"diagnostics"`
 	Error       string             `json:"error,omitempty"`
+	Unavailable string             `json:"unavailable,omitempty"`
 }
 
-func printValidateJSON(repo, rev string, auth kernel.Authority, ledger *factory.State) error {
+func printValidateJSON(repo, rev string, auth kernel.Authority, ledger *factory.State, runtime string, evidence *factory.State) error {
 	report := validateReport{Revision: rev, Version: Version, Diagnostics: kernel.Diagnostics{}}
-	_, ds, err := validationChecks(repo, rev, auth, ledger)
+	_, ds, unavailable, err := validationChecksWith(repo, rev, auth, ledger, runtime, evidence)
+	report.Unavailable = unavailable
 	if ds != nil {
 		report.Diagnostics = ds
 	}

@@ -86,14 +86,14 @@ func TestAC4SQLiteNewerSchemaIsRefusedByItsNumber(t *testing.T) {
 
 func TestAC4SQLiteNewerTableLayoutIsANewerLedger(t *testing.T) {
 	dir, db := sqliteLedgerToEdit(t)
-	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version = 3"); err != nil {
 		t.Fatal(err)
 	}
 	for name, read := range map[string]func() error{
 		"open":     func() error { _, err := OpenSQLite(dir); return err },
 		"snapshot": func() error { _, err := ReadSnapshot(dir); return err },
 	} {
-		if err := read(); !IsNewerLedger(err) || !strings.Contains(err.Error(), "table layout 2, this satelle knows 1") {
+		if err := read(); !IsNewerLedger(err) || !strings.Contains(err.Error(), "table layout 3, this satelle knows 2") {
 			t.Fatalf("%s: a ledger.db with a newer table layout: %v, want a newer-ledger error", name, err)
 		}
 	}

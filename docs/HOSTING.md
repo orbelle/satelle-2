@@ -533,6 +533,29 @@ installation) are the owner's to set, and move with the base at the apex
 move (SPEC 23, C17). The names take the `SATELLE_SERVER_` prefix with the
 other settings (infra-06).
 
+#### Forge landing credentials (designed, SPEC 25; not built): not the server's
+
+A member whose landing is `forge-pr` (SPEC 25) lands by completing its
+story's pull request on GitHub or Azure DevOps. The credentials that does it
+belong to `satelle serve` on the host the story is bound to, never to this
+image: satelle-server and the hub read none of them, no `SATELLE_SERVER_*`
+setting names one, and they are never staged to the server's Fly app. The
+GitHub App above (satelle-2) gains no pull request permission for it.
+
+| Identity | GitHub | Azure DevOps | Which principal may use it |
+|---|---|---|---|
+| Land identity | A GitHub App the factory's owner registers on the member's organisation (not satelle-2): Pull requests and Contents read and write, Checks, Commit statuses, Administration and Metadata read; on no bypass list. Its **private key** is the secret | A Microsoft Entra service principal: Contribute and Contribute to pull requests on the member repositories, never a bypass permission or Force push. Its **certificate's private key** is the secret | The driver principal, in satelle serve on the bound host: open, read and complete the story's pull request |
+| Review identity, one per reviewer | A machine user with write access and a fine-grained **token** (Pull requests read and write, Metadata read) | A Microsoft Entra service principal (Contribute to pull requests) and its **certificate's private key** | The driver principal, only to cast a verdict the reviewer it belongs to has recorded |
+
+Where they are kept: each secret in a file of mode 0600 under serve's OS user
+in `$XDG_CONFIG_HOME/satelle/forge/`, beside `hubs.toml`, named (never
+valued) by the host's `.satelle/serve.local.toml` under
+`[forge.identities.NAME]` with its provider and use (`land` or `review`).
+Tokens are minted from them per call or held in memory for their lifetime
+and never written. No value appears in the ledger, a blob, Git, a log line,
+an agent session's environment or a check gate's environment. Issuing,
+rotating and placing them is a person's act (SPEC 21, What needs a person).
+
 ### Resource needs
 
 - **Compute:** 1 shared vCPU, `256 MB` RAM minimum (`512 MB` if hosting large

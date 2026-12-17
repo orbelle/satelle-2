@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/observe"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func classifyCommand(args []string, g globals) error {
@@ -49,12 +52,15 @@ func classifyCommand(args []string, g globals) error {
 	return nil
 }
 
-func printObserve(s *factory.State, subject string, asJSON bool) error {
-	obs, err := s.Observations()
-	if err != nil {
-		return err
+func observeReport(ctx context.Context, joined *joinedReader, s *factory.State, subject string) (*hub.ObserveReport, error) {
+	if joined != nil && joined.Joined() {
+		return joined.ObserveReport(ctx, subject)
 	}
-	groups := observe.Report(obs, subject)
+	return hub.ReportObservations(s, subject)
+}
+
+func printObserve(rep *hub.ObserveReport, asJSON bool) error {
+	groups := rep.Groups
 	if asJSON {
 		return printJSON(groups)
 	}
@@ -76,6 +82,27 @@ func printObserve(s *factory.State, subject string, asJSON bool) error {
 		}
 	}
 	return nil
+}
+
+func hookPromotion(runtime string, s *factory.State, proc kernel.Process) (kernel.Diagnostics, string) {
+	var applied *factory.AppliedPolicy
+	if s != nil {
+		applied = s.Policy
+	}
+	if runtime == "" || s == nil || !factory.PromotesHooks(applied, proc) {
+		return factory.CheckHookPromotion(s, proc), ""
+	}
+	store, err := replica.Open(runtime)
+	if err != nil || !store.Joined() {
+		return factory.CheckHookPromotion(s, proc), ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), readBudget)
+	defer cancel()
+	rep, err := store.ObserveReport(ctx, "")
+	if err != nil {
+		return nil, fmt.Sprintf("hook-promotion: the observe evidence is unavailable from this machine (%v); policy apply checks it at the hub", err)
+	}
+	return factory.CheckHookPromotionFrom(applied, rep.HookEvidence, proc), ""
 }
 
 // ref is how satelle classify names a run or refusal: its observation ID in

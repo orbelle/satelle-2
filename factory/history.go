@@ -383,7 +383,7 @@ func Reduce(s *State) *State {
 	keep := ActiveSet(s)
 	pinned := Pinned(s)
 	r := *s
-	r.Events, r.obsDir = nil, ""
+	r.Events, r.obs = nil, nil
 	r.Items = make(map[string]*Item, len(s.Items))
 	for id, it := range s.Items {
 		if keep[id] {

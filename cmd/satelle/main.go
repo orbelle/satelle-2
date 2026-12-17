@@ -365,7 +365,11 @@ func run(ctx context.Context) error {
 			return printJSON(report(s))
 		}
 		if statusObserve {
-			return printObserve(s, statusID, statusJSON)
+			rep, err := observeReport(ctx, joined, s, statusID)
+			if err != nil {
+				return err
+			}
+			return printObserve(rep, statusJSON)
 		}
 		if statusRaw {
 			if note := rawNote(s); note != "" {

@@ -458,7 +458,7 @@ func ReadStateFile(dir string) (*State, error) {
 	} else if err != nil {
 		return nil, fmt.Errorf("state.json: %w", err)
 	}
-	s.obsDir = filepath.Join(dir, "observations")
+	s.obs = fileLog{filepath.Join(dir, "observations")}
 	return &s, nil
 }
 

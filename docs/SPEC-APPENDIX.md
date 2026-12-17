@@ -654,9 +654,18 @@ itself, and prev is the hash of the line before ("" for line 1). A line's hash i
 bytes without the newline)). In the log: session.seen, hook.gap, hook.run, tripwire, would_refuse whose evidence
 names a harness, and refused whose subject is not an item. In the chain: refused on an item, would_refuse from gates
 and satelle commit (no harness), classify, and observe.anchor, whose evidence is {"line":N,"hash":"sha256:…",
-"offset":BYTES,"from":PREVIOUS_LINE,"counts":{"op":n,…}}. session.seen is once per session and a late observation
-once per ID, both deduplicated from the log. The log is not served on /v1: replicas and agent sessions never pull
-it. Retention and the log in hosted stores are later stories.
+"from":PREVIOUS_LINE,"counts":{"op":n,…},"totals":{"op":n,…}} (totals: the running total per operation since line
+1; anchors written before ledger story 08 carry "offset":BYTES and no totals, and the first anchor after one without
+totals counts from line 1). A late refused from a replica's outbox under a lease (lease_item and epoch set, the item
+in the ledger) is a refused event in the chain on the lease item, late, and stale if the epoch is fenced.
+session.seen is once per session and a late observation once per ID, both deduplicated from the log. The SQLite store
+(table layout 2) keeps the same lines in ledger.db's observations table (line, id, hash, prev, at, actor, host,
+session, op, subject, epoch, evidence; UNIQUE id; triggers refuse UPDATE and DELETE), and opening a layout 1
+ledger.db or satelle ledger migrate --to sqlite moves an existing log.jsonl into it (the file is kept as
+log.jsonl.imported). satelle-server's Postgres keeps them in hub_observations (ledger schema version 2), append-only
+by trigger and sending no pg_notify. A line's hash is over its canonical JSON in every store. The log is not served on
+/v1/events: replicas and agent sessions never pull it; GET /v1/observations serves the report computed over it.
+Retention is a later story.
 
 **Seed archive** (SPEC 7.1 decision 8, sto_039e00b0). satelle hub seed uploads one tar, at most 1 GiB (maxSeed), to
 POST /v1/seed/sha256:<hex of the archive>. Format 2, which hub seed writes, holds these entries in order:
