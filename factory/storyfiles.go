@@ -114,7 +114,7 @@ func (f *Factory) RecordStoryFileRemoved(id, path string) error {
 func (s *State) RaisedStory(it *Item, shape kernel.Shape) StoryFile {
 	st := StoryFromItem(it, shape)
 	for _, e := range s.Events {
-		if e.Operation != "story.new" || e.Subject != it.ID {
+		if e.Operation != "story.new" && e.Operation != OpStoryRevise || e.Subject != it.ID {
 			continue
 		}
 		var raised struct {
@@ -123,7 +123,6 @@ func (s *State) RaisedStory(it *Item, shape kernel.Shape) StoryFile {
 		if json.Unmarshal([]byte(e.Evidence), &raised) == nil && raised.Workflow != nil {
 			st.Workflow = *raised.Workflow
 		}
-		break
 	}
 	if it.Done && it.Revision != "" && it.SourceDigest != "" && !st.HasDigest(it.SourceDigest) {
 		done := st

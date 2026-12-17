@@ -201,7 +201,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -245,7 +245,8 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 	case "cancel":
 		return storyCancel(args[1:], g)
 	case "new":
-		file, superseding, ok := storyNewArgs(args[1:])
+		rest, park := cutParkFlag(args[1:])
+		file, superseding, ok := storyNewArgs(rest)
 		if !ok {
 			return storyUsage()
 		}
@@ -253,7 +254,17 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		return storyNew(ctx, dir, project, g.actor, file, superseding)
+		return storySubmit(ctx, dir, project, g.actor, file, superseding, park)
+	case "revise":
+		file, why, err := storyReviseArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		dir, project, err := ledgerPaths(g.dir)
+		if err != nil {
+			return err
+		}
+		return storyRevise(ctx, dir, project, g.actor, file, why)
 	case "done":
 		flags := flag.NewFlagSet("story done", flag.ContinueOnError)
 		revision := flags.String("revision", "", "the landed commit")

@@ -64,13 +64,22 @@ unplaced, and the next satelle policy apply places it by the same order.
 At placement each item of the criteria section becomes an addressable criterion, AC1, AC2, ... in order;
 item.place names each with a digest of its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a
 reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once placed: a changed story is a
-new, superseding story. In this build a story is placed when it is raised; once the inbox is built (SPEC 22.6) a
-raised story waits in the inbox, satelle story revise FILE --why REASON records a new revision there, and the
-kernel places it, minting the criteria IDs, when its revision passes the start gates and no person has parked it.
+new, superseding story.
+
+THE INBOX: a submitted story waits in the factory's inbox (no station, workflow version or criteria IDs) while it
+is parked or no applied workflow takes it. satelle story new --park FILE submits it parked, so it stays there for
+revision; satelle park ID parks an inbox story too. satelle story revise FILE --why REASON (FILE carries the
+story's id; a person with role intake or operator, never the driver or a lease credential) records story.revise
+with the reason, the revision number, the previous and new content digests and the new fields digest, keeps the
+previous revision as a blob, and places the story when a workflow takes it and it is not parked. satelle unpark
+ID places a parked inbox story. satelle story list --state inbox lists each inbox story with its revision and
+whether it is parked or submitted. story new of a file carrying an inbox story's id says to use story revise.
+Once placed, story revise is refused: "acceptance is frozen once placed; raise a new story and cancel this one
+with satelle story cancel ID --superseded-by NEW".
 
 satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
 from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
-escaped, done, cancelled. The frame (status --json) carries each story's tags, category and criteria count.
+escaped, done, cancelled, and inbox. The frame (status --json) carries each story's tags, category and criteria count.
 
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
