@@ -151,6 +151,7 @@ func entry(creds []hub.Credential, principal string) (hub.Credential, bool) {
 // in with satelle login URL --device, against satelle-dev and the fixture
 // issuer, with a person approving at <base>/device in another browser.
 func TestDeviceLoginCLI(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	config := testutil.TempDir(t)
 	c.env = append(c.env, "XDG_CONFIG_HOME="+config)

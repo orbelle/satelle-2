@@ -227,6 +227,7 @@ var signInBob = oidctest.Identity{Subject: "sub-bob", Email: "Bob@Example.com", 
 // The owner signs in with satelle login and syncs with no token file
 // (SPEC 17.3, story login-01b), against satelle-dev and the fixture issuer.
 func TestSignInCLI(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	config := testutil.TempDir(t)
 	c.env = append(c.env, "XDG_CONFIG_HOME="+config)
@@ -393,6 +394,7 @@ func TestSignInCLI(t *testing.T) {
 
 // AC10: docs/HOSTING.md describes the shipped sign-in flow, not a future one.
 func TestHostingDocumentsSignIn(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "HOSTING.md"))
 	if err != nil {
 		t.Fatal(err)

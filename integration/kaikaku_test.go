@@ -24,6 +24,7 @@ import (
 // either: the item is not at the apply station yet. Requests show in the frame and the TUI, and a repeated fault opens
 // one correction story on substrate.
 func TestKaikakuAndonThroughTheCLI(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0700); err != nil {
@@ -202,7 +203,7 @@ func copyPack(t *testing.T, name, dest string) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0644)
+		return writeLocked(target, data, 0644)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestSubstrateStoryLandsAndApplies(t *testing.T) {
 	c := newCLI(t)
 	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	script := filepath.Join(t.TempDir(), "reviewer")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
+	if err := writeLocked(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repo, project, root := substrateRepo(t, c, map[string]string{"grok": script})
@@ -466,7 +467,7 @@ func presentStory(t *testing.T, c *cli, f *factory.Factory, repo, project, root,
 func runPresented(t *testing.T, c *cli, f *factory.Factory, repo, project, id, want string) {
 	t.Helper()
 	p := presentedOf(t, project, id)
-	results, err := gate.Run(t.Context(), f, repo, id, p.Base, p.Revision)
+	results, err := gate.Run(gate.WithSlotDir(t.Context(), c.slots), f, repo, id, p.Base, p.Revision)
 	if err != nil {
 		t.Fatalf("%s: %v", id, err)
 	}
