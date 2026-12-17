@@ -369,3 +369,14 @@ func TestAC4StatusGivesAQueueWaitingCandidatesResourceAndBusySlotsWhole(t *testi
 		t.Fatalf("a candidate wait that fits its line is repeated:\n%s", out)
 	}
 }
+
+func TestAC1TheHeaderNamesTheMemberAfterTheFactoryWhenAMemberCheckoutResolvedIt(t *testing.T) {
+	base := frame.Frame{Factory: "press", Policy: "abcdef123", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all"}
+	if got := Render(base, View{}, 120, 0)[0]; got != "press  policy abcdef  observe  hub ok  all" {
+		t.Fatalf("control checkout header: %q", got)
+	}
+	base.Member = "docs"
+	if got := Render(base, View{}, 120, 0)[0]; got != "press  member docs  policy abcdef  observe  hub ok  all" {
+		t.Fatalf("member checkout header: %q", got)
+	}
+}

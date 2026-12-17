@@ -61,12 +61,12 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	}
 	var stray []string
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "dir" && f.Name != "actor" {
+		if f.Name != "dir" && f.Name != "actor" && f.Name != "root" {
 			stray = append(stray, "-"+f.Name)
 		}
 	})
 	if len(stray) != 0 {
-		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
+		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor, -root)", op, strings.Join(stray, ", "))
 	}
 	return true, run(args, g)
 }

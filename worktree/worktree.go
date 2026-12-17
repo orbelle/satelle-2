@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -220,7 +221,18 @@ func WritePointer(worktree string, p Pointer) error {
 const factoryPointerName = "satelle-factory.json"
 
 type FactoryPointer struct {
-	Project string `json:"project"`
+	Project  string   `json:"project"`
+	Projects []string `json:"projects,omitempty"`
+}
+
+func (p FactoryPointer) All() []string {
+	out := []string{p.Project}
+	for _, project := range p.Projects {
+		if project != "" && !slices.Contains(out, project) {
+			out = append(out, project)
+		}
+	}
+	return out
 }
 
 func WriteFactoryPointer(checkout, project string) error {
@@ -228,7 +240,16 @@ func WriteFactoryPointer(checkout, project string) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(filepath.Join(cd, factoryPointerName), FactoryPointer{Project: project})
+	path := filepath.Join(cd, factoryPointerName)
+	p := FactoryPointer{Project: project}
+	var old FactoryPointer
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &old) == nil && old.Project != "" {
+		p.Projects = old.All()
+	}
+	if !slices.Contains(p.Projects, project) {
+		p.Projects = append(p.Projects, project)
+	}
+	return writeJSON(path, p)
 }
 
 func ReadFactoryPointer(dir string) (FactoryPointer, string, bool) {

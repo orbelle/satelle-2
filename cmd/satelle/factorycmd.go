@@ -135,7 +135,7 @@ type factoryHost struct {
 }
 
 func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
-	cwd, err := os.Getwd()
+	cwd, err := factoryStart()
 	if err != nil {
 		return nil, err
 	}
