@@ -33,7 +33,8 @@ type Repository struct {
 		Window, Correction string
 	}
 	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
-	Driver Driver
+	Driver       Driver
+	Orchestrator Orchestrator `json:",omitzero"`
 	// Flow is the [flow] table: the factory's limit on open work. Nil (no
 	// table) sets no limit; the kernel holds no default for it.
 	Flow *FlowSettings `json:",omitempty"`

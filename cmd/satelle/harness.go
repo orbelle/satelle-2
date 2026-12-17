@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/internal/release"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -97,8 +100,9 @@ func hookCommand(args []string) (err error) {
 		Applied: func() (string, error) { return appliedRevision(control) },
 		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
 		// read by the handler; nothing here can turn a failure into a refusal.
-		Launch: launchIdentity(),
-		Probe:  os.Getenv(agentcheck.ProbeEnv),
+		Launch:       launchIdentity(),
+		Probe:        os.Getenv(agentcheck.ProbeEnv),
+		Orchestrator: orchestratorSession(),
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -110,22 +114,28 @@ func hookCommand(args []string) (err error) {
 	return nil
 }
 
-// harnessCommand is `satelle install|uninstall --harness LIST`. It writes only
-// repository files (SPEC 9.1).
 func harnessCommand(op string, args []string) error {
+	return harnessCommandTo(os.Stdout, op, args)
+}
+
+func harnessCommandTo(w io.Writer, op string, args []string) error {
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
-	list := fs.String("harness", "", "comma-separated harnesses (claude)")
+	fs.SetOutput(io.Discard)
+	list := fs.String("harness", "", "comma-separated harnesses (default: every harness the applied policy requires)")
 	binary := fs.String("binary", "", "absolute path of the Satelle 2 binary the hooks run (machine-local, not tracked)")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *list == "" {
-		return fmt.Errorf("usage: satelle %s --harness claude", op)
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return fmt.Errorf("usage: satelle %s [--harness NAME,...] [--binary PATH]", op)
 	}
+	var named []string
 	for _, h := range strings.Split(*list, ",") {
-		switch strings.TrimSpace(h) {
-		case "claude":
-		case "grok", "pi", "cursor":
-			return fmt.Errorf("harness %q is not built yet (stage 15); only claude is supported", h)
-		default:
-			return fmt.Errorf("unknown harness %q", h)
+		if h = strings.TrimSpace(h); h == "" {
+			continue
+		}
+		if _, ok := kernel.LookupHarness(h); !ok {
+			return fmt.Errorf("unknown harness %q; registered harnesses: %s", h, strings.Join(kernel.HarnessNames(), ", "))
+		}
+		if !slices.Contains(named, h) {
+			named = append(named, h)
 		}
 	}
 	cwd, err := os.Getwd()
@@ -141,11 +151,7 @@ func harnessCommand(op string, args []string) error {
 	}
 	root := filepath.Dir(project)
 	if op == "uninstall" {
-		if err := hook.Uninstall(installOptions(root)); err != nil {
-			return err
-		}
-		fmt.Println("Removed Satelle's claude registration (only the entries its manifest lists).")
-		return nil
+		return uninstallHarnesses(w, root, named)
 	}
 	if *binary == "" {
 		*binary = installPin()
@@ -155,29 +161,150 @@ func harnessCommand(op string, args []string) error {
 			return fmt.Errorf("--binary: %w", err)
 		}
 	}
+	pol, _, err := harnessPolicy(root)
+	if err != nil {
+		return err
+	}
+	if pol == nil {
+		if len(named) == 0 {
+			return errors.New("no applied policy, so no harness is required yet: satelle install --harness claude registers the claude hooks of a blank install")
+		}
+		for _, h := range named {
+			if hh, _ := kernel.LookupHarness(h); !hh.Built() {
+				return fmt.Errorf("harness %s: this build cannot configure it yet; %s adds it", h, hh.Orchestrator.Pending)
+			}
+		}
+		return installClaude(w, root, *binary)
+	}
+	required := pol.RequiredHarnesses()
+	for _, h := range named {
+		if !slices.Contains(required, h) {
+			return fmt.Errorf("harness %s is not required by this factory (required: %s); to add it, declare an agent with harness = %q in agents.toml, or set [orchestrator] harness = %q in satelle.toml, through a process item", h, orNoneList(required), h, h)
+		}
+	}
+	if len(named) == 0 {
+		named = required
+	}
+	if err := removeUnrequired(w, root, required); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	for _, h := range named {
+		hh, registered := kernel.LookupHarness(h)
+		if !registered {
+			fmt.Fprintf(w, "harness %s: not a registered harness (registered: %s); Satelle configures nothing for it\n", h, strings.Join(kernel.HarnessNames(), ", "))
+			continue
+		}
+		if cli := agentcheck.CheckCLI(ctx, h, pol.HarnessProgram(h), nil); cli.Problem != "" {
+			fmt.Fprintf(w, "%s; Satelle installs no CLI, so install it yourself or change agents.toml through a process item\n", cli.Line())
+		}
+		if !hh.Built() {
+			fmt.Fprintf(w, "harness %s: required, but this build cannot configure it yet; %s adds it\n", h, hh.Orchestrator.Pending)
+			continue
+		}
+		if err := installClaude(w, root, *binary); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func orNoneList(list []string) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	return strings.Join(list, ", ")
+}
+
+func installClaude(w io.Writer, root, binary string) error {
 	res, opts, rev, err := installHarness(root)
 	if err != nil {
 		return err
 	}
-	if *binary != "" { // only an install that succeeded replaces the pin
-		if err := hook.Pin(root, *binary); err != nil {
+	if binary != "" {
+		if err := hook.Pin(root, binary); err != nil {
 			return fmt.Errorf("--binary: %w", err)
 		}
-		fmt.Printf("Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", *binary, hook.PinFile(root))
+		fmt.Fprintf(w, "Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", binary, hook.PinFile(root))
 	}
-	fmt.Printf("Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
-	reportBinary(os.Stdout, hook.ResolveBinary(root))
-	reportIgnored(os.Stdout, root, res.Settings, res.Manifest)
+	fmt.Fprintf(w, "Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
+	reportBinary(w, hook.ResolveBinary(root))
+	reportIgnored(w, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {
-		fmt.Println("Blank install: no applied policy, so no permissions or auto-mode rules were generated.")
+		fmt.Fprintln(w, "Blank install: no applied policy, so no permissions or auto-mode rules were generated.")
 		return nil
 	}
 	if rev == worktreePolicy {
-		fmt.Println("Generated permissions from this story worktree's policy: commit .claude/settings.json and .satelle/harness/claude.manifest with the policy change; satelle validate checks them, and policy apply writes neither in the control checkout.")
+		fmt.Fprintln(w, "Generated permissions from this story worktree's policy: commit .claude/settings.json and .satelle/harness/claude.manifest with the policy change; satelle validate checks them, and policy apply writes neither in the control checkout.")
 		return nil
 	}
-	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
-	fmt.Println("A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
+	fmt.Fprintf(w, "Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
+	fmt.Fprintln(w, "A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
+	reportOrchestrator(w, res.Orchestrator)
+	return nil
+}
+
+func reportOrchestrator(w io.Writer, path string) {
+	if path == "" {
+		return
+	}
+	fmt.Fprintf(w, "Orchestrator settings: %s. Start the factory's orchestrator with:\n  satelle orchestrate\n(it runs claude --settings %s --permission-mode auto in this checkout)\n", path, path)
+}
+
+func configuredHarnesses(root string) ([]string, error) {
+	installed, err := hook.Installed(root)
+	if err != nil || !installed {
+		return nil, err
+	}
+	return []string{"claude"}, nil
+}
+
+func removeUnrequired(w io.Writer, root string, required []string) error {
+	configured, err := configuredHarnesses(root)
+	if err != nil {
+		return err
+	}
+	for _, h := range configured {
+		if slices.Contains(required, h) {
+			continue
+		}
+		if err := removeHarness(w, root, h, fmt.Sprintf("harness %s is no longer required (required: %s)", h, orNoneList(required))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeHarness(w io.Writer, root, harness, why string) error {
+	removed, err := hook.UninstallReport(installOptions(root))
+	if err != nil {
+		return fmt.Errorf("%s, but its configuration was not removed: %w", why, err)
+	}
+	fmt.Fprintf(w, "%s: removed Satelle's %s configuration, only the entries %s lists: %s; hand-written entries kept\n", why, harness, hook.ManifestFile, strings.Join(removed, "; "))
+	return nil
+}
+
+func uninstallHarnesses(w io.Writer, root string, named []string) error {
+	configured, err := configuredHarnesses(root)
+	if err != nil {
+		return err
+	}
+	if len(named) == 0 {
+		named = configured
+	}
+	if len(named) == 0 {
+		return errors.New("no Satelle configuration to remove (no .satelle/harness/claude.manifest)")
+	}
+	for _, h := range named {
+		if hh, _ := kernel.LookupHarness(h); !hh.Built() {
+			fmt.Fprintf(w, "harness %s: Satelle writes no configuration for it in this build; nothing to remove\n", h)
+			continue
+		}
+		if err := hook.Uninstall(installOptions(root)); err != nil {
+			return err
+		}
+		fmt.Fprintln(w, "Removed Satelle's claude registration (only the entries its manifest lists).")
+	}
 	return nil
 }
 
@@ -285,31 +412,32 @@ func installOptions(root string) hook.InstallOptions {
 	return hook.InstallOptions{Root: root, Home: home, Origin: gitOrigin(root)}
 }
 
-// installHarness registers the claude hooks and generates their rules from the
-// applied revision (none for a blank install). In a story worktree it
-// generates them from the worktree's own policy instead (rev "worktree"): the
-// process story that changes the policy commits the files with it, and
-// satelle validate holds them to it.
-func installHarness(root string) (hook.InstallResult, hook.InstallOptions, string, error) {
-	opts := installOptions(root)
+func harnessPolicy(root string) (*policy.Policy, string, error) {
 	if _, top, ok := worktree.ReadPointer(root); ok && sameDir(top, root) {
 		p, err := policy.Load(root, "")
 		if err != nil {
-			return hook.InstallResult{}, opts, worktreePolicy, fmt.Errorf("this worktree's policy: %w", err)
+			return nil, worktreePolicy, fmt.Errorf("this worktree's policy: %w", err)
 		}
-		opts.Policy = p
-		res, err := hook.Install(opts)
-		return res, opts, worktreePolicy, err
+		return p, worktreePolicy, nil
 	}
 	rev, err := appliedRevision(root)
+	if err != nil || rev == "" {
+		return nil, rev, err
+	}
+	p, err := policy.Load(root, rev)
 	if err != nil {
-		return hook.InstallResult{}, opts, "", err
+		return nil, rev, fmt.Errorf("applied policy %s: %w", rev, err)
 	}
-	if rev != "" {
-		if opts.Policy, err = policy.Load(root, rev); err != nil {
-			return hook.InstallResult{}, opts, rev, fmt.Errorf("applied policy %s: %w", rev, err)
-		}
+	return p, rev, nil
+}
+
+func installHarness(root string) (hook.InstallResult, hook.InstallOptions, string, error) {
+	opts := installOptions(root)
+	p, rev, err := harnessPolicy(root)
+	if err != nil {
+		return hook.InstallResult{}, opts, rev, err
 	}
+	opts.Policy = p
 	res, err := hook.Install(opts)
 	return res, opts, rev, err
 }
@@ -324,26 +452,53 @@ func sameDir(a, b string) bool {
 	return errA == nil && errB == nil && pa == pb
 }
 
-// regenerateHarness runs after a successful policy apply: where the claude
-// harness is already installed, its rules are regenerated from the newly
-// applied revision. It never fails the apply; a problem is reported with the
-// command that retries it.
 func regenerateHarness(root string, w io.Writer) {
 	installed, err := hook.Installed(root)
 	if err != nil {
-		fmt.Fprintf(w, "warning: claude harness: %v; run satelle install --harness claude to regenerate its rules\n", err)
+		fmt.Fprintf(w, "warning: claude harness: %v; run satelle install to regenerate its rules\n", err)
+		return
+	}
+	p, _, err := harnessPolicy(root)
+	if err != nil {
+		fmt.Fprintf(w, "warning: the policy is applied, but its harness configuration was not checked: %v; run satelle install\n", err)
+		return
+	}
+	required := []string{}
+	if p != nil {
+		required = p.RequiredHarnesses()
+	}
+	before := snapshotGenerated(root)
+	if installed && p != nil && !slices.Contains(required, "claude") {
+		if err := removeUnrequired(w, root, required); err != nil {
+			fmt.Fprintf(w, "warning: %v; run satelle install\n", err)
+			return
+		}
+		reportDirty(w, root, before)
 		return
 	}
 	if !installed {
+		if slices.Contains(required, "claude") {
+			fmt.Fprintln(w, "harness claude is required, but Satelle's claude configuration is not installed here; run satelle install")
+		}
 		return
 	}
-	before := snapshotGenerated(root)
-	if _, _, rev, err := installHarness(root); err != nil {
-		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install --harness claude\n", err)
-	} else {
-		fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
-		reportDirty(w, root, before)
+	res, _, rev, err := installHarness(root)
+	if err != nil {
+		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install\n", err)
+		return
 	}
+	fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
+	if res.Orchestrator != "" {
+		fmt.Fprintf(w, "wrote the orchestrator settings %s (start it with satelle orchestrate)\n", res.Orchestrator)
+	}
+	reportDirty(w, root, before)
+}
+
+func orchestratorSession() hook.OrchestratorSession {
+	if os.Getenv(hook.RoleEnv) != hook.OrchestratorRole {
+		return hook.OrchestratorSession{}
+	}
+	return hook.OrchestratorSession{Harness: "claude", Revision: os.Getenv(hook.OrchestratorRevisionEnv)}
 }
 
 // launchIdentity is the item and epoch satelle open launched this process

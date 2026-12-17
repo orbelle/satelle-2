@@ -391,12 +391,20 @@ a hand-ordered file is reordered on install, content kept. Rule text names the e
 entries go in permissions.deny and hard_deny; "unless a station names it" entries go in soft_deny. Uninstall removes
 only manifest-matched entries. Per harness:
 
-| Harness | Generated | Where | Without equivalent |
-|---|---|---|---|
-| Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | interactive sessions outside Satelle do not see autoMode |
-| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | refuses hooks and unsandboxed(...) |
-| Cursor | allow/deny in .cursor/cli.json if verified | repo | none until verified |
-| Grok, pi | none | none | pre-action hook refuses the never-list |
+Generated only for a harness the applied policy requires (an agent's harness or [orchestrator] harness; amended
+2026-12-17, sto_f73d337c); what was generated for one no longer required is removed by manifest.
+
+| Harness | Generated | Where | Orchestrator | Without equivalent |
+|---|---|---|---|---|
+| Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | runtime/harness/<policy>/claude-orchestrator.json, started by satelle orchestrate with claude --settings FILE --permission-mode auto | interactive sessions outside Satelle do not see autoMode |
+| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | not built (harness-03) | refuses hooks and unsandboxed(...) |
+| Cursor | allow/deny in .cursor/cli.json if verified | repo | not built (harness-04) | none until verified |
+| Grok | none | none | not built (harness-03) | pre-action hook refuses the never-list |
+| pi | none | none | not built (harness-04) | pre-action hook refuses the never-list |
+
+The orchestrator file's autoMode environment, allow, soft_deny and hard_deny each start with "$defaults"; [orchestrator]
+allow and soft_deny in satelle.toml are appended after the generated entries, in order, within the 8 KB prose bound;
+its hard_deny and permissions.deny equal the worker file's (kernel.NeverDeny and kernel.NeverProse).
 
 doctor, per station command: render sample argv; verdict pass, would-prompt, blocked or unverified, with the
 deciding rule (deny wins; allowed and denied is an error); reach check (hash of rules visible to an outside session);

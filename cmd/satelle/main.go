@@ -76,7 +76,7 @@ func run(ctx context.Context) error {
 	adapter := flag.String("adapter", "", "worker station adapter (absolute executable)")
 	loop := flag.Bool("loop", false, "keep claiming work until interrupted")
 	repo := flag.String("repo", "", "worker repository filter or exact agent workflow key")
-	harness := flag.String("harness", "", "agent client for install/uninstall: claude")
+	harness := flag.String("harness", "", "agent client for install/uninstall (default: every harness the applied policy requires)")
 	station := flag.String("station", "", "worker station filter")
 	goal := flag.String("goal", "", "offer the current actor for automatic shared delivery of this goal")
 	stage := flag.String("stage", "", "destination directory for staged adoption")
@@ -107,6 +107,9 @@ func run(ctx context.Context) error {
 	}
 	if op == "hook" || op == "hook-v2" { // hook-v2 is the shim's entry: only Satelle 2 has it
 		return hookCommand(flag.Args()[1:])
+	}
+	if op == "orchestrate" {
+		return orchestrateCommand(flag.Args()[1:])
 	}
 	if op == "install" || op == "uninstall" {
 		args := flag.Args()[1:]

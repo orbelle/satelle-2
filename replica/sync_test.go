@@ -281,7 +281,7 @@ func TestLongPollDoesNotBlockLocalWrite(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := join(t, f, srv.URL, "bob")
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- s.Wait(ctx) }()

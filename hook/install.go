@@ -61,7 +61,7 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
 func launchSettingsBytes(rules Rules) ([]byte, error) {
-	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents), "permissions": map[string]any{"deny": rules.Deny}})
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -158,6 +158,7 @@ type InstallResult struct {
 	// AutoSettings is the inline --settings file carrying the autoMode block
 	// and the applied hooks (LaunchSettings), empty on a blank install.
 	AutoSettings string
+	Orchestrator string
 	Skipped      []string // generated rules already present by hand (never deleted)
 }
 
@@ -234,6 +235,9 @@ func Install(o InstallOptions) (InstallResult, error) {
 	res.Skipped = g.Skipped
 	if o.Policy != nil && o.Policy.Revision != "" {
 		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
+			return res, err
+		}
+		if res.Orchestrator, err = OrchestratorSettings(o.Root, o.Policy); err != nil {
 			return res, err
 		}
 	}
@@ -371,40 +375,48 @@ func Drift(settings, manifest []byte, p *policy.Policy, origin string) (drift []
 	return drift, true, nil
 }
 
-// Uninstall removes exactly the entries the manifest lists. A file Satelle
-// created and that is left empty is removed with them.
 func Uninstall(o InstallOptions) error {
+	_, err := UninstallReport(o)
+	return err
+}
+
+func UninstallReport(o InstallOptions) ([]string, error) {
 	if err := checkRoot(o); err != nil {
-		return err
+		return nil, err
 	}
 	m, err := readManifest(o.Root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if m == nil {
-		return errors.New("no Satelle claude registration to remove (no .satelle/harness/claude.manifest)")
+		return nil, errors.New("no Satelle claude registration to remove (no .satelle/harness/claude.manifest)")
 	}
+	removed := []string{fmt.Sprintf("%d hooks, %d allow and %d deny rules from %s", len(m.Hooks), len(m.Allow), len(m.Deny), SettingsFile)}
 	cfg, existed, err := readSettings(settingsPath(o.Root))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if existed {
 		removeEntries(cfg, *m)
 		if len(cfg) == 0 && m.Created {
 			if err := os.Remove(settingsPath(o.Root)); err != nil {
-				return err
+				return nil, err
 			}
+			removed = append(removed, SettingsFile+" (Satelle created it and it is now empty)")
 		} else {
 			out, err := marshal(cfg)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := writeFile(settingsPath(o.Root), out); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return os.Remove(manifestPath(o.Root))
+	if err := os.Remove(manifestPath(o.Root)); err != nil {
+		return nil, err
+	}
+	return append(removed, ManifestFile), nil
 }
 
 // Installed reports whether Satelle's claude registration is installed in
