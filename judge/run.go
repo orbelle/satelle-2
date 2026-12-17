@@ -70,6 +70,7 @@ type review struct {
 	rubric   []string
 	timeout  time.Duration
 	result   factory.CheckResult
+	parts    kernel.Start
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -252,7 +253,7 @@ func (x *suite) reviewAll(ctx context.Context, reviews []review, checked []facto
 // actual agent holder as well, even one that did not finish its lease.
 func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 	families := map[string]bool{}
-	for _, e := range x.state.Events {
+	for _, e := range x.state.ItemEvents(x.item.ID) {
 		if e.Subject != x.item.ID || e.Operation != factory.OpClaim {
 			continue
 		}
@@ -362,7 +363,7 @@ func (x *suite) hasRole(name, role string) bool {
 // reset nor a probe's record does not hold a reviewer back.
 func waitsOn(s *factory.State, host string) map[string]string {
 	out := map[string]string{}
-	for _, e := range s.Events {
+	for _, e := range s.PinnedEvents(factory.OpUnavailable, factory.OpJudgeUnavailable) {
 		u, ok := factory.UnavailableOf(e)
 		if !ok || !factory.Cools(u.Cause) || u.Scope == factory.ScopeHost && u.Host != "" && u.Host != host {
 			continue

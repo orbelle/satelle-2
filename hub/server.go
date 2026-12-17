@@ -119,7 +119,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rep.Position, rep.Principal = At(s), actor
+	rep.Position, rep.Integrity, rep.Principal = At(s), s.Integrity, actor
 	w.Header().Set("Satelle-Hub", s.HubID)
 	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
 		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
@@ -177,7 +177,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return
 				}
-				rep.Position = At(s)
+				rep.Position, rep.Integrity = At(s), s.Integrity
 			}
 		}
 		if after > s.Sequence {
@@ -242,9 +242,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("unknown principal")
 			}
 			switch c.Op {
-			case "policy.apply", factory.OpApplyCancel:
+			case "policy.apply":
+				if err := current.MayApply(actor, c.Item); err != nil {
+					return fmt.Errorf("remote policy apply: %w", err)
+				}
+			case factory.OpApplyCancel:
 				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
-					return errors.New("remote policy apply requires a person with role owner")
+					return errors.New("remote policy apply --cancel requires a person with role owner")
 				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
@@ -307,7 +311,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, err.Error())
 			return
 		}
-		rep.Position, rep.Result = At(s), &result
+		rep.Position, rep.Integrity, rep.Result = At(s), s.Integrity, &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
 		store := h.Factory.BlobStore()

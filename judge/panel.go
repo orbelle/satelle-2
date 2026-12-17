@@ -50,8 +50,8 @@ func (x *suite) resetOf(agent string) time.Time {
 // retry is not another opportunity to choose a more favourable verdict.
 func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, votes map[string]factory.ReviewAttempt) {
 	votes = map[string]factory.ReviewAttempt{}
-	for _, e := range x.state.Events {
-		if e.Subject == x.item.ID && e.Operation == factory.OpResume {
+	for _, e := range x.state.ItemEvents(x.item.ID) {
+		if e.Operation == factory.OpResume {
 			previous, votes = factory.CheckResult{}, map[string]factory.ReviewAttempt{}
 			continue
 		}
@@ -112,12 +112,18 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		return "", err
 	}
 	var b strings.Builder
+	var parts kernel.Start
+	from := 0
+	begin := func() { from = b.Len() }
+	end := func(part string) { parts.Add(part, b.Len()-from) }
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	begin()
 	if c := x.p.ConstitutionPrompt(item.Member); c != "" {
 		fmt.Fprintf(&b, "Constitution in force (applied policy %s; a change to it in the diff is not in force):\n", x.p.Revision)
 		b.WriteString(c)
 	}
+	end(kernel.PartConstitution)
 	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
 		// whether the presentation may go on, on the station's evidence.
@@ -132,8 +138,12 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
 		}
 	}
+	begin()
 	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
+	end(kernel.PartSkill)
+	begin()
 	writeStory(&b, item)
+	end(kernel.PartStory)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
 		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 {
@@ -144,7 +154,9 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			fmt.Fprintf(&b, "Output of %s (its last %d bytes at most):\n%s\n", c.Gate, tail, out)
 		}
 	}
+	begin()
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
+	end(kernel.PartDiff)
 	if result.Round > 1 {
 		if previous.Revision == "" {
 			return "", errors.New("missing previous review revision")
@@ -154,8 +166,14 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			return "", err
 		}
 		earlier, _ := json.Marshal(previous.Findings)
-		fmt.Fprintf(&b, "Earlier findings: %s\nRework diff %s..%s:\n%s\n", earlier, previous.Revision, result.Revision, rework)
+		begin()
+		fmt.Fprintf(&b, "Earlier findings: %s\n", earlier)
+		end(kernel.PartFindings)
+		begin()
+		fmt.Fprintf(&b, "Rework diff %s..%s:\n%s\n", previous.Revision, result.Revision, rework)
+		end(kernel.PartDiff)
 	}
+	r.parts = parts
 	return b.String(), nil
 }
 
@@ -222,6 +240,15 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		vote, ok := votes[agent]
 		if !ok {
+			over, err := x.overLimit(agent, input, review)
+			if err != nil {
+				return err
+			}
+			if over != nil {
+				r.Reviews = append(r.Reviews, *over)
+				unavailable = over
+				continue
+			}
 			if cooling(agent) {
 				continue
 			}
@@ -295,6 +322,9 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	}
 	r.Output, r.Exit, r.Cause = unavailable.Output, unavailable.Exit, unavailable.Cause
 	r.Command = strings.Join(x.p.Agents[unavailable.Agent].Launch, " ")
+	if r.Cause == factory.CauseSize {
+		r.Cause = CauseExec
+	}
 	if r.Cause == CauseExec && !execOnly(r.Reviews, earliest) {
 		r.Cause = "launch" // another entry may yet run: a wait, not a hold
 	}
@@ -309,7 +339,7 @@ func execOnly(reviews []factory.ReviewAttempt, earliest time.Time) bool {
 		return false
 	}
 	for _, a := range reviews {
-		if a.Result == "wait" && !a.Reused && a.Cause != CauseExec {
+		if a.Result == "wait" && !a.Reused && a.Cause != CauseExec && a.Cause != factory.CauseSize {
 			return false
 		}
 	}
@@ -331,6 +361,44 @@ func (x *suite) acquire(ctx context.Context, agent string) (func(), error) {
 const verdictContract = "Print only the verdict in the format that file defines: exactly APPROVED alone, or CHANGES_REQUESTED " +
 	"followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). Print nothing else, no Markdown or commentary, and write no verdict file."
 
+func (x *suite) prompt(session, agent, input string, r *review, retry int) (prompt, contextText string, start kernel.Start) {
+	a := x.p.Agents[agent]
+	contextText = fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", session, agent, a.Family, a.Launch, input)
+	prompt = instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
+	if retry > 0 {
+		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
+	}
+	prompt += contextText
+	start = kernel.Start{Parts: slices.Clone(r.parts.Parts)}
+	start.Finish(len(prompt))
+	return prompt, contextText, start
+}
+
+func (x *suite) overLimit(agent, input string, r *review) (*factory.ReviewAttempt, error) {
+	a := x.p.Agents[agent]
+	session := x.item.ID + "-" + rand.Text()
+	prompt, contextText, start := x.prompt(session, agent, input, r, 0)
+	reason := a.OverPrompt(start.Total)
+	if reason == "" {
+		return nil, nil
+	}
+	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: session, Result: "wait", Exit: -1, Cause: factory.CauseSize, Start: &start}
+	if of := r.backupOf[agent]; of != "" {
+		v.Fallback, v.InsteadOf = true, of
+	}
+	var err error
+	if v.Prompt, err = x.f.PutBlob([]byte(prompt)); err != nil {
+		return nil, err
+	}
+	if v.Context, err = x.f.PutBlob([]byte(contextText)); err != nil {
+		return nil, err
+	}
+	if v.Output, err = x.f.PutBlob([]byte(start.Refusal(reason) + "; not launched, and never cut to fit")); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
 	a := x.p.Agents[agent]
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1,
@@ -340,12 +408,8 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	}
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
-	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
-	prompt := instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
-	if retry > 0 {
-		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
-	}
-	prompt += contextText
+	prompt, contextText, start := x.prompt(v.Session, agent, input, r, retry)
+	v.Start = &start
 	var err error
 	if v.Prompt, err = x.f.PutBlob([]byte(prompt)); err != nil {
 		return v, err
@@ -362,7 +426,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		// A prompt file goes beside the read-only checkout, in the private
 		// directory gate.Detached removes, never into the reviewed tree.
 		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
-			PromptDir: filepath.Dir(dir), Contract: verdictContract}
+			PromptDir: filepath.Dir(dir), Contract: verdictContract, MaxArgBytes: a.ArgLimit().Bytes}
 		if a.Harness == "claude" {
 			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {
@@ -372,6 +436,11 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 				return err
 			}
 		}
+		d := s.Measure(ctx)
+		start.Exec, start.Delivery = d.Exec, d.Note
+		if d.Refused != "" {
+			return refusedStart{start.Refusal(fmt.Sprintf("start %d bytes: %s", start.Total, d.Refused))}
+		}
 		var launchErr error
 		raw, v.Exit, launchErr = x.launch(ctx, s)
 		if launchErr != nil {
@@ -379,7 +448,10 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		}
 		return gate.VerifyReadOnly(ctx, dir, r.result.Revision)
 	})
+	var refused refusedStart
 	switch {
+	case errors.As(err, &refused):
+		v.Cause, raw, err = factory.CauseSize, []byte(refused.Error()+"; not launched, and never cut to fit"), nil
 	case errors.Is(err, errUndeclaredVerdict):
 		v.Cause, v.Tampered = "verdict", true
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -416,6 +488,10 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	v.Output, err = x.f.PutBlob(raw)
 	return v, err
 }
+
+type refusedStart struct{ reason string }
+
+func (r refusedStart) Error() string { return r.reason }
 
 // quota reads an exit 75's cause and reset: its SATELLE-WAIT first line,
 // else quota with no reset.

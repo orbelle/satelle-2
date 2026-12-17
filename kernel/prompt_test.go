@@ -8,7 +8,8 @@ import (
 func TestPromptPlanInlinesSmallPromptsOnly(t *testing.T) {
 	small := strings.Repeat("x", 1000)
 	big := strings.Repeat("x", 300<<10)
-	edge := strings.Repeat("x", MaxInlinePrompt)
+	limit := HostMaxArgBytes("linux").Bytes
+	edge := strings.Repeat("x", limit)
 	for _, tc := range []struct {
 		name          string
 		launch        []string
@@ -23,7 +24,7 @@ func TestPromptPlanInlinesSmallPromptsOnly(t *testing.T) {
 		{"file declared", []string{"tool", "--file", "{prompt_file}"}, small, true, false},
 		{"file and large prompt", []string{"tool", "{prompt_file}", "{prompt}"}, big, true, true},
 	} {
-		file, pointer := PromptPlan(tc.launch, tc.prompt)
+		file, pointer := PromptPlan(tc.launch, tc.prompt, limit)
 		if file != tc.file || pointer != tc.pointer {
 			t.Errorf("%s: file %v pointer %v, want %v %v", tc.name, file, pointer, tc.file, tc.pointer)
 		}

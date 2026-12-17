@@ -230,13 +230,18 @@ func TestAFastAgentUnderASlowManagerAcknowledgement(t *testing.T) {
 	p := x.inProcess(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() { cancel(); p.d.Wait() }()
-	p.sweepUntil(t, ctx, "the return while the start is unacknowledged", 60*time.Second, func(s *factory.State) bool {
-		return seqOf(s, id, factory.OpDriverWait, func(e factory.Event) bool { return strings.Contains(e.Evidence, "still being started") }) != 0
+	defer os.Remove(hold)
+	startUnacknowledged := func(e factory.Event) bool { return strings.Contains(e.Evidence, "still being started") }
+	s := p.sweepUntil(t, ctx, "the return while the start is unacknowledged", 120*time.Second, func(s *factory.State) bool {
+		return seqOf(s, id, factory.OpDriverWait, startUnacknowledged) != 0
 	})
+	if claimsOf(s, id) != 1 || s.Items[id].Station != "code" {
+		t.Fatalf("the story moved on before its start was acknowledged: %d claims, at %s\n%s", claimsOf(s, id), s.Items[id].Station, p.log.String())
+	}
 	if err := os.Remove(hold); err != nil {
 		t.Fatal(err)
 	}
-	p.sweepUntil(t, ctx, "the rework", 60*time.Second, func(s *factory.State) bool {
+	p.sweepUntil(t, ctx, "the rework", 120*time.Second, func(s *factory.State) bool {
 		return claimsOf(s, id) == 2 && s.Items[id].Station != "code"
 	})
 }

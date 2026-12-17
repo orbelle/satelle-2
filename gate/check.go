@@ -234,6 +234,12 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 			if strings.TrimSpace(c.command) == "" {
 				return nil, fmt.Errorf("%s: missing member command %s", name, g.Command)
 			}
+			if g.Rerun != "" {
+				c.rerunCommand = p.Members[it.Member].Commands[g.Rerun]
+				if strings.TrimSpace(c.rerunCommand) == "" {
+					return nil, fmt.Errorf("%s: missing member command %s", name, g.Rerun)
+				}
+			}
 		default:
 			return nil, fmt.Errorf("%s: unsupported builtin %s", name, g.Builtin)
 		}
@@ -360,6 +366,7 @@ func writerScope(flow kernel.Flow, at string) kernel.Scope {
 
 type check struct {
 	name, command string
+	rerunCommand  string
 	definition    kernel.Gate
 	shape         *kernel.Shape // the item kind's shape, for a fields gate with shape = true
 	mode          kernel.Mode
@@ -370,6 +377,9 @@ type check struct {
 
 func (c check) digest() string {
 	// Include what the gate resolves to, not just the command's symbolic name.
+	if c.rerunCommand != "" {
+		return intake.Digest(c.name, c.definition, c.command+"\x00"+c.rerunCommand, c.scope, c.shape)
+	}
 	return intake.Digest(c.name, c.definition, c.command, c.scope, c.shape)
 }
 

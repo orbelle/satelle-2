@@ -15,19 +15,20 @@ import (
 // ReviewAttempt names the exact inputs and raw output of one cold session.
 // Keep invalid replies and unavailable agents alongside the final verdict.
 type ReviewAttempt struct {
-	Tampered bool      `json:"tampered,omitempty"`
-	Agent    string    `json:"agent"`
-	Family   string    `json:"family"`
-	Session  string    `json:"session"`
-	Prompt   string    `json:"prompt"`
-	Context  string    `json:"context"`
-	Output   string    `json:"output"`
-	Result   string    `json:"result"`
-	Exit     int       `json:"exit"`
-	Cause    string    `json:"cause,omitempty"`
-	Reset    string    `json:"reset,omitempty"`
-	Findings []Finding `json:"findings,omitempty"`
-	Reused   bool      `json:"reused,omitempty"`
+	Tampered bool          `json:"tampered,omitempty"`
+	Agent    string        `json:"agent"`
+	Family   string        `json:"family"`
+	Session  string        `json:"session"`
+	Prompt   string        `json:"prompt"`
+	Context  string        `json:"context"`
+	Output   string        `json:"output"`
+	Result   string        `json:"result"`
+	Exit     int           `json:"exit"`
+	Cause    string        `json:"cause,omitempty"`
+	Reset    string        `json:"reset,omitempty"`
+	Findings []Finding     `json:"findings,omitempty"`
+	Reused   bool          `json:"reused,omitempty"`
+	Start    *kernel.Start `json:"start,omitempty"`
 	// Fallback is set when the agent judged as a declared backup in place
 	// of InsteadOf, the roster entry it follows (SPEC 22.3 decision 3).
 	Fallback  bool   `json:"fallback,omitempty"`
@@ -37,6 +38,8 @@ type ReviewAttempt struct {
 	// not recorded.
 	Unavailable kernel.Unavailability `json:"-"`
 }
+
+const CauseSize = "size"
 
 // availability is the agent.unavailable cause of a reviewer's failed
 // attempt: a program that cannot run is launch, another failure (an exit
@@ -61,8 +64,9 @@ func (s *State) ReviewPresentation(id string) (Presentation, bool) {
 	if it == nil || it.Git == nil || it.Git.Pending != "" || s.Policy == nil || !active(it) {
 		return Presentation{}, false
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpPresent {
 			continue
 		}
@@ -91,8 +95,9 @@ func (s *State) WeakeningFindings(id, revision string) []Finding {
 	if s.Policy == nil || revision == "" {
 		return nil
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpGateResult {
 			continue
 		}
@@ -150,6 +155,9 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 		if a.Agent == "" || a.Family == "" || a.Session == "" || !blobName.MatchString(a.Prompt) ||
 			!blobName.MatchString(a.Context) || !blobName.MatchString(a.Output) {
 			return 0, errors.New("incomplete review evidence")
+		}
+		if a.Cause == CauseSize {
+			continue
 		}
 		if !a.Reused {
 			sel := map[string]any{
@@ -231,8 +239,9 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 // verdict: the same gate, presentation, round and gate digest, the same
 // result, and the judge's vote in the same reviewer session.
 func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (uint64, bool) {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(it.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != it.ID || e.Station != it.Station || e.Operation != OpGateResult {
 			continue
 		}
@@ -243,7 +252,7 @@ func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (ui
 		}
 		for _, a := range past.Reviews {
 			if a.Agent == judge.Agent && a.Session == judge.Session && a.Result == judge.Result {
-				return uint64(i + 1), true
+				return e.Sequence, true
 			}
 		}
 	}

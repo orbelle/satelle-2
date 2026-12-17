@@ -58,6 +58,8 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 	run := f.read
 	if dir == "" || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
 		run = f.update // it may stay in the chain
+	} else if err := f.logReady(); err != nil {
+		return err
 	}
 	return run(func(s *State) error {
 		if _, ok := s.Authority[actor]; !ok {
@@ -129,8 +131,9 @@ func (f *Factory) RecordOrphan(actor, id string, epoch uint64, rev, branch strin
 			return errors.New("lease is still live")
 		}
 		evidence := mustJSON(map[string]string{"revision": rev, "branch": branch})
-		for i := len(s.Events) - 1; i >= 0; i-- {
-			e := s.Events[i]
+		events := s.ItemEvents(id)
+		for i := len(events) - 1; i >= 0; i-- {
+			e := events[i]
 			if e.Subject != id || e.Actor != actor || e.Epoch != epoch {
 				continue
 			}

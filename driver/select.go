@@ -33,6 +33,7 @@ type Candidate struct {
 	// Position its place in that agent's backup list (from 1).
 	InsteadOf string `json:"instead_of,omitempty"`
 	Position  int    `json:"position,omitempty"`
+	OverLimit bool   `json:"over_limit,omitempty"`
 }
 
 // Selection is the agent.selected evidence.
@@ -60,9 +61,10 @@ type Selection struct {
 	Position  int    `json:"position,omitempty"`
 	// Spend is the chosen agent's declared spend ("paid"), shown by status
 	// and tui while it is in use.
-	Spend string `json:"spend,omitempty"`
-	Rule  string `json:"rule"`
-	Why   string `json:"why"`
+	Spend string        `json:"spend,omitempty"`
+	Start *kernel.Start `json:"start,omitempty"`
+	Rule  string        `json:"rule"`
+	Why   string        `json:"why"`
 }
 
 // Installed reports whether a launch command's program can run here.
@@ -97,7 +99,7 @@ func Select(p *kernel.Process, s *factory.State, station string, st kernel.Stati
 // unavailable record it cools under). It knows no item, so a backup is
 // not checked against the item's reviewers (SelectItem is).
 func SelectCooling(p *kernel.Process, s *factory.State, station string, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable) Selection {
-	return selectAgent(p, s, nil, station, st, running, installed, cooling)
+	return selectAgent(p, s, nil, station, st, running, installed, cooling, nil)
 }
 
 // SelectItem is SelectCooling for item it at its station st, at the
@@ -109,14 +111,18 @@ func SelectCooling(p *kernel.Process, s *factory.State, station string, st kerne
 // of a family new to the item must leave every review roster ahead in its
 // workflow a reviewer of another family (SPEC 22.3 decision 4).
 func SelectItem(p *kernel.Process, s *factory.State, it *factory.Item, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable) (Selection, kernel.Station) {
+	return SelectSized(p, s, it, st, running, installed, cooling, nil)
+}
+
+func SelectSized(p *kernel.Process, s *factory.State, it *factory.Item, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable, fits func(agent string) string) (Selection, kernel.Station) {
 	eff := RiskFor(p, p.Workflows[it.Workflow], it, st)
 	st.Risk = eff.Risk
-	sel := selectAgent(p, s, it, it.Station, st, running, installed, cooling)
+	sel := selectAgent(p, s, it, it.Station, st, running, installed, cooling, fits)
 	sel.RiskFrom, sel.RiskParts = eff.Source, eff.Parts
 	return sel, st
 }
 
-func selectAgent(p *kernel.Process, s *factory.State, it *factory.Item, station string, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable) Selection {
+func selectAgent(p *kernel.Process, s *factory.State, it *factory.Item, station string, st kernel.Station, running map[string]int, installed func([]string) bool, cooling map[string]factory.Unavailable, fits func(string) string) Selection {
 	sel := Selection{Station: station, Task: st.Task, Risk: st.Risk, Pinned: st.Agent, Rule: Rule, Candidates: []Candidate{}}
 	last := lastSelected(s)
 	names := slices.Sorted(func(yield func(string) bool) {
@@ -133,6 +139,12 @@ func selectAgent(p *kernel.Process, s *factory.State, it *factory.Item, station 
 	drop := func(name string, st kernel.Station, c *Candidate) string {
 		a, declared := p.Agents[name]
 		id, hasPrincipal := kernel.AgentPrincipal(s.Authority, name)
+		if declared && fits != nil && a.Suits(st) == "" {
+			if over := fits(name); over != "" {
+				c.OverLimit = true
+				return over
+			}
+		}
 		switch {
 		case !declared:
 			return "not declared in agents.toml"
@@ -302,7 +314,7 @@ func performerFamilies(p *kernel.Process, flow kernel.Flow, s *factory.State, id
 		}
 	}
 	add(st.Agent)
-	for _, e := range s.Events {
+	for _, e := range s.ItemEvents(id) {
 		if e.Subject != id || e.Operation != factory.OpClaim {
 			continue
 		}
@@ -317,10 +329,7 @@ func performerFamilies(p *kernel.Process, flow kernel.Flow, s *factory.State, id
 // lastSelected maps each agent to the sequence of its last selection.
 func lastSelected(s *factory.State) map[string]uint64 {
 	out := map[string]uint64{}
-	for _, e := range s.Events {
-		if e.Operation != factory.OpSelected {
-			continue
-		}
+	for _, e := range s.PinnedEvents(factory.OpSelected) {
 		var ev struct{ Chosen string }
 		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Chosen != "" {
 			out[ev.Chosen] = e.Sequence

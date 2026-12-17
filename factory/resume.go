@@ -59,7 +59,7 @@ func holdCause(h *Hold) string {
 }
 
 func resumeRecovery(id, cause string) string {
-	then := "then satelle resume " + id + " --why REASON (a person with role owner; --to STATION queues it at an earlier station)"
+	then := "then satelle resume " + id + " --why REASON (role orchestrator, or a person with role owner; --to STATION queues it at an earlier station)"
 	switch cause {
 	case ResumeRebase:
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
@@ -73,6 +73,9 @@ func HoldRecovery(it *Item) string {
 	if it == nil || it.Hold == nil {
 		return ""
 	}
+	if it.HeldInInbox() {
+		return it.Hold.Recovery
+	}
 	if cause := ResumeCause(it); cause != "" {
 		return resumeRecovery(it.ID, cause)
 	}
@@ -82,7 +85,13 @@ func HoldRecovery(it *Item) string {
 func (f *Factory) Resume(actor, id string, r Resume) error {
 	why := strings.TrimSpace(r.Why)
 	return f.update(func(s *State) error {
-		if err := requirePerson(s.Authority, actor, "owner", "resume"); err != nil {
+		if it := s.Items[id]; it.HeldInInbox() {
+			if why == "" {
+				return fmt.Errorf("%w: a resume names why (--why REASON)", ErrResume)
+			}
+			return s.resumeInbox(actor, it, why)
+		}
+		if err := s.orchestrates(actor, "resume", id, false); err != nil {
 			return fmt.Errorf("%w: %w", ErrResume, err)
 		}
 		if why == "" {

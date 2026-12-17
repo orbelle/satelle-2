@@ -27,6 +27,10 @@ Coexistence with Satelle 1.x (names keep the `-2` suffix until 1.x is parked):
 - With no `satelle` on PATH (it then installs into `~/.local/bin`), or one that
   reports 2.x, it installs or replaces `satelle` and keeps the replaced file as
   `satelle.prev` beside it. Any replaced file is kept as `<name>.prev`.
+- Installed beside a 1.x `satelle`, it prints the next step, `satelle-2
+  migrate host --plan`: moving a host off 1.x is `satelle migrate host`, then
+  `satelle migrate repo` in each repository it names ([Move from a Satelle 1.x
+  install](#move-from-a-satelle-1x-install)).
 - `satelle-2 install --harness claude` pins that file in
   `.satelle/runtime/hook-binary`, so the hooks run it; `satelle-2 serve` gives
   each session `SATELLE_BIN` naming it and puts a `satelle` link to it first on
@@ -44,26 +48,138 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 installed. `SATELLE_RELEASE_BASE` points the script at a mirror of the
 releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
 
+## Version numbering
+
+Every landing of main is a version. `.version` holds only the major and minor
+(`satelle-hub.version: 2.1`), and a person raises them by editing `.version`
+and tagging the first commit of the new line on main `vMAJOR.MINOR.0`. The
+patch is never written down: it is computed when the binary is built, as the
+number of first-parent commits on main since that tag (each first-parent
+commit of main is one landing of the release train).
+
+- A build of a commit of main reports `MAJOR.MINOR.N` and its commit: `make
+  build` stamps it (`go run ./cmd/dist -version` prints it), and so does the
+  release build.
+- A build of a commit that is not on main's first-parent history (a story
+  branch, an unlanded change) reports `MAJOR.MINOR.N-dev`, where N counts the
+  landings of main it builds on.
+- No commit is made to change a version, and nothing rewrites `.version`.
+  Main is read from `refs/remotes/origin/main`, else `refs/heads/main`; a
+  checkout without the tag (a shallow clone) builds as `MAJOR.MINOR.0-dev`
+  and says why (`git fetch --tags`).
+
 ## Publish a release
 
-Releases are published only on request: a person or the release station
-dispatches the `Release` workflow (`.github/workflows/release.yml`) on a
-commit of main, for example `gh workflow run release.yml --ref main`. A push
-to main publishes nothing, and the workflow runs no test suite (the tests run
-locally and in the factory's gates first).
+A release is published for every landed train: the release-train pack's
+`publish` station runs after the land station (`publish = { action = "run",
+command = "publish", rounds = 2, next = "done" }`) and the member's `publish`
+command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
+workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
+and waits for its run. A person can dispatch it too, for example `gh workflow
+run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
+A release publishes only a commit the full regression suite passed on (see
+[Where the full suite runs](#where-the-full-suite-runs)).
 
-1. Raise `satelle-hub.version` in `.version` to the new plain `X.Y.Z` on main.
-2. Dispatch the workflow. It runs `go run ./cmd/dist -release`, which fails
-   before building when `.version` is not `X.Y.Z` or tag `vX.Y.Z` already
-   exists (the version must be raised), then builds `satelle` for linux and
-   darwin, amd64 and arm64, with the version, commit and `release` stamped,
-   adds `install.sh` and writes `SHA256SUMS` over every asset.
-3. The workflow tags the commit `vX.Y.Z` and publishes the release, marked
-   latest, with those assets.
+1. The workflow first looks for a passing `Regression` run on that exact
+   commit (`go run ./cmd/regression passed`). With none, it runs the
+   regression workflow on the commit first, which can take an hour; if that
+   run fails, the release publishes nothing and the run fails.
+2. It checks out the commit, refuses one that is not a commit of
+   main, and runs `go run ./cmd/dist -release`, which computes the commit's
+   version (see Version numbering), refuses a commit that is not on main's
+   first-parent history and a tag of that version on another commit, then
+   builds `satelle` for linux and darwin, amd64 and arm64, with the version,
+   commit and `release` stamped, adds `install.sh` and writes `SHA256SUMS`
+   over every asset.
+3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
+   assets, marked latest unless a later version is already published.
+4. A failed dispatch or run fails the `publish` station: the failure and its
+   output are recorded on the candidate, retried on a later sweep and, past
+   its rounds, the candidate holds at `publish`. The landing stands: its
+   stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
+   publishes again). The host that drives the train needs `gh` signed in with
+   the right to dispatch workflows on the member's repository.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
 publishes.
+
+## Where the full suite runs
+
+The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
+Postgres, the internal, integration and acceptance tests included) runs in
+the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
+the story path. Story gates and the release train's gates do not run it:
+they run fast checks of the changed packages, and a regression is caught here
+instead.
+
+- It runs on main once a night, when dispatched
+  (`gh workflow run regression.yml --ref main`) and before a release
+  publishes (the `Release` workflow, which the train's `publish` station
+  dispatches after a landing, runs it on the commit it releases when no
+  passing run of that commit exists).
+- Postgres is a `postgres:17-alpine` service container, named to the tests
+  by `SATELLE_TEST_POSTGRES_URL`.
+- Each run records the commit it tested: in its title, its summary and its
+  `regression-<commit>` artifact, which also holds the `go test -json`
+  output.
+- A failing run opens the issue titled
+  `Regression: the full suite fails on main`, or updates it when it is
+  already open, listing the failing tests, the last commit a regression run
+  passed on and the merge commits on main since. A passing run closes it.
+  Raising a factory story from that issue is still done by hand. A run the
+  `Release` workflow makes counts for that release only: the last passing
+  commit is taken from the nightly and dispatched runs.
+
+`make check` runs the same suite locally (see
+[Checking a revision with make check](#checking-a-revision-with-make-check)).
+
+## Update an installed release
+
+An installed release build updates itself from the published releases (a
+build from source never does: update the checkout and `make build`).
+
+```bash
+satelle update --check        # installed and latest version, how many versions behind; exit 0 current, 1 behind; changes nothing
+satelle update                # install the latest release
+satelle update --to 2.1.90    # pin: install that published version, newer or older
+satelle update --rollback     # restore the build kept as <name>.prev
+```
+
+`satelle update` and `--to` download `satelle-<os>-<arch>` of the release,
+verify it against the release's `SHA256SUMS`, run the new binary's self-test
+(`version --self-test`, which must report that release), then replace the
+installed file, keeping the old one as `<name>.prev` beside it, and print
+both versions. A failed download, a checksum mismatch or a failed self-test
+changes nothing and exits non-zero naming the cause. `--rollback` swaps
+`<name>.prev` back in and keeps the build it replaced as `<name>.prev`.
+`SATELLE_RELEASE_BASE` points it at a mirror, as for `install.sh`.
+
+`satelle status`, `satelle doctor` and the session-start context print a line
+when the installed release is behind the latest one: the installed version,
+the latest version and `satelle update`. The latest version is cached in
+`$XDG_CACHE_HOME/satelle/latest-release.json` for an hour, and a refresh
+waits at most 2 seconds, so no command waits longer on the network.
+
+To let `satelle serve` update itself, set in the host's
+`.satelle/host.local.toml` (machine-local, never committed):
+
+```toml
+[driver]
+update = "release"
+update_every = "15m"   # optional; how often serve looks for a newer release
+```
+
+Between sweeps serve then looks for a newer release, installs it by the same
+steps as `satelle update`, records `driver.updated` (host, old and new
+version, path) on the ledger and re-executes into the new build in place,
+handing its live sessions over so none is stopped. With the key absent serve
+never updates itself, and a serve built from source ignores it. Pin a host by
+leaving the key out and running `satelle update --to VERSION`; undo an update
+with `satelle update --rollback`. A serve whose `[driver] reload` lists
+`binary` (the default) re-executes into the file either command installs;
+while `update = "release"` is set it installs the latest release again at its
+next look, so remove the key to stay on a pinned or rolled-back build.
 
 ## Finish the greeting example
 
@@ -393,7 +509,53 @@ A Satelle 1.x `.satelle/` (its `satelle.toml` has `[workflows]`, `[hook]`,
 init` and `satelle factory setup` refuse it (exit 2) and `satelle factory
 doctor` fails (exit 1); each changes nothing and lists the 1.x `.satelle/`
 and the 1.x hook files it finds among `.claude/settings.json`, `.grok/`,
-`.cursor/` and `.agents/`. Satelle never removes them for you. In this order:
+`.cursor/` and `.agents/`, and says the repository awaits migration.
+
+Moving to Satelle 2 is the same two steps on every host: update the host, then
+migrate each repository.
+
+```bash
+satelle-2 migrate host --plan    # every 1.x binary, service, global hook entry, cache and state directory, and each checkout with 1.x hooks; changes nothing
+satelle-2 migrate host           # from here on satelle is Satelle 2
+cd REPO && satelle migrate repo --plan   # the Satelle 2 substrate it would write, the 1.x files it would remove, what it cannot convert
+satelle migrate repo             # a branch and a pull request; nothing is written to the default branch
+# merge the pull request, then the commands it prints: satelle init --first-ledger, the grants, satelle policy apply main,
+# satelle factory setup --clone and satelle factory doctor
+```
+
+`satelle migrate host` first checks every factory registered in
+`~/.satelle/config.toml` with the 1.x binary (`ledger status --json`) and
+stops before changing anything while one has unsynced 1.x changes, naming the
+factory and the 1.x command that syncs it (`cd PATH && satelle ledger push`
+with the 1.x binary). Then it stops, disables and removes the 1.x user
+services (`satelle.service`, `satelle-sync.service`, `satelle-sync.timer`,
+`satelle-follow.service`), removes only the 1.x entries from
+`~/.claude/settings.json` (its `satelle hook ... --harness` hooks and the
+`autoMode.environment` lines the registered projects' `auto-mode.md` gave) and
+from the agy settings and hook files, backing each file up first, deletes the
+1.x caches (`~/.cache/satelle-*` other than `satelle-2*`, and each
+`cache.db`), moves the 1.x `satelle` and `satelled` into the archive and
+installs Satelle 2 as `satelle` where the 1.x one was, and moves
+`~/.satelle` into the dated archive
+`~/.local/share/satelle/1x-archive/<UTC stamp>/` (never deleted), with
+`record.json`. Each checkout that still carries 1.x hook files has its hooks
+replaced by a stub that allows the action and prints `satelle migrate repo
+--plan`, so no hook fails closed once 1.x is gone, and `satelle factory
+doctor` reports the checkout as awaiting migration (check `v1`) until it is
+migrated.
+
+`satelle migrate repo` writes the Satelle 2 substrate from the reference packs
+(jidoka-delivery's delivery workflow, kaikaku's substrate workflow, the andon
+request policies), members from `repos.toml` with commands taken from each
+member's checkout (`go.mod`, `Cargo.toml`, `package.json`, `Makefile` or
+`pyproject.toml`), the factory constitution and each member's carried from the
+1.x principles and constitutions, and each open 1.x story as a draft under
+`.satelle/stories/inbox/`. It removes the 1.x `.satelle/` and hook files, and a
+member's own `.satelle/` and hook files on a branch and pull request in that
+member. After `satelle migrate host` it reads 1.x stories with the archived 1.x
+binary and state.
+
+By hand instead, in this order:
 
 ```bash
 satelle factory doctor                  # lists what to archive or remove

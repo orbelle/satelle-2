@@ -25,12 +25,35 @@ Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leave
 Satelle 2 as satelle-2 in the same directory; use it as satelle-2 (for example satelle-2 help start). With no satelle
 on PATH, or one that reports 2.x, it installs or replaces satelle and keeps the replaced file as satelle.prev.
 satelle-2 install --harness claude pins that file for the hooks, and satelle-2 serve gives its sessions that file as
-SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle.
+SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle. Installed beside 1.x, it
+prints the next step: satelle-2 migrate host --plan (MOVING FROM SATELLE 1.x).
 
 Pin a version, name or directory by setting, in front of sh: SATELLE_VERSION=2.2.0 (a release), SATELLE_INSTALL_NAME
 and SATELLE_INSTALL_DIR. For example:
 
   curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | SATELLE_VERSION=2.2.0 sh
+
+VERSIONS AND UPDATES
+
+Every landing of main is a version: .version holds MAJOR.MINOR (2.1) and the patch is the number of first-parent
+commits on main since tag vMAJOR.MINOR.0, computed when the binary is built, so no commit ever changes a version. A
+build of a commit that is not on main reports MAJOR.MINOR.N-dev. A person raises the major or minor by editing .version
+and tagging the line's first commit. A release is published for every landed train: the release train's publish
+station dispatches the release workflow for the landed commit, tagged with its version (satelle help release).
+
+An installed release build updates itself; a build from source never does:
+
+  satelle update --check          installed, latest and how many versions behind (exit 1 when behind); changes nothing
+  satelle update                  download the latest release, verify SHA256SUMS, self-test it, replace the file
+                                  keeping the old one as NAME.prev, and print both versions
+  satelle update --to 2.1.90      pin: install that published version
+  satelle update --rollback       restore NAME.prev
+
+satelle status, satelle doctor and the session-start context say when the installed release is behind, naming both
+versions and satelle update; the latest version is cached for an hour and a refresh waits at most 2 seconds. With
+[driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
+satelle serve updates itself between sweeps by the same steps, records driver.updated with the old and new version
+and re-executes in place without stopping a running session; without the key it never updates itself.
 
 MECHANISM
 
@@ -164,8 +187,28 @@ MOVING FROM SATELLE 1.x
 
 A Satelle 1.x .satelle/ (its satelle.toml has [workflows], [hook], [board] or [repo] and no name) is not a Satelle 2
 install. satelle init and satelle factory setup refuse it (exit 2) and satelle factory doctor fails (exit 1); each
-changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
-.cursor/ and .agents/. Satelle never removes them for you. In this order:
+changes nothing, lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
+.cursor/ and .agents/, and says the repository awaits migration.
+
+Moving to Satelle 2 is two steps on every host: update the host, then migrate each repository.
+
+    satelle-2 migrate host --plan    # 1.x binaries, services, global hook entries, caches, state, checkouts with 1.x hooks
+    satelle-2 migrate host           # satelle is Satelle 2 from here on
+    satelle migrate repo --plan      # in each repository: the substrate it writes, the 1.x files it removes, what it cannot convert
+    satelle migrate repo             # a branch and a pull request; the default branch is not written
+
+migrate host stops before changing anything while a registered 1.x factory has unsynced changes, naming it and the 1.x
+command that syncs it. Then it stops and removes the 1.x user services, removes only the 1.x entries from the global
+agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
+installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
+checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
+factory doctor reports it as awaiting migration (check v1). migrate repo writes the reference packs' workflows and
+gates, the members and their commands (from each member's go.mod, Cargo.toml, package.json, Makefile or
+pyproject.toml), constitutions carried from the 1.x principles and each open 1.x story as a draft under
+.satelle/stories/inbox/; after merging, run the commands it prints (satelle init --first-ledger, the grants, satelle
+policy apply, satelle factory setup, satelle factory doctor).
+
+By hand instead, in this order:
 
     satelle factory doctor                  # lists what to archive or remove
     mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it

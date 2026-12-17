@@ -203,8 +203,11 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   version 1. Label your build with the OCI `source` and `revision` of
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
-- **Version:** `satelle-hub.version` in `.version`, which is also stamped into
-  the binary as `main.Version`; `satelle-dev.version` for the server.
+- **Version:** `satelle-hub.version` in `.version` holds the line
+  (`MAJOR.MINOR`); the image, built without Git history, stamps
+  `MAJOR.MINOR.0-dev` as `main.Version`, while `make build` and published
+  releases stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering);
+  `satelle-dev.version` for the server.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-dev.Dockerfile`
   (also `scratch`, plus the builder's CA roots at
@@ -323,6 +326,7 @@ which it never reads:
 | Name | Kind | Meaning |
 |---|---|---|
 | `SATELLE_DEV_BASE_URL` | Setting | Public HTTPS origin; the issuer and resource (`<base>/v1`) derive from it |
+| `SATELLE_DEV_SITE_URL` | Setting (optional) | The public site's origin, linked from the signed-out page at `/`. Checked like `SATELLE_DEV_BASE_URL` (HTTPS unless loopback, no path, query, fragment or userinfo); a malformed value stops satelle-dev. Unset, no site link is shown |
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |

@@ -41,6 +41,7 @@ type TrainLedger interface {
 	// HoldOverdueUpgrade holds a candidate whose upgrade was not settled
 	// within the infrastructure bound (factory.HoldOverdueUpgrade).
 	HoldOverdueUpgrade(actor, id string) (bool, error)
+	TrainCleaned(actor, id string) error
 }
 
 // Train drives trains (SPEC 14, appendix A.6): every workflow
@@ -1197,8 +1198,9 @@ type failing struct {
 
 func (x *step) failure() failing {
 	var f failing
-	for i := len(x.s.Events) - 1; i >= 0; i-- {
-		e := x.s.Events[i]
+	events := x.s.ItemEvents(x.it.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != x.it.ID || e.Operation != factory.OpGateResult {
 			continue
 		}
@@ -1473,6 +1475,9 @@ func shellQuote(s string) string { return policy.ShellQuote(s) }
 // and branch. It is best effort and runs once per landed candidate per
 // driver process; what it cannot remove is logged and left.
 func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) {
+	if it.Train.Cleaned {
+		return
+	}
 	t.mu.Lock()
 	if t.cleaned == nil {
 		t.cleaned = map[string]bool{}
@@ -1485,12 +1490,14 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	t.mu.Unlock()
 	mark := t.cleanedMark(it.ID)
 	if _, err := os.Stat(mark); err == nil {
+		t.recordCleaned(it.ID)
 		return
 	}
 	checkout, root, err := trainPlace(t.Control, it.Member)
 	if err != nil {
 		return
 	}
+	defer t.recordCleaned(it.ID)
 	defer t.markCleaned(it.ID, mark)
 	landed := it.Train.Landed
 	remove := func(dir string) {
@@ -1549,6 +1556,18 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	}
 	_, _ = gitx.Run(checkout, "worktree", "prune")
 	t.logf("%s: cleaned the landed stories' worktrees and branches", it.ID)
+}
+
+func (t *Train) recordCleaned(id string) {
+	if t.Ledger == nil {
+		return
+	}
+	if err := t.Ledger.TrainCleaned(t.Actor, id); err != nil {
+		t.logf("%s: train.cleaned not recorded: %v", id, err)
+		t.mu.Lock()
+		delete(t.cleaned, id)
+		t.mu.Unlock()
+	}
 }
 
 func (t *Train) cleanedMark(id string) string {

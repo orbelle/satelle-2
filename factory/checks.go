@@ -79,6 +79,8 @@ type Finding struct {
 	Criteria     []string `json:"criteria,omitempty"`
 	Scope        string   `json:"scope,omitempty"`
 	Unclassified bool     `json:"unclassified,omitempty"`
+	Test         string   `json:"test,omitempty"`
+	Flake        bool     `json:"flake,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later
@@ -304,6 +306,9 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 				// Enforce: the driver returns or holds the item for real below.
 				observation["findings"], observation["applied_mode"] = r.Findings, kernel.Enforce
 				enforced = append(enforced, observation)
+				continue
+			}
+			if it.observedAtSubmission(round) {
 				continue
 			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))

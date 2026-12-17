@@ -13,14 +13,7 @@ import (
 
 // storyDoneWriteBack writes state = "done" and revision into the story file
 // the item was raised from, so file and ledger agree (appendix A.2).
-func storyDoneWriteBack(f interface {
-	Snapshot() (*factory.State, error)
-}, project, id, revision string) error {
-	s, err := f.Snapshot()
-	if err != nil {
-		return err
-	}
-	it := s.Items[id]
+func storyDoneWriteBack(it *factory.Item, project, revision string) error {
 	if it == nil || it.Source == "" || it.Source == "-" {
 		return errors.New("the story was not raised from a file")
 	}
@@ -69,7 +62,7 @@ func advisoryCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}

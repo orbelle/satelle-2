@@ -49,6 +49,8 @@ type showItem struct {
 	CarriedBy string              `json:"carried_by,omitempty"`
 	Candidate *showCandidate      `json:"candidate,omitempty"`
 	Request   *showRequest        `json:"request,omitempty"`
+	Held      string              `json:"held,omitempty"`
+	Digest    string              `json:"digest,omitempty"`
 }
 
 type showLease struct {
@@ -207,6 +209,11 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 	if it == nil {
 		return showItem{}, fmt.Errorf("no item %q in the ledger (satelle status lists the items)", id)
 	}
+	if it.Stubbed() {
+		st := it.Stub()
+		return showItem{ID: st.ID, Kind: st.Kind, Title: st.Title, State: st.Finished, Station: st.Station, Route: []string{},
+			Gates: []showGate{}, Evidence: []showEvidence{}, Held: "stub", Digest: it.HeldDigest()}, nil
+	}
 	local := func(sum string) bool {
 		_, err := blob(sum)
 		return err == nil
@@ -239,10 +246,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 		v.Pending = frame.PendingOf(s, now)
 	}
 	seen := map[string]bool{}
-	for _, e := range s.Events {
-		if e.Subject != it.ID {
-			continue
-		}
+	for _, e := range s.ItemEvents(it.ID) {
 		if e.Operation == factory.OpGateResult {
 			var r factory.CheckResult
 			if json.Unmarshal([]byte(e.Evidence), &r) == nil {
@@ -328,9 +332,10 @@ func showTrain(s *factory.State, it *factory.Item, now time.Time, blob func(stri
 	}
 	sort.Slice(c.Passed, func(i, j int) bool { return c.Passed[i].Station < c.Passed[j].Station })
 	c.Land = showLand{Status: "pending"}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
-		if e.Subject != it.ID || e.Operation != factory.OpTrainStep {
+	events := s.ItemEvents(it.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Operation != factory.OpTrainStep {
 			continue
 		}
 		var step struct {
@@ -385,6 +390,13 @@ func writeShow(w io.Writer, v showItem) {
 		fmt.Fprintf(w, format, a...)
 	}
 	p("%s  %s  %s\n", v.ID, cmp.Or(v.Kind, "item"), v.Title)
+	if v.Held == "stub" {
+		p("state:     %s\n", v.State)
+		p("station:   %s\n", cmp.Or(v.Station, "-"))
+		p("digest:    %s\n", v.Digest)
+		p("finished: held at the hub; run online for fields, gates and evidence\n")
+		return
+	}
 	p("member:    %s\n", cmp.Or(v.Member, "-"))
 	p("workflow:  %s\n", cmp.Or(v.Workflow, "-"))
 	p("state:     %s\n", v.State)
