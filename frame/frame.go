@@ -348,7 +348,7 @@ func Build(s *factory.State, set Settings) Frame {
 	if set.Host == "" {
 		set.Host, _ = os.Hostname()
 	}
-	seq, head := ledger.Head(s.Events)
+	seq, head := s.Head()
 	f := Frame{
 		Factory: set.Factory, Policy: set.Policy, Mode: set.Mode,
 		Hub: Hub{OK: true}, At: set.Now.UTC().Format(time.RFC3339), View: "all",
@@ -360,35 +360,42 @@ func Build(s *factory.State, set Settings) Frame {
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}
 	mine := map[string]bool{}
-	selected := map[string]selection{} // a backup's selection, by the item its claim serves
-	for i, e := range s.Events {
-		if set.Mine != "" && e.Actor == set.Mine && (e.Operation == "story.new" || e.Operation == "submit") {
-			mine[e.Subject] = true
+	selected := map[string]selection{}
+	if set.Mine != "" {
+		for _, r := range s.IndexByOperation("story.new", "submit") {
+			if r.Actor == set.Mine {
+				mine[r.Item] = true
+			}
 		}
-		if e.Operation == "claim" {
-			claims[e.Subject] = e
-			// A dispatch records its agent.selected just before its claim.
-			delete(selected, e.Subject)
+	}
+	for id, it := range s.Items {
+		if it.Lease == nil || it.Lease.Until <= set.Now.UnixMilli() {
+			continue
+		}
+		events := s.ItemEvents(id)
+		for i, e := range events {
+			if e.Operation != factory.OpClaim {
+				continue
+			}
+			claims[id] = e
+			delete(selected, id)
 			var sel selection
 			if i == 0 {
 				continue
 			}
-			if prev := s.Events[i-1]; prev.Operation == factory.OpSelected && prev.Subject == e.Subject &&
+			if prev := events[i-1]; prev.Sequence == e.Sequence-1 && prev.Operation == factory.OpSelected &&
 				json.Unmarshal([]byte(prev.Evidence), &sel) == nil && sel.Fallback {
-				selected[e.Subject] = sel
+				selected[id] = sel
 			}
 		}
 	}
-	// Hook observations are in the chain (recorded before the observation
-	// log, or kept there) and in the hub's log; a log that cannot be read
-	// leaves the chain's alone.
-	obs, _ := s.Observations(factory.OpSessionSeen, factory.OpWouldRefuse)
-	for _, e := range obs {
-		if e.Operation == factory.OpSessionSeen && f.NoWorkflows {
+	for _, r := range s.IndexByOperation(factory.OpWouldRefuse) {
+		refusals[r.Item]++
+	}
+	if f.NoWorkflows {
+		obs, _ := s.Observations(factory.OpSessionSeen)
+		for _, e := range obs {
 			f.Sessions = append(f.Sessions, e.Session)
-		}
-		if e.Operation == factory.OpWouldRefuse {
-			refusals[e.Subject]++
 		}
 	}
 	for _, it := range s.Stories() {
@@ -460,10 +467,13 @@ func Build(s *factory.State, set Settings) Frame {
 			rows[row.ID] = row
 		}
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
-		if row := rows[e.Subject]; row != nil && len(row.Events) < 5 {
-			row.Events = append(row.Events, summary(e))
+	for id, row := range rows {
+		if it := s.Items[id]; it == nil || it.Stubbed() {
+			continue
+		}
+		events := s.ItemEvents(id)
+		for i := len(events) - 1; i >= 0 && len(row.Events) < 5; i-- {
+			row.Events = append(row.Events, summary(events[i]))
 		}
 	}
 	return f
@@ -575,11 +585,9 @@ func clip(s string) string {
 // train), active or held, in the order they opened.
 func candidates(s *factory.State, now time.Time) []Candidate {
 	opened := map[string]uint64{}
-	for _, e := range s.Events {
-		if e.Operation == factory.OpTrainOpen {
-			if _, ok := opened[e.Subject]; !ok {
-				opened[e.Subject] = e.Sequence
-			}
+	for _, r := range s.IndexByOperation(factory.OpTrainOpen) {
+		if _, ok := opened[r.Item]; !ok {
+			opened[r.Item] = r.Sequence
 		}
 	}
 	var items []*factory.Item
@@ -651,12 +659,12 @@ func approvals(s *factory.State) []Approval {
 	}
 	var rows []row
 	seen := map[string]bool{}
-	for _, e := range s.Events {
-		if e.Operation != "request.new" || seen[e.Subject] {
+	for _, e := range s.IndexByOperation("request.new") {
+		if seen[e.Item] {
 			continue
 		}
-		seen[e.Subject] = true
-		it := s.Items[e.Subject]
+		seen[e.Item] = true
+		it := s.Items[e.Item]
 		if it == nil || it.Kind != "request" || it.Andon == nil || it.Done || it.Cancelled || it.Andon.Status != "forwarded" {
 			continue
 		}
@@ -719,12 +727,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			if it.Route != nil {
 				st.Route = it.Route
 			}
-			// A done story is at its route's final station, or at none: never
-			// the last active station the ledger still holds.
-			st.Station = ""
-			if n := len(st.Route); n > 0 {
-				st.Station = st.Route[n-1]
-			}
+			st.Station = it.Stub().Station
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
 			if _, presented := s.PresentedRevision(it.ID); presented {
@@ -760,7 +763,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	}
 	switch {
 	case it.Cancelled:
-		st.State = "cancelled"
+		st.State, st.Progress = "cancelled", 0
 	case it.Hold != nil:
 		st.State, st.Obligation = "held", it.Hold.Obligation
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,

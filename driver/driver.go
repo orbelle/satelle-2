@@ -77,7 +77,8 @@ type Driver struct {
 	Train *Train
 	// Reload, when set, re-executes satelle serve in place between sweeps
 	// when the applied [driver] reload asks (reload.go).
-	Reload *Reloader
+	Reload     *Reloader
+	SelfUpdate *SelfUpdate
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
 	// Hub reports whether the hub can be reached (default: the local
@@ -196,7 +197,10 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
-				if rl := d.Reload.due(settings, d.logf); rl != nil && d.mayReexec() {
+				if d.window() == nil {
+					d.selfUpdate(run)
+				}
+				if rl := d.reloadDue(ctx, settings); rl != nil && d.mayReexec() {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)
@@ -1181,6 +1185,10 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if err != nil {
 		return fateExpired
 	}
+	return fateOf(s, id, epoch)
+}
+
+func fateOf(s *factory.State, id string, epoch uint64) fate {
 	it := s.Items[id]
 	if it == nil {
 		return fateTaken
@@ -1191,8 +1199,9 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if it.Lease != nil {
 		return fateTaken
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		if e := s.Events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
 			return fateTaken
 		}
 	}

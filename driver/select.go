@@ -306,7 +306,7 @@ func performerFamilies(p *kernel.Process, flow kernel.Flow, s *factory.State, id
 		}
 	}
 	add(st.Agent)
-	for _, e := range s.Events {
+	for _, e := range s.ItemEvents(id) {
 		if e.Subject != id || e.Operation != factory.OpClaim {
 			continue
 		}
@@ -321,10 +321,7 @@ func performerFamilies(p *kernel.Process, flow kernel.Flow, s *factory.State, id
 // lastSelected maps each agent to the sequence of its last selection.
 func lastSelected(s *factory.State) map[string]uint64 {
 	out := map[string]uint64{}
-	for _, e := range s.Events {
-		if e.Operation != factory.OpSelected {
-			continue
-		}
+	for _, e := range s.PinnedEvents(factory.OpSelected) {
 		var ev struct{ Chosen string }
 		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Chosen != "" {
 			out[ev.Chosen] = e.Sequence
