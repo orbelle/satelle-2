@@ -245,35 +245,23 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 	}
 	git(t, repo, "init", "-q", "-b", "main")
 	writeFile(t, filepath.Join(repo, ".satelle", "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n")
-	writeFile(t, filepath.Join(runtime, "state.json"), mustRead(t, filepath.Join("testdata", "pre-s09", "state.json")))
+	ledgerBytes := mustRead(t, filepath.Join("testdata", "pre-s09", "state.json"))
+	writeFile(t, filepath.Join(runtime, "state.json"), ledgerBytes)
 	writeFile(t, filepath.Join(runtime, "lock"), "") // the store's lock file, as init leaves it
 	story := mustRead(t, filepath.Join("testdata", "pre-s09", "legacy.md"))
 	writeFile(t, filepath.Join(repo, "stories", "legacy.md"), story)
 	writeFile(t, filepath.Join(repo, "stories", "copy.md"), story)
 
-	unsealed := func() string {
-		s, err := factory.ReadSnapshot(runtime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Integrity = ""
-		b, err := json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	want := unsealed()
 	for _, args := range [][]string{{"story", "new", "stories/copy.md"}, {"story", "new", "-"}} {
 		code, out, errOut := c.exec(repo, story, nil, append([]string{"-actor", "bob"}, args...)...)
 		if code != 2 || !strings.Contains(out+errOut, "already raised") {
 			t.Fatalf("%v: %d %s%s", args, code, out, errOut)
 		}
-		if _, err := os.Stat(filepath.Join(runtime, factory.LedgerDB)); err != nil {
-			t.Fatalf("%v: state.json was not imported: %v", args, err)
-		}
-		if unsealed() != want {
+		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
 			t.Fatalf("%v: a refused duplicate changed the ledger", args)
+		}
+		if _, err := os.Stat(filepath.Join(runtime, factory.LedgerDB)); !os.IsNotExist(err) {
+			t.Fatalf("%v: AC12: a command moved state.json to ledger.db: %v", args, err)
 		}
 	}
 	if mustRead(t, filepath.Join(repo, "stories", "copy.md")) != story {

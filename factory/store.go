@@ -425,11 +425,6 @@ func InitOwnedIn(store LedgerStore, factoryName string, owner Owner) (*Factory, 
 }
 
 func Open(dir string) (*Factory, error) {
-	if useSQLite(dir) {
-		if err := importFileLedger(dir); err != nil {
-			return nil, err
-		}
-	}
 	f := &Factory{Dir: dir}
 	if _, err := f.Snapshot(); err != nil {
 		return nil, err

@@ -2746,10 +2746,16 @@ Postgres when SATELLE_SERVER_DATABASE_URL is set and leaves the ledger on the vo
    continue the chain, no change of the head but a move to a higher sequence whose event exists. An open verifies the
    events from meta's last verified sequence to the head and the head row's seal and head binding, and refuses the
    ledger naming the first bad sequence; every transaction still loads and verifies the whole chain, as on the file
-   store, until ledger-04 narrows what a reader decodes. satelle init creates ledger.db; the first satelle command on a
-   runtime holding only state.json imports it under the store lock, every event and the sealed state in one transaction
-   into a database that becomes ledger.db only once committed, checks that the imported head equals the file's, renames
-   state.json to state.json.migrated and prints one line naming the head it moved. A runtime holding both refuses to
+   store, until ledger-04 narrows what a reader decodes. satelle init creates ledger.db. A runtime holding only
+   state.json stays on the file store, unchanged, under every command and the driver: none creates ledger.db or renames
+   anything, and each prints one notice naming the command that moves it. A change of store is a person's deliberate
+   act, never a side effect of a read (on 2026-12-18 a build that moved it on first open was run once by a release
+   check against a live factory, under a driver that did not know ledger.db, and that driver lost its ledger). Only
+   satelle ledger migrate --to sqlite moves it, refused while a satelle serve holds the factory's serve.lock (which it
+   holds itself for the move) and under an item's lease: under the store lock it imports every event and the sealed
+   state in one transaction into a database that becomes ledger.db only once committed, checks that the imported head
+   equals the file's, renames state.json to state.json.migrated and prints one line naming the head it moved; a crash
+   before the commit leaves state.json in place and the command starts over. A runtime holding both refuses to
    start, naming both heads, unless state.json's chain is a prefix of ledger.db's (same hub ID, same hash at
    state.json's head sequence); then ledger.db is used and state.json is reported stale. satelle hub seed renders
    state.json from ledger.db for the seed archive, which the seed import accepts unchanged, and satelle doctor reports

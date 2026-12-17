@@ -571,27 +571,63 @@ func writable(dir string) error {
 	return refuseJoined(dir)
 }
 
-func importFileLedger(dir string) error {
+const MigrateCommand = "satelle ledger migrate --to sqlite"
+
+func fileLedgerOnly(dir string) bool {
 	if hasSQLite(dir) {
-		return nil
+		return false
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "state.json")); errors.Is(err, os.ErrNotExist) {
-		return nil
+	if _, err := os.Lstat(filepath.Join(dir, "state.json")); err != nil {
+		return false
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-		return nil
+	_, err := os.Lstat(filepath.Join(dir, "replica"))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+var fileStoreNoticed sync.Map
+
+func noticeKey(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
 	}
-	return lockDir(dir, true, func() error {
+	return dir
+}
+
+func noticeFileStore(dir string) {
+	key := noticeKey(dir)
+	if _, seen := fileStoreNoticed.Load(key); seen || !fileLedgerOnly(dir) {
+		return
+	}
+	if _, seen := fileStoreNoticed.LoadOrStore(key, true); seen {
+		return
+	}
+	fmt.Fprintf(LedgerNotices, "satelle: this factory keeps its ledger in state.json (the file store); %s moves it to ledger.db\n", MigrateCommand)
+}
+
+func MigrateToSQLite(dir string) (Head, error) {
+	fileStoreNoticed.Store(noticeKey(dir), true)
+	if hasSQLite(dir) {
+		return Head{}, fmt.Errorf("%s already holds %s; nothing to migrate", dir, LedgerDB)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "state.json")); err != nil {
+		return Head{}, fmt.Errorf("no state.json to migrate: %w", err)
+	}
+	if err := refuseJoined(dir); err != nil {
+		return Head{}, err
+	}
+	var moved Head
+	err := lockDir(dir, true, func() error {
 		if hasSQLite(dir) {
-			return nil
+			return fmt.Errorf("%s already holds %s; nothing to migrate", dir, LedgerDB)
 		}
 		st, head, err := NewFileStore(dir).loadFull()
 		if err != nil {
 			return err
 		}
 		if st.upgraded {
-			return nil
+			return fmt.Errorf("state.json is schema %d; run one command that writes the ledger to upgrade it to schema %d, then migrate", LegacySchema, Schema)
 		}
+		moved = head
 		chain := st.Events
 		sealed := sealedState(st)
 		if err := CheckCommit(Head{}, chain, sealed); err != nil {
@@ -659,6 +695,7 @@ func importFileLedger(dir string) error {
 		fmt.Fprintf(LedgerNotices, "satelle: moved the ledger at head %d %s from state.json to ledger.db (state.json kept as state.json.migrated)\n", head.Seq, head.Hash)
 		return nil
 	})
+	return moved, err
 }
 
 var importHook = func(*sql.Conn) error { return nil }

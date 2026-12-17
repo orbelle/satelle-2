@@ -578,6 +578,7 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 	notices := sqliteRuntimes(t)
 	dir := newRuntime(t)
 	head, file := bigLedger(t, dir)
+	notices.Reset()
 	if len(file) < 5<<20 {
 		t.Fatalf("the fixture is %d bytes, want a 5 MB ledger", len(file))
 	}
@@ -603,7 +604,7 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 	<-held
 	start := time.Now()
 	go func() {
-		_, err := Open(dir)
+		_, err := MigrateToSQLite(dir)
 		opened <- err
 	}()
 	select {
@@ -679,7 +680,7 @@ func TestAC6ImportCrashHelper(t *testing.T) {
 	}
 	SQLiteRuntimes = true
 	importHook = func(*sql.Conn) error { os.Exit(3); return nil }
-	_, err := Open(dir)
+	_, err := MigrateToSQLite(dir)
 	t.Fatalf("the import returned: %v", err)
 }
 
@@ -688,6 +689,9 @@ func TestAC7BothLedgersInARuntime(t *testing.T) {
 	dir, other := newRuntime(t), newRuntime(t)
 	head, file := bigLedger(t, other)
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), file, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MigrateToSQLite(dir); err != nil {
 		t.Fatal(err)
 	}
 	f, err := Open(dir)
@@ -774,7 +778,7 @@ func TestAC7BothLedgersInARuntime(t *testing.T) {
 	}
 }
 
-func TestAC6AC7InitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
+func TestAC6AC7AC12InitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
 	notices := sqliteRuntimes(t)
 	dir := newRuntime(t)
 	SQLiteRuntimes = false
@@ -788,11 +792,29 @@ func TestAC6AC7InitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
 	if hasSQLite(dir) {
 		t.Fatal("init beside state.json created ledger.db")
 	}
-	if _, err := Open(dir); err != nil {
+	file, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := Open(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "state.json")); err != nil || !bytes.Equal(b, file) || hasSQLite(dir) {
+		t.Fatalf("AC12: an open moved or changed state.json: %v", err)
+	}
+	if strings.Count(notices.String(), MigrateCommand) != 1 || strings.Contains(notices.String(), "moved the ledger") {
+		t.Fatalf("AC12: notices: %q", notices.String())
+	}
+	if _, err := MigrateToSQLite(dir); err != nil {
 		t.Fatal(err)
 	}
 	if !hasSQLite(dir) || !strings.Contains(notices.String(), "moved the ledger") {
-		t.Fatalf("the next open did not import state.json: %q", notices.String())
+		t.Fatalf("the migrate did not import state.json: %q", notices.String())
+	}
+	if _, err := MigrateToSQLite(dir); err == nil || !strings.Contains(err.Error(), "nothing to migrate") {
+		t.Fatalf("a second migrate: %v", err)
 	}
 }
 
@@ -804,7 +826,7 @@ func TestAC6AC7WaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	SQLiteRuntimes = true
-	if _, err := Open(dir); err != nil {
+	if _, err := MigrateToSQLite(dir); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.ReadFile(filepath.Join(dir, "state.json.migrated"))

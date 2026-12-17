@@ -321,6 +321,9 @@ func (f *Factory) ledger() LedgerStore {
 	if hasSQLite(f.Dir) {
 		return openShared(f.Dir)
 	}
+	if useSQLite(f.Dir) {
+		noticeFileStore(f.Dir)
+	}
 	return &FileStore{Dir: f.Dir}
 }
 

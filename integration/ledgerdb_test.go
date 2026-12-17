@@ -95,7 +95,7 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
-func TestAC1AC6AC8RuntimeLedgerInSQLite(t *testing.T) {
+func TestAC1AC6AC8AC12RuntimeLedgerInSQLite(t *testing.T) {
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q", "-b", "main")
@@ -137,8 +137,12 @@ func TestAC1AC6AC8RuntimeLedgerInSQLite(t *testing.T) {
 	file := filepath.Join(project, "runtime", "state.json")
 	data := mustRead(t, file)
 	code, out, errOut := c.exec(old, "", nil, "status", "--json")
+	if code != 0 || !strings.Contains(errOut, factory.MigrateCommand) || mustRead(t, file) != data {
+		t.Fatalf("AC12: status on a file store: %d %s%s", code, out, errOut)
+	}
+	code, out, errOut = c.exec(old, "", nil, "ledger", "migrate", "--to", "sqlite")
 	if code != 0 {
-		t.Fatalf("status: %d %s%s", code, out, errOut)
+		t.Fatalf("ledger migrate: %d %s%s", code, out, errOut)
 	}
 	lines := strings.Split(strings.TrimSpace(errOut), "\n")
 	if len(lines) != 1 || !strings.Contains(lines[0], fmt.Sprintf("moved the ledger at head %d %s", before.Sequence, before.Events[len(before.Events)-1].Hash)) {
