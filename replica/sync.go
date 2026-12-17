@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,7 +87,7 @@ func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
 	if _, ok := rep.State.Authority[rep.Principal]; !ok {
 		return view{}, errors.New("unknown hub principal")
 	}
-	return view{metadata{rep.Position, url, rep.Principal, time.Now()}, rep.State}, nil
+	return view{metadata: metadata{rep.Position, url, rep.Principal, time.Now()}, state: rep.State}, nil
 }
 
 // Join pins the URL alongside the credential. Never send a stored bearer to
@@ -190,6 +191,10 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 // pull checks the boundary even on an empty page (or a restored backup).
 // Each page must continue the preceding page and reach its announced head.
 func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.Position) error {
+	return r.apply(ctx, c, v, target, nil, false)
+}
+
+func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.Position, first *hub.Reply, quiet bool) error {
 	events := v.state.Events
 	pos := v.Position
 	var advertised []hub.Position
@@ -197,7 +202,13 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 		advertised = append(advertised, *target)
 	}
 	for {
-		rep, err := c.Events(ctx, pos.Head.Seq, 0)
+		var rep hub.Reply
+		var err error
+		if first != nil {
+			rep, first = *first, nil
+		} else {
+			rep, err = c.Events(ctx, pos.Head.Seq, 0)
+		}
 		bad := func(err error) error { return r.quarantine(*v, rep.Position, err) }
 		if errors.Is(err, hub.ErrDiverged) {
 			return bad(err)
@@ -245,12 +256,17 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 				return bad(err)
 			}
 		}
-		changed := pos != v.Position
+		base := *v
 		v.Position, v.Checked, v.state = pos, time.Now(), s
-		if !changed {
-			return put(r.path("replica/hub.json"), v.metadata)
+		r.remember(*v)
+		if pos != base.Position {
+			return r.advance(base, v)
 		}
-		return r.publish(*v)
+		if quiet {
+			r.confirmed.Store(v.Checked.UnixMilli())
+			return nil
+		}
+		return r.put(r.path("replica/hub.json"), v.metadata)
 	}
 }
 
@@ -373,26 +389,95 @@ func (r *remote) reset(ctx context.Context) error {
 // waiting: a local command can advance the head and wake the poll itself.
 // Re-read under the lock before applying any changes.
 func (s *Store) Wait(ctx context.Context) error {
+	_, err := s.await(ctx)
+	return err
+}
+
+func (s *Store) await(ctx context.Context) (bool, error) {
 	r := s.remote
 	if r == nil {
-		return errors.New("no joined hub")
+		return false, errors.New("no joined hub")
 	}
 	if r.quarantined() {
-		return ErrQuarantined
+		return false, ErrQuarantined
 	}
-	v, err := r.load()
+	if r.hasOutbox() {
+		before, _ := r.position()
+		if err := s.Sync(ctx, false); err != nil {
+			return false, err
+		}
+		after, err := r.position()
+		return err == nil && after != before, nil
+	}
+	k, err := r.current()
 	if err != nil {
-		return err
+		return false, err
 	}
 	c, err := r.client()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !r.hasOutbox() {
-		_, err = c.Events(ctx, v.Head.Seq, 25)
-		if err != nil && !errors.Is(err, hub.ErrDiverged) {
-			return err
+	rep, err := c.Events(ctx, k.Head.Seq, s.pollSeconds())
+	if err != nil && !errors.Is(err, hub.ErrDiverged) {
+		return false, err
+	}
+	if err == nil && k.idle(rep) {
+		r.confirmed.Store(time.Now().UnixMilli())
+		return false, nil
+	}
+	first := &rep
+	if err != nil {
+		first = nil
+	}
+	moved := false
+	err = r.withSync(ctx, func() error {
+		if r.quarantined() {
+			return ErrQuarantined
 		}
+		v, err := r.load()
+		if err != nil {
+			return r.quarantine(v, hub.Position{}, err)
+		}
+		r.remember(v)
+		switch {
+		case first != nil && v.Position == first.Position && v.Position != k.Position:
+			r.confirmed.Store(time.Now().UnixMilli())
+		case v.Position != k.Position:
+			if err := r.apply(ctx, c, &v, nil, nil, true); err != nil {
+				return err
+			}
+		default:
+			if err := r.apply(ctx, c, &v, nil, first, true); err != nil {
+				return err
+			}
+		}
+		moved = v.Position != k.Position
+		return nil
+	})
+	return moved, err
+}
+
+func (s *Store) pollSeconds() int {
+	return max(1, int(cmp.Or(s.Poll, PollWait)/time.Second))
+}
+
+func (r *remote) position() (hub.Position, error) {
+	var m metadata
+	err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) })
+	return m.Position, err
+}
+
+func (r *remote) current() (known, error) {
+	var m metadata
+	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
+		return known{}, r.quarantine(view{}, hub.Position{}, err)
 	}
-	return s.Sync(ctx, false)
+	if k := r.seen.Load(); k != nil && k.Position == m.Position {
+		return *k, nil
+	}
+	v, err := r.load()
+	if err != nil {
+		return known{}, r.quarantine(v, hub.Position{}, err)
+	}
+	return r.remember(v), nil
 }

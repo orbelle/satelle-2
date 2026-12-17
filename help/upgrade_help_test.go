@@ -39,8 +39,9 @@ func TestHelpDocumentsTheInstallContractAndTheUserUnit_AC12(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Restart=always", "WatchdogSec=", "NotifyAccess=main", "ExecStartPre=%h/.local/bin/satelle-upgrade-guard start",
-		"ExecStopPost=%h/.local/bin/satelle-upgrade-guard stopped", "WATCHDOG=1", "warns at reload that rollback is best effort",
+	for _, want := range []string{"Restart=always", "WatchdogSec=", "NotifyAccess=main", "ExecStartPre=-/bin/sh <the executable's directory>/satelle-upgrade-guard start",
+		"ExecStopPost=-/bin/sh <the executable's directory>/satelle-upgrade-guard stopped", "Type=notify", "READY=1",
+		"satelle service install --bin ~/.local/bin/satelle", "WATCHDOG=1", "warns at reload that rollback is best effort",
 		"and `satelle doctor` reports it"} {
 		if !strings.Contains(flat(string(run)), flat(want)) {
 			t.Errorf("docs/RUN.md lacks %q", want)

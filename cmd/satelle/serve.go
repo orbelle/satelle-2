@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -67,12 +68,20 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
+	if !*drain {
+		if err := serveBlockersWithoutLedger(g); err != nil {
+			return err
+		}
+	}
 	dir, _, control, err := controlRepo(g, "serve")
 	if err != nil {
 		return err
 	}
 	if *drain {
 		return drainServe(dir)
+	}
+	if err := serveBlockers(control, dir); err != nil {
+		return err
 	}
 	bin, err := os.Executable()
 	if err != nil {
@@ -93,7 +102,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, *once, *every, *tick)
+		return serveJoined(ctx, dir, control, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -148,6 +157,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		d.Train.Running = digestNow(bin)
 	}
 	if *once {
+		serviceReady(os.Stdout)
 		err := d.Sweep(ctx)
 		d.Wait()
 		return err
@@ -170,6 +180,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return fmt.Errorf("serve pid file: %w", err)
 	}
 	defer removeOwnPidFile(pidfile)
+	serviceReady(os.Stdout)
 	fmt.Printf("satelle serve: driving %s every %s (adopts the live sessions an earlier serve left; interrupt to stop and hand live sessions over to the next serve; satelle serve --drain to finish running work first)\n", control, *every)
 	err = d.Serve(ctx, *every)
 	if ctx.Err() != nil {
@@ -243,7 +254,7 @@ func removeOwnPidFile(pidfile string) {
 // needs role driver; every lock, claim and step is a hub command, so one
 // machine holds a member's candidate at a time. Agent stations are
 // dispatched by the hub host's serve.
-func serveJoined(ctx context.Context, dir, control string, once bool, every, tick time.Duration) error {
+func serveJoined(ctx context.Context, dir, control string, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -256,24 +267,99 @@ func serveJoined(ctx context.Context, dir, control string, once bool, every, tic
 	if err != nil {
 		return err
 	}
-	// A joined serve does not re-execute itself: an install step's new
-	// build awaits a reload on the host that runs it.
 	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
+	serviceReady(os.Stdout)
+	return followHub(ctx, store, t, control, once, os.Stdout)
+}
+
+func serviceReady(log io.Writer) {
+	if err := driver.SdNotify("READY=1"); err != nil {
+		fmt.Fprintf(log, "satelle serve: READY=1 to the service manager: %v\n", err)
+	}
+}
+
+func watchdogTicker(getenv func(string) string) (<-chan time.Time, func()) {
+	usec, err := strconv.ParseInt(getenv("WATCHDOG_USEC"), 10, 64)
+	if err != nil || usec <= 0 || getenv("NOTIFY_SOCKET") == "" {
+		return nil, func() {}
+	}
+	t := time.NewTicker(time.Duration(usec) * time.Microsecond / 2)
+	return t.C, t.Stop
+}
+
+func watchdogPing(log io.Writer) {
+	if err := driver.SdNotify("WATCHDOG=1"); err != nil {
+		fmt.Fprintf(log, "watchdog: %v\n", err)
+	}
+}
+
+type sweeper interface {
+	Sweep(context.Context) error
+	Next() time.Time
+}
+
+func followHub(ctx context.Context, store *replica.Store, t sweeper, control string, once bool, log io.Writer) error {
+	if err := store.Sync(ctx, false); err != nil && ctx.Err() == nil {
+		age, _ := store.Age()
+		fmt.Fprintf(log, "satelle serve: %s\n", unreachable(age, err))
+	}
 	if once {
 		return t.Sweep(ctx)
 	}
-	fmt.Printf("satelle serve: joined as %s; driving trains of %s every %s (agent stations are the hub host's)\n", store.Principal, control, every)
+	fmt.Fprintf(log, "satelle serve: joined as %s; driving trains of %s as it follows the hub's head: one long poll on the hub, a sweep when it returns new events or a deadline falls due, no timed pull (agent stations are the hub host's)\n", store.Principal, control)
+	moved := make(chan struct{}, 1)
+	follow, stop := context.WithCancel(ctx)
+	defer stop()
+	go store.Follow(follow, func(f replica.Followed) {
+		if f.Err != nil {
+			fmt.Fprintf(log, "satelle serve: %s; retrying in %s\n", unreachable(f.Age, f.Err), f.Retry)
+		}
+		if f.Moved {
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+		}
+	})
+	alive, stopAlive := watchdogTicker(os.Getenv)
+	defer stopAlive()
 	for {
 		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
-			fmt.Fprintf(os.Stdout, "train: %v\n", err)
+			fmt.Fprintf(log, "train: %v\n", err)
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(every):
+		if alive != nil {
+			watchdogPing(log)
 		}
+		timer := deadline(t.Next())
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-moved:
+				waiting = false
+			case <-timer.C:
+				waiting = false
+			case <-alive:
+				watchdogPing(log)
+			}
+		}
+		timer.Stop()
 	}
+}
+
+func deadline(next time.Time) *time.Timer {
+	if next.IsZero() {
+		timer := time.NewTimer(time.Hour)
+		timer.Stop()
+		return timer
+	}
+	return time.NewTimer(time.Until(next))
+}
+
+func unreachable(age time.Duration, err error) string {
+	return fmt.Sprintf("hub unreachable (replica %s old; commands are refused until it answers): %v", age.Round(time.Second), err)
 }
 
 // digestNow is the digest of the executable at path as it is now, fixed

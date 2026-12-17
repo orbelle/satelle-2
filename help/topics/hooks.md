@@ -5,8 +5,8 @@ MECHANISM
 satelle install writes Satelle's configuration only for the harnesses the applied policy requires: the harness of
 every agent in agents.toml (roster entries are agents) and [orchestrator] harness when satelle.toml sets it. It writes
 repository files only (.claude/settings.json and the like), merging into existing settings. It lists each required
-harness this build cannot configure yet with the story that adds it (agy and grok: harness-03-orchestrator-agy-grok.md;
-pi and cursor: harness-04-orchestrator-pi-cursor.md), writes nothing for a harness outside the set, and refuses
+harness this build cannot configure yet with the story that adds it (pi and cursor:
+harness-04-orchestrator-pi-cursor.md), writes nothing for a harness outside the set, and refuses
 --harness NAME outside it. What it wrote for a harness the policy no longer requires is removed by manifest, as
 uninstall does, by install and by policy apply; hand-written entries stay. For a required harness whose CLI is missing,
 or is not that CLI, it prints the doctor --agents check's line with the vendor's install route and carries on:
@@ -17,7 +17,8 @@ With no applied policy the hooks do three things: context at session start (Sate
 see satelle help), one session.seen record per session, and print no decision (a printed allow would bypass the harness's own
 permission prompts). A missing binary, a crash or a timeout also prints no decision and appends a gap line. With a policy, pre-action refusal covers file-tool writes only (no lease, out of
 scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
-tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence.
+tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence, except at the factory
+boundary (BOUNDARY below), which is refused in every mode.
 
 CONSTITUTION. With an applied policy, the claude SessionStart hook gives Satelle's own lines, then the
 constitution a session of this checkout receives (satelle help constitution): the factory's, then the member's.
@@ -28,7 +29,8 @@ SessionStart delivered context to that session. If the control checkout cannot b
 policy is not read within the hook's budget (3 seconds), the context says so in one line, the hook gives no
 decision and the gap is recorded (hook.gap). A member checkout is found through the factory pointer that satelle
 member add, and every story worktree made from it, leave in its Git directory (satelle-factory.json): its hooks
-give context and record the session, and judge no write.
+give context, record the session and refuse a write outside the factory boundary in every mode (BOUNDARY), and
+judge no scope or lease rule on a write inside it.
 
 CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-start context a harness keeps (a
 number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
@@ -52,6 +54,42 @@ The session bound to a worktree's lease writes inside its station's scope with n
 files are written only by a process story: one bound to a workflow with an apply station whose station scope
 declares the path. .satelle/runtime/ and .git/ are refused to every file tool. Calls no check refuses, and Bash and
 Code Mode, print no decision in either mode: a printed allow would bypass the harness's own permission prompts.
+
+BOUNDARY. A factory's boundary is everything a session started in it may write: the control checkout, each member's
+checkout and worktree root (.satelle/members.local.toml), the factory's runtime and its declared scratch directory
+(scratch = "/abs/path" at the top of members.local.toml, for caches and temporary files); a session's own checkout is
+always inside it. satelle factory doctor --json prints it under "boundary". A file-tool write outside it is refused
+before it happens in every mode, observe included, for every session started in a factory checkout or worktree
+(bound to a story, unbound, or orchestrating), with rule outside-factory, the path and the boundary, and is recorded
+as refused. The boundary is not subject to observe promotion: observe exists to measure a check's false positives on
+work the factory governs before it may stop that work, and a write outside the factory is never such work; it reaches
+another factory or the host, where nothing Satelle records can undo it. An escape does not lift it. Inside the
+boundary every rule above (outside-checkout, protected-path, no-lease, unbound-session, outside-scope) keeps its mode.
+
+Shell writes are confined by the harness and the OS, never by reading the command text. satelle install --harness
+claude, under an applied policy, adds to .claude/settings.json a Satelle-owned sandbox block (sandbox.enabled true,
+sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, relative to the
+project root) and Read denies of the same two paths; it is listed in the manifest, checked for drift and removed by
+uninstall. Harness files committed before this block, still matching their policy, are not drift: they validate, and
+shell containment is reported not enforced until a process story reinstalls and commits them. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
+the runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, each an absolute
+path written //path, the form Claude Code reads as absolute in both sandbox paths and permission rules. Satelle sets
+no network rule: egress is outside the boundary's concern, and the harness's own network settings apply. So git
+clone, git -C, a build or a redirect writing outside the boundary fails in the sandbox, while ls, git log or git show
+on a path outside it still reads. Shell containment is reported enforced only when the sandbox can start (bubblewrap
+and socat on Linux) and the settings the session reads (.claude/settings.json, then .claude/settings.local.json, then
+the launch settings Satelle names in SATELLE_SETTINGS) leave sandbox.enabled true and allowUnsandboxedCommands false.
+Otherwise, or for a harness with no sandbox Satelle can configure (grok, pi, cursor), satelle doctor and the
+session-start context say that shell containment is not enforced and name what would enforce it. The after-action
+tripwire lists the entries beside the boundary's checkouts before and after each shell call (Bash, REPL; reads,
+searches and file tools are not watched) and skips the parent of the scratch directory and the host's temporary
+directories, where other processes create entries all the time; a new entry outside the boundary is recorded (rule
+outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle unpark once a
+person has undone the write), in every mode.
+
+A session started outside every factory (no factory checkout or worktree above its directory) is not governed: its
+hooks find no factory, refuse nothing and record nothing. Host setup and work across factories are done from such a
+session.
 
 PROMOTION. A harness moves to enforce by a process story whose revision sets its mode (SPEC 10.2). satelle validate,
 and so satelle policy apply, refuse that revision until the ledger holds that harness's observe evidence: at least
@@ -109,6 +147,32 @@ harness whose rendering is not built yet (naming its story). satelle doctor repo
 orchestrator file (current, stale or missing; not built yet) and the CLI's state, and configuration Satelle left for
 a harness outside the set.
 
+AGY AND GROK. With agy or grok required, install (or install --harness agy|grok) and policy apply write only runtime
+files, never repository configuration. For agy: .satelle/runtime/harness/REV/agy-orchestrator.json, a settings object
+holding only permissions.allow and permissions.deny in agy's action-rule syntax (deny is the kernel never-list as
+command(...) and read_file(...) rules; allow is the orchestrator's commands above as command(...) rules), with no
+hooks key and no unsandboxed(...) rule, and agy-orchestrator.unenforced.json beside it. satelle orchestrate --harness
+agy runs agy --settings FILE --mode auto --prompt-interactive CONTEXT ARGS, never --dangerously-skip-permissions;
+CONTEXT is the orchestrator context, the facts of its environment, its allow and soft_deny prose and the whole
+never-list. For grok: .satelle/runtime/harness/REV/grok-orchestrator.json, listing deny (the never-list rules, the
+same strings as Claude's), allow (the orchestrator's commands as Bash(...) rules), the rules text (as CONTEXT above)
+and the unenforced entries. satelle orchestrate --harness grok runs grok --permission-mode auto with one --deny per
+deny rule, one --allow per allow rule and --rules TEXT, then ARGS, never --always-approve or bypassPermissions.
+[orchestrator.agy] allow and [orchestrator.grok] allow, in that CLI's own syntax, are appended after the generated
+allow rules.
+
+Neither CLI has a pre-action hook in this build, so a never-list entry no rule expresses (bypassing branch protection
+other than by gh pr merge --admin, production targets and unnamed deploys, deleting projects or cloud resources other
+than by the commands the rules name, secrets beyond .env files, approving as a person) is named as unenforced for that
+CLI by install, orchestrate and doctor, and holds there only by the context text. Orchestrate and doctor also report,
+by path and key, settings that can widen the orchestrator: for agy a workspace .antigravity/settings.json setting
+permissions.allow, toolPermission, agentMode or hooks, or an .agents/hooks.json, in the checkout or above it; for grok
+the checkout's .grok/config.toml [permission] allow or .claude/settings.local.json permissions.allow. For grok they
+warn when the user-level ~/.grok/config.toml (or $GROK_HOME/config.toml) sets [ui] permission_mode to always-approve or
+bypassPermissions, or [ui] yolo, which may override --permission-mode auto; the warning stays until
+.satelle/runtime/harness/grok-mode.json lists the installed grok's version line under flag_wins, which doctor --live
+is to record. Satelle reads these files and never edits them.
+
 FORMAT (.satelle/satelle.toml)
 
 ~~~toml
@@ -124,6 +188,12 @@ context_limit_bytes = 10000
 harness = "claude"
 allow = ["Run `make report` in the control checkout."]
 soft_deny = ["Never edit the release notes by hand."]
+
+[orchestrator.agy]
+allow = ["command(make report)"]
+
+[orchestrator.grok]
+allow = ["Bash(make report)"]
 ~~~
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
@@ -131,13 +201,17 @@ DIAGNOSTICS: a negative hooks.<harness>.context_limit_bytes is an error.
 DIAGNOSTICS: an [orchestrator] harness not in the registry is an error listing the registered names; an
 [orchestrator] allow or soft_deny entry that takes the orchestrator's prose over 8 KB is an error naming the entry
 (orchestrator.allow[N]), as is an allow entry whose backquoted command is on the never-list.
+DIAGNOSTICS: an [orchestrator.agy] or [orchestrator.grok] allow entry that is not a rule in that CLI's syntax, that
+matches a never-list rule, or (for agy) that is an unsandboxed(...) rule, is an error naming the entry
+(orchestrator.agy.allow[N]) and, for a match, the never-list rule.
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
 STATUS IN THIS BUILD: install, uninstall, orchestrate and the Claude hook protocol are built, in observe or enforce
-as the applied policy says; enforce refuses file-tool writes for claude only. Configuration and orchestrator renderings
-for agy and grok arrive with harness-03-orchestrator-agy-grok.md, for pi and cursor with
-harness-04-orchestrator-pi-cursor.md. satelle
+as the applied policy says; enforce refuses file-tool writes for claude only. Orchestrator renderings for agy and
+grok are built; agy and grok have no hooks in this build. Configuration and orchestrator renderings for pi and cursor
+arrive with harness-04-orchestrator-pi-cursor.md. doctor --live does not yet record whether grok's
+--permission-mode flag wins over a user-level always-approve, so that warning stays. satelle
 escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
 hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
 that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story

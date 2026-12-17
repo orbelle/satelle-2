@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
@@ -31,6 +32,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
+	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -65,7 +67,10 @@ type Config struct {
 	OwnerEmail     string // SATELLE_DEV_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
 	Factory        string
+	MCPOrigins     []string // SATELLE_DEV_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	Version        string
 	LongPoll       time.Duration
+	Clients        *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -83,11 +88,14 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
+		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
 	}
 }
+
+const MCPOriginsSetting = "SATELLE_DEV_MCP_ORIGINS"
 
 // Base checks that raw is an origin (scheme, host, optional port; no path,
 // query, fragment or userinfo), HTTPS unless the host is loopback, and
@@ -232,6 +240,14 @@ func New(cfg Config) (_ *Server, err error) {
 			return nil, fmt.Errorf("%s is not set", name)
 		}
 	}
+	var mcpOrigins []string
+	for _, raw := range cfg.MCPOrigins {
+		o, err := origin(MCPOriginsSetting, raw)
+		if err != nil {
+			return nil, err
+		}
+		mcpOrigins = append(mcpOrigins, o)
+	}
 	if cfg.Factory != "" {
 		if err := CheckSlug(cfg.Factory); err != nil {
 			return nil, err
@@ -335,6 +351,7 @@ func New(cfg Config) (_ *Server, err error) {
 		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
+	var pages *factoryPages
 	authn := hub.Chain{store}
 	if cfg.TokenFiles {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
@@ -342,7 +359,7 @@ func New(cfg Config) (_ *Server, err error) {
 	h := hub.Server{
 		Factory:    f,
 		Auth:       authn,
-		Grants:     store,
+		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
@@ -431,6 +448,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Ledger:         ledger,
 		Lease:          lease,
 		Log:            logger,
+		Clients:        cfg.Clients,
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -455,8 +473,9 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
-	pages := &factoryPages{signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
+	pages = &factoryPages{signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
 		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
+	signIn.Factories = pages.personFactories
 	if claim == nil {
 		pages.prime(logger)
 	}
@@ -476,10 +495,15 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
+	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
+	mux.HandleFunc(auth.RegisterPath, signIn.Register)
+	mux.HandleFunc(auth.ConsentPath, signIn.Consent)
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: cmp.Or(cfg.Version, "dev"),
+		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil

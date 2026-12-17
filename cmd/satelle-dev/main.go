@@ -24,7 +24,8 @@ var Version = "dev"
 const usage = "usage: satelle-dev serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-dev version\n" +
 	"configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_CLIENT_SECRET,\n" +
 	"SATELLE_DEV_OIDC_NAMESPACE, SATELLE_DEV_OWNER_EMAIL, SATELLE_DEV_OWNER_PRINCIPAL, SATELLE_DEV_DATABASE_URL (optional: sign-in records in Postgres),\n" +
-	"SATELLE_DEV_SITE_URL (optional: the public site the signed-out page links), SATELLE_DEV_FACTORY (optional: the factory's slug in /f/<slug>)"
+	"SATELLE_DEV_SITE_URL (optional: the public site the signed-out page links), SATELLE_DEV_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
+	"SATELLE_DEV_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp)"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,7 +70,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		return err
 	}
 	cfg := server.FromEnv(getenv)
-	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles = *data, *tokenFiles, *importAuth
+	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles, cfg.Version = *data, *tokenFiles, *importAuth, Version
 	cfg.Log = log.New(stderr, "", log.LstdFlags)
 	srv, err := server.New(cfg)
 	if err != nil {

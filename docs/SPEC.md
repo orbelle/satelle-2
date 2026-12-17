@@ -137,11 +137,19 @@ then printing the principal grants the policy's stations and approval gates need
 factory setup. It refuses where the factory already has a ledger or hub (runtime/ in this checkout or the main worktree,
 hub.local.toml, hub = in satelle.toml). A Satelle 1.x .satelle/ (satelle.toml with [workflows], [hook], [board] or
 [repo] and no name) is recognised, not mistaken for a new host: init and factory setup refuse it (exit 2), factory
-doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove. satelle factory setup prepares the host
-and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
-(--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
-applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
-joining a hub, Git credentials, the service, lingering, policy apply). satelle factory doctor checks the host
+doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove.
+satelle factory setup takes a host from a clone to a running factory in one command, from what the repository
+declares, so an agent can run it: it joins the hub satelle.toml names with the host's sign-in (never a second
+ledger), or on the first host creates the first ledger from the substrate at the control branch, owned by the person
+the host's git identity names, its init event recording which principal ran it; it grants the principals
+satelle.toml's [principals] table declares (each with its kind and roles; validate refuses unknown roles and owner,
+and a change to the table is a reviewed process change), makes the first apply of the control branch, maps or clones
+each member at ROOT/NAME without ever prompting, installs the harness rules, names regenerated harness files with the
+branch-and-pull-request command that commits them (it never pushes to the control branch), and runs the doctor, one
+line per step; a finished step is reported as already done. What only a person can do (sign-in, the driver's device
+grant, Git credentials, the service, lingering) is printed as exact commands. Every session start and satelle serve
+start checks the host and names a failure setup can repair; serve refuses to drive while one would make it dispatch
+into a broken host (no ledger, a member checkout unmapped or gone). satelle factory doctor checks the host
 read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
 command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
 
@@ -278,7 +286,10 @@ keeps hook observations in the chain until it builds the same log.
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
 checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
 rather than folding its own; 22.4, 7.1). The CLI pulls before any command that reads state
-when the replica is older than 2s; satelle tui long-polls (wait=25s). Hooks never pull, except SessionStart, which
+when the replica is older than 2s; satelle tui long-polls (wait=25s), and so does a joined satelle serve, which pulls
+on no timer: it holds one long poll on its hub, applies the reply (events and fold) without a second request, and sweeps
+its trains when the reply holds new events or a deadline it holds falls due; an unreachable hub is retried with backoff
+from 1s to 30s (ledger-03, help/topics/sync.md COST). Hooks never pull, except SessionStart, which
 pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); its result names the new head, so
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
 hub: story branches move through the Git remote, and the hub records revisions.
@@ -320,8 +331,9 @@ the hub and are fetched when a command needs one. This section decides how, and 
 It supersedes sto_0b926efd (ledger-04) and was written by sto_e5082044.
 
 **Today a replica is a full copy.** A join takes GET /v1/snapshot, the whole State with every event; every pull that
-moves the head takes the whole fold and rewrites replica/events.jsonl with every event (replica/disk.go publish); every
-read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
+moves the head takes the whole fold, appends the new events to replica/events.jsonl and replaces snapshot.json, hub.json
+and head, in that order, so a crash between any two loads at the old head or the new one (replica/disk.go advance,
+inspect; ledger-03); every read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
 count differs from its sequence). The hub loads and verifies its whole ledger on every /v1 request (hub/server.go
 ServeHTTP). A replica holds no blobs: nothing calls hub.Client.Blob, and readers that need blob text read the local
 runtime/blobs, so on a joined machine they find none.
@@ -688,7 +700,7 @@ keys, refuses targets under the user's home configuration and refuses to replace
 
 Appendix E gives, per harness, what the pre-action hook sees and its after-action point: shell text and Code Mode's JavaScript source are seen, the paths they write are not (but tool calls a Code Mode script makes through the harness reach hooks again under their usual names: Write, Bash, and so on). doctor --live confirms field names per harness version.
 Hooks do not parse shell or JavaScript for meaning. So **pre-action refusal covers file-tool writes only** (in Code Mode too): no lease,
-outside scope, into .satelle/ or the runtime, into another checkout, or from an unbound session. Shell writes and a Code Mode script's own direct filesystem writes are caught after the fact, as below, or not at all.
+outside scope, into .satelle/ or the runtime, into another checkout, from an unbound session, or outside the factory boundary (9.7, in every mode). Shell writes and a Code Mode script's own direct filesystem writes are caught after the fact, as below, or not at all.
 
 ### 9.2 Wiring comes from the applied policy
 
@@ -701,7 +713,7 @@ hook events within its first minute is a fault with cause hook-silent.
 
 ### 9.3 One fail-open rule
 
-**A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
+**A hook never blocks by failing.** Only an explicit refusal blocks: in enforce mode, or at the factory boundary (9.7) in every mode. A missing binary, a crash,
 a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap.
 What a hook records (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the hub's observation
 log (7), not to the chain, so a hook call costs one appended line, not a ledger rewrite; an enforce refusal on a bound
@@ -735,8 +747,9 @@ Goals state them as hook-dependent.
 - **Main moves only by landing.** An origin/main move without a recorded land is recorded as untracked work and
   raises a correction. Forge branch protection (Level 0) is the preventive control.
 
-Writes by shell, or directly by a Code Mode script, **outside every declared checkout** (home, other repositories) are seen by nothing
-Satelle runs. Only OS isolation stops them; the prototype has none (decision 11). Goals do not claim otherwise.
+Writes by shell, or directly by a Code Mode script, **outside every declared checkout** (home, other repositories) are not
+seen by git status. Only OS isolation stops them: 9.7 confines them with the harness's sandbox where one exists, and the
+tripwire there catches the commonest case it can see, a new entry beside the factory's checkouts.
 
 ### 9.5 Refusal
 
@@ -759,6 +772,10 @@ nothing), removed on uninstall by manifest match only, and bounded (40 allow ent
 naming the station). Nothing is merged across repositories. The fixed never-list is not derived from policy: force push (also +refspec); pushing main (permissions.deny and hard_deny, unconditional: landing merges a pull request, never pushes main); merging into main at a station that names the command (soft_deny prose, since a permission rule cannot name a station); bypassing branch protection; production targets and
 unnamed deploys; deleting remotes or cloud resources; secrets; approving as a person. A station command matching the never-list fails generation, naming the station. Project permissions.allow takes effect only once the user has trusted the workspace (deny applies at once), so allow entries are inert in an untrusted checkout; doctor says so. Other harnesses (A.9): agy
 permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook alone refuses the never-list there.
+For the orchestrator only, agy and Grok get rules in their own mechanism (amended 2026-12-18, sto_f9208b0f): an agy
+settings file of permissions allow and deny, and Grok --deny, --allow and --rules flags, each holding the never-list
+as rules where the CLI's syntax can express it; the entries it cannot are named as unenforced on that CLI until its
+pre-action hook exists.
 doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
 whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
 
@@ -777,6 +794,37 @@ lease, soft_deny keeping satelle serve out of terminals, then [orchestrator] all
 hard_deny and permissions.deny are the worker's, one kernel never-list. satelle orchestrate starts it with
 claude --settings FILE --permission-mode auto in the control checkout, with SATELLE_ROLE=orchestrator; it gives the
 orchestrator no approval, answer or escape power.
+
+### 9.7 The factory boundary
+
+Containment is a property Satelle enforces and reports, never an agent's promise. A factory's **boundary** is the
+control checkout, each member's checkout and worktree root (members.local.toml), the factory's runtime and its declared
+scratch directory (members.local.toml scratch); a session's own checkout is always inside it. Nothing else is
+writable to a factory session. satelle factory doctor --json prints it.
+
+- **File tools.** A write outside the boundary is refused before it happens, rule outside-factory, naming the path and
+  the boundary, and recorded as refused, for every session started in a factory checkout or worktree (bound, unbound
+  or orchestrating). **The boundary is enforced in every mode, observe included, and is not subject to observe
+  promotion or escape**: observe measures a check's false positives on work the factory governs before the check may
+  stop it (10.2); a write outside the factory is never governed work, and it lands in another factory or on the host,
+  where no hold or rollback of this factory undoes it. Inside the boundary scope stays as it is: the rules of 9.1 keep
+  the mode of 10.1.
+- **Shell.** Confined by the harness and the OS, never by parsing command text (9.1). install generates the harness's
+  sandbox settings: for Claude Code a Satelle-owned sandbox block in the committed settings (enabled, no unsandboxed
+  retry, the runtime's credentials unreadable by the sandbox and by the Read tool), part of the drift-checked harness
+  files (A.9), and the host's boundary as the writable paths in the launch settings, written as absolute //paths.
+  Satelle sets no network rule. Reads outside the boundary are not refused.
+- **Where shell writes cannot be confined** (no bubblewrap or socat on the host, sandbox settings not installed or
+  overridden, or a harness with no sandbox Satelle configures), doctor and the session-start context say so and name
+  what would enforce it; containment is reported enforced only from the settings the session reads, never from the
+  host alone. The tripwire lists the entries beside the boundary's checkouts before and after each shell call, never
+  the scratch directory's parent or the host's temporary directories: a new one outside the boundary holds the bound
+  item (obligation containment) in every mode. Only the lease's owner or its dispatcher may send that hold to a hub.
+- **Outside every factory** a session is not governed: Satelle refuses and records nothing. Host setup and work across
+  factories are done from such a session.
+
+Network egress, which remotes a session may push to, macOS and Windows sandboxes and separating sessions from the
+driver's OS user are outside 9.7.
 
 ## 10. Modes, promotion and escape
 

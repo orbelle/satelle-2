@@ -60,8 +60,25 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
-func launchSettingsBytes(rules Rules) ([]byte, error) {
-	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents), "permissions": map[string]any{"deny": rules.Deny}})
+func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
+	return marshal(map[string]any{
+		"autoMode":    rules.AutoMode,
+		"hooks":       handlers(AppliedEvents),
+		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, host.readDeny()))},
+		"sandbox":     host.block(),
+	})
+}
+
+func hostSandbox(root string) (SandboxRules, error) {
+	b, err := LoadBoundary(root, filepath.Join(root, ".satelle", "runtime"))
+	if err != nil {
+		return SandboxRules{}, err
+	}
+	hub, err := policy.LoadHubSettings(root)
+	if err != nil {
+		return SandboxRules{}, err
+	}
+	return HostSandbox(b, hub), nil
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -79,7 +96,11 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	b, err := launchSettingsBytes(rules)
+	host, err := hostSandbox(root)
+	if err != nil {
+		return "", fmt.Errorf("factory boundary: %w", err)
+	}
+	b, err := launchSettingsBytes(rules, host)
 	if err != nil {
 		return "", err
 	}
@@ -129,13 +150,14 @@ type Manifest struct {
 	// (Rules.Digest), empty for a blank install. It is not the revision: the
 	// manifest is committed with the policy it was generated from, and a
 	// commit cannot name itself.
-	Policy  string         `json:"policy"`
-	Hooks   []ManifestHook `json:"hooks"`
-	Allow   []Entry        `json:"allow"`
-	Deny    []string       `json:"deny"`
-	Entries int            `json:"entries"`
-	Bytes   int            `json:"bytes"`
-	Created bool           `json:"created"` // settings.json did not exist before install
+	Policy  string           `json:"policy"`
+	Hooks   []ManifestHook   `json:"hooks"`
+	Allow   []Entry          `json:"allow"`
+	Deny    []string         `json:"deny"`
+	Sandbox *ManifestSandbox `json:"sandbox,omitempty"`
+	Entries int              `json:"entries"`
+	Bytes   int              `json:"bytes"`
+	Created bool             `json:"created"`
 }
 
 type ManifestHook struct {
@@ -228,7 +250,7 @@ func Install(o InstallOptions) (InstallResult, error) {
 	if err != nil {
 		return res, err
 	}
-	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest)
+	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest, true)
 	if err != nil {
 		return res, err
 	}
@@ -275,10 +297,10 @@ type Generated struct {
 // files with the policy they were generated from, and validate and policy
 // apply check them (Drift).
 func Render(settings, manifest []byte, p *policy.Policy) (Generated, error) {
-	return render(settings, manifest, p, SettingsFile, ManifestFile)
+	return render(settings, manifest, p, SettingsFile, ManifestFile, true)
 }
 
-func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string) (Generated, error) {
+func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string, contain bool) (Generated, error) {
 	var g Generated
 	cfg, err := parseSettings(settings, settingsName)
 	if err != nil {
@@ -322,13 +344,25 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			perms["allow"] = append(array(perms["allow"]), e.Rule)
 			m.Allow = append(m.Allow, e)
 		}
-		for _, d := range rules.Deny {
+		deny := slices.Clone(rules.Deny)
+		if contain {
+			deny = append(deny, committedReadDeny...)
+		}
+		for _, d := range deny {
 			if have("deny", d) {
 				g.Skipped = append(g.Skipped, d)
 				continue
 			}
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
+		}
+		if contain {
+			sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(), settingsName)
+			if err != nil {
+				return g, err
+			}
+			m.Sandbox = sb
+			g.Skipped = append(g.Skipped, skipped...)
 		}
 	}
 	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
@@ -362,17 +396,31 @@ func Drift(settings, manifest []byte, p *policy.Policy) (drift []string, checked
 	if m == nil || m.Policy == "" {
 		return nil, false, nil
 	}
-	g, err := Render(settings, manifest, p)
+	drift, err = driftFrom(settings, manifest, p, true)
+	if (err != nil || len(drift) > 0) && m.Sandbox == nil {
+		if before, berr := driftFrom(settings, manifest, p, false); berr == nil && len(before) == 0 {
+			return nil, true, nil
+		}
+	}
 	if err != nil {
 		return nil, true, err
 	}
+	return drift, true, nil
+}
+
+func driftFrom(settings, manifest []byte, p *policy.Policy, contain bool) ([]string, error) {
+	g, err := render(settings, manifest, p, SettingsFile, ManifestFile, contain)
+	if err != nil {
+		return nil, err
+	}
+	var drift []string
 	if !bytes.Equal(g.Settings, settings) {
 		drift = append(drift, SettingsFile)
 	}
 	if !bytes.Equal(g.Manifest, manifest) {
 		drift = append(drift, ManifestFile)
 	}
-	return drift, true, nil
+	return drift, nil
 }
 
 func Uninstall(o InstallOptions) error {
@@ -470,7 +518,7 @@ func parseSettings(b []byte, name string) (map[string]any, error) {
 			return nil, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", name, err)
 		}
 	}
-	for _, k := range []string{"hooks", "permissions"} {
+	for _, k := range []string{"hooks", "permissions", "sandbox"} {
 		if v, ok := cfg[k]; ok {
 			if _, ok := v.(map[string]any); !ok {
 				return nil, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", name, k)
@@ -532,6 +580,7 @@ func strs(v any) []string {
 // removeEntries deletes the manifest's entries by exact match and prunes the
 // containers that become empty.
 func removeEntries(cfg map[string]any, m Manifest) {
+	removeSandbox(cfg, m.Sandbox)
 	if hooks, ok := cfg["hooks"].(map[string]any); ok {
 		for _, h := range m.Hooks {
 			var groups []any

@@ -29,7 +29,7 @@ const (
 
 const fakeClaude = `#!/bin/sh
 case "$1" in --version) echo "2.1.348 (Claude Code)"; exit 0;; esac
-{ for a; do printf 'ARG %s\n' "$a"; done; echo "ROLE=$SATELLE_ROLE"; echo "REV=$SATELLE_ORCHESTRATOR_REVISION"; echo "ITEM=$SATELLE_ITEM"; echo "PWD=$(pwd)"; } > "$FAKE_OUT"
+{ for a; do printf 'ARG %s\n' "$a"; done; echo "ROLE=$SATELLE_ROLE"; echo "REV=$SATELLE_ORCHESTRATOR_REVISION"; echo "ITEM=$SATELLE_ITEM"; echo "PWD=$(pwd)"; echo "SETTINGS=$SATELLE_SETTINGS"; } > "$FAKE_OUT"
 `
 
 const fakeAgy = `#!/bin/sh
@@ -129,8 +129,8 @@ func TestAC2InstallConfiguresOnlyTheRequiredHarnessesAndListsThoseNotBuiltYet(t 
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Registered claude hooks", "harness agy: required, but this build cannot configure it yet; " + kernel.HarnessStoryAgyGrok + " adds it",
-		"harness grok: required, but this build cannot configure it yet; " + kernel.HarnessStoryAgyGrok + " adds it"} {
+	for _, want := range []string{"Registered claude hooks", "Orchestrator rules for agy: " + hook.OrchestratorPathFor(f.repo, f.rev, "agy"),
+		"Orchestrator rules for grok: " + hook.OrchestratorPathFor(f.repo, f.rev, "grok")} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output lacks %q:\n%s", want, out)
 		}
@@ -167,7 +167,8 @@ func TestAC2InstallWritesNothingForClaudeWhenNoAgentUsesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	if f.exists(".claude") || f.exists(hook.ManifestFile) || f.exists(".satelle/runtime/harness") {
+	harness := ".satelle/runtime/harness/" + f.rev + "/"
+	if f.exists(".claude") || f.exists(hook.ManifestFile) || f.exists(harness+kernel.ClaudeOrchestratorFile) || f.exists(harness+"claude-settings.json") {
 		t.Fatalf("install wrote claude configuration for a factory that does not use claude:\n%s", out)
 	}
 	if _, err := f.install("--harness", "claude"); err == nil || !strings.Contains(err.Error(), "harness claude is not required") {
@@ -317,7 +318,7 @@ func TestAC8OrchestrateRunsClaudeWithTheOrchestratorSettingsInTheControlCheckout
 		t.Fatalf("install: %v\n%s", err, out)
 	}
 	t.Setenv("SATELLE_ITEM", "sto_00000001")
-	cmd, err := orchestrator(f.repo, []string{"--", "--resume", "abc"})
+	cmd, err := orchestrator(f.repo, []string{"--", "--resume", "abc"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,12 +330,12 @@ func TestAC8OrchestrateRunsClaudeWithTheOrchestratorSettingsInTheControlCheckout
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{"ARG --settings", "ARG " + f.orchestratorFile(), "ARG --permission-mode", "ARG auto", "ARG --resume", "ARG abc",
-		"ROLE=orchestrator", "REV=" + f.rev, "ITEM=", "PWD=" + f.repo}, "\n") + "\n"
+		"ROLE=orchestrator", "REV=" + f.rev, "ITEM=", "PWD=" + f.repo, "SETTINGS=" + f.orchestratorFile()}, "\n") + "\n"
 	if string(b) != want {
 		t.Fatalf("claude saw:\n%s\nwant:\n%s", b, want)
 	}
 	for _, args := range [][]string{{"--harness", "claude"}, nil} {
-		if _, err := orchestrator(filepath.Join(f.repo, ".satelle"), args); err != nil {
+		if _, err := orchestrator(filepath.Join(f.repo, ".satelle"), args, io.Discard); err != nil {
 			t.Fatalf("orchestrator %v: %v", args, err)
 		}
 	}
@@ -342,11 +343,11 @@ func TestAC8OrchestrateRunsClaudeWithTheOrchestratorSettingsInTheControlCheckout
 
 func TestAC8OrchestrateRefusesWithoutAHarnessWhenClaudeIsNotRequired(t *testing.T) {
 	f := newOrchFactory(t, agyAgent+grokAgent+rosters)
-	if _, err := orchestrator(f.repo, nil); err == nil || !strings.Contains(err.Error(), "claude is not required") || !strings.Contains(err.Error(), "(agy, grok)") {
+	if _, err := orchestrator(f.repo, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "claude is not required") || !strings.Contains(err.Error(), "(agy, grok)") {
 		t.Fatalf("orchestrate with claude not required: %v", err)
 	}
 	f.reapply(agyAgent+grokAgent+rosters, "[orchestrator]\nharness = 'grok'\n")
-	if _, err := orchestrator(f.repo, nil); err == nil || !strings.Contains(err.Error(), "harness grok") || !strings.Contains(err.Error(), kernel.HarnessStoryAgyGrok) {
+	if _, err := orchestrator(f.repo, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "cli grok: grok not found on PATH") {
 		t.Fatalf("orchestrate defaults to [orchestrator] harness: %v", err)
 	}
 }
@@ -357,7 +358,7 @@ func TestAC9OrchestrateRefusesBeforeLaunchingAnything(t *testing.T) {
 	f.cli("agy", fakeAgy)
 	refused := func(args []string, want ...string) {
 		t.Helper()
-		cmd, err := orchestrator(f.repo, args)
+		cmd, err := orchestrator(f.repo, args, io.Discard)
 		if err == nil || cmd != nil {
 			t.Fatalf("orchestrate %v was not refused", args)
 		}
@@ -375,7 +376,6 @@ func TestAC9OrchestrateRefusesBeforeLaunchingAnything(t *testing.T) {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
 	refused([]string{"--harness", "pi"}, "harness pi is not required", "(required: agy, claude)")
-	refused([]string{"--harness", "agy"}, "harness agy", kernel.HarnessStoryAgyGrok)
 	if err := os.WriteFile(f.orchestratorFile(), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +394,7 @@ func TestAC9OrchestrateRefusesBeforeLaunchingAnything(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(blank, ".satelle"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := orchestrator(blank, nil); err == nil || !strings.Contains(err.Error(), "no policy is applied") || !strings.Contains(err.Error(), "run satelle install") {
+	if _, err := orchestrator(blank, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "no policy is applied") || !strings.Contains(err.Error(), "run satelle install") {
 		t.Fatalf("orchestrate without an applied policy: %v", err)
 	}
 }
@@ -439,7 +439,7 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 	}
 	out := doctor()
 	for _, want := range []string{"harnesses required: agy, claude, grok", "harness claude: configuration: orchestrator settings missing", "run satelle install",
-		"harness agy: configuration: not built yet (" + kernel.HarnessStoryAgyGrok + " adds it)", "harness claude: cli claude: claude at " + filepath.Join(f.bin, "claude") + " (2.1.348 (Claude Code))",
+		"harness agy: configuration: orchestrator settings missing for " + short(f.rev), "harness claude: cli claude: claude at " + filepath.Join(f.bin, "claude") + " (2.1.348 (Claude Code))",
 		"harness agy: cli agy: agy at", "harness grok: cli grok: grok not found on PATH; install grok:"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor lacks %q:\n%s", want, out)

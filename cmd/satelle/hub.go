@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"text/tabwriter"
@@ -379,6 +380,10 @@ func grantsCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return refused(err)
 		}
+		if gr.Kind == hub.KindMCP && len(gr.Factories) > 0 {
+			fmt.Printf("removed this factory from grant %s (%s, %s); it keeps %s\n", gr.ID, gr.Principal, gr.Kind, strings.Join(gr.Factories, ", "))
+			return nil
+		}
 		fmt.Printf("revoked grant %s (%s, %s)\n", gr.ID, gr.Principal, gr.Kind)
 		return nil
 	}
@@ -390,9 +395,21 @@ func grantsCommand(ctx context.Context, args []string, g globals) error {
 	return nil
 }
 
+func clientLabel(gr hub.GrantInfo) string {
+	if gr.ClientName != "" {
+		return strings.Join(strings.Fields(gr.ClientName), "_")
+	}
+	return gr.ClientID
+}
+
 func printGrants(w io.Writer, grants []hub.GrantInfo) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tPRINCIPAL\tKIND\tHOST\tCREATED\tLAST USED")
+	mcp := slices.ContainsFunc(grants, func(gr hub.GrantInfo) bool { return gr.Kind == hub.KindMCP })
+	header := "ID\tPRINCIPAL\tKIND\tHOST\tCREATED\tLAST USED"
+	if mcp {
+		header += "\tCLIENT\tFACTORIES\tSCOPE"
+	}
+	fmt.Fprintln(tw, header)
 	stamp := func(t time.Time) string {
 		if t.IsZero() {
 			return "-"
@@ -406,7 +423,11 @@ func printGrants(w io.Writer, grants []hub.GrantInfo) {
 		return s
 	}
 	for _, gr := range grants {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", gr.ID, dash(gr.Principal), gr.Kind, dash(gr.Host), stamp(gr.Created), stamp(gr.LastUsed))
+		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", gr.ID, dash(gr.Principal), gr.Kind, dash(gr.Host), stamp(gr.Created), stamp(gr.LastUsed))
+		if mcp {
+			row += fmt.Sprintf("\t%s\t%s\t%s", dash(clientLabel(gr)), dash(strings.Join(gr.Factories, ",")), dash(strings.ReplaceAll(gr.Scope, " ", ",")))
+		}
+		fmt.Fprintln(tw, row)
 	}
 	tw.Flush()
 }

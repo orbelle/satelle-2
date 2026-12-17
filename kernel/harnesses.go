@@ -19,28 +19,32 @@ type Harness struct {
 type OrchestratorMechanism struct {
 	File    string
 	Args    []string
+	Syntax  RuleSyntax
 	Pending string
 }
 
 func (h Harness) Built() bool { return h.Orchestrator.Pending == "" }
 
 const (
-	HarnessStoryAgyGrok    = "harness-03-orchestrator-agy-grok.md"
 	HarnessStoryPiCursor   = "harness-04-orchestrator-pi-cursor.md"
 	ClaudeOrchestratorFile = "claude-orchestrator.json"
+	AgyOrchestratorFile    = "agy-orchestrator.json"
+	GrokOrchestratorFile   = "grok-orchestrator.json"
 )
 
 var Harnesses = []Harness{
 	{Name: "claude", Program: "claude", IdentityFlag: "--version", Identity: regexp.MustCompile(`\(Claude Code\)`),
 		Install: "curl -fsSL https://claude.ai/install.sh | bash (https://docs.anthropic.com/en/docs/claude-code/setup)",
 		SignIn:  "claude auth login", Hooks: true,
-		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}}},
+		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Syntax: ClaudeSyntax, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}}},
 	{Name: "agy", Program: "agy", IdentityFlag: "--help", Identity: regexp.MustCompile(`^Usage of agy:`),
 		Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash (https://antigravity.google/docs/cli/install)",
-		SignIn:  "agy login", Orchestrator: OrchestratorMechanism{Pending: HarnessStoryAgyGrok}},
+		SignIn:  "agy login", Orchestrator: OrchestratorMechanism{File: AgyOrchestratorFile, Syntax: AgySyntax,
+			Args: []string{"--settings", "{settings}", "--mode", "auto", "--prompt-interactive", "{context}"}}},
 	{Name: "grok", Program: "grok", IdentityFlag: "--version", Identity: regexp.MustCompile(`^grok \d`),
 		Install: "curl -fsSL https://x.ai/cli/install.sh | bash (https://docs.x.ai/build/overview)",
-		SignIn:  "grok login", Orchestrator: OrchestratorMechanism{Pending: HarnessStoryAgyGrok}},
+		SignIn:  "grok login", Orchestrator: OrchestratorMechanism{File: GrokOrchestratorFile, Syntax: ClaudeSyntax,
+			Args: []string{"--permission-mode", "auto", "{rules}"}}},
 	{Name: "pi", Program: "pi", IdentityFlag: "--help", Identity: regexp.MustCompile(`^pi - AI coding assistant`),
 		Install: "npm install -g @mariozechner/pi-coding-agent",
 		SignIn:  "pi auth login PROVIDER", Orchestrator: OrchestratorMechanism{Pending: HarnessStoryPiCursor}},
@@ -66,9 +70,25 @@ func HarnessNames() []string {
 }
 
 type Orchestrator struct {
-	Harness  string   `toml:"harness" json:",omitempty"`
-	Allow    []string `toml:"allow" json:",omitempty"`
-	SoftDeny []string `toml:"soft_deny" json:",omitempty"`
+	Harness  string       `toml:"harness" json:",omitempty"`
+	Allow    []string     `toml:"allow" json:",omitempty"`
+	SoftDeny []string     `toml:"soft_deny" json:",omitempty"`
+	Agy      HarnessRules `toml:"agy" json:",omitzero"`
+	Grok     HarnessRules `toml:"grok" json:",omitzero"`
+}
+
+type HarnessRules struct {
+	Allow []string `toml:"allow" json:",omitempty"`
+}
+
+func (o Orchestrator) RulesFor(harness string) HarnessRules {
+	switch harness {
+	case "agy":
+		return o.Agy
+	case "grok":
+		return o.Grok
+	}
+	return HarnessRules{}
 }
 
 func (p Process) RequiredHarnesses() []string {
