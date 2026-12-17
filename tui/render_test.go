@@ -341,3 +341,17 @@ func TestAC7QueuedLineWrapsSoEverySlotHolderIsShown(t *testing.T) {
 		}
 	}
 }
+
+func TestAC4StatusGivesAQueueWaitsResourceAndBusySlotsWhole(t *testing.T) {
+	f := fixture()
+	wait := "unit: queue on go-test, 4 of 4 slots busy"
+	f.Stories[2].Waiting = &wait
+	out := strings.Join(Render(f, View{}, 80, 0), "\n")
+	if !strings.Contains(out, "\n    waits: unit: queue on go-test, 4 of 4 slots busy\n") {
+		t.Fatalf("AC4: status lacks the whole queue wait:\n%s", out)
+	}
+	short := fixture()
+	if out := strings.Join(Render(short, View{}, 80, 0), "\n"); strings.Contains(out, "waits:") {
+		t.Fatalf("a wait that fits its line is repeated:\n%s", out)
+	}
+}

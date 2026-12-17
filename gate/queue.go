@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -188,7 +189,38 @@ func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File,
 
 // AcquireResourceTicket takes resource's slot (the default host check slot
 // when resource is empty) for ticket t, bounded by wait (a non-positive wait
-// bounds only by ctx).
+// bounds only by ctx). The resource admits one run at a time.
+func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait time.Duration) (*os.File, error) {
+	return AcquireSlot(ctx, resource, 1, t, wait)
+}
+
+// QueueWaitError is a queue wait (errors.Is ErrQueueWait): the resource's
+// slots stayed busy past the wait bound. It names the resource and how many
+// of its slots were busy when the waiter gave up.
+type QueueWaitError struct {
+	Resource       string
+	Busy, Capacity int
+	Wait           time.Duration
+	Path           string
+}
+
+func (e *QueueWaitError) Error() string {
+	return fmt.Sprintf("%s: waited %s for %s (%s)", ErrQueueWait, e.Wait, e.Path, e.Slots())
+}
+
+func (e *QueueWaitError) Unwrap() error { return ErrQueueWait }
+
+// Slots is the resource and its busy slots in the ledger's terms.
+func (e *QueueWaitError) Slots() factory.Slots {
+	return factory.Slots{Resource: e.Resource, Busy: e.Busy, Capacity: e.Capacity}
+}
+
+// AcquireSlot takes one of the capacity slots of resource (the default host
+// check slot when resource is empty) for ticket t, bounded by wait (a
+// non-positive wait bounds only by ctx). The first capacity live waiters in
+// service order run at once; the next waits until one of them closes its
+// handle or its process ends. A capacity below one is one; above
+// kernel.MaxCapacity it is that bound.
 //
 // Waiters are served in order, not by whoever polls first: each takes a
 // ticket in the queue directory beside the slot's lock (gate.lock.queue,
@@ -197,7 +229,7 @@ func AcquireTicket(ctx context.Context, t Ticket, wait time.Duration) (*os.File,
 // may take the slot. A waiter holds a lock on its own ticket while it waits,
 // so a ticket whose waiter was cancelled or whose process exited is seen as
 // stale and removed, and the next live waiter goes ahead without stalling.
-func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait time.Duration) (*os.File, error) {
+func AcquireSlot(ctx context.Context, resource string, capacity int, t Ticket, wait time.Duration) (*os.File, error) {
 	// A cancelled waiter neither queues nor takes the slot.
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -209,12 +241,9 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	q := slotQueue(path)
+	capacity = kernel.Gate{Capacity: capacity}.Slots()
+	q := slotQueue(path, capacity)
 	if err := os.MkdirAll(q.dir, 0700); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
 		return nil, err
 	}
 	var deadline <-chan time.Time
@@ -225,7 +254,6 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	}
 	mine, err := q.enqueue(ctx, t)
 	if err != nil {
-		file.Close()
 		return nil, err
 	}
 	if queued := queuedOf(ctx); queued != nil {
@@ -236,16 +264,14 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 		// cancellation fire together may pick the poll.
 		if err := ctx.Err(); err != nil {
 			q.leave(mine, false)
-			file.Close()
 			return nil, err
 		}
-		ok, err := q.take(ctx, mine, t, file)
+		file, err := q.take(ctx, mine, t)
 		if err != nil {
 			q.leave(mine, false)
-			file.Close()
 			return nil, err
 		}
-		if ok {
+		if file != nil {
 			if err := ctx.Err(); err != nil {
 				// Cancelled while taking it: its ticket is already
 				// removed, so closing the file hands the slot on.
@@ -257,12 +283,15 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 		select {
 		case <-ctx.Done():
 			q.leave(mine, false)
-			file.Close()
 			return nil, ctx.Err()
 		case <-deadline:
 			q.leave(mine, t.Key != "")
-			file.Close()
-			return nil, fmt.Errorf("%w: waited %s for %s", ErrQueueWait, wait, path)
+			var held []Holder
+			_ = q.locked(context.Background(), func() (err error) {
+				held, err = q.busy()
+				return err
+			})
+			return nil, &QueueWaitError{Resource: resource, Busy: len(held), Capacity: capacity, Wait: wait, Path: path}
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
@@ -344,13 +373,23 @@ func acquireAny(ctx context.Context, paths []string, wait time.Duration) (*os.Fi
 	return nil, ctx.Err()
 }
 
-// queue is the ticket directory of one slot, the lock guarding it, the slot
-// itself and the record of who holds it.
-type queue struct{ dir, mutex, slot, holder string }
-
-func slotQueue(path string) queue {
-	return queue{dir: path + ".queue", mutex: path + ".queue.lock", slot: path, holder: path + ".holder"}
+// queue is the ticket directory of one resource, the lock guarding it and
+// the resource's slot files: path itself, then path.1 ... for a capacity
+// above one. Each slot's holder is recorded beside it (SLOT.holder).
+type queue struct {
+	dir, mutex string
+	slots      []string
 }
+
+func slotQueue(path string, capacity int) queue {
+	q := queue{dir: path + ".queue", mutex: path + ".queue.lock", slots: []string{path}}
+	for i := 1; i < capacity; i++ {
+		q.slots = append(q.slots, fmt.Sprintf("%s.%d", path, i))
+	}
+	return q
+}
+
+func holderPath(slot string) string { return slot + ".holder" }
 
 // ticket is a waiter's place: its file (locked while its waiter waits).
 type ticket struct {
@@ -469,27 +508,29 @@ func (q queue) enqueue(ctx context.Context, t Ticket) (*ticket, error) {
 	return mine, err
 }
 
-// take reports whether mine is the first live ticket and took the slot.
+// take returns a slot when mine is among the first live tickets and a slot
+// is free for it: the waiters ahead of it take the free slots first.
 // Stale tickets ahead of it are removed; kept places ahead of it are
 // skipped, unless they are of a higher class than t's: those it waits
 // behind, as it would behind their waiters.
-func (q queue) take(ctx context.Context, mine *ticket, t Ticket, slot *os.File) (bool, error) {
-	took := false
+func (q queue) take(ctx context.Context, mine *ticket, t Ticket) (*os.File, error) {
+	var took *os.File
 	err := q.locked(ctx, func() error {
 		names, err := q.list()
 		if err != nil {
 			return err
 		}
+		ahead := 0
 		for _, n := range names {
 			name := n.String()
 			if name == mine.name {
-				ok, err := tryLock(slot)
-				if err != nil || !ok {
+				slot, at, err := q.free(ahead)
+				if err != nil || slot == nil {
 					return err
 				}
-				took = true
+				took = slot
 				mine.file.Close()
-				q.hold(t)
+				q.hold(at, t)
 				return os.Remove(filepath.Join(q.dir, name))
 			}
 			f, free, err := q.claim(name)
@@ -497,7 +538,10 @@ func (q queue) take(ctx context.Context, mine *ticket, t Ticket, slot *os.File) 
 				return err
 			}
 			if !free {
-				return nil // a live waiter is ahead
+				if ahead++; ahead >= len(q.slots) {
+					return nil // as many live waiters ahead as slots
+				}
+				continue
 			}
 			// Its waiter is gone: a place kept within QueueKeep is skipped,
 			// any other ticket (cancelled, crashed, expired) is removed.
@@ -505,7 +549,10 @@ func (q queue) take(ctx context.Context, mine *ticket, t Ticket, slot *os.File) 
 			f.Close()
 			if time.Now().Before(kept) {
 				if n.class > t.Priority {
-					return nil // a higher class keeps this place: wait behind it
+					// A higher class keeps this place: wait behind it.
+					if ahead++; ahead >= len(q.slots) {
+						return nil
+					}
 				}
 				continue
 			}
@@ -522,6 +569,73 @@ func (q queue) take(ctx context.Context, mine *ticket, t Ticket, slot *os.File) 
 		return nil
 	})
 	return took, err
+}
+
+// free takes a free slot when more are free than the ahead waiters before
+// it will take, returning it locked with its index (nil when none is left
+// for it). The caller holds the queue lock.
+func (q queue) free(ahead int) (*os.File, int, error) {
+	var free []*os.File
+	var at []int
+	closeAll := func(fs []*os.File) {
+		for _, f := range fs {
+			f.Close()
+		}
+	}
+	for i, path := range q.slots {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			closeAll(free)
+			return nil, 0, err
+		}
+		ok, err := tryLock(f)
+		if err != nil || !ok {
+			f.Close()
+			if err != nil {
+				closeAll(free)
+				return nil, 0, err
+			}
+			continue
+		}
+		free, at = append(free, f), append(at, i)
+	}
+	if len(free) <= ahead {
+		closeAll(free)
+		return nil, 0, nil
+	}
+	closeAll(free[1:])
+	return free[0], at[0], nil
+}
+
+// busy lists the holders of q's taken slots in slot order. A slot taken
+// outside the queue (no record) is held by an unknown waiter. The caller
+// holds the queue lock, so looking never makes a slot seem taken to a
+// waiter that tries it at the same moment.
+func (q queue) busy() ([]Holder, error) {
+	var out []Holder
+	for _, path := range q.slots {
+		f, err := os.OpenFile(path, os.O_RDWR, 0600)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		ok, err := tryLock(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			continue
+		}
+		var h Holder
+		if b, err := os.ReadFile(holderPath(path)); err == nil {
+			_ = json.Unmarshal(b, &h)
+		}
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 // renew re-creates a lost ticket at the back of the queue. The caller holds
@@ -586,7 +700,7 @@ func Reserve(ctx context.Context, resource string, t Ticket) error {
 	if err != nil {
 		return err
 	}
-	q := slotQueue(path)
+	q := slotQueue(path, 1)
 	if err := os.MkdirAll(q.dir, 0700); err != nil {
 		return err
 	}
@@ -647,7 +761,7 @@ func Forget(ctx context.Context, resource, key string) error {
 	if err != nil {
 		return err
 	}
-	q := slotQueue(path)
+	q := slotQueue(path, 1)
 	digest := keyDigest(key)
 	err = q.locked(context.Background(), func() error {
 		names, err := q.list()
@@ -698,46 +812,42 @@ func (h Holder) String() string {
 	return fmt.Sprintf("%s (%s class, since %s)", who, class, h.Since.UTC().Format(time.RFC3339))
 }
 
-// hold records t as the slot's holder. The record is advisory: SlotHolder
-// trusts it only while the slot is taken.
-func (q queue) hold(t Ticket) {
+// hold records t as the holder of slot at. The record is advisory:
+// SlotHolders trusts it only while the slot is taken.
+func (q queue) hold(at int, t Ticket) {
 	b, _ := json.Marshal(Holder{Priority: t.Priority, Key: t.Key, PID: os.Getpid(), Since: time.Now().UTC()})
-	_ = os.WriteFile(q.holder, b, 0600)
+	_ = os.WriteFile(holderPath(q.slots[at]), b, 0600)
 }
 
 // SlotHolder reports who holds resource's slot (the default host check
 // slot when resource is empty): false when it is free. A slot taken
 // outside the queue (no record) is held by an unknown waiter.
 func SlotHolder(ctx context.Context, resource string) (Holder, bool, error) {
+	held, err := SlotHolders(ctx, resource, 1)
+	if err != nil || len(held) == 0 {
+		return Holder{}, false, err
+	}
+	return held[0], true, nil
+}
+
+// SlotHolders lists who holds the busy slots of resource with capacity
+// slots (the default host check slot when resource is empty), in slot
+// order: none when every slot is free.
+func SlotHolders(ctx context.Context, resource string, capacity int) ([]Holder, error) {
 	path, err := resourceLockPath(ctx, resource)
 	if err != nil {
-		return Holder{}, false, err
+		return nil, err
 	}
-	q := slotQueue(path)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return Holder{}, false, nil
+		return nil, nil
 	}
-	held := false
-	// Under the queue lock, so this look never makes the slot seem taken
-	// to a waiter that tries it at the same moment.
-	err = q.locked(context.Background(), func() error {
-		f, err := os.OpenFile(path, os.O_RDWR, 0600)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		ok, err := tryLock(f)
-		held = err == nil && !ok
+	q := slotQueue(path, kernel.Gate{Capacity: capacity}.Slots())
+	var held []Holder
+	err = q.locked(context.Background(), func() (err error) {
+		held, err = q.busy()
 		return err
 	})
-	if err != nil || !held {
-		return Holder{}, false, err
-	}
-	var h Holder
-	if b, err := os.ReadFile(q.holder); err == nil {
-		_ = json.Unmarshal(b, &h)
-	}
-	return h, true, nil
+	return held, err
 }
 
 // Queued is one ticket in a slot's queue: its class, its place (arrival
@@ -762,7 +872,7 @@ func Queue(ctx context.Context, resource string) ([]Queued, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := slotQueue(path)
+	q := slotQueue(path, 1)
 	var out []Queued
 	err = q.locked(context.Background(), func() error {
 		names, err := q.list()

@@ -162,6 +162,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
 			}
+			if w := e.story.Waiting; w != nil && clip(*w, waitClip) != clean(*w) {
+				body = append(body, wrap("    waits: "+*w, width)...)
+			}
 			if q := e.story.Queue; q != "" {
 				body = append(body, wrapList("    queued: "+q, width, "      ")...)
 			}
@@ -384,13 +387,17 @@ func who(s frame.Story) string {
 	return name
 }
 
+// waitClip is the width of a story line's waiting reason; a longer one is
+// given whole on a waits line below it.
+const waitClip = 16
+
 func storyLine(s frame.Story) string {
 	info := clip(who(s), 12)
 	if s.Who != nil && s.Who.Session != "" {
 		info += fmt.Sprintf(" %.4s", s.Who.Session)
 	}
 	if s.Waiting != nil {
-		info += " " + clip(*s.Waiting, 16)
+		info += " " + clip(*s.Waiting, waitClip)
 	}
 	if s.Obligation != "" {
 		info += " " + clip(s.Obligation, 16)

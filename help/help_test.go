@@ -622,3 +622,17 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestAC6HelpGatesDocumentsCapacity(t *testing.T) {
+	gates, ok := Lookup("gates")
+	if !ok {
+		t.Fatal("no topic gates")
+	}
+	for _, want := range []string{`resource = "go-test", capacity = 4`, "capacity = N (1 to 16, beside resource)",
+		"the first N waiters run at", "gates.<name>.capacity", "capacity without resource", "whose process dies frees its slot",
+		"queue on go-test, 4 of 4 slots busy"} {
+		if !strings.Contains(gates.Body, want) {
+			t.Errorf("AC6: help gates lacks %q", want)
+		}
+	}
+}

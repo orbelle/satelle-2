@@ -904,6 +904,10 @@ func (x *step) testedWait(results []factory.CheckResult, r factory.CheckResult) 
 		return err
 	}
 	x.t.logf("%s", stepLine(x.it.ID, x.it.Station, step))
+	if r.Slots != nil {
+		x.t.logf("%s: waits at %s: gate %s waits (%s on %s)", x.it.ID, x.it.Station, r.Gate, r.Cause, r.Slots)
+		return nil
+	}
 	x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
 	return nil
 }
@@ -1146,6 +1150,9 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 		}
 	}
 	why := fmt.Sprintf("the probe without %s waits: gate %s: %s", story, w.Gate, cmp.Or(w.Cause, "no cause given"))
+	if w.Slots != nil {
+		why += " on " + w.Slots.String()
+	}
 	since := time.Time{}
 	if cw := x.it.CheckWait; cw != nil && cw.Gate == "" && cw.Cause == "isolate" && x.it.Train.Probing == story {
 		since = cw.Since
@@ -1162,10 +1169,15 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 		return false, nil
 	}
 	holder := "nobody (the slot was free when looked at)"
-	if h, held, err := gate.SlotHolder(x.ctx, x.pol.Gates[w.Gate].Resource); err != nil {
+	def := x.pol.Gates[w.Gate]
+	if held, err := gate.SlotHolders(x.ctx, def.Resource, def.Slots()); err != nil {
 		holder = "unknown: " + err.Error()
-	} else if held {
-		holder = h.String()
+	} else if len(held) > 0 {
+		names := make([]string, len(held))
+		for i, h := range held {
+			names[i] = h.String()
+		}
+		holder = strings.Join(names, "; ")
 	}
 	starved := factory.TrainStep{Step: factory.StepStarved, Story: story, Holder: holder,
 		Why: fmt.Sprintf("the probe without %s has waited %s for the gate slot, past its gates' timeout %s, with no result; the slot is held by %s", story, waited.Round(time.Second), timeout, holder)}

@@ -390,13 +390,7 @@ func Build(s *factory.State, set Settings) Frame {
 			row.Rejections += n
 		}
 		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-			reason := w.Cause
-			if w.Gate != "" { // a gate's wait; a driver wait names no gate
-				reason = w.Gate + ": " + w.Cause
-			}
-			if w.Reset != "" {
-				reason += " until " + w.Reset
-			}
+			reason := w.Reason()
 			row.State, row.Waiting = "waiting", &reason
 		}
 		f.Stories = append(f.Stories, row)
