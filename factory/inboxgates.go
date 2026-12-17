@@ -163,7 +163,7 @@ func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
 		held := map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds, "revision": it.InboxRevision(),
 			"sha256": it.SourceDigest, "workflow": workflow, "station": flow.Start}
 		it.Hold = &Hold{Obligation: InboxRounds, Evidence: mustJSON(held),
-			Recovery: fmt.Sprintf("satelle resume %s --why REASON (a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
+			Recovery: fmt.Sprintf("satelle resume %s --why REASON (role orchestrator, or a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
 		s.record("satelle", OpHold, it.ID, "", it.Hold.Evidence)
 	}
 	return false
