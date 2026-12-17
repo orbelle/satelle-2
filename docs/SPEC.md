@@ -4695,8 +4695,8 @@ station, the approved revision):
 
 **The interface.** One Go interface in a new package forge, with two implementations, forge/github (REST and GraphQL)
 and forge/azuredevops (REST, api-version 7.1). The driver alone imports it; satelle-server imports no forge package,
-and the binary-boundary test (integration/satelle_dev_contract_test.go) adds it to the packages satelle-dev may not
-import.
+and the binary-boundary test (integration/satelle_server_contract_test.go) adds it to the packages satelle-server may
+not import.
 
 ```go
 type Forge interface {
