@@ -13,6 +13,7 @@ import (
 var ErrJoinedReplica = errors.New("joined replica: the ledger is the hub's; submit the command to the hub over /v1")
 
 func refuseJoined(dir string) error {
+	dir = filepath.Clean(dir)
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return ErrJoinedReplica
 	}

@@ -58,6 +58,8 @@ func (f *Factory) RecordLate(actor string, o Observation) error {
 	run := f.read
 	if dir == "" || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
 		run = f.update // it may stay in the chain
+	} else if err := f.logReady(); err != nil {
+		return err
 	}
 	return run(func(s *State) error {
 		if _, ok := s.Authority[actor]; !ok {

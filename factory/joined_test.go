@@ -13,12 +13,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-var writeRoots = []string{"Factory.update", "Factory.locked", "Factory.logReady", "createState", "createIn"}
+var writeRoots = []string{"Factory.update", "Factory.locked", "Factory.logReady", "Factory.observeInLog", "Factory.recordLateInLog", "createState", "createIn"}
 
 func receiverType(fn *ast.FuncDecl) (string, string) {
 	if fn.Recv == nil || len(fn.Recv.List) == 0 {
@@ -72,16 +73,14 @@ func factoryWriteMethods(t *testing.T) []string {
 			}
 			out := map[string]bool{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				switch fun := call.Fun.(type) {
-				case *ast.Ident:
-					out[fun.Name] = true
+				switch n := n.(type) {
+				case *ast.CallExpr:
+					if fun, ok := n.Fun.(*ast.Ident); ok {
+						out[fun.Name] = true
+					}
 				case *ast.SelectorExpr:
-					if x, ok := fun.X.(*ast.Ident); ok && recv != "" && x.Name == recv {
-						out[recvType+"."+fun.Sel.Name] = true
+					if x, ok := n.X.(*ast.Ident); ok && recv != "" && x.Name == recv {
+						out[recvType+"."+n.Sel.Name] = true
 					}
 				}
 				return true
@@ -158,10 +157,11 @@ var (
 		"ClassifyObservation":  {"bob", "obs", "fp"},
 		"CloseStory":           {"bob", "sto_00000000", commit, "landed"},
 		"NewStory":             {"bob", StoryFile{Title: "forged"}},
-		"Observe":              {OpWouldRefuse, "sto_00000000", map[string]string{"why": "x"}, false},
+		"Observe":              {OpWouldRefuse, "sto_00000000", map[string]string{"why": "x", "harness": "claude"}, false},
 		"RecordDone":           {"bob", "sto_00000000", commit},
 		"RecordEscape":         {"bob", Escape{Scope: "all", Reason: "x", Until: "2099-01-01T00:00:00Z"}},
 		"RecordFault":          {"bob", "sto_00000000", FaultReport{Gate: "unit"}},
+		"RecordLate":           {"bob", lateObservation(OpHookRun, `{"x":1}`)},
 		"RecordLanding":        {"bob", "sto_00000000", uint64(1), commit},
 		"RecordRebase":         {(*State)(nil), "sto_00000000", Rebase{Revision: commit, Base: commit, Main: commit}},
 		"RecordRebaseConflict": {(*State)(nil), "sto_00000000", RebaseConflict{Output: "sha256:" + hex64}},
@@ -170,6 +170,19 @@ var (
 		"Upgraded":             {"bob", Upgrade{To: hex64}},
 	}
 )
+
+func lateObservation(op, evidence string) Observation {
+	return Observation{ID: "obs_late", Op: op, Item: "sto_00000000", At: time.Now(), Evidence: []byte(evidence)}
+}
+
+func obsLogBytes(t *testing.T, f *Factory) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.Dir, "observations", obsLogFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return b
+}
 
 func callWrite(m reflect.Value, args []any) (err error) {
 	defer func() {
@@ -207,6 +220,7 @@ func TestAC2JoinedReplicaRefusesEveryFactoryWrite(t *testing.T) {
 	}
 	for _, how := range []string{"replica", "hub.local.toml"} {
 		f, before := joinedCheckout(t, how)
+		obsBefore := obsLogBytes(t, f)
 		for _, name := range methods {
 			m := reflect.ValueOf(f).MethodByName(name)
 			if !m.IsValid() {
@@ -219,6 +233,9 @@ func TestAC2JoinedReplicaRefusesEveryFactoryWrite(t *testing.T) {
 			after, err := os.ReadFile(filepath.Join(f.Dir, "state.json"))
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatalf("AC2: %s: %s changed the local ledger: %v", how, name, err)
+			}
+			if !bytes.Equal(obsBefore, obsLogBytes(t, f)) {
+				t.Fatalf("AC2: %s: %s wrote the local observation log", how, name)
 			}
 		}
 	}
@@ -263,5 +280,54 @@ func TestAC2UnjoinedLocalLedgerStillWrites(t *testing.T) {
 	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(), revA, nil)); err != nil {
 		t.Fatalf("AC2: a local hub with no hub named is its own hub: %v", err)
+	}
+}
+
+func TestAC2JoinedReplicaRefusesHookObservationsOnBothPaths(t *testing.T) {
+	for _, how := range []string{"replica", "hub.local.toml"} {
+		f, before := joinedCheckout(t, how)
+		obsBefore := obsLogBytes(t, f)
+		writes := map[string]func() error{
+			"Observe logged": func() error {
+				_, err := f.Observe(OpWouldRefuse, "sto_00000000", map[string]string{"harness": "claude"}, false)
+				return err
+			},
+			"Observe chained": func() error {
+				_, err := f.Observe(OpWouldRefuse, "sto_00000000", map[string]string{"why": "x"}, false)
+				return err
+			},
+			"RecordLate logged":  func() error { return f.RecordLate("bob", lateObservation(OpHookRun, `{"x":1}`)) },
+			"RecordLate harness": func() error { return f.RecordLate("bob", lateObservation(OpWouldRefuse, `{"harness":"claude"}`)) },
+			"RecordLate chained": func() error { return f.RecordLate("bob", lateObservation(OpWouldRefuse, `{"why":"x"}`)) },
+			"RecordLate refused": func() error { return f.RecordLate("bob", lateObservation(OpRefused, `{"why":"x"}`)) },
+		}
+		for name, write := range writes {
+			if err := write(); !errors.Is(err, ErrJoinedReplica) {
+				t.Errorf("AC2: %s: %s on a joined checkout: %v, want ErrJoinedReplica", how, name, err)
+			}
+			after, err := os.ReadFile(filepath.Join(f.Dir, "state.json"))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("AC2: %s: %s changed the local ledger: %v", how, name, err)
+			}
+			if !bytes.Equal(obsBefore, obsLogBytes(t, f)) {
+				t.Fatalf("AC2: %s: %s wrote the local observation log", how, name)
+			}
+		}
+	}
+}
+
+func TestAC2JoinedReplicaFoundThroughATrailingSlash(t *testing.T) {
+	parent := testutil.TempDir(t)
+	dir := filepath.Join(parent, "runtime")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "hub.local.toml"), []byte("Hub = 'https://hub.example'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{dir, dir + string(filepath.Separator), dir + string(filepath.Separator) + "."} {
+		if err := refuseJoined(d); !errors.Is(err, ErrJoinedReplica) {
+			t.Errorf("AC2: refuseJoined(%q): %v, want ErrJoinedReplica", d, err)
+		}
 	}
 }
