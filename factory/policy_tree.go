@@ -10,7 +10,7 @@ import (
 // ApplyPolicyTree carries an uploaded manifest through the same transaction
 // as a direct or station apply. The hub guard additionally requires an owner.
 func (f *Factory) ApplyPolicyTree(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
-	return f.applyPolicy(actor, via, epoch, branch, load, tree)
+	return f.applyPolicy(actor, ApplyRequest{Via: via, Epoch: epoch, Branch: branch, Tree: tree}, load, false)
 }
 
 // A commit can recur (including after a rollback). Never let an upload

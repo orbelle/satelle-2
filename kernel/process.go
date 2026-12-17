@@ -103,7 +103,8 @@ type Driver struct {
 	// compare with the build the driver runs. Unset, the member whose
 	// checkout on this host holds the build's commit (or that the last
 	// landed release candidate landed on) is compared.
-	Member string `toml:"member" json:",omitempty"`
+	Member    string `toml:"member" json:",omitempty"`
+	ApplyWait string `toml:"apply_wait" json:",omitempty"`
 	// Health is the health window of a binary reload (a Go duration,
 	// default DefaultHealth): the re-executed build must complete three
 	// sweeps that reach the hub within it, or it exits with status 75 and
@@ -181,6 +182,24 @@ func (d Driver) ReviewLimit() int {
 		return d.MaxReviewers
 	}
 	return DefaultMaxReviewers
+}
+
+const DefaultApplyWait = 30 * time.Minute
+
+func (d Driver) ApplyLimit() time.Duration {
+	if limit, err := ParseWindow(d.ApplyWait); err == nil && limit > 0 {
+		return limit
+	}
+	return DefaultApplyWait
+}
+
+func (d Driver) diagnoseApplyWait() Diagnostics {
+	if _, err := ParseWindow(d.ApplyWait); err != nil {
+		return Diagnostics{diagnostic(repoFile, "driver.apply_wait", fmt.Sprintf("malformed apply_wait %q", d.ApplyWait),
+			"a pending policy apply raises its andon only after the default 30m",
+			"set apply_wait to a positive count and a unit d, h or m (for example apply_wait = \"30m\")")}
+	}
+	return nil
 }
 
 // The driver's Git identity when [driver] declares none.

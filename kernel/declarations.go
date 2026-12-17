@@ -110,6 +110,7 @@ func (p Process) declarations() Diagnostics {
 	out = append(out, p.diagnoseUnavailable()...)
 	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
+	out = append(out, p.Driver.diagnoseApplyWait()...)
 	out = append(out, p.diagnoseDriverReload()...)
 	out = append(out, p.DiagnosePrincipals()...)
 	for _, name := range names(p.Rosters) {
