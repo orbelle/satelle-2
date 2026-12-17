@@ -55,6 +55,15 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
       (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
       (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
+    [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
+      flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
+      default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
+      principals only: an agent's satelle story new at or above the limit raises nothing, exits 2 naming the limit
+      and the count, records flow.deferred (the file's path and content digest) and leaves the file unchanged. A
+      person, story new --superseding ID (an open story it replaces) and a story an open story names in its
+      dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
+      satelle status (and --json, flow) shows the open count against the limit and the deferred files still
+      waiting, oldest first; story new FILE raises one once the count is below the limit.
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
@@ -248,6 +257,8 @@ sweep reconciles it the same way):
   story returns to the earliest such station. The ledger records item.return by satelle with cause = "policy",
   round 0, the old and new policy and the stale presentation; its wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
   tip under the applied policy before the story moves on, so the judge station ahead reviews it.
+  A re-presentation keeps the presenting station of the presentation it replaces (presenting = STATION on the
+  present event), so a later policy that changes that check station, or one before it, still routes the story back.
 - re-present: when nothing on that part of the route changed and the stale presentation is of the story's
   confirmed tip and base at its current epoch, satelle presents that tip and base again under the applied policy,
   at the story's station and epoch (a present event with reconcile = true), and the judge station proceeds.
@@ -279,7 +290,7 @@ launcher does not expand; any station type this build cannot perform (below); a 
 than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
+no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
 [driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)

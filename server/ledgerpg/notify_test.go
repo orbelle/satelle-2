@@ -96,7 +96,9 @@ func TestAppendWakesLongPollOnAnotherProcess(t *testing.T) {
 	srv, _ := serve(t, u, store.ID())
 	after := headOf(t, store)
 	waiting := poll(srv, after)
-	time.Sleep(300 * time.Millisecond) // the poll is waiting
+	// A fixed window, not a poll: the hub exposes no count of waiting polls,
+	// and the assertion is that this one does NOT return before an append.
+	time.Sleep(300 * time.Millisecond)
 	select {
 	case p := <-waiting:
 		t.Fatalf("AC3: the poll returned before any append: %+v %v", p.reply, p.err)
@@ -133,6 +135,8 @@ func TestListenerDropWakesEveryPoll(t *testing.T) {
 	for range 3 {
 		polls = append(polls, poll(srv, after))
 	}
+	// A fixed window, not a poll: the hub exposes no count of waiting polls,
+	// so this gives the three time to reach it before the quiet commit.
 	time.Sleep(300 * time.Millisecond)
 
 	// Process B commits without a notice: the polls keep waiting.
@@ -141,6 +145,8 @@ func TestListenerDropWakesEveryPoll(t *testing.T) {
 	if err := (&factory.Factory{Store: quiet.Store(id), Dir: t.TempDir()}).AddPrincipal("bob", "ada", kernelDeveloper); err != nil {
 		t.Fatal(err)
 	}
+	// A fixed window, not a poll: the assertion is that no poll returns
+	// without a notice or a drop, which no condition can signal.
 	time.Sleep(1500 * time.Millisecond)
 	for i, p := range polls {
 		select {
@@ -177,6 +183,8 @@ func TestListenerDropWakesEveryPoll(t *testing.T) {
 		t.Fatalf("listening on the dropped connection %d", pid)
 	}
 	waiting := poll(srv, after+1)
+	// A fixed window, not a poll: the hub exposes no count of waiting polls,
+	// so this lets the poll wait before the append that should wake it.
 	time.Sleep(200 * time.Millisecond)
 	if err := (&factory.Factory{Store: openDB(t, u).Store(id), Dir: t.TempDir()}).AddPrincipal("bob", "cy", kernelDeveloper); err != nil {
 		t.Fatal(err)

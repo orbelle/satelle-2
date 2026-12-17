@@ -29,7 +29,7 @@ import (
 func isolating(t *testing.T) (x *trainFixture, tr *driver.Train, c *factory.Item, a, b string, slow *os.File) {
 	t.Helper()
 	x = trainRepo(t, 2, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
-	t.Setenv(gate.LockDirEnv, t.TempDir())
+	t.Setenv(gate.LockDirEnv, x.slots)
 	prev := gate.QueueWait
 	gate.QueueWait = 200 * time.Millisecond
 	t.Cleanup(func() { gate.QueueWait = prev })
@@ -77,7 +77,7 @@ func isolating(t *testing.T) (x *trainFixture, tr *driver.Train, c *factory.Item
 // trainQueue is the host gate slot's train-class tickets.
 func trainQueue(t *testing.T) []gate.Queued {
 	t.Helper()
-	q, err := gate.Queue("")
+	q, err := gate.Queue(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func probesBeforeStoryChecks(t *testing.T, keep time.Duration, sleep string) {
 		f.Close()
 	}
 	storyTickets := func() int {
-		q, _ := gate.Queue("")
+		q, _ := gate.Queue(t.Context(), "")
 		n := 0
 		for _, e := range q {
 			if e.Priority == gate.PriorityStory && e.Live {

@@ -56,6 +56,8 @@ type Reply struct {
 	Events    []Event        `json:"events,omitempty"`
 	Prev      string         `json:"prev,omitempty"`
 	Result    *Result        `json:"result,omitempty"`
+	Identity  *Identity      `json:"identity,omitempty"`
+	Grants    []GrantInfo    `json:"grants,omitempty"`
 	Error     string         `json:"error,omitempty"`
 }
 
@@ -165,7 +167,12 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		p, err = f.Present(actor, id, n, c.Revision)
 		r.Presented = &p
 	case factory.OpClassify:
-		err = f.Classify(actor, c.Event, c.Evidence)
+		if c.Event == 0 && id != "" {
+			// A would_refuse in the observation log, named by its ID.
+			err = f.ClassifyObservation(actor, id, c.Evidence)
+		} else {
+			err = f.Classify(actor, c.Event, c.Evidence)
+		}
 	case "advisory.accept":
 		err = f.AcceptAdvisory(actor, id, c.Evidence)
 	case "observe":

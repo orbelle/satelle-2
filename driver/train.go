@@ -1036,7 +1036,7 @@ func (x *step) reserveProbes(recorded map[string]factory.TrainProbe) *probePlace
 	t := x.it.Train
 	k := &probePlaces{ctx: x.ctx, resources: x.probeResources(), keys: map[string]string{}, done: make(chan struct{}), logf: x.t.logf, id: x.it.ID}
 	for _, resource := range k.resources {
-		_ = gate.Forget(resource, gate.QueueKey(x.it.ID, t.Revision))
+		_ = gate.Forget(x.ctx, resource, gate.QueueKey(x.it.ID, t.Revision))
 	}
 	for _, without := range t.Stories {
 		if _, done := recorded[without]; !done {
@@ -1114,7 +1114,7 @@ func (k *probePlaces) stop() {
 // forgetProbe gives up the reserved places of a probe that runs no gates.
 func (x *step) forgetProbe(without string) {
 	for _, resource := range x.probeResources() {
-		_ = gate.Forget(resource, probeKey(x.it.ID, x.it.Train.Revision, without))
+		_ = gate.Forget(x.ctx, resource, probeKey(x.it.ID, x.it.Train.Revision, without))
 	}
 }
 
@@ -1147,7 +1147,7 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 		return false, nil
 	}
 	holder := "nobody (the slot was free when looked at)"
-	if h, held, err := gate.SlotHolder(x.pol.Gates[w.Gate].Resource); err != nil {
+	if h, held, err := gate.SlotHolder(x.ctx, x.pol.Gates[w.Gate].Resource); err != nil {
 		holder = "unknown: " + err.Error()
 	} else if held {
 		holder = h.String()

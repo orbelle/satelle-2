@@ -73,6 +73,10 @@ type AppliedPolicy struct {
 		Repeat             int
 		Window, Correction string
 	} `json:",omitempty"`
+	// OpenLimit is the applied [flow] open_limit: how many stories may be
+	// open before story new by an agent is deferred. Zero (no key) is no
+	// limit; there is no default.
+	OpenLimit int `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
 	// Hooks are the effective hook modes per harness at apply ([hooks.<h>]
@@ -119,6 +123,10 @@ type State struct {
 	// transaction. Never stored.
 	clock   func() time.Time
 	entropy io.Reader
+	// obsDir is the hub's observation log directory when the state was read
+	// from the file store on the hub host ("" on a replica or a store that
+	// keeps no log): readers fold its lines with the chain (Observations).
+	obsDir string
 }
 
 // Origin is where a command comes from: the host and harness session the

@@ -105,7 +105,10 @@ Hub (satelle help sync)
                                                    (not a hub awaiting its owner: seed or init it)
     satelle login [URL] --device [--as PRINCIPAL]  sign in a machine whose browser is elsewhere: prints a code and
                                                    <base>/device; a person approves it in any browser (RFC 8628)
-    satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
+    satelle logout [URL] [--as PRINCIPAL] [--ca FILE]  revoke that sign-in's grant at the hub (RFC 7009) and
+                                                   delete its hubs.toml entry (deleted even if the hub is unreachable)
+    satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
+    satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
@@ -116,7 +119,9 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
+    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE; an agent
+                                                   at the [flow] open_limit is deferred (flow.deferred) unless it
+                                                   supersedes open story ID or an open story depends on it
     satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
                                                    holds (one line each; writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
@@ -176,6 +181,33 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    exits 0 once its sessions, reviews and train pass finish (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
+    satelle service install [--bin PATH] [--env NAME]...
+                                                   Linux, in a control checkout: write the systemd user unit
+                                                   ~/.config/systemd/user/satelle-serve-<name>.service (<name>:
+                                                   satelle.toml's name) running this executable (or --bin) serve
+                                                   in the checkout, Restart=always, RestartSec=5, KillMode=process
+                                                   (a stop or restart signals serve only, which hands its live
+                                                   sessions over; the sessions in its cgroup are never killed),
+                                                   TimeoutStopSec=60, WantedBy=default.target; then daemon-reload,
+                                                   enable and start. PATH and each --env variable go to
+                                                   ~/.config/satelle/service/<name>.env (0600, EnvironmentFile=),
+                                                   never into the unit. Again: an identical unit is kept and serve
+                                                   not restarted; a different one is rewritten and restarted
+                                                   ("changed", "was <old executable>"). Refuses an invalid name, an
+                                                   unset --env variable and another checkout's unit
+    satelle service restart                        in the checkout: systemctl --user restart the unit; prints the
+                                                   new main PID
+    satelle service status                         anywhere: every satelle-serve-*.service with factory, checkout,
+                                                   executable, state, main PID and whether /proc/<pid>/exe is the
+                                                   unit's file; and lingering: without it the factories stop at
+                                                   logout and do not start at boot (prints loginctl enable-linger
+                                                   USER, never runs it)
+    satelle service uninstall                      in the checkout: disable --now (serve hands over), remove the
+                                                   unit and env files, daemon-reload; the checkout is untouched.
+                                                   With no systemd user manager (or not Linux) install, restart
+                                                   and uninstall print the unit and the serve command, change
+                                                   nothing and fail. satelle doctor reports the unit active,
+                                                   inactive, stale or absent (an advisory)
     satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
     satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
@@ -213,7 +245,8 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
 Operator
-    satelle classify EVENT (tp|fp)                 classify a would_refuse by sequence (person or screener)
+    satelle classify (EVENT|OBSERVATION) (tp|fp)   classify a would_refuse by chain sequence, or a hook's by its
+                                                   observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt

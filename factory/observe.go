@@ -17,10 +17,16 @@ const (
 	opSessionLimit = 1 << 16
 )
 
-// Observe appends one Satelle-attributed observation. Evidence is stored as
+// Observe records one Satelle-attributed observation. Evidence is stored as
 // compact JSON. The session and host come from f.Origin. When once is set and
-// an event with the same operation and session already exists, nothing is
-// written and false is returned: session.seen is once per session.
+// an observation with the same operation, subject and session already exists,
+// nothing is written and false is returned: session.seen is once per session.
+//
+// A hook observation (logged) is appended to the hub's observation log and
+// never reads or rewrites the ledger; anything else (an enforce refusal on a
+// bound item, a would_refuse from satelle commit) is appended to the chain in
+// one transaction, as before the log. A store with no log keeps every
+// observation in the chain.
 func (f *Factory) Observe(op, subject string, evidence any, once bool) (bool, error) {
 	if op == "" {
 		return false, errors.New("observation needs an operation")
@@ -32,9 +38,23 @@ func (f *Factory) Observe(op, subject string, evidence any, once bool) (bool, er
 	if len(b) > opSessionLimit {
 		return false, errors.New("observation evidence too large")
 	}
+	dir := f.obsDir()
+	if dir != "" && op != OpRefused && logged(op, b, false) {
+		if err := f.logReady(); err != nil {
+			return false, err
+		}
+		return f.observeInLog(op, subject, b, once)
+	}
 	written := false
 	err = f.update(func(s *State) error {
 		written = false // a stale-head retry starts over (transact)
+		if dir != "" && logged(op, b, s.Items[subject] != nil) {
+			// An enforce refusal from a session no lease binds: the file
+			// store is exclusive, so this runs once.
+			var err error
+			written, err = f.observeInLog(op, subject, b, once)
+			return err
+		}
 		if once {
 			for _, e := range s.Events {
 				if e.Operation == op && e.Session == s.origin.Session && e.Subject == subject {

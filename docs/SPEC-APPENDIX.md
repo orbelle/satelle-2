@@ -558,6 +558,19 @@ take their actor kind from the current authority; time, session and host stay em
 The first write upgrades the file to schema 3, mints a hub ID and records ledger.upgrade. Schema 1 still needs
 adoption.
 
+**Observation log** (SPEC 7, amended 2026-12-17, sto_dc54c163). On the hub host, runtime/observations/log.jsonl,
+appended under runtime/observations/lock, never rewritten. One line per hook observation, every key present:
+{"n":1,"id":"obs_…","at":"…","actor":"satelle","host":"nuc","session":"7f3a…","op":"would_refuse","subject":"sto_1a2b3c4d",
+"epoch":7,"evidence":{…},"prev":""}; n counts lines from 1, id is the observation ID (a replica's outbox ID for a
+late observation, whose evidence carries late, stale, observed_at and observation_id), evidence is the JSON object
+itself, and prev is the hash of the line before ("" for line 1). A line's hash is "sha256:" + hex(sha256(the line's
+bytes without the newline)). In the log: session.seen, hook.gap, hook.run, tripwire, would_refuse whose evidence
+names a harness, and refused whose subject is not an item. In the chain: refused on an item, would_refuse from gates
+and satelle commit (no harness), classify, and observe.anchor, whose evidence is {"line":N,"hash":"sha256:…",
+"offset":BYTES,"from":PREVIOUS_LINE,"counts":{"op":n,…}}. session.seen is once per session and a late observation
+once per ID, both deduplicated from the log. The log is not served on /v1: replicas and agent sessions never pull
+it. Retention and the log in hosted stores are later stories.
+
 **Replica layout** (runtime/, machine-local): replica/replica.db (SPEC 7.1 decision 7: meta, head with header,
 manifest, pinned sequences and seal, the chain index of every event, held event bodies, items in full or as stubs);
 before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head, which
@@ -618,7 +631,8 @@ outbox digest; archived observations are never merged as events.
 
 **Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
 (ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
-observations leave the chain (SPEC 7.1 decision 6) and replicas hold only the active set (SPEC 7.1).
+observations leave the chain for the observation log above (SPEC 7.1 decision 6) and replicas hold only the active
+set (SPEC 7.1).
 
 **Credentials.** Each machine holds one token per principal it acts for. The driver passes the agent principal's
 token file to the session it launches (SATELLE_TOKEN_FILE). A person's token on the same OS user is readable by an
@@ -803,7 +817,7 @@ a freeze.
 
     cmd/satelle/       binary satelle: the CLI, serve (local hub and driver), work, tui, hooks
     cmd/satelle-dev/   binary satelle-dev: signed-out page, auth, /account, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
-    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics rendered at build time (SPEC 17.4.2)
+    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics read from help/ (SPEC 17.4.2)
     kernel/            workflow interpreter, Diagnose, validate errors and advisories (no I/O)
     ledger/            store, events, hash chain, snapshot fold, blobs (from factory/store.go)
     protocol/          /v1 types, handler, client, credentials, protocol version (from pool/)
@@ -812,13 +826,13 @@ a freeze.
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
-    site/              satelle-site only: page handlers and the build-time help render
+    site/              satelle-site only: page handlers; the docs pages render help/'s topics
     web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site
 
 Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/ or site/; cmd/satelle-dev
 imports nothing under driver/, gate/, hook/, gitx/, tui/ or site/; cmd/satelle-site imports only site/, web/assets/
-and the standard library (the help text is generated into site/ at build time), so it can hold no ledger, session or
-secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
+and the standard library, plus help/ for the one embedded copy of the help text (help/ itself imports only the
+standard library, so it brings text and nothing else), so it can hold no ledger, session or secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
 them), so a protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
 its handler becomes protocol/.
 

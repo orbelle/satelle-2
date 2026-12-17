@@ -489,7 +489,7 @@ func TestReviewSlotsBoundedAndSeparate(t *testing.T) {
 // trainTickets lists the train-class tickets of the default slot's queue.
 func trainTickets(t *testing.T) []Queued {
 	t.Helper()
-	q, err := Queue("")
+	q, err := Queue(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +538,7 @@ func TestAKeptTrainPlaceHoldsTheSlotAgainstStories(t *testing.T) {
 		until(t, name+" queued", func() bool { return live(t) >= i+1 })
 	}
 	held.Close() // the slow check ends while the probe is away
+	// Not a poll: a window in which no story check may take the slot.
 	time.Sleep(200 * time.Millisecond)
 	mu.Lock()
 	early := slices.Clone(got)
@@ -641,7 +642,7 @@ func TestReserveKeepsPlacesAndForgetGivesThemUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	p1.Close()
-	if err := Forget("", "p2"); err != nil {
+	if err := Forget(t.Context(), "", "p2"); err != nil {
 		t.Fatal(err)
 	}
 	if q := trainTickets(t); len(q) != 0 {
@@ -658,14 +659,14 @@ func TestReserveKeepsPlacesAndForgetGivesThemUp(t *testing.T) {
 // class) while it is held, and nobody once it is released.
 func TestSlotHolderNamesTheHolder(t *testing.T) {
 	t.Setenv(LockDirEnv, t.TempDir())
-	if _, held, err := SlotHolder(""); err != nil || held {
+	if _, held, err := SlotHolder(t.Context(), ""); err != nil || held {
 		t.Fatalf("a slot never taken is held: %v %v", held, err)
 	}
 	slot, err := AcquireTicket(t.Context(), Ticket{Key: "sto_slow@rev"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, held, err := SlotHolder("")
+	h, held, err := SlotHolder(t.Context(), "")
 	if err != nil || !held || h.Key != "sto_slow@rev" || h.Priority != PriorityStory || h.PID != os.Getpid() || h.Since.IsZero() {
 		t.Fatalf("AC4: holder %+v held %v: %v", h, held, err)
 	}
@@ -673,7 +674,7 @@ func TestSlotHolderNamesTheHolder(t *testing.T) {
 		t.Fatalf("AC4: holder named %q", s)
 	}
 	slot.Close()
-	if _, held, err := SlotHolder(""); err != nil || held {
+	if _, held, err := SlotHolder(t.Context(), ""); err != nil || held {
 		t.Fatalf("AC4: a released slot is still held: %v %v", held, err)
 	}
 	// Looking does not take the slot from a waiter.
@@ -737,5 +738,75 @@ func TestAC1ReserveRenewsAKeptPlaceAndLeavesALiveOneAlone(t *testing.T) {
 	}
 	if q := trainTickets(t); len(q) != 1 || q[0].Name != before[1].Name {
 		t.Fatalf("AC1: after p1 took the slot: %+v", q)
+	}
+}
+
+// AC2 (sto_b1a7c304): a context scoped with WithSlotDir takes its check and
+// review slots in its own directory, so two embedded drivers in one process
+// (parallel tests) never wait on each other's slots, while the process
+// scope (SATELLE_GATE_LOCK) is left as it is.
+func TestWithSlotDirIsolatesSlotsWithinAProcess(t *testing.T) {
+	process := t.TempDir()
+	t.Setenv(LockDirEnv, process)
+	a, b := t.TempDir(), t.TempDir()
+	ctxA, ctxB := WithSlotDir(t.Context(), a), WithSlotDir(t.Context(), b)
+	if WithSlotDir(t.Context(), " ") != t.Context() {
+		t.Fatal("an empty slot dir changed the context")
+	}
+
+	// Every review slot of scope a is held: scope b and the process scope
+	// still admit a review at once, and a third review in a queues.
+	var held []*os.File
+	defer func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}()
+	for range 2 {
+		slot, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, slot)
+	}
+	if _, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("third review in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	for name, ctx := range map[string]context.Context{"scope b": ctxB, "process scope": t.Context()} {
+		slot, err := AcquireReviewWithin(ctx, 1, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("%s waited on scope a's review slots: %v", name, err)
+		}
+		held = append(held, slot)
+	}
+
+	// The host check slot likewise: held in a, free in b.
+	host, err := AcquireWithin(ctxA, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held = append(held, host)
+	if _, err := AcquireWithin(ctxA, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("second check in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	other, err := AcquireResourceWithin(ctxB, "", 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("scope b waited on scope a's check slot: %v", err)
+	}
+	held = append(held, other)
+
+	for dir, want := range map[string][]string{
+		a:       {"gate.lock", "review-0.lock", "review-1.lock"},
+		b:       {"gate.lock", "review-0.lock"},
+		process: {"review-0.lock"},
+	} {
+		for _, name := range want {
+			if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+				t.Errorf("%s not in its scope %s: %v", name, dir, err)
+			}
+		}
+	}
+	if path, err := LockPath(); err != nil || path != filepath.Join(process, "gate.lock") {
+		t.Fatalf("LockPath = %q, %v: the process scope moved", path, err)
 	}
 }
