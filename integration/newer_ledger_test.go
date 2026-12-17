@@ -177,8 +177,12 @@ func TestAC2AC4EveryOtherCommandRefusesANewerLedgerNamingTheRepair(t *testing.T)
 		{"status"}, {"status", "--json"}, {"tui"}, {"story", "list"}, {"story", "new", story},
 		{"show", "sto_00000000"}, {"doctor"}, {"principal", "add", "ada", "--kind", "agent", "--roles", "developer"},
 		{"park", "sto_00000000"}, {"serve", "--once"}, {"validate"}, {"whoami"}, {"hub", "token", "ls"},
+		{"factory", "doctor"}, {"factory", "doctor", "--json"}, {"factory", "setup"},
+		{"init"}, {"init", "--first-ledger"}, {"serve", "--self-test"},
 	}
 	for _, l := range newerLedgers(t, c) {
+		git(t, l.repo, "add", ".satelle/satelle.toml")
+		git(t, l.repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "the substrate")
 		before := ledgerContent(t, l.runtime)
 		for _, args := range commands {
 			code, out, errOut := c.exec(l.repo, "", nil, args...)

@@ -89,8 +89,27 @@ func TestAC4SQLiteNewerTableLayoutIsANewerLedger(t *testing.T) {
 	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenSQLite(dir); !IsNewerLedger(err) || !strings.Contains(err.Error(), "table layout 2, this satelle knows 1") {
-		t.Fatalf("opening a ledger.db with a newer table layout: %v, want a newer-ledger error", err)
+	for name, read := range map[string]func() error{
+		"open":     func() error { _, err := OpenSQLite(dir); return err },
+		"snapshot": func() error { _, err := ReadSnapshot(dir); return err },
+	} {
+		if err := read(); !IsNewerLedger(err) || !strings.Contains(err.Error(), "table layout 2, this satelle knows 1") {
+			t.Fatalf("%s: a ledger.db with a newer table layout: %v, want a newer-ledger error", name, err)
+		}
+	}
+}
+
+func TestAC4SQLiteNewerSchemaInMetaAloneIsANewerLedger(t *testing.T) {
+	dir, db := sqliteLedgerToEdit(t)
+	exec1(t, db, "UPDATE meta SET schema = 4")
+	for name, read := range map[string]func() error{
+		"open":     func() error { _, err := OpenSQLite(dir); return err },
+		"snapshot": func() error { _, err := ReadSnapshot(dir); return err },
+	} {
+		var newer *NewerSchemaError
+		if err := read(); !errors.As(err, &newer) || newer.Ledger != 4 || newer.File != LedgerDB {
+			t.Fatalf("%s: a ledger.db whose meta is at schema 4: %v, want a newer-schema error", name, err)
+		}
 	}
 }
 

@@ -127,6 +127,9 @@ func initBlocked(root, project string) error {
 		settings = true
 	}
 	state, stateErr := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if factory.IsNewerLedger(stateErr) {
+		return stateErr
+	}
 	if settings && stateErr == nil && state.Schema == factory.Schema {
 		return fmt.Errorf("%s is already initialised (ledger schema %d, hub %s); nothing to do: try satelle status --json or satelle help start", where, state.Schema, state.HubID)
 	}

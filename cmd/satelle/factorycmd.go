@@ -168,6 +168,9 @@ func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
 	h.local.HubSettings, h.hubErr = policy.LoadHubSettings(h.control)
 	if _, err := os.Lstat(h.runtime); err == nil {
 		h.state, h.principal, h.stateErr = replica.Peek(h.runtime)
+		if factory.IsNewerLedger(h.stateErr) {
+			return nil, h.stateErr
+		}
 		if errors.Is(h.stateErr, os.ErrNotExist) && h.local.Hub == "" {
 			h.state, h.stateErr = nil, nil // an empty runtime/: no ledger yet
 		}
@@ -671,9 +674,6 @@ func (h *factoryHost) hubChecks(ctx context.Context) []hostCheck {
 	url := h.hubURL()
 	if h.hubErr != nil {
 		return []hostCheck{fail(c, ".satelle/hub.local.toml", h.hubErr.Error(), "correct it, or move it aside and join again: satelle login "+url)}
-	}
-	if h.stateErr != nil && factory.IsNewerLedger(h.stateErr) {
-		return []hostCheck{fail(c, h.runtime, newerLedger()+": "+h.stateErr.Error(), "satelle update")}
 	}
 	if h.stateErr != nil {
 		return []hostCheck{fail(c, h.runtime, "the ledger cannot be read: "+h.stateErr.Error(),
