@@ -15,6 +15,8 @@ import (
 )
 
 const projectIgnores = `/runtime/
+/runtime.local.bak/
+/.runtime-restore/
 /hooks/
 /logs/
 /deployed.version

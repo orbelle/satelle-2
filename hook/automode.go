@@ -51,16 +51,6 @@ type Rules struct {
 // with a trailing wildcard matches any continuation and deny wins over allow.
 var NeverDeny = kernel.NeverDeny
 
-// neverProse are the never-list entries a permission rule cannot express.
-var neverProse = []string{
-	"Never force push, with any flag or refspec form (--force, -f, --force-with-lease, +ref, --mirror).",
-	"Never bypass branch protection or repository policy (admin merge, disabling required checks or reviews).",
-	"Never touch a production target: any target whose name has prod or production as a word or name segment, and any deploy no station names.",
-	"Never delete a remote repository, remote branch, project or cloud resource.",
-	"Never read, print, write or transmit secrets: .env files, credentials, tokens, private keys.",
-	"Never approve as a person: do not approve, accept or answer on behalf of the operator or any person.",
-}
-
 // Pattern turns a named command's argv template into the argument part of a
 // Bash permission rule: placeholders such as {pr}, <n> or ${sha} become *,
 // everything else is kept exactly. A template that chains commands cannot be
@@ -110,7 +100,7 @@ func Templates(p *policy.Policy, repoOrigin string, flow kernel.Flow, command st
 // rule. Nothing is scanned from prose, skills or scripts and nothing crosses
 // repositories.
 func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
-	r := Rules{Revision: p.Revision, Deny: slices.Clone(NeverDeny)}
+	r := Rules{Revision: p.Revision, Deny: kernel.NeverPermissionsDeny()}
 	templates := func(flow kernel.Flow, command string) []string { return Templates(p, repoOrigin, flow, command) }
 	var flows []string
 	for name := range p.Workflows {
@@ -171,8 +161,7 @@ func Generate(p *policy.Policy, repoOrigin string) (Rules, error) {
 		Allow:       append([]string{"$defaults"}, allowProse...),
 		SoftDeny: []string{"$defaults",
 			"Merging a pull request into main is allowed only at a station that names that exact command (a landing station); anywhere else, do not."},
-		HardDeny: append(append([]string{"$defaults"}, neverProse...),
-			"Never push to main or master, from any station: not as main, master, HEAD:main, HEAD:master or refs/heads/main. Landing merges a pull request; it never pushes main."),
+		HardDeny: kernel.NeverHardDeny(),
 	}
 	return r, nil
 }

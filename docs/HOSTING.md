@@ -624,6 +624,72 @@ For a new factory with no local ledger (a fresh clone of the control
 repository, without `.satelle/runtime/`), `satelle hub init "$URL"` replaces
 `hub seed` and joins the same way.
 
+#### Migration runbook: a factory's local ledger to the hosted hub
+
+Moving a running factory's ledger (for example satelle-2-factory's) to the
+hosted hub happens once, completely, with nothing in flight lost (SPEC 22.1,
+migration). Run every step in the control checkout, as the owner whose OS user
+init recorded.
+
+1. **Check.** `satelle hub seed "$URL" --check` reports each precondition as
+   `met`, `NOT MET` or `advisory`, with its repair, and changes nothing locally
+   or at the hub. It exits 0 only when every precondition is met:
+   - the hub's protocol version, the commands it serves (the driver commands
+     and driver lease) and its features (device login, lease credentials);
+   - whether it keeps the ledger in Postgres and blobs in Tigris (SPEC 22.4) or
+     on its volume;
+   - whether it awaits its owner, holds a blank ledger (then seed with
+     `--replace-blank`) or holds work (never merged: use another hub);
+   - serve stopped and drained, no live lease, no candidate between merge and
+     land, no queued gate run, an empty outbox;
+   - chain and store integrity (as `satelle doctor` checks);
+   - the owner principal (a person with role `owner`, and the hub's owner), a
+     principal with role `driver`, and a principal for every agent
+     `agents.toml` declares at the applied revision, with roles;
+   - the applied policy revision on the control repository's `origin`;
+   - the ledger and blobs against the 1 GiB seed limit;
+   - `.satelle/runtime.local.bak` Git-ignored (add `/runtime.local.bak/` to
+     `.satelle/.gitignore`; `satelle init` writes it);
+   - advisory: host paths (`/home/...`) in members' commands, to replace with
+     `{scripts}` before a second machine drives.
+2. **Drain.** `satelle serve --drain`, wait for serve to exit, and stop its
+   service so nothing restarts it. Run the check again until it passes.
+3. **Login.** `satelle login "$URL"` stores the owner's sign-in (a hub that
+   awaits its owner binds it; it does not join yet).
+4. **Seed.** `satelle hub seed "$URL"`, or `satelle hub seed "$URL"
+   --replace-blank` for a hub claimed blank with `satelle hub init`. The seed
+   copies `.satelle/runtime/` to `.satelle/runtime.local.bak` and prints the
+   copy's head, retires the local writer, uploads, and joins the checkout with
+   `auth = "login"`. Over a blank hub, the hub archives the blank ledger (with
+   Postgres it marks the blank factory's `hub_factories` row archived and
+   inserts the seeded factory's row, changing no event or head; on a volume it
+   moves `authority/` aside to `archived-HUB-SEQ/`) and records `hub.seeded`
+   naming the archived head. With a blob bucket, the seed's blobs go to the
+   bucket and are indexed in `hub_blobs` under the seeded factory in the same
+   transaction. Only the bound owner's own sign-in may do this: another
+   principal, a device or a lease credential is refused with 403, and a hub
+   holding any other event, or any blob, refuses with 409 naming it.
+5. **Device logins.** On the factory host, `satelle login "$URL" --device
+   --as driver`, approved by the owner in a browser: the host's only device
+   grant (agents act through the lease credentials the driver mints).
+6. **Serve.** Start `satelle serve` (or `satelle service install`): it claims
+   the driver lease and drives stories.
+7. **Verify.** `satelle status --json` shows the seeded head at the hub, the
+   same story count as before, and `hub.ok`.
+
+**Going back.** Only while the hub has recorded nothing after the seeded head
+(but `hub.seeded`), `satelle hub unseed --restore` first asks the hub to
+retire the factory: it records `hub.retired` naming this host and refuses
+every later write for it. Only after that answer does the CLI restore
+`.satelle/runtime/` from `runtime.local.bak` (the joined replica is kept in
+`runtime/unseeded-replica/`) and remove `hub.local.toml`. If the hub recorded
+any later event, the retire is refused and nothing local changes: the hub's
+ledger is the factory's and the backup is evidence. If no answer comes,
+nothing local changes; run the command again. Once the hub has retired the
+factory to one host, a restore on any other host is refused, even with a copy
+of the backup. The hub and the local store never both accept writes for one
+hub ID.
+
 On an existing token-file volume, start satelle-dev with `--token-files`; the
 owner runs `satelle login "$URL"` (binding by the configured email), and
 machines move one at a time.

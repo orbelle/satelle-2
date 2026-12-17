@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -50,6 +51,22 @@ type CheckResult struct {
 	// Members are the item revisions a release candidate's revision merged
 	// (story -> approved revision): its evidence binds both.
 	Members map[string]string `json:"members,omitempty"`
+	// Slots is, on a queue wait, the resource the check waited on and how
+	// many of its slots were busy when it gave up.
+	Slots *Slots `json:"slots,omitempty"`
+}
+
+// Slots names a check resource and how many of its slots are busy.
+type Slots struct {
+	Resource string `json:"resource,omitempty"`
+	Busy     int    `json:"busy"`
+	Capacity int    `json:"capacity"`
+}
+
+// String says it in plain words, such as "go-test, 3 of 4 slots busy"; the
+// default host check slot is "the default slot".
+func (s Slots) String() string {
+	return fmt.Sprintf("%s, %d of %d slots busy", cmp.Or(s.Resource, "the default slot"), s.Busy, s.Capacity)
 }
 
 // Finding is one reason a gate rejected. Criteria cites the acceptance
@@ -70,6 +87,26 @@ type Finding struct {
 type CheckWait struct {
 	Gate, Cause, Reset, Revision, Base, Policy string
 	Since                                      time.Time
+	// Slots is the resource a queue wait waits on and its busy slots, as
+	// the wait's first result recorded them.
+	Slots *Slots `json:",omitempty"`
+}
+
+// Reason says why the item waits: the gate (none for a driver wait), the
+// cause, the resource and its busy slots for a queue wait, and when it
+// resets.
+func (w *CheckWait) Reason() string {
+	reason := w.Cause
+	if w.Gate != "" {
+		reason = w.Gate + ": " + w.Cause
+	}
+	if w.Slots != nil {
+		reason += " on " + w.Slots.String()
+	}
+	if w.Reset != "" {
+		reason += " until " + w.Reset
+	}
+	return reason
 }
 
 // RecordChecks commits one station presentation from the local runner only.
@@ -174,7 +211,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			switch r.Result {
 			case "wait":
 				if wait == nil {
-					wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy}
+					wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy, Slots: r.Slots}
 					if w := it.CheckWait; w != nil && w.Policy == r.Policy && w.Base == r.Base && w.Revision == r.Revision {
 						wait.Since = w.Since
 					}
