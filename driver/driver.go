@@ -390,6 +390,31 @@ func (d *Driver) publish(o *owned, proc *process, session string) {
 	o.proc, o.session = proc, session
 }
 
+func (d *Driver) dropFinishedStoryFiles(s *factory.State) {
+	if s.KeepStoryFiles() {
+		return
+	}
+	held, err := s.HeldStoryFiles(d.Control, filepath.Join(d.Control, ".satelle", "stories"))
+	if err != nil {
+		d.logf("story files: %v", err)
+		return
+	}
+	for _, h := range held {
+		if h.Item.Finished() == "" {
+			continue
+		}
+		if err := h.Remove(d.Control); err != nil {
+			d.logf("%s: story file: %v", h.Item.ID, err)
+			continue
+		}
+		if err := d.Factory.RecordStoryFileRemoved(h.Item.ID, h.Path); err != nil {
+			d.logf("%s: removed %s but did not record it: %v", h.Item.ID, h.Path, err)
+			continue
+		}
+		d.logf("%s: removed %s (%s; the ledger is the only copy)", h.Item.ID, h.Path, h.Item.Finished())
+	}
+}
+
 // id names this driver process in the sessions it starts.
 func (d *Driver) id() string {
 	d.mu.Lock()
@@ -422,6 +447,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	d.setSettings(pol.Driver)
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)
+	d.dropFinishedStoryFiles(s)
 	// A drain or a stop may arrive at any point of the sweep: every place
 	// that starts work (the item loop, a dispatch, a review, the train
 	// pass deferred here) asks again (halted) instead of trusting a
