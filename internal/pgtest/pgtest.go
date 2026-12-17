@@ -121,9 +121,6 @@ func Schema(t testing.TB) string {
 	return u.String()
 }
 
-// Start runs a throwaway Image container on a free loopback port below the
-// host's ephemeral range, waits until it accepts connections and returns its
-// URL and a function that removes it.
 func Start(ctx context.Context) (string, func(), error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
