@@ -84,13 +84,20 @@ func retireAtHub(ctx context.Context, runtime string, seeded hub.Position, host 
 	if err != nil {
 		return err
 	}
-	if rep.State != nil {
-		if r, ok := factory.HostedRetired(rep.State); ok {
-			if rep.State.HubID != seeded.Hub || r.Seq != seeded.Head.Seq || r.Hash != seeded.Head.Hash {
-				return fmt.Errorf("the hub retired the factory from %d %s, not the backup's head %d %s", r.Seq, r.Hash, seeded.Head.Seq, seeded.Head.Hash)
-			}
-			return nil
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return fmt.Errorf("the hub's ledger does not verify: %w", err)
+	}
+	if rep.State.HubID != seeded.Hub {
+		return fmt.Errorf("the hub holds %s, the backup %s", rep.State.HubID, seeded.Hub)
+	}
+	if r, ok := factory.HostedRetired(rep.State); ok {
+		switch {
+		case r.Seq != seeded.Head.Seq || r.Hash != seeded.Head.Hash:
+			return fmt.Errorf("the hub retired the factory from %d %s, not the backup's head %d %s", r.Seq, r.Hash, seeded.Head.Seq, seeded.Head.Hash)
+		case r.Host != host:
+			return fmt.Errorf("the hub retired the factory to host %s, not this host %s: only that host restores its writer", r.Host, host)
 		}
+		return nil
 	}
 	_, err = client.Retire(ctx, seeded, host)
 	return err

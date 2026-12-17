@@ -60,7 +60,7 @@ event; another principal, a device or a lease credential gets 403. Every seed fi
 hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
 later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined
 replica in runtime/unseeded-replica and removes hub.local.toml. Without an answer nothing local changes; run it
-again.
+again. Once the hub has retired the factory to one host, a restore on any other host is refused.
 
 A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
 satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs

@@ -156,6 +156,7 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case doInfo:
 		reply.Info = c.info(owner)
+		_, reply.Info.Credential, _, _ = authenticate(c.auth, token)
 		send(http.StatusOK, "")
 		return
 	case c.create != nil && (seedGet || seedPost):

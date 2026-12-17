@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
@@ -24,7 +27,7 @@ type seedFixture struct {
 	owner                                                        string
 	f                                                            *factory.Factory
 	ts                                                           *httptest.Server
-	drop                                                         atomic.Bool
+	drop, lose                                                   atomic.Bool
 }
 
 func newSeedFixture(t *testing.T) *seedFixture {
@@ -62,6 +65,10 @@ func newSeedFixture(t *testing.T) *seedFixture {
 	}
 	x.ts = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/v1/command" && x.drop.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		if r.Method == "POST" && r.URL.Path == "/v1/command" && x.lose.Load() {
+			h.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}
 		h.ServeHTTP(w, r)
@@ -295,5 +302,122 @@ func TestAC5UnseedRestoreRefusedAfterALaterEventChangesNothing(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(x.project, restoreDir)); !os.IsNotExist(err) {
 		t.Errorf("AC5: a restore was started")
+	}
+}
+
+func (x *seedFixture) runtimeUnchanged(t *testing.T) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(x.project, "hub.local.toml")); err != nil {
+		t.Errorf("AC5: hub.local.toml changed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(x.runtime, "replica")); err != nil {
+		t.Errorf("AC5: the runtime changed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(x.project, restoreDir)); !os.IsNotExist(err) {
+		t.Errorf("AC5: a restore was started")
+	}
+}
+
+func TestAC5UnseedRestoreRetriesAfterTheHubsAnswerWasLost(t *testing.T) {
+	x := newSeedFixture(t)
+	out := x.seedAndJoin(t)
+	x.lose.Store(true)
+	var log bytes.Buffer
+	if err := unseedRestore(t.Context(), &log, globals{dir: x.runtime}); err == nil {
+		t.Fatal("AC5: the restore went on without the hub's answer")
+	}
+	x.runtimeUnchanged(t)
+	snap, err := x.ownerClient(t).Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	if r, ok := factory.HostedRetired(snap.State); !ok || r.Host != host {
+		t.Fatalf("AC5: the lost answer's retire was not recorded at the hub: %+v %v", r, ok)
+	}
+	x.lose.Store(false)
+	if err := unseedRestore(t.Context(), &log, globals{dir: x.runtime}); err != nil {
+		t.Fatalf("AC5: the retry after a lost answer: %v\n%s", err, log.String())
+	}
+	f, err := factory.Open(x.runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := f.Snapshot(); err != nil || hub.At(s) != out.Seeded {
+		t.Fatalf("AC5: restored at %+v, want %+v: %v", hub.At(s), out.Seeded, err)
+	}
+}
+
+func TestAC5UnseedRestoreRefusedWhenTheHubRetiredToAnotherHost(t *testing.T) {
+	x := newSeedFixture(t)
+	out := x.seedAndJoin(t)
+	if _, err := x.ownerClient(t).Retire(t.Context(), out.Seeded, "another-host"); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	err := unseedRestore(t.Context(), &log, globals{dir: x.runtime})
+	if err == nil || !strings.Contains(err.Error(), "another-host") || !strings.Contains(err.Error(), "nothing local changed") {
+		t.Fatalf("AC5: a restore on a host the hub did not retire to: %v", err)
+	}
+	x.runtimeUnchanged(t)
+}
+
+func TestAC1SeedCheckHubPreconditionsNameTheirRepair(t *testing.T) {
+	all := append(slices.Clone(hub.DriverCommands), hub.Commands...)
+	features := []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials}
+	c := &seedCheck{protocol: hub.Protocol + 1, info: &hub.HubInfo{Commands: all, Features: features, State: hub.HubBlank}}
+	got := map[string]precondition{}
+	for _, p := range c.hubPreconditions() {
+		got[p.Name] = p
+	}
+	if p := got["hub protocol and commands"]; p.Met || p.Repair == "" || !strings.Contains(p.Repair, "protocol") {
+		t.Errorf("AC1: a protocol mismatch: %+v", p)
+	}
+	if p := got["hub ledger"]; p.Met || !strings.Contains(p.Repair, hub.FeatureReplaceBlank) {
+		t.Errorf("AC1: a blank hub that cannot take a seed over it: %+v", p)
+	}
+	c.protocol, c.info.Features = hub.Protocol, append(features, hub.FeatureReplaceBlank)
+	got = map[string]precondition{}
+	for _, p := range c.hubPreconditions() {
+		got[p.Name] = p
+	}
+	if p := got["hub protocol and commands"]; !p.Met {
+		t.Errorf("AC1: a matching hub: %+v", p)
+	}
+	if p := got["hub ledger"]; !p.Met || !strings.Contains(p.Detail, "--replace-blank") {
+		t.Errorf("AC1: a blank hub that takes a seed over it: %+v", p)
+	}
+}
+
+func TestAC1SeedCheckOwnerPrincipalNeedsTheHubsAnswerAndAPersonsSignIn(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
+	c := &seedCheck{state: s, owner: "bob", signedIn: true, reached: errors.New("connection refused")}
+	if p := c.ownerPrincipal(); p.Met || !strings.Contains(p.Detail, "connection refused") || p.Repair == "" {
+		t.Errorf("AC1: signed in, the hub unreached: %+v", p)
+	}
+	c.reached, c.info = nil, &hub.HubInfo{Owner: "bob", Credential: hub.KindDevice}
+	if p := c.ownerPrincipal(); p.Met || !strings.Contains(p.Detail, "device") {
+		t.Errorf("AC1: a device credential: %+v", p)
+	}
+	c.info.Credential = hub.KindPerson
+	if p := c.ownerPrincipal(); !p.Met {
+		t.Errorf("AC1: the owner's own sign-in: %+v", p)
+	}
+}
+
+func TestAC3ReplaceBlankWithADeviceCredentialRefusedBeforeTheLocalWriterRetires(t *testing.T) {
+	x := newSeedFixture(t)
+	if err := hub.SaveCredential(hub.Credential{Resource: hub.ResourceOf(x.ts.URL), Principal: x.owner, Kind: hub.KindDevice, Host: "nuc", AccessToken: x.ownerToken, Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, true)
+	if err == nil || !strings.Contains(err.Error(), "device") {
+		t.Fatalf("AC3: replace-blank with a device credential: %v", err)
+	}
+	if target, err := x.f.RetiredTo(); err != nil || target != "" {
+		t.Fatalf("AC3: the refused seed retired the local writer to %q: %v", target, err)
+	}
+	if _, err := os.Lstat(filepath.Join(x.project, backupDir)); !os.IsNotExist(err) {
+		t.Errorf("AC3: the refused seed took a backup")
 	}
 }

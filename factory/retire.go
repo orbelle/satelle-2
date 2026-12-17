@@ -71,6 +71,8 @@ type Retirement struct {
 	Hash string `json:"seeded_hash"`
 }
 
+func SeedBookkeeping(op string) bool { return op == OpHubSeeded || op == OpSeal }
+
 func HostedRetired(s *State) (Retirement, bool) {
 	var r Retirement
 	if s == nil || len(s.Events) == 0 {
@@ -153,7 +155,7 @@ func (f *Factory) RetireHosted(actor, hub string, seeded Head, host string) erro
 			return fmt.Errorf("the hub's ledger does not hold the seeded head %d %s", seeded.Seq, seeded.Hash)
 		}
 		for _, e := range s.Events[seeded.Seq:] {
-			if e.Operation != OpHubSeeded {
+			if !SeedBookkeeping(e.Operation) {
 				return fmt.Errorf("the hub recorded event %d (%s %s by %s) after the seeded head %d: its ledger is the factory's and the backup is evidence", e.Sequence, e.Operation, e.Subject, e.Actor, seeded.Seq)
 			}
 		}

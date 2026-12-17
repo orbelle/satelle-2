@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,7 +37,7 @@ type seedCheck struct {
 	info                   *hub.HubInfo
 	principal              string
 	reached                error
-	signedIn               bool
+	signedIn, tokenFile    bool
 	protocol               int
 	now                    int64
 }
@@ -104,7 +105,7 @@ func (c *seedCheck) askHub(ctx context.Context, url, ca, tokenFile string) {
 		var token []byte
 		if token, err = os.ReadFile(tokenFile); err == nil {
 			client, err = hub.NewClientCA(url, strings.TrimSpace(string(token)), ca)
-			c.signedIn = err == nil
+			c.signedIn, c.tokenFile = err == nil, err == nil
 		}
 	default:
 		client, _, err = hub.SignInClient(url, c.owner, ca)
@@ -158,9 +159,13 @@ func (c *seedCheck) hubPreconditions() []precondition {
 	commands := precondition{Name: "hub protocol and commands",
 		Detail: fmt.Sprintf("protocol %d, %d commands, features %s", c.protocol, len(in.Commands), strings.Join(in.Features, ", ")),
 		Met:    c.protocol == hub.Protocol && len(missing) == 0}
-	if len(missing) > 0 {
+	switch {
+	case len(missing) > 0:
 		commands.Detail += "; missing " + strings.Join(missing, ", ")
 		commands.Repair = "deploy a satelle-dev build with the driver commands and driver lease (SPEC 22.1 decisions 1 and 3), device login and lease credentials"
+	case c.protocol != hub.Protocol:
+		commands.Detail += fmt.Sprintf("; this satelle speaks protocol %d", hub.Protocol)
+		commands.Repair = fmt.Sprintf("deploy a satelle-dev build of protocol %d, or seed with a satelle of protocol %d", hub.Protocol, c.protocol)
 	}
 	storage := precondition{Name: "hub storage", Detail: fmt.Sprintf("ledger on %s, blobs on %s", in.Ledger, in.Blobs),
 		Met: in.Ledger == hub.StorePostgres && in.Blobs == hub.StoreTigris}
@@ -178,6 +183,11 @@ func (c *seedCheck) hubPreconditions() []precondition {
 		}
 	case hub.HubBlank:
 		state.Detail = "holds a blank ledger (its init events only): seed it with satelle hub seed URL --replace-blank"
+		if !slices.Contains(in.Features, hub.FeatureReplaceBlank) {
+			state.Met = false
+			state.Detail = "holds a blank ledger, but this build does not accept a seed over it (no " + hub.FeatureReplaceBlank + ")"
+			state.Repair = "deploy a satelle-dev build that serves " + hub.FeatureReplaceBlank + ", then seed with satelle hub seed URL --replace-blank"
+		}
 	default:
 		if in.Detail != "" {
 			state.Detail += ": " + in.Detail
@@ -290,9 +300,17 @@ func (c *seedCheck) ownerPrincipal() precondition {
 		p.Detail, p.Repair = fmt.Sprintf("%s is not a person with role owner", c.owner), "satelle principal add "+c.owner+" --kind person --roles owner,operator,intake"
 	case !c.signedIn:
 		p.Detail, p.Repair = c.owner+" is the local owner; not signed in to the hub", "satelle login URL as "+c.owner
-	case c.info != nil && c.info.Owner != "" && c.info.Owner != c.owner:
+	case c.info == nil:
+		detail := "the hub did not answer"
+		if c.reached != nil {
+			detail = c.reached.Error()
+		}
+		p.Detail, p.Repair = c.owner+" is signed in, but the hub did not say whose sign-in it holds: "+detail, "reach the hub, then run the check again"
+	case !c.tokenFile && c.info.Credential != hub.KindPerson:
+		p.Detail, p.Repair = fmt.Sprintf("the hub sees a %s credential, not %s's own sign-in", cmp.Or(c.info.Credential, "unknown"), c.owner), "satelle login URL as "+c.owner+" (a person's sign-in, not a device login)"
+	case c.info.Owner != "" && c.info.Owner != c.owner:
 		p.Detail, p.Repair = fmt.Sprintf("the hub's owner is %s, the local owner %s", c.info.Owner, c.owner), "sign in as the owner the hub's SATELLE_DEV_OWNER_PRINCIPAL names"
-	case c.info != nil && c.info.Owner == c.owner:
+	case c.info.Owner == c.owner:
 		p.Met, p.Detail = true, c.owner+" is a person with role owner here and the hub's owner"
 	default:
 		p.Met, p.Detail = true, c.owner+" is a person with role owner here; the hub names no owner, so its seed carries the owner's token"

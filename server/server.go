@@ -529,14 +529,27 @@ func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir stri
 		return err
 	}
 	target := &factory.Factory{Dir: dir}
+	var written []string
+	undo := func(err error) error {
+		for _, path := range written {
+			if rm := os.Remove(path); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				err = errors.Join(err, rm)
+			}
+		}
+		return err
+	}
 	if err := eachSeeded(seeded, "blobs", func(_ string, data []byte) error {
+		path := filepath.Join(dir, "blobs", factory.BlobDigest(data)[len("sha256:"):])
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			written = append(written, path)
+		}
 		_, err := target.PutBlob(data)
 		return err
 	}); err != nil {
-		return err
+		return undo(err)
 	}
 	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state); err != nil {
-		return err
+		return undo(err)
 	}
 	if cached != nil {
 		cached.Drop()

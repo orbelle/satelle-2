@@ -13,7 +13,9 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/ledgerpg"
 )
 
 func blankHub(t *testing.T, e *env) (string, hub.Position) {
@@ -196,6 +198,13 @@ func TestAC3ReplaceBlankRefusesADeviceCredentialAndAnotherPerson(t *testing.T) {
 	if code, body := postReplace(t, e, device.AccessToken); code != http.StatusForbidden || !strings.Contains(body, "device") {
 		t.Fatalf("AC3: the owner's device credential = %d %s", code, body)
 	}
+	local, backup := localLedger(t)
+	if _, err := e.client(device.AccessToken).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup}); err == nil || !strings.Contains(err.Error(), "device") {
+		t.Fatalf("AC3: the client seeded with a device credential: %v", err)
+	}
+	if target, _ := local.RetiredTo(); target != "" {
+		t.Fatalf("AC3: a device credential's seed retired the local writer to %q", target)
+	}
 	grant := hub.Command{Op: "principal.add", Item: "carol", Grant: &kernel.Principal{Person: true, Roles: []string{"owner"}}}
 	if _, err := e.client(token).Command(t.Context(), grant); err != nil {
 		t.Fatal(err)
@@ -315,5 +324,48 @@ func TestAC6HostingHasTheMigrationRunbookInOrder(t *testing.T) {
 			t.Fatalf("AC6: the runbook lacks %q after position %d", step, at)
 		}
 		at += i + len(step)
+	}
+}
+
+func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
+	db, err := ledgerpg.Open(t.Context(), pgtest.Schema(t), t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	store := db.Store("")
+	hosted, err := factory.InitOwnedIn(store, "blank", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := hosted.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, _ := localLedger(t)
+	sum, err := local.PutBlob([]byte("evidence"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	stale := *blank
+	stale.Sequence++
+	if err := server.PublishHosted(store, nil, dir, &stale, local.Dir); err == nil {
+		t.Fatal("AC2: the swap over a stale blank head was accepted")
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "blobs")); err != nil || len(entries) != 0 {
+		t.Fatalf("AC2: a failed swap left %d blobs on the volume: %v", len(entries), err)
+	}
+	if store.ID() != blank.HubID {
+		t.Fatalf("AC2: a failed swap moved the store to %s", store.ID())
+	}
+	if err := server.PublishHosted(store, nil, dir, blank, local.Dir); err != nil {
+		t.Fatalf("AC2: the retry after a failed swap: %v", err)
+	}
+	if data, err := (&factory.Factory{Dir: dir}).Blob(sum); err != nil || string(data) != "evidence" {
+		t.Fatalf("AC2: the seed's blob after the retry: %q %v", data, err)
+	}
+	if store.ID() == blank.HubID {
+		t.Fatal("AC2: the retry did not swap in the seed")
 	}
 }

@@ -611,8 +611,10 @@ every later write for it. Only after that answer does the CLI restore
 `runtime/unseeded-replica/`) and remove `hub.local.toml`. If the hub recorded
 any later event, the retire is refused and nothing local changes: the hub's
 ledger is the factory's and the backup is evidence. If no answer comes,
-nothing local changes; run the command again. The hub and the local store
-never both accept writes for one hub ID.
+nothing local changes; run the command again. Once the hub has retired the
+factory to one host, a restore on any other host is refused, even with a copy
+of the backup. The hub and the local store never both accept writes for one
+hub ID.
 
 On an existing token-file volume, start satelle-dev with `--token-files`; the
 owner runs `satelle login "$URL"` (binding by the configured email), and

@@ -3,6 +3,7 @@ package hub
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -95,6 +96,8 @@ func (c *Client) SeedWith(ctx context.Context, f *factory.Factory, actor string,
 			return out, errors.New("the hub does not accept a seed over its blank ledger")
 		case pre.Info.State != HubBlank:
 			return out, fmt.Errorf("the hub's ledger is not blank: %s", pre.Info.Detail)
+		case pre.Info.Credential != KindPerson:
+			return out, fmt.Errorf("%v: the hub sees a %s credential, not the owner's own sign-in", ErrNotBoundOwner, cmp.Or(pre.Info.Credential, "unknown"))
 		case pre.Info.Owner != actor:
 			return out, fmt.Errorf("the hub's bound owner is %q, but this ledger's owner here is %q", pre.Info.Owner, actor)
 		}
@@ -172,15 +175,24 @@ func (c *Client) checkSeeded(ctx context.Context, seeded, hosted Position, repla
 		}
 		return nil
 	}
-	if hosted.Hub != seeded.Hub || hosted.Head.Seq != seeded.Head.Seq+1 {
+	if hosted.Hub != seeded.Hub || hosted.Head.Seq <= seeded.Head.Seq {
 		return ErrDiverged
 	}
 	rep, err := c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d", seeded.Head.Seq), nil, nil)
 	if err != nil {
 		return err
 	}
-	if rep.Prev != seeded.Head.Hash || len(rep.Events) == 0 || rep.Events[0].Op != factory.OpHubSeeded || rep.Events[0].Hash != hosted.Head.Hash {
+	if rep.Prev != seeded.Head.Hash || uint64(len(rep.Events)) != hosted.Head.Seq-seeded.Head.Seq {
 		return ErrDiverged
+	}
+	last := rep.Events[len(rep.Events)-1]
+	if last.Op != factory.OpHubSeeded || last.Hash != hosted.Head.Hash {
+		return ErrDiverged
+	}
+	for _, e := range rep.Events[:len(rep.Events)-1] {
+		if e.Op != factory.OpSeal {
+			return ErrDiverged
+		}
 	}
 	return nil
 }

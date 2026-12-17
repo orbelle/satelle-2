@@ -56,13 +56,14 @@ var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", 
 	factory.OpGateResult}
 
 type HubInfo struct {
-	Commands []string `json:"commands"`
-	Features []string `json:"features,omitempty"`
-	Ledger   string   `json:"ledger"`
-	Blobs    string   `json:"blobs"`
-	State    string   `json:"state"`
-	Detail   string   `json:"detail,omitempty"`
-	Owner    string   `json:"owner,omitempty"`
+	Commands   []string `json:"commands"`
+	Features   []string `json:"features,omitempty"`
+	Ledger     string   `json:"ledger"`
+	Blobs      string   `json:"blobs"`
+	State      string   `json:"state"`
+	Detail     string   `json:"detail,omitempty"`
+	Owner      string   `json:"owner,omitempty"`
+	Credential string   `json:"credential,omitempty"`
 }
 
 type Storage struct {

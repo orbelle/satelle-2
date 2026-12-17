@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -428,6 +429,9 @@ func seedSignedIn(ctx context.Context, url, ca, dir string, replace bool) error 
 	}
 	if err != nil {
 		return refused(err)
+	}
+	if replace && cred.Kind != hub.KindPerson {
+		return refused(fmt.Errorf("%w: hubs.toml holds a %s credential for %s; satelle login %s as the owner, a person", hub.ErrNotBoundOwner, cmp.Or(cred.Kind, "unknown"), actor, hub.HubURL(url)))
 	}
 	backup, err := seedBackup(f, project)
 	if err != nil {
