@@ -365,9 +365,6 @@ func (fs *FileStore) read() (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Schema > Schema {
-		return nil, &NewerSchemaError{Ledger: s.Schema, Build: Schema}
-	}
 	if s.Schema == LegacySchema {
 		upgradeLegacy(s)
 		s.upgraded = true

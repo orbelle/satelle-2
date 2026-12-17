@@ -15,6 +15,7 @@ const (
 	newerTop    = `"Horizon":{"since":"2027-01-01","steps":[1,2,3]}`
 	newerItem   = `"Priority":{"level":"high","why":"raised by a newer build"}`
 	newerPolicy = `"Signer":"key-7"`
+	newerEvent  = `"Signature":{"key":"key-7","sig":"c2ln"}`
 )
 
 func membersOf(t *testing.T, b []byte) []member {
@@ -92,6 +93,12 @@ func writeAsNewerBuild(t *testing.T, dir, id string) {
 	top[slices.IndexFunc(top, func(m member) bool { return m.name == "Items" })].value = encodeObject(items)
 	policy := insertAfter(t, membersOf(t, valueOf(t, top, "Policy")), "Revision", newerPolicy)
 	top[slices.IndexFunc(top, func(m member) bool { return m.name == "Policy" })].value = encodeObject(policy)
+	events, err := arrayElements(valueOf(t, top, "Events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events[0] = encodeObject(insertAfter(t, membersOf(t, events[0]), "Evidence", newerEvent))
+	top[slices.IndexFunc(top, func(m member) bool { return m.name == "Events" })].value = encodeArray(events)
 	integrity, manifest := sealFromBytes(t, top)
 	setValue(t, top, "Manifest", manifest)
 	setValue(t, top, "Integrity", integrity)
@@ -113,6 +120,16 @@ func assertKeptForTheNewerBuild(t *testing.T, f *Factory, id string) {
 	}
 	if !strings.Contains(string(valueOf(t, top, "Policy")), `"Revision":"`+revA+`",`+newerPolicy+",") {
 		t.Fatalf("the newer policy field is not kept in place: %s", valueOf(t, top, "Policy"))
+	}
+	events, err := arrayElements(valueOf(t, top, "Events"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(events[0]), ","+newerEvent+",") {
+		t.Fatalf("the newer event field is not kept in place: %s", events[0])
+	}
+	if strings.Contains(string(events[len(events)-1]), newerEvent) {
+		t.Fatalf("the newer event field was copied onto another event: %s", events[len(events)-1])
 	}
 	integrity, manifest := sealFromBytes(t, top)
 	var stored Manifest
@@ -253,4 +270,45 @@ func TestAC3AnOldSchemaReaderReadsANewSchemaWritersFile(t *testing.T) {
 		t.Fatalf("the running driver writing after the newer writer: %v", err)
 	}
 	assertKeptForTheNewerBuild(t, running, id)
+}
+
+func TestAC2ANewerSchemaThatReshapesAKnownFieldIsRefusedByItsNumber(t *testing.T) {
+	f, id := appliedLedger(t)
+	before := mustState(t, f)
+	path := filepath.Join(f.Dir, "state.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := membersOf(t, b)
+	setValue(t, top, "Schema", 4)
+	setValue(t, top, "Items", []string{id})
+	setValue(t, top, "Policy", "a revision by name")
+	newer := encodeObject(top)
+	var probe State
+	if err := json.Unmarshal(newer, &probe); err == nil {
+		t.Fatal("the fixture does not reshape a known field")
+	}
+	if err := os.WriteFile(path, newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]func() error{
+		"a read":  func() error { _, err := f.Snapshot(); return err },
+		"a write": func() error { _, err := f.NewStory("bob", StoryFile{Title: "x"}); return err },
+		"a failed check": func() error {
+			return f.RecordChecks(before, id, []CheckResult{{Gate: "unit", Kind: "check", Result: "fail", Revision: "r"}})
+		},
+	} {
+		err := op()
+		var newerErr *NewerSchemaError
+		if !errors.As(err, &newerErr) || newerErr.Ledger != 4 || newerErr.Build != Schema {
+			t.Fatalf("%s: %v, want a newer-schema refusal naming schemas 4 and %d", name, err, Schema)
+		}
+		if !strings.Contains(err.Error(), "the driver reloads onto the new build") {
+			t.Fatalf("%s: the diagnostic %q does not tell the operator the driver reloads", name, err)
+		}
+		if ledgerBytes(t, f) != string(newer) {
+			t.Fatalf("%s: the ledger changed under a newer schema", name)
+		}
+	}
 }

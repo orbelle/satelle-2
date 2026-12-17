@@ -122,6 +122,9 @@ func unknownIn(original, known []byte, skip ...string) (unknownMembers, error) {
 }
 
 func collectUnknown(path []string, original, known []byte, skip []string, out *unknownMembers) error {
+	if bytes.Equal(original, known) {
+		return nil
+	}
 	switch {
 	case jsonKind(original) == '{' && jsonKind(known) == '{':
 		om, err := objectMembers(original)
@@ -232,6 +235,31 @@ func spliceAt(depth int, raw []byte, u unknownMembers) ([]byte, error) {
 	return raw, nil
 }
 
+func schemaOf(b []byte) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return 0, false
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return 0, false
+		}
+		if name, _ := tok.(string); name == "Schema" {
+			var schema int
+			if dec.Decode(&schema) != nil {
+				return 0, false
+			}
+			return schema, true
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
 var errTrailingData = errors.New("trailing data")
 
 func decodeStrict(b []byte, v any) (bool, error) {
@@ -250,7 +278,7 @@ type stateFields State
 
 type itemFields Item
 
-var unknownStateSkip = []string{"Items", "Events", "Manifest"}
+var unknownStateSkip = []string{"Items", "Manifest"}
 
 func (s State) MarshalJSON() ([]byte, error) {
 	b, err := json.Marshal(stateFields(s))
@@ -275,7 +303,7 @@ func (s *State) decode(b []byte) error {
 		return err
 	}
 	bare := f
-	bare.Items, bare.Events, bare.Manifest, bare.unknown = nil, nil, nil, nil
+	bare.Items, bare.Manifest, bare.unknown = nil, nil, nil
 	known, err := json.Marshal(bare)
 	if err != nil {
 		return err

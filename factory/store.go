@@ -427,6 +427,9 @@ func ReadSnapshot(dir string) (*State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("state.json: %w", err)
 	}
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema}
+	}
 	var s State
 	if err := s.decode(b); errors.Is(err, errTrailingData) {
 		return nil, errors.New("state.json: trailing data")
