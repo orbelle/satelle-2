@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +10,7 @@ import (
 
 const storyConfirmUse = "usage: satelle story confirm ITEM (role operator or orchestrator, outside a lease)"
 
-func storyConfirm(args []string, g globals) error {
+func storyConfirm(ctx context.Context, args []string, g globals) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return errors.New(storyConfirmUse)
 	}
@@ -17,7 +18,7 @@ func storyConfirm(args []string, g globals) error {
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(errors.New("story confirm runs outside a lease (role operator or orchestrator); SATELLE_ITEM is set, so this session works an item, and a session does not schedule work"))
 	}
-	dir, _, err := ledgerPaths(g.dir)
+	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
 	}
@@ -38,5 +39,9 @@ func storyConfirm(args []string, g globals) error {
 		where = "waits in the inbox (" + it.InboxState() + ")"
 	}
 	fmt.Printf("%s confirmed by %s: %s\n", item, actor, where)
+	printInboxOutcome(r.Item)
+	if r.Item != nil && r.Item.Station != "" {
+		runLocalIntake(ctx, f, project, item)
+	}
 	return nil
 }

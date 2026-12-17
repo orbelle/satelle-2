@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -190,6 +191,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			}
 			if e.section == inbox {
 				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
+				if r := raisedBy(*e.story); r != "" {
+					body = append(body, wrapList("    "+r+", awaiting confirmation", width, "      ")...)
+				}
 				body = append(body, findingLines(*e.story, width)...)
 				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
 					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
@@ -539,6 +543,9 @@ func detail(s frame.Story, width int) []string {
 	if s.Inbox != "" {
 		lines = append(lines, fmt.Sprintf("Inbox: %s, revision %d", s.Inbox, s.Revision))
 	}
+	if r := raisedBy(s); r != "" {
+		lines = append(lines, wrap("Unconfirmed: "+r+"; satelle story confirm "+s.ID+" queues it", width)...)
+	}
 	for _, finding := range s.Findings {
 		lines = append(lines, wrap("Finding: "+finding, width)...)
 	}
@@ -630,10 +637,19 @@ func inboxCounts(in frame.Inbox) string {
 }
 
 func inboxLine(s frame.Story) string {
-	if u := s.Unconfirmed; u != nil {
-		return fmt.Sprintf("%s %s rev %d raised by %s at %s %s", s.ID, s.Inbox, s.Revision, u.RaisedBy, u.At, s.Title)
-	}
 	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
+}
+
+func raisedBy(s frame.Story) string {
+	u := s.Unconfirmed
+	if u == nil {
+		return ""
+	}
+	at := u.At
+	if t, err := time.Parse(time.RFC3339Nano, u.At); err == nil {
+		at = t.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return "raised by " + u.RaisedBy + " at " + at
 }
 
 func findingLines(s frame.Story, width int) []string {

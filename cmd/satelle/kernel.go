@@ -262,7 +262,7 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 	case "tag":
 		return storyTag(args[1:], g)
 	case "confirm":
-		return storyConfirm(args[1:], g)
+		return storyConfirm(ctx, args[1:], g)
 	case "archive":
 		return storyArchive(args[1:], g)
 	case "export":

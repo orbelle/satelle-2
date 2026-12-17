@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -204,9 +205,97 @@ func TestStoryConfirmAC6ListAndTUIShowWhoRaisedAnUnconfirmedStoryAndWhen(t *test
 	if fr.Counts.Inbox == nil || fr.Counts.Inbox.Unconfirmed != 1 {
 		t.Fatalf("AC6: frame counts %s", raw)
 	}
-	text := strings.Join(tui.Render(fr, tui.View{}, 160, 0), "\n")
-	want := waiting + " unconfirmed rev 1 raised by carol at " + s.Items[waiting].Unconfirmed.At
-	if !strings.Contains(text, want) || !strings.Contains(text, "1 unconfirmed") {
-		t.Fatalf("AC6: the TUI lacks %q:\n%s", want, text)
+	at, err := time.Parse(time.RFC3339Nano, s.Items[waiting].Unconfirmed.At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := at.UTC().Format("2006-01-02 15:04 UTC")
+	lines := tui.Render(fr, tui.View{}, 80, 0)
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{waiting + " unconfirmed rev 1 Waits for a go-ahead", "raised by carol at " + when, "1 unconfirmed"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AC6: the TUI at 80 columns lacks %q:\n%s", want, text)
+		}
+	}
+	for _, line := range lines {
+		if len([]rune(line)) > 80 {
+			t.Fatalf("AC6: a TUI line exceeds 80 columns: %q", line)
+		}
+	}
+	var details string
+	for i := range 2 {
+		details += strings.Join(tui.Render(fr, tui.View{Detail: true, Selected: i}, 80, 0), "\n")
+	}
+	if want := "Unconfirmed: raised by carol at " + when; !strings.Contains(details, want) {
+		t.Fatalf("AC6: the TUI detail lacks %q:\n%s", want, details)
+	}
+}
+
+func TestStoryConfirmAC3ConfirmRunsTheFieldsOnlyStartGatesLikeStoryNew(t *testing.T) {
+	f, repo, apply := gatedRepo(t)
+	apply()
+	t.Setenv("SATELLE_ITEM", "")
+	intake := globals{dir: f.Dir, actor: "coder"}
+	gatedStory(t, filepath.Join(repo, "stories/ready.md"), "title = \"ready story\"\nworkflow = \"delivery\"\n", "ready to start")
+	gatedStory(t, filepath.Join(repo, "stories/draft.md"), "title = \"draft story\"\nworkflow = \"delivery\"\n", "a draft")
+	ready := submit(t, intake, filepath.Join(repo, "stories/ready.md"))
+	draft := submit(t, intake, filepath.Join(repo, "stories/draft.md"))
+	for _, id := range []string{ready, draft} {
+		if it := stationOf(t, f, id); !it.AwaitsConfirmation() || it.Station != "" {
+			t.Fatalf("AC3: %s raised by an intake principal is not unconfirmed: %+v", id, it)
+		}
+	}
+	if out, err := confirmCommand(t, f, "bob", ready); err != nil || !strings.Contains(out, ready+" confirmed by bob: queued at backlog") {
+		t.Fatalf("AC3: %q %v", out, err)
+	}
+	if it := stationOf(t, f, ready); it.Station != "code" {
+		t.Fatalf("AC3: story confirm did not run the start gates of the station it queued at: %+v", it)
+	}
+	var out string
+	errOut, err := stderr(t, func() error {
+		var err error
+		out, err = confirmCommand(t, f, "bob", draft)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("AC3: %q %v", out, err)
+	}
+	if it := stationOf(t, f, draft); it.InboxState() != factory.InboxReturned {
+		t.Fatalf("AC3: a confirmed story failing its start gates was not returned to the inbox: %+v", it)
+	}
+	if !strings.Contains(errOut, draft+" returned to the inbox") {
+		t.Fatalf("AC3: story confirm did not report the start-gate return:\n%s", errOut)
+	}
+}
+
+func TestStoryConfirmAC4CLIRevisionReportsTheStoryStaysUnconfirmed(t *testing.T) {
+	f, repo, apply := gatedRepo(t)
+	apply()
+	t.Setenv("SATELLE_ITEM", "")
+	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Roles: []string{factory.IntakeRole}, Person: true}); err != nil {
+		t.Fatal(err)
+	}
+	intake := globals{dir: f.Dir, actor: "carol"}
+	path := filepath.Join(repo, "stories/unconfirmed.md")
+	gatedStory(t, path, "title = \"unconfirmed story\"\nworkflow = \"delivery\"\n", "a draft")
+	id := submit(t, intake, path)
+	exported := filepath.Join(repo, "stories/exported.md")
+	if _, err := stdout(t, func() error {
+		return storyCommand(context.Background(), []string{"export", id, "--out", exported}, intake)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reviseStoryFile(t, exported, "a draft", "ready to start")
+	out, err := stdout(t, func() error {
+		return storyCommand(context.Background(), []string{"revise", exported, "--why", "description sharpened"}, intake)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, id+" stays unconfirmed in the inbox") || strings.Contains(out, "no applied workflow") {
+		t.Fatalf("AC4: story revise of an unconfirmed story reported:\n%s", out)
+	}
+	if it := stationOf(t, f, id); !it.AwaitsConfirmation() || it.InboxRevision() != 2 {
+		t.Fatalf("AC4: the revised story is not unconfirmed at revision 2: %+v", it)
 	}
 }
