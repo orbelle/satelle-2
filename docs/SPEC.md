@@ -3251,7 +3251,7 @@ What 1.x can put in front of a Satelle 2 session, where it fires and what stops 
   A driven session (the fixture harness under the driver) and an interactive one (the shim run as Claude Code runs
   it, with and without the pin) each run a hook: the fake 1.x binary is never run, the v2 hook events are recorded,
   hook-gaps.log is written only in the unpinned case, and factory doctor --json reports v1.binary failing unpinned
-  and passing pinned, v1.automode warning, and v1.origin failing when the fixture 1.x project lists a v2 member.
+  and warning pinned, v1.automode warning, and v1.origin failing when the fixture 1.x project lists a v2 member.
 - *A recorded run* on this workstation, with 1.x 1.0.332 and its units installed: one story driven to done by the
   second factory's service and one interactive Claude Code session opened by the owner in its control checkout.
   Evidence: the sessions' session.seen events at the v2 hub naming the v2 build; empty hook-gaps.log; the
