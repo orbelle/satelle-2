@@ -292,7 +292,7 @@ func TestTheGuardLeavesSettledAttemptsAlone(t *testing.T) {
 // beside the executable and renames the build into place keeping
 // satelle.prev. A staged build that fails its self-test installs nothing.
 func TestTheReferenceInstallRefusesWhileAnAttemptIsPending(t *testing.T) {
-	script, err := filepath.Abs(filepath.Join("..", "scripts", "install.sh"))
+	script, err := filepath.Abs(filepath.Join("..", "scripts", "install-landed.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

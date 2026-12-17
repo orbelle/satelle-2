@@ -5,6 +5,7 @@ package frame
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -36,6 +37,10 @@ type Frame struct {
 	// serves and the cooling agent it stands in for (SPEC 22.3 decision 3);
 	// a paid one says so (spend "paid").
 	Backups []Backup `json:"backups,omitempty"`
+	// Agents is each agent's availability (SPEC 22.3 decision 5):
+	// available, cooling until T with its cause, or in use as a backup for
+	// another agent with the items it serves.
+	Agents []Agent `json:"agents,omitempty"`
 	// Driver is the build the local satelle serve runs and whether the
 	// compared member's main is ahead of it; absent when no satelle serve
 	// recorded itself on this host (or the frame is read from a hub).
@@ -44,6 +49,19 @@ type Frame struct {
 	// it is the default or declared, such as "binary, policy (default)";
 	// absent when no policy is applied or it is read from a hub.
 	Reload string `json:"reload,omitempty"`
+	// Flow is the open work against the applied [flow] open_limit and the
+	// deferred story files still waiting, oldest first; absent when no limit
+	// is applied and nothing waits.
+	Flow *Flow `json:"flow,omitempty"`
+}
+
+// Flow is the open count (every story neither done nor cancelled, parked
+// ones included) against the applied limit (0: none), and the story files
+// an agent's story new deferred that are still waiting, oldest first.
+type Flow struct {
+	Open     int                     `json:"open"`
+	Limit    int                     `json:"limit,omitempty"`
+	Deferred []factory.DeferredStory `json:"deferred"`
 }
 
 // Driver states (Driver.State).
@@ -151,6 +169,13 @@ type Candidate struct {
 	Revision string   `json:"revision,omitempty"`
 	Holder   string   `json:"holder,omitempty"`
 	Waiting  string   `json:"waiting,omitempty"`
+	// Probing is the story the isolation probe waiting for a gate slot
+	// rebuilds without, and Since when that wait began.
+	Probing string `json:"probing,omitempty"`
+	Since   string `json:"since,omitempty"`
+	// Starved names the gate slot's holder when the probe has waited past
+	// its gates' timeout (state starved).
+	Starved string `json:"starved,omitempty"`
 	// Obligation and Reason are a held candidate's hold cause and the why
 	// its hold evidence gives.
 	Obligation string `json:"obligation,omitempty"`
@@ -223,6 +248,12 @@ type Settings struct {
 	Now                   time.Time
 	// Mine, when nonempty, selects the raising principal and their roles.
 	Mine string
+	// Agents are the applied policy's declared agents, listed in the
+	// frame's agents with their availability (none when unknown, as when
+	// the frame is read from a hub); Host is the host whose view of a
+	// host-scoped cooling is shown (default this host).
+	Agents map[string]kernel.Agent
+	Host   string
 }
 
 // Build folds one frame from a snapshot. Kernel stories come first in the
@@ -245,6 +276,9 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	if set.Now.IsZero() {
 		set.Now = time.Now()
+	}
+	if set.Host == "" {
+		set.Host, _ = os.Hostname()
 	}
 	seq, head := ledger.Head(s.Events)
 	f := Frame{
@@ -321,6 +355,13 @@ func Build(s *factory.State, set Settings) Frame {
 	sort.Strings(legacy)
 	for _, id := range legacy {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
+	}
+	f.Agents = agents(s, set, f.Backups)
+	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 {
+		f.Flow = &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred}
+		if f.Flow.Deferred == nil {
+			f.Flow.Deferred = []factory.DeferredStory{}
+		}
 	}
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
@@ -470,15 +511,28 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 	for _, it := range items {
 		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
 			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
+		if w := it.CheckWait; w != nil && it.Train.Probing != "" {
+			c.Probing, c.Since = it.Train.Probing, w.Since.UTC().Format(time.RFC3339)
+		}
 		switch {
 		case it.Hold != nil:
 			c.State, c.Obligation, c.Reason = "held", it.Hold.Obligation, HoldReason(it.Hold)
+		case it.Train.Starved != nil:
+			// A starved candidate is not running, whoever holds its lease:
+			// its probe has waited past its gates' timeout for the slot.
+			st := it.Train.Starved
+			c.State, c.Starved = "starved", st.Holder
+			c.Waiting = fmt.Sprintf("the probe without %s has waited since %s (past its gates' timeout %s) for the gate slot held by %s",
+				st.Without, st.Since.UTC().Format(time.RFC3339), st.Timeout, st.Holder)
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
 			c.State, c.Waiting = "waiting", it.CheckWait.Cause
 			if it.CheckWait.Gate != "" {
 				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
+			}
+			if c.Probing != "" {
+				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
 			}
 		}
 		out = append(out, c)

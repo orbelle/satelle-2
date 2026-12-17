@@ -25,7 +25,17 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              candidate without one item at a time and reruns the gates. Exactly one passing rebuild names the culprit:
              it returns to the declared extract station with the failing output as its finding (satelle show ITEM)
              and the rest are rebuilt, retested and continue. No single culprit (an interaction) holds the candidate
-             with the probe evidence. rounds bounds the extractions before the candidate holds.
+             with the probe evidence. rounds bounds the extractions before the candidate holds. Each probe's gates
+             queue for the gate slot with the train's priority, under a key naming the candidate's failed revision and
+             the story the probe leaves out, so a probe that gives up after the queue wait keeps its ticket and place
+             for the next sweep; while it is away no story check passes it (it waits behind the kept place), and the
+             places of the probes still to run are reserved before the first runs and renewed while an earlier probe
+             runs, however long its check takes, so no story check takes the slot between two probes. Each probe's
+             gate results are recorded as it finishes (gate.probe, with their evidence) and the next probe or the
+             extraction follows in the same sweep; a later sweep resumes after the probes already recorded. A probe
+             that has waited longer than its gates' timeout with no result records one andon-class train.starved
+             event naming the slot's holder; satelle status shows the candidate starved (not running) and satelle
+             show CANDIDATE names the probe, the story it rebuilds without and how long it has waited.
     land     runs the member's declared land command once every gate passed, enforced, on this exact revision (the
              LAND CONTRACT below says what it is given and what it must do), then records every item done with the
              landed revision and removes its story branch (only at its approved revision), worktree and the
@@ -127,7 +137,7 @@ candidate is not done before the new build has proved itself:
     install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done" }
 
     [members.satelle.commands]
-    install = "sh scripts/install.sh {sha}"   # the INSTALL CONTRACT below
+    install = "sh scripts/install-landed.sh {sha}"   # the INSTALL CONTRACT below
     [driver]
     reload = ["binary"]                       # required: settle = "upgrade" is a validate error without it
     health = "2m"                             # the health window (a Go duration; default 2m)
@@ -156,7 +166,7 @@ effort and satelle doctor reports it.
 
 INSTALL CONTRACT
 
-The member's install command (scripts/install.sh in the satelle repository is the reference) must:
+The member's install command (scripts/install-landed.sh in the satelle repository is the reference) must:
 
     1. refuse while an attempt is pending: .satelle/runtime/driver-upgrade.json exists in the control checkout
        (SATELLE_CONTROL); exit non-zero naming it, so satelle.prev is never replaced by a build that has not

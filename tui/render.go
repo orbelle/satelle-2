@@ -109,8 +109,12 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
+	lines = append(lines, agentsLines(f.Agents)...)
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
+	}
+	if f.Flow != nil {
+		lines = append(lines, flowLines(*f.Flow)...)
 	}
 	lines = append(lines, tabs, counts(c))
 	var body []string
@@ -221,6 +225,28 @@ func driverLine(d frame.Driver) string {
 // backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
 // with the item it serves, the agent it stands in for and, when its use is
 // paid, that it is.
+// flowLines are the open work against the factory's limit and the deferred
+// story files still waiting, oldest first.
+func flowLines(fl frame.Flow) []string {
+	line := fmt.Sprintf("open work: %d (no limit)", fl.Open)
+	if fl.Limit > 0 {
+		state := "below the limit"
+		if fl.Open >= fl.Limit {
+			state = "at the limit: story new by an agent is deferred"
+		}
+		line = fmt.Sprintf("open work: %d of %d ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	}
+	out := []string{line}
+	for _, d := range fl.Deferred {
+		what := cmp.Or(d.Source, "-")
+		if d.Title != "" {
+			what += " \"" + d.Title + "\""
+		}
+		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	return out
+}
+
 func backupsLine(bs []frame.Backup) string {
 	var parts []string
 	for _, b := range bs {
@@ -231,6 +257,37 @@ func backupsLine(bs []frame.Backup) string {
 		parts = append(parts, fmt.Sprintf("%s for %s on %s at %s", agent, b.InsteadOf, b.Item, cmp.Or(b.Station, "?")))
 	}
 	return "backups in use: " + strings.Join(parts, ", ")
+}
+
+// agentsLines shows each agent's availability on a line of its own, so
+// every agent stays visible at any width (SPEC 22.3 decision 5): available
+// (recovering once its cooling has passed, until its probe or next launch
+// proves it), cooling until T with its cause, or in use as a backup for
+// another agent with the items it serves; a paid one says so.
+func agentsLines(as []frame.Agent) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	out := []string{"agents:"}
+	for _, a := range as {
+		name := a.Agent
+		if a.Spend != "" {
+			name += " (" + a.Spend + ")"
+		}
+		switch a.State {
+		case frame.AgentCooling:
+			out = append(out, fmt.Sprintf("  %s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
+		case frame.AgentBackup:
+			out = append(out, fmt.Sprintf("  %s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
+		default:
+			if a.Recovering {
+				out = append(out, "  "+name+" available (recovering)")
+			} else {
+				out = append(out, "  "+name+" available")
+			}
+		}
+	}
+	return out
 }
 
 // counts is the summary line: active work first, then the totals that stand
