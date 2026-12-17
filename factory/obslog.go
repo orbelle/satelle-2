@@ -293,6 +293,8 @@ func (f *Factory) attach(s *State) *State {
 	return s
 }
 
+func (s *State) leaveObservationsUnanchored() { s.obsDir = "" }
+
 // logged reports whether a hook observation goes to the observation log:
 // session.seen, hook.gap, hook.run and tripwire always; would_refuse when a
 // hook recorded it (its evidence names a harness; gates and satelle commit
@@ -463,6 +465,7 @@ func (s *State) VerifyObservations() (int, error) {
 	}
 	l := obsLog{s.obsDir}
 	var raws [][]byte
+	unterminated := false
 	err := l.locked(false, func() error {
 		b, err := os.ReadFile(l.path())
 		if errors.Is(err, os.ErrNotExist) {
@@ -471,6 +474,7 @@ func (s *State) VerifyObservations() (int, error) {
 		for raw := range bytes.Lines(b) {
 			raws = append(raws, bytes.TrimSuffix(raw, []byte("\n")))
 		}
+		unterminated = len(b) > 0 && b[len(b)-1] != '\n'
 		return err
 	})
 	if err != nil {
@@ -510,6 +514,9 @@ func (s *State) VerifyObservations() (int, error) {
 			}
 		}
 		prev = hashes[i]
+	}
+	if unterminated {
+		report(uint64(len(raws)), "is incomplete: it does not end in a newline")
 	}
 	for _, a := range anchors {
 		switch {

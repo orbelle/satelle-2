@@ -210,6 +210,7 @@ func TestAC2ImportVerifiesEachPartAndCommitsNothingOnFailure(t *testing.T) {
 		{"no state", replace("state.json", nil), "the format 2 seed has no state.json"},
 		{"an anchored observation changed", replace("observations.jsonl", edit(obs, 1, "sto_00000002", "sto_00000009")), "observations.jsonl: observation log tampered: line 2"},
 		{"an unanchored observation changed", replace("observations.jsonl", edit(obs, 2, `"n":3`, `"n":4`)), "observations.jsonl: observation log damaged (not yet anchored): line 3"},
+		{"the last observation incomplete", replace("observations.jsonl", bytes.TrimSuffix(find(good, "observations.jsonl"), []byte("\n"))), "observations.jsonl: observation log damaged (not yet anchored): line 3 is incomplete"},
 		{"anchored observations missing", replace("observations.jsonl", nil), "observations.jsonl: observation log tampered: line 1 is missing"},
 		{"an unknown format", replace("seed.json", []byte(`{"format":3}`)), "seed format 3 is not one this hub reads"},
 	}
