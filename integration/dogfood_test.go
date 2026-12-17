@@ -366,6 +366,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	// budget, and each leaves a gap naming its own binary, so they need not
 	// queue behind one another.
 	_, haveTimeout := exec.LookPath("timeout")
+	assertShimBoundInsideHarnessBudget(t, c.root, "PreToolUse")
 	gaps = countLines(gapsLog)
 	type result struct {
 		out  string
@@ -405,12 +406,47 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		if strings.TrimSpace(r.out) != "" {
 			t.Errorf("%s: forwarded %q", tc.name, r.out)
 		}
-		if r.took > 10*time.Second {
-			t.Errorf("%s: took %v, over the harness budget", tc.name, r.took)
+		if r.took > shimCut {
+			t.Errorf("%s: took %v, so the shim did not cut the hook", tc.name, r.took)
 		}
 		if !strings.Contains(string(b), tc.bin+" hook-v2 "+tc.gap) {
 			t.Errorf("%s: gap not recorded: %q", tc.name, b)
 		}
+	}
+}
+
+const shimCut = 20 * time.Second
+
+func assertShimBoundInsideHarnessBudget(t *testing.T, root, event string) {
+	t.Helper()
+	var cfg struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string  `json:"command"`
+				Timeout float64 `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(root, ".claude", "settings.json"))), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entries := cfg.Hooks[event]
+	if len(entries) == 0 || len(entries[0].Hooks) == 0 {
+		t.Fatalf("no %s hook installed", event)
+	}
+	h := entries[0].Hooks[0]
+	m := regexp.MustCompile(`timeout -k (\d+) (\d+) `).FindStringSubmatch(h.Command)
+	if m == nil {
+		t.Fatalf("%s shim does not bound its hook: %s", event, h.Command)
+	}
+	var kill, term float64
+	fmt.Sscan(m[1], &kill)
+	fmt.Sscan(m[2], &term)
+	if h.Timeout <= 0 || term+kill >= h.Timeout {
+		t.Fatalf("%s shim bound %vs plus %vs is not inside the harness budget %vs", event, term, kill, h.Timeout)
+	}
+	if time.Duration(h.Timeout)*time.Second >= shimCut {
+		t.Fatalf("harness budget %vs is not below the shim cut %v", h.Timeout, shimCut)
 	}
 }
 
@@ -422,6 +458,7 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 	}
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
+	assertShimBoundInsideHarnessBudget(t, c.root, "PreToolUse")
 	bin := filepath.Join(testutil.TempDir(t), "satelle")
 	if err := writeLocked(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
 		t.Fatal(err)

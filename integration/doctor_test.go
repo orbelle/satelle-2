@@ -34,7 +34,10 @@ preview={commands=["show"],next="end"}
 end={terminal=true}
 `)
 		rev := commit(t, repo, "permissions")
-		c.expect(0, repo, "policy", "apply", rev)
+		if applied := c.expect(0, repo, "policy", "apply", rev); !strings.Contains(applied, "are stale") {
+			t.Fatalf("the first apply must report the committed blank harness stale: %s", applied)
+		}
+		c.expect(0, repo, "install", "--harness", "claude")
 		writeFile(t, cfg, "name='edited'\n[members.self.commands]\nshow='curl'\n")
 		commit(t, repo, "unapplied change")
 		out := c.expect(0, repo, "doctor", "--command", "curl", "--command", "git push --force origin story/a")

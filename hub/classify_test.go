@@ -52,3 +52,18 @@ func TestClassifyCommandByObservationID(t *testing.T) {
 		t.Fatalf("classification: %+v", c)
 	}
 }
+
+func TestAC4StoryDoneCarriesTheClosedItemInItsResult(t *testing.T) {
+	f, err := factory.InitOwned(t.TempDir(), "x", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "boot", Origin: factory.OriginBootstrap, Source: "stories/boot.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Command{Op: "story.done", Item: r.ID, Revision: "abc1234"}.Apply(*f, "bob")
+	if err != nil || res.Item == nil || res.Item.Source != "stories/boot.md" || !res.Item.Done {
+		t.Fatalf("AC4: story.done result %+v, %v", res.Item, err)
+	}
+}

@@ -238,27 +238,61 @@ func contractDeviceGrantListedAndRevoked(t *testing.T, s *Store, _ *clock) {
 // Story 02 AC2, AC3: of concurrent redemptions of one refresh token, one
 // rotates it and every other is detected as reuse, revoking the grant.
 func contractRefreshConcurrent(t *testing.T, s *Store, _ *clock) {
-	p, err := s.IssueGrant(AccountKey("ns", "sub"), KindPerson, "")
+	first, err := s.IssueGrant(AccountKey("ns", "sub"), KindPerson, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	unrotated, seen := 0, 0
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	rotated, reused := 0, 0
 	start := make(chan struct{})
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := s.Refresh(p.RefreshToken)
+			r, ok, err := s.b.rotateRefresh(digest(first.RefreshToken), s.now().UTC())
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err != nil:
+				t.Error(err)
+			case ok && r.Rotated.IsZero():
+				unrotated++
+			case ok:
+				seen++
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if unrotated != 1 || seen != 7 {
+		t.Fatalf("AC3: %d redemptions saw the refresh token unrotated and %d saw it rotated, want 1 and 7", unrotated, seen)
+	}
+	if _, err := s.b.revokeSignIn(first.Grant.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := s.IssueGrant(AccountKey("ns", "sub"), KindPerson, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pairs []TokenPair
+	refused := 0
+	start = make(chan struct{})
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			pair, err := s.Refresh(p.RefreshToken)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
 			case err == nil:
-				rotated++
+				pairs = append(pairs, pair)
 			case errors.Is(err, ErrRefreshReused), errors.Is(err, ErrUnknownRefresh):
-				reused++
+				refused++
 			default:
 				t.Error(err)
 			}
@@ -266,11 +300,19 @@ func contractRefreshConcurrent(t *testing.T, s *Store, _ *clock) {
 	}
 	close(start)
 	wg.Wait()
-	if rotated != 1 || reused != 7 {
-		t.Fatalf("AC3: %d rotations and %d refusals of one refresh token, want 1 and 7", rotated, reused)
+	if len(pairs) > 1 || len(pairs)+refused != 8 {
+		t.Fatalf("AC3: %d rotations and %d refusals of one refresh token, want at most 1 and the rest refused", len(pairs), refused)
 	}
 	if g, err := s.Grants(); err != nil || len(g) != 0 {
 		t.Errorf("AC3: reuse left the grant live: %+v %v", g, err)
+	}
+	for _, pair := range pairs {
+		if _, err := s.Authenticate(pair.AccessToken); !errors.Is(err, hub.ErrUnauthenticated) {
+			t.Errorf("AC3: the rotated access token outlived the reuse: %v", err)
+		}
+		if _, err := s.Refresh(pair.RefreshToken); err == nil {
+			t.Error("AC3: the rotated refresh token outlived the reuse")
+		}
 	}
 }
 

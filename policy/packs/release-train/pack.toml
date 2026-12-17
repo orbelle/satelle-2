@@ -1,11 +1,14 @@
 name = "release-train"
-version = "1.0.0"
-description = "Hold approved stories, merge them as one candidate, test it, extract a culprit, then land the tested revision locally as a fast-forward of main."
+version = "1.1.0"
+description = "Hold approved stories, merge them as one candidate, test it, extract a culprit, land the tested revision locally as a fast-forward of main, then publish the landed commit."
 requires = ["jidoka-delivery"]
-files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts/land.sh", "skills/objective-review.md"]
+files = ["workflows/release.toml", "workflows/goal.toml", "gates.toml", "scripts/land.sh", "scripts/publish.sh", "skills/objective-review.md"]
 [[questions]]
 key = "land"
 prompt = "Command that lands the tested candidate (default: sh {scripts}/land.sh {sha} {main} {remote}, a local fast-forward push of the tested revision; the script documents a forge merge for hosts whose branch protection demands one)"
 [[questions]]
 key = "integration"
 prompt = "Command that runs integration checks"
+[[questions]]
+key = "publish"
+prompt = "Command that publishes the landed commit (default: sh {scripts}/publish.sh {sha} {main}, which dispatches the forge's release.yml workflow for {sha} with gh and waits for its run; a failure holds the candidate at publish and never un-lands it)"

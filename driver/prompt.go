@@ -65,8 +65,9 @@ type Failure struct {
 // lastReturn is the failures of the item's last return to its current
 // station, if the item has been at no other station since.
 func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id {
 			continue
 		}
@@ -295,7 +296,14 @@ func (b Brief) Prompt() string {
 				if len(fd.Criteria) > 0 {
 					where += " [" + strings.Join(fd.Criteria, ",") + "]"
 				}
-				line("- %s: %s%s: %s", f.Gate, fd.ID, where, fd.Text)
+				first, rest, lines := strings.Cut(fd.Text, "\n")
+				line("- %s: %s%s: %s", f.Gate, fd.ID, where, first)
+				if lines {
+					line("")
+					line("```")
+					line("%s", rest)
+					line("```")
+				}
 			}
 			if len(f.Findings) == 0 {
 				line("- %s failed", f.Gate)

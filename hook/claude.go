@@ -134,6 +134,7 @@ type Env struct {
 	Item         string
 	Budget       time.Duration
 	Orchestrator OrchestratorSession
+	Update       func() string
 }
 
 type OrchestratorSession struct {
@@ -676,6 +677,11 @@ func (h *handler) context(full bool) string {
 		}
 	}
 	if full {
+		if h.Update != nil {
+			if notice := h.Update(); notice != "" {
+				line("%s", notice)
+			}
+		}
 		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}

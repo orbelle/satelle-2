@@ -67,7 +67,7 @@ func harnessDrift(repo, commit string, p *policy.Policy) (drift []string, checke
 	if err != nil {
 		return nil, true, fmt.Errorf("read the claude harness files: %w", err)
 	}
-	return hook.Drift(settings, manifest, p, gitOrigin(repo))
+	return hook.Drift(settings, manifest, p)
 }
 
 // validateHarness is satelle validate's drift check (AC2 of sto_b1a7c306).
@@ -90,14 +90,6 @@ func validateHarness(repo, rev string, p *policy.Policy) error {
 	return fmt.Errorf("harness drift: %s differ from what this tree's policy generates; %s (in the process story's worktree, with the policy change)", strings.Join(drift, ", "), harnessFix)
 }
 
-// applyHarness is the check policy apply makes on the policy it is applying,
-// at the one commit it resolved (p.Revision), before the ledger or any file
-// changes. When that commit carries generated harness files (a manifest a
-// policy was generated into), they must be exactly what its policy
-// generates, or the apply is refused (err is non-nil). Then committed is true
-// and apply writes no tracked file. Otherwise (not installed, untracked, or a
-// blank install's manifest at the first apply) committed is false and the
-// files are regenerated in place after the apply, as before.
 func applyHarness(repo string, p *policy.Policy) (committed bool, err error) {
 	commit := short(p.Revision)
 	if p.Revision == "" {
@@ -161,6 +153,49 @@ func afterApplyHarness(repo, rev string, w io.Writer) {
 	}
 	fmt.Fprintf(w, "the claude harness files committed at %s match its policy, but this checkout's %s differ from them; nothing written: update the checkout (git merge --ff-only)\n", short(opts.Policy.Revision), strings.Join(behind, ", "))
 }
+
+func staleHarness(repo, rev string, w io.Writer) bool {
+	settings, manifest, err := harnessFilesAt(repo, rev)
+	if err != nil {
+		fmt.Fprintf(w, "warning: claude harness: %v; nothing was written to tracked files\n", err)
+		return true
+	}
+	if settings == nil && manifest == nil {
+		return false
+	}
+	if installed, err := hook.Installed(repo); manifest == nil && (err != nil || !installed) {
+		return true
+	}
+	opts := installOptions(repo)
+	if opts.Policy, err = policy.Load(repo, rev); err != nil {
+		fmt.Fprintf(w, "warning: claude harness: %v; nothing was written to tracked files\n", err)
+		return true
+	}
+	if _, err := hook.LaunchSettings(repo, opts.Policy, opts.Origin); err != nil {
+		fmt.Fprintf(w, "warning: the policy is applied, but its launch settings were not written: %v; run satelle install --harness claude\n", err)
+	}
+	var stale []string
+	g, err := hook.Render(settings, manifest, opts.Policy)
+	switch {
+	case err != nil:
+		stale = append(stale, hook.SettingsFile+" ("+err.Error()+")")
+	default:
+		if !bytes.Equal(g.Settings, settings) {
+			stale = append(stale, hook.SettingsFile)
+		}
+		if !bytes.Equal(g.Manifest, manifest) {
+			stale = append(stale, hook.ManifestFile)
+		}
+	}
+	if len(stale) == 0 {
+		fmt.Fprintf(w, "the claude harness files committed at %s match its policy; nothing written\n", short(rev))
+		return true
+	}
+	fmt.Fprintf(w, "the claude harness files committed at %s are stale: %s differ from what its policy generates; nothing was written to tracked files. %s\n", short(rev), strings.Join(stale, ", "), staleRoute)
+	return true
+}
+
+const staleRoute = "Regenerate them through a process story: in its worktree, " + harnessFix + " the two files with the story's change; review accepts harness files that equal what the candidate's own policy generates, and the merged revision is then applied (satelle help kaikaku)"
 
 func short(rev string) string {
 	if len(rev) > 12 {

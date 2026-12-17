@@ -696,18 +696,20 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	case st.Park:
 		s.parkAtSubmission(actor, it)
 	case workflow != "":
-		s.place(actor, it, workflow)
+		s.submitInbox(actor, it, workflow)
 	}
 	return Result{ID: id, Item: it}, nil
 }
 
 // RecordDone records a bootstrap story that was raised before its work was
 // known to have landed as done at revision. Only the owner (a person) may.
-func (f *Factory) RecordDone(actor, id, revision string) error {
+func (f *Factory) RecordDone(actor, id, revision string) (*Item, error) {
 	if !revisionShape.MatchString(revision) {
-		return fmt.Errorf("revision %q must be a hex commit ID", revision)
+		return nil, fmt.Errorf("revision %q must be a hex commit ID", revision)
 	}
-	return f.update(func(s *State) error {
+	var out *Item
+	err := f.update(func(s *State) error {
+		out = nil
 		if err := requirePerson(s.Authority, actor, "owner", "recording a bootstrap story as done"); err != nil {
 			return err
 		}
@@ -723,8 +725,10 @@ func (f *Factory) RecordDone(actor, id, revision string) error {
 			return fmt.Errorf("%s is leased", id)
 		}
 		markDone(s, actor, it, revision)
+		out = cloneItem(it)
 		return nil
 	})
+	return out, err
 }
 
 func markDone(s *State, actor string, it *Item, revision string) {
@@ -739,10 +743,8 @@ func markDone(s *State, actor string, it *Item, revision string) {
 // Stories lists the kernel stories in the order they were raised.
 func (s *State) Stories() []*Item {
 	raised := map[string]uint64{}
-	for _, e := range s.Events {
-		if e.Operation == "story.new" {
-			raised[e.Subject] = e.Sequence
-		}
+	for _, r := range s.IndexByOperation("story.new") {
+		raised[r.Item] = r.Sequence
 	}
 	var out []*Item
 	for _, it := range s.Items {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/hook"
@@ -22,29 +23,28 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// The release, its install script and the coexistence with Satelle 1.x
-// (docs/RUN.md, Install a release). A fixture release is built once per
-// suite run by the real release build (go run ./cmd/dist -release) from a
-// copy of this tree whose .version is raised to fixtureVersion, for the
-// host's platform only, and served over HTTP the way GitHub serves release
-// assets (<base>/latest/download/… and <base>/download/vX.Y.Z/…).
-
-const fixtureVersion = "2.9.9"
+const (
+	fixtureLine    = "2.9"
+	fixtureVersion = "2.9.2"
+	olderVersion   = "2.9.0"
+)
 
 var hubVersion = regexp.MustCompile(`(?m)^satelle-hub\.version:.*$`)
 
 var (
 	releaseOnce    sync.Once
 	releaseErr     error
-	releaseAssets  string // the built release: satelle-<os>-<arch>, install.sh, SHA256SUMS
-	releaseSrc     string // the copied tree it was built from (a Git repository)
+	releaseAssets  string
+	releaseSrc     string
 	releaseCommit  string
-	releaseFixture string // removed by TestMain
+	releaseFixture string
+	olderOnce      sync.Once
+	olderErr       error
+	olderAssets    string
+	olderCommit    string
 )
 
-// fixtureRelease builds the fixture release (once) and returns its asset
-// directory.
-func fixtureRelease(t *testing.T) string {
+func fixturePlatform(t *testing.T) release.Platform {
 	t.Helper()
 	p := release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	supported := false
@@ -54,11 +54,58 @@ func fixtureRelease(t *testing.T) string {
 	if !supported {
 		t.Skipf("no release asset for %s", p)
 	}
+	return p
+}
+
+func fixtureRelease(t *testing.T) string {
+	t.Helper()
+	p := fixturePlatform(t)
 	releaseOnce.Do(func() { releaseErr = buildFixtureRelease(t, p) })
 	if releaseErr != nil {
 		t.Fatalf("fixture release: %v", releaseErr)
 	}
 	return releaseAssets
+}
+
+func olderRelease(t *testing.T) string {
+	t.Helper()
+	fixtureRelease(t)
+	p := fixturePlatform(t)
+	olderOnce.Do(func() {
+		old := filepath.Join(releaseFixture, "older")
+		cmd := exec.Command("git", "-C", releaseSrc, "worktree", "add", "-q", "--detach", old, "v"+olderVersion)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			olderErr = fmt.Errorf("git worktree add: %v %s", err, out)
+			return
+		}
+		head, err := exec.Command("git", "-C", old, "rev-parse", "HEAD").Output()
+		if err != nil {
+			olderErr = err
+			return
+		}
+		olderCommit = strings.TrimSpace(string(head))
+		olderAssets = filepath.Join(releaseFixture, "older-assets")
+		olderErr = distRelease(old, olderAssets, p, olderVersion)
+	})
+	if olderErr != nil {
+		t.Fatalf("older fixture release: %v", olderErr)
+	}
+	return olderAssets
+}
+
+func distRelease(src, out string, p release.Platform, want string) error {
+	cmd := exec.Command("go", "run", "./cmd/dist", "-release", "-out", out, "-only", p.String())
+	cmd.Dir = src
+	cmd.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("dist -release: %v\n%s", err, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "v"+want {
+		return fmt.Errorf("dist -release printed tag %q, want v%s", got, want)
+	}
+	return nil
 }
 
 func buildFixtureRelease(t *testing.T, p release.Platform) error {
@@ -69,9 +116,18 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 	}
 	releaseSrc = filepath.Join(releaseFixture, "src")
 	if err := copyRepoTree(root, releaseSrc, func(data []byte) []byte {
-		return hubVersion.ReplaceAll(data, []byte("satelle-hub.version: "+fixtureVersion))
+		return hubVersion.ReplaceAll(data, []byte("satelle-hub.version: "+fixtureLine))
 	}); err != nil {
 		return err
+	}
+	gitEnv := append(os.Environ(), "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
+		"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
+	for _, args := range [][]string{{"tag", "v" + olderVersion}, {"commit", "-q", "--allow-empty", "-m", "landing 1"}, {"commit", "-q", "--allow-empty", "-m", "landing 2"}} {
+		cmd := exec.Command("git", append([]string{"-C", releaseSrc}, args...)...)
+		cmd.Env = gitEnv
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %v: %v %s", args, err, out)
+		}
 	}
 	head, err := exec.Command("git", "-C", releaseSrc, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -79,21 +135,7 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 	}
 	releaseCommit = strings.TrimSpace(string(head))
 	releaseAssets = filepath.Join(releaseFixture, "assets")
-	// The release build exactly as the workflow runs it, less the other
-	// platforms. GOFLAGS is cleared: the suite may run under -race, which a
-	// CGO_ENABLED=0 release build cannot take.
-	cmd := exec.Command("go", "run", "./cmd/dist", "-release", "-out", releaseAssets, "-only", p.String())
-	cmd.Dir = releaseSrc
-	cmd.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("dist -release: %v\n%s", err, stderr.String())
-	}
-	if got := strings.TrimSpace(stdout.String()); got != "v"+fixtureVersion {
-		return fmt.Errorf("dist -release printed tag %q, want v%s", got, fixtureVersion)
-	}
-	return nil
+	return distRelease(releaseSrc, releaseAssets, p, fixtureVersion)
 }
 
 func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
@@ -174,14 +216,12 @@ func TestReleaseBuild(t *testing.T) {
 		t.Fatalf("AC7: release build version %q (%v), want %q", out, err, want)
 	}
 
-	// AC2 against the real build: once the tag exists, the same command
-	// fails before building and says the version must be raised.
-	git(t, releaseSrc, "tag", "v"+fixtureVersion)
+	git(t, releaseSrc, "tag", "v"+fixtureVersion, "HEAD~1")
 	defer git(t, releaseSrc, "tag", "-d", "v"+fixtureVersion)
 	again := exec.Command("go", "run", "./cmd/dist", "-release", "-out", filepath.Join(t.TempDir(), "out"))
 	again.Dir = releaseSrc
 	again.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
-	if out, err := again.CombinedOutput(); err == nil || !strings.Contains(string(out), "must be raised") || strings.Contains(string(out), "Building") {
+	if out, err := again.CombinedOutput(); err == nil || !strings.Contains(string(out), "already published") || strings.Contains(string(out), "Building") {
 		t.Fatalf("AC2: dist -release with an existing tag: %v\n%s", err, out)
 	}
 
@@ -210,31 +250,62 @@ func readBytes(t *testing.T, path string) []byte {
 	return b
 }
 
-// releaseServer serves the fixture release as GitHub serves release assets:
-// <base>/latest/download/NAME and <base>/download/vX.Y.Z/NAME. Under
-// /tampered/ the binary's bytes differ from SHA256SUMS. It records the paths
-// asked for.
 type releaseServer struct {
 	*httptest.Server
-	mu    sync.Mutex
-	paths []string
+	mu     sync.Mutex
+	paths  []string
+	latest string
+	delay  time.Duration
+}
+
+func (s *releaseServer) setLatest(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.latest = v
+}
+
+func (s *releaseServer) setDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = d
 }
 
 func serveRelease(t *testing.T, assets string) *releaseServer {
 	t.Helper()
-	s := &releaseServer{}
+	return serveReleases(t, fixtureVersion, map[string]string{fixtureVersion: assets})
+}
+
+func serveReleases(t *testing.T, latest string, byVersion map[string]string) *releaseServer {
+	t.Helper()
+	failing := []byte("#!/bin/sh\necho self-test broke >&2\nexit 1\n")
+	s := &releaseServer{latest: latest}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.paths = append(s.paths, r.URL.Path)
+		latest, delay := s.latest, s.delay
 		s.mu.Unlock()
-		path, tampered := strings.CutPrefix(r.URL.Path, "/tampered")
-		var name string
-		if n, ok := strings.CutPrefix(path, "/releases/latest/download/"); ok {
-			name = n
-		} else if n, ok := strings.CutPrefix(path, "/releases/download/v"+fixtureVersion+"/"); ok {
-			name = n
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
 		}
-		if name == "" || strings.Contains(name, "/") {
+		path, tampered := strings.CutPrefix(r.URL.Path, "/tampered")
+		path, broken := strings.CutPrefix(path, "/selftest-fails")
+		prefix := strings.TrimSuffix(r.URL.Path, path)
+		if path == "/releases/latest" {
+			http.Redirect(w, r, prefix+"/releases/tag/v"+latest, http.StatusFound)
+			return
+		}
+		version, name := "", ""
+		if n, ok := strings.CutPrefix(path, "/releases/latest/download/"); ok {
+			version, name = latest, n
+		} else if rest, ok := strings.CutPrefix(path, "/releases/download/v"); ok {
+			version, name, _ = strings.Cut(rest, "/")
+		}
+		assets := byVersion[version]
+		if name == "" || assets == "" || strings.Contains(name, "/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -243,7 +314,20 @@ func serveRelease(t *testing.T, assets string) *releaseServer {
 			http.NotFound(w, r)
 			return
 		}
-		if tampered && strings.HasPrefix(name, "satelle-") {
+		switch {
+		case broken && strings.HasPrefix(name, "satelle-"):
+			data = failing
+		case broken && name == "SHA256SUMS":
+			var sums strings.Builder
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				sum, file, _ := strings.Cut(line, "  ")
+				if strings.HasPrefix(file, "satelle-") {
+					sum = fmt.Sprintf("%x", sha256.Sum256(failing))
+				}
+				fmt.Fprintf(&sums, "%s  %s\n", sum, file)
+			}
+			data = []byte(sums.String())
+		case tampered && strings.HasPrefix(name, "satelle-"):
 			data = append(data, 0)
 		}
 		w.Write(data)
@@ -457,7 +541,9 @@ func TestInstallRefuses(t *testing.T) {
 // shim runs with the 1.x satelle first on PATH and no SATELLE_BIN.
 func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 	assets := fixtureRelease(t)
+	srv := serveRelease(t, assets)
 	x := driverRepo(t, false)
+	x.c.env = append(x.c.env, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
 	host := testutil.TempDir(t)
 	calls := filepath.Join(host, "v1-calls")
 	writeFile(t, filepath.Join(host, "satelle"), "#!/bin/sh\necho \"$@\" >> "+calls+"\n"+fakeSatelle1)
@@ -519,7 +605,7 @@ func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 	shim := exec.Command("sh", "-c", claudeShim(t, x.repo, "SessionStart"))
 	shim.Dir = x.repo
 	shim.Stdin = strings.NewReader(strings.ReplaceAll(mustRead(t, filepath.Join("testdata", "claude", "session_start.json")), "__CWD__", jsonEscaped(x.repo)))
-	shim.Env = append(cleanEnv(gitEnv(filepath.Dir(x.repo))...), "PATH="+hostPATH, "CLAUDE_PROJECT_DIR="+x.repo)
+	shim.Env = append(cleanEnv(gitEnv(filepath.Dir(x.repo))...), "PATH="+hostPATH, "CLAUDE_PROJECT_DIR="+x.repo, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
 	hookOut, err := shim.Output()
 	if err != nil || !strings.Contains(string(hookOut), `"hookEventName":"SessionStart"`) {
 		t.Fatalf("AC6: the SessionStart shim did not run satelle-2: %v %q", err, hookOut)
@@ -580,10 +666,10 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`git merge-base --is-ancestor "$GITHUB_SHA" origin/main`,
-		"go run ./cmd/dist -release -out dist-release",
+		`git merge-base --is-ancestor "$COMMIT" origin/main`,
+		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
 		"sha256sum -c SHA256SUMS",
-		`gh release create "$TAG" --target "$GITHUB_SHA" --latest`,
+		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
 		"dist-release/*",
 		"contents: write",
 		"releases/latest/download/install.sh | sh",

@@ -9,9 +9,10 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
     select   the start station gathers items waiting at another workflow's station (select = { kind, workflow,
              station, min, max, max_wait }), oldest arrival first. select.workflow names that supplying workflow: only
              its items are selected, and the ledger refuses an item of any other. It must be a declared workflow of
-             select.kind declaring select.station and every extract station of the train. It may be left out only
-             when exactly one workflow of select.kind declares select.station; with more, satelle validate refuses
-             the rule as ambiguous, so an unrelated workflow sharing a station name never feeds the train. A
+             select.kind declaring select.station and every extract station of the train. Leave it out only when
+             exactly one workflow of select.kind declares select.station; with more, satelle validate reports the
+             rule as the ambiguous-selection advisory, an error from the release it names (satelle help kaikaku,
+             COMPATIBILITY), since an unrelated workflow sharing a station name would feed the train. A
              candidate opens when min are waiting, when the oldest has waited max_wait, or at once to replace a
              held candidate. One unfinished candidate exists per member main: the
              ledger (the hub, when the factory is joined) refuses a second, so one machine holds the train at a time.
@@ -87,13 +88,15 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     approved-prs      = { action = "select", select = { kind = "story", workflow = "delivery", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
     merge-candidate   = { action = "merge", extract = "code", next = "integration-tests" }
     integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate", rounds = 3, next = "release" }
-    release           = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "done" }
+    release           = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "publish" }
+    publish           = { action = "run", command = "publish", rounds = 2, next = "done" }
     done              = { terminal = true }
 
     # .satelle/satelle.toml
     [members.self.commands]
     integration = "go test ./..."
     land = "sh {scripts}/land.sh {sha} {main} {remote}"
+    publish = "sh {scripts}/publish.sh {sha} {main}"
     [driver]
     git_name = "Satelle"                   # the driver's merge commits' author and committer (both or neither;
     git_email = "satelle@example.com"      # default Satelle <satelle@localhost>, never the host's git config)
@@ -121,7 +124,8 @@ moves to the run station keeping its lease, so the same pass runs the command: s
 land command's placeholders ({sha} is the landed revision, {main}, {remote}, {base}, {item}, {branch}, {scripts} from
 the applied policy's Git objects) and its SATELLE_* environment (see LAND CONTRACT). The output is stored as an
 evidence blob. Exit 0 records a ran step and moves the candidate to next; at the terminal station the landed stories'
-worktrees and branches are cleaned up. A non-zero exit records a failed step (cause post-land) with the output as
+worktrees and branches are cleaned up, once: the driver then records train.cleaned on the candidate, which keeps it
+in the active set until then, and no later driver cleans it again. A non-zero exit records a failed step (cause post-land) with the output as
 evidence and is retried on a later sweep; once rounds failures are counted (at the first with no rounds) the
 candidate holds. A held post-land candidate keeps its landing: its stories stay done, main is never rolled back, and
 satelle unpark ITEM runs the command again at the same station (it never rebuilds). After the landing the ledger
@@ -132,6 +136,19 @@ A post-land command that rebuilds the executable satelle serve runs makes the ne
 re-executes itself: "binary" in [driver] reload, as an unset reload has by default (reload = ["binary"] also does,
 reload = [] does not; satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
 the build serve runs and whether the member's main is ahead of it.
+
+PUBLISH
+
+The pack's publish station is a post-land run station: each landed candidate publishes its landed commit as a
+release. Its command, sh {scripts}/publish.sh {sha} {main} [WORKFLOW], dispatches the forge's release workflow
+(default release.yml) with gh for {sha} on {main} (gh workflow run WORKFLOW --ref MAIN -f commit=SHA), finds the run
+the dispatch started (titled "Release SHA") and waits for it (gh run watch --exit-status). The workflow builds that
+commit, so the release carries the commit's own version as its tag (vMAJOR.MINOR.N: VERSIONS in satelle help start).
+gh missing, a dispatch that starts no run within 120s (SATELLE_PUBLISH_FIND_SECONDS) or a failed run exits non-zero:
+the failure is recorded on the candidate as a post-land failure, retried on a later sweep and, past rounds, holds the
+candidate at publish; the landing stands and its stories stay done. satelle unpark CANDIDATE publishes again. The
+candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
+Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
 SETTLE ON THE UPGRADE (a driver that upgrades itself)
 
@@ -202,7 +219,23 @@ SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, and SATELLE_SCRIPTS when the command
 Inherited environment and credentials: the command inherits satelle serve's own environment (every variable except
 SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve process can use: its SSH agent and keys,
 Git credential helpers, forge tokens such as GH_TOKEN. Satelle adds and checks no credential; give the serve
-process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed.
+process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed, then
+given SATELLE_CONTROL (the control checkout), SATELLE_POLICY (the applied policy revision the gate runs under),
+SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate).
+
+A KERNEL CANDIDATE AND THE APPLIED POLICY
+
+A factory whose member builds its own satelle tests each candidate against the policy it will meet: its
+integration command builds the candidate binary and runs satelle validate --candidate on it, for example
+
+    integration = "go test ./... && go build -o \"$TMPDIR/cand\" ./cmd/satelle && \"$SATELLE_DRIVER_BIN\" validate --candidate \"$TMPDIR/cand\""
+
+validate --candidate PATH runs PATH validate --rev REV --json in the control checkout (SATELLE_CONTROL, --control)
+on the applied revision (SATELLE_POLICY, --rev; else the ledger's) and compares its errors with this build's. An
+error this build does not report fails the gate (exit 2) with one SATELLE-FINDING policy-compat line per
+diagnostic, naming the story whose "Merge ID: title" commit the candidate carries since SATELLE_BASE (--base); with
+several, the train's isolation names which, and the story returns with the finding. The rule belongs in an
+advisory first (satelle help kaikaku, COMPATIBILITY).
 
 Scripts: {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
 revision, read from the control repository's Git objects (never its working tree) and removed when the command ends,
