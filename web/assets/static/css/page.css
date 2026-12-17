@@ -1,0 +1,131 @@
+/* Page styles on top of tokens.css: the body, the content column, prose,
+   commands, cards and forms. Shared by the site's pages and the server's. */
+html { background: var(--bg); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: 1.6;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { filter: brightness(1.2); }
+
+main {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 3.5rem var(--gutter);
+  box-sizing: border-box;
+}
+.prose { max-width: 75ch; }
+h1, h2, h3 { font-family: var(--display); letter-spacing: var(--tracking-heading); }
+h1 { font-weight: 300; font-size: var(--text-hero); letter-spacing: var(--tracking-display); line-height: 1.15; margin-bottom: 1rem; }
+h2 { font-weight: 300; font-size: var(--text-section); margin: 2.5rem 0 0.75rem; }
+h3 { font-weight: 600; font-size: 1.05rem; margin: 1.5rem 0 0.4rem; }
+.lede { font-size: var(--text-lede); color: var(--ink); max-width: 70ch; }
+.meta { font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); }
+
+code, pre { font-family: var(--mono); }
+code { font-size: 0.92em; background: var(--chip); padding: 0.05em 0.3em; border-radius: 4px; }
+pre code { background: none; padding: 0; }
+
+/* A command with its copy button. The button is hidden until site.js shows
+   it; the command itself reads and selects without script. */
+.command {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.command pre { margin: 0; flex: 1; white-space: pre-wrap; word-break: break-all; }
+.copy {
+  font: inherit;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+}
+.copy[hidden] { display: none; }
+.copy:hover { border-color: var(--accent); }
+.copy:active { transform: translateY(1px); }
+
+.lead {
+  border-left: 3px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  background: var(--panel);
+  padding: 1rem 1.25rem;
+  max-width: 75ch;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  transition: border-color 0.15s;
+}
+.card:hover { border-color: var(--accent); }
+.card h3 { margin-top: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1.5rem 0; }
+.button {
+  display: inline-block;
+  padding: 0.45rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.button:hover { border-color: var(--accent); }
+
+/* Help topics: the text satelle help prints, kept as it is. */
+.help {
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  max-width: 120ch;
+  overflow-x: auto;
+}
+.topics { list-style: none; padding: 0; max-width: 90ch; }
+.topics li { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+.topics .name { font-family: var(--mono); display: inline-block; min-width: 9ch; }
+
+/* Forms (the server's /device page). */
+input, button { font: inherit; font-size: 1rem; }
+input {
+  height: var(--control-height);
+  padding: 0 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  margin: 0 0.5rem;
+}
+form button[type="submit"] {
+  height: var(--control-height);
+  padding: 0 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg);
+  cursor: pointer;
+}
+form button[value="deny"] { background: none; color: var(--ink); border-color: var(--line); }

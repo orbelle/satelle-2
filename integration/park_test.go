@@ -11,6 +11,7 @@ import (
 // stories already placed instead of working them; a person unparks one and
 // the next serve works it; satelle park takes an item back out.
 func TestFirstServeParksWhatWasAlreadyPlaced(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "placed before serve", "")
 	out := x.c.expect(0, x.repo, "serve", "--once")

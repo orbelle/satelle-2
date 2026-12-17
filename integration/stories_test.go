@@ -52,6 +52,7 @@ func packRepo(t *testing.T, c *cli) (repo, project string) {
 // checked at intake in observe (recorded, never blocked), addressable
 // criteria in the ledger and the frame, and story list filters.
 func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project := packRepo(t, c)
 
@@ -197,6 +198,7 @@ const legacyMarkdown = "+++\ntitle = \"Legacy headings\"\n+++\n## Intent\nOperat
 // Under the policy stories had before S09 (intent and acceptance fields), legacy
 // Markdown with extra headings still raises, places and passes its gate.
 func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0o700); err != nil {
@@ -234,6 +236,7 @@ func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
 // duplicate, refused with the ledger byte for byte unchanged, and story done
 // still writes back into the unchanged, ID-less file.
 func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	runtime := filepath.Join(repo, ".satelle", "runtime")
@@ -274,6 +277,7 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 // workflows on a member, satelle policy apply and satelle story new place by
 // it from the applied policy, and validate reports a bad route.
 func TestStoriesRouteByCategory(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project := packRepo(t, c)
 	writeFile(t, filepath.Join(project, "workflows", "docs.toml"), strings.Replace(runnableDeliveryTOML, `name = "delivery"`, `name = "docs"`, 1))

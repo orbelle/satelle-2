@@ -112,6 +112,103 @@ automatic path waits for the full goal set and stops on a hold; use
 [explicit recovery](DELIVERY.md#failure-isolation-and-recovery) for a
 retest, a different subset or a correction. A person is not a pool worker.
 
+## Keep a factory's serve running (Linux)
+
+`satelle serve` is a factory's driver. Started in a terminal it stops with
+that terminal, and nothing starts it again. On a Linux host with a systemd
+user manager, run this once in each factory's control checkout (the
+repository whose `.satelle/` holds `satelle.toml`):
+
+```sh
+satelle service install [--bin PATH] [--env NAME]...
+```
+
+It writes `~/.config/systemd/user/satelle-serve-<name>.service`, where
+`<name>` is `satelle.toml`'s name (letters, digits, `-`, `_` and `.` only),
+then runs `systemctl --user daemon-reload`, `enable` and `start` for it and
+prints each step. The unit:
+
+```ini
+[Service]
+Type=simple
+WorkingDirectory=<the control checkout>
+EnvironmentFile=<~/.config/satelle/service/<name>.env>
+ExecStart=<the satelle executable> serve
+Restart=always
+RestartSec=5
+KillMode=process
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
+```
+
+- `ExecStart` runs the executable `satelle service install` ran from, or
+  `--bin PATH`. Point `--bin` at the stable path the build is installed to
+  (for example `~/.local/bin/satelle`), so serve's self-reload sees a new
+  build there.
+- `Restart=always` restarts serve 5 seconds after it stops for any reason,
+  including a clean exit 0; `WantedBy=default.target` starts it with the
+  user manager.
+- `KillMode=process`: on stop or restart systemd sends SIGTERM to serve only.
+  Serve hands its live sessions over and exits 0; the agent sessions it
+  launched have their own process groups but stay in the unit's cgroup, and
+  systemd's default (`KillMode=control-group`) would kill every one of them
+  at each restart. The next serve adopts them. `TimeoutStopSec=60` leaves
+  room for serve's 30 second hand-over.
+- The environment: the unit holds no variables. `PATH` from the shell
+  install runs in, and each `--env NAME`'s current value, go to
+  `~/.config/satelle/service/<name>.env` (mode 0600), which the unit names
+  with `EnvironmentFile=`. Install refuses a `--env` variable that is unset.
+  Run install again from a shell with the right `PATH` when it changes.
+
+Install again at any time: an identical unit and env file are kept and the
+running serve is not restarted; a different one is rewritten and the unit
+restarted, saying why (`changed`, `environment changed`, or `was <old
+executable>`). Install refuses a factory name that cannot name a unit, and a
+`satelle-serve-<name>.service` that another checkout installed (it names
+both paths and changes nothing).
+
+```sh
+satelle service restart     # in the checkout: systemctl --user restart, prints the new main PID
+satelle service status      # anywhere: every satelle-serve-*.service with its factory, checkout,
+                            # executable, state and main PID, whether the running process
+                            # (/proc/<pid>/exe) is the unit's file, and lingering
+satelle service uninstall   # in the checkout: disable --now (serve hands over; no session is
+                            # killed), remove the unit and env files, daemon-reload
+```
+
+Uninstall leaves the checkout and its runtime alone. `satelle doctor` in a
+control checkout reports the factory's unit as active, inactive, stale (its
+`ExecStart`, `WorkingDirectory` or settings differ from what install would
+write: install again) or absent (an advisory).
+
+**Lingering.** A user manager runs only while its user is logged in, unless
+lingering is enabled. Without it the factories stop at logout and do not
+start at boot. `satelle service status` reports it and prints the command,
+which satelle never runs:
+
+```sh
+loginctl enable-linger <user>
+```
+
+One serve runs per factory per host. A `satelle serve` started by hand
+beside the unit is refused before its first sweep, naming the running one.
+If a hand-started serve already holds the factory when the unit starts, the
+unit's serve is refused and retried every 5 seconds until the hand-started
+one stops (interrupt it, or `satelle serve --drain`); the unit's serve then
+takes over and adopts its live sessions. Serve's self-reload re-executes in
+place, so the unit's main PID and serve's claim survive a reload; only a
+restart (`satelle service restart`, or `Restart=always` after an exit)
+starts a new process.
+
+Each factory is its own unit, restarted and stopped on its own; there is no
+host-wide service or timer (the replica syncs on each command). Factories on
+one host still share one gate slot (the per-host gate lock). Without a
+systemd user manager, or on macOS or Windows, `install`, `restart` and
+`uninstall` print the unit they would write and the `satelle serve` command
+to run by hand, change nothing and fail.
+
 ## Change the policy of a governed repository
 
 `.claude/settings.json` and `.satelle/harness/claude.manifest` are generated
@@ -257,3 +354,31 @@ To stop, interrupt workers, let active checks finish and stop the service.
 Back up the authority and all matching forges together while offline.
 Restore them as a set with the same paths and compatible binaries. Do not
 point this example at an existing installation.
+
+## Checking a revision with make check
+
+`make check` runs gofmt, `go vet`, the whole test suite under the race
+detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1
+-timeout 15m -json ./...`) and `check-goals` on that run. The train may use
+`make check` as is: it no longer needs to drop `-race` to stay inside its
+time limit.
+
+On a 16-thread host the race run took 96 seconds, against 291 seconds before
+the integration suite ran its tests in parallel, both measured back to back
+while other factory work kept the load average between 10 and 16;
+[SUITE-TIMING.md](SUITE-TIMING.md) records the totals and the ten slowest
+tests before and after. After merging main at 3e47889, with about 270 more
+tests and Postgres, the run `make check` makes took 217 s. The 15 minute
+timeout leaves room for a host that is busier still. The integration package is the longest: its tests run in
+parallel (`t.Parallel()`), each with its own temporary directories, ports
+and gate slots. The satelle commands a test runs carry its slot directory
+(`SATELLE_GATE_LOCK` in `cli.env`), and a driver, train or gate run it
+holds in process takes its check and review slots there too
+(`driver.Driver.SlotDir`, `gate.WithSlotDir`), never in the process's
+shared scope. A test that must change the process environment
+(`t.Setenv`) or that measures a wall-clock budget runs before them, on its
+own. A new integration test should be parallel unless it needs
+one of those, should take its environment through the command it runs
+(`cli.env`), should write its files with `writeLocked` (a file written
+while another test forks can fail to run with "text file busy"), and
+should poll for a condition rather than sleep for a fixed time.
