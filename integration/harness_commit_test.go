@@ -79,7 +79,7 @@ func TestPolicyApplyLeavesTheControlCheckoutClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	toml := func(test string) string {
-		return "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"" + test + "\"\n"
+		return "name = \"demo\"\nmode = \"observe\"\n[orchestrator]\nharness = \"claude\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"" + test + "\"\n"
 	}
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 

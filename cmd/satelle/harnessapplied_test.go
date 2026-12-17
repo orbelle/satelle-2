@@ -46,7 +46,8 @@ func TestAC4AnApplyCompletedBySatelleServeWritesNoStaleTrackedHarnessFile(t *tes
 	}
 	write(".satelle/satelle.toml", "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:me/demo.git\"\n[members.self.commands]\ntest = \"go test ./...\"\n")
 	write(".satelle/workflows/delivery.toml", "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n")
-	git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	write(".satelle/agents.toml", "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n")
+	git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows", ".satelle/agents.toml")
 	git("commit", "-q", "-m", "policy")
 	rev := git("rev-parse", "HEAD")
 
@@ -58,6 +59,11 @@ func TestAC4AnApplyCompletedBySatelleServeWritesNoStaleTrackedHarnessFile(t *tes
 	for _, f := range harness {
 		if after, _ := os.ReadFile(filepath.Join(repo, f)); !bytes.Equal(before[f], after) {
 			t.Fatalf("AC4: the apply wrote tracked %s", f)
+		}
+	}
+	for _, f := range []string{"claude-settings.json", "claude-orchestrator.json"} {
+		if _, err := os.Stat(filepath.Join(hook.RuntimeHarnessDir(repo, rev), f)); err != nil {
+			t.Fatalf("AC4: the apply did not write the runtime %s: %v", f, err)
 		}
 	}
 }
