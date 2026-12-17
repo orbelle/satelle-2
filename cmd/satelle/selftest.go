@@ -38,16 +38,21 @@ func serveSelfTest(ctx context.Context, w io.Writer, dir, control string) error 
 		return fail("ledger", err)
 	}
 	s, joined := ro.State, ro.Joined()
-	if err := ledger.Verify(s.Events); err != nil {
-		return fail("ledger chain", err)
+	seq, hash := s.Head()
+	if s.Reduced() {
+		fmt.Fprintf(w, "self-test: ok ledger: the joined replica opened read-only; its checkpoint of %d index rows verified to head %d %.12s; sealed snapshot matches it\n",
+			seq, seq, hash)
+	} else {
+		if err := ledger.Verify(s.Events); err != nil {
+			return fail("ledger chain", err)
+		}
+		where := "the local ledger (this host is the hub)"
+		if joined {
+			where = "the joined replica"
+		}
+		fmt.Fprintf(w, "self-test: ok ledger: %s opened read-only; chain of %d events verified to head %d %.12s; sealed snapshot matches it\n",
+			where, len(s.Events), seq, hash)
 	}
-	where := "the local ledger (this host is the hub)"
-	if joined {
-		where = "the joined replica"
-	}
-	seq, hash := ledger.Head(s.Events)
-	fmt.Fprintf(w, "self-test: ok ledger: %s opened read-only; chain of %d events verified to head %d %.12s; sealed snapshot matches it\n",
-		where, len(s.Events), seq, hash)
 	if s.Policy == nil {
 		return fail("applied policy", fmt.Errorf("the hub has no applied policy"))
 	}

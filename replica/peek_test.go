@@ -49,7 +49,7 @@ func TestPeekWritesNothing(t *testing.T) {
 	if fmt.Sprint(before) != fmt.Sprint(after) {
 		t.Fatalf("Peek wrote:\nbefore %v\nafter  %v", before, after)
 	}
-	check(t, writeAtomic(s.remote.path("replica/head"), []byte("{}")))
+	check(t, writeAtomic(s.remote.dbPath(), []byte("{}")))
 	before = listing(t, filepath.Dir(dir))
 	if _, _, err := Peek(dir); err == nil {
 		t.Fatal("a damaged replica was read")

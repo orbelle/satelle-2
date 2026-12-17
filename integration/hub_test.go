@@ -133,7 +133,7 @@ func TestHubCLI(t *testing.T) {
 	c.expect(0, live, "push")
 	c.expect(0, live, "done")
 	c.expect(0, b, "sync")
-	writeFile(t, filepath.Join(a, ".satelle", "runtime", "replica", "events.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(a, ".satelle", "runtime", "replica", "replica.db"), "{}\n")
 	if msg := c.expect(2, a, "sync"); !strings.Contains(msg, "quarantined") {
 		t.Fatal(msg)
 	}

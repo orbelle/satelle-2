@@ -150,7 +150,7 @@ func TestAC1ASecondOpenerOfALayoutOneLedgerFindsTheLogTakenBeforeItIsSetAside(t 
 	check(t, os.WriteFile(ObservationLogPath(f.Dir), file, 0o600))
 	opener := func() *SQLiteStore {
 		t.Helper()
-		db, err := sql.Open("sqlite", sqliteDSN(filepath.Join(f.Dir, LedgerDB), true))
+		db, err := sql.Open("sqlite", SQLiteDSN(filepath.Join(f.Dir, LedgerDB), true))
 		check(t, err)
 		t.Cleanup(func() { db.Close() })
 		return &SQLiteStore{Dir: f.Dir, db: db}

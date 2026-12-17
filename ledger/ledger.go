@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync/atomic"
 )
 
 // Schema is the ledger schema this binary writes.
@@ -88,11 +89,16 @@ func (e Event) Canonical() []byte {
 
 // HashOf is sha256(prev || canonical JSON of the event without its hash).
 func HashOf(e Event) string {
+	hashed.Add(1)
 	h := sha256.New()
 	h.Write([]byte(e.Prev))
 	h.Write(e.Canonical())
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
+
+var hashed atomic.Uint64
+
+func Hashed() uint64 { return hashed.Load() }
 
 // Head returns the sequence and hash of the last event ("" for none).
 func Head(events []Event) (uint64, string) {

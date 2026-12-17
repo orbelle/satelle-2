@@ -23,6 +23,11 @@ Setup
                                                    it does not); and, per required harness, the session-start context:
                                                    the declared context limit, the composed constitution's size
                                                    and the headroom
+    satelle doctor --replica                       a joined machine's replica.db: re-hashes every held event body
+                                                   against its chain index row, compares the index row at the hub's
+                                                   head with the hub, and reports the database size, items held in
+                                                   full, stubs, index rows and held bodies; exits 1 on a body that
+                                                   does not hash or a hub that disagrees
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,

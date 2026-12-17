@@ -88,47 +88,19 @@ func Client(dir string) (*hub.Client, string, error) {
 	return c, hub.HubURL(s.remote.url), err
 }
 
-func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
-	var events []factory.Event
-	var pos hub.Position
-	for {
-		rep, err := c.Events(ctx, pos.Head.Seq, 0)
-		if err != nil {
-			return view{}, err
+func initial(ctx context.Context, r *remote, c *hub.Client, url string) (view, error) {
+	v := view{metadata: metadata{URL: url}, state: emptyState()}
+	if err := r.follow(ctx, c, &v, nil, nil, true, false); err != nil {
+		var d divergence
+		if errors.As(err, &d) {
+			return view{}, errors.Join(hub.ErrDiverged, d.error)
 		}
-		if pos.Head.Seq == 0 {
-			pos.Hub = rep.Hub
-		}
-		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
-			return view{}, hub.ErrDiverged
-		}
-		for _, wire := range rep.Events {
-			e := wire.Event(wire.Hash)
-			if e.Sequence != pos.Head.Seq+1 || e.Prev != pos.Head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
-				return view{}, fmt.Errorf("invalid hash chain at event %d", e.Sequence)
-			}
-			events = append(events, e)
-			pos.Head = hub.Head{Seq: e.Sequence, Hash: e.Hash}
-		}
-		if pos.Head.Seq < rep.Head.Seq && len(rep.Events) > 0 {
-			continue
-		}
-		if pos != rep.Position || rep.State == nil || len(rep.State.Events) != 0 || rep.Principal == "" {
-			return view{}, hub.ErrDiverged
-		}
-		s := rep.State
-		s.Events = events
-		if err := factory.VerifyReplica(s); err != nil {
-			return view{}, err
-		}
-		if hub.At(s) != pos {
-			return view{}, hub.ErrDiverged
-		}
-		if _, ok := s.Authority[rep.Principal]; !ok {
-			return view{}, errors.New("unknown hub principal")
-		}
-		return view{metadata: metadata{pos, url, rep.Principal, time.Now()}, state: s}, nil
+		return view{}, err
 	}
+	if _, ok := v.state.Authority[v.Principal]; !ok {
+		return view{}, errors.New("unknown hub principal")
+	}
+	return v, nil
 }
 
 // Join pins the URL alongside the credential. Never send a stored bearer to
@@ -206,7 +178,7 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		v, err := initial(ctx, c, url)
+		v, err := initial(ctx, &r, c, url)
 		if err != nil {
 			return err
 		}
@@ -236,31 +208,47 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 }
 
 func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.Position, first *hub.Reply, quiet bool) error {
-	events := v.state.Events
+	err := r.follow(ctx, c, v, target, first, false, quiet)
+	var d divergence
+	if errors.As(err, &d) {
+		return r.quarantine(*v, d.at, d.error)
+	}
+	return err
+}
+
+func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub.Position, first *hub.Reply, joining, quiet bool) error {
+	var fresh []factory.Event
 	pos := v.Position
 	var advertised []hub.Position
 	if target != nil {
 		advertised = append(advertised, *target)
 	}
-	for {
+	for rounds := 0; ; {
 		var rep hub.Reply
 		var err error
 		if first != nil {
 			rep, first = *first, nil
 		} else {
-			rep, err = c.Events(ctx, pos.Head.Seq, 0)
+			rep, err = c.EventsFold(ctx, pos.Head.Seq, 0, hub.FoldActive)
 		}
-		bad := func(err error) error { return r.quarantine(*v, rep.Position, err) }
+		bad := func(err error) error { return divergence{err, rep.Position} }
 		if errors.Is(err, hub.ErrDiverged) {
 			return bad(err)
 		}
 		if err != nil {
 			return err
 		}
+		if joining && pos.Head.Seq == 0 {
+			pos.Hub = rep.Hub
+			v.Principal = rep.Principal
+		}
 		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
 			return bad(hub.ErrDiverged)
 		}
 		if rep.Principal != r.as(*v) {
+			if joining {
+				return bad(hub.ErrDiverged)
+			}
 			return errors.New("hub token belongs to another principal")
 		}
 		advertised = append(advertised, rep.Position)
@@ -269,7 +257,7 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 			if e.Sequence != pos.Head.Seq+1 || e.Prev != pos.Head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
 				return bad(fmt.Errorf("invalid hash chain at event %d", e.Sequence))
 			}
-			events = append(events, e)
+			fresh = append(fresh, e)
 			pos.Head = hub.Head{Seq: e.Sequence, Hash: e.Hash}
 		}
 		if pos.Head.Seq < rep.Head.Seq && len(rep.Events) > 0 {
@@ -278,36 +266,58 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 		if pos != rep.Position {
 			return bad(hub.ErrDiverged)
 		}
-		if pos == v.Position && rep.Integrity != "" && rep.Integrity != v.state.Integrity {
-			return bad(fmt.Errorf("replica state differs from the hub's at event %d", pos.Head.Seq))
+		if pos == v.Position {
+			if rep.Integrity != "" && rep.Integrity != v.state.Integrity {
+				return bad(fmt.Errorf("replica state differs from the hub's at event %d", pos.Head.Seq))
+			}
+			if joining {
+				return bad(errors.New("the hub sent no events to join"))
+			}
+			for _, p := range advertised {
+				if err := p.Check(v.state); err != nil {
+					return bad(err)
+				}
+			}
+			v.Checked = time.Now()
+			r.remember(*v)
+			if quiet {
+				r.confirmed.Store(v.Checked.UnixMilli())
+				return nil
+			}
+			return r.touch(*v)
 		}
-		s := v.state
-		if pos != v.Position {
-			if rep.State == nil || len(rep.State.Events) != 0 {
-				return bad(errors.New("missing or inconsistent hub fold"))
+		if rep.State != nil {
+			return bad(errors.New("the hub sent a full fold to a protocol 2 replica"))
+		}
+		if err := rep.Active.Verify(pos); err != nil {
+			return bad(err)
+		}
+		next, err := r.fold(ctx, c, v.state, fresh, rep.Active)
+		if errors.Is(err, errHubMoved) {
+			if rounds++; rounds > 8 {
+				return fmt.Errorf("the hub kept moving while the replica fetched its active set: %w", err)
 			}
-			s = rep.State
-			s.Events = events
-			if err := factory.VerifyReplica(s); err != nil {
-				return bad(err)
-			}
+			continue
+		}
+		var d divergence
+		if errors.As(err, &d) {
+			return bad(d.error)
+		}
+		if err != nil {
+			return err
 		}
 		for _, p := range advertised {
-			if err := p.Check(s); err != nil {
+			if err := p.Check(next); err != nil {
 				return bad(err)
 			}
 		}
 		base := *v
-		v.Position, v.Checked, v.state = pos, time.Now(), s
-		r.remember(*v)
-		if pos != base.Position {
-			return r.advance(base, v)
-		}
-		if quiet {
-			r.confirmed.Store(v.Checked.UnixMilli())
+		v.Position, v.Checked, v.state = pos, time.Now(), next
+		if joining {
 			return nil
 		}
-		return r.put(r.path("replica/hub.json"), v.metadata)
+		r.remember(*v)
+		return r.advance(base, v)
 	}
 }
 
@@ -393,7 +403,7 @@ func (r *remote) reset(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		fresh, err := initial(ctx, c, r.url)
+		fresh, err := initial(ctx, r, c, r.url)
 		if err != nil {
 			return err
 		}
@@ -422,6 +432,9 @@ func (r *remote) reset(ctx context.Context) error {
 				return err
 			}
 			if err := os.Remove(r.path("outbox.jsonl")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := r.publish(fresh); err != nil {
 				return err
 			}
 			return r.pull(ctx, c, &fresh, &rep.Position)
@@ -461,7 +474,7 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rep, err := c.Events(ctx, k.Head.Seq, s.pollSeconds())
+	rep, err := c.EventsFold(ctx, k.Head.Seq, s.pollSeconds(), hub.FoldActive)
 	if err != nil && !errors.Is(err, hub.ErrDiverged) {
 		return false, err
 	}
@@ -506,14 +519,13 @@ func (s *Store) pollSeconds() int {
 }
 
 func (r *remote) position() (hub.Position, error) {
-	var m metadata
-	err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) })
+	m, err := r.readMeta()
 	return m.Position, err
 }
 
 func (r *remote) current() (known, error) {
-	var m metadata
-	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
+	m, err := r.readMeta()
+	if err != nil {
 		return known{}, r.quarantine(view{}, hub.Position{}, err)
 	}
 	if k := r.seen.Load(); k != nil && k.Position == m.Position {

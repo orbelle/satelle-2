@@ -38,7 +38,7 @@ func (p *pager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	rep.Events, rep.State = rep.Events[:len(rep.Events)/2], nil
+	rep.Events, rep.State, rep.Active = rep.Events[:len(rep.Events)/2], nil, nil
 	if p.alter != nil {
 		p.alter(&rep)
 	}
@@ -78,7 +78,7 @@ func TestAC5AJoinStreamsTheEventsFrom0InPagesAndNeverTakesTheSnapshot(t *testing
 	}
 	held, err := s.Snapshot()
 	check(t, err)
-	if held.Sequence != full.Sequence || held.Integrity != full.Integrity || len(held.Events) != len(full.Events) || len(held.Items) != len(full.Items) {
+	if seq, hash := held.Head(); held.Sequence != full.Sequence || held.Integrity != full.Integrity || seq != full.Sequence || hash != full.Events[seq-1].Hash || len(held.Items) != len(full.Items) {
 		t.Fatalf("AC5: the joined replica is at %d sealed %s, the hub at %d sealed %s", held.Sequence, held.Integrity, full.Sequence, full.Integrity)
 	}
 	if _, err := s.HubSnapshot(t.Context()); err != nil {
