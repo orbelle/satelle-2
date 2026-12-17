@@ -71,7 +71,8 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 
 | Term | Meaning |
 |---|---|
-| Factory | One hub plus the process in one control repo, governing one or more members. A single repo is a factory whose only member is itself. There is no other model. At the server a factory is the online connection to its members; it replaces 1.x's workspace (17.4.1). |
+| Factory | One hub plus the process in one control repo, governing one or more members. A single repo is a factory whose only member is itself. There is no other model. |
+| Workspace | The hosted, online face of one factory at the server: its slug, ledger, members, principals with their bindings and grants, and its integrations. One workspace holds exactly one factory; it is not a grouping (24.2). The hosted product says workspace, the kernel and the CLI say factory (24.3). |
 | Control repo / member | The repository whose .satelle/ holds the process / a repository the factory governs. |
 | Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-dev (satelle.dev) for a hosted factory, where people sign in (17.3, 17.4). |
 | Driver | The loop that claims, launches, runs gates, sweeps waits and triggers candidates: satelle serve (and satelle work on extra machines). |
@@ -1259,6 +1260,11 @@ named where they arise: one new owner command, story.import, for 1.x stories (17
 applied policy (17.4.1); and a cached verified snapshot at the hub (17.4.3). No web or MCP change adds a way to move
 an item.
 
+Section 24.3 renames the hosted product's words (decision 25): read /f and /f/<factory>/ below as /w and
+/w/<workspace>/, "Your factories" as "Your workspaces", list_factories as list_workspaces, the factory argument of
+every MCP tool as workspace, and SATELLE_DEV_FACTORY as SATELLE_DEV_WORKSPACE. The model is unchanged: a workspace is
+one factory at the server.
+
 **Owner decisions** (December 2026), quoted:
 
 - "The server should support redesigned landing pages (satelle.dev), rename workspaces to factories, online story
@@ -1294,9 +1300,13 @@ an item.
    inside that command, exactly as for the CLI.
 4. Read access is membership. A signed-in account bound to a principal of a factory reads all of that factory's
    ledger and the blobs its events cite (as every principal can through /v1 today, docs/HOSTING.md). An account bound
-   to none gets 403 "not a member of this factory" and reads nothing.
+   to none gets 403 "not a member of this workspace" (the hosted word, 24.3) and reads nothing.
 
-#### 17.4.1 The factory at the server (workspace is retired)
+#### 17.4.1 The factory at the server (the workspace, 24)
+
+Section 24 amends this section (decision 25): the hosted product calls a factory at the server a **workspace**, one
+workspace per factory, and its pages, URLs and MCP tools say workspace (24.3). 1.x's workspace, a grouping above the
+repository's process, stays retired, as below.
 
 **What 1.x has** (orbelle/satelle-server): a user has a personal workspace and may join team workspaces, with roles
 admin, contributor and viewer (internal/tenancy/tenancy.go). A workspace holds projects; a project is one
@@ -1787,10 +1797,10 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 | MCP update and attach | update_item, attach | A new story, then the owner's story.cancel --superseded-by; notes are an open question | Dropped (update); later (attach) |
 | migrate_items | Move items between projects | story import-1x into a factory, once | Designed (10) |
 | Agents and tokens | Workspace agents, PATs, workload identity trust | Device and lease grants (17.3) | Kept |
-| GitHub app | Installations, repository binding, review and status publishing | Members in policy; the reviewer posts with its own forge identity (section 11) | Dropped |
+| GitHub app | Installations, repository binding, review and status publishing | A new App satelle-2 at the workspace: issues into the inbox, check runs and issue status out; members linked by origin; the reviewer still posts approvals with its own forge identity (section 11) (24) | Designed (integrations 03, 07, 08) |
 | Documents, setup document | Imported documents, share links | Documents live in repositories | Dropped |
 | Marketplace | Packs published to the server | Packs embedded in the binary (4.3) | Dropped |
-| Intake rules | Queue rules raising items from GitHub events | None | Later |
+| Intake rules | Queue rules raising items from GitHub events | One routing label per linked repository; stories into the inbox, parked by default (24.6) | Designed (integrations 05, 06) |
 | Server admin | Users, accounts, workspace limits | Level 0 configuration | Dropped |
 | Remotes and relay | Remote nodes and runs | satelle work on other machines (8.1) | Dropped |
 | Live updates | satelled server-sent events | Long poll of the frame | Designed (02) |
@@ -1994,6 +2004,15 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     by satelle migrate-1x, never driven by both versions; 1.x history imported once after 1.x is frozen; 1.x parked,
     not deleted, recorded by the owner's done of a process item; the apex moves after parking; only the binary on
     PATH and the repository satelle-2 drop the 2 (23).
+
+25. **Workspaces and integrations** (2026-12-17, the owner: "the online workspace (rename factory) is important to
+    enabling external integrations, like github (first)"): the hosted face of one factory is called a workspace in
+    the server's pages, URLs and MCP tools, while the kernel, CLI and ledger keep factory; this amends decision 16's
+    retirement of the word and keeps its rejection of any grouping above the factory. Integrations are one mechanism
+    at the workspace, configured by its owner, with credentials only as server secrets and per-call tokens, inbound
+    events submitted as inbox stories (parked by default) by a non-person integration principal, outbound status
+    posted from ledger events through an outbox woken by LISTEN/NOTIFY and per-row deadlines, and no integration
+    moving a story; GitHub first, as a new App (24).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
@@ -2675,6 +2694,9 @@ the rule becomes enforced.
 | item.land, policy.apply naming an item (the land and apply stations' steps, 13) | refused | refused until a story makes the driver perform them; then only under a live lease it holds on that item | role owner (satelle land; policy apply with SATELLE_ITEM) |
 | observe | own item only | yes | yes |
 | story.new | refused | follow-up stories the driver opens (12.1) | role intake |
+| story.new with a source, source.note, integration.unlinked, .suspended, .resumed, .removed and .failed from the provider's side, and integration.routed back to parked when a linked repository becomes public (24.4, 24.6, 24.7, 24.12) | refused | refused | refused: recorded only by the server in-process as the workspace's integration principal, which holds no credential |
+| integration.add, link, unlink, route, remove (24.4) | refused | refused | role owner (integration.routed back to parked is also the server's, in the provider-side row above) |
+| integration.retry (24.9) | refused | refused | role owner or operator |
 | story.revise (22.6 decision 5: inbox stories only, refused once placed) | refused | refused | role intake or operator |
 | host.register, host.renew, host.leave (22.6 decision 8) | refused | for its own host ID only | refused |
 | item.take (22.6 decision 2), host.expired and the lapse of an expired host's lease (22.6 decision 2c) | refused | item.take from an available host for a placed story that is unbound or whose host expired past [driver] rehost; host.expired and those lapses by the primary only, with the driver epoch | refused |
@@ -3066,7 +3088,8 @@ story named; an unraised story's file is edited before it is raised.
 - *A ledger per host, synchronised* (1.x). Merging divergent ledgers is a non-goal (1); 1.x's local seats let two
   machines seat one item, seen only at the next pass.
 - *An intake project or workspace above the factory* (17.4.1). The factory's ledger is its inbox; there is no second
-  place a story waits.
+  place a story waits. (Section 24 names the hosted face of one factory a workspace; that is not a grouping, and this
+  rejection stands.)
 - *A timer pull.* 1.x's satelle-sync.timer ran every 30 s over every item of every project, with doctor fixes and
   service restarts in the pass, and strained once several factories ran (the owner). The long poll costs nothing
   while the head stands still.
@@ -3151,8 +3174,8 @@ depends on it, each with a rollback. It decides the second factory beside 1.x (2
 versions on one host (23.4) and in one repository (23.5), what 1.x installed and what becomes of it (23.6), the
 per-repository migration and its doctor check (23.7), 1.x history (23.8), the hosted steps (23.9), the public site
 (23.10), parked and validated (23.11) and the name swap (23.12). The stories that deliver it are in
-docs/stories-cutover/, in build order at the end. The online unit is called a factory here, as 17.4.1 stands; if
-workspace-01 renames it, its words replace these with no change to the order (23.14).
+docs/stories-cutover/, in build order at the end. The online unit was called a factory here, as 17.4.1 stood; section
+24 names it a workspace, so the hosted paths below read /w/<slug>/v1 and /w, with no change to the order (23.14, 24.14).
 
 ### 23.1 Starting position, confirmed or corrected
 
@@ -3205,11 +3228,11 @@ closed with its evidence attached, or an infra item's receipt in satelle-2-infra
 | C7 | The hosted ledger in Postgres and blobs in Tigris | pg-01 (done), infra-12 (done), self-17 (done), self-18 (approved), self-19, self-20, self-i1 | Their contract and parity suites; a deploy that imports the volume's ledger with --import-ledger and starts again with the prefix check passing, recorded in self-i1's receipt | Redeploy the previous image: the volume is kept, read-only, 30 days (22.4 decision 6) | Owner (bucket, secrets, deploy) |
 | C8 | satelle-2-factory's ledger seeded to the hosted hub, its driver at the hub | C7; self-09 to self-15, self-21 to self-23, docs/stories-login/06, infra-11 (done), self-p3 | self-p4's criteria, recorded as its process item | satelle hub unseed --restore while the hub has recorded nothing after the seeded head (22.1) | Owner |
 | C9 | The web UI, MCP and invitations at the server | C7; web-01c, web-02 to web-09, login-03 | Each story's tests and the owner's use for one week (23.11, validated) | Pin the previous image (17.1, server before client) | Owner (deploys) |
-| C10 | Many factories at one server | C7; docs/stories-login/08 (to be raised as login-08) | login-08's tests; a second, empty factory created and claimed at /f/<slug>/v1 on the hosted server, recorded in its receipt | The single path /v1 keeps working (login-08 AC 6); remove the empty factory | Owner (creating a factory is Level 0) |
+| C10 | Many workspaces at one server | C7; docs/stories-login/08 (to be raised as login-08) | login-08's tests; a second, empty workspace created and claimed at /w/<slug>/v1 on the hosted server, recorded in its receipt | The single path /v1 keeps working (login-08 AC 6); remove the empty factory | Owner (creating a factory is Level 0) |
 | C11 | The second factory moved from its local hub to the hosted one | C5 for at least one member, C8 proven for 14 days without a rollback, C9, C10 | docs/stories-cutover/09: seed --check, seed, the driver's device grant, a story through the hosted hub | satelle hub unseed --restore while nothing is recorded after the seeded head | Owner |
 | C12 | The public site on its own app, and 1.x's public paths answered by it | web-01 (sto_de0f854e), web-01b AC 1, 2, 4 and 5 (amended), docs/stories-cutover/08 | satelle-2-site.fly.dev serving every row of 23.10's table, checked by 08's test and the site's render check | Fly rolling deploy keeps the previous release (web-01b AC 5); satelle.dev is untouched | Owner (Fly app, deploy token) |
 | C13 | History trial: export a 1.x project and import it into a scratch factory | docs/stories-cutover/06 (the exporter), web-10 | Counts, chain verification and a re-run recording nothing (23.8), recorded on 06's process item | Discard the scratch factory; 1.x is unchanged | Owner (the 1.x read-only token) |
-| C14 | 1.x integrations moved or retired: the GitHub App's webhook and callback, 1.x MCP clients, other 1.x users told | C12; workspace-01's decision on the App | The App's settings page and 1.x MCP connections list showing nothing on satelle.dev, recorded on 10's process item | Restore the App's previous URLs (kept in the record) | Owner |
+| C14 | 1.x integrations moved or retired: the GitHub App's webhook and callback, 1.x MCP clients, other 1.x users told | C12; 24.10 (a new App satelle-2; 1.x's App's webhook off and callback cleared, its installations left) | The App's settings page and 1.x MCP connections list showing nothing on satelle.dev, recorded on 10's process item | Restore the App's previous URLs (kept in the record) | Owner |
 | C15 | 1.x frozen and the final import: 1.x units uninstalled on every host, the final export verified against heads, the 1.x Fly machines stopped, then every kept project imported from the verified files | C5 for every kept repository, C13, C14 | docs/stories-cutover/10: export heads verified immediately before the machines stop; the machines' stopped state; import counts; a re-run records nothing | Start the 1.x machines, reinstall 1.x units (satelle service install, 1.x) and carry on in 1.x; the imported stories are cancelled with story.cancel by the owner | Owner |
 | C16 | 1.x parked, and the parked record written: the machines (stopped at C15) confirmed stopped, the final backup verified, each 1.x host's parked marker written, repositories archived | C15 | docs/stories-cutover/11's checklist (23.11), closed by the owner: the parked record | Unpark: start the 1.x machines, reinstall its units and clear each host's parked marker (satelle migrate-1x parked --clear); nothing was deleted | Owner |
 | C17 | The apex moves: satelle.dev to the site, the server to app.satelle.dev, v2.satelle.dev kept as the former base | C16, C12, C14; docs/stories-cutover/07 (the hub moved notice, after docs/stories-login/08), 12 (the DNS scripts) | web-01b AC 3's plan run, ending with its check (sign-in, satelle login, an MCP connection, a web POST on the new host), and every joined checkout following the move; recorded as 13's receipt | Point the server's base back to v2.satelle.dev (still certified) and the apex records to the values saved in the receipt | Owner |
@@ -3248,7 +3271,7 @@ evidence:
 6. A driven session and an interactive session in the control checkout pass C2's checks (hooks are Satelle 2's,
    hook-gaps.log is empty, the 1.x runtime of every project is unchanged by them).
 
-**What moves it to the hosted hub** (C11): login-08 deployed (the factory at /f/<slug>/v1 with accounts, bindings and
+**What moves it to the hosted hub** (C11): login-08 deployed (the factory at /w/<slug>/v1 with accounts, bindings and
 grants in Postgres), satelle-2-factory seeded (C8) and run from the hosted hub for 14 days with no rollback (self-13)
 and no unseed, invitations (login-03) for any other person who works in it, and the inbox (docs/stories-inbox/03)
 if stories are raised from the web. Until then the second factory needs none of them.
@@ -3499,7 +3522,7 @@ the import (7) always reads a 1.x that can no longer change.
 | 3 | self-17 (done), self-18 (approved), self-19, self-20, self-i1 | The contract and parity suites; a deploy that imports the volume's ledger once and then starts with the prefix check passing; nothing under /data/authority/ written after | The previous image on the kept volume (30 days) |
 | 4 | self-15, self-p4 | p4's criteria | unseed --restore (22.1) |
 | 5 | web-01c, web-02 to web-09, login-03 | Each story's tests; the owner's week of use | The previous pinned image |
-| 6 | docs/stories-login/08 (login-08) | Two factories at /f/<slug>/v1, grants refused across them, /v1 kept | /v1 single path; drop the new factory |
+| 6 | docs/stories-login/08 (login-08) | Two factories at /w/<slug>/v1, grants refused across them, /v1 kept | /v1 single path; drop the new factory |
 | 7 | docs/stories-cutover/09 | The second factory seeded and driven at the hosted hub | unseed --restore |
 | 8 | After the parked record: docs/stories-cutover/07, 12 and 13 (web-01b AC 3's plan) | The base moved to app.satelle.dev; web-01b's post-move check | The base back to v2.satelle.dev |
 | 9 | infra-05 (amended): not run (23.12) | — | — |
@@ -3511,15 +3534,15 @@ and lease token requests only. So:
 
 - *CLI sign-in and device grants carry over* (no new sign-in, no device re-approval for headless driver hosts). The
   client must learn the new base: hub.local.toml holds the URL and hubs.toml keys its entry by resource, which is
-  <base>/v1 for the single path and <base>/f/<slug>/v1 for a factory at a many-factory server (login-08; the second
+  <base>/v1 for the single path and <base>/w/<slug>/v1 for a factory at a many-factory server (login-08; the second
   factory is one from C11). docs/stories-cutover/07 adds the **hub moved notice**: started with
   SATELLE_SERVER_FORMER_BASE_URL, for 90 days the server answers at the former host, as at the base and with a header
-  naming the new base, every hub resource path (/v1/... and /f/<slug>/v1/... for every factory it serves), their
-  protected-resource metadata (/.well-known/oauth-protected-resource/v1 and /.well-known/oauth-protected-resource/f/<slug>/v1)
+  naming the new base, every hub resource path (/v1/... and /w/<slug>/v1/... for every factory it serves), their
+  protected-resource metadata (/.well-known/oauth-protected-resource/v1 and /.well-known/oauth-protected-resource/w/<slug>/v1)
   and /oauth/token, and treats a resource named under the former base as the same path under the base, so a lease
   or refresh request from a client that has not followed yet still succeeds. The CLI that receives the header maps
   its resource by replacing the former base prefix with the new one and keeping the path (<former>/v1 to <base>/v1,
-  <former>/f/<slug>/v1 to <base>/f/<slug>/v1), checks over HTTPS that the mapped resource serves the same hub ID at
+  <former>/w/<slug>/v1 to <base>/w/<slug>/v1), checks over HTTPS that the mapped resource serves the same hub ID at
   a head at or past its own, then rewrites hub.local.toml and re-keys that hubs.toml entry under the hubs.toml.lock,
   and says so once; entries for other resources are each moved by their own next request. A checkout that misses the
   window runs satelle login with its resource at https://app.satelle.dev. Lease credentials follow their driver.
@@ -3545,7 +3568,7 @@ and lease token requests only. So:
 | /install | 301 to /docs/start (the site's install topic) |
 | /docs | The site's /docs |
 | /blog, /blog/{slug} | /blog: a notice page (the 1.x blog is not carried, 17.4.9 Later); /blog/{slug}: 410 with the same notice |
-| /app, /app/workspaces, /app/approvals, /app/inbox, /app/w/{ref}, /app/p/{ref}, /app/settings, /app/marketplace, /app/admin | 301 to https://app.satelle.dev/f (1.x workspace and project refs do not map to factory slugs) |
+| /app, /app/workspaces, /app/approvals, /app/inbox, /app/w/{ref}, /app/p/{ref}, /app/settings, /app/marketplace, /app/admin | 301 to https://app.satelle.dev/w (1.x workspace and project refs do not map to workspace slugs) |
 | /app/github/installed | 410 with a notice (the App's callback moved at C14) |
 | /github/webhook | 410 (the webhook moved or was turned off at C14; GitHub records the failures) |
 | /d/{token} | 410 with a notice: 1.x share links ended (documents are dropped, 17.4.9) |
@@ -3656,7 +3679,7 @@ docs/stories-cutover/ story named; an unraised story's file is edited before it 
 | web-01b-site-app-and-dns | not raised | Amend | AC 3: the plan runs only after the parked record (docs/stories-cutover/11) and C14, its credential answer is SPEC 23.9 (CLI and device grants follow the hub moved notice, browser sessions and MCP connections are made again), v2.satelle.dev stays 90 days as the former base, and api.satelle.dev and www move with the apex (23.10) |
 | web-10-import-1x-stories | not raised | Build on | None: the exporter (cutover 06) writes one file per member, so one --member per file holds |
 | self-p4-seed-to-hub | not raised | Build on | None (C8) |
-| self-15-seed-check-and-replace-blank | not raised | Build on | None; cutover 09 seeds a factory at /f/<slug>/v1 with it |
+| self-15-seed-check-and-replace-blank | not raised | Build on | None; cutover 09 seeds a factory at /w/<slug>/v1 with it |
 | self-17-ledger-store-interface | done (sto_d6e84f5d) | Build on | None |
 | self-18-postgres-ledger | approved (sto_2aec3496) | Build on | None |
 | self-19-blobs-in-tigris, self-20-import-volume-ledger, self-i1-tigris-bucket-and-secrets | not raised | Build on | None (C7) |
@@ -3670,7 +3693,7 @@ docs/stories-cutover/ story named; an unraised story's file is edited before it 
 | agents-01-doctor-agents-live | done (sto_48779534) | Build on | None |
 | harness-05-orchestrate-required-harnesses-only | held at code (sto_f73d337c) | Build on | None: its orchestrator settings are the interactive session's intended text once it lands (23.4) |
 | hub-10-second-linux-host-proof | not raised | Amend | AC 6 adds: nuc-agents' factory doctor --json shows every v1.* check passing, or "no Satelle 1.x found" |
-| workspace-01-design-online-workspace-and-github | not raised | Amend | AC 9: "what happens to the 1.x App and its installations at the cut-over" is answered at C14 (before the apex moves, C17); AC 12: the second factory uses outbound status from its host until C11; and the online unit's words in 23.2 and 23.3 follow its rename |
+| workspace-01-design-online-workspace-and-github | merged as section 24 | Amend (answered) | AC 9: "what happens to the 1.x App and its installations at the cut-over" is answered at C14 (before the apex moves, C17); AC 12: the second factory uses outbound status from its host until C11; and the online unit's words in 23.2 and 23.3 follow its rename |
 | SPEC 22.6 decision 3 | — | Amend | The required checks gain v1.origin and v1.hooks (23.5) |
 
 ### 23.15 Rejected
@@ -3706,8 +3729,8 @@ docs/stories-cutover/ story named; an unraised story's file is edited before it 
    active checkout follows the move without a new sign-in.
 6. **The 1.x blog.** Recommendation: a notice now; the posts' Markdown copied into the site later if the owner wants
    them (17.4.9 Later).
-7. **The 1.x GitHub App.** Recommendation: workspace-01 decides reuse or a new App; either way its webhook and
-   callback leave satelle.dev at C14.
+7. **The 1.x GitHub App.** Decided by 24.10: a new App satelle-2; the 1.x App's webhook and callback leave
+   satelle.dev at C14.
 8. **1.x autoMode text while 1.x projects remain on a host.** Recommendation: accept it with v1.automode's warning
    and its fail on never-list wording, and remove it by hand once the host's last 1.x project has moved.
 9. **Freeze notice.** Recommendation: 14 days, by the owner's email to 1.x workspace members; 1.x itself is not
@@ -3734,10 +3757,567 @@ factory.
    (code, with C13's process run).
 7. docs/stories-cutover/07-hub-moved-notice.md: the former base and the CLI following a moved hub (code; before C17).
 8. docs/stories-cutover/08-site-1x-paths.md: 1.x's public paths answered by satelle-site (code; C12).
-9. docs/stories-cutover/09-second-factory-to-hosted-hub.md: the second factory seeded at /f/<slug>/v1 (process; C11).
+9. docs/stories-cutover/09-second-factory-to-hosted-hub.md: the second factory seeded at /w/<slug>/v1 (process; C11).
 10. docs/stories-cutover/10-freeze-and-final-import.md: C14 and C15, the 1.x machines stopped before the import (process).
 11. docs/stories-cutover/11-park-1x.md: the backup, the hosts' parked markers and the parked record (process; C16).
 12. docs/stories-cutover/12-apex-dns-scripts.md: satelle-2-infra's DNS and certificate scripts admit the apex, www,
     api and app hosts only after the parked record (infra code; before C17).
 13. docs/stories-cutover/13-apex-move.md: web-01b AC 3's plan run, with the former base (process; C17).
 14. docs/stories-cutover/14-validate-and-swap-names.md: the validated record and the name swap (process; C18, C19).
+
+## 24. Workspaces and integrations
+
+Owner (2026-12-17): "the online workspace (rename factory) is important to enabling external integrations, like github
+(first)". Earlier (17.4, December 2026): "rename workspaces to factories", and "a workspace is the online / mcp
+connection to a or multiple repos. If contains a factory that is the central repo for the workspace." On 2026-12-16
+(22.6): "the hub or (online) factory/workspace, is effectively an inbox for all stories (see v1)."
+
+This section decides what a workspace is (24.2), what is renamed (24.3), integrations as one mechanism at the hub
+(24.4), where their credentials live (24.5), how an inbound event becomes an inbox story (24.6) and is never raised
+twice (24.7), what is posted back (24.8), how failures are retried without a timer (24.9), the GitHub App (24.10),
+GitHub first (24.11), security (24.12) and what needs the hosted hub (24.13). The stories that deliver it are in
+docs/stories-integrations/, in build order at the end. It is written after the cut-over (23) merged, so it takes 23's
+step order and gives 23 its words for the online unit (24.14).
+
+**Today.** Satelle 2 has no integration. Pull requests are opened on the bound host by the member's pr command with
+the host's gh credential (satelle-2-factory's satelle.toml, members.satelle-2.commands.pr), and landing is a
+fast-forward push (21 decision 5). Member origins are kept in the applied policy with userinfo stripped (17.4.1), so
+the server knows each member's repository without a checkout. 17.4.9 marks the GitHub app "Dropped" and intake rules
+from GitHub events "Later". The server's built surfaces are /v1, /invite, /device, /auth/login and /oauth/*; the
+pages that say factory are the signed-out page ("This is the hub of a Satelle factory") and /invite ("Join a
+factory"). /f, the factory home, MCP and SATELLE_DEV_FACTORY are designed (web-02 to web-09, login-08) and not built.
+
+### 24.1 Starting position, confirmed or corrected
+
+1. *A workspace is the hosted, online face of exactly one factory: one hub ledger and the process in one control
+   repository (3.3), with its members, principals, bindings, grants and now its integrations. It is not a grouping of
+   factories and it is not a host.* **Confirmed, with one precision:** a workspace exists from its creation at the
+   server, before its first policy.apply; until then it has a ledger and no control repository, governs nothing and
+   can link no repository (24.2).
+2. *The rename is of the hosted product's words; the kernel, the CLI, the SPEC's model and the ledger keep
+   "factory".* **Confirmed, with one correction:** the server's own tables that hold the ledger (hub_factories,
+   hub_heads, hub_events) keep their names, because they store the kernel's unit; the server tables this section adds
+   use the hosted word (integration tables keyed by workspace). The table in 24.3 names every surface.
+3. *An integration is configured on a workspace by its owner, keeps its credentials at the server and never in the
+   ledger, turns inbound events into story.new on the workspace's inbox under 22.6's rules, posts outbound status from
+   recorded ledger facts, and moves no story.* **Confirmed, with two precisions:** an inbound story is submitted
+   parked by default, because its text is a stranger's (24.12); and a change to the source after submission never
+   revises the story, it records a note a person may act on (24.7).
+4. *GitHub first, as a GitHub App.* **Confirmed** (24.10), as a new App, not 1.x's.
+
+### 24.2 The workspace
+
+**A workspace is the online face of one factory at the server.** It is the factory's slug, its ledger (one hub, one
+chain, 3.3), the applied policy's members with their origins, the factory's principals with their bindings and
+grants (17.3, 17.4.5), and its integrations (24.4). One workspace holds exactly one factory; one factory has at most
+one workspace (a factory on a local hub has none, 24.13). The slug names both, is set when the workspace is created
+and never changes (17.4.1).
+
+- **Without a control repository.** A workspace exists from its creation (story 04 of docs/stories-login/ for the one
+  volume; login-08 when the server operator creates one with its slug and owner email). Until the first policy.apply
+  it has a ledger and no applied policy: web-02's "no policy applied yet" state. It is a waiting state, not a kind of
+  workspace: it lists no members, an integration can be configured on it but links no repository (24.4), and stories
+  raised in it are recorded unplaced for member "self" as 17.4.6 says. There is no workspace of loose repositories:
+  a set of repositories governed together is a factory, and a single repository is a factory of one (3.3), which is
+  how the owner's "connection to a or multiple repos" is met.
+- **Outside the workspace.** Hosts (22.6): a host is a machine's serve of the factory, registers with its hub and is
+  listed in the workspace, but belongs to the machine; one machine may serve several workspaces' factories (22.6
+  decision 1). Accounts (17.3): an account is the server's and is bound to one principal in each workspace it joins.
+  Provider apps and their keys (24.5): one App serves every workspace. Provider installations: an installation is a
+  provider's record of the App on an organisation or account, held by the server and linked to the workspaces whose
+  owners proved they reach it (24.11).
+- **Reconciling the earlier words.** 17.4.1 and decision 16 retired "workspace" because 1.x's workspace was a grouping
+  of projects above the repository's process, with its own roles and an intake project. That grouping stays retired:
+  there is no grouping of factories, no team or account container, no intake project, and 22.6's Rejected *an intake
+  project or workspace above the factory* stands. What the owner's 2026-12-17 words bring back is the word, as the
+  name of the hosted face of one factory, because the factory is what a person opens online and what an integration is
+  installed against. 17.4.1's heading and decision 16 are amended accordingly (decision 25).
+
+### 24.3 The rename
+
+The hosted product says workspace; the kernel, the CLI, the ledger and this SPEC's model say factory. Nothing that
+shipped under the old name needs to keep answering: /f, /f/<slug>/v1, list_factories, the factory argument and
+SATELLE_DEV_FACTORY are designed and not built (web-02 to web-09 and login-08 are not raised). If any of them ships
+before docs/stories-integrations/01, it answers 308 to its new name for 90 days (the former base's window, 23.16
+question 5), and its MCP tool answers with a tool error naming the new tool for the same 90 days.
+
+| Surface | Today | After | Reason |
+|---|---|---|---|
+| Web home | /f "Your factories" (web-02, not built) | /w "Your workspaces" | The hosted product's word |
+| Web pages | /f/<slug>/ and every page below it (web-02 to web-06) | /w/<slug>/ | As above |
+| Hosted /v1 | /v1 for the one factory; /f/<slug>/v1 planned (17.3, login-08) | /v1 unchanged for the one workspace (login-08 AC 6); /w/<slug>/v1 for many | The API path is the hosted product's; the commands in it are the kernel's |
+| Protected-resource metadata | /.well-known/oauth-protected-resource/f/<slug>/v1 (login-08) | /.well-known/oauth-protected-resource/w/<slug>/v1 | Follows the path |
+| MCP tools | list_factories; a factory argument on every tool (web-08, web-09, hub-09) | list_workspaces; a workspace argument | What an AI client sees is the hosted product. A client connected to both 1.x and Satelle 2 sees two list_workspaces, one per server, which MCP clients keep apart by server |
+| MCP consent page | Lists the factories the account is bound in (web-07) | Lists the workspaces | As above |
+| MCP read tools | list_members, list_items, get_item, get_attachment, get_ledger, status, list_requests, story_template | Unchanged, plus list_integrations (24.4) | They name the factory's parts, not the unit |
+| CLI commands and flags | satelle factory doctor and setup, satelle hub invite, hub members, hub grants, hubs.toml keyed by resource | Unchanged | The CLI runs in a control checkout, which is the factory; hubs.toml is keyed by resource URL, which carries /w/<slug>/v1 once login-08 lands |
+| Server API commands | /v1 command names (hub/protocol.go) | Unchanged; the integration endpoints are /v1/integrations (24.4) | Kernel protocol |
+| Setting | SATELLE_DEV_FACTORY (web-02, not built) | SATELLE_DEV_WORKSPACE (SATELLE_SERVER_WORKSPACE once infra-06 renames the prefix, C6) | Names the workspace's slug |
+| Postgres | hub_factories, hub_heads, hub_events (22.4) | Unchanged | They store the kernel's ledger; renaming them is a migration for no reader |
+| New server tables | none | integrations, integration_installations, integration_installation_links, integration_repositories, integration_deliveries, integration_outbox (24.4) | New, so named in the hosted word, each keyed by the workspace's hub_factories row |
+| Built pages and handler text | Signed-out page "the hub of a Satelle factory"; /invite "Join a factory" (server/web/invite.go) and its handler-rendered results "You joined this factory as" (server/auth/invitepage.go) and "this account is already bound to another principal of the factory" (server/auth/invite.go ErrAccountBound, rendered by invitepage.go); /device's 403 "not a member of this factory" (server/auth/device.go, and 17.4 rule 4) and its errors "the factory's ledger is not available" and "principal … is not on the factory's ledger" | "the hub of a Satelle workspace"; "Join a workspace"; "You joined this workspace as"; "already bound to another principal of the workspace"; "not a member of this workspace"; "the workspace's ledger is not available"; "principal … is not on the workspace's ledger" | Built today; docs/stories-integrations/01 changes every user-visible string, in a template or rendered by a handler; operator log lines keep factory, as they name the kernel's ledger |
+| Help topics | sync.md and start.md speak of a hosted factory | "workspace" where the hosted service is meant, "factory" for the kernel's unit | One vocabulary per side |
+| docs/HOSTING.md | "a hosted factory" | "a workspace" where the server is meant | As above |
+| SPEC vocabulary | 3.3 Factory row: "At the server a factory is the online connection to its members; it replaces 1.x's workspace" | A Workspace row (3.3, amended) | The model keeps factory; the workspace is its hosted face |
+| 1.x paths at the site (23.10) | /app/* redirected to https://app.satelle.dev/f | Redirected to https://app.satelle.dev/w | Follows the path |
+| Ledger events | Event.Host "web" and "mcp" | Unchanged | Hosts of an act, not the unit |
+
+**Story files to edit before each is raised:** web-01c (its /f links), web-02 (title and every criterion: workspace,
+/w, SATELLE_DEV_WORKSPACE; AC 9's grep becomes "the server's pages and docs/HOSTING.md call the hosted unit a
+workspace, and say factory only for the kernel's unit"), web-03, web-04 and web-05 (/w paths), web-06 (the words of
+its pages), web-07 (the consent page lists workspaces), web-08 (list_workspaces and the workspace argument), web-09
+and hub-09 (create_story, story_template and revise_story take workspace), login-08 (title "Serve many workspaces",
+AC 2's /w/<workspace>/v1 and its metadata path, AC 5's "creates a workspace with its slug and owner email; it holds
+one factory"), and docs/stories-cutover/07, 08, 09 and 13 (their /f paths). Raised stories are not changed:
+docs/stories-integrations/01 carries the change of what they built (the two pages above).
+
+### 24.4 Integrations: one mechanism at the hub
+
+An **integration** is one provider's connection to one workspace. The mechanism is provider-neutral; GitHub is its
+first provider (24.11), and Azure DevOps is a later design on the same mechanism.
+
+**What it holds.**
+
+| Part | Content | Where |
+|---|---|---|
+| Provider | github | integrations row |
+| State | active, suspended (the provider suspended the installation), removed | integrations row |
+| Installations | Provider installation id, the account or organisation it is on, its target type, suspended or not; one installation may serve several workspaces | integration_installations (server-wide) and integration_installation_links (installation to workspace, by whom and when) |
+| Links | Member name to provider repository (its stable id and its current owner/name), the installation it is reached through, who linked it and when. A repository links to at most one workspace on the server, and to one member in it | integration_repositories, unique on (provider, repository id) |
+| Routing | Per link: the routing label (default satelle), submit parked (default) or placed when its start gates pass (private repositories only, 24.12), the workflow (default the member's), and whether issue status is posted back (default yes) | integration_repositories |
+| Deliveries | Each inbound delivery as received, its processing state and outcome | integration_deliveries |
+| Outbox | Each outbound post, its attempts and outcome | integration_outbox |
+
+**Where it is stored.** Server state outside the chain, in the server's Postgres database beside accounts, bindings and
+grants (17.3, 22.4), because installations, deliveries and outbox rows change often and carry provider data no
+evidence cites. An integration needs that database: on the volume store (a self-hosted server with no database,
+17.4.8) the integration pages and endpoints answer that integrations need the database, and nothing else changes.
+
+**Change events in the chain.** Each change to what an integration may do to the workspace is a ledger event, so the
+chain says when a repository could raise stories into it:
+
+| Event | Recorded when | Payload |
+|---|---|---|
+| integration.added | The owner adds a provider to the workspace | provider; the integration principal added (below) |
+| integration.linked | The owner links a member to a repository | provider, installation id, member, repository id and owner/name, routing |
+| integration.routed | The owner changes a link's routing, or the server turns a link's submit back to parked because its repository became public (repository publicized, 24.12) | provider, member, repository id, the new routing, reason (owner, publicized) |
+| integration.unlinked | The owner unlinks, or the provider removes the repository from the installation, or the member leaves the applied policy | provider, member, repository id, reason (owner, provider, policy) |
+| integration.suspended, integration.resumed | The provider suspends or unsuspends the installation | provider, installation id |
+| integration.removed | The owner removes the integration, or the provider deletes the installation | provider, installation id, reason |
+| integration.failed | An outbound post or an inbound delivery exhausts its attempts (24.9) | provider, the row's kind, item, the event it reported, attempts, the last error's class (never its body) |
+
+A renamed or transferred repository updates the link's owner/name from the provider's repository event without a
+ledger event: the repository id, which the chain cites, does not change.
+
+**The integration principal.** Adding a provider adds a non-person principal named for it (github), with role intake
+and no other, in the same transaction (principal.add as the owner). It holds no grant of any kind: no token, device
+grant or lease credential exists for it, so no machine and no person can act as it. The server alone acts as it,
+in-process, through the same command entry the web and MCP use (17.4, rules 2 and 3), for exactly the commands in
+22.5's row below. It holds no station role, so no claim can name it.
+
+**Who configures.** Every configuration change is a person's act with role owner (22.5 decision 4), refused to every
+other credential. The provider's side only ever narrows what an integration may do: it unlinks, suspends, resumes,
+removes, and turns a link's submit back to parked when its repository becomes public (integration.routed, reason
+publicized, 24.12); the server records those in-process as the integration principal (22.5's provider-side row), and
+never widens a link beyond what the owner set:
+
+| Act | Command | Credential | Where |
+|---|---|---|---|
+| Add a provider | integration.add | Person sign-in (browser session, or the person's CLI grant), role owner | Web; satelle hub integrations add github |
+| Link an installation | (server state; then integration.linked per member) | The owner's browser session, with the installer verified at the provider (24.11) | Web only: it needs the provider's browser flow |
+| Link or unlink a member | integration.link, integration.unlink | Person sign-in, role owner | Web; satelle hub integrations link MEMBER REPOSITORY, unlink MEMBER |
+| Change routing | integration.route | Person sign-in, role owner | Web; satelle hub integrations route MEMBER --label L --submit parked or placed |
+| Remove a provider | integration.remove | Person sign-in, role owner | Web; satelle hub integrations rm github |
+| Retry a failed row | integration.retry | Person sign-in, role owner or operator | Web; satelle hub integrations retry ROW |
+
+**How it is listed.** On the web, /w/<slug>/integrations: each provider with its state, installations, links with
+routing, the last 50 deliveries with their outcome, and pending and failed outbox rows. Through MCP, list_integrations
+(scope satelle.read): the same without deliveries' bodies. On the CLI, satelle hub integrations ls (--json). Every
+bound principal reads them (17.4 rule 4); none of them shows a key, a token, a webhook secret or a delivery's raw body.
+
+### 24.5 Credentials
+
+| Credential | What it is | Where it lives | Lifetime |
+|---|---|---|---|
+| App private key | Signs the App's JWTs | Server secret SATELLE_DEV_GITHUB_APP_PRIVATE_KEY, held in Infisical by satelle-2-infra and staged to the server's Fly app as a secret (docs/HOSTING.md) | Until the owner rotates it |
+| Webhook secret | HMAC key of every delivery | Server secret SATELLE_DEV_GITHUB_WEBHOOK_SECRET, the same way | Until rotated |
+| OAuth client secret | Exchanges the install flow's code for a user token | Server secret SATELLE_DEV_GITHUB_APP_CLIENT_SECRET, the same way | Until rotated |
+| App id, client id, slug | Identify the App; not secret | Settings SATELLE_DEV_GITHUB_APP_ID, _APP_CLIENT_ID, _APP_SLUG in the server's configuration | Fixed |
+| Installation ids, links | Which installation reaches which repository for which workspace | Server tables (24.4) | Until unlinked |
+| App JWT | Proves the App to the provider | Minted per call from the key, 9 minutes, in memory | One call |
+| Installation token | Acts on one repository | Minted per post or lookup, scoped to one repository id and the one permission the call needs, revoked after the call (DELETE /installation/token) | One call |
+| User token (installer check) | Proves the installer reaches the installation | Exchanged from the install flow's code, used for one request, dropped | One request |
+
+The names take the SATELLE_SERVER_ prefix when infra-06 renames the settings (C6). **The rule, tested:** no App key,
+webhook secret, client secret, JWT, installation token or user token appears in a ledger event, a blob, a story, a
+delivery row, an outbox row, a web page, an MCP or /v1 response, an error message or a log line. The test
+(docs/stories-integrations/03 and 08) runs install, link, a delivery, a story raised and every outbound post against
+a fake provider that issues marker values for each credential, then searches the whole chain, every blob, both
+databases' rows, every response body and the captured log for each marker and fails on any match. Provider error
+bodies are not logged or stored: only the status, the error class and the request id.
+
+### 24.6 Inbound: an event becomes an inbox story
+
+1. **Received and recorded first.** The webhook checks the delivery (24.12), inserts it into integration_deliveries
+   keyed by the provider's delivery id, and answers 202. Nothing else happens in the request.
+2. **Routed.** The processor (24.9) reads the delivery: the installation must be linked to a workspace, the repository
+   must be a linked member of it, the integration and the installation must be active, and the event must route
+   (24.11). Anything else ends the delivery as dropped with its reason; nothing is written to any ledger.
+3. **Submitted.** The server sends story.new as the workspace's integration principal (role intake, 24.4), through the
+   in-process command entry, in the transaction that marks the delivery processed. The story:
+   - **member:** the linked member of the repository; never taken from the event's text;
+   - **title, body, tags, category:** from the issue (24.11), with the body composed and round-trip checked as 17.4.6
+     composes a web story;
+   - **origin:** github (A.2's origin field; like bootstrap and v1, it says where the story came from);
+   - **source:** the source key github:<repository id>#<issue number> in StoryFile.Source, which factory.NewStory's
+     duplicate check reads (24.7);
+   - **source record**, on the story.new event and shown on the item: provider, repository id and owner/name, issue
+     number, issue URL, delivery id, the event and action that raised it, and the issue's author and the labeller as
+     provider logins. They are text about the source, never principals: no binding, role or grant follows from them;
+   - **actor:** the integration principal, actor kind agent, host "github", session the delivery id. actor_kind keeps
+     its three values (A.2): the integration principal is a non-person principal, so factory.State.actorKind already
+     classifies it agent, and ledger.ValidKind, ledger.Verify and factory.CheckCommit accept it unchanged; no new kind
+     is added, so a replica of an older version (17.1) verifies these events as it verifies any agent's. What says the
+     event came from a provider is the host "github" and the source record, not the kind.
+4. **Parked or placed.** By default the story is submitted parked (22.6 decision 5b): it waits in the inbox, with no
+   station and no criteria IDs, until a person reads it and unparks it, which runs its start gates and places it. A
+   link whose routing says placed submits it unparked, so the kernel places it when its start gates pass, as for any
+   story.new (24.12 says when that is allowed). In enforce a story failing its start gates is returned with findings
+   (22.6 decision 7), and its rounds count as any submission's.
+
+### 24.7 Duplicates and later changes to the source
+
+**One source, one story, ever.** Two keys stop a second story:
+
+- the delivery id, unique in integration_deliveries: a redelivery (the provider's retry or a person's "redeliver")
+  inserts nothing and is answered 202;
+- the source key, in the ledger: factory.NewStory refuses a story whose Source is already raised (as it refuses a
+  repeated source path today), whatever that story's state, so a replayed delivery, two events for one issue (opened
+  with the label, then labelled again), or a relabel after cancellation raises nothing. The refusal ends the delivery
+  as duplicate, naming the story.
+
+**Later changes**, by what the source does and where the story is:
+
+| Source event | Story in the inbox | Story placed (frozen) |
+|---|---|---|
+| Issue edited (title or body) | A source note: the new title and body stored as a blob, the item marked "source changed since submission"; the story's text does not change. A person with intake or operator may revise it from the source (the web's revise form, prefilled from the latest source, hub-09): that is a person's story.revise | A source note; acceptance never changes; the route to a different story stays the superseding one (22.6 decision 5c) |
+| Routing label removed | A source note, the item marked "no longer routed" | A source note |
+| Routing label added again, or other labels changed | Nothing | Nothing |
+| Issue closed | A source note, the item marked "source closed"; the owner may cancel it | A source note; nothing stops and no request is raised (open question 3) |
+| Issue reopened | A source note clearing "source closed" | A source note |
+| Issue deleted or transferred | A source note, the item marked "source gone" | A source note |
+
+A **source note** is one hub command, source.note, sent by the integration principal for an item whose source is
+that integration's. It records the event, action, delivery id and, for an edit, the blob of the new text; it is shown
+on the item page and counted by status (inbox: source changed, closed or gone). It is never read by a gate, a judge or
+an agent prompt, changes no station, state, criterion or field, and is refused for an item without that source.
+
+Tests (docs/stories-integrations/05 and 06): the same delivery twice records one story; a second delivery id for the
+same issue records none and names the first; a cancelled story's issue relabelled records none; each row of the
+table above for an inbox story and a placed story records exactly the note shown and leaves the item's content digest,
+criteria and station unchanged.
+
+### 24.8 Outbound status
+
+**What is posted.**
+
+| Ledger fact | Posted to the provider | Where |
+|---|---|---|
+| A gate result for a presentation (22.5 decision 3) | One check run per gate result, created completed on the presented revision's commit: name satelle/<station>/<gate>, conclusion success (pass), failure (fail), neutral (observe's would_refuse, or infrastructure wait), a summary of the verdict's recorded one-line reason, and the item page as its details URL | The member's linked repository; GitHub shows it on the pull request for story/<id> whoever opened it |
+| Submission, placement, approval, done (with the landed commit), cancellation (with its superseding story) of a story with a GitHub source | One status comment on the source issue, created at submission and edited at each later fact, naming the story id, its state, the workspace item link and, at done, the landed commit | The source issue, when the link's routing posts issue status |
+
+Nothing else is posted. The hub does not open, merge, review or label pull requests: opening stays with the member's
+pr command on the bound host, landing with the fast-forward (21 decision 5), and approvals with the reviewer's forge
+identity (section 11). The item page links the provider's pull requests for story/<id> by URL, with no event needed.
+
+**Who posts, and with which credential.** With an integration, the hub (the server) posts, with an installation
+token minted for that one repository and that one permission (checks: write for a check run, issues: write for a
+comment) and revoked after the call. Without one, nothing is posted by the kernel; a host may post through the
+member's own commands with its own forge credential, as the pr command does today (24.13).
+
+**Derived from recorded events only.** Each outbox row is written in the transaction of the ledger event it reports
+and carries the event's sequence; the post is composed from the event and the item as folded at that sequence, never
+from a session's output, a host's report or the provider's own state. Posting never moves a story, never counts as a
+gate (no gate kind reads a provider), and is never read back: the App subscribes to no check_run, check_suite,
+status or pull_request events, a "Re-run" pressed on the provider does nothing, and the item's evidence is the
+ledger's, so a post that fails or is edited on the provider changes nothing in the workspace.
+
+### 24.9 Failures and retries, without a timer storm
+
+- **Inbound.** A delivery is recorded and answered 202 before any processing (24.6), well inside the provider's
+  10 s delivery timeout. After commit the server announces it with pg_notify on the channel integration_work; every
+  server instance listens, and one processes it (rows are claimed with SELECT ... FOR UPDATE SKIP LOCKED). A refusal
+  by the hub (member not declared, a duplicate, a policy refusal) is a final outcome, recorded on the row and shown,
+  never retried. A database or hub fault is retried on the row's deadline below.
+- **Outbound.** Each post is an integration_outbox row written in the transaction of the event it reports (24.8), so
+  an event committed is a post owed and a rolled-back event owes nothing. The commit announces it on the same
+  channel.
+- **One deadline per row, backoff and a bound.** Each row holds next_at and attempts. A failed attempt sets next_at by
+  doubling from 10 s, capped at 1 h, with 20 per cent jitter; after 12 attempts or 24 h, whichever comes first, the
+  row is failed. A coalescing rule keeps the work small: a newer status comment for the same issue replaces a pending
+  older one, and a check run whose presentation is superseded before it is posted is dropped.
+- **Waking without a ticker.** A server instance sleeps until the earliest next_at among rows it could claim or a
+  notification, whichever comes first: one timer per instance, reset to the next deadline after each attempt and each
+  notification. With no row pending it has no timer at all, only its LISTEN connection.
+- **Rate limits.** A 429, or a 403 carrying Retry-After or x-ratelimit-remaining 0, sets next_at to the later of the
+  backoff and the provider's Retry-After or x-ratelimit-reset, without counting an attempt; while one installation is
+  limited, its other rows wait behind the same instant and other installations' rows go on. At most one call per
+  installation is in flight per instance.
+- **Exhausted attempts** record integration.failed on the ledger (24.4) and show on /w/<slug>/integrations, in
+  satelle status ("integrations: N failed") and in list_integrations. integration.retry (owner or operator) resets
+  the row's attempts.
+- **Missed deliveries.** The provider does not retry a delivery the server never answered. At start, and on the
+  owner's request from the integrations page, the server lists the App's failed deliveries since its last recorded
+  delivery (GET /app/hook/deliveries) and asks the provider to redeliver each; the delivery id makes this safe to
+  repeat. This is never run on a timer.
+- **Idle cost.** With N workspaces and no event: no request to the provider, no query beyond one LISTEN connection
+  per server instance, and no timer, whatever N is. Each event costs one insert and one notification, then one
+  claim and one ledger command.
+- **Rejected:** 1.x's intake outbox retried by RunPending on a 30 s ticker (PendingEvery), and any fixed-interval pass.
+
+### 24.10 A GitHub App, and which App
+
+**An App, not webhooks plus a token.**
+
+| Question | GitHub App | Repository webhooks plus a token |
+|---|---|---|
+| Who owns the credential | The App's key, held by the server (24.5); no person's token is involved | A person's token or a machine user's: it acts as that person, leaves with them and reaches everything they reach |
+| Token lifetime and scope | Installation tokens last an hour at most, are minted per call for one repository and one permission and revoked after | Long-lived, scoped by person, not by call |
+| One webhook | One URL and one secret for every installation, set on the App | One webhook per repository, each set by hand with its own secret |
+| Check runs | The checks API is an App's: only an App creates check runs | Commit statuses only |
+| Installer verification | The install flow returns the installation to a user who proved they reach it (24.11) | None: whoever pastes a token links whatever it reaches |
+| Revocation | The organisation uninstalls the App, or removes a repository from it; the server is told by an installation event | Revoke the person's token, unknown to the server |
+
+**A new App, registered for Satelle 2.** The owner registers satelle-2 (the -2 rule) on the orbelle organisation, with
+24.11's permissions and events, webhook https://v2.satelle.dev/github/webhook and callback
+https://v2.satelle.dev/integrations/github/installed (each moves to app.satelle.dev when the apex moves, C17). 1.x's
+App (id 5379260) is not reused, because:
+
+- an App has one webhook URL: while 1.x runs (until C15) its deliveries must reach satelle.dev, so Satelle 2 could not
+  take a single delivery before C14;
+- its permissions are 1.x's (pull requests and commit statuses write, contents read) and Satelle 2 needs issues and
+  checks; changing them asks every installation to accept new permissions while 1.x still depends on them;
+- its installations are linked to 1.x workspaces in 1.x's tables, which Satelle 2 does not read (1.x is reference,
+  never a dependency).
+
+**At the cut-over.** C14 (23.2) turns the 1.x App's webhook off and clears its callback, recording the previous URLs
+for rollback; its installations are left installed, since uninstalling is each organisation's act, and the freeze
+notice (C15) tells 1.x users to install satelle-2. After the validated record (C18), and optionally at the name swap
+(C19), the owner may rename the 1.x App and give satelle-2 the name satelle (open question 5). The 1.x App is never
+deleted before the retention end (23.16 question 4).
+
+### 24.11 GitHub first
+
+**Permissions, each with its reason.**
+
+| Permission | Access | Why |
+|---|---|---|
+| Issues | Read and write | Read the issue an event names (title, body, labels) when the delivery lacks them; write the status comment (24.8) |
+| Checks | Read and write | Create check runs (24.8); read is implied by write |
+| Metadata | Read | Mandatory for every App; lists an installation's repositories when linking |
+
+Nothing else: no contents (the hub reads no code), no pull requests (the hub opens, reviews and merges none), no
+commit statuses (check runs replace them), no administration, no members.
+
+**Events.** issues (actions opened, edited, labeled, unlabeled, closed, reopened, deleted, transferred) and repository
+(renamed, transferred, publicized, privatized), plus installation and installation_repositories, which GitHub always
+sends to an App. renamed and transferred update a link's owner/name (24.4); publicized turns a link's submit back to
+parked with integration.routed (24.12); privatized changes nothing, since placed is only ever the owner's choice. No push,
+pull_request, check_run, check_suite or workflow events.
+
+**Routing an issue into the inbox.** An issues event raises a story when the issue carries the link's routing label
+(default satelle): on opened with the label, on labeled when the label added is the routing label, and on reopened
+with the label when no story has its source key. The story:
+
+- **title:** the issue's title, trimmed to 200 characters;
+- **body:** when the issue's body uses exactly headings the workspace's story shape declares (as an issue form built
+  from it does) and passes 17.4.6's round trip, those sections; otherwise the whole body, quoted line by line, under
+  the shape's first section, so no heading or fence in it can add a section. Either way a last line links the issue.
+  A body with no acceptance criteria section makes the start gate return the story with that finding; a person
+  revises it in the inbox;
+- **tags:** the issue's other labels, lower-cased, characters outside a-z, 0-9, - and : replaced by -, at most 16 of
+  at most 40 characters; a label category:<name> sets the category instead; labels that do not fit are listed on the
+  source record, not dropped silently;
+- **member:** the linked member of the repository; **workflow:** the link's, else the member's default.
+
+**Linking with the installer verified** (1.x docs/github-app.md D4, kept): the workspace's integrations page offers
+"Install on GitHub" (https://github.com/apps/<slug>/installations/new?state=<workspace slug>) with "Request user
+authorization during installation" on. The callback:
+
+1. requires a browser session whose account is bound to a principal with role owner in the workspace (state only
+   preselects the workspace, it never authorises; a return without state lists the workspaces the person owns);
+2. reads GET /app/installations/{id} with an App JWT (the installation is this App's);
+3. exchanges the code for a user token and reads GET /user/installations/{id}/repositories; a 404 refuses the link
+   (installation ids are sequential, so this stops one organisation claiming another's); the user token is dropped.
+
+An installation already on the account is linked through the OAuth authorize URL with the same three steps (1.x
+sto_f6aa2a07), and one installation may be linked to several workspaces (an organisation whose repositories are
+members of different factories). Then **members are linked by origin:** for each member of the applied policy whose
+origin names a repository the installation lists (compared as host, owner and name, case-insensitive, after removing
+userinfo, a trailing .git and the scheme or the ssh form), the page offers the link; the owner confirms each, which
+records integration.linked. A repository that is no member's origin cannot be linked. A repository linked to another
+workspace is refused as "linked to another workspace", naming neither that workspace nor its factory.
+
+**What 1.x did, kept, changed or dropped.**
+
+| 1.x | Satelle 2 | Why |
+|---|---|---|
+| One shared public App, installed by each team | Kept, as a new App satelle-2 | One webhook, one key; 24.10 |
+| Installer verified by the install flow's user token (D4) | Kept | Installation ids are sequential |
+| Install without state, existing installations, one installation for several workspaces | Kept, designed in from the first story | Each was a follow-up story in 1.x (below) |
+| Signature over the raw body in constant time, 25 MiB cap, once per delivery id, 720 h retention | Kept (24.12) | |
+| A repository bound to one project across workspaces (ErrHeld) | Kept: one workspace per repository | One source, one inbox |
+| repository renamed and transferred update the binding | Kept | The link follows the repository id |
+| Bindings made by hand per project (bind_repository, unbind_repository, MCP) | Changed: links proposed from the applied policy's origins, confirmed by the owner on the web or CLI; no MCP write | Members change only by process items (13); the origin is already declared |
+| Intake rules per project (actions, queue, kind, title template, tags), into hand-fired queues | Changed: one routing label per link; stories into the inbox, parked by default | Satelle 2 has no queues; the inbox is the one place a story waits (22.6) |
+| Intake outbox retried on a 30 s ticker | Changed: deadline per row, LISTEN/NOTIFY (24.9) | The ticker strained |
+| pull_request events into a project's inbox for the client | Dropped | The hub needs nothing from pull requests (24.8) |
+| The client asked the server to publish reviews and statuses (PublishReview, PublishStatus) under a PAT | Changed: the hub posts check runs and issue status from ledger events | No client credential; the ledger is the one source |
+| PR reviews posted as satelle[bot] | Dropped | Approvals are the reviewer agent's forge identity (section 11) |
+| Commit statuses | Dropped for check runs | Richer, App-only |
+| Deliveries for archived workspaces dropped and never replayed | Changed: a removed or suspended integration drops deliveries with the reason shown; missed deliveries are recovered at start (24.9) | The gap is visible and recoverable |
+
+**What strained in 1.x, with its evidence.**
+
+- *Linking.* The first design linked one installation to one workspace. Three follow-up stories (sto_aab0f850 install
+  without state, sto_f6aa2a07 existing installations and one installation for several workspaces, sto_dab0a9ea links
+  through moves and deletes) and a data migration (store.MigrateInstallationLinks) followed. Satelle 2 starts with the
+  link table and the three return paths.
+- *Gaps.* A delivery for an archived workspace was answered 202 and dropped; after a restore it was never replayed,
+  so the inbox had a gap and the installation's rows could be stale (docs/github-app.md, Surfaces). Satelle 2 shows
+  every dropped delivery with its reason and recovers failed deliveries from the provider.
+- *Timers.* The intake outbox (RunPending, PendingEvery 30 s) and satelle-sync.timer (30 s over every project) both ran
+  whether or not anything had happened, which the owner reports strained once several factories ran (22.6).
+- *Publishing through the client.* Every publish needed a client with a PAT or a project session token to ask the
+  server (satelle internal/cli/cmd_github.go: satelle github review, status, bind, unbind), so status depended on a
+  client being run.
+
+Open question 1 asks the owner what else strained.
+
+### 24.12 Security
+
+- **Signature first.** X-Hub-Signature-256 is checked as HMAC-SHA256 of the raw body with the webhook secret, compared
+  in constant time (hmac.Equal), before any byte is parsed; a missing or wrong signature is 401 and nothing is stored.
+  During a secret rotation the server accepts either of two configured secrets.
+- **Size.** The body is read through a 25 MiB limit (GitHub's own cap); a larger body is 413 and nothing is stored.
+  Only POST with Content-Type application/json is accepted.
+- **Idempotency.** X-GitHub-Delivery is required and unique (24.7); a repeat is 202 and stores nothing.
+- **Least privilege.** The three permissions of 24.11, each with its reason; each installation token is narrowed to
+  one repository and one permission.
+- **No action outside the workspace.** The hub posts only to a repository linked to the workspace whose ledger event
+  it reports, through the installation that link names; a post for any other repository is refused before a token is
+  minted. An event from a repository that is not a linked member of a workspace raises no story; an event from an
+  installation linked to no workspace is dropped.
+- **Issue text is untrusted data.** It is stored as the story's body and the source record's text, rendered escaped
+  on the web (as every story body, web-05), never put in a log line, a check run or a comment (the hub's posts carry
+  ledger facts only, 24.8), and never read by an agent before the story is placed. **Default: submitted parked.**
+  The threat it answers: anyone who can open an issue can write its body, and an issue form can apply the routing
+  label automatically, so a stranger's text, with instructions aimed at a coding agent that holds a forge credential
+  and a checkout, would otherwise reach an agent as soon as its start gates passed. Parked, a person reads the exact
+  revision before it is placed; unpark runs the start gates on what they read. **Placed is allowed** only for a link
+  to a private repository, chosen by the owner per link, because there only the organisation's members can open an
+  issue; the server refuses it for a public repository and turns it back to parked (integration.routed, reason
+  publicized, recorded by the server in-process as the integration principal, 22.5) on the repository publicized
+  event, which 24.11 reads for this.
+- **The external author is never a principal.** The issue's author and labeller are text on the source record. No
+  account, binding or role follows from a provider login, and the integration principal holds role intake only.
+
+### 24.13 What needs the hosted hub
+
+- **Needs the hosted hub:** inbound events (a webhook needs a public URL, and the server is the one public surface,
+  decision 15), and anything that uses the App (its key lives only at the server, 24.5). So issues into the inbox,
+  check runs and issue status are a workspace's, never a local hub's.
+- **Works on a local hub:** outbound status through the bound host's own forge credential, by the member's declared
+  commands, as the pr command opens a pull request today; the kernel posts nothing itself. A story raised from an
+  issue is raised by a person with satelle story new.
+- **A factory on its first local hub** (the second factory, C4 to C11) uses its members' pr commands and gh on the
+  host for pull requests, and raises stories from issues by hand. When it moves to the hosted hub (C11) and has a
+  workspace, its owner installs satelle-2 on its organisation and links its members; from then the workspace posts
+  check runs and reads issues, and the members' pr commands keep opening pull requests.
+
+### 24.14 Relation to other stories
+
+Statuses as of 2026-12-17. A raised story's acceptance is frozen, so its change is carried by the
+docs/stories-integrations/ story named; an unraised story's file is edited before it is raised.
+
+| Story or row | Status | Relation | Change |
+|---|---|---|---|
+| hub-03a-inbox-and-revise (docs/stories-inbox/03) | not raised | Build on | None: an integration story is a story.new, parked by default; integrations 05 adds the source key to NewStory's duplicate check |
+| hub-03b-inbox-returned-held-and-shown (docs/stories-inbox/03) | not raised | Amend | AC 5 adds: status and story list --state inbox also show a story's source marks (source changed, no longer routed, source closed, source gone; 24.7) once integrations 06 has landed |
+| hub-09-revise-from-web-and-mcp (docs/stories-inbox/09) | not raised | Amend | AC 1 adds: a story with a recorded source shows its provider, issue link, author and labeller as text, never as a principal, and its source notes; AC 3: revise_story takes workspace (24.3). Integrations 06 adds the "revise from source" prefill |
+| web-02-factory-at-the-server | not raised | Amend | Title "Workspaces at the server"; every criterion: /w, workspace, SATELLE_DEV_WORKSPACE; AC 9 as 24.3 says |
+| web-06-web-actions | not raised | Amend | Its pages' words (workspace); AC 10 adds: nor any control that configures an integration (those are on /w/<slug>/integrations, owner only, integrations 02) |
+| web-09-mcp-create-story | not raised | Amend | AC 1: story_template(workspace) and create_story(workspace, ...); AC 9: list_integrations is read-only and no integration tool writes |
+| login-03-invitations | done (sto_170b9291) | Build on (carried by integrations 01) | None to it; integrations 01 changes its page's words ("Join a workspace") |
+| docs/stories-login/08 | no factory story | Amend; raise as login-08 | Title "Serve many workspaces"; AC 2: /w/<workspace>/v1 and /.well-known/oauth-protected-resource/w/<workspace>/v1; AC 5: "creates a workspace with its slug and owner email; it holds one factory, and there is no grouping above it" |
+| cutover-01-design-v1-to-v2-cut-over (SPEC 23) | merged | Build on; amended here | 23's words for the online unit follow 24.3 (/w/<slug>/v1 in C10 and C11, /w in 23.10); C14 turns the 1.x App's webhook off (24.10); integrations 02 to 08 land after C7 and C9, a factory links its members after it reaches the hosted hub (C8, C11), and the satelle-2 App's URLs move at C17 (13's runbook); 23.14's row for workspace-01 is answered here |
+| SPEC 17.4.9, GitHub app (Dropped) | — | Supersede | "Designed (integrations 03, 07, 08)": a new App satelle-2; issues in, check runs and issue status out; no pull request or review publishing |
+| SPEC 17.4.9, Intake rules (Later) | — | Supersede | "Designed (integrations 05, 06)": one routing label per link into the inbox, parked by default |
+
+### 24.15 Rejected
+
+- *A grouping of factories above the factory* (a 1.x workspace holding projects). 22.6's Rejected stands: the
+  factory's ledger is its inbox, and a workspace is one factory's face.
+- *An App per workspace.* Each organisation would register and hold its own key, one webhook each; the owner's 1.x
+  ruling ("No per-team apps") holds.
+- *A person's token as the integration credential.* It acts as that person, outlives their role and reaches
+  everything they reach; installation tokens are per call, per repository, per permission.
+- *A fixed-interval outbox* (1.x's PendingEvery 30 s). It costs work while nothing happens and strained with several
+  factories; a deadline per row and LISTEN/NOTIFY cost nothing idle.
+- *An integration that changes a placed story* (or revises an inbox story from the source on its own). Acceptance is
+  frozen once placed (22.6 decision 6), and a stranger's later edit would change a story a person accepted; a source
+  note and a person's revise cover it.
+- *Dispatch or gate runs started by an event.* The hub dispatches nothing (22.6) and gates run on the bound host from
+  recorded presentations; a provider event can submit a story, nothing more.
+- *Secrets in the ledger* (or in a story, blob or the database). The chain is replicated to every host and served to
+  every bound principal; credentials stay server secrets (24.5).
+- *Reusing 1.x's App.* One webhook URL would keep Satelle 2 from any delivery until C14, and changing its permissions
+  disturbs 1.x while it runs (24.10).
+- *Posting pull request reviews or commit statuses from the hub.* Approvals are the reviewer's forge identity
+  (section 11); check runs replace statuses.
+- *Reading posts back as evidence* (a check run's conclusion, a comment). Evidence is the ledger's; a provider's state
+  can be edited by anyone with write access there.
+- *Placing integration stories by default.* A stranger's text would reach an agent unread (24.12).
+- *Renaming the kernel, CLI or ledger tables to workspace.* The kernel's unit is the factory everywhere a checkout or
+  a ledger is meant; only the hosted product's words change.
+
+### 24.16 Open questions, with recommendations
+
+1. **What else strained in 1.x's GitHub App and intake?** Recommendation: the owner lists anything beyond 24.11's
+   evidence before integrations 03 is raised; until then the design answers what the code and stories show.
+2. **The routing label's default name.** Recommendation: satelle, settable per link.
+3. **A closed source issue for a placed story: a request to the owner?** Recommendation: no, a source note shown on
+   the item and in status; a request is for a decision with a price, and the owner cancels from the item page when
+   they see it. Revisit if closed sources are missed.
+4. **Labels on the source issue** (satelle:placed, satelle:done). Recommendation: not now; the one status comment
+   says the same with less noise.
+5. **The App's name after validation.** Recommendation: at the name swap (C19), rename the 1.x App and give satelle-2
+   the name satelle, if GitHub allows it then; otherwise keep satelle-2, which users see only on the install page.
+6. **Placed by default for private repositories?** Recommendation: no; parked everywhere by default, placed per link
+   by the owner's choice.
+7. **Azure DevOps** (the id4me repositories on dev.azure.com). Recommendation: a later design story on this mechanism
+   (service hooks into the same deliveries table, a service connection per organisation instead of an App).
+8. **Pull request events, to show a story's pull request state on the item.** Recommendation: not now; the item
+   links the provider's pull requests for story/<id> by URL.
+
+### 24.17 Stories, in build order
+
+docs/stories-integrations/README.md gives the reasons and the preconditions. Each is one coding session in satelle-2;
+the rename comes first.
+
+1. docs/stories-integrations/01-workspace-words.md: the hosted product says workspace (built pages, help, HOSTING), a
+   test that holds the vocabulary.
+2. docs/stories-integrations/02-integration-mechanism.md: integration tables, the integration principal, the
+   configuration commands and their ledger events, 22.5's rows, listing on the web, MCP and CLI.
+3. docs/stories-integrations/03-github-app-install-and-link.md: the App's settings, JWT and installation tokens,
+   install and link with the installer verified, members linked by origin, the credentials test.
+4. docs/stories-integrations/04-webhook-and-deliveries.md: the webhook (signature, size, delivery id), deliveries
+   recorded before processing, the processor on LISTEN/NOTIFY and deadlines, missed deliveries recovered at start.
+5. docs/stories-integrations/05-issues-into-the-inbox.md: routing an issue to story.new as the integration
+   principal, the source key and record, parked by default.
+6. docs/stories-integrations/06-source-changes.md: source.note for edits, labels, close, reopen, delete and transfer;
+   the marks in status and the inbox; revise from source.
+7. docs/stories-integrations/07-outbox.md: outbound rows in the event's transaction, backoff, rate limits, exhausted
+   rows recorded and shown, idle cost.
+8. docs/stories-integrations/08-check-runs-and-issue-status.md: check runs per gate result and the issue status
+   comment, from ledger events only.
