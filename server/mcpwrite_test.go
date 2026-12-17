@@ -399,7 +399,9 @@ func TestMCPCreateStoryLinksNothingAndTheGuideSaysHowAC8(t *testing.T) {
 	}
 }
 
-func TestMCPOnlyCreateStoryWritesAC9(t *testing.T) {
+var writingTools = []string{"create_story", "revise_story"}
+
+func TestMCPOnlyCreateAndReviseStoryWriteAC9(t *testing.T) {
 	e, _ := writeEnv(t, twoMembers())
 	resp, out := e.mcp(mcpCall{token: e.writeToken(bob.Subject), body: rpc("tools/list", nil)})
 	res, _ := out["result"].(map[string]any)
@@ -410,17 +412,17 @@ func TestMCPOnlyCreateStoryWritesAC9(t *testing.T) {
 		if hint, _ := tl["annotations"].(map[string]any); hint["readOnlyHint"] != true {
 			writers = append(writers, name)
 		}
-		for _, verb := range []string{"update", "move", "attach", "cancel", "answer", "revise", "advance", "close"} {
+		for _, verb := range []string{"update", "move", "attach", "cancel", "answer", "advance", "close"} {
 			if strings.HasPrefix(name, verb) {
 				t.Errorf("AC9: tool %s offers %s", name, verb)
 			}
 		}
 	}
-	if resp.StatusCode != 200 || !slices.Equal(writers, []string{"create_story"}) || !slices.Contains(names, "story_template") {
+	if resp.StatusCode != 200 || !slices.Equal(writers, writingTools) || !slices.Contains(names, "story_template") {
 		t.Errorf("AC9: writing tools %v of %v", writers, names)
 	}
 	for _, tl := range mcp.Tools() {
-		if tl.Write != (tl.Name == "create_story") {
+		if tl.Write != slices.Contains(writingTools, tl.Name) {
 			t.Errorf("AC9: tool %s writes: %v", tl.Name, tl.Write)
 		}
 	}
