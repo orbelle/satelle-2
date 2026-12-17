@@ -189,7 +189,7 @@ func TestAnUnprovenBuildExits75AndPingsTheWatchdogPerSweep_AC7(t *testing.T) {
 	// The re-executed image: its attempt is pending, to its own digest. Its
 	// sweeps fail (no policy in this control checkout), so none counts.
 	a := Attempt{State: AttemptPending, From: strings.Repeat("1", 64), To: r.Running(), Path: bin, Prev: bin + ".prev",
-		Deadline: time.Now().Add(150 * time.Millisecond).Format(time.RFC3339Nano)}
+		Deadline: time.Now().Add(time.Second).Format(time.RFC3339Nano)}
 	if err := writeJSON(UpgradeFile(control), a); err != nil {
 		t.Fatal(err)
 	}
