@@ -101,6 +101,12 @@ func TestAC4TheDriverTrimsACheckCacheOverItsLimitBetweenChecks(t *testing.T) {
 		t.Fatalf("AC4: trimmed while a check runs: %v\n%s", got, log.String())
 	}
 	delete(d.checking, "sto_1")
+	d.reviewing = map[string]bool{"sto_2": true}
+	d.trimCaches(settings)
+	if got := present(paths); len(got) != 5 || len(log.lines) != 0 {
+		t.Fatalf("AC4: trimmed while a mixed station's checks run under review: %v\n%s", got, log.String())
+	}
+	delete(d.reviewing, "sto_2")
 	d.training = true
 	d.trimCaches(settings)
 	if got := present(paths); len(got) != 5 {

@@ -73,8 +73,9 @@ func agentProcesses(agentDir string) []int {
 		if err != nil || !running(pid) {
 			continue
 		}
-		env, err := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
-		if err == nil && slices.Contains(strings.Split(string(env), "\x00"), "FAKE_AGENT_DIR="+agentDir) {
+		env, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
+		cmdline, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if slices.Contains(strings.Split(string(env), "\x00"), "FAKE_AGENT_DIR="+agentDir) || slices.Contains(strings.Split(string(cmdline), "\x00"), filepath.Join(agentDir, "agent.sh")) {
 			pids = append(pids, pid)
 		}
 	}

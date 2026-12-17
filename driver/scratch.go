@@ -34,7 +34,7 @@ func (d *Driver) trimCaches(settings kernel.Driver) {
 		return
 	}
 	d.mu.Lock()
-	busy := len(d.checking) > 0 || d.training || !d.trimmed.IsZero() && time.Since(d.trimmed) < cmp.Or(d.TrimEvery, DefaultTrimEvery)
+	busy := len(d.checking) > 0 || len(d.reviewing) > 0 || d.training || !d.trimmed.IsZero() && time.Since(d.trimmed) < cmp.Or(d.TrimEvery, DefaultTrimEvery)
 	if !busy {
 		d.trimmed = time.Now()
 	}
