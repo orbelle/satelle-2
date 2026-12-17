@@ -9,10 +9,6 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-// followUpLedger is a train ledger whose delivery stories pass a review
-// station of a judge gate (cold) and an approval gate (approve) before
-// they wait for a candidate, and whose substrate stories pass the same
-// review before a land station.
 func followUpLedger(t *testing.T) *Factory {
 	t.Helper()
 	p := trainProcess(kernel.Enforce)
@@ -38,8 +34,6 @@ func followUpLedger(t *testing.T) *Factory {
 	return f
 }
 
-// atReview works story id (raised when "") on workflow to its review
-// station with revision rev pushed from the tip the hub last recorded.
 func atReview(t *testing.T, f *Factory, id, workflow, rev string) (string, Presentation) {
 	t.Helper()
 	if id == "" {
@@ -86,8 +80,6 @@ func vote(agent, result string, findings ...Finding) ReviewAttempt {
 		Result: result, Findings: findings}
 }
 
-// review is the result of gate (cold or approve) in round on pres from
-// one vote, split into blocking and deferred findings as the panel does.
 func review(gate string, round int, pres Presentation, a ReviewAttempt) CheckResult {
 	kind := "judge"
 	if gate == "approve" {
@@ -117,7 +109,6 @@ func recordReviews(t *testing.T, f *Factory, id string, results ...CheckResult) 
 	}
 }
 
-// land carries story id through a release train that lands at revision.
 func land(t *testing.T, f *Factory, id, revision string) {
 	t.Helper()
 	c, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{id}})
@@ -135,7 +126,6 @@ func land(t *testing.T, f *Factory, id, revision string) {
 	}
 }
 
-// followUps are the stories raised by satelle for id's review findings.
 func followUps(s *State) []*Item {
 	var out []*Item
 	for _, e := range s.Events {

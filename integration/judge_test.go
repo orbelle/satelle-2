@@ -454,11 +454,6 @@ func TestJudgeRefusesReviewedHarnessWiringBeforeLaunch(t *testing.T) {
 	}
 }
 
-// Story sto_5461acec AC1, AC4: an unchanged finding of a round-2 review is
-// deferred, never a follow-up raised against main while the story has not
-// landed. A review that rejects returns or holds the story with it; one
-// that passes keeps it on the gate result, and a story on a workflow that
-// never lands raises none.
 func TestJudgeDeferredFindingsRaiseNoFollowUpBeforeLandingAC1AC4(t *testing.T) {
 	for _, remaining := range []bool{false, true} {
 		t.Run(fmt.Sprint("remaining=", remaining), func(t *testing.T) {

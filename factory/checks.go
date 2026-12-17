@@ -120,8 +120,6 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 }
 
 func (f *Factory) recordGates(before *State, id string, given []CheckResult, reviews bool) error {
-	// Each attempt starts from the results given (a stale-head retry,
-	// transact), and the caller gets them as the last attempt left them.
 	var results []CheckResult
 	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
@@ -307,11 +305,6 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 	return err
 }
 
-// withDeferred adds each review gate's deferred findings to the failed
-// obligations a station settles with: a story that has not landed fixes
-// them in its own rework, so they return with it and no follow-up is
-// raised for them. A gate that passed with deferred findings is listed
-// with them, marked deferred.
 func withDeferred(failed []map[string]any, results []CheckResult, resultEvents []uint64) []map[string]any {
 	for i, r := range results {
 		if len(r.Deferred) == 0 {

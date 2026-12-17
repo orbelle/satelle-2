@@ -242,10 +242,6 @@ func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (ui
 	return 0, false
 }
 
-// FollowUp is one deferred finding a story's passing reviews reported
-// since its last return, with every gate and reviewer that reported it:
-// two reviewers reporting the same rubric ID at the same location are one
-// follow-up.
 type FollowUp struct {
 	Finding   Finding
 	Round     int
@@ -253,12 +249,6 @@ type FollowUp struct {
 	Reviewers []string
 }
 
-// PendingFollowUps is what id's reviews deferred to follow-up work and
-// what its landing raises: each distinct deferred finding (rubric ID and
-// location) of a passing review gate recorded since the item's last
-// return, in the order first reported. A rejected review's findings
-// return with the story instead, and a return discards what earlier
-// reviews deferred: the rework is reviewed again.
 func (s *State) PendingFollowUps(id string) []FollowUp {
 	from := 0
 	for i := len(s.Events) - 1; i >= 0; i-- {
@@ -304,15 +294,8 @@ func (s *State) PendingFollowUps(id string) []FollowUp {
 	return out
 }
 
-// OpFollowUp records a follow-up story raised for a deferred review finding
-// of a story that landed: the parent, the landed revision, the finding, its
-// reviewers and the story raised.
 const OpFollowUp = "review.follow-up"
 
-// raiseFollowUps raises one story per pending follow-up of it, which landed
-// at revision, in the transaction that records the landing. A story that
-// never lands (cancelled, or on a workflow that does not land) raises none:
-// its findings stay on its gate results.
 func (s *State) raiseFollowUps(it *Item, revision string) error {
 	for _, fu := range s.PendingFollowUps(it.ID) {
 		child, err := s.raiseStory("satelle", reviewFollowUp(s.Policy.Shapes[it.Kind], it, revision, fu), it.Workflow)
