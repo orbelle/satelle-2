@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,11 +52,12 @@ func TestTimeoutAndQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer slot.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Millisecond)
-	defer cancel()
+	prev := QueueWait
+	QueueWait = 75 * time.Millisecond
+	t.Cleanup(func() { QueueWait = prev })
 	c := check{timeout: 10 * time.Millisecond, definition: kernel.Gate{Builtin: "fields"}}
 	f := &factory.Factory{Dir: home}
-	results, err := executeSuite(ctx, f, "", &factory.Item{}, []check{{name: "one"}, c, {name: "two"}}, factory.CheckResult{Result: "pass"})
+	results, err := executeSuite(t.Context(), f, "", &factory.Item{}, []check{{name: "one"}, c, {name: "two"}}, factory.CheckResult{Result: "pass"})
 	if err != nil {
 		t.Fatal(err)
 	}

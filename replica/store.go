@@ -93,6 +93,29 @@ func (s *Store) Snapshot() (*factory.State, error) {
 	return v.state, nil
 }
 
+var ErrHubUnreachable = errors.New("the hub is unreachable")
+
+func (s *Store) HubSnapshot(ctx context.Context) (*factory.State, error) {
+	if s.Local != nil {
+		return s.Local.Snapshot()
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	rep, err := c.Snapshot(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	if err := factory.VerifyReplica(rep.State); err != nil {
+		return nil, err
+	}
+	if hub.At(rep.State) != rep.Position {
+		return nil, hub.ErrDiverged
+	}
+	return rep.State, nil
+}
+
 func Snapshot(dir string) (*factory.State, error) {
 	s, err := Open(dir)
 	if err != nil {
@@ -204,9 +227,9 @@ func (s *Store) RenewBound(id string, n uint64, session string) (*factory.Item, 
 	return r.Item, err
 }
 
-func (s *Store) RecordDone(actor, id, rev string) error {
-	_, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
-	return err
+func (s *Store) RecordDone(actor, id, rev string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: "story.done", Item: id, Revision: rev})
+	return r.Item, err
 }
 
 // CloseStory records a story whose work landed outside the factory as done
@@ -415,6 +438,11 @@ func (s *Store) RolledBack(actor string, u factory.Upgrade) error {
 	return err
 }
 
+func (s *Store) TrainCleaned(actor, id string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpTrainCleaned, Item: id})
+	return err
+}
+
 // HoldOverdueUpgrade asks the hub to hold a candidate whose upgrade is
 // overdue (factory.HoldOverdueUpgrade). It reports whether the candidate
 // is held now.
@@ -465,8 +493,18 @@ func (s *Store) Park(actor, id, why string) error {
 }
 
 func (s *Store) Unpark(actor, id, why string) error {
-	_, err := s.run(actor, hub.Command{Op: factory.OpUnpark, Item: id, Evidence: why})
+	_, err := s.UnparkItem(actor, id, why)
 	return err
+}
+
+func (s *Store) UnparkItem(actor, id, why string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpUnpark, Item: id, Evidence: why})
+	return r.Result, err
+}
+
+func (s *Store) ReviseStory(actor string, st factory.StoryFile, why string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryRevise, Item: st.ID, Story: &st, Evidence: why})
+	return r.Result, err
 }
 
 // Return is satelle return: an owner moves an item back to an earlier station.

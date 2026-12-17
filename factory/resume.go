@@ -73,6 +73,9 @@ func HoldRecovery(it *Item) string {
 	if it == nil || it.Hold == nil {
 		return ""
 	}
+	if it.HeldInInbox() {
+		return it.Hold.Recovery
+	}
 	if cause := ResumeCause(it); cause != "" {
 		return resumeRecovery(it.ID, cause)
 	}
@@ -82,6 +85,12 @@ func HoldRecovery(it *Item) string {
 func (f *Factory) Resume(actor, id string, r Resume) error {
 	why := strings.TrimSpace(r.Why)
 	return f.update(func(s *State) error {
+		if it := s.Items[id]; it.HeldInInbox() {
+			if why == "" {
+				return fmt.Errorf("%w: a resume names why (--why REASON)", ErrResume)
+			}
+			return s.resumeInbox(actor, it, why)
+		}
 		if err := requirePerson(s.Authority, actor, "owner", "resume"); err != nil {
 			return fmt.Errorf("%w: %w", ErrResume, err)
 		}

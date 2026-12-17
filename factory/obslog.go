@@ -614,12 +614,7 @@ func mergeObserved(events []Event, lines []ObsLine) []Observed {
 // CountObserved counts hook observations of operation op in the chain and
 // the hub's log, reading only the log lines that name op.
 func (s *State) CountObserved(op string) (int, error) {
-	n := 0
-	for _, e := range s.Events {
-		if e.Operation == op {
-			n++
-		}
-	}
+	n := len(s.IndexByOperation(op))
 	if s.obsDir == "" {
 		return n, nil
 	}

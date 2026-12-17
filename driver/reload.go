@@ -159,11 +159,13 @@ type Reloader struct {
 	// it is passed through exec, so the re-executed image keeps it.
 	Claim *ServeClaim
 
-	digest  string // the content this process runs
-	stamp   string // the file's stat stamp when last hashed
-	current string // the file's digest at that stamp
-	failed  string // the key of the replacement that last failed verification
-	restart *string
+	digest    string // the content this process runs
+	stamp     string // the file's stat stamp when last hashed
+	current   string // the file's digest at that stamp
+	failed    string // the key of the replacement that last failed verification
+	restart   *string
+	requested string
+
 	// refused is a build the service's guard rolled back: not tried again
 	// while the executable's content is that build (logged once).
 	refused       string
@@ -191,6 +193,8 @@ func (r *Reloader) setHold(h *ReloadHold) {
 func (r *Reloader) refuse(digest string) {
 	r.refused, r.refusedLogged = digest, false
 }
+
+func (r *Reloader) Request(why string) { r.requested = why }
 
 // NewReloader records the executable this process runs: its path and the
 // digest of its content now.
@@ -277,6 +281,9 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 	}
 	if why == "" && drv.ReloadsOn(kernel.ReloadBinary) && digest != r.digest {
 		why = fmt.Sprintf("its executable %s changed (%.12s -> %.12s)", r.Path, r.digest, cmpOr(digest, "missing"))
+	}
+	if why == "" && r.requested != "" && err == nil && digest != r.digest {
+		why = r.requested
 	}
 	if why == "" {
 		if err == nil && digest == r.digest {

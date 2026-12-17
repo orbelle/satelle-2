@@ -60,8 +60,14 @@ changes nothing live: hooks and gates read the applied revision with git show.
   differ from what the tree's policy generates), naming each file and "run satelle install --harness claude and
   commit". policy apply writes neither file in the control checkout, so git pull and git merge --ff-only keep
   working there; at a drifted revision it refuses before the ledger or any file changes, names the files and
-  says a process story must commit them. A blank install's manifest is not checked: the first apply generates
-  the rules in place and the owner commits them with the bootstrap.
+  says a process story must commit them. Stale tracked files, such as a blank install's manifest at a new
+  factory's first apply, are not rewritten either: apply reports them stale and names this route, so nothing is
+  left that only a push to main could commit. Review accepts the process story: a .claude/settings.json that
+  differs from the applied revision's passes the review wiring check when both files are exactly what the
+  candidate's own policy generates and its other settings are unchanged; otherwise the wait names the file and
+  the first differing rule. The reviewer still runs under the applied revision's rules, never the candidate's.
+  The files carry no host path and no checkout remote (rules are chosen with members.self's declared origin), so
+  every host generates the same bytes; host paths live only in ignored files such as the runtime hook-binary pin.
 
 FORMAT: a substrate workflow (from the kaikaku pack)
 

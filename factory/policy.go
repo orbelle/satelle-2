@@ -622,7 +622,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {
@@ -635,8 +635,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
 			case workflow == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
+			case !s.submitInbox(actor, it, workflow):
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "returned to the inbox: its start gates failed"})
 			default:
-				s.place(actor, it, workflow)
 				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})
 			}
 		}

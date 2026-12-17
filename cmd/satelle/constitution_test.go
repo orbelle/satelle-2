@@ -117,6 +117,40 @@ func TestConstitutionCommandSingleRepository(t *testing.T) {
 	}
 }
 
+func TestAC8ConstitutionCommandRunsInAMemberCheckout(t *testing.T) {
+	repo, _, rev := constitutionFactory(t, map[string]string{
+		"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n",
+		"constitution.md":                   "# Press\n\nApplied factory rules.\n",
+		"members/satelle-2/constitution.md": "# satelle-2\n\nApplied member rules.\n",
+	})
+	checkout := testutil.TempDir(t)
+	if out, err := gitCmd(checkout, "init", "-q", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	t.Chdir(checkout)
+	if _, err := stdout(t, func() error { return constitutionCommand([]string{"--member", "satelle-2"}, globals{}) }); err == nil {
+		t.Fatal("a checkout no factory points at found a control repository")
+	}
+	if _, err := writeMemberEntry(filepath.Join(repo, ".satelle"), "satelle-2", checkout, checkout+"-wt"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := stdout(t, func() error { return constitutionCommand([]string{"--member", "satelle-2"}, globals{}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "# Constitution at applied policy "+rev[:12]) {
+		t.Fatalf("output:\n%s", out)
+	}
+	at := -1
+	for _, part := range []string{"## .satelle/constitution.md", "Applied factory rules.", "## .satelle/members/satelle-2/constitution.md", "Applied member rules."} {
+		i := strings.Index(out, part)
+		if i <= at {
+			t.Fatalf("%q is missing or out of order in:\n%s", part, out)
+		}
+		at = i
+	}
+}
+
 // AC8: satelle help constitution states what it is, where it lives, how it
 // reaches sessions and how it changes, and help commands lists the command.
 func TestHelpDocumentsConstitution(t *testing.T) {

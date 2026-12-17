@@ -77,7 +77,11 @@ func resumeCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s resumed at %s by %s (rounds reset): %s\n", item, s.Items[item].Station, actor, strings.TrimSpace(why))
+	if at := s.Items[item]; at.InInbox() {
+		fmt.Printf("%s resumed in the inbox by %s (one more set of rounds; satelle story revise FILE --why REASON resubmits it): %s\n", item, actor, strings.TrimSpace(why))
+	} else {
+		fmt.Printf("%s resumed at %s by %s (rounds reset): %s\n", item, at.Station, actor, strings.TrimSpace(why))
+	}
 	return nil
 }
 

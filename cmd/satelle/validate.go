@@ -135,6 +135,25 @@ func controlLedger(repo string) (*factory.State, error) {
 // policy: every entry names a declared member and an existing checkout
 // directory. They are machine facts, not policy: reported, never counted.
 func localDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
+	return append(memberDiagnostics(repo, p), hostDiagnostics(repo)...)
+}
+
+func hostDiagnostics(repo string) kernel.Diagnostics {
+	_, err := policy.LoadHostSettings(repo)
+	if err == nil {
+		return nil
+	}
+	d := kernel.Diagnostic{Severity: kernel.SeverityWarning, File: ".satelle/" + policy.HostFile, Location: "file", Message: err.Error(),
+		Consequence: "satelle serve refuses to start on this machine until it is corrected",
+		Suggestion:  `set [driver] update = "release" to let serve update itself from published releases, or remove the key`}
+	var de kernel.Diagnostic
+	if errors.As(err, &de) {
+		d.Location, d.Message = de.Location, de.Message
+	}
+	return kernel.Diagnostics{d}
+}
+
+func memberDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
 	const file = ".satelle/members.local.toml"
 	warn := func(loc, msg string) kernel.Diagnostic {
 		return kernel.Diagnostic{Severity: kernel.SeverityWarning, File: file, Location: loc, Message: msg,
