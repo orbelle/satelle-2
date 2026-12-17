@@ -112,6 +112,7 @@ type Command struct {
 	Train    *factory.TrainStep `json:"train,omitempty"`
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string    `json:"superseded_by,omitempty"`
+	WhenClear    bool      `json:"when_clear,omitempty"`
 	Seeded       *Position `json:"seeded,omitempty"`
 	Host         string    `json:"host,omitempty"`
 }
@@ -222,6 +223,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
 	case "item.land":
 		err = f.RecordLanding(actor, id, n, c.Revision)
+	case factory.OpApplyCancel:
+		var p factory.PendingApply
+		p, err = f.CancelPendingApply(actor, c.Evidence)
+		r.Applied = &factory.ApplyReport{Revision: p.Revision, Pending: &p}
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
