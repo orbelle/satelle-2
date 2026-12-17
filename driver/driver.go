@@ -124,6 +124,8 @@ type Driver struct {
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	improving     map[string]bool
+	improveTried  map[string]time.Time
 	token         string
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
@@ -674,6 +676,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 	}
 	if !d.halted(ctx) {
+		d.improve(ctx, s, pol)
 		d.applyPending(pol)
 	}
 	return nil

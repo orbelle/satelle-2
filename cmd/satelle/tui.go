@@ -100,6 +100,10 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	fr.Driver = cachedDriverBuild(s, project)
 	fr.Reload = appliedReload(s, project)
 	fr.Invalid = appliedInvalid(s, project)
+	if fr.Flow != nil {
+		fr.Flow.Substrate = substrateBytes(s, project)
+		diffStats(s, project, fr.Flow.Velocity)
+	}
 	if pool := appliedPool(s, project); pool != nil {
 		frame.Dispatch(&fr, s, *pool, time.Now())
 	}

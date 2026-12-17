@@ -77,6 +77,23 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
       satelle status (and --json, flow) shows the open count against the limit and the deferred files still
       waiting, oldest first; story new FILE raises one once the count is below the limit.
+      window = "14d" (the window velocity, dwell and complexity are measured over) and stale_age = "14d" (an item in
+      backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
+      each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
+      velocity window and nothing is listed stale, there is no default.
+    [kaizen] skill = "kaizen-review", roster = "kaizen", repeat = 2, workflow = "delivery" (member = "self"
+      optional): when a story reaches done the kernel records improvement.due, and satelle serve gives one agent of
+      the roster, cold, only that story's own ledger record (its events, time per station, rework rounds and the
+      costs its events show, each with its signature) with the skill; the agent prints one JSON finding, recorded as
+      improvement.finding: nothing to change, or one proposal naming the signature of the recurring cost it removes
+      (workflow, station and gate with finding IDs, or a source such as wait or hold with its gate or cause) and the
+      events that show it. The review never holds the story: a failed run is recorded as improvement.failed, an
+      unavailable agent as improvement.wait (retried), and the story stays done. The filter raises a proposal as a
+      story with origin = "improvement" on the workflow (member: member, else the reviewed story's) only once its
+      signature appears in at least repeat done stories' records (else improvement.dropped with the count), merges
+      it into an open proposal with the same signature (improvement.merged, not raised), and at the open_limit
+      records improvement.deferred. No [kaizen] table: no review runs; validate errors on a skill without roster,
+      repeat or workflow, a non-positive repeat or an undeclared roster, workflow or member.
     [stories] keep_files = false (the ledger is the only copy of a raised story: story new removes the file it
       raised from, and satelle serve removes a done or cancelled story's file from the control checkout; absent or
       true keeps files and writes the id back; satelle help stories, WHERE A STORY LIVES).

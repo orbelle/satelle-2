@@ -75,6 +75,8 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, diagnostic(repoFile, "flow.open_limit", fmt.Sprintf("flow.open_limit must be a positive integer, not %d", *p.Flow.OpenLimit),
 			"the limit on open work is ambiguous", "set open_limit to a positive count of open stories, or remove the key for no limit"))
 	}
+	out = append(out, p.diagnoseFlow()...)
+	out = append(out, p.diagnoseKaizen()...)
 	if _, err := ParseWindow(p.Jidoka.Window); err != nil {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
