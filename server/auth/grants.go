@@ -348,3 +348,38 @@ var (
 	_ hub.KindAuthenticator = (*Store)(nil)
 	_ hub.Grants            = (*Store)(nil)
 )
+
+func (s *Store) AccountGrants(account string) ([]GrantRecord, error) {
+	all, err := s.Grants()
+	if err != nil {
+		return nil, err
+	}
+	var out []GrantRecord
+	for _, g := range all {
+		if g.Account == account {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) AccountGrant(account, id string) (GrantRecord, error) {
+	g, err := s.readGrant(id)
+	if err != nil {
+		return GrantRecord{}, err
+	}
+	if g.Account != account {
+		return GrantRecord{}, ErrUnknownGrant
+	}
+	return g, nil
+}
+
+func (s *Store) RevokeAccountGrant(account, id string) error {
+	if _, err := s.AccountGrant(account, id); err != nil {
+		return err
+	}
+	if _, err := s.b.revokeSignIn(id); err != nil {
+		return err
+	}
+	return nil
+}
