@@ -15,6 +15,7 @@ const (
 
 type InviteView struct {
 	Step      string
+	SignedIn  bool
 	Action    string
 	SignIn    string
 	Principal string
@@ -43,13 +44,11 @@ var invite = assets.Page("invite", `{{template "head" .Layout}}
 </html>
 `)
 
-var inviteLayout = assets.Layout{Title: "Satelle: join a factory", Home: "/"}
-
 func Invite(w http.ResponseWriter, status int, v InviteView) {
 	headers(w, assets.CSP+"; form-action 'self'")
 	w.WriteHeader(status)
 	_ = invite.Execute(w, struct {
 		Layout assets.Layout
 		InviteView
-	}{inviteLayout, v})
+	}{layout("Satelle: join a factory", v.SignedIn, ""), v})
 }

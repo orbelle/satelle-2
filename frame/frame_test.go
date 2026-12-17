@@ -116,7 +116,7 @@ func TestDoneStoryKeepsItsHistoricalRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
+	if _, err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
 		t.Fatal(err)
 	}
 	apply(kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 2, Start: "queue", Stations: map[string]kernel.Station{

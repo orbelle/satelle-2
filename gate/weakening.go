@@ -148,8 +148,9 @@ func gateWeakenings(applied, candidate *policy.Policy) []factory.Finding {
 }
 
 // weakened lists how a kept gate checks less than before: another kind,
-// builtin or command (a command is not ordered by strength, so any change
-// to what it runs is reported), a wider scope, fewer field predicates, or
+// builtin, command or rerun command (a command is not ordered by strength,
+// so any change to what it runs is reported, and a rerun added can turn a
+// rejection into a pass), a wider scope, fewer field predicates, or
 // a lower threshold (a smaller panel, another roster, role, skill or
 // combine rule).
 func weakened(applied, candidate *policy.Policy, oldFlow, newFlow kernel.Flow, station, name string, o, n kernel.Gate) []string {
@@ -162,13 +163,21 @@ func weakened(applied, candidate *policy.Policy, oldFlow, newFlow kernel.Flow, s
 	changed("kind", o.Kind, n.Kind)
 	changed("builtin", o.Builtin, n.Builtin)
 	changed("command", o.Command, n.Command)
+	changed("rerun", o.Rerun, n.Rerun)
+	var kept []string
 	if o.Command != "" && o.Command == n.Command {
+		kept = append(kept, o.Command)
+	}
+	if o.Rerun != "" && o.Rerun == n.Rerun && o.Rerun != o.Command {
+		kept = append(kept, o.Rerun)
+	}
+	for _, command := range kept {
 		for _, m := range slices.Sorted(maps.Keys(applied.Members)) {
-			before, ok := applied.Members[m].Commands[o.Command]
+			before, ok := applied.Members[m].Commands[command]
 			if !ok {
 				continue
 			}
-			changed("member "+m+" command "+o.Command, before, candidate.Members[m].Commands[o.Command])
+			changed("member "+m+" command "+command, before, candidate.Members[m].Commands[command])
 		}
 	}
 	if o.Builtin == "scope" && n.Builtin == "scope" {

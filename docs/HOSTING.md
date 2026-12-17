@@ -203,8 +203,11 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   version 1. Label your build with the OCI `source` and `revision` of
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
-- **Version:** `satelle-hub.version` in `.version`, which is also stamped into
-  the binary as `main.Version`; `satelle-dev.version` for the server.
+- **Version:** `satelle-hub.version` in `.version` holds the line
+  (`MAJOR.MINOR`); the image, built without Git history, stamps
+  `MAJOR.MINOR.0-dev` as `main.Version`, while `make build` and published
+  releases stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering);
+  `satelle-dev.version` for the server.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-dev.Dockerfile`
   (also `scratch`, plus the builder's CA roots at
@@ -287,7 +290,9 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   - `/data/authority/tokens/<sha256>` — per-machine credential lookup files
     mapping bearer SHA-256 digests to principal names (never replicated).
   - `/data/authority/blobs/<sha256>` — content-addressed evidence, attachments,
-    and uploaded policy trees (up to 16 MiB per blob).
+    and uploaded policy trees (up to 16 MiB per blob). With
+    `SATELLE_DEV_BLOB_BUCKET` set they live in the bucket instead (see "Blobs
+    in a bucket" below).
   - `/data/auth/` (sign-in mode) — accounts keyed on (namespace, subject),
     account-to-principal bindings, browser sessions, CLI authorization codes
     (`codes/`, 60 seconds, single use) and access tokens (`tokens/`), each
@@ -297,8 +302,9 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
     not written.
   - With `SATELLE_DEV_DATABASE_URL` set, the factory's ledger lives in
     Postgres too unless the volume holds a ledger the database does not (see
-    "The ledger in Postgres" below); its blobs and token files are then kept
-    under `/data/hosted/` until blobs move to a bucket.
+    "The ledger in Postgres" below); its token files are then kept under
+    `/data/hosted/`, and its blobs too unless `SATELLE_DEV_BLOB_BUCKET` is
+    set.
 - **Compatibility:** pre-existing flat `/data/state.json` volumes are also
   opened directly without migration.
 - **Pre-seed requirement:** a brand-new volume must be empty (only `lost+found`
@@ -320,12 +326,16 @@ which it never reads:
 | Name | Kind | Meaning |
 |---|---|---|
 | `SATELLE_DEV_BASE_URL` | Setting | Public HTTPS origin; the issuer and resource (`<base>/v1`) derive from it |
+| `SATELLE_DEV_SITE_URL` | Setting (optional) | The public site's origin, linked from the signed-out page at `/`. Checked like `SATELLE_DEV_BASE_URL` (HTTPS unless loopback, no path, query, fragment or userinfo); a malformed value stops satelle-dev. Unset, no site link is shown |
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_DEV_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_DEV_OWNER_EMAIL`, `SATELLE_DEV_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
 | `SATELLE_DEV_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-dev uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
+| `SATELLE_DEV_BLOB_BUCKET` | Setting (optional) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_DEV_DATABASE_URL`, where blobs are indexed; set without it, satelle-dev does not start. Unset, blobs stay on the volume as before |
+| `SATELLE_DEV_BLOB_ENDPOINT` | Setting (optional) | The bucket's S3 endpoint; default `https://fly.storage.tigris.dev`. Requests use path-style addressing |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | **Secret** (with a bucket) | The bucket's access key pair, read by the standard AWS credential chain; `AWS_REGION` is optional and defaults to `auto` |
 
 Registering the client at the provider and placing the secrets are
 infrastructure's (Level 0). No signing key exists: satelle-dev's tokens are
@@ -376,8 +386,9 @@ volume for the record of the factory:
   `(factory, seq)`, `UNIQUE (factory, prev_hash)` and `UNIQUE (factory,
   hash)`, with the canonical event bytes), `hub_heads` (one row per factory:
   the head sequence and hash, and the sealed state at that head, as
-  `state.json` holds it beside the events) and `hub_blobs` (the blob index;
-  nothing writes it yet). The migrations are recorded in
+  `state.json` holds it beside the events) and `hub_blobs` (the blob index:
+  one row of factory, SHA-256 and size per blob a factory uploaded; see
+  "Blobs in a bucket"). The migrations are recorded in
   `ledger_migrations` and applied under the same advisory lock as the
   sign-in schema.
 - **Which ledger is served.** With the database holding one factory, that
@@ -417,6 +428,39 @@ volume for the record of the factory:
   drops, every waiting poll is woken and reads what it missed, and again once
   it listens anew.
 
+#### Blobs in a bucket
+
+SPEC 22.4 decision 5 keeps blob bodies (evidence, prompts, attachments,
+uploaded policy trees) in an S3-compatible bucket by content address, never
+in Postgres and never on the volume. `SATELLE_DEV_BLOB_BUCKET` selects it when
+the factory's ledger is in Postgres; a volume ledger that is not yet imported
+keeps its blobs on the volume, and the start says so in the log.
+
+- **Keys.** `sha256/<sha[:2]>/<sha>`, so identical bytes are one object,
+  shared by every factory that uploaded them.
+- **Upload.** `PUT /v1/blobs/sha256:<sha>` reads at most 16 MiB (413 above
+  it) and hashes the body as it spools to a server-side file under
+  `/data/hosted/spool/`, removed once the request ends. Only when its SHA-256
+  is the named digest is it written to its key with a conditional put
+  (`If-None-Match: *`; an object already there holds the same bytes, since
+  only verified bytes reach a key), and only then is (factory, SHA-256, size)
+  recorded in `hub_blobs`. A mismatch, an empty body or a short one is
+  refused with 400, and nothing reaches the key or the index. A factory
+  records a digest only by uploading the whole body itself.
+- **Reads.** `GET /v1/blobs/sha256:<sha>` streams the object through
+  satelle-dev only when the requesting factory recorded it; any other digest
+  answers 404. No response carries a bucket URL or a presigned link.
+- **Commands.** A command naming a blob its factory has not recorded (a
+  policy tree, a digest given as evidence, a train step's evidence or
+  outputs) is refused with 409, naming the blob: blobs go first.
+- **Unreachable.** When the bucket or the index cannot be reached, the
+  upload, the read and a command whose blob check needs them answer 503
+  (`blob store unavailable`), which clients treat as the hub unreachable,
+  never as a blob that is absent.
+- **Without a bucket.** Blobs stay under `/data/authority/blobs/` (or
+  `/data/hosted/blobs/` with the ledger in Postgres) as before, and
+  `satelle serve`'s local hub is unchanged.
+
 In token-file mode no other environment variables or secrets are read by the hub image:
 
 - No TLS certificate/key secrets in proxy mode (TLS terminates upstream).
@@ -424,6 +468,34 @@ In token-file mode no other environment variables or secrets are read by the hub
   satelle-dev's optional `SATELLE_DEV_DATABASE_URL` (sign-in mode).
 - Principal bearer tokens are **not** environment variables; they live on
   `/data/authority/tokens/` and on each client machine.
+
+#### The GitHub App (designed, SPEC 24; not built)
+
+A workspace's GitHub integration (SPEC 24, docs/stories-integrations/) uses
+one App, satelle-2, registered by the owner. None of these is read by the
+server until docs/stories-integrations/03 lands; without them the
+integrations page says the App is not configured and `POST /github/webhook`
+answers 503.
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `SATELLE_DEV_GITHUB_APP_ID` | Setting | The App's id |
+| `SATELLE_DEV_GITHUB_APP_SLUG` | Setting | The App's slug, used only for the install URL |
+| `SATELLE_DEV_GITHUB_APP_CLIENT_ID` | Setting | The App's OAuth client id, for the installer check |
+| `SATELLE_DEV_GITHUB_APP_PRIVATE_KEY` | **Secret** | The App's private key (PEM); signs a JWT per call; never stored, logged or returned |
+| `SATELLE_DEV_GITHUB_APP_CLIENT_SECRET` | **Secret** | Exchanges the install flow's code for a user token used once and dropped |
+| `SATELLE_DEV_GITHUB_WEBHOOK_SECRET` | **Secret** | HMAC key of every delivery; a second value may be set during a rotation |
+| `SATELLE_DEV_GITHUB_EVENT_RETENTION` | Setting (Go duration, default `720h`) | How long a processed delivery's raw body is kept |
+
+The secrets are generated straight into Infisical, owned by satelle-2-infra,
+and staged to the server's app like the other secrets; they are never in the
+database, the ledger or this repository. The App's settings at GitHub
+(permissions Issues read and write, Checks read and write, Metadata read;
+events issues and repository; webhook `<base>/github/webhook`; callback
+`<base>/integrations/github/installed` with user authorization during
+installation) are the owner's to set, and move with the base at the apex
+move (SPEC 23, C17). The names take the `SATELLE_SERVER_` prefix with the
+other settings (infra-06).
 
 ### Resource needs
 
@@ -440,9 +512,9 @@ In token-file mode no other environment variables or secrets are read by the hub
 
 - Run **exactly one machine and one volume per factory** (no high availability,
   never scale out). A ledger in Postgres no longer needs this rule (commits
-  compare and append on the head, and appends reach every machine), but blobs
-  and token files stay on the volume until blobs move to a bucket, so keep one
-  machine until then.
+  compare and append on the head, and appends reach every machine), and blobs
+  leave the volume with `SATELLE_DEV_BLOB_BUCKET`, but token files stay on the
+  volume, so keep one machine until they move too.
 - Use an **immediate** replace strategy (stop the running instance before
   starting the replacement on the same volume), never a rolling or blue-green
   deploy that runs two writers concurrently.

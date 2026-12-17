@@ -74,15 +74,15 @@ func hookCommand(args []string) (err error) {
 	}
 	// A story worktree's pointer names its factory (SPEC 5: the factory is
 	// found from the checkout); elsewhere the checkout's own .satelle/.
-	var root, project string
+	var root, project, item, member string
 	if p, top, ok := worktree.ReadPointer(start); ok {
-		root, project = top, p.Project
-	} else {
-		found, perr := findProject(start)
-		if perr != nil || found == "" {
-			return nil // not a Satelle repository: nothing to record or say
-		}
+		root, project, item = top, p.Project, p.Item
+	} else if found, perr := findProject(start); perr == nil && found != "" {
 		root, project = filepath.Dir(found), found
+	} else if m, ok := memberCheckout(start); ok {
+		root, project, member = m.top, m.project, m.name
+	} else {
+		return nil
 	}
 	control := filepath.Dir(project)
 	runtime = filepath.Join(project, "runtime")
@@ -99,6 +99,9 @@ func hookCommand(args []string) (err error) {
 		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch:     launchIdentity(),
 		Probe:      os.Getenv(agentcheck.ProbeEnv),
+		Member:     member,
+		Item:       item,
+		Update:     func() string { return updateNotice(true) },
 		HostChecks: func() []string { return startupLines(startupChecks(control, runtime)) },
 	}, event, stdin)
 	if herr != nil {
@@ -108,6 +111,25 @@ func hookCommand(args []string) (err error) {
 		fmt.Printf("%s\n", out)
 	}
 	return nil
+}
+
+type checkoutOfMember struct{ top, project, name string }
+
+func memberCheckout(start string) (checkoutOfMember, bool) {
+	fp, top, ok := worktree.ReadFactoryPointer(start)
+	if !ok {
+		return checkoutOfMember{}, false
+	}
+	paths, err := policy.LoadMemberPaths(filepath.Dir(fp.Project))
+	if err != nil {
+		return checkoutOfMember{}, false
+	}
+	for name, m := range paths.Members {
+		if m.Checkout != "" && sameDir(m.Checkout, top) {
+			return checkoutOfMember{top: top, project: fp.Project, name: name}, true
+		}
+	}
+	return checkoutOfMember{}, false
 }
 
 // harnessCommand is `satelle install|uninstall --harness LIST`. It writes only

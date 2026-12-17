@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -16,7 +18,7 @@ const Protocol = 1
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
 // settled within the infrastructure bound (factory.HoldOverdueUpgrade).
 const OpUpgradeOverdue = "train.upgrade-overdue"
-const MaxBlob = 16 << 20
+const MaxBlob = blobstore.MaxSize
 const PageSize = 1000
 
 var ErrDiverged = errors.New("replica history diverged")
@@ -32,16 +34,18 @@ type Position struct {
 }
 
 func At(s *factory.State) Position {
-	seq, hash := ledger.Head(s.Events)
+	seq, hash := s.Head()
 	return Position{s.HubID, Head{seq, hash}}
 }
 
-// Check refuses a base that is not on s's chain. It reads s.Events, so it
-// needs the whole chain to s's head (factory.Load); a base beyond the events
-// s holds is refused, never indexed.
 func (p Position) Check(s *factory.State) error {
-	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq > uint64(len(s.Events)) ||
-		p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
+	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq == 0 && p.Head.Hash != "" {
+		return ErrDiverged
+	}
+	if p.Head.Seq == 0 {
+		return nil
+	}
+	if row, ok := s.IndexAt(p.Head.Seq); !ok || row.Hash != p.Head.Hash {
 		return ErrDiverged
 	}
 	return nil
@@ -114,6 +118,26 @@ type Command struct {
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
 	SupersededBy string `json:"superseded_by,omitempty"`
 	WhenClear    bool   `json:"when_clear,omitempty"`
+	Main         string `json:"main,omitempty"`
+}
+
+func (c Command) Blobs() []string {
+	var out []string
+	add := func(sum string) {
+		if factory.ValidBlobDigest(sum) && !slices.Contains(out, sum) {
+			out = append(out, sum)
+		}
+	}
+	add(c.Tree)
+	add(c.Evidence)
+	if c.Train != nil {
+		add(c.Train.Evidence)
+		add(c.Train.Output)
+		for _, r := range c.Train.Results {
+			add(r.Output)
+		}
+	}
+	return out
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -139,8 +163,13 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		st := *c.Story
 		r.Result, err = f.NewStory(actor, st)
+	case factory.OpStoryRevise:
+		if c.Story == nil {
+			return r, errors.New("missing story")
+		}
+		r.Result, err = f.ReviseStory(actor, *c.Story, c.Evidence)
 	case "story.done":
-		err = f.RecordDone(actor, id, c.Revision)
+		r.Item, err = f.RecordDone(actor, id, c.Revision)
 	case factory.OpStoryClose:
 		err = f.CloseStory(actor, id, c.Revision, c.Evidence)
 	case factory.OpStoryCancel:
@@ -229,9 +258,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
-		err = f.Unpark(actor, id, c.Evidence)
+		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.To, c.Evidence)
+	case factory.OpResume:
+		err = f.Resume(actor, id, factory.Resume{To: c.To, Why: c.Evidence, Tip: c.Revision, Main: c.Main})
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {
@@ -260,6 +291,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 	case OpUpgradeOverdue:
 		_, err = f.HoldOverdueUpgrade(actor, id)
+	case factory.OpTrainCleaned:
+		err = f.TrainCleaned(actor, id)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

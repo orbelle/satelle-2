@@ -93,3 +93,18 @@ func TestCheckCommandRunsTheAppliedScripts(t *testing.T) {
 		t.Fatal("the check ran")
 	}
 }
+
+func TestAC1ARerunCommandNamingScriptsRunsTheAppliedScripts(t *testing.T) {
+	t.Setenv("TMPDIR", testutil.TempDir(t))
+	control, policyRev := fixtureRepo(t, map[string]string{".satelle/scripts/rerun.sh": "#!/bin/sh\necho applied rerun of \"$SATELLE_TEST_PACKAGE\" \"$SATELLE_TEST_RUN\"\n"})
+	member, rev := fixtureRepo(t, map[string]string{"main.go": "package main\n"})
+	for _, rerun := range []string{"sh {scripts}/rerun.sh", "sh \"$SATELLE_SCRIPTS/rerun.sh\""} {
+		c := check{name: "unit", command: `printf -- '--- FAIL: TestX (0.00s)\nFAIL\nFAIL\texample.org/m/x\t0.1s\n'; exit 1`, rerunCommand: rerun, timeout: time.Minute}
+		r := factory.CheckResult{Gate: "unit", Result: "pass", Policy: policyRev, Revision: rev}
+		out := c.detached(t.Context(), control, member, &r)
+		if r.Result != "pass" || len(r.Findings) != 1 || !r.Findings[0].Flake ||
+			!strings.Contains(string(out), "applied rerun of example.org/m/x ^TestX$") {
+			t.Fatalf("%s: %+v\n%s", rerun, r, out)
+		}
+	}
+}
