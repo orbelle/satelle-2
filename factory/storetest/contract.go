@@ -446,10 +446,6 @@ func Contract(t *testing.T, h Harness) {
 	})
 }
 
-// ObservationLog runs the observation log's contract (SPEC 7.1 decision
-// 6) against h's stores: lines chain by hash from line 1, a duplicate is
-// refused by the check it is appended with, a scan selects by operation,
-// ID and line, and the tail names the last line.
 func ObservationLog(t *testing.T, h Harness) {
 	store := h.New(t)
 	genesis(t, store)

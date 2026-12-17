@@ -177,7 +177,6 @@ func ScanAll(log ObservationLog, m ObsMatch) ([]ObsLine, error) {
 	return out, err
 }
 
-// fileLog is the observation log in a directory.
 type fileLog struct{ dir string }
 
 func (l fileLog) path() string { return filepath.Join(l.dir, obsLogFile) }
