@@ -225,6 +225,14 @@ func TrainSelection(flow kernel.Flow) kernel.Selection {
 	return flow.Stations[flow.Start].Select
 }
 
+// Selects reports whether it waits where sel selects from: at its station,
+// of its kind and, when sel names one, on its workflow. Station, kind and
+// workflow only; whether the item is free to take is the caller's.
+func Selects(sel kernel.Selection, it *Item) bool {
+	return it.Station != "" && it.Station == sel.Station && (sel.Kind == "" || it.Kind == sel.Kind) &&
+		(sel.Workflow == "" || it.Workflow == sel.Workflow)
+}
+
 // ExtractStation is where a story extracted at station at goes: the
 // station's own extract, else the first one declared along the route.
 func ExtractStation(flow kernel.Flow, at string) string {
@@ -348,6 +356,9 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 		}
 		if err := s.trainDriver(actor); err != nil {
 			return err
+		}
+		if s.Pending != nil {
+			return fmt.Errorf("%w: %s; no candidate opens until it is applied", ErrApplyPending, short(s.Pending.Revision))
 		}
 		flow, ok := s.Policy.Workflow(workflow)
 		if !ok || !IsTrain(flow) {
@@ -513,6 +524,8 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				return fmt.Errorf("%s is selected twice", sid)
 			case sel.Kind != "" && story.Kind != sel.Kind:
 				return fmt.Errorf("%s is a %s, not a %s", sid, story.Kind, sel.Kind)
+			case sel.Workflow != "" && story.Workflow != sel.Workflow:
+				return fmt.Errorf("%s is on workflow %s, not on workflow %s the train selects from", sid, story.Workflow, sel.Workflow)
 			case story.Station != sel.Station || story.Member != it.Member:
 				return fmt.Errorf("%s is not at %s of member %s", sid, sel.Station, it.Member)
 			case story.Hold != nil || story.Lease != nil:
@@ -595,7 +608,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				continue
 			}
 			sflow, ok := s.Policy.Workflow(story.Workflow)
-			if !ok || story.Station != sel.Station {
+			if !ok || !Selects(sel, story) {
 				continue
 			}
 			next := sflow.Stations[story.Station].Next

@@ -37,6 +37,20 @@ changes nothing live: hooks and gates read the applied revision with git show.
   "design"}). Removing or renaming a station items stand on, with no map, stays refused and nothing is written.
   With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the
   prefix of a kind with items stays refused.
+- Applying when clear: a story presented and waiting on its gates under the applied policy would be stranded by
+  a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
+  or the apply station meeting such stories, records policy.pending naming the revision and the stories it waits
+  for, returns at once and applies nothing. While it stands the driver starts no gate run or review for anything
+  else and opens no candidate; the gate runs of the stories it waits for finish beside the sweep and advance
+  them, and the driver applies the revision (by satelle, with waited_ms and requested_by) in the first sweep in
+  which none remains and none of its gate runs or reviews is still running; the last to finish wakes it. A
+  presentation made while it waits is held, then re-presented under the new policy. A parked or held story never
+  blocks the apply; it is re-presented under the applied policy when unparked or recovered. satelle status and
+  satelle show print the pending revision and the stories in the way. Past [driver] apply_wait (default 30m) the
+  driver records one andon.apply_overdue naming them and keeps waiting; an owner withdraws the pending apply with
+  satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A source that cannot
+  be read, or a story still in the way when the driver tries, leaves it pending for the next sweep; only a
+  revision the apply refuses (or one already applied) drops it, with the reason.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:
@@ -143,6 +157,7 @@ EXAMPLE
     satelle principal add grok --kind agent --roles reviewer
     satelle validate --rev satelle/setup --plan
     satelle policy apply main          # a person; prints the revision and the stories it placed
+    satelle policy apply main --when-clear   # stories wait on gates: applies at the first clear sweep
 
 DIAGNOSTICS
 
@@ -150,6 +165,9 @@ policy apply refuses: a revision with validation errors (exit 2), a revision tha
 who is not a person with role owner, a kind prefix that changes under existing items or that items of another
 kind carry, a changed workflow at the same version, a removed member or a dropped command under an item, a
 removed station under an item with no migration map, and a person's apply once a substrate workflow is applied.
+Without --when-clear it refuses while a story waits on its gates under the applied policy, naming the story and
+--when-clear; with it, or at the apply station, it records a pending apply instead. While one is pending, another
+apply of a different revision, or with no flag, is refused until it is applied or cancelled.
 After that, only an item at the apply station applies, and only the revision its land station recorded.
 Until the driver performs these stations, a person with role owner does, or role orchestrator under the same
 conditions as above. satelle land ITEM runs the member's

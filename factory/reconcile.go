@@ -138,7 +138,8 @@ func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Recon
 	}
 	flow, ok := now.Workflows[it.Workflow]
 	st, declared := flow.Stations[it.Station]
-	if !ok || !declared || !JudgeStation(now.Gates, st) {
+	here := it.Git.Presented != nil && it.Git.Presented.Station == it.Station
+	if !ok || !declared || !JudgeStation(now.Gates, st) && !here {
 		return Reconcile{}, false, nil
 	}
 	p, ok := s.LastPresentation(id)
@@ -147,6 +148,10 @@ func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Recon
 	}
 	r := Reconcile{Item: id, Workflow: it.Workflow, Station: it.Station, Policy: now.Revision, Previous: p.Policy,
 		Presented: p.Seq, Revision: it.Git.Pushed, Base: it.Git.Base}
+	if here && p.Station == it.Station {
+		r.Reason = fmt.Sprintf("presented at %s under policy %s before its gates ran there; re-presented under %s for them", it.Station, short(p.Policy), candidateName(now.Revision))
+		return r, true, nil
+	}
 	if s.reconciled(id, p.Seq, now.Revision) {
 		r.Reason = fmt.Sprintf("routed back once already for presentation %d; re-presented under %s", p.Seq, candidateName(now.Revision))
 		return r, true, nil
@@ -329,8 +334,9 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 			return nil
 		}
 		it.CheckWait = nil
+		here := it.Git.Presented != nil && it.Git.Presented.Station == it.Station
 		np := s.represent(it, p)
-		if flow.Stations[it.Station].Worktree {
+		if flow.Stations[it.Station].Worktree || here {
 			it.Git.Presented = &np
 		}
 		return nil

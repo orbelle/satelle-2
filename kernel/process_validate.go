@@ -375,34 +375,70 @@ func actionBuilder(string) string {
 }
 
 // Selection and extraction refer to the selected kind, not to the candidate
-// graph. A standalone pack may not include the supplying workflow yet.
+// graph. A standalone pack may not include the supplying workflow yet: with
+// no workflow of the selected kind declared, nothing is checked. Otherwise
+// select.workflow names the supplying workflow, which must be of the kind
+// and declare both the select station and the extract stations; left
+// unset, exactly one workflow of the kind may declare the select station,
+// or the train would gather unrelated items that share its name.
 func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnostics {
-	field, target, kind := ".select.station", st.Select.Station, st.Select.Kind
-	if st.Extract != "" {
-		field, target = ".extract", st.Extract
+	field, target, sel := ".select.station", st.Select.Station, st.Select
+	extract := st.Extract != ""
+	if extract {
+		field, target, sel = ".extract", st.Extract, Selection{}
 		for step := range normalPath(f, f.Start) {
 			if step.Action == "select" {
-				kind = step.Select.Kind
+				sel = step.Select
 				break
 			}
 		}
 	}
+	kind := sel.Kind
 	if kind == "" || target == "" {
 		return Diagnostics{diagnostic(file, loc+field, "missing selection kind or station", "the selected items cannot be routed", "declare a select action with kind and station")}
 	}
-	declared := false
-	for _, source := range p.Workflows {
-		if source.Kind == kind {
-			declared = true
-			if _, ok := source.Stations[target]; ok {
-				return nil
+	var sources, supplying []string
+	for _, name := range names(p.Workflows) {
+		if w := p.Workflows[name]; w.Kind == kind && name != f.Name {
+			sources = append(sources, name)
+			if _, ok := w.Stations[sel.Station]; ok {
+				supplying = append(supplying, name)
 			}
 		}
 	}
-	if declared {
-		return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("undeclared %s station %q", kind, target), "the candidate cannot select or return the item", "name a station on the selected workflow")}
+	if sel.Workflow != "" {
+		source, ok := p.Workflows[sel.Workflow]
+		switch {
+		case !ok && len(sources) == 0:
+			return nil
+		case extract && (!ok || source.Kind != kind):
+			return nil // the select station reports its workflow
+		case !ok:
+			return Diagnostics{diagnostic(file, loc+".select.workflow", fmt.Sprintf("undeclared workflow %q", sel.Workflow), "the train selects from a workflow that does not exist, so no item ever arrives", "name a declared "+kind+" workflow ("+strings.Join(sources, ", ")+")")}
+		case source.Kind != kind:
+			return Diagnostics{diagnostic(file, loc+".select.workflow", fmt.Sprintf("workflow %q is of kind %q, not %q", sel.Workflow, source.Kind, kind), "the train selects items of one kind from a workflow of another", "name a "+kind+" workflow or change select.kind")}
+		}
+		if _, ok := source.Stations[target]; !ok {
+			return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("workflow %q declares no station %q", sel.Workflow, target), "the candidate cannot select or return the item", "name a station on workflow "+sel.Workflow)}
+		}
+		return nil
 	}
-	return nil
+	if len(sources) == 0 {
+		return nil
+	}
+	if !extract && len(supplying) > 1 {
+		return Diagnostics{diagnostic(file, loc+".select.workflow", fmt.Sprintf("ambiguous selection: workflows %s of kind %q all declare station %q", strings.Join(supplying, ", "), kind, sel.Station), "items of an unrelated workflow that shares the station name enter the train", "set select.workflow to the workflow the train selects from")}
+	}
+	candidates := supplying
+	if len(candidates) == 0 {
+		candidates = sources
+	}
+	for _, name := range candidates {
+		if _, ok := p.Workflows[name].Stations[target]; ok {
+			return nil
+		}
+	}
+	return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("undeclared %s station %q", kind, target), "the candidate cannot select or return the item", "name a station on the selected workflow")}
 }
 
 func agentHasRole(auth Authority, agent, role string) bool {

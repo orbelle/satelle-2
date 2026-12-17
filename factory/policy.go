@@ -48,6 +48,8 @@ type ApplyReport struct {
 	// Migrated items moved station because the candidate's [migrate] map
 	// said where a removed station's in-flight work goes.
 	Migrated []Migration
+	Pending  *PendingApply `json:",omitempty"`
+	WaitedMS int64         `json:",omitempty"`
 }
 
 // Migration is one item moved by a policy apply's migration map.
@@ -339,14 +341,14 @@ func PreviewMigrations(s *State, proc kernel.Process, rev string) ([]Migration, 
 // DefaultBranch). Later applies use the branch recorded at the first; a
 // different branch is refused.
 func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyReport, error) {
-	return f.applyPolicy(actor, "", 0, branch, load, "")
+	return f.applyPolicy(actor, ApplyRequest{Branch: branch}, load, false)
 }
 
 func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	return f.applyPolicy(actor, item, epoch, branch, load, "")
+	return f.applyPolicy(actor, ApplyRequest{Via: item, Epoch: epoch, Branch: branch}, load, false)
 }
 
 func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
@@ -396,12 +398,21 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 	})
 }
 
-func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, load PolicySource, tree string) (ApplyReport, error) {
+func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource, fromPending bool) (ApplyReport, error) {
 	var rep ApplyReport
-	err := f.update(func(s *State) error {
-		rep = ApplyReport{} // a stale-head retry starts over (transact)
+	waits := false
+	apply := func(s *State) error {
+		rep = ApplyReport{}
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
+		}
+		via, epoch, branch, tree := req.Via, req.Epoch, req.Branch, req.Tree
+		pending := s.Pending
+		if fromPending {
+			if pending == nil {
+				return ErrNoPendingApply
+			}
+			via, epoch, branch, tree = pending.Via, 0, pending.Branch, pending.Tree
 		}
 		var applying *Item
 		var landed, applyStation, advanceTo string
@@ -419,12 +430,14 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			if it == nil || !active(it) || !ok || st.Action != "apply" {
 				return fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", via, OwnerRole)
 			}
-			if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
-				if err := s.MayApply(actor, via); err != nil {
+			if !fromPending {
+				if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+					if err := s.MayApply(actor, via); err != nil {
+						return err
+					}
+				} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
 					return err
 				}
-			} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
-				return err
 			}
 			landed = landedRevision(s, via)
 			if landed == "" {
@@ -437,7 +450,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			rep.Via = via
 			rep.Previous = s.Policy.Revision
 		} else {
-			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
+			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil && !fromPending {
 				return err
 			}
 			if s.Policy != nil {
@@ -472,6 +485,7 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		}
 		proc, rev, err := load(auth, control)
 		if err != nil {
+			waits = true
 			return err
 		}
 		if !commitShape.MatchString(rev) {
@@ -479,6 +493,9 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		}
 		if via != "" && rev != landed {
 			return fmt.Errorf("%s landed %s; %s is not that revision", via, short(landed), short(rev))
+		}
+		if fromPending && rev != pending.Revision {
+			return fmt.Errorf("the pending policy apply names %s, but its source resolved %s", short(pending.Revision), short(rev))
 		}
 		rep.Revision = rev
 		if tree != "" {
@@ -489,8 +506,13 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		if s.Policy != nil && s.Policy.Revision == rev {
 			return ErrPolicyUnchanged
 		}
-		if err := checkPresentations(s, rev); err != nil {
-			return err
+		if pending != nil && !fromPending {
+			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
+				c := *pending
+				rep.Pending = &c
+				return errUnchanged
+			}
+			return pendingRefusal(pending, s.ApplyBlockers(), f.now())
 		}
 		if ds := CheckHookPromotion(s, proc); len(ds) != 0 {
 			return ds
@@ -502,6 +524,19 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		moves, err := planReapply(s.Policy, proc, s.Items, rev)
 		if err != nil {
 			return err
+		}
+		if fromPending {
+			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+				waits = true
+				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
+			}
+		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
+			if !req.WhenClear && via == "" {
+				return checkPresentations(s, rev, blockers)
+			}
+			c := *s.recordPending(actor, rev, control, via, tree, blockers, f.now())
+			rep.Pending = &c
+			return nil
 		}
 		members := map[string]string{}
 		var routes map[string]map[string]string
@@ -546,6 +581,11 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 		}
 		if len(moves) != 0 {
 			evidence["migrated"] = moves
+		}
+		if fromPending {
+			rep.WaitedMS = pending.Waited(f.now()).Milliseconds()
+			evidence["pending"], evidence["waited_ms"], evidence["requested_by"] = pending.Seq, rep.WaitedMS, pending.By
+			s.Pending = nil
 		}
 		s.record(actor, "policy.apply", rev, "", mustJSON(evidence))
 		migrateItems(s, actor, rev, moves)
@@ -597,7 +637,18 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 			}
 		}
 		return nil
+	}
+	err := f.update(func(s *State) error {
+		waits = false
+		err := apply(s)
+		if err != nil && fromPending && !waits && !errors.Is(err, ErrNoPendingApply) {
+			return pendingRefusedError{err}
+		}
+		return err
 	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
 	return rep, err
 }
 
@@ -725,16 +776,7 @@ func migrateItems(s *State, actor, rev string, moves []Migration) {
 // moving a presentation to another policy needs a migration (stage 10). It
 // runs inside the apply's transaction; once the gates advance the story the
 // apply is allowed again.
-func checkPresentations(s *State, rev string) error {
-	var waiting []string
-	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
-		if p, ok := s.PresentedRevision(id); ok && p.Policy != rev {
-			waiting = append(waiting, fmt.Sprintf("%s (presented %s at %s under policy %s)", id, short(p.Revision), p.Station, short(p.Policy)))
-		}
-	}
-	if len(waiting) != 0 {
-		return fmt.Errorf("%s waits for its gates on its presentation; applying %s now would strand it, so let its gates advance it first (moving a presentation to another policy needs a migration)",
-			strings.Join(waiting, ", "), short(rev))
-	}
-	return nil
+func checkPresentations(s *State, rev string, blockers []string) error {
+	return fmt.Errorf("%s waits for its gates on its presentation; applying %s now would strand it: run satelle policy apply %s --when-clear to apply it at the first moment none waits (new gate runs pause until then), or let its gates advance it first",
+		s.describeWaiting(blockers), short(rev), short(rev))
 }

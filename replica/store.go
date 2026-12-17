@@ -298,10 +298,28 @@ func (s *Store) ApplyPolicy(actor, branch string, load factory.PolicySource) (fa
 	if s.Local != nil {
 		return s.local().ApplyPolicy(actor, branch, load)
 	}
-	return s.applyRemote(actor, "", 0, branch, load)
+	return s.applyRemote(actor, "", 0, branch, false, load)
 }
 
-func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
+func (s *Store) ApplyPolicyWhen(actor string, req factory.ApplyRequest, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyPolicyWhen(actor, req, load)
+	}
+	return s.applyRemote(actor, req.Via, req.Epoch, req.Branch, req.WhenClear, load)
+}
+
+func (s *Store) CancelPendingApply(actor, why string) (factory.PendingApply, error) {
+	if s.Local != nil {
+		return s.local().CancelPendingApply(actor, why)
+	}
+	r, err := s.run(actor, hub.Command{Op: factory.OpApplyCancel, Evidence: why})
+	if err != nil || r.Applied == nil || r.Applied.Pending == nil {
+		return factory.PendingApply{}, err
+	}
+	return *r.Applied.Pending, nil
+}
+
+func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, whenClear bool, load factory.PolicySource) (factory.ApplyReport, error) {
 	var report factory.ApplyReport
 	state, err := s.Snapshot()
 	if err != nil {
@@ -339,7 +357,7 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, loa
 	}
 	upload := *s
 	upload.Timeout = time.Minute
-	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files})
+	r, err := upload.run(actor, hub.Command{Op: "policy.apply", Item: item, Epoch: epoch, Branch: control, Revision: rev, Upload: files, WhenClear: whenClear})
 	if err != nil {
 		return report, err
 	}
@@ -356,7 +374,7 @@ func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string
 	if item == "" {
 		return factory.ApplyReport{}, errors.New("policy apply from a station needs the item")
 	}
-	return s.applyRemote(actor, item, epoch, branch, load)
+	return s.applyRemote(actor, item, epoch, branch, false, load)
 }
 
 // OpenTrain opens a member's release train at the hub (factory.OpenTrain).
