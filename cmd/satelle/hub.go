@@ -295,7 +295,7 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if err != nil {
 			return err
 		}
-		f, actor, err := openLedger(dir, "")
+		f, actor, err := guardedLedger(dir, "")
 		if err != nil {
 			return err
 		}

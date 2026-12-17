@@ -4,7 +4,10 @@ Every command, grouped; global flags go before the command.
     global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
     your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
-    satelle login URL saved (-actor picks one of several):
+    satelle login URL saved (-actor picks one of several). An agent session with no lease (SATELLE_PRINCIPAL,
+    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI or AI_AGENT set, no SATELLE_EPOCH) runs a guarded
+    command as SATELLE_PRINCIPAL, a declared agent principal, never as the OS user's person; with none, or a
+    person, it is refused with the repair (the owner adds the agent, role orchestrator).
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -91,18 +94,22 @@ Setup
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
-    satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
+    satelle policy apply REV [--branch B]          least role orchestrator (SATELLE_ITEM at its apply station); with
+                                                   no item, a person with role owner records REV (the branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
-                                                   Until the driver performs that station, a person with role
-                                                   owner runs it (SATELLE_ITEM, no lease); an agent is refused.
+                                                   Until the driver performs that station, role orchestrator (an
+                                                   item that passed every gate, which it did not perform or
+                                                   review) or a person with role owner runs it (SATELLE_ITEM, no
+                                                   lease); any other principal is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
                                                    leaves the station. Refuses a revision whose committed
                                                    harness files drift from its policy; writes no tracked file
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
-                                                   the owner grants roles at the hub (replaces an earlier grant;
+                                                   least role owner (a person): grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
-    satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
+    satelle advisory accept KEY --why REASON       least role owner (a person) accepts one advisory; validate and apply stop
+                                                   repeating it
     satelle constitution [--member M]              the factory's constitution, then member M's, each under a heading
                                                    naming its file, read at the applied policy revision (git show,
                                                    never the working tree); --member self or none: the factory's only
@@ -110,7 +117,7 @@ Setup
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
-    satelle hub token add PRINCIPAL | rm ID | ls  local or joined owner; add prints the bearer once
+    satelle hub token add PRINCIPAL | rm ID | ls  least role owner (a person), local or joined; add prints the bearer once
     satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
     satelle hub seed URL [--ca FILE]               sign-in hub awaiting its owner: seed with satelle login's credential
                                                    (no token files), retire the local writer, join with auth = "login"
@@ -135,20 +142,22 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE; an agent
+    satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
                                                    supersedes open story ID or an open story depends on it
     satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
                                                    holds (one line each; writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
-    satelle story done ID --revision SHA           the owner records a bootstrap story as landed
+    satelle story done ID --revision SHA           least role owner (a person) records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON
-                                                   the owner closes a parked or waiting story whose work reached
+                                                   least role owner (a person) closes a parked or waiting story whose work reached
                                                    its member's main outside the factory (REV must be an ancestor
                                                    of main or origin/main in the member's checkout)
     satelle story cancel ID --why REASON [--superseded-by OTHER]
-                                                   the owner cancels a story, optionally naming the one that
-                                                   supersedes it; serve leaves it alone
+                                                   least role orchestrator with --superseded-by (on a story it did
+                                                   not perform or review); without it, a person with role owner.
+                                                   Cancels the story, naming the one that supersedes it; serve
+                                                   leaves it alone
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
@@ -224,22 +233,28 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    and uninstall print the unit and the serve command, change
                                                    nothing and fail. satelle doctor reports the unit active,
                                                    inactive, stale or absent (an advisory)
-    satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
-    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
+    satelle park ITEM [--why TEXT]                 least role orchestrator (or any person) holds an item so serve leaves it alone
+    satelle unpark ITEM [--why TEXT]               least role orchestrator (or any person) releases a parked, not-built, launch or
+                                                   infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
-    satelle return ITEM --to STATION --why REASON  a person with role owner moves an active, unleased, unheld item
+    satelle resume ITEM --why REASON               least role orchestrator (or any person) releases any other hold (a gate's
+                                                   exhausted rounds, an abandoned station): the item stays at its station
+                                                   with its rounds there reset, and item.resume records why. A parked
+                                                   item or a train is unparked instead
+    satelle return ITEM --to STATION --why REASON  least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back to an earlier station on its workflow's route: its wait and
                                                    presentation are cleared and item.return records from, to, why and
-                                                   round 0 (no rework round spent). Refused (exit 2): a non-owner, an
-                                                   agent or SATELLE_ITEM set, a live lease, an empty --why, or a station
+                                                   round 0 (no rework round spent). Refused (exit 2): a principal
+                                                   with neither role, SATELLE_ITEM set, a live lease, an empty --why, or a station
                                                    not earlier on the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
-    satelle land ITEM                              a person with role owner runs the applied land command and
-                                                   records the control-branch tip, when that tip contains the
-                                                   reviewed revision and the same .satelle tree. An agent is
-                                                   refused. Until the driver performs this station
+    satelle land ITEM                              least role orchestrator (or owner) runs the applied land command
+                                                   and records the control-branch tip, when that tip contains the
+                                                   reviewed revision and the same .satelle tree. An orchestrator
+                                                   lands only an item that passed every gate and that it did not
+                                                   perform or review. Until the driver performs this station
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as
@@ -303,7 +318,7 @@ Read
                                                    them with satelle story list). Approvals lists
                                                    forwarded requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, work, resume, escape,
+Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands context, run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,

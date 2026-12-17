@@ -24,13 +24,10 @@ const (
 	OpHoldReleased = "hold.released"
 )
 
-// Park holds an active item so that satelle serve (agents, checks, judges,
-// trains) leaves it alone until a person unparks it. Only a person parks,
-// and not under a live lease: the holder ends its session first.
 func (f *Factory) Park(actor, id, why string) error {
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
-		if err := s.person(actor, "park"); err != nil {
+		if err := s.orchestrates(actor, "park", "", true); err != nil {
 			return err
 		}
 		it := s.Items[id]
@@ -61,13 +58,9 @@ func (s *State) parkItem(actor string, it *Item, why string) {
 	s.record(actor, OpPark, it.ID, it.Station, mustJSON(map[string]string{"why": why}))
 }
 
-// Unpark releases a parked item, a not-built hold (once the build performs
-// the station) or a held train item; a train resumes from its merge
-// station with its rounds reset and rebuilds its candidate. Other holds
-// have their own recovery. Only a person unparks.
 func (f *Factory) Unpark(actor, id, why string) error {
 	return f.update(func(s *State) error {
-		if err := s.person(actor, "unpark"); err != nil {
+		if err := s.orchestrates(actor, "unpark", id, true); err != nil {
 			return err
 		}
 		it := s.Items[id]
@@ -110,19 +103,37 @@ func (f *Factory) Unpark(actor, id, why string) error {
 	})
 }
 
+const OpResume = "item.resume"
+
+func (f *Factory) Resume(actor, id, why string) error {
+	why = strings.TrimSpace(why)
+	return f.update(func(s *State) error {
+		if err := s.orchestrates(actor, "resume", id, true); err != nil {
+			return err
+		}
+		if why == "" {
+			return errors.New("a resume names why (--why REASON)")
+		}
+		it := s.Items[id]
+		switch {
+		case it == nil || !active(it) || it.Hold == nil:
+			return fmt.Errorf("%s is not a held, active item", id)
+		case it.Train != nil || it.Hold.Obligation == Parked:
+			return fmt.Errorf("%s is held for %s; satelle unpark %s releases it", id, it.Hold.Obligation, id)
+		}
+		held := it.Hold
+		delete(it.Rejections, held.Station)
+		it.Hold, it.CheckWait = nil, nil
+		s.record(actor, OpResume, id, it.Station, mustJSON(map[string]string{"why": why, "obligation": held.Obligation}))
+		return nil
+	})
+}
+
 func cmpOr(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
-}
-
-func (s *State) person(actor, act string) error {
-	p, ok := s.Authority[actor]
-	if !ok || !p.Person {
-		return fmt.Errorf("only a person may %s an item", act)
-	}
-	return nil
 }
 
 // DriverHold records that the driver cannot perform the item's station in

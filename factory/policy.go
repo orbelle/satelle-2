@@ -342,13 +342,6 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 	return f.applyPolicy(actor, "", 0, branch, load, "")
 }
 
-// ApplyFromStation applies the revision an item's land station recorded.
-// The item must be active at a station whose action is apply, and rev must
-// be the sha the land station recorded. Until the driver performs that
-// station, a person with role owner may apply with no lease (epoch 0).
-// Anyone else must hold the item's live lease at epoch. The apply and the
-// move off that station are one transaction, so the same item cannot apply
-// again.
 func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
@@ -356,12 +349,6 @@ func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch stri
 	return f.applyPolicy(actor, item, epoch, branch, load, "")
 }
 
-// RecordLanding records the revision a land station merged and moves the
-// item onto the following apply station. A lease, when there is one, stays
-// at the same epoch. Until the driver performs this station, a person with
-// role owner may land with no lease. rev is the merge sha, a commit id.
-// The caller (cmd/) has already required that rev contain the reviewed
-// revision; the ledger stays Git-free and records the sha it is given.
 func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
 	if !commitShape.MatchString(rev) {
 		return fmt.Errorf("a landing records a commit ID, got %q", rev)
@@ -371,7 +358,10 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
 		}
 		var it *Item
-		if requirePerson(s.Authority, actor, "owner", "landing") == nil {
+		if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+			if err := s.orchestrates(actor, "landing", id, false); err != nil {
+				return err
+			}
 			it = s.Items[id]
 			if it == nil || it.Kind == "" {
 				return fmt.Errorf("no kernel item %s", id)
@@ -391,6 +381,11 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		next, nextOK := flow.Stations[st.Next]
 		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
 			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
+		}
+		if epoch == 0 && !s.ownerPerson(actor) {
+			if err := s.passedGates(it, st); err != nil {
+				return fmt.Errorf("landing needs an item that passed every gate of its workflow: %w", err)
+			}
 		}
 		landedAt := it.Station
 		s.record(actor, "item.land", it.ID, landedAt, mustJSON(map[string]any{"revision": rev}))
@@ -422,14 +417,19 @@ func (f *Factory) applyPolicy(actor, via string, epoch uint64, branch string, lo
 				}
 			}
 			if it == nil || !active(it) || !ok || st.Action != "apply" {
-				return fmt.Errorf("%s is not an active item at a station whose action is apply", via)
+				return fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", via, OwnerRole)
 			}
-			// The owner performs an agent-less apply station until the driver
-			// does. A lease holder (the driver, later) still matches epoch.
-			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil {
-				if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+			if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+				if err := s.orchestrates(actor, "policy apply", via, false); err != nil {
 					return err
 				}
+				if !s.ownerPerson(actor) {
+					if err := s.passedGates(it, st); err != nil {
+						return fmt.Errorf("policy apply needs an item that passed every gate of its workflow: %w", err)
+					}
+				}
+			} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+				return err
 			}
 			landed = landedRevision(s, via)
 			if landed == "" {

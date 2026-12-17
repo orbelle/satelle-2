@@ -360,16 +360,10 @@ func (s *State) represent(it *Item, stale Presentation) Presentation {
 // ErrReturn refuses satelle return.
 var ErrReturn = errors.New("return is refused")
 
-// Return is satelle return ITEM --to STATION --why REASON: a person with
-// role owner moves an active, unleased, unheld item back to an earlier
-// station of its workflow's route. Its wait and presentation are cleared
-// and an item.return is recorded by the owner with from, to, why and round
-// 0: no rework round is spent. A lease that expired is fenced (the epoch
-// advances); a live one refuses.
 func (f *Factory) Return(actor, id, to, why string) error {
 	why = strings.TrimSpace(why)
 	return f.update(func(s *State) error {
-		if err := requirePerson(s.Authority, actor, "owner", "return"); err != nil {
+		if err := s.orchestrates(actor, "return", "", false); err != nil {
 			return fmt.Errorf("%w: %w", ErrReturn, err)
 		}
 		if why == "" {

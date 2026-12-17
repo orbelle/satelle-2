@@ -549,7 +549,7 @@ func requireIntake(auth kernel.Authority, actor string) error {
 	if actor == "" || !ok {
 		return fmt.Errorf("principal %q is not declared; a person adds principals at the hub", actor)
 	}
-	if !slices.Contains(p.Roles, IntakeRole) {
+	if !slices.Contains(p.Roles, IntakeRole) && !slices.Contains(p.Roles, OrchestratorRole) {
 		return fmt.Errorf("principal %q lacks role intake, which story new needs; the owner grants it with satelle principal add %s --kind %s --roles %s",
 			actor, actor, map[bool]string{true: "person", false: "agent"}[p.Person], strings.Join(append(slices.Clone(p.Roles), IntakeRole), ","))
 	}

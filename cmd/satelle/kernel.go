@@ -44,8 +44,9 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand(true, args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
+		"park":   func(args []string, g globals) error { return parkCommand("park", args, g) },
+		"unpark": func(args []string, g globals) error { return parkCommand("unpark", args, g) },
+		"resume": func(args []string, g globals) error { return parkCommand("resume", args, g) },
 		"return": returnCommand,
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":   showCommand, "constitution": constitutionCommand,
@@ -264,7 +265,7 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		f, actor, err := openLedger(dir, g.actor)
+		f, actor, err := guardedLedger(dir, g.actor)
 		if err != nil {
 			return err
 		}
@@ -312,7 +313,7 @@ func policyCommand(args []string, g globals) error {
 		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -397,7 +398,7 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}

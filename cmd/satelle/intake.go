@@ -49,7 +49,7 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 	}
 	st.Source = storySource(project, path)
 	st.Superseding = superseding
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}

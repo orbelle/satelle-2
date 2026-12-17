@@ -9,6 +9,14 @@ settleable by a workflow route or delegated remedy? a waiver of a gate (refused:
 duplicate? an approval in disguise? Only forwarded requests reach the operator. Quota and lock errors are waits,
 never requests.
 
+The day-to-day flow is not a request. An agent principal with role orchestrator runs park, unpark, resume,
+return, story new, story cancel --superseded-by, and land and policy apply for an item that passed every gate,
+recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did not perform or review. A held or
+superseded story never waits for the owner to type a command. What stays with the owner (a person with role
+owner) is trust: principal add and any other grant, policy apply with no item at its apply station, story
+cancel with no superseding story, story close and done, and advisory accept. An orchestrator refused one of
+these asks for it through the cord. satelle help commands names each command's least role.
+
 FORMAT (.satelle/requests.toml; the screener roster lives in agents.toml)
 
 ~~~toml

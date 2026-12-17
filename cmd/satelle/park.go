@@ -7,14 +7,13 @@ import (
 	"strings"
 )
 
-// parkCommand is satelle park ITEM [--why TEXT] and satelle unpark ITEM
-// [--why TEXT]: a person holds an item so satelle serve leaves it alone, and
-// releases it (a parked item, a not-built hold, a held train candidate).
-func parkCommand(park bool, args []string, g globals) error {
-	name := map[bool]string{true: "park", false: "unpark"}[park]
+func parkCommand(name string, args []string, g globals) error {
 	use := "usage: satelle " + name + " ITEM [--why TEXT]"
+	if name == "resume" {
+		use = "usage: satelle resume ITEM --why REASON"
+	}
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(fmt.Errorf("%s is a person's act; SATELLE_ITEM is set, so this is not an operator", name))
+		return refused(fmt.Errorf("%s runs outside a lease (a person, or role orchestrator); SATELLE_ITEM is set, so this session works an item", name))
 	}
 	var item, why string
 	for i := 0; i < len(args); i++ {
@@ -38,18 +37,21 @@ func parkCommand(park bool, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
-	if park {
+	switch name {
+	case "park":
 		err = f.Park(actor, item, why)
-	} else {
+	case "unpark":
 		err = f.Unpark(actor, item, why)
+	default:
+		err = f.Resume(actor, item, why)
 	}
 	if err != nil {
 		return refused(err)
 	}
-	fmt.Printf("%s %sed by %s\n", item, name, actor)
+	fmt.Printf("%s %s by %s\n", item, map[string]string{"park": "parked", "unpark": "unparked", "resume": "resumed"}[name], actor)
 	return nil
 }
