@@ -1,0 +1,148 @@
+package hub
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+)
+
+// watchInterval is how often the head watcher probes the store for a commit
+// made by another process on the host (the CLI, hooks), which no in-process
+// signal announces.
+var watchInterval = 200 * time.Millisecond
+
+// changeFallback is how often the head watcher probes the head when a
+// change announcer (Server.Changes) wakes it, should a notice ever be lost.
+const changeFallback = 5 * time.Second
+
+// headWatch is a hub process's one view of a ledger and its one head
+// watcher. Every request reads the head through view (one full load per new
+// head, not one per request); every long poll waits on the view's Moved
+// signal, which the first reader of a new head raises. The watcher runs only
+// while a long poll waits: it probes the head on a commit this process makes
+// and every watchInterval, and stops when the last poll returns.
+type headWatch struct {
+	view *factory.LedgerView
+
+	mu      sync.Mutex
+	waiters int
+	running bool
+	changes func() <-chan struct{}
+	runs    atomic.Uint64 // watcher starts, for tests
+}
+
+var watches sync.Map // *factory.LedgerView -> *headWatch
+
+func watchOf(f *factory.Factory, changes func() <-chan struct{}) *headWatch {
+	v := factory.View(f)
+	found, ok := watches.Load(v)
+	if !ok {
+		found, _ = watches.LoadOrStore(v, &headWatch{view: v})
+	}
+	w := found.(*headWatch)
+	if changes != nil {
+		w.mu.Lock()
+		w.changes = changes
+		w.mu.Unlock()
+	}
+	return w
+}
+
+// current is the verified State at the head; a new head wakes every poll.
+func (w *headWatch) current() (*factory.State, error) { return w.view.Current() }
+
+// wait blocks until the head is no longer at after, the deadline passes or
+// ctx ends. It reads nothing from the store itself: it returns the state the
+// view loaded for a new head, or s (or the view's newer state) at the
+// deadline.
+func (w *headWatch) wait(ctx context.Context, after uint64, s *factory.State, deadline time.Time) (*factory.State, error) {
+	moved, latest := w.view.Moved()
+	if latest != nil && latest.Sequence != after {
+		return latest, nil
+	}
+	w.enter()
+	defer w.leave()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+			if latest != nil {
+				return latest, nil
+			}
+			return s, nil
+		case <-moved:
+			moved, latest = w.view.Moved()
+			if latest.Sequence != after {
+				return latest, nil
+			}
+		}
+	}
+}
+
+func (w *headWatch) enter() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waiters++
+	if !w.running {
+		w.running = true
+		w.runs.Add(1)
+		go w.run()
+	}
+}
+
+func (w *headWatch) leave() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waiters--
+}
+
+// idle reports whether no poll waits, and if so marks the watcher stopped.
+func (w *headWatch) idle() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.waiters == 0 {
+		w.running = false
+		return true
+	}
+	return false
+}
+
+// Running reports whether the head watcher runs.
+func (w *headWatch) Running() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.running
+}
+
+func (w *headWatch) run() {
+	for {
+		w.mu.Lock()
+		changes := w.changes
+		w.mu.Unlock()
+		interval := watchInterval
+		var changed <-chan struct{}
+		if changes != nil {
+			interval, changed = changeFallback, changes()
+		}
+		// Take the signals before probing, so a commit during the probe is
+		// not missed.
+		commits := w.view.Commits()
+		_, _ = w.view.Current() // a new head wakes the polls; an error leaves them to time out
+		timer := time.NewTimer(interval)
+		select {
+		case <-commits:
+		case <-changed:
+		case <-timer.C:
+		}
+		timer.Stop()
+		if w.idle() {
+			return
+		}
+	}
+}
