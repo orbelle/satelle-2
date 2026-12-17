@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -247,6 +249,42 @@ func TestReloadFollowsTheAppliedDriverSettings(t *testing.T) {
 	}
 }
 
+func truncatedELF(t *testing.T, path string) []byte {
+	t.Helper()
+	elf, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(elf, []byte("\x7fELF")) {
+		t.Fatalf("%s is not an ELF file", path)
+	}
+	return elf[:16]
+}
+
+func TestReloadTruncatedReplacementCannotStartAProcessAC1(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := truncatedELF(t, self)
+	if len(truncated) > 64 {
+		t.Fatalf("the truncated replacement is %d bytes, room for an ELF header", len(truncated))
+	}
+	bin := filepath.Join(t.TempDir(), "satelle")
+	if err := os.WriteFile(bin, truncated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "version")
+	err = cmd.Start()
+	if err == nil {
+		cmd.Wait()
+		t.Fatal("the truncated replacement started a process")
+	}
+	if !errors.Is(err, syscall.ENOEXEC) {
+		t.Fatalf("starting the truncated replacement = %v, want %v", err, syscall.ENOEXEC)
+	}
+}
+
 // AC4: a replacement that is missing, not executable, truncated or fails
 // the sanity probe is not executed: the verification error is logged once,
 // serve keeps running its current build, and the same failing file is not
@@ -264,10 +302,7 @@ func TestReloadRefusesABadReplacementOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	elf, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
+	truncated := truncatedELF(t, self)
 	write := func(data []byte, mode os.FileMode) func() {
 		return func() {
 			tmp := bin + ".tmp"
@@ -288,7 +323,7 @@ func TestReloadRefusesABadReplacementOnce(t *testing.T) {
 	}{
 		{"missing", "missing", func() { os.Remove(bin) }},
 		{"not executable", "not executable", write([]byte("#!/bin/sh\necho 'satelle 2.1.0'\n"), 0o644)},
-		{"truncated", "version answered", write(elf[:4096], 0o755)},
+		{"truncated AC1 AC2", `version answered ""`, write(truncated, 0o755)},
 		{"empty", "is empty", write(nil, 0o755)},
 		{"fails the probe", "satelle 1.9.0", write([]byte("#!/bin/sh\necho 'satelle 1.9.0'\n"), 0o755)},
 	} {
