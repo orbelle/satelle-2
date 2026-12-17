@@ -1,4 +1,6 @@
-// Command dist builds local distribution archives. It never publishes them.
+// Command dist builds local distribution archives, or (-release) the assets
+// of a Satelle 2 release. It never publishes them: the release workflow
+// (.github/workflows/release.yml) tags and publishes what -release builds.
 package main
 
 import (
@@ -17,12 +19,25 @@ import (
 
 func main() {
 	server := flag.Bool("server", false, "include the hub hosting guide")
+	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
+	out := flag.String("out", "dist-release", "output directory of -release")
+	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*server); err != nil {
+	var err error
+	if *rel {
+		var tag string
+		tag, err = buildRelease(releaseOptions{Root: ".", Out: *out, Only: *only})
+		if err == nil {
+			fmt.Println(tag)
+		}
+	} else {
+		err = run(*server)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -259,5 +260,39 @@ func TestLivePerformerWithoutHook(t *testing.T) {
 	}
 	if called, _ := filepath.Glob(filepath.Join(bin, "called-*")); len(called) > 0 {
 		t.Errorf("the scripted live launch must not run the CLI: %v", called)
+	}
+}
+
+// AC1 (story sto_3074b2b2): satelle doctor --agents --live runs each used
+// agent's declared probe as the driver runs it: exit 0 passes, an
+// unavailable answer is unavailable, any other end fails.
+func TestLiveRunsTheDeclaredProbe(t *testing.T) {
+	bin := testutil.TempDir(t)
+	t.Setenv("PATH", bin)
+	fakeCLI(t, bin, "grok", "grok 2.0.21 (x) [unified]", "Grok Build TUI")
+	var p kernel.Process
+	p.Agents = map[string]kernel.Agent{"grok": {Harness: "grok", Family: "x", Launch: []string{"grok", "-p", "{prompt}"},
+		Probe: []string{"grok", "-p", "Answer ok."}, Unavailable: kernel.Unavailability{Output: []string{"(?i)session expired"}}}}
+	p.Workflows = map[string]kernel.Flow{"delivery": {Start: "code", Stations: map[string]kernel.Station{
+		"code": {Agent: "grok", Worktree: true, Next: "done"}, "done": {Terminal: true}}}}
+	live := scriptedLive{performer: func(pr Probe) Outcome { return Outcome{Output: []byte(ProbeLine(pr.Nonce) + "\n")} }}
+	run := func(o Outcome) (string, error) {
+		var w bytes.Buffer
+		var ran []string
+		_, err := Check(context.Background(), &w, Options{Process: p, Live: live,
+			RunProbe: func(_ context.Context, argv []string, _ time.Duration) Outcome { ran = argv; return o }})
+		if strings.Join(ran, " ") != "grok -p Answer ok." {
+			t.Errorf("the probe run: %q", ran)
+		}
+		return w.String(), err
+	}
+	if out, err := run(Outcome{Output: []byte("ok\n")}); err != nil || !strings.Contains(out, `live probe: pass: probe "grok -p Answer ok." exited 0`) {
+		t.Errorf("a passing probe: %v\n%s", err, out)
+	}
+	if out, _ := run(Outcome{Output: []byte("Your session expired\n"), Exit: 1}); !strings.Contains(out, "live probe: unavailable") {
+		t.Errorf("an unavailable probe:\n%s", out)
+	}
+	if out, err := run(Outcome{Output: []byte("boom\n"), Exit: 2}); !errors.Is(err, ErrFailed) || !strings.Contains(out, `live probe: fail: probe "grok -p Answer ok." exited 2`) {
+		t.Errorf("a failing probe: %v\n%s", err, out)
 	}
 }

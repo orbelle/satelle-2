@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -146,6 +147,9 @@ func harnessCommand(op string, args []string) error {
 		fmt.Println("Removed Satelle's claude registration (only the entries its manifest lists).")
 		return nil
 	}
+	if *binary == "" {
+		*binary = installPin()
+	}
 	if *binary != "" {
 		if err := hook.CheckPin(*binary); err != nil {
 			return fmt.Errorf("--binary: %w", err)
@@ -175,6 +179,25 @@ func harnessCommand(op string, args []string) error {
 	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
 	fmt.Println("A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
 	return nil
+}
+
+// installPin is the binary install pins when no --binary is given: a release
+// build pins itself, so a Satelle 2 installed beside a 1.x satelle (as
+// satelle-2, scripts/install.sh) is what the hooks run, never the satelle
+// found on PATH. A dev build pins nothing and the shims resolve as before
+// (pin, SATELLE_BIN, PATH).
+func installPin() string {
+	if Build != release.BuildRelease {
+		return ""
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	return self
 }
 
 // reportBinary says which binary the installed hooks will run, and warns when
