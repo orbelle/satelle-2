@@ -604,6 +604,23 @@ and satelle commit (no harness), classify, and observe.anchor, whose evidence is
 once per ID, both deduplicated from the log. The log is not served on /v1: replicas and agent sessions never pull
 it. Retention and the log in hosted stores are later stories.
 
+**Seed archive** (SPEC 7.1 decision 8, sto_039e00b0). satelle hub seed uploads one tar, at most 1 GiB (maxSeed), to
+POST /v1/seed/sha256:<hex of the archive>. Format 2, which hub seed writes, holds these entries in order:
+seed.json, exactly {"format":2}; state.json, the sealed state at the head without its events (Events null), at most
+32 MiB (maxState); events.jsonl, every event from sequence 1 to that head, oldest first, one per line: the canonical
+event above with ,"hash":"sha256:…" appended before its closing brace, then a newline; observations.jsonl, the
+observation log's bytes, present only when the factory has a log; tokens/<id> in token-file mode; blobs/<hex>. The
+parts are rendered through the factory's ledger store (its head and sealed state, then its events in pages), so any
+store renders the same bytes, and the log is copied under its lock. The import reads events.jsonl line by line,
+refusing a line that is not exactly that canonical form or does not continue the chain read so far; checks that the
+last event is the head state.json is sealed to and that the seal holds (factory.CheckSealed); writes the chain and
+state to the volume's file store; and verifies observations.jsonl's chain of line hashes and every observe.anchor
+against the line it names. Any failure names the part and its first bad line, and nothing is published. Format 1, the
+archive before format 2, has no seed.json and holds every event in state.json (so its 32 MiB limit bounds the whole
+history); the import still accepts it, and it cannot carry events.jsonl or observations.jsonl. satelle hub seed URL
+--check renders the archive without retiring the local writer or reaching the hub and reports its format, each part's
+size (tokens/ and blobs/ summed) and its head.
+
 **Replica layout** (runtime/, machine-local): replica/replica.db (SPEC 7.1 decision 7: meta, head with header,
 manifest, pinned sequences and seal, the chain index of every event, held event bodies, items in full or as stubs);
 before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head, which

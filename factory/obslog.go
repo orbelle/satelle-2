@@ -255,6 +255,36 @@ func (f *Factory) obsDir() string {
 	return ""
 }
 
+func (f *Factory) ReadObservationLog(fn func(log io.Reader, size int64) error) (bool, error) {
+	dir := f.obsDir()
+	if dir == "" {
+		return false, nil
+	}
+	l := obsLog{dir}
+	found := false
+	err := l.locked(false, func() error {
+		file, err := os.Open(l.path())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		found = true
+		return fn(io.LimitReader(file, info.Size()), info.Size())
+	})
+	return found, err
+}
+
+func ObservationLogPath(dir string) string {
+	return obsLog{filepath.Join(dir, "observations")}.path()
+}
+
 // attach gives a state read through f the observation log to fold.
 func (f *Factory) attach(s *State) *State {
 	if s != nil {

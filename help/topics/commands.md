@@ -185,6 +185,8 @@ Hub (satelle help sync)
     satelle hub seed URL [--ca FILE]               least role owner (a person) of a sign-in hub awaiting its owner: seed
                                                    with satelle login's credential
                                                    (no token files), retire the local writer, join with auth = "login"
+    satelle hub seed URL [--token-file FILE] --check  report the seed archive (format, each part's size, head);
+                                                   retires nothing and reaches no hub
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
                                                    ledger owned by the pending owner and join with auth = "login"
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub

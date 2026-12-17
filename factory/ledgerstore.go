@@ -318,6 +318,8 @@ func (f *Factory) ledger() LedgerStore {
 	return &FileStore{Dir: f.Dir}
 }
 
+func (f *Factory) LedgerStore() LedgerStore { return f.ledger() }
+
 // read runs fn on the verified State at the head, under the file store's
 // lock when the factory keeps its ledger in a file.
 func (f *Factory) read(fn func(*State) error) error {
