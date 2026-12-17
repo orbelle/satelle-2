@@ -374,6 +374,52 @@ func TestSubstrateStoryLandsAndApplies(t *testing.T) {
 	}
 }
 
+func TestAC1AnOrchestratorAgentAppliesAnItemAtItsApplyStationThroughTheCLI(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	c := newCLI(t)
+	t.Setenv("PATH", filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := filepath.Join(t.TempDir(), "reviewer")
+	if err := writeLocked(script, []byte("#!/bin/sh\nprintf '%s\\n' APPROVED\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	repo, project, root := substrateRepoWith(t, c, map[string]string{"grok": script}, func(project string) {
+		settings := filepath.Join(project, "satelle.toml")
+		writeFile(t, settings, strings.Replace(read(t, settings), `validate = "satelle validate --rev"`, `validate = "satelle validate --rev HEAD"`, 1))
+	})
+	f, err := factory.Open(filepath.Join(project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := raise(t, c, repo, "Applied by the orchestrator", "substrate")
+	tip := landStory(t, c, f, repo, project, root, id)
+	c.expect(0, repo, "principal", "add", "orc", "--kind", "agent", "--roles", "orchestrator")
+	policyRev := snapshotOf(t, project).Policy.Revision
+	code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=" + id, "CLAUDECODE=1"}, "policy", "apply", "HEAD")
+	if code != 2 || !strings.Contains(errOut, "no declared principal") {
+		t.Fatalf("an agent session with no principal: %d %s %s", code, out, errOut)
+	}
+	if snapshotOf(t, project).Policy.Revision != policyRev {
+		t.Fatal("a refused apply changed the policy")
+	}
+	code, out, errOut = c.exec(repo, "", []string{"SATELLE_ITEM=" + id, "SATELLE_PRINCIPAL=orc", "CLAUDECODE=1"}, "policy", "apply", "HEAD")
+	if code != 0 || !strings.Contains(out, tip) {
+		t.Fatalf("orchestrator apply: %d %s %s", code, out, errOut)
+	}
+	s := snapshotOf(t, project)
+	if s.Policy.Revision != tip || !s.Items[id].Done {
+		t.Fatalf("applied %s, item %+v", s.Policy.Revision, s.Items[id])
+	}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		if e := s.Events[i]; e.Operation == "policy.apply" {
+			if e.Actor != "orc" || e.ActorKind != "agent" {
+				t.Fatalf("policy apply recorded by %s (%s)", e.Actor, e.ActorKind)
+			}
+			return
+		}
+	}
+	t.Fatal("no policy.apply event")
+}
+
 // kaikakuGates are the kaikaku pack's gates beside the fixture's own.
 const kaikakuGates = `
 validate = { kind = "check", command = "validate" }

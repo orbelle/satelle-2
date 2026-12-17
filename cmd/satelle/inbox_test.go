@@ -34,7 +34,7 @@ func TestStoryNewAC2ParkListsInTheInboxAndUnparkPlaces(t *testing.T) {
 	if !strings.Contains(listed, id) || !strings.Contains(listed, "parked") {
 		t.Fatalf("story list --state inbox:\n%s", listed)
 	}
-	if _, err := stdout(t, func() error { return parkCommand(false, []string{id, "--why", "ready"}, g) }); err != nil {
+	if _, err := stdout(t, func() error { return parkCommand("unpark", []string{id, "--why", "ready"}, g) }); err != nil {
 		t.Fatal(err)
 	}
 	s, err = f.Snapshot()
@@ -97,7 +97,7 @@ func TestStoryReviseAC3AC5FromTheCommandLine(t *testing.T) {
 	if err := storyNew(context.Background(), f.Dir, project, "bob", path, ""); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "satelle story revise FILE") {
 		t.Fatalf("AC6: story new of an inbox story's file: %v", err)
 	}
-	if _, err := stdout(t, func() error { return parkCommand(false, []string{id}, g) }); err != nil {
+	if _, err := stdout(t, func() error { return parkCommand("unpark", []string{id}, g) }); err != nil {
 		t.Fatal(err)
 	}
 	again := strings.Replace(revised, "corrected", "changed after placement", 1)

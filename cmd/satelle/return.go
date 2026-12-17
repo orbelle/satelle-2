@@ -7,16 +7,10 @@ import (
 	"strings"
 )
 
-// returnCommand is satelle return ITEM --to STATION --why REASON: a person
-// with role owner moves an active, unleased item back to an earlier
-// station of its workflow's route, spending no rework round (an
-// item.return with round 0). An agent, a session (SATELLE_ITEM set), an
-// empty reason, a live lease or a station not earlier on the route is
-// refused (exit 2).
 func returnCommand(args []string, g globals) error {
 	const use = "usage: satelle return ITEM --to STATION --why REASON"
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(errors.New("return is a person's act; SATELLE_ITEM is set, so this is not an operator"))
+		return refused(errors.New("return runs outside a lease (role orchestrator or owner); SATELLE_ITEM is set, so this session works an item"))
 	}
 	var item, to, why string
 	whySet := false
@@ -57,7 +51,7 @@ func returnCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
