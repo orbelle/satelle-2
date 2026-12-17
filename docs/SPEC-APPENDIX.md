@@ -280,7 +280,7 @@ result is pass, reject or wait. A wait names its cause (quota, launch, busy, que
     version = 1
     start = "approved-prs"
     [stations]
-    approved-prs = { action = "select", select = { kind = "story", station = "approved", min = 1, max = 5,
+    approved-prs = { action = "select", select = { kind = "story", workflow = "delivery", station = "approved", min = 1, max = 5,
                      max_wait = "2h" }, lock = "member", next = "merge-candidate" }
     merge-candidate = { action = "merge", next = "integration-tests" }  # a conflict returns that story to code, no round
     integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate",

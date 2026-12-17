@@ -29,7 +29,7 @@ func upgradeRepo(t *testing.T, install string) *trainFixture {
 		}
 		return strings.Replace(release, land, `rounds = 2, next = "install" }`+"\n"+
 			`install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done" }`, 1)
-	})
+	}, nil)
 }
 
 // fakeBuild writes an executable answering "satelle version" as version.
