@@ -2,9 +2,10 @@ package kernel
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/release"
 )
 
 func currentRelease(t *testing.T) string {
@@ -13,22 +14,22 @@ func currentRelease(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^satelle-hub\.version:\s*(\S+)`).FindSubmatch(data)
-	if m == nil {
-		t.Fatal("no satelle-hub.version in .version")
+	line, err := release.ReadLine(data)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return string(m[1])
+	return line.Tag()
 }
 
 func TestAC2EveryTighteningIsAnAdvisoryBeforeTheReleaseItBecomesAnError(t *testing.T) {
-	release := currentRelease(t)
+	current := currentRelease(t)
 	seen := map[string]bool{}
 	for _, tg := range Tightenings {
 		if seen[tg.Code] {
 			t.Fatalf("tightening %s is listed twice", tg.Code)
 		}
 		seen[tg.Code] = true
-		if err := tg.Check(release); err != nil {
+		if err := tg.Check(current); err != nil {
 			t.Fatal(err)
 		}
 		d := tg.diagnostic("f.toml", "loc", "message", "consequence", "suggestion")
