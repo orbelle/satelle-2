@@ -12,6 +12,26 @@ permission prompts). A missing binary, a crash or a timeout also prints no decis
 scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
 tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence.
 
+CONSTITUTION. With an applied policy, the claude SessionStart hook gives Satelle's own lines, then the
+constitution a session of this checkout receives (satelle help constitution): the factory's, then the member's.
+The member is the story's in a story worktree, the checkout's own in a member checkout, and none in the control
+checkout. The text is the one section every driven prompt carries, read with git show at the applied revision. It
+is given again after compaction (SessionStart with source compact); a UserPromptSubmit gives it only when no
+SessionStart delivered context to that session. If the control checkout cannot be read, git show fails or the
+policy is not read within the hook's budget (3 seconds), the context says so in one line, the hook gives no
+decision and the gap is recorded (hook.gap). A member checkout is found through the factory pointer that satelle
+member add, and every story worktree made from it, leave in its Git directory (satelle-factory.json): its hooks
+give context and record the session, and judge no write.
+
+CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-start context a harness keeps (a
+number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
+about 10 KB). When Satelle's lines and the constitution together would exceed it, the hook gives a short index
+instead, naming the constitution files and satelle constitution [--member M], and records the fact (hook.gap).
+Unset means no limit: none is assumed without a measurement. satelle doctor lists, for each harness, whether its
+hooks deliver session-start context, the declared limit, the composed constitution's size for the factory and each
+member, and the headroom left for Satelle's own lines; grok, pi and cursor have no session-start hook in this
+build, and doctor says so.
+
 MODES. The claude hooks run in the applied policy's mode: [hooks.claude] mode, else the top-level mode (the most
 specific wins; observe when neither is set). In observe a write a check would refuse is recorded as would_refuse and
 nothing is printed. In enforce the same write is denied (permissionDecision deny, exit 0) and recorded as refused,
@@ -70,9 +90,11 @@ mode = "observe"
 
 [hooks.claude]
 mode = "observe"
+context_limit_bytes = 10000
 ~~~
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
+DIAGNOSTICS: a negative hooks.<harness>.context_limit_bytes is an error.
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 

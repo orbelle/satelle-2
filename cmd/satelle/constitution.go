@@ -39,8 +39,6 @@ func constitutionCommand(args []string, g globals) error {
 	return printConstitution(os.Stdout, control, s.Policy.Revision, *member)
 }
 
-// constitutionControl finds the control repository and its ledger: from
-// -dir, from the control checkout, or from a story worktree's pointer.
 func constitutionControl(g globals) (control, dir string, err error) {
 	if g.dir == "" {
 		cwd, err := os.Getwd()
@@ -50,13 +48,16 @@ func constitutionControl(g globals) (control, dir string, err error) {
 		if ptr, _, ok := worktree.ReadPointer(cwd); ok {
 			return filepath.Dir(ptr.Project), filepath.Join(ptr.Project, "runtime"), nil
 		}
+		if m, ok := memberCheckout(cwd); ok {
+			return filepath.Dir(m.project), filepath.Join(m.project, "runtime"), nil
+		}
 	}
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return "", "", err
 	}
 	if project == "" {
-		return "", "", errors.New("satelle constitution needs the control repository: run it in the repository whose .satelle/ holds satelle.toml, or in a story worktree")
+		return "", "", errors.New("satelle constitution needs the control repository: run it in the repository whose .satelle/ holds satelle.toml, in a member checkout or in a story worktree")
 	}
 	return filepath.Dir(project), dir, nil
 }
