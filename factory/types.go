@@ -137,6 +137,8 @@ type State struct {
 	// from the file store on the hub host ("" on a replica or a store that
 	// keeps no log): readers fold its lines with the chain (Observations).
 	obsDir string
+
+	unknown unknownMembers
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -193,6 +195,8 @@ type Item struct {
 	Andon *Andon `json:",omitempty"`
 	// Train is set on a release train's candidate item (train.go).
 	Train *Train `json:",omitempty"`
+
+	unknown unknownMembers
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded
