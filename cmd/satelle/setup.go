@@ -230,36 +230,38 @@ func (r *setupRun) firstLedger(s *settings) bool {
 	return true
 }
 
-var harnessSessions = []struct{ env, harness string }{{"CLAUDECODE", "claude"}}
+var markerHarness = map[string]string{"CLAUDECODE": "claude", "GEMINI_CLI": "gemini", "GROK_SESSION_ID": "grok"}
 
 func setupRunner(p *policy.Policy, fallback string) (name, kind string) {
 	if agent := cmp.Or(os.Getenv(principalEnv), os.Getenv("SATELLE_AGENT")); agent != "" {
 		return agent, kernel.KindAgent
 	}
-	for _, s := range harnessSessions {
-		if os.Getenv(s.env) == "" {
-			continue
+	marker := agentSession()
+	if marker == "" {
+		if fallback == "" {
+			return "", ""
 		}
-		var agents []string
-		if p != nil {
-			for _, name := range slices.Sorted(maps.Keys(p.Agents)) {
-				if p.Agents[name].Harness == s.harness {
-					agents = append(agents, name)
-				}
-			}
-			if declared := slices.DeleteFunc(slices.Clone(agents), func(a string) bool { return p.Principals[a].Kind != kernel.KindAgent }); len(declared) > 0 {
-				agents = declared
-			}
-		}
-		if len(agents) == 1 {
-			return agents[0], kernel.KindAgent
-		}
-		return "a " + s.harness + " session", kernel.KindAgent
+		return fallback, kernel.KindPerson
 	}
-	if fallback == "" {
-		return "", ""
+	harness, known := markerHarness[marker]
+	if !known {
+		return "an agent session (" + marker + " is set)", kernel.KindAgent
 	}
-	return fallback, kernel.KindPerson
+	var agents []string
+	if p != nil {
+		for _, name := range slices.Sorted(maps.Keys(p.Agents)) {
+			if p.Agents[name].Harness == harness {
+				agents = append(agents, name)
+			}
+		}
+		if declared := slices.DeleteFunc(slices.Clone(agents), func(a string) bool { return p.Principals[a].Kind != kernel.KindAgent }); len(declared) > 0 {
+			agents = declared
+		}
+	}
+	if len(agents) == 1 {
+		return agents[0], kernel.KindAgent
+	}
+	return "a " + harness + " session", kernel.KindAgent
 }
 
 func hostOwner(control string, p *policy.Policy, runBy, kind string) (factory.Owner, string, error) {

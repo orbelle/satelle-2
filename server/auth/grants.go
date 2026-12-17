@@ -190,27 +190,20 @@ func (s *Store) Refresh(secret string) (TokenPair, error) {
 	if !validSecret(secret, RefreshPrefix) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
-	id, ok, err := s.b.grantOf(bucketRefresh, digest(secret))
+	now := s.now().UTC()
+	r, ok, err := s.b.rotateRefresh(digest(secret), now)
 	if err != nil {
 		return TokenPair{}, err
 	}
 	if !ok {
 		return TokenPair{}, ErrUnknownRefresh
 	}
-	g, err := s.readGrant(id)
+	g, err := s.readGrant(r.Grant)
 	if errors.Is(err, ErrUnknownGrant) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
 	if err != nil {
 		return TokenPair{}, err
-	}
-	now := s.now().UTC()
-	r, ok, err := s.b.rotateRefresh(digest(secret), now)
-	if err != nil {
-		return TokenPair{}, err
-	}
-	if !ok || r.Grant != g.ID {
-		return TokenPair{}, ErrUnknownRefresh
 	}
 	if !r.Rotated.IsZero() {
 		if _, err := s.b.revokeSignIn(g.ID); err != nil {

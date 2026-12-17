@@ -56,6 +56,38 @@ func TestAC4SetupRecordsTheAgentSessionThatRanIt(t *testing.T) {
 	}
 }
 
+func TestAC4SetupRecordsEveryAgentSessionMarker(t *testing.T) {
+	for _, marker := range agentSessionMarkers {
+		t.Setenv(marker, "")
+	}
+	repo := testutil.TempDir(t)
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "Ada Lovelace"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	p := setupPolicy()
+	p.Agents["grok-gemini"] = kernel.Agent{Harness: "grok"}
+	for marker, want := range map[string]string{
+		"CLAUDECODE":      "claude",
+		"GEMINI_CLI":      "a gemini session",
+		"GROK_SESSION_ID": "grok-gemini",
+		"AI_AGENT":        "an agent session (AI_AGENT is set)",
+	} {
+		t.Run(marker, func(t *testing.T) {
+			t.Setenv(marker, "1")
+			name, kind := setupRunner(p, "ada")
+			if name != want || kind != kernel.KindAgent {
+				t.Errorf("setupRunner under %s = %q %q, want %q agent", marker, name, kind, want)
+			}
+			owner, _, err := hostOwner(repo, p, name, kind)
+			if err != nil || owner.Name != "adalovelace" {
+				t.Errorf("owner under %s: %+v %v", marker, owner, err)
+			}
+		})
+	}
+}
+
 func TestAC4NoAgentPrincipalReceivesOwner(t *testing.T) {
 	repo := testutil.TempDir(t)
 	gitIn := func(args ...string) {
