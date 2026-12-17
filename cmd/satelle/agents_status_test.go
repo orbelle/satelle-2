@@ -54,7 +54,7 @@ probe = ["agy", "-p", "Answer ok."]
 		fr.Agents[1].State != frame.AgentCooling || fr.Agents[1].Until != until || fr.Agents[1].Cause != "quota" {
 		t.Fatalf("agents: %+v", fr.Agents)
 	}
-	if out := strings.Join(tui.Render(fr, tui.View{}, 200, 0), "\n"); !strings.Contains(out, "agents: claude available, gemini cooling until "+until+" (quota)") {
+	if out := strings.Join(tui.Render(fr, tui.View{}, 80, 0), "\n"); !strings.Contains(out, "agents:\n  claude available\n  gemini cooling until "+until+" (quota)") {
 		t.Fatalf("tui:\n%s", out)
 	}
 }

@@ -172,7 +172,10 @@ func wantedAgents(p *kernel.Process, st kernel.Station) []string {
 // recoverAgents runs the probe of each of agents that is recovering on
 // this host (its cooling passed, not proved available since) and declares
 // one, at most once per cooling period per agent, recording the outcome
-// on item it at its station. It reports whether it recorded anything, so
+// on item it at its station. A caller that finds an agent's probe already
+// running for the period waits for it to end and be recorded before it
+// selects; a probe stopped by its context records nothing and leaves the
+// period unprobed. It reports whether a probe's outcome was recorded, so
 // the caller selects from a fresh snapshot.
 func (d *Driver) recoverAgents(ctx context.Context, pol *policy.Policy, s *factory.State, it *factory.Item, agents []string) bool {
 	host, _ := os.Hostname()
@@ -181,34 +184,71 @@ func (d *Driver) recoverAgents(ctx context.Context, pol *policy.Policy, s *facto
 	for _, name := range agents {
 		cooled, ok := recovering[name]
 		a := pol.Agents[name]
-		if !ok || len(a.Probe) == 0 || ctx.Err() != nil {
+		if !ok || len(a.Probe) == 0 {
 			continue
 		}
-		// One probe per cooling period: the period is named by the cooling
-		// record's end, and a probe that ran for it is not run again, even
-		// when its outcome could not be recorded.
-		period := cooled.Until + " " + cooled.Cause
-		d.mu.Lock()
-		if d.probed == nil {
-			d.probed = map[string]string{}
-		}
-		if d.probed[name] == period {
-			d.mu.Unlock()
-			continue
-		}
-		d.probed[name] = period
-		d.mu.Unlock()
-		if d.probe(ctx, a, name, cooled, it) {
+		if d.recoverAgent(ctx, a, name, cooled, it) {
 			recorded = true
 		}
 	}
 	return recorded
 }
 
+// probeRun is one cooling period's probe of an agent: done closes once it
+// has ended and its outcome is recorded (or it was stopped).
+type probeRun struct {
+	period   string
+	done     chan struct{}
+	recorded bool
+}
+
+// recoverAgent probes agent name for the cooling period cooled names, or
+// waits for the probe already running for it. It reports whether the
+// probe it ran or waited for recorded its outcome.
+func (d *Driver) recoverAgent(ctx context.Context, a kernel.Agent, name string, cooled factory.Unavailable, it *factory.Item) bool {
+	period := cooled.Until + " " + cooled.Cause
+	for ctx.Err() == nil {
+		d.mu.Lock()
+		if d.probes == nil {
+			d.probes = map[string]*probeRun{}
+		}
+		run := d.probes[name]
+		if run != nil && run.period == period {
+			d.mu.Unlock()
+			select {
+			case <-run.done:
+			case <-ctx.Done():
+				return false
+			}
+			d.mu.Lock()
+			stopped := d.probes[name] != run
+			d.mu.Unlock()
+			if stopped {
+				continue
+			}
+			return run.recorded
+		}
+		run = &probeRun{period: period, done: make(chan struct{})}
+		d.probes[name] = run
+		d.mu.Unlock()
+		recorded, stopped := d.probe(ctx, a, name, cooled, it)
+		d.mu.Lock()
+		run.recorded = recorded
+		if stopped && d.probes[name] == run {
+			delete(d.probes, name)
+		}
+		d.mu.Unlock()
+		close(run.done)
+		return recorded
+	}
+	return false
+}
+
 // probe runs agent name's probe once and records its outcome: the probe's
 // output as a blob, named by the agent.recovered or agent.unavailable
-// event it records. It reports whether it recorded one.
-func (d *Driver) probe(ctx context.Context, a kernel.Agent, name string, cooled factory.Unavailable, it *factory.Item) bool {
+// event it records. It reports whether it recorded one, and whether ctx
+// stopped it before it proved anything.
+func (d *Driver) probe(ctx context.Context, a kernel.Agent, name string, cooled factory.Unavailable, it *factory.Item) (recorded, stopped bool) {
 	timeout := d.ProbeTimeout
 	if timeout <= 0 {
 		timeout = DefaultProbeTimeout
@@ -216,7 +256,7 @@ func (d *Driver) probe(ctx context.Context, a kernel.Agent, name string, cooled 
 	d.logf("%s: probing agent %s, whose cooling (%s) ended at %s: %s", it.ID, name, cooled.Cause, cooled.Until, strings.Join(a.Probe, " "))
 	o := RunProbe(ctx, a.Probe, d.Control, timeout)
 	if ctx.Err() != nil {
-		return false // stopped mid-probe: nothing was proved either way
+		return false, true
 	}
 	output := o.Output
 	if len(output) == 0 && o.Err != nil {
@@ -235,7 +275,7 @@ func (d *Driver) probe(ctx context.Context, a kernel.Agent, name string, cooled 
 		case wrote:
 			d.logf("%s: agent %s recovered: its probe exited 0", it.ID, name)
 		}
-		return wrote
+		return wrote, false
 	}
 	cause, reset, why := probeCause(o, a, cooled, timeout)
 	u, wrote, err := d.Factory.RecordProbeUnavailable(it.ID, it.Station, factory.Unavailable{Agent: name, Cause: cause, Reset: reset,
@@ -246,5 +286,5 @@ func (d *Driver) probe(ctx context.Context, a kernel.Agent, name string, cooled 
 	case wrote:
 		d.logf("%s: agent %s still unavailable (%s): %s; it cools until %s", it.ID, name, u.Cause, why, u.Until)
 	}
-	return wrote
+	return wrote, false
 }

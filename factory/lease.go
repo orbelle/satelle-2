@@ -577,6 +577,7 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 			return fmt.Errorf("%s is not the recorded tip of %s (%q); satelle push first", short(revision), it.Git.Branch, short(it.Git.Pushed))
 		}
 		p = Presentation{Station: it.Station, Revision: revision, Base: it.Git.Base, Policy: s.Policy.Revision, By: actor, Epoch: epoch}
+		s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", it.Lease.Session, f.now(), it.ID, it.Station)
 		it.Lease = nil
 		s.recordEpoch(actor, OpPresent, it.ID, it.Station, epoch, mustJSON(map[string]any{
 			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))

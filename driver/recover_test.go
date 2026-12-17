@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -180,13 +181,75 @@ func TestAFailedProbeCoolsTheAgentAgainDoubled(t *testing.T) {
 	}
 }
 
-// AC4: a probe runs no more than once per cooling period per agent, even
-// when two stations ask for the agent at once (a sweep and a review).
+// AC4, AC1: a probe runs no more than once per cooling period per agent,
+// even when stations ask for the agent at once (a sweep and reviews), and
+// every caller returns only once the probe's outcome is recorded, so none
+// selects the agent before its probe passed, nor after it failed.
 func TestAProbeRunsOncePerCoolingPeriod(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		exit int
+	}{{"passes", 0}, {"fails", 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			f, id, clock := leasedStory(t)
+			for _, name := range []string{"gemini", "gemini-grok"} {
+				if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: []string{"developer"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := filepath.Join(t.TempDir(), "count")
+			probe := []string{"sh", "-c", `echo ran >> "$0"; sleep 0.3; exit "$1"`, count, strconv.Itoa(c.exit)}
+			pol := geminiPolicy(probe)
+			d := &Driver{Factory: f, Control: t.TempDir()}
+			u, err := f.RecordUnavailable(id, "code", factory.Unavailable{Agent: "gemini", Cause: kernel.CauseQuota}, kernel.Unavailability{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			until, _ := time.Parse(time.RFC3339, u.Until)
+			clock.Store(until.Add(time.Second).UnixMilli())
+			s := snapshot(t, f)
+			host, _ := os.Hostname()
+			st := kernel.Station{Agent: "gemini", Role: "developer", Worktree: true}
+			chosen := make(chan string, 4)
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Go(func() {
+					if !d.recoverAgents(t.Context(), pol, s, s.Items[id], []string{"gemini"}) {
+						chosen <- "nothing recorded"
+						return
+					}
+					fresh, err := f.Snapshot()
+					if err != nil {
+						chosen <- err.Error()
+						return
+					}
+					chosen <- SelectItem(&pol.Process, fresh, fresh.Items[id], st, nil, everything, fresh.Cooling(host, f.Now())).Chosen
+				})
+			}
+			wg.Wait()
+			close(chosen)
+			want := map[int]string{0: "gemini", 1: "gemini-grok"}[c.exit]
+			for got := range chosen {
+				if got != want {
+					t.Fatalf("a caller selected %q, want %q", got, want)
+				}
+			}
+			recovered := len(recoveredEvents(snapshot(t, f), "gemini"))
+			if n := probeCount(t, count); n != 1 || recovered != 1-c.exit {
+				t.Fatalf("%d probe runs, %d recoveries", n, recovered)
+			}
+		})
+	}
+}
+
+// AC4: a probe stopped by its context records nothing and leaves the
+// cooling period unprobed, so the next station that wants the agent runs
+// it again; a caller waiting on it is released when its own context ends.
+func TestAStoppedProbeLeavesThePeriodUnprobed(t *testing.T) {
 	f, id, clock := leasedStory(t)
 	count := filepath.Join(t.TempDir(), "count")
-	probe := []string{"sh", "-c", `echo ran >> "$0"; sleep 0.3; exit 0`, count}
-	pol := geminiPolicy(probe)
+	slow := []string{"sh", "-c", `echo ran >> "$0"; sleep 30`, count}
+	pol := geminiPolicy(slow)
 	d := &Driver{Factory: f, Control: t.TempDir()}
 	u, err := f.RecordUnavailable(id, "code", factory.Unavailable{Agent: "gemini", Cause: kernel.CauseQuota}, kernel.Unavailability{})
 	if err != nil {
@@ -195,13 +258,31 @@ func TestAProbeRunsOncePerCoolingPeriod(t *testing.T) {
 	until, _ := time.Parse(time.RFC3339, u.Until)
 	clock.Store(until.Add(time.Second).UnixMilli())
 	s := snapshot(t, f)
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() { d.recoverAgents(t.Context(), pol, s, s.Items[id], []string{"gemini"}) })
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan bool)
+	go func() { stopped <- d.recoverAgents(ctx, pol, s, s.Items[id], []string{"gemini"}) }()
+	waitFor(t, "the probe to start", func() bool { return probeCount(t, count) == 1 })
+	waitCtx, waitCancel := context.WithCancel(t.Context())
+	waited := make(chan bool)
+	go func() { waited <- d.recoverAgents(waitCtx, pol, s, s.Items[id], []string{"gemini"}) }()
+	waitCancel()
+	if <-waited {
+		t.Fatal("a released waiter reported a recorded outcome")
 	}
-	wg.Wait()
-	if n := probeCount(t, count); n != 1 || len(recoveredEvents(snapshot(t, f), "gemini")) != 1 {
-		t.Fatalf("%d probe runs, %d recoveries", n, len(recoveredEvents(snapshot(t, f), "gemini")))
+	cancel()
+	if <-stopped {
+		t.Fatal("a stopped probe recorded an outcome")
+	}
+	fresh := snapshot(t, f)
+	if n := len(fresh.Events); n != len(s.Events) {
+		t.Fatalf("a stopped probe recorded %d events", n-len(s.Events))
+	}
+	pol.Agents["gemini"] = geminiPolicy(countingProbe(count, "ok", 0)).Agents["gemini"]
+	if !d.recoverAgents(t.Context(), pol, fresh, fresh.Items[id], []string{"gemini"}) || probeCount(t, count) != 2 {
+		t.Fatalf("the period was not probed again (%d runs)", probeCount(t, count))
+	}
+	if len(recoveredEvents(snapshot(t, f), "gemini")) != 1 {
+		t.Fatal("the second probe recorded no recovery")
 	}
 }
 

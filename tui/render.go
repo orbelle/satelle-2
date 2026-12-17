@@ -109,9 +109,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
-	if len(f.Agents) > 0 {
-		lines = append(lines, agentsLine(f.Agents))
-	}
+	lines = append(lines, agentsLines(f.Agents)...)
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
 	}
@@ -236,12 +234,16 @@ func backupsLine(bs []frame.Backup) string {
 	return "backups in use: " + strings.Join(parts, ", ")
 }
 
-// agentsLine shows each agent's availability (SPEC 22.3 decision 5):
-// available (recovering once its cooling has passed, until its probe or
-// next launch proves it), cooling until T with its cause, or in use as a
-// backup for another agent with the items it serves; a paid one says so.
-func agentsLine(as []frame.Agent) string {
-	var parts []string
+// agentsLines shows each agent's availability on a line of its own, so
+// every agent stays visible at any width (SPEC 22.3 decision 5): available
+// (recovering once its cooling has passed, until its probe or next launch
+// proves it), cooling until T with its cause, or in use as a backup for
+// another agent with the items it serves; a paid one says so.
+func agentsLines(as []frame.Agent) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	out := []string{"agents:"}
 	for _, a := range as {
 		name := a.Agent
 		if a.Spend != "" {
@@ -249,18 +251,18 @@ func agentsLine(as []frame.Agent) string {
 		}
 		switch a.State {
 		case frame.AgentCooling:
-			parts = append(parts, fmt.Sprintf("%s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
+			out = append(out, fmt.Sprintf("  %s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
 		case frame.AgentBackup:
-			parts = append(parts, fmt.Sprintf("%s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
+			out = append(out, fmt.Sprintf("  %s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
 		default:
 			if a.Recovering {
-				parts = append(parts, name+" available (recovering)")
+				out = append(out, "  "+name+" available (recovering)")
 			} else {
-				parts = append(parts, name+" available")
+				out = append(out, "  "+name+" available")
 			}
 		}
 	}
-	return "agents: " + strings.Join(parts, ", ")
+	return out
 }
 
 // counts is the summary line: active work first, then the totals that stand

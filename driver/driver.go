@@ -92,8 +92,8 @@ type Driver struct {
 	ProbeTimeout time.Duration
 
 	mu            sync.Mutex
-	probed        map[string]string // agent -> the cooling period its probe last ran for
-	settings      kernel.Driver     // the [driver] table the last sweep applied
+	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
+	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed

@@ -107,12 +107,16 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     agent.unavailable with role probe (the cause read as a launch's: SATELLE-WAIT, exit 75, a program that
     cannot run or the unavailable output patterns, else the cause it cooled under) and it cools again with
     its cooldown doubled. Either way the probe's output is a blob named by the event, and a probe runs at
-    most once per cooling period per agent. Without a probe its next real launch is the test: its session
-    binding, or its verdict as a reviewer, records agent.recovered (by launch). agent.recovered ends the
-    doubling. Every selection tries the primary first, so the next station or round goes back to it; a
-    session running on a backup is never interrupted. status --json (agents) and tui show each agent as
-    available (recovering while its probe or next launch is due), cooling until T (cause), or backup for X
-    with the items it serves. validate errors on a probe whose first element is empty.
+    most once per cooling period per agent: a station that wants the agent while its probe runs waits for
+    the outcome before it selects, and a probe stopped with the driver records nothing, so it runs again.
+    The cooling that must pass is the longest one recorded, as status shows it. Without a probe its next
+    real launch is the test: its session binding, its satelle done, or its verdict as a reviewer, records
+    agent.recovered (by launch); only agent.recovered ends a recovery, and one recorded on another host
+    does not end a host-scoped cooling. agent.recovered ends the doubling. Every selection tries the
+    primary first, so the next station or round goes back to it; a session running on a backup is never
+    interrupted. status --json (agents) and tui show each agent, one per line, as available (recovering
+    while its probe or next launch is due), cooling until T (cause), or backup for X with the items it
+    serves. validate errors on a probe whose first element is empty.
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.

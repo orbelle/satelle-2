@@ -3,7 +3,6 @@ package factory
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -13,8 +12,8 @@ import (
 // no work until its reset or cooldown passes. Then it is recovering: if it
 // declares a probe, the driver runs it once and records agent.recovered or
 // cools it again (agent.unavailable, the cooldown doubled); without one,
-// its next real launch is the test, and a session of it that binds, or a
-// verdict it gives as a reviewer, records agent.recovered.
+// its next real launch is the test, and a session of it that binds or
+// presents, or a verdict it gives as a reviewer, records agent.recovered.
 
 // OpRecovered records that an agent whose cooling had passed proved
 // available again: by its probe, or by a real launch.
@@ -24,7 +23,8 @@ const OpRecovered = "agent.recovered"
 type Recovered struct {
 	Agent string `json:"agent"`
 	// By is "probe" (its declared probe exited 0) or "launch" (its next
-	// real launch: a session that bound, or a reviewer's verdict).
+	// real launch: a session that bound or presented, or a reviewer's
+	// verdict).
 	By string `json:"by"`
 	// Cause and Until are those of the cooling it ends.
 	Cause string `json:"cause,omitempty"`
@@ -52,16 +52,18 @@ const (
 const ProbeRole = "probe"
 
 // Recovering maps each agent whose cooling has passed at now, as seen from
-// host, and that has not proved available since, to the unavailable record
-// it cooled under: such an agent is offered work again, but its probe runs
-// first, or its next real launch is the test. A record of scope host
-// counts only on its host; agent.recovered, a session of the agent that
-// bound, presented or ended other than unavailable, or a verdict it gave,
-// after the record ends the recovery.
+// host, and that has not proved available since, to the record it cooled
+// under (the one cooling longest since it last proved available), while
+// Cooling holds none for it: such an agent is offered work again, but its
+// probe runs first, or its next real launch is the test. A record of scope
+// host counts only on its host. Only agent.recovered (by probe, or by a
+// launch that bound, presented or gave a verdict) after the latest record
+// that counts ends the recovery, and one from another host ends a
+// host-scoped cooling only where it counts.
 func (s *State) Recovering(host string, now time.Time) map[string]Unavailable {
-	last := map[string]Unavailable{} // the latest cooling record of each agent that counts here
+	longest := map[string]Unavailable{}
 	settled := map[string]bool{}
-	mine := func(principal string) string { return strings.TrimPrefix(principal, "agent:") }
+	hostScoped := map[string]bool{}
 	for _, e := range s.Events {
 		switch e.Operation {
 		case OpUnavailable, OpJudgeUnavailable:
@@ -69,42 +71,43 @@ func (s *State) Recovering(host string, now time.Time) map[string]Unavailable {
 			if !ok || !Cools(u.Cause) || u.Scope == ScopeHost && u.Host != "" && host != "" && u.Host != host {
 				continue
 			}
-			last[u.Agent], settled[u.Agent] = u, false
+			until, err := time.Parse(time.RFC3339, u.Until)
+			if err != nil {
+				continue
+			}
+			if settled[u.Agent] {
+				settled[u.Agent], hostScoped[u.Agent] = false, false
+				delete(longest, u.Agent)
+			}
+			hostScoped[u.Agent] = hostScoped[u.Agent] || u.Scope == ScopeHost
+			if prev, ok := longest[u.Agent]; ok {
+				if p, err := time.Parse(time.RFC3339, prev.Until); err == nil && !until.After(p) {
+					continue
+				}
+			}
+			longest[u.Agent] = u
 		case OpRecovered:
 			var r Recovered
 			if json.Unmarshal([]byte(e.Evidence), &r) != nil {
 				continue
 			}
-			if u, ok := last[r.Agent]; ok && (u.Scope != ScopeHost || r.Host == "" || host == "" || r.Host == host) {
-				settled[r.Agent] = true
-			}
-		case OpBind, OpLapse:
-			var ev struct{ Holder, Cause string }
-			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Holder != "" && ev.Cause != LapseUnavailable {
-				settled[mine(ev.Holder)] = true
-			}
-		case OpPresent:
-			settled[mine(e.Actor)] = true
-		case OpGateResult:
-			var r CheckResult
-			if json.Unmarshal([]byte(e.Evidence), &r) != nil {
+			if _, ok := longest[r.Agent]; !ok {
 				continue
 			}
-			for _, a := range r.Reviews {
-				if !a.Reused && (a.Result == "pass" || a.Result == "reject") {
-					settled[a.Agent] = true
-				}
+			if !hostScoped[r.Agent] || r.Host == "" || host == "" || r.Host == host {
+				settled[r.Agent] = true
 			}
 		}
 	}
+	cooling := s.Cooling(host, now)
 	out := map[string]Unavailable{}
-	for agent, u := range last {
-		if settled[agent] {
+	for agent, u := range longest {
+		if _, still := cooling[agent]; still || settled[agent] {
 			continue
 		}
 		until, err := time.Parse(time.RFC3339, u.Until)
 		if err != nil || until.After(now) {
-			continue // still cooling (Cooling), or a record with no end
+			continue
 		}
 		out[agent] = u
 	}
