@@ -184,7 +184,7 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 			return fmt.Errorf("--binary: %w", err)
 		}
 	}
-	pol, _, err := harnessPolicy(root)
+	pol, rev, err := harnessPolicy(root)
 	if err != nil {
 		return err
 	}
@@ -193,8 +193,12 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 			return errors.New("no applied policy, so no harness is required yet: satelle install --harness claude registers the claude hooks of a blank install")
 		}
 		for _, h := range named {
-			if hh, _ := kernel.LookupHarness(h); !hh.Built() {
+			hh, _ := kernel.LookupHarness(h)
+			if !hh.Built() {
 				return fmt.Errorf("harness %s: this build cannot configure it yet; %s adds it", h, hh.Orchestrator.Pending)
+			}
+			if !hh.Hooks {
+				return fmt.Errorf("harness %s: Satelle generates only its orchestrator rules, from an applied policy, and none is applied here: apply the factory's policy, then run satelle install --harness %s", h, h)
 			}
 		}
 		return installClaude(w, root, *binary)
@@ -225,11 +229,81 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 			fmt.Fprintf(w, "harness %s: required, but this build cannot configure it yet; %s adds it\n", h, hh.Orchestrator.Pending)
 			continue
 		}
+		if !hh.Hooks {
+			if err := installOrchestrator(w, root, pol, rev, h); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := installClaude(w, root, *binary); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func installOrchestrator(w io.Writer, root string, pol *policy.Policy, rev, harness string) error {
+	if rev == worktreePolicy || pol.Revision == "" {
+		fmt.Fprintf(w, "harness %s: Satelle generates its orchestrator rules only for an applied revision, in the control checkout; nothing written here\n", harness)
+		return nil
+	}
+	path, err := hook.OrchestratorSettingsFor(root, pol, harness)
+	if err != nil {
+		return fmt.Errorf("harness %s: %w", harness, err)
+	}
+	fmt.Fprintf(w, "Orchestrator rules for %s: %s. Start the factory's orchestrator on %s with:\n  satelle orchestrate --harness %s\n(it runs %s in this checkout)\n", harness, path, harness, harness, orchestratorLine(harness, path))
+	reportUnenforced(w, harness)
+	return nil
+}
+
+func orchestratorLine(harness, path string) string {
+	switch harness {
+	case "agy":
+		return "agy --settings " + path + " --mode auto --prompt-interactive CONTEXT"
+	case "grok":
+		return "grok --permission-mode auto with a --deny and an --allow for each rule in " + path + " and --rules with its rules text"
+	}
+	return harness
+}
+
+func reportUnenforced(w io.Writer, harness string) {
+	h, _ := kernel.LookupHarness(harness)
+	for _, e := range h.Unenforced() {
+		fmt.Fprintf(w, "harness %s: unenforced until its pre-action hook exists: %s (never-list: %s)\n", harness, e.Gap, e.Prose)
+	}
+}
+
+func reportOrchestratorHost(w io.Writer, root, harness, version string) {
+	reportUnenforced(w, harness)
+	for _, wide := range hook.WideningSettings(root, harness) {
+		fmt.Fprintf(w, "harness %s: %s\n", harness, wide)
+	}
+	if harness == "grok" {
+		home, _ := os.UserHomeDir()
+		for _, line := range hook.GrokModeWarnings(root, home, version) {
+			fmt.Fprintf(w, "harness grok: %s\n", line)
+		}
+	}
+}
+
+func regenerateOrchestrators(root, rev string, w io.Writer) {
+	pol, err := policy.Load(root, rev)
+	if err != nil {
+		return
+	}
+	for _, name := range pol.RequiredHarnesses() {
+		h, ok := kernel.LookupHarness(name)
+		if !ok || !h.Built() || h.Hooks {
+			continue
+		}
+		path, err := hook.OrchestratorSettingsFor(root, pol, name)
+		if err != nil {
+			fmt.Fprintf(w, "warning: the policy is applied, but the %s orchestrator rules were not written: %v; run satelle install --harness %s\n", name, err, name)
+			continue
+		}
+		fmt.Fprintf(w, "wrote the %s orchestrator rules %s (start it with satelle orchestrate --harness %s)\n", name, path, name)
+		reportUnenforced(w, name)
+	}
 }
 
 func orNoneList(list []string) string {
@@ -319,8 +393,8 @@ func uninstallHarnesses(w io.Writer, root string, named []string) error {
 		return errors.New("no Satelle configuration to remove (no .satelle/harness/claude.manifest)")
 	}
 	for _, h := range named {
-		if hh, _ := kernel.LookupHarness(h); !hh.Built() {
-			fmt.Fprintf(w, "harness %s: Satelle writes no configuration for it in this build; nothing to remove\n", h)
+		if hh, _ := kernel.LookupHarness(h); !hh.Built() || !hh.Hooks {
+			fmt.Fprintf(w, "harness %s: Satelle writes no repository configuration for it in this build; nothing to remove\n", h)
 			continue
 		}
 		if err := hook.Uninstall(installOptions(root)); err != nil {

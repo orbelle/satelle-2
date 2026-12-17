@@ -26,7 +26,7 @@ func orchestrateCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	cmd, err := orchestrator(cwd, args)
+	cmd, err := orchestrator(cwd, args, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func orchestrateCommand(args []string) error {
 	return nil
 }
 
-func orchestrator(cwd string, args []string) (*exec.Cmd, error) {
+func orchestrator(cwd string, args []string, w io.Writer) (*exec.Cmd, error) {
 	fs := flag.NewFlagSet("orchestrate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	name := fs.String("harness", "", "the harness to start the orchestrator on")
@@ -93,18 +93,22 @@ func orchestrator(cwd string, args []string) (*exec.Cmd, error) {
 		return nil, fmt.Errorf("harness %s: this build has no orchestrator rendering for it yet; %s adds it", harness, h.Orchestrator.Pending)
 	}
 	program := pol.HarnessProgram(harness)
-	if cli := agentcheck.CheckCLI(context.Background(), harness, program, nil); cli.Problem != "" {
+	cli := agentcheck.CheckCLI(context.Background(), harness, program, nil)
+	if cli.Problem != "" {
 		return nil, fmt.Errorf("%s; Satelle installs no CLI", cli.Line())
 	}
-	state, path := hook.OrchestratorState(root, pol)
+	state, path := hook.OrchestratorStateFor(root, pol, harness)
 	if state != hook.SettingsCurrent {
 		return nil, fmt.Errorf("the orchestrator settings %s are %s for the applied revision %s: run satelle install", path, state, short(rev))
 	}
-	argv := []string{program}
-	for _, a := range h.Orchestrator.Args {
-		argv = append(argv, strings.ReplaceAll(a, "{settings}", path))
+	args, err = hook.OrchestratorArgs(root, pol, harness)
+	if err != nil {
+		return nil, err
 	}
-	argv = append(argv, extra...)
+	if !h.Hooks {
+		reportOrchestratorHost(w, root, harness, cli.Version)
+	}
+	argv := append(append([]string{program}, args...), extra...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(),

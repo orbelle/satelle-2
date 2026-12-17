@@ -759,6 +759,10 @@ nothing), removed on uninstall by manifest match only, and bounded (40 allow ent
 naming the station). Nothing is merged across repositories. The fixed never-list is not derived from policy: force push (also +refspec); pushing main (permissions.deny and hard_deny, unconditional: landing merges a pull request, never pushes main); merging into main at a station that names the command (soft_deny prose, since a permission rule cannot name a station); bypassing branch protection; production targets and
 unnamed deploys; deleting remotes or cloud resources; secrets; approving as a person. A station command matching the never-list fails generation, naming the station. Project permissions.allow takes effect only once the user has trusted the workspace (deny applies at once), so allow entries are inert in an untrusted checkout; doctor says so. Other harnesses (A.9): agy
 permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook alone refuses the never-list there.
+For the orchestrator only, agy and Grok get rules in their own mechanism (amended 2026-12-18, sto_f9208b0f): an agy
+settings file of permissions allow and deny, and Grok --deny, --allow and --rules flags, each holding the never-list
+as rules where the CLI's syntax can express it; the entries it cannot are named as unenforced on that CLI until its
+pre-action hook exists.
 doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
 whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
 
