@@ -578,10 +578,7 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
-			c.State, c.Waiting = "waiting", it.CheckWait.Cause
-			if it.CheckWait.Gate != "" {
-				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
-			}
+			c.State, c.Waiting = "waiting", it.CheckWait.Reason()
 			if c.Probing != "" {
 				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
 			}

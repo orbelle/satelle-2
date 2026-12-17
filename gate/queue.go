@@ -241,7 +241,7 @@ func AcquireSlot(ctx context.Context, resource string, capacity int, t Ticket, w
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	capacity = kernel.Gate{Capacity: capacity}.Slots()
+	capacity = kernel.SlotsFor(capacity)
 	q := slotQueue(path, capacity)
 	if err := os.MkdirAll(q.dir, 0700); err != nil {
 		return nil, err
@@ -841,7 +841,7 @@ func SlotHolders(ctx context.Context, resource string, capacity int) ([]Holder, 
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	q := slotQueue(path, kernel.Gate{Capacity: capacity}.Slots())
+	q := slotQueue(path, kernel.SlotsFor(capacity))
 	var held []Holder
 	err = q.locked(context.Background(), func() (err error) {
 		held, err = q.busy()

@@ -267,14 +267,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 			out = append(out, diagnostic(gateFile, loc+".resource", fmt.Sprintf("invalid resource %q", g.Resource), "the check cannot name its host slot", "use a non-blank name without path separators, such as go-test"))
 		}
 	}
-	if g.Capacity != 0 {
+	if g.Capacity != nil {
 		switch {
 		case g.Kind != "check" || g.Builtin != "" || g.Command == "":
 			out = append(out, diagnostic(gateFile, loc+".capacity", "capacity on a gate that takes no slot", "only command checks queue on a check slot, so the capacity would admit nothing", "remove capacity, or set it on a command check that names a resource"))
 		case g.Resource == "":
 			out = append(out, diagnostic(gateFile, loc+".capacity", "capacity without a resource", "the default host check slot admits one run, so the capacity would be ignored", "name the slot with resource = \"NAME\" beside capacity, such as resource = \"go-test\""))
-		case g.Capacity < 1 || g.Capacity > MaxCapacity:
-			out = append(out, diagnostic(gateFile, loc+".capacity", fmt.Sprintf("capacity %d is out of range", g.Capacity), "the resource cannot size its host slots", fmt.Sprintf("use a capacity from 1 to %d", MaxCapacity)))
+		case *g.Capacity < 1 || *g.Capacity > MaxCapacity:
+			out = append(out, diagnostic(gateFile, loc+".capacity", fmt.Sprintf("capacity %d is out of range", *g.Capacity), "the resource cannot size its host slots", fmt.Sprintf("use a capacity from 1 to %d", MaxCapacity)))
 		}
 	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {

@@ -349,9 +349,9 @@ type Gate struct {
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
 	// Capacity is how many runs of the gates sharing Resource proceed at once
-	// on one host (1 to MaxCapacity). Zero is one, as for a resource that
-	// declares none.
-	Capacity int `json:",omitempty"`
+	// on one host (1 to MaxCapacity). Nil is one, as for a resource that
+	// declares none; a declared value outside the range fails validation.
+	Capacity *int `json:",omitempty"`
 }
 
 // MaxCapacity bounds a check resource's declared capacity.
@@ -360,7 +360,16 @@ const MaxCapacity = 16
 // Slots is how many runs g's resource admits at once: its capacity, one
 // when it declares none.
 func (g Gate) Slots() int {
-	return min(max(g.Capacity, 1), MaxCapacity)
+	if g.Capacity == nil {
+		return 1
+	}
+	return SlotsFor(*g.Capacity)
+}
+
+// SlotsFor bounds a capacity to the slots a resource may admit: 1 to
+// MaxCapacity.
+func SlotsFor(capacity int) int {
+	return min(max(capacity, 1), MaxCapacity)
 }
 
 type RequestDeclarations struct {

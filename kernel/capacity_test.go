@@ -24,19 +24,26 @@ func capacityErrors(p Process) []Diagnostic {
 	return out
 }
 
+func capacity(n int) *int {
+	return &n
+}
+
 func TestAC1GateSlotsAreItsCapacityOrOne(t *testing.T) {
+	if got := (Gate{}).Slots(); got != 1 {
+		t.Errorf("AC1: no capacity gives %d slots, want 1", got)
+	}
 	for _, tc := range []struct {
 		capacity, want int
 	}{{0, 1}, {1, 1}, {4, 4}, {16, 16}, {17, MaxCapacity}, {-3, 1}} {
-		if got := (Gate{Capacity: tc.capacity}).Slots(); got != tc.want {
+		if got := (Gate{Capacity: capacity(tc.capacity)}).Slots(); got != tc.want {
 			t.Errorf("AC1: capacity %d gives %d slots, want %d", tc.capacity, got, tc.want)
 		}
 	}
 	p := capacityProcess(map[string]Gate{
-		"unit":   {Kind: "check", Command: "test", Resource: "go-test", Capacity: 4},
-		"lint":   {Kind: "check", Command: "lint", Resource: "go-test", Capacity: 4},
+		"unit":   {Kind: "check", Command: "test", Resource: "go-test", Capacity: capacity(4)},
+		"lint":   {Kind: "check", Command: "lint", Resource: "go-test", Capacity: capacity(4)},
 		"single": {Kind: "check", Command: "test", Resource: "pr"},
-		"top":    {Kind: "check", Command: "test", Resource: "top", Capacity: 16},
+		"top":    {Kind: "check", Command: "test", Resource: "top", Capacity: capacity(16)},
 	})
 	if ds := capacityErrors(p); len(ds) != 0 {
 		t.Fatalf("AC1: valid capacities refused: %+v", ds)
@@ -45,9 +52,9 @@ func TestAC1GateSlotsAreItsCapacityOrOne(t *testing.T) {
 
 func TestAC2GatesSharingAResourceWithDifferentCapacitiesFailValidation(t *testing.T) {
 	for _, gates := range []map[string]Gate{
-		{"unit": {Kind: "check", Command: "test", Resource: "go-test", Capacity: 4},
-			"update": {Kind: "check", Command: "lint", Resource: "go-test", Capacity: 2}},
-		{"unit": {Kind: "check", Command: "test", Resource: "go-test", Capacity: 4},
+		{"unit": {Kind: "check", Command: "test", Resource: "go-test", Capacity: capacity(4)},
+			"update": {Kind: "check", Command: "lint", Resource: "go-test", Capacity: capacity(2)}},
+		{"unit": {Kind: "check", Command: "test", Resource: "go-test", Capacity: capacity(4)},
 			"update": {Kind: "check", Command: "lint", Resource: "go-test"}},
 	} {
 		ds := capacityErrors(capacityProcess(gates))
@@ -60,7 +67,7 @@ func TestAC2GatesSharingAResourceWithDifferentCapacitiesFailValidation(t *testin
 		}
 	}
 	same := capacityProcess(map[string]Gate{
-		"unit":   {Kind: "check", Command: "test", Resource: "go-test", Capacity: 1},
+		"unit":   {Kind: "check", Command: "test", Resource: "go-test", Capacity: capacity(1)},
 		"update": {Kind: "check", Command: "lint", Resource: "go-test"},
 	})
 	if ds := capacityErrors(same); len(ds) != 0 {
@@ -70,21 +77,24 @@ func TestAC2GatesSharingAResourceWithDifferentCapacitiesFailValidation(t *testin
 
 func TestAC3CapacityWithoutAResourceOrOffACommandCheckFailsWithARepairHint(t *testing.T) {
 	for _, g := range []Gate{
-		{Kind: "check", Command: "test", Capacity: 2},
-		{Kind: "check", Builtin: "scope", Resource: "r", Capacity: 2},
-		{Kind: "check", Builtin: "fields", Shape: true, Capacity: 2},
-		{Kind: "judge", Skill: "review", Roster: "review", Capacity: 2},
-		{Kind: "approval", Role: "reviewer", Resource: "r", Capacity: 2},
-		{Kind: "word", Role: "owner", Capacity: 2},
-		{Kind: "check", Command: "test", Resource: "r", Capacity: 17},
-		{Kind: "check", Command: "test", Resource: "r", Capacity: -1},
+		{Kind: "check", Command: "test", Capacity: capacity(2)},
+		{Kind: "check", Builtin: "scope", Resource: "r", Capacity: capacity(2)},
+		{Kind: "check", Builtin: "fields", Shape: true, Capacity: capacity(2)},
+		{Kind: "judge", Skill: "review", Roster: "review", Capacity: capacity(2)},
+		{Kind: "approval", Role: "reviewer", Resource: "r", Capacity: capacity(2)},
+		{Kind: "word", Role: "owner", Capacity: capacity(2)},
+		{Kind: "check", Command: "test", Resource: "r", Capacity: capacity(17)},
+		{Kind: "check", Command: "test", Resource: "r", Capacity: capacity(-1)},
+		{Kind: "check", Command: "test", Resource: "r", Capacity: capacity(0)},
+		{Kind: "check", Command: "test", Capacity: capacity(0)},
+		{Kind: "judge", Skill: "review", Roster: "review", Capacity: capacity(0)},
 	} {
 		ds := capacityErrors(capacityProcess(map[string]Gate{"g": g}))
 		if len(ds) != 1 || ds[0].Location != "gates.g.capacity" || ds[0].Suggestion == "" || ds[0].Consequence == "" {
 			t.Errorf("AC3: %+v: want one error at gates.g.capacity with a repair hint, got %+v", g, ds)
 		}
 	}
-	ds := capacityErrors(capacityProcess(map[string]Gate{"g": {Kind: "check", Command: "test", Capacity: 2}}))
+	ds := capacityErrors(capacityProcess(map[string]Gate{"g": {Kind: "check", Command: "test", Capacity: capacity(2)}}))
 	if len(ds) == 1 && !strings.Contains(ds[0].Suggestion, "resource") {
 		t.Errorf("AC3: the hint for capacity without a resource does not say to name one: %+v", ds[0])
 	}

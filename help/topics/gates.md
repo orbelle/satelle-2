@@ -21,7 +21,7 @@ private directory, read from the control repository's Git objects and removed af
 
 FORMAT (.satelle/gates.toml)
 
-    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource
+    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, capacity
 
 EXAMPLE: a story-shape check at intake, a unit check, and an approval by a reviewer agent.
 

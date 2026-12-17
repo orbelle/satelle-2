@@ -355,3 +355,17 @@ func TestAC4StatusGivesAQueueWaitsResourceAndBusySlotsWhole(t *testing.T) {
 		t.Fatalf("a wait that fits its line is repeated:\n%s", out)
 	}
 }
+
+func TestAC4StatusGivesAQueueWaitingCandidatesResourceAndBusySlotsWhole(t *testing.T) {
+	f := fixture()
+	f.Candidates = []frame.Candidate{{ID: "cnd_1a2b3c4d", Member: "self", Workflow: "release", Station: "integration-tests", State: "waiting",
+		Waiting: "integration: queue on go-test, 4 of 4 slots busy"}}
+	out := strings.Join(Render(f, View{}, 80, 0), "\n")
+	if !strings.Contains(out, "\n    waits: integration: queue on go-test, 4 of 4 slots busy") {
+		t.Fatalf("AC4: status lacks the candidate's whole queue wait:\n%s", out)
+	}
+	f.Candidates[0].Waiting = "queue"
+	if out := strings.Join(Render(f, View{}, 80, 0), "\n"); strings.Contains(out, "waits:") {
+		t.Fatalf("a candidate wait that fits its line is repeated:\n%s", out)
+	}
+}

@@ -409,6 +409,8 @@ func storyLine(s frame.Story) string {
 // candidateLines lists the unfinished release candidates below the
 // stories: each with its station, state, stories and revision, and a held
 // one's cause and reason, so an unattended train is never invisible.
+const candidateWaitClip = 24
+
 func candidateLines(cs []frame.Candidate, width int) []string {
 	if len(cs) == 0 {
 		return nil
@@ -424,9 +426,12 @@ func candidateLines(cs []frame.Candidate, width int) []string {
 		case c.Holder != "":
 			line += " " + clip(c.Holder, 12)
 		case c.Waiting != "":
-			line += " " + clip(c.Waiting, 24)
+			line += " " + clip(c.Waiting, candidateWaitClip)
 		}
 		lines = append(lines, line)
+		if c.Holder == "" && c.Waiting != "" && clip(c.Waiting, candidateWaitClip) != clean(c.Waiting) {
+			lines = append(lines, wrap("    waits: "+c.Waiting, width)...)
+		}
 		if len(c.Stories) > 0 {
 			lines = append(lines, wrap("    carries "+strings.Join(c.Stories, " "), width)...)
 		}

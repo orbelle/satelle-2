@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -177,7 +178,8 @@ func TestAC4AQueueWaitNamesTheResourceAndItsBusySlots(t *testing.T) {
 	QueueWait = 60 * time.Millisecond
 	t.Cleanup(func() { QueueWait = prev })
 	f := &factory.Factory{Dir: t.TempDir()}
-	def := kernel.Gate{Kind: "check", Command: "test", Resource: "go-test", Capacity: 2}
+	capacity := 2
+	def := kernel.Gate{Kind: "check", Command: "test", Resource: "go-test", Capacity: &capacity}
 	results, err := executeSuite(ctx, f, "", &factory.Item{}, []check{{name: "unit", definition: def}}, factory.CheckResult{Result: "pass"})
 	if err != nil {
 		t.Fatal(err)
@@ -201,14 +203,18 @@ const holdSlotsEnv = "SATELLE_TEST_HOLD_SLOTS"
 func TestAC5ASlotWhoseHolderIsKilledIsFreeForTheNextSweep(t *testing.T) {
 	if dir := os.Getenv(holdSlotsEnv); dir != "" {
 		ctx := WithSlotDir(context.Background(), dir)
+		var slots []*os.File
 		for range 2 {
-			if _, err := AcquireSlot(ctx, "go-test", 2, Ticket{Key: "sto_killed@rev"}, 5*time.Second); err != nil {
+			slot, err := AcquireSlot(ctx, "go-test", 2, Ticket{Key: "sto_killed@rev"}, 5*time.Second)
+			if err != nil {
 				os.Stdout.WriteString("failed: " + err.Error() + "\n")
 				os.Exit(1)
 			}
+			slots = append(slots, slot)
 		}
 		os.Stdout.WriteString("held\n")
 		time.Sleep(time.Hour)
+		runtime.KeepAlive(slots)
 		os.Exit(0)
 	}
 	dir := t.TempDir()

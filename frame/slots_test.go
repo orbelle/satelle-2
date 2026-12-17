@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -44,4 +45,27 @@ func TestAC4AQueueWaitingStoryNamesItsResourceAndBusySlots(t *testing.T) {
 		return
 	}
 	t.Fatal("AC4: the story is not in the frame")
+}
+
+func TestAC4AQueueWaitingCandidateNamesItsResourceAndBusySlots(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Items["cnd_aaaaaaaa"] = &factory.Item{ID: "cnd_aaaaaaaa", Kind: "candidate", Member: "self", Workflow: "release", Station: "integration-tests",
+		Train:     &factory.Train{Stories: []string{"sto_one"}},
+		CheckWait: &factory.CheckWait{Gate: "integration", Cause: "queue", Slots: &factory.Slots{Resource: "go-test", Busy: 4, Capacity: 4}}}
+	s.Events = append(s.Events, factory.Event{Sequence: 100, Operation: factory.OpTrainOpen, Subject: "cnd_aaaaaaaa"})
+	fr := Build(s, Settings{})
+	if len(fr.Candidates) != 1 || fr.Candidates[0].State != "waiting" || fr.Candidates[0].Waiting != "integration: queue on go-test, 4 of 4 slots busy" {
+		t.Fatalf("AC4: waiting candidate %+v", fr.Candidates)
+	}
+	data, err := json.Marshal(fr)
+	if err != nil || !strings.Contains(string(data), `"integration: queue on go-test, 4 of 4 slots busy"`) {
+		t.Fatalf("AC4: frame JSON lacks the candidate's slots: %s %v", data, err)
+	}
 }
