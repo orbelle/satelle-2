@@ -271,6 +271,8 @@ stories' files still present as an advisory.
     vet = { kind = "check", command = "vet" }
     cold-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
     approve = { kind = "approval", role = "reviewer" }         # a reviewer agent of another family; never the operator
+    [needs]
+    unit = ["go"]
 
     # skills/code-review.md front matter: the rubric's finding IDs
     +++

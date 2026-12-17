@@ -82,6 +82,13 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 		return err
 	}
 	r := &setupRun{ctx: ctx, g: g, root: root, clone: clone, h: h}
+	if missing := slices.DeleteFunc(h.programChecks(), func(c hostCheck) bool { return c.Status == statusPass }); len(missing) > 0 {
+		r.report("programs", resultFailed, fmt.Sprintf("%d program(s) the policy's gates need are missing; setup stops before it prepares a driver", len(missing)))
+		for _, c := range missing {
+			fmt.Println("  " + checkLine(c))
+		}
+		return exitStatus(1)
+	}
 	r.branch = factory.DefaultBranch
 	if h.decl != nil {
 		r.branch = cmp.Or(h.decl.Members["self"].Main, factory.DefaultBranch)
