@@ -34,9 +34,10 @@ const (
 // acceptance-criteria); which sections a kind needs is substrate
 // (.satelle/kinds/<kind>.toml), checked by the fields builtin, not here.
 type StoryFile struct {
-	// ID is written back into the file by story new once the story is
-	// raised. A file carrying an ID that the ledger holds is a duplicate; on
-	// a ledger that lacks it, the story is raised under that ID.
+	// ID is minted by the ledger and written back into the file by story
+	// new once the story is raised. A file carrying an ID that the ledger
+	// holds is a duplicate; any other ID is refused (ErrIDNotMinted): no
+	// file chooses its own ID.
 	ID       string `toml:"id"`
 	Title    string `toml:"title"`
 	Member   string `toml:"member"`
@@ -66,6 +67,13 @@ type StoryFile struct {
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
 }
+
+// ErrIDNotMinted refuses a story file whose id the ledger did not mint: a
+// malformed id, or one naming no item the ledger holds. Only story new mints
+// story IDs, so an agent writing a file cannot choose or impersonate one.
+var ErrIDNotMinted = errors.New("story ids are minted by Satelle; remove the id line from the front matter and run satelle story new again")
+
+func idNotMinted(id string) error { return fmt.Errorf("id %q: %w", id, ErrIDNotMinted) }
 
 // StoryKeys are the front-matter keys a story file may use.
 const StoryKeys = "id, title, member, workflow, origin, state, revision, tags, category, risk"
@@ -102,7 +110,7 @@ func ParseStory(data []byte) (StoryFile, error) {
 	var keys map[string]any
 	if err := toml.Unmarshal([]byte(front), &keys); err == nil {
 		if id, ok := keys["id"]; ok && id == "" {
-			return StoryFile{}, errors.New("story front matter: id is empty; remove the key (story new writes it) or give the raised ID")
+			return StoryFile{}, fmt.Errorf("story front matter: %w", idNotMinted(""))
 		}
 	}
 	st.Title = strings.TrimSpace(st.Title)
@@ -202,7 +210,7 @@ func (st StoryFile) check() error {
 	}
 	if st.ID != "" {
 		if _, ok := ledger.ParseID(st.ID); !ok {
-			return fmt.Errorf("id %q is not <prefix>_<8 hex>", st.ID)
+			return idNotMinted(st.ID)
 		}
 	}
 	switch {
@@ -592,11 +600,22 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
+		if st.ID != "" {
+			// Only the ledger mints IDs: a file's id names a story already
+			// raised (a duplicate) or nothing the ledger may accept.
+			// Another kind's item (a request, a candidate) is no story the
+			// file could name, and a foreign prefix is not a story id.
+			if ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), st.ID) != nil {
+				return idNotMinted(st.ID)
+			}
+			if other := s.Items[st.ID]; other != nil && other.Kind == StoryKind {
+				return fmt.Errorf("story %s (%q) is already raised; the file carries its id", st.ID, other.Fields["title"])
+			}
+			return idNotMinted(st.ID)
+		}
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			other := s.Items[id]
 			switch {
-			case st.ID != "" && id == st.ID:
-				return fmt.Errorf("story %s is already raised; the file carries its id", id)
 			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
 				note := ""
 				if finished := other.Finished(); finished != "" {
@@ -642,13 +661,11 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 // the verdict that raised them. External intake checks belong in NewStory.
 func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result, error) {
 	sum := st.Digest()
-	id := st.ID
-	if id == "" {
-		var err error
-		if id, err = s.newID(s.Prefix(StoryKind)); err != nil {
-			return Result{}, err
-		}
-	} else if err := ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), id); err != nil {
+	if st.ID != "" {
+		return Result{}, idNotMinted(st.ID)
+	}
+	id, err := s.newID(s.Prefix(StoryKind))
+	if err != nil {
 		return Result{}, err
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
