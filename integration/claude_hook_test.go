@@ -231,9 +231,22 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c.shim("SessionStart", "session_start.json")
+	fixture, err := os.ReadFile(filepath.Join("testdata", "claude", "session_start.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(c.bin, "hook-v2", "claude", "SessionStart")
+	cmd.Dir, cmd.Stdin = c.root, strings.NewReader(strings.ReplaceAll(string(fixture), "__CWD__", jsonEscaped(c.root)))
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+c.root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("healthy run: %v %q", err, out)
+	}
 	if n := len(c.events("hook.gap")); n != 3 {
-		t.Fatalf("want 3 hook.gap events, got %d", n)
+		var left []byte
+		if logs, _ := filepath.Glob(filepath.Join(runtime, "hook-gaps.log*")); len(logs) > 0 {
+			left, _ = os.ReadFile(logs[0])
+		}
+		t.Fatalf("want 3 hook.gap events, got %d (left undrained: %q)", n, left)
 	}
 	// 5. Outside any Satelle repository the hook is silent and succeeds.
 	cmd = exec.Command(c.bin, "hook", "claude", "SessionStart")
