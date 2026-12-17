@@ -1,8 +1,11 @@
 Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
-    global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
+    global flags: -dir PATH (explicit ledger directory), -root DIR (find the factory from DIR instead of the
+    working directory), -actor NAME (principal; default: the one mapped to your OS user), -server URL for v2.1.
+    A command finds its factory from the control checkout, a story worktree, or a member checkout (or any
+    directory under one) that a control checkout on this host lists in members.local.toml; status and tui
+    then name the member after the factory. A checkout two control checkouts list is refused: name one with -root. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
     satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
     SATELLE_AGENT, CLAUDECODE, GEMINI_CLI, GROK_SESSION_ID or AI_AGENT set) runs a guarded command, ask, fault, classify or
@@ -523,6 +526,16 @@ Read
     satelle story confirm ITEM                     role operator or orchestrator, outside a lease: confirms an
                                                    unconfirmed story (story.confirm naming who) and queues it;
                                                    role intake only, a lease, or a confirmed story is refused
+    satelle priority set (--tag TAG | --story ITEM) LEVEL
+                                                   role orchestrator or operator, outside a lease: LEVEL urgent,
+                                                   high or low on every story carrying TAG (one priority.set
+                                                   event naming the tag, the level and who set it) or on one
+                                                   story's own priority tag (story.tag); drivers claim by the
+                                                   highest of a story's own and its tags' priorities, then age
+    satelle priority clear (--tag TAG | --story ITEM)
+                                                   one priority.clear event (or story.tag); the order falls back
+    satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
+                                                   open stories carry it
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,

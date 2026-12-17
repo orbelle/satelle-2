@@ -157,6 +157,8 @@ type Command struct {
 	Host         string    `json:"host,omitempty"`
 	Add          []string  `json:"add,omitempty"`
 	Remove       []string  `json:"remove,omitempty"`
+	Tag          string    `json:"tag,omitempty"`
+	Level        string    `json:"level,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -308,6 +310,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Item, err = f.TagStory(actor, id, c.Add, c.Remove)
 	case factory.OpStoryConfirm:
 		r.Result, err = f.ConfirmStory(actor, id)
+	case factory.OpPrioritySet:
+		_, err = f.SetTagPriority(actor, c.Tag, c.Level)
+	case factory.OpPriorityClear:
+		_, err = f.ClearTagPriority(actor, c.Tag)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
