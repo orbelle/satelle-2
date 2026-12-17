@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -78,5 +81,95 @@ func TestAC3TheReloadHoldIsRecordedInTheRuntimeRecordThatStatusReads(t *testing.
 	d.recordReloadHold(nil)
 	if rt, err = ReadRuntime(control); err != nil || rt.ReloadHold != nil {
 		t.Fatalf("runtime %+v %v", rt, err)
+	}
+}
+
+func TestAC3ServeKeepsItsBuildAndRecordsTheHoldWhenTheNewBuildRejectsTheAppliedPolicy(t *testing.T) {
+	f, control := appliedControl(t, "")
+	s, err := f.Snapshot()
+	if err != nil || s.Policy == nil {
+		t.Fatalf("applied policy: %v", err)
+	}
+	applied := s.Policy.Revision
+	bin := filepath.Join(t.TempDir(), "satelle")
+	fakeSatelle(t, bin, "2.2.0")
+	r, err := NewReloader(bin, []string{bin, "serve"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Poll = 5 * time.Millisecond
+	running := r.Running()
+	const diagnostic = `error: .satelle/workflows/release.toml:stations["approved-prs"].select.workflow: ambiguous selection`
+	var mu sync.Mutex
+	var admitted []string
+	accept := false
+	r.Admit = func(path, rev string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		admitted = append(admitted, path+" "+rev)
+		if !accept {
+			return errors.New(diagnostic)
+		}
+		return nil
+	}
+	var execs atomic.Int32
+	r.Exec = func(string, []string, []string) error { execs.Add(1); return nil }
+	var log syncLog
+	d := &Driver{Factory: f, Control: control, Log: &log, Reload: r}
+	served := make(chan error, 1)
+	go func() { served <- d.Serve(t.Context(), 10*time.Millisecond) }()
+	waitFor(t, "the applied [driver] settings", func() bool { _, ok := d.driverSettings(); return ok })
+	waitFor(t, "the runtime record", func() bool { _, err := ReadRuntime(control); return err == nil })
+
+	fakeSatelle(t, bin, "2.3.0")
+	waitFor(t, "the reload hold in the runtime record", func() bool {
+		rt, err := ReadRuntime(control)
+		return err == nil && rt.ReloadHold != nil
+	})
+	time.Sleep(100 * time.Millisecond)
+	if execs.Load() != 0 {
+		t.Fatalf("serve re-executed into a build that rejects the applied policy\n%s", log.String())
+	}
+	select {
+	case err := <-served:
+		t.Fatalf("serve stopped while the reload is held: %v\n%s", err, log.String())
+	default:
+	}
+	mu.Lock()
+	seen := append([]string(nil), admitted...)
+	mu.Unlock()
+	if len(seen) != 1 || seen[0] != bin+" "+applied {
+		t.Fatalf("admitted %v, want once at the applied revision %s", seen, applied)
+	}
+	rt, err := ReadRuntime(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := rt.ReloadHold
+	if rt.PID != os.Getpid() || rt.Digest != running || h == nil || h.Revision != applied || h.Path != bin || h.Diagnostic != diagnostic ||
+		h.Digest == running || h.Since == "" {
+		t.Fatalf("runtime record %+v, hold %+v", rt, h)
+	}
+	if !strings.Contains(log.String(), "reload: held") || !strings.Contains(log.String(), diagnostic) {
+		t.Fatalf("log lacks the hold:\n%s", log.String())
+	}
+
+	mu.Lock()
+	accept = true
+	mu.Unlock()
+	fakeSatelle(t, bin, "2.3.1")
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("serve did not re-execute into a build that accepts the applied policy\n%s", log.String())
+	}
+	if execs.Load() != 1 {
+		t.Fatalf("exec calls %d", execs.Load())
+	}
+	if rt, err := ReadRuntime(control); err != nil || rt.ReloadHold != nil {
+		t.Fatalf("the hold was not cleared from the runtime record: %+v %v", rt, err)
 	}
 }
