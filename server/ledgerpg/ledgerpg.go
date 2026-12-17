@@ -566,7 +566,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	}
 	c, cancel := ctx()
 	defer cancel()
-	err = s.commit(c, id, genesis, expected, events, body, state)
+	err = s.commit(c, id, genesis, expected, events, body, state, nil)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: another append won
 		return factory.ErrStaleHead
@@ -587,14 +587,32 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	return nil
 }
 
-func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State) error {
+func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State, first func(pgx.Tx) error) error {
 	tx, err := s.db.pool.Begin(c)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(c)
+	if first != nil {
+		if err := first(tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockFactory, id); err != nil {
 		return err
+	}
+	if !genesis {
+		var archived bool
+		err := tx.QueryRow(c, `SELECT archived FROM hub_factories WHERE factory = $1`, id).Scan(&archived)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoLedger
+		}
+		if err != nil {
+			return err
+		}
+		if archived {
+			return fmt.Errorf("factory %s is archived: %w", id, ErrArchived)
+		}
 	}
 	if genesis {
 		tag, err := tx.Exec(c, `INSERT INTO hub_factories (factory, name, schema) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
@@ -673,4 +691,60 @@ func nameOf(s *factory.State, events []factory.Event) string {
 		}
 	}
 	return ""
+}
+
+var ErrArchived = errors.New("ledgerpg: the factory is archived")
+
+func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State) error {
+	id, err := s.ready()
+	if err != nil {
+		return err
+	}
+	events := seeded.Events
+	sealed := *seeded
+	sealed.Events = nil
+	if err := factory.CheckCommit(factory.Head{}, events, &sealed); err != nil {
+		return err
+	}
+	next := seeded.HubID
+	if next == "" || next == id {
+		return fmt.Errorf("the seed's hub ID %q cannot replace factory %s", next, id)
+	}
+	body, err := json.Marshal(&sealed)
+	if err != nil {
+		return err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	archive := func(tx pgx.Tx) error {
+		if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockFactory, id); err != nil {
+			return err
+		}
+		var head factory.Head
+		if err := tx.QueryRow(c, `SELECT seq, hash FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash); err != nil {
+			return err
+		}
+		if head != blank {
+			return factory.ErrStaleHead
+		}
+		tag, err := tx.Exec(c, `UPDATE hub_factories SET archived = true WHERE factory = $1 AND NOT archived`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("factory %s: %w", id, ErrArchived)
+		}
+		return nil
+	}
+	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive)
+	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) {
+		return err
+	}
+	if err != nil {
+		return s.db.fail("replace factory "+id, err)
+	}
+	s.mu.Lock()
+	s.id, s.checked, s.broken = next, false, nil
+	s.mu.Unlock()
+	return nil
 }

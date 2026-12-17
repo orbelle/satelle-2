@@ -14,6 +14,9 @@ FORMAT
     satelle hub token add PRINCIPAL | rm ID | ls   # person owner, one per machine
     satelle hub seed URL --token-file FILE [--ca FILE]  # deployment secret; retires the local writer
     satelle hub seed URL [--ca FILE]           # sign-in hub awaiting its owner: the login credential, no token files
+    satelle hub seed URL --check [--ca FILE]   # report every precondition of the seed, with the repair; changes nothing
+    satelle hub seed URL --replace-blank       # the bound owner seeds over a hub whose ledger holds only its init events
+    satelle hub unseed --restore               # the hub retires the factory (hub.retired), then the local writer returns
     satelle hub init URL [--ca FILE]           # sign-in hub awaiting its owner, no local ledger: start it blank
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
@@ -39,6 +42,22 @@ first verified sign-in with SATELLE_DEV_OWNER_EMAIL binds SATELLE_DEV_OWNER_PRIN
 and init answers 503 awaiting owner, and login stores the credential without joining. The owner then runs
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is
 no seed token.
+
+Before a seed, satelle hub seed URL --check reports each precondition (SPEC 22.1) as met, NOT MET or advisory,
+with its repair: the hub's protocol, commands and features; where it keeps the ledger and blobs; whether it awaits
+its owner, holds a blank ledger or holds work; serve stopped and drained; no live lease, no candidate between merge
+and land, no queued gate run and an empty outbox; chain and store integrity; the owner, driver and agent
+principals; the applied revision on origin; the seed size against 1 GiB; that .satelle/runtime.local.bak is
+Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. A hub claimed blank
+with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
+blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
+accepts the seed and records hub.seeded naming the archived head. Any other event refuses it with 409 naming that
+event; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
+.satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
+hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
+later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined
+replica in runtime/unseeded-replica and removes hub.local.toml. Without an answer nothing local changes; run it
+again.
 
 A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
 satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs

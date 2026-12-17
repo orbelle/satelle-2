@@ -36,12 +36,21 @@ func NewClient(endpoint, token string) (*Client, error) {
 }
 
 func NewClientCA(endpoint, token, ca string) (*Client, error) {
-	u, err := pool.Endpoint(endpoint)
-	if err != nil {
+	if _, err := pool.Endpoint(endpoint); err != nil {
 		return nil, err
 	}
 	if token == "" {
 		return nil, errors.New("hub token required")
+	}
+	return newClient(endpoint, token, ca)
+}
+
+func AnonymousClient(endpoint, ca string) (*Client, error) { return newClient(endpoint, "", ca) }
+
+func newClient(endpoint, token, ca string) (*Client, error) {
+	u, err := pool.Endpoint(endpoint)
+	if err != nil {
+		return nil, err
 	}
 	client, err := httpClient(u.Scheme, ca)
 	if err != nil {
@@ -157,7 +166,9 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	if err != nil {
 		return rep, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")
