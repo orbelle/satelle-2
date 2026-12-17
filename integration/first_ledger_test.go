@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 // substrateOnly commits and pushes a factory's Satelle 2 substrate to the
@@ -73,7 +75,7 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	if f.trackedState(checkout) != tracked {
 		t.Fatalf("init --first-ledger changed a tracked file or left one untracked:\n%s", f.git(checkout, "status", "--porcelain"))
 	}
-	if _, err := os.Stat(filepath.Join(checkout, ".satelle", "runtime", "state.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(checkout, ".satelle", "runtime", factory.LedgerDB)); err != nil {
 		t.Fatalf("no ledger: %v", err)
 	}
 	for _, want := range []string{`first ledger of factory "fac"`, "No tracked file changed", "owner ",

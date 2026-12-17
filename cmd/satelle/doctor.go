@@ -53,6 +53,9 @@ func doctorCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := printLedger(os.Stdout, dir); err != nil {
+		return err
+	}
 	if applied := s.Policy; applied != nil {
 		opts.Policy, err = policy.Load(repo, applied.Revision)
 		if err != nil {
@@ -146,6 +149,32 @@ func checkObservations(w io.Writer, s *factory.State) error {
 		fmt.Fprintf(w, "observations: %d lines in the observation log, chained and matching their anchors\n", n)
 	}
 	return nil
+}
+
+func printLedger(w io.Writer, dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if held, err := factory.HasLedger(dir); err != nil || !held {
+		return err
+	}
+	info, err := (&factory.Factory{Dir: dir}).Describe()
+	if err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	fmt.Fprintf(w, "ledger: %s store %s, %s, head %d %s, verified to %d\n",
+		info.Kind, info.Path, humanBytes(info.Size), info.Head.Seq, info.Head.Hash, info.Verified)
+	return nil
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1e3)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // reportUpgrade reports a binary upgrade attempt still unsettled

@@ -505,10 +505,10 @@ func hubInit(ctx context.Context, url, ca string) error {
 		return errors.New("hub init runs in a control checkout with .satelle, which it then joins")
 	}
 	runtime := filepath.Join(project, "runtime")
-	if _, err := os.Lstat(filepath.Join(runtime, "state.json")); err == nil {
-		return refused(fmt.Errorf("this checkout has a local ledger; seed it instead: satelle hub seed %s", hub.HubURL(url)))
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if held, err := factory.HasLedger(runtime); err != nil {
 		return err
+	} else if held {
+		return refused(fmt.Errorf("this checkout has a local ledger; seed it instead: satelle hub seed %s", hub.HubURL(url)))
 	}
 	if err := checkJoinPaths(runtime); err != nil {
 		return err
@@ -607,7 +607,9 @@ func hostedHandler(dir string) (http.Handler, error) {
 			dir = mounted
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
-		} else if _, err := os.Lstat(filepath.Join(dir, "state.json")); errors.Is(err, os.ErrNotExist) {
+		} else if held, err := factory.HasLedger(dir); err != nil {
+			return nil, err
+		} else if !held {
 			return hub.EmptyVolume(dir, os.Getenv("SATELLE_SEED_TOKEN"), h)
 		}
 	}

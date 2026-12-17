@@ -12,10 +12,11 @@ import (
 )
 
 func TestSeedInterruptionFreezesSourceAndPublishesOnlyCompleteStore(t *testing.T) {
-	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "owner"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	stores(t, seedInterruption)
+}
+
+func seedInterruption(t *testing.T, owned func(*testing.T, string) *factory.Factory) {
+	f := owned(t, "owner")
 	volume, secret := t.TempDir(), strings.Repeat("d", 64)
 	if _, err := EmptyVolume(volume, "", Server{}); err == nil {
 		t.Fatal("missing secret accepted")
@@ -55,7 +56,18 @@ func TestSeedInterruptionFreezesSourceAndPublishesOnlyCompleteStore(t *testing.T
 	if err := f.Retire("owner", "https://another.example", func(*factory.State) error { return nil }); err == nil {
 		t.Fatal("second destination allowed")
 	}
-	if _, err := client.Seed(t.Context(), f, "owner"); err != nil {
+	pos, err := client.Seed(t.Context(), f, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := factory.Open(filepath.Join(volume, "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := seeded.Snapshot(); err != nil || At(s) != pos {
+		t.Fatalf("seeded %v, want %+v", err, pos)
+	}
+	if _, err := os.Stat(filepath.Join(volume, "authority", "state.json")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := EmptyVolume(volume, secret, Server{}); err == nil {
