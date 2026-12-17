@@ -51,7 +51,7 @@ func TestAC1AC2AC3AC4AC5KeepFilesFalseLeavesTheLedgerAsTheOnlyCopy(t *testing.T)
 		t.Fatal(err)
 	}
 	writeFile(t, settings, string(text)+"\n[stories]\nkeep_files = false\n")
-	commit(t, x.repo, "keep no story files")
+	landed := commit(t, x.repo, "keep no story files")
 	x.c.expect(0, x.repo, "policy", "apply", "main")
 
 	fresh, out, errOut := raise("fresh")
@@ -68,11 +68,16 @@ func TestAC1AC2AC3AC4AC5KeepFilesFalseLeavesTheLedgerAsTheOnlyCopy(t *testing.T)
 		t.Fatalf("AC5: %+v", checks)
 	}
 
-	for _, id := range []string{finished, open, fresh} {
+	x.c.expect(0, x.repo, "park", finished, "--why", "landed outside the factory")
+	x.c.expect(0, x.repo, "story", "close", finished, "--landed", landed, "--why", "merged")
+	for _, id := range []string{open, fresh} {
 		x.c.expect(0, x.repo, "story", "cancel", id, "--why", "the test needs no session")
 	}
 	x.serve(t)
 	s := snapshotOf(t, x.project)
+	if !s.Items[finished].Done || !s.Items[open].Cancelled {
+		t.Fatalf("AC2: finished done %v, open cancelled %v", s.Items[finished].Done, s.Items[open].Cancelled)
+	}
 	for name, id := range map[string]string{"finished": finished, "open": open} {
 		if _, err := os.Stat(filepath.Join(stories, name+".md")); !os.IsNotExist(err) {
 			t.Fatalf("AC2: %s.md is still in the control checkout: %v", name, err)

@@ -96,6 +96,9 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 	if path == "-" || st.ID != "" {
 		return nil
 	}
+	if after, err := f.Snapshot(); err == nil && after.Policy != nil {
+		keep = after.KeepStoryFiles()
+	}
 	if !keep {
 		return dropRaisedFile(path, info, data, st.Source, r.ID)
 	}

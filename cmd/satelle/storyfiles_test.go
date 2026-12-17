@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,13 +13,20 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func keepFiles(keep bool) *kernel.StorySettings { return &kernel.StorySettings{KeepFiles: &keep} }
 
 func raiseFromFile(t *testing.T, r *archiveRepo, path, content string) (string, string, error) {
+	t.Helper()
+	return raiseThrough(t, r.f.Dir, r.project, path, content)
+}
+
+func raiseThrough(t *testing.T, dir, project, path, content string) (string, string, error) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -30,7 +38,7 @@ func raiseFromFile(t *testing.T, r *archiveRepo, path, content string) (string, 
 	out, err := stdout(t, func() error {
 		var err error
 		errOut, err = stderr(t, func() error {
-			return storyNew(context.Background(), r.f.Dir, r.project, "bob", path, "")
+			return storyNew(context.Background(), dir, project, "bob", path, "")
 		})
 		return err
 	})
@@ -137,6 +145,45 @@ func TestAC1AFileOutsideTheCheckoutIsKeptWithoutItsID(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "satelle story export "+id) {
 		t.Fatalf("stderr: %q", errOut)
+	}
+}
+
+func TestAC1AC3AJoinedReplicaRaisesUnderThePolicyTheHubApplied(t *testing.T) {
+	for name, keep := range map[string]bool{"now false": false, "now true": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newStoryRepo(t, keepFiles(!keep))
+			srv := httptest.NewServer(hub.NewHandler(r.f))
+			t.Cleanup(srv.Close)
+			token, err := hub.AddToken(r.f, "bob", "bob")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "runtime")
+			if err := replica.Join(t.Context(), dir, srv.URL, token); err != nil {
+				t.Fatal(err)
+			}
+			applyStoryPolicy(t, r.f, keepFiles(keep), strings.Repeat("d4", 20))
+			cached, err := replica.Snapshot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cached.KeepStoryFiles() == keep {
+				t.Fatal("fixture: the replica already holds the hub's new policy")
+			}
+			path := filepath.Join(r.repo, ".satelle", "stories", "joined.md")
+			out, _, err := raiseThrough(t, dir, r.project, path, removedStory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := strings.TrimSpace(out)
+			data, readErr := os.ReadFile(path)
+			switch {
+			case keep && (readErr != nil || !strings.HasPrefix(string(data), "+++\nid = \""+id+"\"\n")):
+				t.Fatalf("AC3: keep_files = true on the hub, but the file lost its id: %v\n%s", readErr, data)
+			case !keep && !errors.Is(readErr, fs.ErrNotExist):
+				t.Fatalf("AC1: keep_files = false on the hub, but the file stayed: %v\n%s", readErr, data)
+			}
+		})
 	}
 }
 

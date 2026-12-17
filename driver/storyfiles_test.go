@@ -68,6 +68,16 @@ func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
 	return r.ID
 }
 
+func (x *storyFilesFixture) finish(id string) {
+	x.t.Helper()
+	if err := x.d.Factory.Park("bob", id, "landed outside the factory"); err != nil {
+		x.t.Fatal(err)
+	}
+	if err := x.d.Factory.CloseStory("bob", id, strings.Repeat("c3", 20), "merged"); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
 func (x *storyFilesFixture) sweep() *factory.State {
 	x.t.Helper()
 	s, err := x.d.Factory.Snapshot()
@@ -99,15 +109,24 @@ func removals(s *factory.State, id string) []factory.Event {
 func TestAC2SweepRemovesAFinishedStorysFileAndRecordsThePath(t *testing.T) {
 	keep := false
 	x := newStoryFilesFixture(t, &kernel.StorySettings{KeepFiles: &keep})
-	done := x.raise(".satelle/stories/done.md", "Done", true)
+	done := x.raise(".satelle/stories/done.md", "Done", false)
+	x.finish(done)
+	cancelled := x.raise(".satelle/stories/cancelled.md", "Cancelled", true)
 	elsewhere := x.raise("docs/elsewhere.md", "Elsewhere", true)
 	open := x.raise(".satelle/stories/open.md", "Open", false)
 	edited := x.raise(".satelle/stories/edited.md", "Edited", true)
 	if err := os.WriteFile(filepath.Join(x.repo, ".satelle", "stories", "edited.md"), []byte("+++\ntitle = \"Edited\"\n+++\nChanged.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	before, err := x.d.Factory.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Items[done].Finished() != factory.StateDone || before.Items[cancelled].Finished() != "cancelled" {
+		t.Fatalf("fixture: done %q, cancelled %q", before.Items[done].Finished(), before.Items[cancelled].Finished())
+	}
 	s := x.sweep()
-	for rel, id := range map[string]string{".satelle/stories/done.md": done, "docs/elsewhere.md": elsewhere} {
+	for rel, id := range map[string]string{".satelle/stories/done.md": done, ".satelle/stories/cancelled.md": cancelled, "docs/elsewhere.md": elsewhere} {
 		events := removals(s, id)
 		if x.exists(rel) || len(events) != 1 || !strings.Contains(events[0].Evidence, `"path":"`+rel+`"`) || events[0].Actor != "satelle" {
 			t.Fatalf("%s: exists %v, events %+v", rel, x.exists(rel), events)
@@ -129,9 +148,14 @@ func TestAC3SweepKeepsFinishedStoryFilesWhenKeepFilesIsAbsentOrTrue(t *testing.T
 	for name, stories := range map[string]*kernel.StorySettings{"absent": nil, "true": {KeepFiles: &keep}} {
 		t.Run(name, func(t *testing.T) {
 			x := newStoryFilesFixture(t, stories)
-			done := x.raise(".satelle/stories/done.md", "Done", true)
-			if s := x.sweep(); !x.exists(".satelle/stories/done.md") || len(removals(s, done)) != 0 {
-				t.Fatal("a kept file was removed")
+			cancelled := x.raise(".satelle/stories/cancelled.md", "Cancelled", true)
+			done := x.raise(".satelle/stories/done.md", "Done", false)
+			x.finish(done)
+			s := x.sweep()
+			for rel, id := range map[string]string{".satelle/stories/cancelled.md": cancelled, ".satelle/stories/done.md": done} {
+				if !x.exists(rel) || len(removals(s, id)) != 0 {
+					t.Fatalf("a kept file was removed: %s", rel)
+				}
 			}
 		})
 	}

@@ -60,17 +60,22 @@ func newStoryRepo(t *testing.T, stories *kernel.StorySettings) *archiveRepo {
 	if err != nil {
 		t.Fatal(err)
 	}
+	applyStoryPolicy(t, f, stories, strings.Repeat("a1", 20))
+	return &archiveRepo{t: t, f: f, repo: repo, project: project}
+}
+
+func applyStoryPolicy(t *testing.T, f *factory.Factory, stories *kernel.StorySettings, revision string) {
+	t.Helper()
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
 		"backlog": {Next: "code"}, "code": {Next: "done"}, "done": {Terminal: true}}}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}, Shapes: map[string]kernel.Shape{"story": storyShape}}
 		p.Members = map[string]kernel.Member{"self": {}}
 		p.Stories = stories
-		return p, strings.Repeat("a1", 20), nil
+		return p, revision, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return &archiveRepo{t: t, f: f, repo: repo, project: project}
 }
 
 // raise writes a story file at rel and raises it from there; withID writes
