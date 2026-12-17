@@ -79,6 +79,8 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 			return fmt.Errorf("story %s is %s; %s", it.ID, it.Finished(), FrozenOnPlacement)
 		case it.Station != "":
 			return fmt.Errorf("story %s is placed at %s: %w", it.ID, it.Station, ErrFrozen)
+		case it.HeldInInbox():
+			return fmt.Errorf("story %s is held in the inbox: its start station's rounds are spent; %s", it.ID, it.Hold.Recovery)
 		case st.HasDigest(it.SourceDigest):
 			return fmt.Errorf("the file is revision %d of %s unchanged; a revision changes the story", it.InboxRevision(), it.ID)
 		}
@@ -123,7 +125,7 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 		}
 		s.record(actor, OpStoryRevise, it.ID, "", mustJSON(revised))
 		if workflow != "" && it.Hold == nil {
-			s.place(actor, it, workflow)
+			s.submitInbox(actor, it, workflow)
 		}
 		r = Result{ID: it.ID, Item: it}
 		return nil
@@ -152,6 +154,5 @@ func (s *State) unparkInbox(actor string, it *Item, why string) (bool, error) {
 	if err != nil || workflow == "" {
 		return false, err
 	}
-	s.place(actor, it, workflow)
-	return true, nil
+	return s.submitInbox(actor, it, workflow), nil
 }

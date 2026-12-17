@@ -22,7 +22,7 @@ version = 1
 start = "backlog"
 mode = "enforce"
 [stations]
-backlog = { gates = ["ready"], next = "code" }
+backlog = { gates = ["ready"], next = "code", rounds = 2 }
 code = { next = "done" }
 done = { terminal = true }
 `
@@ -150,8 +150,8 @@ func TestStoryNewAC1RunsTheFieldsOnlyStartGatesAtPlacement(t *testing.T) {
 		t.Fatalf("a story passing its start gates did not move past backlog: %+v", it)
 	}
 	rejected := submit(t, g, filepath.Join(repo, "stories/draft.md"))
-	if it := stationOf(t, f, rejected); it.Station != "backlog" {
-		t.Fatalf("a story failing its start gates moved on: %+v", it)
+	if it := stationOf(t, f, rejected); it.InboxState() != factory.InboxReturned {
+		t.Fatalf("a story failing its start gates in enforce was not returned to the inbox: %+v", it)
 	}
 }
 

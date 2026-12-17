@@ -28,6 +28,7 @@ const (
 	attention  = "Held"
 	approvals  = "Approvals"
 	next       = "Next"
+	inbox      = "Inbox"
 )
 
 // entry is one selectable row of the activity view: a story or a waiting
@@ -51,9 +52,13 @@ func (e entry) id() string {
 // queued stories (placed past their first station, or returned after a
 // rejection) come before the backlog. more is the queued stories not shown.
 func activity(f frame.Frame) (rows []entry, more int) {
-	var running, held, queued, later []entry
+	var running, held, queued, later, waiting []entry
 	for i := range f.Stories {
 		s := &f.Stories[i]
+		if s.Inbox != "" {
+			waiting = append(waiting, entry{section: inbox, story: s})
+			continue
+		}
 		switch s.State {
 		case "running", "gates", "waiting":
 			running = append(running, entry{section: inProgress, story: s})
@@ -79,7 +84,8 @@ func activity(f frame.Frame) (rows []entry, more int) {
 	for i := range f.Approvals {
 		rows = append(rows, entry{section: approvals, approval: &f.Approvals[i]})
 	}
-	return append(rows, queued...), more
+	rows = append(rows, queued...)
+	return append(rows, waiting...), more
 }
 
 // Render returns plain lines. A zero height means the whole list (--once).
@@ -156,6 +162,16 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			if e.approval != nil {
 				a := e.approval
 				body = append(body, cursor(i == v.Selected)+a.ID+" "+a.Kind+" "+a.Item+" "+a.Question)
+				continue
+			}
+			if e.section == inbox {
+				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
+				for _, finding := range e.story.Findings {
+					body = append(body, wrapList("    finding: "+finding, width, "      ")...)
+				}
+				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
+					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
+				}
 				continue
 			}
 			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
@@ -308,6 +324,9 @@ func counts(c frame.Counts) string {
 	}
 	parts = append(parts, fmt.Sprintf("%d held", c.Held), fmt.Sprintf("%d approvals", c.Approvals),
 		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued), fmt.Sprintf("%d done", c.Done))
+	if in := c.Inbox; in != nil {
+		parts = append(parts, inboxCounts(*in))
+	}
 	return strings.Join(parts, "  ")
 }
 
@@ -319,6 +338,11 @@ func heading(section string, c frame.Counts, more int) string {
 		return fmt.Sprintf("Held (%d)", c.Held)
 	case approvals:
 		return fmt.Sprintf("Approvals waiting (%d)", c.Approvals)
+	case inbox:
+		if c.Inbox == nil {
+			return "Inbox (0)"
+		}
+		return "Inbox: " + inboxCounts(*c.Inbox)
 	}
 	return fmt.Sprintf("Next (%d of %d queued)", c.Queued-more, c.Queued)
 }
@@ -538,4 +562,12 @@ func wrap(s string, width int) []string {
 		s = s[n:]
 	}
 	return lines
+}
+
+func inboxCounts(in frame.Inbox) string {
+	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted)
+}
+
+func inboxLine(s frame.Story) string {
+	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
 }

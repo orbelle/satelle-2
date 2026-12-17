@@ -79,7 +79,7 @@ func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
 	flow := storyFlow("sample", "sto")
 	flow.Stations[flow.Start] = kernel.Station{Gates: []string{"a", "b"}, Next: "done", Failure: flow.Start, Rounds: 2}
 	p := process(flow)
-	field := kernel.Gate{Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "intent", Op: "present"}}}
+	field := kernel.Gate{Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "title", Op: "present"}}}
 	p.Gates = map[string]kernel.Gate{"a": field, "b": field}
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)

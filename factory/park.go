@@ -83,10 +83,8 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 		}
 		it := s.Items[id]
 		if it.ParkedInInbox() {
-			placed, err := s.unparkInbox(actor, it, strings.TrimSpace(why))
-			if placed {
-				r = Result{ID: id, Item: it}
-			}
+			_, err := s.unparkInbox(actor, it, strings.TrimSpace(why))
+			r = Result{ID: id, Item: it}
 			return err
 		}
 		if it == nil || !active(it) || it.Hold == nil {

@@ -269,6 +269,9 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 				enforced = append(enforced, observation)
 				continue
 			}
+			if it.observedAtSubmission(round) {
+				continue
+			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))
 		}
 		if pending {
