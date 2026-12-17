@@ -211,3 +211,134 @@ func TestHostStubsHooksOfCheckoutsAwaitingMigrationAC6(t *testing.T) {
 	}
 	contains(t, "apply output", out.String(), "cd "+f.control+" && satelle migrate repo --plan")
 }
+
+func TestHostDropsWholeMatcherGroupsOfV1HooksAC2(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, f.settings, `{
+  "model": "opus",
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "satelle hook gate --harness claude"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "satelle hook gate --harness claude"}, {"type": "command", "command": "my-own-check"}]}
+    ],
+    "Stop": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "satelle hook stopcheck --harness claude"}]}
+    ]
+  }
+}
+`)
+	p, err := f.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := f.host.Apply(p, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	data, _ := os.ReadFile(f.settings)
+	var cfg struct {
+		Model string                                  `json:"model"`
+		Hooks map[string][]map[string]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("settings are not JSON: %v\n%s", err, data)
+	}
+	if _, ok := cfg.Hooks["Stop"]; ok || len(cfg.Hooks["PreToolUse"]) != 1 || cfg.Model != "opus" {
+		t.Fatalf("hooks after migration:\n%s", data)
+	}
+	for _, g := range cfg.Hooks["PreToolUse"] {
+		if _, ok := g["hooks"]; !ok {
+			t.Errorf("a matcher group without hooks is left:\n%s", data)
+		}
+	}
+	if strings.Contains(string(data), "satelle hook") || !strings.Contains(string(data), "my-own-check") {
+		t.Errorf("settings after migration:\n%s", data)
+	}
+}
+
+func TestHostListsABinaryOnceThroughASymlinkedPathDirAC1AC2(t *testing.T) {
+	f := newFixture(t)
+	link := filepath.Join(f.root, "bin-link")
+	if err := os.Symlink(f.bin, link); err != nil {
+		t.Fatal(err)
+	}
+	f.host.PathDirs = []string{link, f.bin, f.fake}
+	p, err := f.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Binaries) != 2 {
+		t.Fatalf("binaries: %+v", p.Binaries)
+	}
+	var out bytes.Buffer
+	if _, err := f.host.Apply(p, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	got, err := exec.Command(filepath.Join(f.bin, "satelle"), "version").Output()
+	if err != nil || !strings.Contains(string(got), "satelle 2.") {
+		t.Fatalf("satelle is not Satelle 2: %v %s", err, got)
+	}
+}
+
+func TestHostReplacesOnlyTheFirstOfTwoV1BinariesAC1AC2(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.root, "opt", "bin")
+	v1, _ := os.ReadFile(filepath.Join(f.bin, "satelle"))
+	writeExec(t, filepath.Join(other, "satelle"), string(v1))
+	f.host.PathDirs = []string{f.bin, other, f.fake}
+	p, err := f.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	p.Print(&out)
+	contains(t, "plan", out.String(), filepath.Join(f.bin, "satelle")+"   satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z): replaced by Satelle 2", filepath.Join(other, "satelle")+"   satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z): removed")
+	if strings.Count(out.String(), "replaced by Satelle 2") != 1 {
+		t.Fatalf("more than one binary is replaced:\n%s", out.String())
+	}
+}
+
+func TestHostStopsForAnUnsyncedLedgerNotInConfigAC3(t *testing.T) {
+	f := newFixture(t)
+	state := filepath.Join(f.home, ".satelle")
+	if err := os.Remove(filepath.Join(state, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
+	before := tree(t, f.home)
+	p, err := f.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	_, err = f.host.Apply(p, &out)
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("apply with an unsynced ledger not in config.toml: %v", err)
+	}
+	contains(t, "refusal", err.Error(), "factory acme-factory", "sto_2 (ahead)", "cd "+f.control+" && "+filepath.Join(f.bin, "satelle")+" ledger push")
+	if d := diff(before, tree(t, f.home)); len(d) != 0 {
+		t.Fatalf("host changed: %v", d)
+	}
+}
+
+func TestHostStopsForALedgerWithoutItsCheckoutAC3(t *testing.T) {
+	f := newFixture(t)
+	orphan := filepath.Join(f.home, ".satelle", "gone-9", "ledger")
+	writeFile(t, filepath.Join(orphan, "sto_9.jsonl"), "{}\n")
+	before := tree(t, f.home)
+	p, err := f.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	_, err = f.host.Apply(p, &out)
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("apply with a ledger whose checkout is gone: %v", err)
+	}
+	contains(t, "refusal", err.Error(), "factory gone-9", orphan, "restore the checkout")
+	if d := diff(before, tree(t, f.home)); len(d) != 0 {
+		t.Fatalf("host changed: %v", d)
+	}
+}

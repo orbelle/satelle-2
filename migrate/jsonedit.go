@@ -164,6 +164,18 @@ func (n *jsonNode) empty() bool {
 	return false
 }
 
+func (n *jsonNode) hollow() bool {
+	if n.kind != jsonObject {
+		return false
+	}
+	for _, k := range n.keys {
+		if v := n.vals[k]; v.kind == jsonObject || v.kind == jsonArray {
+			return false
+		}
+	}
+	return true
+}
+
 func (n *jsonNode) get(path ...string) *jsonNode {
 	for _, k := range path {
 		if n == nil || n.kind != jsonObject {
@@ -208,9 +220,9 @@ func (n *jsonNode) prune(match func(string) bool) []string {
 				removed = append(removed, v.matched(match))
 				continue
 			}
-			was := v.empty()
-			removed = append(removed, v.prune(match)...)
-			if !was && v.empty() {
+			got := v.prune(match)
+			removed = append(removed, got...)
+			if len(got) > 0 && (v.empty() || v.hollow()) {
 				continue
 			}
 			kept = append(kept, v)

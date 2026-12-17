@@ -179,7 +179,8 @@ func (r Repo) Plan() (*RepoPlan, error) {
 		}
 		p.Members = append(p.Members, m)
 	}
-	var codeCommands []string
+	codeCommands := []string{"test"}
+	vetEverywhere, codeMembers := true, 0
 	for i := range p.Members {
 		m := &p.Members[i]
 		if !m.code {
@@ -197,16 +198,14 @@ func (r Repo) Plan() (*RepoPlan, error) {
 		if _, ok := m.Commands["test"]; !ok {
 			p.Unconverted = append(p.Unconverted, Unconverted{"members." + m.Name + ".commands.test", "no go.mod, Cargo.toml, package.json test script, Makefile test target or pyproject.toml in its checkout to take the test command from; add it on the migration branch before merging (satelle validate --rev HEAD reports it)"})
 		}
-		for _, k := range []string{"test", "vet"} {
-			if _, ok := m.Commands[k]; ok && !slices.Contains(codeCommands, k) {
-				codeCommands = append(codeCommands, k)
-			}
+		codeMembers++
+		if _, ok := m.Commands["vet"]; !ok {
+			vetEverywhere = false
 		}
 	}
-	if !slices.Contains(codeCommands, "test") {
-		codeCommands = append([]string{"test"}, codeCommands...)
+	if codeMembers > 0 && vetEverywhere {
+		codeCommands = append(codeCommands, "vet")
 	}
-	slices.Sort(codeCommands)
 	if err := r.substrate(p, root, codeCommands, &settings, targets); err != nil {
 		return nil, err
 	}
@@ -315,6 +314,9 @@ func (r Repo) substrate(p *RepoPlan, root string, codeCommands []string, setting
 		data = withoutComments(c.file, data)
 		switch c.file {
 		case "gates.toml":
+			if !slices.Contains(codeCommands, "vet") {
+				data = withoutGate(data, "vet")
+			}
 			data = append(bytes.TrimRight(data, "\n"), '\n')
 			data = append(data, kaikakuGates...)
 		case "agents.toml":

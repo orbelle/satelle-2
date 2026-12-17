@@ -84,6 +84,7 @@ type Project struct {
 	Path     string   `json:"path"`
 	Unsynced []string `json:"unsynced,omitempty"`
 	Err      string   `json:"error,omitempty"`
+	Orphan   bool     `json:"orphan,omitempty"`
 }
 
 type Checkout struct {
@@ -133,7 +134,7 @@ func (h Host) Plan() (*HostPlan, error) {
 			p.Services = append(p.Services, Service{Unit: unit, File: file})
 		}
 	}
-	projects := h.projects()
+	projects, orphans := h.projects()
 	edits, err := h.settingsEdits(projects)
 	if err != nil {
 		return nil, err
@@ -162,6 +163,7 @@ func (h Host) Plan() (*HostPlan, error) {
 		}
 		p.Projects = append(p.Projects, pr)
 	}
+	p.Projects = append(p.Projects, orphans...)
 	p.Checkouts = h.checkouts(projects)
 	return p, nil
 }
@@ -173,12 +175,16 @@ func (h Host) findBinaries(p *HostPlan) {
 			continue
 		}
 		dir = filepath.Clean(dir)
+		real := dir
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			real = r
+		}
 		for _, name := range []string{"satelle", "satelled"} {
 			path := filepath.Join(dir, name)
-			if seen[path] {
+			if seen[filepath.Join(real, name)] {
 				continue
 			}
-			seen[path] = true
+			seen[filepath.Join(real, name)] = true
 			info, err := os.Stat(path)
 			if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
 				continue
@@ -193,7 +199,7 @@ func (h Host) findBinaries(p *HostPlan) {
 				continue
 			}
 			if version, ok := v1Version(path); ok {
-				p.Binaries = append(p.Binaries, Binary{Path: path, Version: version, Replace: true})
+				p.Binaries = append(p.Binaries, Binary{Path: path, Version: version, Replace: p.Install == ""})
 				if p.Install == "" {
 					p.Install = path
 				}
@@ -214,18 +220,35 @@ type v1Config struct {
 	} `toml:"projects"`
 }
 
-func (h Host) projects() []string {
+func (h Host) projects() ([]string, []Project) {
 	var c v1Config
-	if readTOML(filepath.Join(h.StateDir, "config.toml"), &c) != nil {
-		return nil
-	}
 	var out []string
-	for _, p := range c.Projects.Paths {
-		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
-			out = append(out, p)
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, filepath.Clean(p)) {
+			out = append(out, filepath.Clean(p))
 		}
 	}
-	return out
+	if readTOML(filepath.Join(h.StateDir, "config.toml"), &c) == nil {
+		for _, p := range c.Projects.Paths {
+			add(p)
+		}
+	}
+	var orphans []Project
+	entries, _ := os.ReadDir(h.StateDir)
+	for _, e := range entries {
+		ledger := filepath.Join(h.StateDir, e.Name(), "ledger")
+		if !e.IsDir() || !isDir(ledger) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(h.StateDir, e.Name(), "repo.path"))
+		path := strings.TrimSpace(string(data))
+		if err == nil && filepath.IsAbs(path) && isDir(path) {
+			add(path)
+			continue
+		}
+		orphans = append(orphans, Project{Name: e.Name(), Path: ledger, Orphan: true, Err: fmt.Sprintf("the 1.x ledger %s names no checkout on this host (repo.path %q), so its sync state cannot be read; restore the checkout at that path, or move %s out of %s", ledger, path, filepath.Dir(ledger), h.StateDir)})
+	}
+	return out, orphans
 }
 
 func syncState(v1, dir string) ([]string, error) {
@@ -555,6 +578,8 @@ func (p *HostPlan) blockers() error {
 	var lines []string
 	for _, pr := range p.Projects {
 		switch {
+		case pr.Orphan:
+			lines = append(lines, fmt.Sprintf("factory %s (%s): %s, then run satelle migrate host again", pr.Name, pr.Path, pr.Err))
 		case pr.Err != "":
 			lines = append(lines, fmt.Sprintf("factory %s (%s): its 1.x sync state could not be read: %s; fix it, or remove the project from 1.x (%s project remove %s), then run satelle migrate host again", pr.Name, pr.Path, pr.Err, ShellQuote(p.V1), ShellQuote(pr.Path)))
 		case len(pr.Unsynced) > 0:

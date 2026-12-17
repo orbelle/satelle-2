@@ -189,3 +189,114 @@ func TestRepoPlanSingleRepositoryValidatesAC4(t *testing.T) {
 		t.Fatalf("the single-repository substrate does not validate: %v", ds.Errors())
 	}
 }
+
+func TestRepoRemovesSettingsThatHeldOnlyV1HooksAC4AC5(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, filepath.Join(f.app, ".claude", "settings.json"), `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "satelle hook gate --harness claude"}]}]}}`)
+	runGit(t, f.app, "commit", "-q", "-am", "hooks only")
+	runGit(t, f.app, "push", "-q", "origin", "main")
+	runGit(t, f.app, "update-ref", "refs/remotes/origin/main", "HEAD")
+	p, err := Repo{Root: f.app}.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slicesContains(p.Remove, ".claude/settings.json") {
+		t.Fatalf("a settings file of only 1.x hooks is not removed: remove %v edit %+v", p.Remove, p.Edit)
+	}
+}
+
+func TestRepoEditedSettingsKeepNoMatcherWithoutHooksAC4(t *testing.T) {
+	f := newFixture(t)
+	p, err := Repo{Root: f.app}.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Edit) != 1 {
+		t.Fatalf("edits: %+v", p.Edit)
+	}
+	body := string(p.Edit[0].Body)
+	if strings.Contains(body, "matcher") || strings.Contains(body, "PreToolUse") || !strings.Contains(body, "Bash(go test *)") {
+		t.Fatalf("edited settings:\n%s", body)
+	}
+}
+
+func TestRepoWithoutVetDeclaresNoVetGateAC4AC7(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"rust", map[string]string{"Cargo.toml": "[package]\nname = \"app\"\n"}},
+		{"python", map[string]string{"pyproject.toml": "[project]\nname = \"app\"\n"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			if err := os.Remove(filepath.Join(f.app, "go.mod")); err != nil {
+				t.Fatal(err)
+			}
+			for rel, body := range c.files {
+				writeFile(t, filepath.Join(f.app, rel), body)
+			}
+			for _, root := range []string{f.app, f.control} {
+				p, err := Repo{Root: root}.Plan()
+				if err != nil {
+					t.Fatal(err)
+				}
+				files := map[string]string{}
+				for _, w := range p.Write {
+					files[w.Path] = string(w.Body)
+				}
+				if strings.Contains(files[".satelle/gates.toml"], "vet") || strings.Contains(files[".satelle/workflows/delivery.toml"], "vet") {
+					t.Fatalf("vet is required of members without it:\n%s\n%s", files[".satelle/gates.toml"], files[".satelle/workflows/delivery.toml"])
+				}
+				dir := t.TempDir()
+				for path, body := range files {
+					writeFile(t, filepath.Join(dir, path), body)
+				}
+				pol, err := policy.Load(dir, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
+				if ds := pol.Diagnose(auth); ds.HasErrors() {
+					t.Fatalf("the substrate of %s does not validate: %v", root, ds.Errors())
+				}
+			}
+		})
+	}
+}
+
+func TestRepoMixedLanguageFactoryKeepsVetOffDeliveryAC7(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, filepath.Join(f.control, ".satelle", "repos.toml"), "[repos]\n[repos.app]\norigin = \"https://github.com/acme/app.git\"\nbase = \"main\"\n[repos.tool]\norigin = \"https://github.com/acme/tool.git\"\n")
+	tool := filepath.Join(f.root, "work", "tool")
+	f.repo(tool, "tool", map[string]string{"Cargo.toml": "[package]\nname = \"tool\"\n"})
+	writeFile(t, filepath.Join(f.control, ".satelle", "repos.local.toml"), "[repos]\n[repos.app]\npath = \""+f.app+"\"\n[repos.tool]\npath = \""+tool+"\"\n")
+	p, err := f.repoMigrator().Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, w := range p.Write {
+		writeFile(t, filepath.Join(dir, w.Path), string(w.Body))
+	}
+	pol, err := policy.Load(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
+	if ds := pol.Diagnose(auth); ds.HasErrors() {
+		t.Fatalf("the mixed-language substrate does not validate: %v", ds.Errors())
+	}
+	if pol.Members["app"].Commands["vet"] == "" {
+		t.Fatalf("the Go member lost its vet command: %+v", pol.Members["app"].Commands)
+	}
+}
+
+func slicesContains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

@@ -59,6 +59,17 @@ func withoutComments(file string, data []byte) []byte {
 	return []byte(strings.TrimLeft(strings.Join(keep, "\n"), "\n"))
 }
 
+func withoutGate(data []byte, name string) []byte {
+	var keep []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if key, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == name {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return []byte(strings.Join(keep, "\n"))
+}
+
 func deliveryWorkflow(commands []string) string {
 	gates := []string{`"unit"`}
 	for _, c := range commands {
