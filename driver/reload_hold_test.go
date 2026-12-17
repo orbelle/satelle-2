@@ -126,14 +126,13 @@ func TestAC3ServeKeepsItsBuildAndRecordsTheHoldWhenTheNewBuildRejectsTheAppliedP
 		rt, err := ReadRuntime(control)
 		return err == nil && rt.ReloadHold != nil
 	})
-	time.Sleep(100 * time.Millisecond)
-	if execs.Load() != 0 {
-		t.Fatalf("serve re-executed into a build that rejects the applied policy\n%s", log.String())
-	}
 	select {
 	case err := <-served:
 		t.Fatalf("serve stopped while the reload is held: %v\n%s", err, log.String())
-	default:
+	case <-time.After(100 * time.Millisecond):
+	}
+	if execs.Load() != 0 {
+		t.Fatalf("serve re-executed into a build that rejects the applied policy\n%s", log.String())
 	}
 	mu.Lock()
 	seen := append([]string(nil), admitted...)
