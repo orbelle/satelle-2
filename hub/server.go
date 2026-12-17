@@ -30,7 +30,7 @@ type Server struct {
 	// Auth maps a bearer to a principal; nil means the token files of
 	// Factory.Dir, as satelle hub serve has always done.
 	Auth Authenticator
-	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
+	// Grants is the sign-in grant store behind /v1/grants (satelle-server);
 	// nil answers 404 there.
 	Grants  Grants
 	Members Members

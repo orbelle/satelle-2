@@ -9,6 +9,7 @@ import (
 const (
 	OpStoryClose  = "story.close"
 	OpStoryCancel = "story.cancel"
+	OpStoryDone   = "story.done"
 )
 
 // CloseStory records a parked or waiting story (or one not yet placed) as

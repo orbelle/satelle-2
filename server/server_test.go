@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	clientID     = "satelle-dev-test"
+	clientID     = "satelle-server-test"
 	clientSecret = "fixture-client-secret"
 	namespace    = "fixture"
 )
@@ -78,7 +78,7 @@ type env struct {
 	handler atomic.Pointer[http.Handler]
 }
 
-// newEnv serves satelle-dev on data against a fixture issuer. cfg edits
+// newEnv serves satelle-server on data against a fixture issuer. cfg edits
 // the configuration before it starts.
 func newEnv(t *testing.T, data string, cfg func(*server.Config)) *env {
 	t.Helper()
@@ -162,7 +162,7 @@ func cookie(resp *http.Response, name string) *http.Cookie {
 }
 
 // begin starts a sign-in as id: it returns the provider's redirect back to
-// the callback (a path and query on satelle-dev) and the flow cookie.
+// the callback (a path and query on satelle-server) and the flow cookie.
 func (e *env) begin(id oidctest.Identity) (string, *http.Cookie) {
 	e.t.Helper()
 	e.iss.SignIn(id)
@@ -467,7 +467,7 @@ func TestOwnerBinding(t *testing.T) {
 			func(c *server.Config) { c.OwnerPrincipal = "" },
 			func(c *server.Config) { c.OwnerEmail, c.OwnerPrincipal = "", "" },
 		} {
-			if _, err := e.start(edit); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_OWNER_EMAIL") {
+			if _, err := e.start(edit); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_OWNER_EMAIL") {
 				t.Errorf("AC3: started with an owner setting empty and no owner bound: %v", err)
 			}
 		}

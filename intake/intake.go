@@ -1,7 +1,7 @@
 // Package intake runs the fields-only check of a story's start station at
 // story new (SPEC 11) on a data-only hub: no control checkout, no member
 // command and no Git. It is shared by the satelle binary (through gate) and
-// by satelle-dev, which may not import gate (SPEC 17.1, Appendix J).
+// by satelle-server, which may not import gate (SPEC 17.1, Appendix J).
 package intake
 
 import (

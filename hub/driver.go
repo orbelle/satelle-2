@@ -36,13 +36,17 @@ const (
 	OpApplyDrop          = "policy.apply-drop"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpDriverUpdated      = factory.OpDriverUpdated
+	OpImprovementFinding = factory.OpImprovementFinding
+	OpImprovementWait    = factory.OpImprovementWait
+	OpImprovementFailed  = factory.OpImprovementFailed
 	OpDispatchedLaunch   = factory.OpLaunch
 	OpDispatchedRunState = factory.OpRunState
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated}
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
+	OpImprovementFinding, OpImprovementWait, OpImprovementFailed}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -70,6 +74,9 @@ type Act struct {
 	Path         string                           `json:"path,omitempty"`
 	Declarations map[string]kernel.Unavailability `json:"declarations,omitempty"`
 	Updated      *factory.DriverUpdated           `json:"updated,omitempty"`
+	Reason       string                           `json:"reason,omitempty"`
+	Improvement  *factory.ImprovementReport       `json:"improvement,omitempty"`
+	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -228,6 +235,20 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing update", c.Op)
 		}
 		err = f.RecordDriverUpdated(*a.Updated)
+	case OpImprovementFinding:
+		if a.Improvement == nil {
+			return r, fmt.Errorf("%s: missing improvement report", c.Op)
+		}
+		var out factory.ImprovementOutcome
+		out, err = f.RecordImprovement(id, *a.Improvement)
+		r.Improvement = &out
+	case OpImprovementWait:
+		r.Wrote, err = f.RecordImprovementWait(id, a.Cause, a.Reason)
+	case OpImprovementFailed:
+		if a.Failure == nil {
+			return r, fmt.Errorf("%s: missing improvement failure", c.Op)
+		}
+		err = f.RecordImprovementFailure(id, *a.Failure)
 	case OpDispatchedLaunch:
 		if a.Run == nil {
 			return r, fmt.Errorf("%s: missing run", c.Op)
@@ -299,6 +320,12 @@ func (c Command) actBlobs() []string {
 	}
 	if a.Conflict != nil {
 		add(a.Conflict.Output)
+	}
+	if a.Improvement != nil {
+		add(a.Improvement.Output)
+	}
+	if a.Failure != nil {
+		add(a.Failure.Output)
 	}
 	if a.Verdict != nil && factory.ValidBlobDigest(a.Verdict.Evidence) {
 		add(a.Verdict.Evidence)

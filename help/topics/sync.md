@@ -36,12 +36,12 @@ EXAMPLE
     satelle sync
     satelle story list
 
-A hosted hub (satelle-dev) takes sign-in instead of token files: satelle login URL opens the browser, stores
+A hosted hub (satelle-server) takes sign-in instead of token files: satelle login URL opens the browser, stores
 the credential in $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600) and, in a control checkout not yet joined,
 joins it with auth = "login" in hub.local.toml and no token file. The bearer is, in order: SATELLE_TOKEN_FILE,
 the sign-in credential, then hub.local.toml's token file. Access tokens last 1h: on a 401 the CLI refreshes once
-under a lock on hubs.toml.lock (refresh tokens rotate and lapse after 30 days unused) and retries. On an empty volume satelle-dev awaits its owner: the
-first verified sign-in with SATELLE_DEV_OWNER_EMAIL binds SATELLE_DEV_OWNER_PRINCIPAL, every /v1 route but seed
+under a lock on hubs.toml.lock (refresh tokens rotate and lapse after 30 days unused) and retries. On an empty volume satelle-server awaits its owner: the
+first verified sign-in with SATELLE_SERVER_OWNER_EMAIL binds SATELLE_SERVER_OWNER_PRINCIPAL, every /v1 route but seed
 and init answers 503 awaiting owner, and login stores the credential without joining. The owner then runs
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is
 no seed token.
@@ -79,8 +79,8 @@ Only the hub writes. A joined checkout sends every write to the hub over /v1, an
 write beside a replica, or where hub.local.toml names a hub ("joined replica"). The replica is a verified copy:
 rewriting its events or snapshot, even with recomputed hashes, changes nothing at the hub, and the next pull
 finds the chain, or the hub's integrity digest at the same head, differs and quarantines the replica; commands
-are refused until a person runs satelle pull --reset. satelle-dev keeps the ledger in Postgres: only satelle-dev
-holds the database role, it reads SATELLE_DEV_DATABASE_URL from its environment alone, and no /v1 reply, log
+are refused until a person runs satelle pull --reset. satelle-server keeps the ledger in Postgres: only satelle-server
+holds the database role, it reads SATELLE_SERVER_DATABASE_URL from its environment alone, and no /v1 reply, log
 line or error carries it. A local file hub is honoured, not enforced: state.json is as writable as the OS user's
 other files, and a rewrite with a recomputed integrity digest is accepted. satelle doctor says which applies:
 "transitions attributable, not enforced: the ledger is writable by the agents' OS user" while sessions run as the

@@ -158,6 +158,42 @@ type Flow struct {
 	Deferred []factory.DeferredStory `json:"deferred"`
 	Window   string                  `json:"flake_window,omitempty"`
 	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
+	factory.OpenWork
+	VelocityWindow string              `json:"window,omitempty"`
+	Velocity       *factory.Period     `json:"velocity,omitempty"`
+	StaleAge       string              `json:"stale_age,omitempty"`
+	Stale          []factory.StaleItem `json:"stale,omitempty"`
+	Substrate      map[string]int      `json:"substrate_bytes,omitempty"`
+}
+
+func FlowOf(s *factory.State, now time.Time) *Flow {
+	window, windowText := s.FlakeWindow()
+	flakes := s.Flakes(now, window)
+	velocity, velocityText := s.FlowWindow()
+	stale, staleText := s.StaleAgeLimit()
+	limit, deferred := s.OpenLimit(), s.DeferredStories()
+	if limit <= 0 && len(deferred) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+		return nil
+	}
+	fl := &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	if fl.Deferred == nil {
+		fl.Deferred = []factory.DeferredStory{}
+	}
+	if len(flakes) > 0 {
+		fl.Window, fl.Flakes = windowText, flakes
+	}
+	if velocity > 0 {
+		p := s.Period(now.Add(-velocity), now)
+		p.Stations = nil
+		fl.VelocityWindow, fl.Velocity = velocityText, &p
+	}
+	if stale > 0 {
+		fl.StaleAge, fl.Stale = staleText, s.Stale(now)
+		if fl.Stale == nil {
+			fl.Stale = []factory.StaleItem{}
+		}
+	}
+	return fl
 }
 
 // Driver states (Driver.State).
@@ -471,17 +507,7 @@ func Build(s *factory.State, set Settings) Frame {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
 	}
 	f.Agents = agents(s, set, f.Backups)
-	window, windowText := s.FlakeWindow()
-	flakes := s.Flakes(set.Now, window)
-	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 || len(flakes) > 0 {
-		f.Flow = &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred}
-		if f.Flow.Deferred == nil {
-			f.Flow.Deferred = []factory.DeferredStory{}
-		}
-		if len(flakes) > 0 {
-			f.Flow.Window, f.Flow.Flakes = windowText, flakes
-		}
-	}
+	f.Flow = FlowOf(s, set.Now)
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
 	carrying := map[string]string{}

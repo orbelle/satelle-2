@@ -10,7 +10,7 @@ import (
 )
 
 // A volume that kept its sign-in records as files moves them into Postgres
-// once (satelle-dev serve --import-auth-files): every record is copied in
+// once (satelle-server serve --import-auth-files): every record is copied in
 // one transaction and the import is recorded, so it never runs again; the
 // files are left in place.
 

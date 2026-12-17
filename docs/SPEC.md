@@ -74,7 +74,7 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 | Factory | One hub plus the process in one control repo, governing one or more members. A single repo is a factory whose only member is itself. There is no other model. |
 | Workspace | The hosted, online face of one factory at the server: its slug, ledger, members, principals with their bindings and grants, and its integrations. One workspace holds exactly one factory; it is not a grouping (24.2). The hosted product says workspace, the kernel and the CLI say factory (24.3). |
 | Control repo / member | The repository whose .satelle/ holds the process / a repository the factory governs. |
-| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-dev (satelle.dev) for a hosted factory, where people sign in (17.3, 17.4). |
+| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-server (satelle.dev) for a hosted factory, where people sign in (17.3, 17.4). |
 | Driver | The loop that claims, launches, runs gates, sweeps waits and triggers candidates: satelle serve (and satelle work on extra machines). |
 | Item | A ledger unit. request (req_) is the kernel's own kind; packs declare others, e.g. story (sto_), goal (gol_), candidate (cnd_). |
 | Workflow / station | A versioned state graph for one item kind / one step in it. |
@@ -259,7 +259,7 @@ factory.Factory, the store's flock and atomic rename as the transaction), or sat
 head, 22.4). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
 story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
-per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
+per-principal credentials (a sign-in, device or lease credential at satelle-server, 17.3; a token file per machine in
 token-file mode), never from the command body.
 
 **Each machine holds, locally:** a replica at the hub's head N: the active set in full, every other item as a stub,
@@ -944,6 +944,50 @@ named by jidoka.correction (idempotent per open signature), linking every faulte
 acceptance requires a change at the responsible station and a regression check that replays the original input
 and stops it at the source. With jidoka.correction unset, the count is reported and validate advises no-process-route.
 
+### 12.5 Kaizen: one improvement review per done story, and flow measured and limited
+
+Owner (2026-12-17): "As per Toyota processes, there is a review for improvements post every story done. The output
+needs to be critically reviewed and ensure that story create rate is not higher than the story complete rate", and
+the balance is a limit on open work, not a brake; velocity and complexity are the factory's new measures, and a
+bottleneck must be report data the orchestrator reads live, changes and sees improve. Jidoka stops abnormal work and
+Kaikaku changes the process as governed work; Kaizen is the small improvement after every story. The review, its
+filter and the limits are substrate (satelle.toml `[kaizen]` and `[flow]`); the kernel only measures and records,
+and holds no default for any of them.
+
+**The review.** When a story reaches done under a policy whose `[kaizen]` names a skill, the kernel records
+`improvement.due` in the same transaction. satelle serve then gives one agent of `[kaizen] roster`, cold and in an
+empty directory, only that story's own ledger record: its events, its time per station, its rework rounds and the
+costs its events show (a gate's findings, a gate or driver wait, a hold, an observed refusal), each with its
+signature. The agent prints one JSON finding, recorded on the story as `improvement.finding`: nothing to change, or
+one proposal naming the recurring cost it removes as a signature and citing the story's events as evidence. The
+signature reuses 12.4's: sha256(workflow, station, gate, sorted finding IDs) for gate findings, and
+sha256(workflow, station, source, gate, cause) for a wait, hold or refusal. A proposal whose evidence is not the
+story's own, or a reply outside the contract, is recorded as `improvement.failed`. **The review never holds the
+story**: the story is done when it reaches done; a failed run is `improvement.failed`, an unavailable agent
+`improvement.wait` (once per cause, retried), and no item or station waits on a review: one starts only while a
+`[driver] max_reviewers` slot is free, and judge and approval reviews never queue behind it.
+
+**The filter.** A proposal whose signature matches an open story with origin improvement is merged into it
+(`improvement.merged` on that story, with the finding and its evidence) and not raised. Otherwise it is raised only
+when the signature appears in at least `[kaizen] repeat` done stories' records (`improvement.raised`, the story with
+origin improvement, category process and tag kaizen, its signature and evidence, on `[kaizen] workflow` for `member`
+or the reviewed story's member, through the inbox like any story); below that it is `improvement.dropped` with the
+count; at the open limit it is `improvement.deferred`. An agent's `satelle story new` with origin improvement at the
+limit is raised parked in the inbox, its hold naming the limit; a person's is raised as with no limit (5).
+
+**Flow.** From ledger events alone the kernel computes, over `[flow] window`: stories raised and done per day and
+the median time from raise to done; per station the median dwell and visits and the returns to rework by the gate
+that caused them; per done story its complexity (rework rounds, stations visited more than once, and the files and
+lines its last presentation changed, read from the member's Git); and at any time the open count (active plus
+backlog, backlog being the inbox and a workflow's start station) against `[flow] open_limit`, the age of the oldest
+item in progress and in backlog, the items waiting at each station with the oldest wait, and each host slot's
+holder with every waiter and how long it has waited. An item in backlog or in progress longer than `[flow]
+stale_age` is listed stale with its recovery (cancel or park in backlog; resume or recover in progress); nothing is
+closed or cancelled automatically. satelle status, status --json and satelle tui show them with the size in bytes
+of the substrate every session receives (the composed constitution per member, 22.2); `satelle flow [--json]
+[--since REV_OR_TIME]` gives the orchestrator the per-station report live, and with --since each measure before and
+after a time or an applied policy revision, so a change's effect is read. The rates never refuse anything.
+
 ## 13. Kaikaku
 
 Process files (control repo .satelle/** and harness wiring in every member) change only through items on a
@@ -1056,6 +1100,8 @@ views (example in A.7):
 One toggle: mine (stories I raised, requests to my roles) or all. The view writes only answers and classifications.
 satelle tui --json writes the same model as NDJSON, a frame per change (A.7); status --json prints one. Any other
 monitor (a Herdr mod, the satelle.dev web UI) wraps this output and the answer command, never its own read model.
+Both views carry the flow of 12.5 (open work, velocity, complexity, stale items and substrate bytes); satelle flow
+is its per-station report.
 The tui is the local activity and schedule view; the web UI shows the same frame on a factory's home page and adds
 what the tui leaves out: the whole story list, item detail and ledger history (17.4.3).
 
@@ -1065,9 +1111,10 @@ what the tui leaves out: the whole story list, item detail and ledger history (1
 Once v1 is parked, can rename v2"). Satelle 2 has two components: the hub (satelle-hub, the internal ledger writer)
 and the server (satelle-server, the authenticated service with sign-in, the hub protocol, the signed-in web UI and
 MCP). The public pages are a third, stateless binary, the site (satelle-site; decision 17). The server's
-binary, command directory, image and settings are still called satelle-dev in this repository and in this document; a
-later story renames them satelle-server. Hosted names that would collide with 1.x, which still owns satelle-server
-(its Fly app, repository and image), use an interim name with a 2 until 1.x is parked, and are renamed then. Section 23
+binary, command directory, Dockerfile, version key, release tag and SATELLE_SERVER_* settings carry the name
+satelle-server; they were renamed from satelle-dev, a retired name whose SATELLE_DEV_* settings the server refuses at
+start. Hosted names that would collide with 1.x, which still owns satelle-server (its Fly app, repository and image),
+use an interim name with a 2 (the Fly app satelle-2-server) until 1.x is parked. Section 23
 orders the cut-over and decides which names actually drop the 2 (23.12): the satelle binary on PATH and the repository
 satelle-2 do, after 1.x is parked and Satelle 2 is validated; the hosted Fly apps (satelle-2-server, satelle-2-site),
 satelle-2-factory and satelle-2-infra keep it.
@@ -1089,7 +1136,7 @@ cmd/satelle-server-2 is folded into the two servers below.
   database, no sessions, no cookies. Its own Fly app (satelle-2-site) and its own lightweight workflow (build, link
   check, page render check, deploy on land), so a public-page change never restarts the hub. Final domain
   satelle.dev (17.4.2).
-- **satelle-dev, the server** (its own binary; renamed satelle-server after v1 is parked; final domain
+- **satelle-server, the server** (its own binary, hosted as the Fly app satelle-2-server; final domain
   app.satelle.dev, v2.satelle.dev until then): a minimal signed-out page pointing to the site and sign-in,
   authentication (person accounts signed in through the upstream identity provider, the CLI OAuth and device login,
   device and lease credentials; 17.3), the /account pages, factories at the server, the web UI
@@ -1100,9 +1147,9 @@ cmd/satelle-server-2 is folded into the two servers below.
   single repository is a factory of one, so there is no second model (17.4.1).
 
 Appendix J gives the packages and binaries; a test keeps server-only packages out of satelle and the driver, gate and
-hook packages out of satelle-dev, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
-Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-dev on
-satelle-dev/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
+hook packages out of satelle-server, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
+Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-server on
+satelle-server/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
 version; an incompatible major is refused with the reason, and CI runs each binary against the other at this commit
 and at its last release.
 
@@ -1123,7 +1170,7 @@ administration endpoints beside them: grants, invitations, members, init); a pri
 ledger (kernel.Principal), and the hub only decides which principal a bearer is.
 
 **One public surface** (owner decision, December 2026: "the hub can move internal, if not already, and comms transport
-through satelle-2-server"). satelle-dev, the server (satelle-2-server to the owner), is the only public surface of a
+through satelle-2-server"). satelle-server, the server (satelle-2-server to the owner), is the only public surface of a
 hosted factory: every client request (sync, status, tui, login) goes to it, it authenticates the bearer and then
 serves the hub protocol, and the hub is not exposed on its own. Today the hub is embedded in the server's process (one
 writer per factory); if it is ever split into its own process, it listens only on the private network and accepts
@@ -1150,7 +1197,7 @@ holding the provider's public keys but is bound to satelle.dev's audience.
 
 | Shape | What it needs in the live 1.x server | Verdict |
 |---|---|---|
-| A. satelle-dev is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of an upstream OpenID Connect provider (Clerk for the hosted deployment), with its own client registration there | Nothing | **Chosen** |
+| A. satelle-server is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of an upstream OpenID Connect provider (Clerk for the hosted deployment), with its own client registration there | Nothing | **Chosen** |
 | B. The hub stays private; satelle.dev authenticates and routes to it | New proxy routes, a principal-forwarding contract, a trust channel between the two servers, and per-factory membership in 1.x | Rejected: changes production, couples the hub's availability to 1.x, and is discarded when 1.x is replaced |
 | C. The hub is a protected resource naming satelle.dev as authorization server | satelle.dev would have to become an authorization server (authorize, token, metadata, client registration, published keys or introspection) | Rejected: the largest change to production |
 | C'. The hub is a protected resource naming WorkOS directly, as satelle.dev does | Nothing in 1.x; WorkOS must mint access tokens whose aud is the hub's resource, which the code cannot show | Rejected as the base: an external unknown on the critical path, no immediate revocation, and device, lease and invitation credentials need hub-minted tokens anyway |
@@ -1158,13 +1205,13 @@ holding the provider's public keys but is bound to satelle.dev's audience.
 Because the 2.x CLI discovers the authorization server from the hub's protected-resource metadata, as 1.x does, the
 choice is invisible to the client: a later hub could name another authorization server without a client change.
 
-**Where it lives.** satelle-dev is a second binary in this repository (cmd/satelle-dev, Appendix J), not its own
+**Where it lives.** satelle-server is a second binary in this repository (cmd/satelle-server, Appendix J), not its own
 repository, because it embeds the hub: the /v1 handler, protocol, replica client and ledger packages are shared, a
 protocol change is one commit tested against both binaries (17.1), and a second repository would replicate them, the
-1.x mistake. Its release identity is separate (satelle-dev/vX.Y.Z). Its deploy authority stays with
+1.x mistake. Its release identity is separate (satelle-server/vX.Y.Z). Its deploy authority stays with
 satelle-server-infra (17.2). Its first version does only sign-in, a landing page and the hub of one factory (the landing page later moves to the site and the server keeps a signed-out page, 17.4.2).
 
-**Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE S256,
+**Upstream identity.** satelle-server is an OIDC relying party with a confidential client (authorization code, PKCE S256,
 a fresh authentication asked for with max_age=0 and prompt=login, ID token checked for issuer, audience = client id,
 signature, expiry, nonce and freshness), as satelle.dev's browser sign-in is (internal/auth/browser.go:76-183).
 Freshness is auth_time not before the sign-in started; for a provider whose ID token carries no auth_time, as Clerk's
@@ -1180,26 +1227,26 @@ Origin header equal to <base>; a GET never binds, approves, denies or spends.
 
 **Accounts and the provider.** Accounts are keyed on (namespace, subject): the namespace names one provider instance
 and the subject is that instance's stable user id. The hosted deployment signs in through **Clerk** (owner decision,
-December 2026: "I will switch to Clerk for authentication"): satelle-dev is an OAuth application of the owner's Clerk
+December 2026: "I will switch to Clerk for authentication"): satelle-server is an OAuth application of the owner's Clerk
 production instance, under the namespace clerk. 1.x signs in through WorkOS, so no identity is shared with
 satelle.dev: a person's 1.x account is another (namespace, subject), and nothing carries over by identity. What can
 match across them is a verified email, which is how the owner is bound (below) and how an optional import of 1.x
-workspaces matches people (story 09, now superseded by 17.4.1 and 17.4.7). The code is provider-neutral: a self-hosted satelle-dev names any OIDC issuer
+workspaces matches people (story 09, now superseded by 17.4.1 and 17.4.7). The code is provider-neutral: a self-hosted satelle-server names any OIDC issuer
 that meets the provider requirements below. Changing provider, or Clerk instance, means a new namespace on a new
 volume (or a migration story): nobody carries over, and each person is bound again by owner email or invitation.
-Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE
-and SATELLE_DEV_OWNER_EMAIL with SATELLE_DEV_OWNER_PRINCIPAL are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the
+Configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_NAMESPACE
+and SATELLE_SERVER_OWNER_EMAIL with SATELLE_SERVER_OWNER_PRINCIPAL are plain settings; SATELLE_SERVER_OIDC_CLIENT_SECRET is the
 only secret. Registering the client (redirect URI <base>/auth/callback) and placing the secret are Level 0;
 docs/HOSTING.md gives the Clerk steps.
 
-**Provider requirements.** Any OpenID Connect provider serves satelle-dev if it offers all of these; nothing else
+**Provider requirements.** Any OpenID Connect provider serves satelle-server if it offers all of these; nothing else
 about the provider is assumed, so the provider can change again without a redesign:
 
-1. Discovery at <issuer>/.well-known/openid-configuration whose issuer equals SATELLE_DEV_OIDC_ISSUER character for
+1. Discovery at <issuer>/.well-known/openid-configuration whose issuer equals SATELLE_SERVER_OIDC_ISSUER character for
    character (a trailing slash counts), naming authorization_endpoint, token_endpoint and jwks_uri.
-2. A confidential client for satelle-dev: a client id and secret accepted by HTTP Basic at the token endpoint
+2. A confidential client for satelle-server: a client id and secret accepted by HTTP Basic at the token endpoint
    (client_secret_basic), the authorization code flow with PKCE S256, and the exact redirect URI <base>/auth/callback.
-3. The scopes openid, email and profile, with an ID token in the token response; satelle-dev calls no userinfo
+3. The scopes openid, email and profile, with an ID token in the token response; satelle-server calls no userinfo
    endpoint and keeps no provider access or refresh token.
 4. ID tokens signed RS256 (an RSA key of 2048 bits or more) or ES256 (P-256), whose kid names a key at jwks_uri,
    carrying iss, aud (containing the client id; azp equal to it when aud has several), exp, iat, the nonce sent, a stable
@@ -1224,21 +1271,21 @@ sign-in and returns at GET /auth/callback; POST /oauth/token (authorization_code
 token exchange grants; a code redeems only with the client_id, redirect_uri and resource of its authorization
 request; every successful response also carries principal, the principal the grant acts as, or for a pending owner on a
 hub awaiting its owner the configured owner principal, so the CLI can key the entry before /v1 serves); POST /oauth/revoke; the /device and /invite code-entry pages (no secret ever travels in a URL); and /v1. Every token
-satelle-dev issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
+satelle-server issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
 factory, kind person, device or lease, host label, created, last used, expiry), so revocation is immediate and no
 signing key exists. Access tokens last 1h; refresh tokens rotate and lapse after 30 days unused; presenting a rotated
 refresh token revokes its whole grant.
 
-**From account to principal.** satelle-dev holds bindings (account to principal, per factory) outside the ledger, so
+**From account to principal.** satelle-server holds bindings (account to principal, per factory) outside the ledger, so
 identities and emails never replicate. A binding is made in one of three ways. *Owner:* while no owner is bound,
-satelle-dev refuses to start if SATELLE_DEV_OWNER_EMAIL or SATELLE_DEV_OWNER_PRINCIPAL is empty. The first sign-in
-whose verified email equals SATELLE_DEV_OWNER_EMAIL (compared case-insensitively) binds to SATELLE_DEV_OWNER_PRINCIPAL,
+satelle-server refuses to start if SATELLE_SERVER_OWNER_EMAIL or SATELLE_SERVER_OWNER_PRINCIPAL is empty. The first sign-in
+whose verified email equals SATELLE_SERVER_OWNER_EMAIL (compared case-insensitively) binds to SATELLE_SERVER_OWNER_PRINCIPAL,
 but on a ledger only if that principal is a person with role owner there (otherwise nothing binds and the refusal is
 logged); once an owner is bound the settings never bind anyone again. On an empty volume (the emptiness check ignores
 /data/auth/) the bound owner is pending: /v1 answers 503 awaiting owner on every route but seed and init, which
 accept only the pending owner (401 without a valid bearer, 403 for any other account). The owner seeds (satelle hub
 seed URL, with the sign-in credential; the archive carries no tokens/ directory, and the hub instead requires
-SATELLE_DEV_OWNER_PRINCIPAL to be a person with role owner on the seeded ledger) or starts blank (satelle hub init
+SATELLE_SERVER_OWNER_PRINCIPAL to be a person with role owner on the seeded ledger) or starts blank (satelle hub init
 URL); either command then joins the checkout in sign-in mode. This replaces SATELLE_SEED_TOKEN. *Invitation:* a
 person with role owner runs satelle hub invite PRINCIPAL (adding the principal and roles on the ledger as principal add
 does) and receives a one-time code (32 random bytes, valid 7 days, stored hashed) with the page <base>/invite. The code
@@ -1288,28 +1335,28 @@ attribution limit of decision 12, since a session running as the person's OS use
 Level 0, decision 11).
 
 **Token-file mode.** satelle hub serve (the satelle binary) keeps today's token files (hub token add, rm, ls; the seed
-token) for local hubs and self-hosted hubs without an identity provider, unchanged. satelle-dev accepts token files
+token) for local hubs and self-hosted hubs without an identity provider, unchanged. satelle-server accepts token files
 only when started with --token-files, for the transition of an existing volume and as an owner's break-glass; the
 default is off once every machine uses sign-in.
 
-**Self-hosting.** Either satelle hub serve with token files, or satelle-dev with any OIDC provider; nothing in either
+**Self-hosting.** Either satelle hub serve with token files, or satelle-server with any OIDC provider; nothing in either
 depends on satelle.dev.
 
-**Many factories.** One satelle-dev service serves many factories: one authorization server and one callback URL for
+**Many factories.** One satelle-server service serves many factories: one authorization server and one callback URL for
 all, a factory addressed as <base>/f/<factory>/v1 with its own resource and protected-resource metadata (the RFC 9728
 rule above), and accounts, bindings, grants and invitations in one Postgres database. Every CLI grant names
 one factory's resource and is refused at any other (an MCP grant names the factories its person chose, 17.4.5): a person runs satelle login once per factory per machine (each a
-fresh sign-in at the provider, which satelle-dev asks for), hubs.toml holds one entry per factory,
+fresh sign-in at the provider, which satelle-server asks for), hubs.toml holds one entry per factory,
 and revoking or leaking one factory's grant leaves the others untouched. There is no workspace (17.4.1): the server lists the factories an account is bound in, and a
 factory role stays on that factory's ledger. Each factory's ledger stays
-one chain with one head; at satelle-dev it moves into Postgres and its blobs into Tigris (22.4). The first version
+one chain with one head; at satelle-server it moves into Postgres and its blobs into Tigris (22.4). The first version
 serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the
 current one-app-per-factory deploy keeps working; the path form and Postgres arrive together.
 
-**Replacing satelle-server.** satelle-dev runs beside satelle.dev on its own host name and signs in through Clerk, not
+**Replacing 1.x's satelle-server.** Satelle 2's satelle-server runs beside satelle.dev on its own host name and signs in through Clerk, not
 1.x's WorkOS. It grows the web UI, factories at the server and MCP (17.4). 1.x identities do not carry over (another provider,
 other subjects); an optional import (story 09, now superseded by 17.4.1 and 17.4.7) reads satelle-server's workspaces and members from a read-only export
-and attaches them to a satelle-dev account only when it signs in with the same verified email, and the owner may drop
+and attaches them to a satelle-server account only when it signs in with the same verified email, and the owner may drop
 it instead. satelle.dev's DNS moves when 1.x clients are retired and 1.x is parked (23.2, C14 to C17). At no step does the live 1.x server change; its
 WorkOS client and secrets are left alone.
 
@@ -1326,7 +1373,7 @@ an item.
 
 Section 24.3 renames the hosted product's words (decision 25): read /f and /f/<factory>/ below as /w and
 /w/<workspace>/, "Your factories" as "Your workspaces", list_factories as list_workspaces, the factory argument of
-every MCP tool as workspace, and SATELLE_DEV_FACTORY as SATELLE_DEV_WORKSPACE. The model is unchanged: a workspace is
+every MCP tool as workspace, and SATELLE_SERVER_FACTORY as SATELLE_SERVER_WORKSPACE. The model is unchanged: a workspace is
 one factory at the server.
 
 **Owner decisions** (December 2026), quoted:
@@ -1343,8 +1390,9 @@ one factory at the server.
   stateless binary and Fly app; the server keeps everything that needs sign-in or the hub (17.4.2).
 - The TUI is the local activity and schedule view; the web UI handles large story lists (1.x had 700+ stories) and
   history.
-- The rename to satelle-server comes after the owner has validated the service and 1.x features have moved over.
-  The routes and features of 17.4 work on either ledger store; the hosted satelle-dev moves to Managed Postgres and
+- Hosted names that collide with 1.x (23.12) change only after the owner has validated the service and 1.x features
+  have moved over.
+  The routes and features of 17.4 work on either ledger store; the hosted satelle-server moves to Managed Postgres and
   Tigris under 22.4 (decision 21), sign-in records first (sto_55ac0cc2), and 17.4.8 names what changes.
 
 **Rules that hold for everything below.**
@@ -1383,16 +1431,16 @@ governing one or more members (3.3). At the server it has:
 
 | Part | Where it lives | Notes |
 |---|---|---|
-| Slug | Server configuration | Names the factory in URLs and MCP. Today the one factory's slug is the plain setting SATELLE_DEV_FACTORY (default: the applied policy's name). With many factories it is set when the factory is created and never changes. Lower case letters, digits and hyphens, at most 63. |
+| Slug | Server configuration | Names the factory in URLs and MCP. Today the one factory's slug is the plain setting SATELLE_SERVER_FACTORY (default: the applied policy's name). With many factories it is set when the factory is created and never changes. Lower case letters, digits and hyphens, at most 63. |
 | Ledger | The hub (embedded today) | One writer, hash-chained events, blobs. The only source of stories, events, gate results and evidence. |
-| Members | The applied policy ([members] in satelle.toml) | Each a repository with its origin. The control repository is the member that holds .satelle/. Members change only by a process item (section 13), never from the web or MCP. Origins are kept in the ledger's applied policy (below), since satelle-dev has no checkout. |
+| Members | The applied policy ([members] in satelle.toml) | Each a repository with its origin. The control repository is the member that holds .satelle/. Members change only by a process item (section 13), never from the web or MCP. Origins are kept in the ledger's applied policy (below), since satelle-server has no checkout. |
 | Principals and roles | The ledger (kernel.Principal) | owner, operator, intake and the roles the policy names. Set by a person with satelle principal add or hub invite. |
 | Bindings | Server, outside the ledger | Account to principal, per factory (17.3). |
 | Grants | Server, outside the ledger | CLI sign-in, device and lease grants (17.3) and MCP grants (17.4.5). |
 | Intake | The ledger | A story raised online is a story.new on this factory's ledger, for a member the applied policy declares (17.4.6). There is no separate intake project. |
 
 **Member origins in the applied policy.** Today factory.AppliedPolicy (factory/types.go) keeps Members as member
-name to default workflow and drops kernel.Member.Origin, and satelle-dev has no Git checkout to read it from. The
+name to default workflow and drops kernel.Member.Origin, and satelle-server has no Git checkout to read it from. The
 policy.apply fold therefore also records Origins (member name to origin), with any userinfo (user:token@) stripped
 before it is stored. The field is omitted when empty (omitempty on a nil map), so a snapshot sealed before it existed
 encodes to the same bytes and its integrity digest still holds; no trialSeal-style exception is needed, and a test
@@ -1437,7 +1485,7 @@ cutover.
 | /docs, /docs/<topic> | Docs | The satelle help topics (help/), rendered from the same embedded text satelle help prints (the site imports help/, a standard-library-only package, so there is one source and no generated copy); links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
 
 The site knows the server's base URL only as start configuration (SATELLE_SITE_SERVER_URL), checked at start by the
-rule server.Base applies to SATELLE_DEV_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
+rule server.Base applies to SATELLE_SERVER_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
 userinfo, path, query or fragment), https unless the host is a loopback IP (http://127.0.0.1 for tests), a trailing
 / stripped. A missing or malformed value stops the site, naming the setting, so <server>/sign-in and <server>/mcp
 are always well formed. Its Sign in link is <server>/sign-in. It never reads a cookie, so it cannot show who is
@@ -1452,11 +1500,11 @@ same and change in one commit. The package holds no handler, no session and no s
 delivery (build, link check, page render check, deploy on land), so a public-page change ships without restarting
 the hub or waiting behind the server's review. The workflow is substrate, added by a process item (section 13).
 
-**The server's signed-out pages.** The server (cmd/satelle-dev, renamed satelle-server after v1 is parked; final
+**The server's signed-out pages.** The server (cmd/satelle-server, hosted as satelle-2-server; final
 domain app.satelle.dev, v2.satelle.dev until then) keeps only what needs its state.
-It links the site through SATELLE_DEV_SITE_URL, which is optional: unset (a
-self-hosted satelle-dev with no separate site) the server shows no site link, never an empty href; set, it is checked
-at start by the same origin rule as SATELLE_DEV_BASE_URL, and a malformed value stops the server, naming the setting.
+It links the site through SATELLE_SERVER_SITE_URL, which is optional: unset (a
+self-hosted satelle-server with no separate site) the server shows no site link, never an empty href; set, it is checked
+at start by the same origin rule as SATELLE_SERVER_BASE_URL, and a malformed value stops the server, naming the setting.
 
 | Path | Page | Content |
 |---|---|---|
@@ -1488,9 +1536,9 @@ from setting a cookie for app.satelle.dev, is a later hardening: it renames sate
 once) and cannot apply to satelle_flow, whose Path is /auth/callback.
 
 **Cutover.** When v1 is parked the server moves from v2.satelle.dev to app.satelle.dev and the site takes
-satelle.dev (story 01b). Every setting that names a host moves in the same step: the server's SATELLE_DEV_BASE_URL
+satelle.dev (story 01b). Every setting that names a host moves in the same step: the server's SATELLE_SERVER_BASE_URL
 becomes https://app.satelle.dev (every Origin check, the Clerk redirect_uri, and the OAuth and MCP issuer and
-resource derive from it), its SATELLE_DEV_SITE_URL becomes https://satelle.dev, the upstream (Clerk) redirect URI
+resource derive from it), its SATELLE_SERVER_SITE_URL becomes https://satelle.dev, the upstream (Clerk) redirect URI
 becomes https://app.satelle.dev/auth/callback, and the site's SATELLE_SITE_SERVER_URL becomes
 https://app.satelle.dev. The issuer and resource change with the base (server/auth/oauth.go: Resource is
 <base>/v1), so the plan says whether CLI credentials and MCP grants issued under v2.satelle.dev keep working and,
@@ -1628,7 +1676,7 @@ authorization server (17.3):
 
 - /mcp is a protected resource. A request without a valid bearer gets 401 with WWW-Authenticate: Bearer
   resource_metadata="<base>/.well-known/oauth-protected-resource/mcp" and the scope it needs. The Origin header,
-  when sent, must equal <base> (SATELLE_DEV_MCP_ORIGINS may add others); any other is refused with 403.
+  when sent, must equal <base> (SATELLE_SERVER_MCP_ORIGINS may add others); any other is refused with 403.
 - Protected-resource metadata (RFC 9728) at that address: resource <base>/mcp, authorization_servers [<base>],
   scopes_supported ["satelle.read", "satelle.write"].
 - The authorization-server metadata adds client_id_metadata_document_supported (a client id that is an HTTPS URL
@@ -1829,7 +1877,7 @@ list index is rebuilt at start. Story 03 measures both at 10,000 stories.
 With Postgres (story 08 of docs/stories-login/), accounts, bindings, grants and MCP registrations move to the
 database, one server serves many factories, and /v1 gains its /f/<factory>/v1 form. The web and MCP routes do not
 change, because they already name the factory. The list index may then live in Postgres so one query can span a
-person's factories. The hosted satelle-dev keeps each factory's ledger in Postgres and its blob bodies in Tigris
+person's factories. The hosted satelle-server keeps each factory's ledger in Postgres and its blob bodies in Tigris
 (22.4, decision 21); the volume layout remains for a self-hosted server with no database or bucket configured.
 
 #### 17.4.9 1.x to Satelle 2
@@ -1877,12 +1925,12 @@ Appendix L lists every command. Groups: setup (init, install, member, pack, vali
 init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent, an agent's story new subject to the
 limit on open work, 5; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
-(open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
+(open, answer, resume, cancel, escape, classify), read (tui, status, flow, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
 (17.3). satelle story import-1x (the owner) imports 1.x stories into the factory once (17.4.7); satelle story export-1x writes
 the file from 1.x's MCP read tools, and satelle migrate-1x member|self|control|restore|list|parked moves a repository off 1.x
 and back, and marks a host parked (23.7, 23.8, 23.11). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
-v2 commands not listed are removed (appendix B). satelle-dev has no CLI beyond serving (17.1). Appendix H compares
+v2 commands not listed are removed (appendix B). satelle-server has no CLI beyond serving (17.1). Appendix H compares
 Satelle with Warp Factories and OpenRig.
 
 ## 19. Release contract additions
@@ -1961,7 +2009,7 @@ later platform story. Tests run locally first (builder, then reviewer), then on 
     after its own observe evidence.
 16. [local] Reference packs migrated (appendix F); pack add and apply in a blank repo (G27); exit test on
     satelle-content-test and satelle-content-factory.
-17. [go] satelle-dev: hosted hub, auth, web UI, factories, MCP, once /v1 is stable; its own release identity.
+17. [go] satelle-server: hosted hub, auth, web UI, factories, MCP, once /v1 is stable; its own release identity.
     Sign-in comes first, as docs/stories-login/ orders it (17.3), starting with sign-in, a landing page and one
     factory's hub. The public site (satelle-site, its own Fly app) and then the web UI and MCP follow, as
     docs/stories-web/ orders them (17.4).
@@ -1984,7 +2032,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
 4. **Goals.** G09 to G12 are re-specified on Git; G13 is proposed for removal in section 19.
 5. **Landing** is by pull request, merged by the landing step; approvals are posted by the reviewer agent's forge
    identity, never by a person (11, 14).
-6. **Servers.** satelle-server-2 folds into satelle serve and the satelle-dev server, both in this repository (17).
+6. **Servers.** satelle-server-2 folds into satelle serve and the satelle-server server, both in this repository (17).
 7. **Defaults** are the proposed values, held as substrate and changed by process items: promotion after 10 runs
    over 3 items with no false positive in the last 10, by a reviewer agent's approval; escape window 24h; repeat 2
    in 14 days, holding only affected items; 3 refusals per lease; 3 open requests and 2 request rounds per item;
@@ -2001,7 +2049,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     gates and the ledger are the fundamentals (1); messaging after sync (8.4); Linux first, tests local then forge (20);
     monitoring is satelle tui over attachable terminals (16).
 14. **Hosted sign-in** (d02, the owner: "users need to be able to authenticate to the hub without a token"):
-    satelle-dev is public with sign-in built in, its own authorization server for the CLI and a relying party of an
+    satelle-server is public with sign-in built in, its own authorization server for the CLI and a relying party of an
     upstream OpenID Connect provider, with its own client there; the live 1.x server does not change (17.3).
 15. **Clerk, one public surface, naming** (d03, the owner: "I will switch to Clerk for authentication"; "the hub can
     move internal, if not already, and comms transport through satelle-2-server"; "the naming of the services can
@@ -2014,14 +2062,14 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     development"): the server's factory replaces the workspace; the web UI and MCP read the hub's ledger through the
     frame model and write only through hub commands under the same roles; MCP authorises through the server's own
     authorization server; 1.x stories are imported once into a factory's ledger; the routes and features work on either
-    ledger store, and the hosted satelle-dev moves to Postgres and Tigris under decision 21, sign-in records first
+    ledger store, and the hosted satelle-server moves to Postgres and Tigris under decision 21, sign-in records first
     (sto_55ac0cc2) (17.4, 22.4).
 17. **The site and the server are two binaries** (2026-12-16, the owner: "Need to choose if the web service and
     authenticated service(s) should be different binaries. Noting, that the split (may) creates a efficient change
     channel"). Decided: two binaries from this one repository, deployed as two Fly apps. cmd/satelle-site is public
     and stateless (landing, product, docs generated from satelle help topics at build time, a sign-in link to the
-    server; no secrets, no database, no sessions, no cookies; final domain satelle.dev). The server (cmd/satelle-dev,
-    renamed satelle-server after v1 is parked) holds Clerk sign-in, the CLI OAuth and device login, the hub, the
+    server; no secrets, no database, no sessions, no cookies; final domain satelle.dev). The server (cmd/satelle-server,
+    hosted as satelle-2-server) holds Clerk sign-in, the CLI OAuth and device login, the hub, the
     signed-in story and ledger web UI, the /account pages and MCP (final domain app.satelle.dev, v2.satelle.dev until
     v1 is parked). Rejected: one binary, because a public-page change would restart the hub and wait behind the
     server's review; and splitting the signed-in UI or MCP from the hub, because it needs an internal API and token
@@ -2029,8 +2077,8 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     (web/assets) used by both; the site has its own lightweight factory workflow (build, link check, page render
     check, deploy on land), separate from delivery; the server's public pages move to the site and the server keeps
     only a minimal signed-out page pointing to the site and sign-in (17.4.2); at cutover the Clerk redirect becomes
-    https://app.satelle.dev/auth/callback and every host setting moves with it (SATELLE_DEV_BASE_URL,
-    SATELLE_DEV_SITE_URL, SATELLE_SITE_SERVER_URL; 17.4.2); the two hosts are same-site, so the server's cookies stay
+    https://app.satelle.dev/auth/callback and every host setting moves with it (SATELLE_SERVER_BASE_URL,
+    SATELLE_SERVER_SITE_URL, SATELLE_SITE_SERVER_URL; 17.4.2); the two hosts are same-site, so the server's cookies stay
     host-only and every server POST checks Origin and CSRF. This revises decision 15's "the server is the only public
     surface" for pages only: the site serves static pages and holds nothing to protect, and the server stays the only
     authenticated surface, with the hub never exposed on its own.
@@ -2046,7 +2094,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     agents when the service expires, like agy will overnight"): effective risk by station, story and rules;
     unavailability is infrastructure for performers too; declared backups keep cross-family review (22.3).
 21. **Hosted hub storage** (d05, owner fact: v1 kept its ledger in Postgres with compare-and-append and LISTEN/NOTIFY
-    and bodies in Tigris; satelle-2-db exists): satelle-dev keeps each factory's chain in Postgres, compare-and-append
+    and bodies in Tigris; satelle-2-db exists): satelle-server keeps each factory's chain in Postgres, compare-and-append
     on the factory head, fans out by LISTEN/NOTIFY, and keeps blob bodies in Tigris; the volume keeps nothing the
     server needs (22.4).
 22. **Only the kernel moves a story** (d05, the owner: "The transition from eg. state/step 1 -> 2 via a gate, is
@@ -2103,7 +2151,7 @@ hub and its driver. A serve on a machine joined to another host's hub drives onl
 serveJoined; satelle help commands), because the driver writes its own acts straight to factory.Factory
 (agent.selected, lease.lapse, driver.wait, driver and launch holds, verdicts, gate results, rebase records, run
 adoption), while /v1 carries only claim, renew, release, worktree, bind, push, present, session.launch, session.state,
-park and the train commands (hub/protocol.go). The hosted hub https://v2.satelle.dev (satelle-dev) serves one factory,
+park and the train commands (hub/protocol.go). The hosted hub https://v2.satelle.dev (satelle-server) serves one factory,
 claimed on 2026-12-16. Self-reload (driver/reload.go: between sweeps, when the executable's content changes, verify
 the new file with satelle version, settle, hand the live sessions over and re-execute in place) and post-land command
 stations exist on satelle-2 main, but satelle-2-factory's release workflow ends at land, so a landed fix still waits
@@ -2116,7 +2164,7 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
 
 1. **Every driver act is a hub command.** The driver works through one interface, the driver ledger, with two
    implementations: the local store (this host is the hub, as today) and the joined replica (the hub is elsewhere:
-   another host's satelle serve, or satelle-dev). /v1 gains a command for each act the driver records:
+   another host's satelle serve, or satelle-server). /v1 gains a command for each act the driver records:
    agent.selected, agent.unavailable and agent.recovered (22.3), launch holds, lease.lapse, driver.wait,
    driver.hold, gate results, judge verdicts, rebase records and run adoption. The hub applies each through the
    same factory transaction a local store applies, so every rule has one implementation. Each is the driver
@@ -2255,9 +2303,9 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
    applied policy that has one: the process cannot remove the route by which it is repaired (an error, where
    no-process-route was an advisory). A feature that spans both lands as a
    binary story first and a process item second.
-7. **Server before client.** satelle-dev is released and deployed separately (17.1). A landed client change that
-   needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-dev is
-   deployed with it; satelle-dev accepts the previous protocol version, so a deployment never strands running
+7. **Server before client.** satelle-server is released and deployed separately (17.1). A landed client change that
+   needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-server is
+   deployed with it; satelle-server accepts the previous protocol version, so a deployment never strands running
    drivers.
 
 **Amendment (2026-12-16): each factory's serve runs as its own user service.** Decision 5 assumed a user unit the owner
@@ -2281,7 +2329,7 @@ the unit's main PID and the claim it holds survive a reload.
 applied policy, principals; no tokens) to a hub awaiting its owner, retires the local writer and joins the checkout in
 sign-in mode (17.3, login-04). satelle hub seed --check reports these preconditions and changes nothing:
 
-1. The hosted hub runs a satelle-dev build with the driver commands (decision 1) and the driver lease (decision 3),
+1. The hosted hub runs a satelle-server build with the driver commands (decision 1) and the driver lease (decision 3),
    device login (login-05, pinned by infra-11) and lease credentials (login-06), and keeps ledgers in Postgres and
    blobs in Tigris (22.4), so the seed is written there and the ledger moves once.
 2. The hub awaits its owner (an empty volume). A hub claimed blank with satelle hub init, whose ledger holds only its
@@ -2290,7 +2338,7 @@ sign-in mode (17.3, login-04). satelle hub seed --check reports these preconditi
    merged (1).
 3. The local ledger is quiet: serve drained (satelle serve --drain) and stopped; no live lease; no candidate between
    merge and land; no queued gate run; an empty outbox; store integrity and the hash chain verified (satelle doctor).
-4. SATELLE_DEV_OWNER_PRINCIPAL (bobmcallan) is a person with role owner on the local ledger, and principals exist for
+4. SATELLE_SERVER_OWNER_PRINCIPAL (bobmcallan) is a person with role owner on the local ledger, and principals exist for
    the driver (role driver) and for every agent agents.toml declares, with their station roles (the hub checks them
    when the driver claims for an agent, 22.5).
 5. The applied policy revision is on the control repository's origin main, and the blobs fit the seed limit (1 GiB).
@@ -2311,7 +2359,7 @@ is the factory's and the backup is evidence.
 
 - *A ledger per machine, synchronised.* Merging divergent ledgers is a non-goal (1); one writer per factory is the
   fundamental.
-- *Dispatch by the hub.* satelle-dev never dispatches or runs gates (17.1); agents run on the owner's machines with
+- *Dispatch by the hub.* satelle-server never dispatches or runs gates (17.1); agents run on the owner's machines with
   their credentials.
 - *A primary per member.* Gates' one environment (decision 9) and one sweep of lapses; a driver lease per member is
   the same mechanism if it is needed later.
@@ -2579,7 +2627,7 @@ Owner fact (2026-12-16): "satelle v1 server stored the ledger (events, items, it
 compare-and-append on the head and fan-out via LISTEN/NOTIFY, and attachment/document bodies in Tigris through a
 content-addressed blob store (internal/blob, SATELLE_SERVER_BLOB_BUCKET). A Fly Managed Postgres cluster now exists for
 v2: satelle-2-db (sin, Postgres 17), database satelle, user satelle_server, URL in Infisical as
-SATELLE_DEV_DATABASE_URL; story sto_55ac0cc2 moves sign-in records there first."
+SATELLE_SERVER_DATABASE_URL; story sto_55ac0cc2 moves sign-in records there first."
 
 **What 1.x does** (orbelle/satelle-server). The ledger is a table events (project, item, seq, kind, actor, payload,
 prev_hash, hash), one hash chain per (project, item), with UNIQUE (project, item, prev_hash): an append names the head
@@ -2590,11 +2638,11 @@ machine reach every machine's subscribers (internal/ledger/subscribe.go). Bodies
 table indexes (project, item, name, sha256, size), and the bytes are in a content-addressed store, a filesystem for
 development or S3-compatible Tigris when SATELLE_SERVER_BLOB_BUCKET is set, keyed <sha[:2]>/<sha> (internal/blob).
 
-**What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
+**What 2 has.** satelle-server keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
 (the factory-wide hash chain and the state at its head, rewritten by atomic rename under the flock on /data/authority/lock),
 blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/ (docs/HOSTING.md). That pins the server to
 one machine and one volume, and the volume is the only copy between snapshots. sto_55ac0cc2 moves the sign-in records to
-Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volume.
+Postgres when SATELLE_SERVER_DATABASE_URL is set and leaves the ledger on the volume.
 
 **Decisions.**
 
@@ -2655,7 +2703,7 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    doctor --fix against it, as for a changed ledger file.
 5. **Blob bodies live in Tigris, never in Postgres.** A blob store interface with two implementations, as 1.x's
    internal/blob: a filesystem for satelle serve and self-hosting, S3-compatible for the hosted server, selected by
-   SATELLE_DEV_BLOB_BUCKET (endpoint SATELLE_DEV_BLOB_ENDPOINT, default https://fly.storage.tigris.dev; credentials from
+   SATELLE_SERVER_BLOB_BUCKET (endpoint SATELLE_SERVER_BLOB_ENDPOINT, default https://fly.storage.tigris.dev; credentials from
    the standard AWS variables, Fly secrets). Keys are sha256/<sha[:2]>/<sha>, so identical bytes are stored once.
    PUT /v1/blobs/<sha256> reads the body, at most the blob size limit, hashing it as it spools (to a temporary object
    or a server-side file); only when its SHA-256 equals the named digest is it written to sha256/<sha[:2]>/<sha> with
@@ -2665,18 +2713,18 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    even when the object exists, so knowing another factory's digest gains nothing. The store's Has answers presence or
    an error: not found is absent, while a transport error is 503 (unreachable, 22.1 decision 4), never absent. A
    command naming a blob its factory has not recorded is refused (blobs go first, 7). GET /v1/blobs/<sha256>
-   is served by satelle-dev streaming from the store, and only for a blob its factory has recorded, so knowing a digest
-   never reads another factory's evidence. No presigned bucket URL is ever handed to a client: satelle-dev stays the one
+   is served by satelle-server streaming from the store, and only for a blob its factory has recorded, so knowing a digest
+   never reads another factory's evidence. No presigned bucket URL is ever handed to a client: satelle-server stays the one
    public surface (17.3). Blobs are evidence and are never deleted; retention is a later design.
-6. **What stays on the volume: nothing the server needs.** With SATELLE_DEV_DATABASE_URL and SATELLE_DEV_BLOB_BUCKET set,
+6. **What stays on the volume: nothing the server needs.** With SATELLE_SERVER_DATABASE_URL and SATELLE_SERVER_BLOB_BUCKET set,
    the ledger, blobs, sign-in records and break-glass token grants (sto_55ac0cc2 keeps token grants in Postgres) are off
    the volume, and the server is stateless: it can run more than one machine and be replaced without a volume. The
    volume keeps only what an import read (/data/authority/ and /data/auth/), read-only, as evidence until the owner
    removes it (a Level 0 act, after 30 days), and may hold a disposable read cache of blobs (/data/cache/). Without those
-   settings satelle-dev keeps today's volume layout, unchanged, for self-hosting; satelle serve's local hub stays a file
+   settings satelle-server keeps today's volume layout, unchanged, for self-hosting; satelle serve's local hub stays a file
    store.
 7. **One move per store, each verified.** Started with the database and bucket settings and a volume holding a ledger,
-   satelle-dev refuses to start unless given --import-ledger. The import first uploads every blob to the bucket
+   satelle-server refuses to start unless given --import-ledger. The import first uploads every blob to the bucket
    (verified as in decision 5), then in one Postgres transaction inserts the factory row, the events in order, the blob
    index and the head row holding state.json's sealed state, after checking that the imported head's sequence and hash
    equal the file's. A crash before the commit leaves Postgres without that factory and the import is run again
@@ -2806,7 +2854,7 @@ the rule becomes enforced.
    that adds it, and until then the default deny refuses it. story.import (17.4.7) is not one today either; docs/stories-web/10
    adds it with the row above.
 
-6. **No direct ledger writes.** At satelle-dev the ledger is in Postgres (22.4), reachable only from satelle-dev on Fly's
+6. **No direct ledger writes.** At satelle-server the ledger is in Postgres (22.4), reachable only from satelle-server on Fly's
    private network; no factory machine holds a database credential, so the only write path is /v1 with the table
    above. A machine's replica is a verified copy: rewriting it changes nothing at the hub, and the next pull finds the
    chain differs and quarantines that machine (7). A local file hub (satelle serve with no hub named, as
@@ -3091,7 +3139,7 @@ The orchestrator's starting position, point by point:
    the last factory doctor result (each check's name and status, its time and digest); and the separation verdict
    (22.5 decision 7: enforced or attributable only). **The record is hub state outside the chain, with change events
    in it.** The hub keeps the current record and its renewal time beside bindings and grants (22.4's sign-in tables at
-   satelle-dev; a hosts file beside the store on a local hub). The chain records host.registered when a host first
+   satelle-server; a hosts file beside the store on a local hub). The chain records host.registered when a host first
    registers and whenever the record changes in a way evidence cites (build, OS, members, CLIs or their versions,
    service state, doctor passing or failing), host.left and host.expired. That is one to five events per host per day
    (an upgrade, a doctor change). Renewals as ledger events would add 864 per host per day (one every 100 s), against
@@ -3177,7 +3225,7 @@ story named; an unraised story's file is edited before it is raised.
 
 #### Rejected
 
-- *The hub dispatching or assigning work* (22.1). satelle-dev never dispatches or runs gates; hosts claim, and the hub
+- *The hub dispatching or assigning work* (22.1). satelle-server never dispatches or runs gates; hosts claim, and the hub
   only serialises. A hub preference by free slots would need live slot counts at the hub and is assignment by another
   name; the host-side delay of decision 2d gives fair shares without it.
 - *A ledger per host, synchronised* (1.x). Merging divergent ledgers is a non-goal (1); 1.x's local seats let two
@@ -3623,7 +3671,7 @@ the import (7) always reads a 1.x that can no longer change.
 
 | Order | Stories | Must be proven | Rollback |
 |---|---|---|---|
-| 1 | pg-01 (done), infra-12 (done) | Sign-in records in Postgres on satelle-2-db | Unset SATELLE_DEV_DATABASE_URL; the file records stay |
+| 1 | pg-01 (done), infra-12 (done) | Sign-in records in Postgres on satelle-2-db | Unset SATELLE_SERVER_DATABASE_URL; the file records stay |
 | 2 | rename-satelle-dev-to-satelle-server, infra-06 (amended) | The renamed server starts on satelle-2-server with SATELLE_SERVER_* and refuses SATELLE_DEV_* | The previous image with SATELLE_DEV_OIDC_CLIENT_SECRET re-staged from Infisical |
 | 3 | self-17 (done), self-18 (approved), self-19, self-20, self-i1 | The contract and parity suites; a deploy that imports the volume's ledger once and then starts with the prefix check passing; nothing under /data/authority/ written after | The previous image on the kept volume (30 days) |
 | 4 | self-15, self-p4 | p4's criteria | unseed --restore (22.1) |
@@ -3891,7 +3939,7 @@ fast-forward push (21 decision 5). Member origins are kept in the applied policy
 the server knows each member's repository without a checkout. 17.4.9 marks the GitHub app "Dropped" and intake rules
 from GitHub events "Later". The server's built surfaces are /v1, /invite, /device, /auth/login and /oauth/*; the
 pages that say factory are the signed-out page ("This is the hub of a Satelle factory") and /invite ("Join a
-factory"). /f, the factory home, MCP and SATELLE_DEV_FACTORY are designed (web-02 to web-09, login-08) and not built.
+factory"). /f, the factory home, MCP and SATELLE_SERVER_FACTORY are designed (web-02 to web-09, login-08) and not built.
 
 ### 24.1 Starting position, confirmed or corrected
 
@@ -3943,7 +3991,7 @@ and never changes (17.4.1).
 
 The hosted product says workspace; the kernel, the CLI, the ledger and this SPEC's model say factory. Nothing that
 shipped under the old name needs to keep answering: /f, /f/<slug>/v1, list_factories, the factory argument and
-SATELLE_DEV_FACTORY are designed and not built (web-02 to web-09 and login-08 are not raised). If any of them ships
+SATELLE_SERVER_FACTORY are designed and not built (web-02 to web-09 and login-08 are not raised). If any of them ships
 before docs/stories-integrations/01, it answers 308 to its new name for 90 days (the former base's window, 23.16
 question 5), and its MCP tool answers with a tool error naming the new tool for the same 90 days.
 
@@ -3958,7 +4006,7 @@ question 5), and its MCP tool answers with a tool error naming the new tool for 
 | MCP read tools | list_members, list_items, get_item, get_attachment, get_ledger, status, list_requests, story_template | Unchanged, plus list_integrations (24.4) | They name the factory's parts, not the unit |
 | CLI commands and flags | satelle factory doctor and setup, satelle hub invite, hub members, hub grants, hubs.toml keyed by resource | Unchanged | The CLI runs in a control checkout, which is the factory; hubs.toml is keyed by resource URL, which carries /w/<slug>/v1 once login-08 lands |
 | Server API commands | /v1 command names (hub/protocol.go) | Unchanged; the integration endpoints are /v1/integrations (24.4) | Kernel protocol |
-| Setting | SATELLE_DEV_FACTORY (web-02, not built) | SATELLE_DEV_WORKSPACE (SATELLE_SERVER_WORKSPACE once infra-06 renames the prefix, C6) | Names the workspace's slug |
+| Setting | SATELLE_SERVER_FACTORY (web-02, not built) | SATELLE_SERVER_WORKSPACE | Names the workspace's slug |
 | Postgres | hub_factories, hub_heads, hub_events (22.4) | Unchanged | They store the kernel's ledger; renaming them is a migration for no reader |
 | New server tables | none | integrations, integration_installations, integration_installation_links, integration_repositories, integration_deliveries, integration_outbox (24.4) | New, so named in the hosted word, each keyed by the workspace's hub_factories row |
 | Built pages and handler text | Signed-out page "the hub of a Satelle factory"; /invite "Join a factory" (server/web/invite.go) and its handler-rendered results "You joined this factory as" (server/auth/invitepage.go) and "this account is already bound to another principal of the factory" (server/auth/invite.go ErrAccountBound, rendered by invitepage.go); /device's 403 "not a member of this factory" (server/auth/device.go, and 17.4 rule 4) and its errors "the factory's ledger is not available" and "principal … is not on the factory's ledger" | "the hub of a Satelle workspace"; "Join a workspace"; "You joined this workspace as"; "already bound to another principal of the workspace"; "not a member of this workspace"; "the workspace's ledger is not available"; "principal … is not on the workspace's ledger" | Built today; docs/stories-integrations/01 changes every user-visible string, in a template or rendered by a handler; operator log lines keep factory, as they name the kernel's ledger |
@@ -3969,7 +4017,7 @@ question 5), and its MCP tool answers with a tool error naming the new tool for 
 | Ledger events | Event.Host "web" and "mcp" | Unchanged | Hosts of an act, not the unit |
 
 **Story files to edit before each is raised:** web-01c (its /f links), web-02 (title and every criterion: workspace,
-/w, SATELLE_DEV_WORKSPACE; AC 9's grep becomes "the server's pages and docs/HOSTING.md call the hosted unit a
+/w, SATELLE_SERVER_WORKSPACE; AC 9's grep becomes "the server's pages and docs/HOSTING.md call the hosted unit a
 workspace, and say factory only for the kernel's unit"), web-03, web-04 and web-05 (/w paths), web-06 (the words of
 its pages), web-07 (the consent page lists workspaces), web-08 (list_workspaces and the workspace argument), web-09
 and hub-09 (create_story, story_template and revise_story take workspace), login-08 (title "Serve many workspaces",
@@ -4045,10 +4093,10 @@ bound principal reads them (17.4 rule 4); none of them shows a key, a token, a w
 
 | Credential | What it is | Where it lives | Lifetime |
 |---|---|---|---|
-| App private key | Signs the App's JWTs | Server secret SATELLE_DEV_GITHUB_APP_PRIVATE_KEY, held in Infisical by satelle-2-infra and staged to the server's Fly app as a secret (docs/HOSTING.md) | Until the owner rotates it |
-| Webhook secret | HMAC key of every delivery | Server secret SATELLE_DEV_GITHUB_WEBHOOK_SECRET, the same way | Until rotated |
-| OAuth client secret | Exchanges the install flow's code for a user token | Server secret SATELLE_DEV_GITHUB_APP_CLIENT_SECRET, the same way | Until rotated |
-| App id, client id, slug | Identify the App; not secret | Settings SATELLE_DEV_GITHUB_APP_ID, _APP_CLIENT_ID, _APP_SLUG in the server's configuration | Fixed |
+| App private key | Signs the App's JWTs | Server secret SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY, held in Infisical by satelle-2-infra and staged to the server's Fly app as a secret (docs/HOSTING.md) | Until the owner rotates it |
+| Webhook secret | HMAC key of every delivery | Server secret SATELLE_SERVER_GITHUB_WEBHOOK_SECRET, the same way | Until rotated |
+| OAuth client secret | Exchanges the install flow's code for a user token | Server secret SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET, the same way | Until rotated |
+| App id, client id, slug | Identify the App; not secret | Settings SATELLE_SERVER_GITHUB_APP_ID, _APP_CLIENT_ID, _APP_SLUG in the server's configuration | Fixed |
 | Installation ids, links | Which installation reaches which repository for which workspace | Server tables (24.4) | Until unlinked |
 | App JWT | Proves the App to the provider | Minted per call from the key, 9 minutes, in memory | One call |
 | Installation token | Acts on one repository | Minted per post or lookup, scoped to one repository id and the one permission the call needs, revoked after the call (DELETE /installation/token) | One call |
@@ -4351,7 +4399,7 @@ docs/stories-integrations/ story named; an unraised story's file is edited befor
 | hub-03a-inbox-and-revise (docs/stories-inbox/03) | not raised | Build on | None: an integration story is a story.new, parked by default; integrations 05 adds the source key to NewStory's duplicate check |
 | hub-03b-inbox-returned-held-and-shown (docs/stories-inbox/03) | not raised | Amend | AC 5 adds: status and story list --state inbox also show a story's source marks (source changed, no longer routed, source closed, source gone; 24.7) once integrations 06 has landed |
 | hub-09-revise-from-web-and-mcp (docs/stories-inbox/09) | not raised | Amend | AC 1 adds: a story with a recorded source shows its provider, issue link, author and labeller as text, never as a principal, and its source notes; AC 3: revise_story takes workspace (24.3). Integrations 06 adds the "revise from source" prefill |
-| web-02-factory-at-the-server | not raised | Amend | Title "Workspaces at the server"; every criterion: /w, workspace, SATELLE_DEV_WORKSPACE; AC 9 as 24.3 says |
+| web-02-factory-at-the-server | not raised | Amend | Title "Workspaces at the server"; every criterion: /w, workspace, SATELLE_SERVER_WORKSPACE; AC 9 as 24.3 says |
 | web-06-web-actions | not raised | Amend | Its pages' words (workspace); AC 10 adds: nor any control that configures an integration (those are on /w/<slug>/integrations, owner only, integrations 02) |
 | web-09-mcp-create-story | not raised | Amend | AC 1: story_template(workspace) and create_story(workspace, ...); AC 9: list_integrations is read-only and no integration tool writes |
 | login-03-invitations | done (sto_170b9291) | Build on (carried by integrations 01) | None to it; integrations 01 changes its page's words ("Join a workspace") |

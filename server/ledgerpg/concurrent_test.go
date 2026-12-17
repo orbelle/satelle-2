@@ -45,12 +45,12 @@ type grantResult struct {
 	owner string
 }
 
-// AC2: two satelle-dev processes on one database and one factory, each its
+// AC2: two satelle-server processes on one database and one factory, each its
 // own pool and cached State, apply 200 claims and renewals each,
 // concurrently. hub_events holds one unbroken chain, the head row's state is
 // the state after its last event, no lease is held twice, and every commit
 // refused as stale was run again or answered with its reason. Run with the
-// advisory lock held across each transaction (as satelle-dev runs), where
+// advisory lock held across each transaction (as satelle-server runs), where
 // writers wait and no command runs out of retries, and with the head
 // compare alone (a writer skipping the lock), where commits race and are
 // refused as stale.

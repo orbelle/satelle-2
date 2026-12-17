@@ -51,7 +51,7 @@ var alice = oidctest.Identity{Subject: "sub-alice", Email: "alice@example.com", 
 
 // AC1: on an empty volume with both owner settings, /healthz is 200,
 // SATELLE_SEED_TOKEN plays no part, and every /v1 route but seed and init
-// answers 503 awaiting owner; with either owner setting empty satelle-dev
+// answers 503 awaiting owner; with either owner setting empty satelle-server
 // refuses to start on the empty volume.
 func TestEmptyVolumeAwaitsOwner(t *testing.T) {
 	t.Setenv("SATELLE_SEED_TOKEN", "not a seed token")
@@ -81,7 +81,7 @@ func TestEmptyVolumeAwaitsOwner(t *testing.T) {
 				c.OwnerPrincipal = ""
 			}
 		})
-		if err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL") {
+		if err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL") {
 			t.Errorf("AC1: started on the empty volume with the owner %s empty: %v", empty, err)
 		}
 	}

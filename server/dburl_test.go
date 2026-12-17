@@ -54,7 +54,7 @@ func leaks(text string, secrets []string) string {
 	return ""
 }
 
-func TestAC3DatabaseURLStaysInSatelleDev(t *testing.T) {
+func TestAC3DatabaseURLStaysInSatelleServer(t *testing.T) {
 	u := pgtest.Schema(t)
 	secrets := secretsOf(t, u)
 	e := newEnv(t, emptyVolume(t), withDatabase(u))
@@ -133,7 +133,7 @@ func TestAC3DatabaseURLStaysInSatelleDev(t *testing.T) {
 			c.Log.SetOutput(logs)
 		})
 		if err == nil {
-			t.Fatalf("AC3: satelle-dev started on an unreachable database %s", fixture)
+			t.Fatalf("AC3: satelle-server started on an unreachable database %s", fixture)
 		}
 		for _, s := range []string{fixture, "fixture-ledger-secret", "fixture-query-secret"} {
 			if strings.Contains(err.Error()+logs.String(), s) {

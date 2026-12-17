@@ -1,4 +1,4 @@
-/* The satelle footer: one component shared by satelle-site and satelle-dev
+/* The satelle footer: one component shared by satelle-site and satelle-server
    (partials/layout.html, "footer"), from 1.x footer.css (the design system's
    SiteFooter.css): a source link, then the version stamp pushed right. */
 .site-footer {

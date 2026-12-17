@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	ServerName     = "satelle-dev"
+	ServerName     = "satelle-server"
 	ProtocolLatest = "2025-11-25"
 	ProtocolHeader = "MCP-Protocol-Version"
 	maxBody        = 1 << 20
