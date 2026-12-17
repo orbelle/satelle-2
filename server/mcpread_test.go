@@ -362,7 +362,7 @@ func TestMCPEveryReadToolWorksWithReadScopeAC8(t *testing.T) {
 	resp, out := e.mcp(mcpCall{token: token, body: rpc("tools/list", nil)})
 	res, _ := out["result"].(map[string]any)
 	for _, tl := range list(res["tools"]) {
-		if hint, _ := tl["annotations"].(map[string]any); resp.StatusCode != 200 || hint["readOnlyHint"] != (tl["name"] != "create_story") {
+		if hint, _ := tl["annotations"].(map[string]any); resp.StatusCode != 200 || hint["readOnlyHint"] != !slices.Contains(writingTools, tl["name"].(string)) {
 			t.Errorf("AC8: %v is not read only", tl["name"])
 		}
 	}
