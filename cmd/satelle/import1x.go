@@ -23,6 +23,7 @@ type importPlan struct {
 	state      string
 	unverified bool
 	refusal    string
+	chain      bool
 	imported   string
 	skip       string
 }
@@ -66,7 +67,8 @@ func storyImport1x(args []string, g globals) error {
 		return refused(err)
 	}
 	start := ""
-	if workflow, station, err := s.ImportStart(*member); err == nil {
+	workflow, station, startErr := s.ImportStart(*member)
+	if startErr == nil {
 		start = workflow + "/" + station
 	}
 	plans := make([]importPlan, 0, len(items))
@@ -77,21 +79,22 @@ func storyImport1x(args []string, g globals) error {
 			p.skip = "kind " + it.Summary.Kind + " is not a story"
 		case s.ImportedAs(it.Summary.ID) != "":
 			p.imported = s.ImportedAs(it.Summary.ID)
-		case p.state == factory.StateOpen && start == "":
-			p.refusal = fmt.Sprintf("no workflow of the applied policy carries stories for member %q", *member)
+		case p.state == factory.StateOpen && startErr != nil:
+			p.refusal = startErr.Error()
 		default:
-			if err := checkItem(it); err != nil {
-				if !*allow {
-					p.refusal = err.Error()
-				} else {
-					p.unverified = true
-				}
+			err := checkItem(it)
+			switch {
+			case err == nil:
+			case errors.Is(err, v1x.ErrChain) && *allow:
+				p.unverified = true
+			default:
+				p.refusal, p.chain = err.Error(), errors.Is(err, v1x.ErrChain)
 			}
 		}
 		plans = append(plans, p)
 	}
 	var recorded, already, skipped int
-	var refusals []string
+	var refusals, chains []string
 	var batch []factory.Import
 	var pending []*importPlan
 	size := 0
@@ -129,7 +132,11 @@ func storyImport1x(args []string, g globals) error {
 			fmt.Printf("%s already imported as %s; nothing recorded\n", id, p.imported)
 			continue
 		case p.refusal != "":
-			refusals = append(refusals, id+": "+p.refusal)
+			if p.chain {
+				chains = append(chains, id+": "+p.refusal)
+			} else {
+				refusals = append(refusals, id+": "+p.refusal)
+			}
 			fmt.Printf("refuse %s (%q): %s\n", id, p.item.Title(), p.refusal)
 			continue
 		case *dry:
@@ -152,19 +159,31 @@ func storyImport1x(args []string, g globals) error {
 	if err := flush(); err != nil {
 		return err
 	}
+	refused := len(refusals) + len(chains)
 	switch {
 	case *dry:
-		fmt.Printf("dry run: %d would be imported, %d already imported, %d refused, %d skipped; nothing was recorded\n", recorded, already, len(refusals), skipped)
-	case recorded == 0 && len(refusals) == 0:
+		fmt.Printf("dry run: %d would be imported, %d already imported, %d refused, %d skipped; nothing was recorded\n", recorded, already, refused, skipped)
+	case recorded == 0 && refused == 0:
 		fmt.Printf("nothing to import: %d already imported, %d skipped; nothing was recorded\n", already, skipped)
 	default:
-		fmt.Printf("imported %d, %d already imported, %d refused, %d skipped\n", recorded, already, len(refusals), skipped)
+		fmt.Printf("imported %d, %d already imported, %d refused, %d skipped\n", recorded, already, refused, skipped)
 	}
+	return importRefusals(refusals, chains)
+}
+
+func importRefusals(refusals, chains []string) error {
+	var parts []string
 	if len(refusals) > 0 {
-		return refused(fmt.Errorf("%d 1.x items refused (their chain does not verify; --allow-unverified records them marked unverified):\n  %s",
-			len(refusals), strings.Join(refusals, "\n  ")))
+		parts = append(parts, fmt.Sprintf("%d 1.x items refused:\n  %s", len(refusals), strings.Join(refusals, "\n  ")))
 	}
-	return nil
+	if len(chains) > 0 {
+		parts = append(parts, fmt.Sprintf("%d 1.x items refused because their chain does not verify (--allow-unverified records them marked unverified):\n  %s",
+			len(chains), strings.Join(chains, "\n  ")))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return refused(errors.New(strings.Join(parts, "\n")))
 }
 
 const (

@@ -112,9 +112,18 @@ func (in Import) check() error {
 	return nil
 }
 
+const importDefaultCriteria = "Acceptance criteria"
+
+func importDefaultShape(shape kernel.Shape) kernel.Shape {
+	if shape.Criteria == "" {
+		shape.Criteria = importDefaultCriteria
+	}
+	return shape
+}
+
 func (in Import) body(shape kernel.Shape) string {
 	body := strings.TrimSpace(in.Body)
-	if len(in.Criteria) == 0 || shape.Criteria == "" {
+	if len(in.Criteria) == 0 {
 		return body
 	}
 	if _, ok := parseSections(body)[kernel.SectionField(shape.Criteria)]; ok {
@@ -204,7 +213,7 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 			return ImportOutcome{}, err
 		}
 	}
-	shape := s.Policy.Shapes[StoryKind]
+	shape := importDefaultShape(s.Policy.Shapes[StoryKind])
 	st := StoryFile{Title: in.Title, Member: in.Member, Origin: OriginV1, Body: in.body(shape)}
 	st.DeriveSections()
 	fields := st.Fields()
@@ -221,15 +230,14 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 		evidence["unverified"] = true
 	}
 	s.record(actor, OpStoryImport, id, "", mustJSON(evidence))
+	it.Criteria = Criteria(shape, fields)
 	switch state {
 	case StateDone:
 		it.Done = true
-		it.Criteria = Criteria(shape, fields)
 	case StateCancelled:
 		it.Cancelled = true
-		it.Criteria = Criteria(shape, fields)
 	default:
-		s.place(actor, it, workflow)
+		s.placeNaming(actor, it, workflow, true)
 		s.parkItem(actor, it, fmt.Sprintf("imported from 1.x (%s, status %s) parked at its start; satelle unpark %s lets serve work it", in.V1ID, cmpOr(in.Status, "none"), id))
 	}
 	return ImportOutcome{V1ID: in.V1ID, ID: id, State: state}, nil

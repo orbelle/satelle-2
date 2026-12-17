@@ -164,7 +164,7 @@ func render(src, href string) Rendered {
 func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	v := ItemView{Slug: slug, Home: FactoryPath(slug), Stories: StoriesPath(slug), Events: ItemPath(slug, it.ID) + "/events",
 		RequestBase: FactoryPath(slug) + "/requests/",
-		Item: it, Seq: seq, Head: head}
+		Item:        it, Seq: seq, Head: head}
 	v.IntentText = render(it.Intent, ItemPath(slug, it.ID)+"/intent")
 	v.BodyText = render(it.Body, ItemPath(slug, it.ID)+"/body")
 	for _, e := range it.Evidence {

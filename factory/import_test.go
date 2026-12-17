@@ -244,3 +244,37 @@ func TestImportedState(t *testing.T) {
 		}
 	}
 }
+
+func TestStoryImportKeepsCriteriaWithoutAStoryShapeAC2(t *testing.T) {
+	f := ownedLedger(t)
+	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"done", "open"} {
+		before := mustState(t, f).Sequence
+		r, err := f.ImportStory("bob", v1Import(t, f, "PRJ-"+status, status))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := mustState(t, f)
+		it := s.Items[r.ID]
+		switch {
+		case !strings.Contains(it.Fields["body"], "## Acceptance criteria\n1. Given a, then b.\n2. Given c, then d."):
+			t.Fatalf("AC2: %s: criteria dropped from the body: %q", status, it.Fields["body"])
+		case len(it.Criteria) != 2 || it.Criteria[0].ID != "AC1" || it.Criteria[1].Text != "Given c, then d.":
+			t.Fatalf("AC2: %s: criteria %+v", status, it.Criteria)
+		}
+		if status != "open" {
+			continue
+		}
+		var placed string
+		for _, e := range s.Events[before:] {
+			if e.Operation == "item.place" {
+				placed = e.Evidence
+			}
+		}
+		if !strings.Contains(placed, `"id":"AC2"`) {
+			t.Fatalf("AC2: the placement does not name the criteria: %s", placed)
+		}
+	}
+}

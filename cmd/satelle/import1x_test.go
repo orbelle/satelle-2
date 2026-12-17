@@ -190,7 +190,8 @@ func TestImport1xRefusesABrokenChainUnlessAllowedAC5(t *testing.T) {
 	file := writeExport(t, v1Item(t, "PRJ-OK", "done"), broken, badNote)
 	g := globals{dir: r.f.Dir, actor: "bob"}
 	out, err := stdout(t, func() error { return storyImport1x([]string{file, "--member", "self"}, g) })
-	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "PRJ-BAD: ") || !strings.Contains(err.Error(), "PRJ-NOTE: ") {
+	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "2 1.x items refused because their chain does not verify") ||
+		!strings.Contains(err.Error(), "PRJ-BAD: ") || !strings.Contains(err.Error(), "PRJ-NOTE: ") {
 		t.Fatalf("AC5: the broken items are not refused and listed: %v\n%s", err, out)
 	}
 	s, _ := r.f.Snapshot()
@@ -332,5 +333,35 @@ func TestImport1xReadsOnlyItsFileAC10(t *testing.T) {
 				t.Errorf("AC10: %s imports %s", src, path)
 			}
 		}
+	}
+}
+
+func TestImport1xSurfacesWhyAnOpenItemCannotBePlacedAC4(t *testing.T) {
+	r := importRepo(t)
+	flow := func(name string) kernel.Flow {
+		return kernel.Flow{Name: name, Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+			"backlog": {Next: "done"}, "done": {Terminal: true}}}
+	}
+	if _, err := r.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		p := kernel.Process{Workflows: map[string]kernel.Flow{"triage": flow("triage"), "other": flow("other")},
+			Shapes: map[string]kernel.Shape{"story": storyShape}}
+		p.Members = map[string]kernel.Member{"self": {}}
+		return p, strings.Repeat("b2", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := writeExport(t, v1Item(t, "PRJ-DONE", "done"), v1Item(t, "PRJ-OPEN", "in_progress"))
+	out, err := stdout(t, func() error {
+		return storyImport1x([]string{file, "--member", "self"}, globals{dir: r.f.Dir, actor: "bob"})
+	})
+	switch {
+	case !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "1 1.x items refused:\n  PRJ-OPEN: several workflows carry kind \"story\""):
+		t.Fatalf("AC4: the placement refusal is not surfaced: %v\n%s", err, out)
+	case strings.Contains(err.Error(), "chain") || strings.Contains(err.Error(), "--allow-unverified"):
+		t.Fatalf("AC4: a placement refusal is reported as a chain failure: %v", err)
+	}
+	s, _ := r.f.Snapshot()
+	if s.ImportedAs("PRJ-DONE") == "" || s.ImportedAs("PRJ-OPEN") != "" {
+		t.Fatalf("AC4: imported %q %q", s.ImportedAs("PRJ-DONE"), s.ImportedAs("PRJ-OPEN"))
 	}
 }
