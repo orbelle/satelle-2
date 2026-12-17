@@ -262,7 +262,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	switch c.Op {
 	case OpDispatchedLaunch:
-		return s.Fenced(actor, c.Item, c.Epoch, now)
+		return s.LeaseDispatchedBy(actor, c.Item, c.Epoch, now)
 	case OpDispatchedRunState, OpAdopt:
 		return s.RunDispatchedBy(actor, c.Item, c.Epoch)
 	}

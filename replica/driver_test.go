@@ -55,7 +55,7 @@ func newDrivenLedger(t *testing.T) *drivenLedger {
 	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "bob"})
 	check(t, err)
 	for name, roles := range map[string][]string{
-		"driver": {factory.DriverRole}, "driver2": {factory.DriverRole}, "agent": {"developer"}, "lazy": {"worker"},
+		"driver": {factory.DriverRole}, "driver2": {factory.DriverRole}, "both": {factory.DriverRole, "developer"}, "agent": {"developer"}, "lazy": {"worker"},
 	} {
 		check(t, f.AddPrincipal("bob", name, kernel.Principal{Roles: roles}))
 	}
@@ -235,11 +235,11 @@ func TestAC4DriverActsOnTheLeasesItDispatchedOnly(t *testing.T) {
 			t.Fatalf("%s on a lease driver2 did not dispatch: %v", what, err)
 		}
 	}
-	_, err = d2.Renew("driver2", x.id, e)
+	_, err = d2.Renew("agent", x.id, e)
 	refused("renew", err)
-	refused("worktree", d2.RecordWorktree("driver2", x.id, e, "story/"+x.id, base))
+	refused("worktree", d2.RecordWorktree("agent", x.id, e, "story/"+x.id, base))
 	refused("session.launch", d2.RecordLaunch(x.id, e, factory.Run{Session: "s"}, map[string]any{}))
-	refused("release", d2.Release("driver2", x.id, e))
+	refused("release", d2.Release("agent", x.id, e))
 
 	if _, err := d.Renew("agent", x.id, e); err != nil {
 		t.Fatalf("renew by the dispatcher: %v", err)
@@ -252,6 +252,9 @@ func TestAC4DriverActsOnTheLeasesItDispatchedOnly(t *testing.T) {
 		t.Fatalf("session.state by the dispatcher: %v", err)
 	}
 	check(t, d.Release("agent", x.id, e))
+	_, err = d.Renew("agent", x.id, e)
+	refused("renew after release", err)
+	refused("release after release", d.Release("agent", x.id, e))
 
 	orphan := hub.Command{Op: "lease.orphan", Item: x.id, Epoch: e, Revision: base, Branch: "orphan/" + x.id}
 	c2, err := d2.remote.client()
@@ -263,6 +266,33 @@ func TestAC4DriverActsOnTheLeasesItDispatchedOnly(t *testing.T) {
 	check(t, err)
 	if _, err := c.Command(context.Background(), orphan); err != nil {
 		t.Fatalf("lease.orphan by the dispatcher: %v", err)
+	}
+}
+
+func TestAC4DispatchedLaunchNeedsTheLeaseTheCallerDispatched(t *testing.T) {
+	x := newDrivenLedger(t)
+	url := x.serve(t)
+	d, both := join(t, x.f, url, "driver"), join(t, x.f, url, "both")
+	claimed, err := d.Claim("both", factory.Claim{Item: x.id, Selection: "{}"})
+	check(t, err)
+	check(t, both.Sync(t.Context(), false))
+	err = both.RecordLaunch(x.id, claimed.Epoch, factory.Run{Session: "s"}, map[string]any{})
+	if status(err) != 409 || !strings.Contains(err.Error(), factory.ErrFenced.Error()) {
+		t.Fatalf("dispatched session.launch by the lease's owner, not its dispatcher: %v", err)
+	}
+	if r := x.item(t).Run; r != nil {
+		t.Fatalf("a run recorded for a launch the hub refused: %+v", r)
+	}
+	check(t, d.Release("both", x.id, claimed.Epoch))
+
+	own, err := both.Claim("both", factory.Claim{Item: x.id})
+	check(t, err)
+	if own.Lease.Dispatcher != "" {
+		t.Fatalf("an undispatched lease: %+v", own.Lease)
+	}
+	err = both.RecordLaunch(x.id, own.Epoch, factory.Run{Session: "s"}, map[string]any{})
+	if status(err) != 409 || !strings.Contains(err.Error(), factory.ErrFenced.Error()) {
+		t.Fatalf("dispatched session.launch on a lease nobody dispatched: %v", err)
 	}
 }
 

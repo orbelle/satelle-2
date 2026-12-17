@@ -184,7 +184,7 @@ func (r *Run) Unresolved() bool { return r != nil && r.State != RunStopped }
 func (f *Factory) RecordLaunch(id string, epoch uint64, run Run, evidence any) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
-		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Until <= f.now().UnixMilli() {
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Interactive || it.Lease.Until <= f.now().UnixMilli() {
 			return fmt.Errorf("%w: %s epoch %d", ErrFenced, id, epoch)
 		}
 		if it.Run.Unresolved() {
@@ -399,6 +399,15 @@ func (f *Factory) RecordVerdict(id, station string, v Verdict) (bool, error) {
 		err = nil
 	}
 	return wrote, err
+}
+
+func (s *State) LeaseDispatchedBy(actor, id string, epoch uint64, now time.Time) error {
+	it := s.Items[id]
+	if actor != "" && it != nil && it.Lease != nil && it.Lease.Epoch == epoch && !it.Lease.Interactive &&
+		it.Lease.Dispatcher == actor && it.Lease.Until > now.UnixMilli() {
+		return nil
+	}
+	return fmt.Errorf("%w: %s's lease of epoch %d is not a live lease dispatched by %s", ErrFenced, id, epoch, actor)
 }
 
 func (s *State) RunDispatchedBy(actor, id string, epoch uint64) error {

@@ -291,12 +291,12 @@ func (s *Store) SetOwnRunState(actor, id string, n uint64, state string, pid int
 }
 
 func (s *Store) Renew(actor, id string, n uint64) (*factory.Item, error) {
-	r, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "renew", Item: id, Epoch: n})
+	r, err := s.run(s.asDispatcher(actor), hub.Command{Op: "renew", Item: id, Epoch: n})
 	return r.Item, err
 }
 
 func (s *Store) Release(actor, id string, n uint64) error {
-	_, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "release", Item: id, Epoch: n})
+	_, err := s.run(s.asDispatcher(actor), hub.Command{Op: "release", Item: id, Epoch: n})
 	return err
 }
 
@@ -306,7 +306,7 @@ func (s *Store) CheckLease(actor, id string, n uint64) (*factory.Item, error) {
 }
 
 func (s *Store) RecordWorktree(actor, id string, n uint64, branch, base string) error {
-	_, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
+	_, err := s.run(s.asDispatcher(actor), hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
 	return err
 }
 

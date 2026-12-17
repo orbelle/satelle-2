@@ -64,18 +64,11 @@ func (s *Store) drivePre(op string, before *factory.State, id string, a hub.Act)
 	return s.drive(op, id, pre.Epoch, a)
 }
 
-func (s *Store) dispatcherFor(actor, id string) string {
-	if s.Local != nil || actor == "" || actor == s.Principal {
+func (s *Store) asDispatcher(actor string) string {
+	if s.Local != nil || actor == "" {
 		return actor
 	}
-	st, err := s.Snapshot()
-	if err != nil {
-		return actor
-	}
-	if it := st.Items[id]; it != nil && it.Lease != nil && it.Lease.Owner == actor && it.Lease.Dispatcher == s.Principal {
-		return s.Principal
-	}
-	return actor
+	return s.Principal
 }
 
 func (s *Store) DriverHold(id, station, cause string) (bool, error) {
