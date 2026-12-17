@@ -168,11 +168,16 @@ func (l DeviceLogin) Run(ctx context.Context) (Credential, error) {
 		if err := wait(ctx, interval); err != nil {
 			return Credential{}, fmt.Errorf("device sign-in not completed: %w", err)
 		}
-		tr, err := postToken(ctx, c, d.TokenEndpoint, poll)
-		if err != nil {
+		tr, err := tokenRequest(ctx, c, d.TokenEndpoint, poll)
+		var te *TokenError
+		if err != nil && !errors.As(err, &te) {
 			return Credential{}, err
 		}
-		switch tr.Error {
+		code := ""
+		if te != nil {
+			code = te.Code
+		}
+		switch code {
 		case "":
 			cred, err := tr.credential(d.Resource, KindDevice)
 			if err != nil {
@@ -193,7 +198,7 @@ func (l DeviceLogin) Run(ctx context.Context) (Credential, error) {
 		case "expired_token":
 			return Credential{}, ErrDeviceExpired
 		default:
-			return Credential{}, fmt.Errorf("device sign-in refused: %s %s", tr.status, tr.Error)
+			return Credential{}, fmt.Errorf("device sign-in refused: %w", err)
 		}
 	}
 }
