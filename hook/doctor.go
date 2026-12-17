@@ -39,7 +39,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 		return nil
 	}
 	p := o.Policy
-	rules, genErr := Generate(p, o.Origin)
+	rules, genErr := Generate(p, PolicyOrigin(p))
 	if m == nil || genErr == nil && m.Policy != rules.Digest() || m.Harness != "claude" {
 		fmt.Fprintf(w, "stale or missing manifest for %s; run satelle install --harness claude\n", p.Revision)
 	}
@@ -67,7 +67,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 			}
 			for _, cmd := range commands {
 				label := wf + "/" + name + " " + cmd
-				tmpls := Templates(p, o.Origin, p.Workflows[wf], cmd)
+				tmpls := Templates(p, PolicyOrigin(p), p.Workflows[wf], cmd)
 				if len(tmpls) == 0 {
 					tmpls = []string{""}
 				}
