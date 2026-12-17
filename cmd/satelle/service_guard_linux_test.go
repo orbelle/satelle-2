@@ -10,13 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
 )
+
+var memberRoot, _ = filepath.Abs(filepath.Join("..", ".."))
 
 func satelleBesideGuard(t *testing.T, dir string) (bin, guard string) {
 	t.Helper()
@@ -25,8 +26,7 @@ func satelleBesideGuard(t *testing.T, dir string) (bin, guard string) {
 	}
 	bin = filepath.Join(dir, "satelle")
 	writeScript(t, bin, "#!/bin/sh\nexit 0\n")
-	_, here, _, _ := runtime.Caller(0)
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "..", "..", "scripts", "upgrade-guard.sh"))
+	src, err := os.ReadFile(filepath.Join(memberRoot, "scripts", "upgrade-guard.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +237,7 @@ func unitSettings(text string) [][2]string {
 }
 
 func TestRunDocumentsTheUnitServiceInstallWrites_AC5(t *testing.T) {
-	_, here, _, _ := runtime.Caller(0)
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(here), "..", "..", "docs", "RUN.md"))
+	b, err := os.ReadFile(filepath.Join(memberRoot, "docs", "RUN.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
