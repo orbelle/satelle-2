@@ -16,11 +16,12 @@ import (
 
 // ImportCounts is how many records of each kind an import copied.
 type ImportCounts struct {
-	Accounts, Bindings, Tokens, Sessions, Codes int
+	Accounts, Bindings, Tokens, Sessions, Codes, Grants, Refresh int
 }
 
 func (c ImportCounts) String() string {
-	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes", c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes)
+	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes, %d grants, %d refresh tokens",
+		c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes, c.Grants, c.Refresh)
 }
 
 // Import errors: the database already took an import, or already holds
@@ -100,6 +101,14 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 	if err != nil {
 		return n, err
 	}
+	_, signIns, err := readAll[GrantRecord](dir, "grants")
+	if err != nil {
+		return n, err
+	}
+	refreshIDs, refreshes, err := readAll[Refresh](dir, bucketRefresh)
+	if err != nil {
+		return n, err
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -119,7 +128,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 		return n, ErrImported
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_accounts) OR EXISTS (SELECT 1 FROM auth_bindings)
-		OR EXISTS (SELECT 1 FROM auth_grants) OR EXISTS (SELECT 1 FROM auth_codes)`).Scan(&held); err != nil {
+		OR EXISTS (SELECT 1 FROM auth_grants) OR EXISTS (SELECT 1 FROM auth_codes)
+		OR EXISTS (SELECT 1 FROM auth_signin_grants) OR EXISTS (SELECT 1 FROM auth_refresh)`).Scan(&held); err != nil {
 		return n, err
 	}
 	if held {
@@ -143,8 +153,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 			ids = sessionIDs
 		}
 		for i, g := range gs {
-			if _, err := tx.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-				ids[i], bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, ts(g.Created), ts(g.Expires)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+				ids[i], bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, g.GrantID, ts(g.Created), ts(g.Expires)); err != nil {
 				return n, fmt.Errorf("import %s: %w", bucket, err)
 			}
 		}
@@ -155,7 +165,22 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 			return n, fmt.Errorf("import code: %w", err)
 		}
 	}
-	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes)}
+	for _, g := range signIns {
+		if !grantID.MatchString(g.ID) {
+			return n, fmt.Errorf("grant record %q is not a grant id", g.ID)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires)); err != nil {
+			return n, fmt.Errorf("import grant: %w", err)
+		}
+	}
+	for i, r := range refreshes {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_refresh (digest, grant_id, created, expires, rotated) VALUES ($1, $2, $3, $4, $5)`,
+			refreshIDs[i], r.Grant, ts(r.Created), ts(r.Expires), nullTS(r.Rotated)); err != nil {
+			return n, fmt.Errorf("import refresh token: %w", err)
+		}
+	}
+	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes), Grants: len(signIns), Refresh: len(refreshes)}
 	if _, err := tx.Exec(ctx, `INSERT INTO auth_imports (id, imported, accounts, bindings, tokens, sessions, codes) VALUES (1, $1, $2, $3, $4, $5, $6)`,
 		ts(s.now()), n.Accounts, n.Bindings, n.Tokens, n.Sessions, n.Codes); err != nil {
 		return ImportCounts{}, err

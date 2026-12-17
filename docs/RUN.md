@@ -236,6 +236,30 @@ blank install's manifest (no rules generated yet) is regenerated in place at
 the first apply, for the owner to commit with the bootstrap. See `satelle
 help policy`.
 
+### Set a limit on open work
+
+The balance between work raised and work done is a setting of the factory's
+policy, changed like any other policy (above):
+
+```toml
+# .satelle/satelle.toml
+[flow]
+open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
+```
+
+Open is every story neither done nor cancelled, parked stories included. The
+limit applies to agent principals only: at or above it, an agent's `satelle
+story new FILE` raises nothing, exits 2 naming the limit and the count,
+records `flow.deferred` with the file's path and content digest, and leaves
+the file unchanged. A person's story new, `satelle story new FILE
+--superseding ID` (ID an open story it replaces) and a story an open story
+names in its dependencies are raised as with no limit. `satelle status` (and
+`status --json`, under `flow`) shows the open count against the limit and the
+deferred files still waiting, oldest first; once stories are done or
+cancelled below the limit, `satelle story new FILE` raises one. `satelle
+validate` refuses zero, a negative or a non-integer value at
+`flow.open_limit`. The kernel holds no default limit.
+
 ## Start the first host of a factory whose substrate is tracked
 
 A factory whose Satelle 2 substrate was written and reviewed before any

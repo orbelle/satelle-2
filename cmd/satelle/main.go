@@ -99,6 +99,9 @@ func run(ctx context.Context) error {
 	if op == "login" || op == "logout" {
 		return loginCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
 	}
+	if op == "whoami" {
+		return whoamiCommand(ctx, flag.Args()[1:], globals{dir: *dir, actor: *actor})
+	}
 	if op == "validate" {
 		return validateCommand(flag.Args()[1:])
 	}
