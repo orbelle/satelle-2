@@ -141,6 +141,7 @@ touch ".running-$name"
 "$@" > %[1]s/$name.out 2>&1 &
 echo $! > %[1]s/$name.pid
 if [ -f %[1]s/manager-delay ]; then sleep "$(cat %[1]s/manager-delay)"; fi
+while [ -f %[1]s/manager-hold ]; do sleep 0.05; done
 if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 `
 

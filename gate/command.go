@@ -230,14 +230,20 @@ func (c check) runCommand(parent context.Context, dir string, scripts *policy.Sc
 	case cmd.ProcessState == nil || cmd.ProcessState.Success():
 		return unavailable(r, "launch", err)
 	default:
-		classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
+		declared := classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
+		rep := parseTests(output.data.String())
+		testFindings(r, rep, declared)
+		if c.rerunCommand != "" && rep.rerunnable() {
+			c.rerun(parent, dir, scripts, r, rep, declared, &output)
+			r.Truncated = output.truncated
+		}
 	}
 	return output.data.Bytes()
 }
 
 // The tree controls both the exit status and the output. It may supply
 // findings, but only the host can identify an infrastructure wait.
-func classifyExit(r *factory.CheckResult, exit int, output string) {
+func classifyExit(r *factory.CheckResult, exit int, output string) int {
 	for line := range strings.SplitSeq(output, "\n") {
 		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "SATELLE-FINDING ")
 		if !ok {
@@ -257,9 +263,11 @@ func classifyExit(r *factory.CheckResult, exit int, output string) {
 			r.Findings = append(r.Findings, factory.Finding{ID: id, Text: text, Criteria: cited})
 		}
 	}
+	declared := len(r.Findings)
 	if exit < 0 {
 		reject(r, exit, "signal", "check terminated by signal")
-		return
+		return declared
 	}
 	reject(r, exit, fmt.Sprintf("exit-%d", exit), fmt.Sprintf("check exited %d", exit))
+	return declared
 }

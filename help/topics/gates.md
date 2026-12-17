@@ -21,7 +21,7 @@ private directory, read from the control repository's Git objects and removed af
 
 FORMAT (.satelle/gates.toml)
 
-    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource
+    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, rerun
 
 EXAMPLE: a story-shape check at intake, a unit check, and an approval by a reviewer agent.
 
@@ -34,6 +34,7 @@ origin = "git@github.com:me/service.git"
 
 [members.self.commands]
 test = "go test -race ./..."
+test-rerun = 'go test -race -count=1 -run "$SATELLE_TEST_RUN" "$SATELLE_TEST_PACKAGE"'
 ~~~
 
 ~~~toml
@@ -41,7 +42,7 @@ test = "go test -race ./..."
 [gates]
 story-shape = { kind = "check", builtin = "fields", shape = true, fields = [
   { field = "title", op = "matches", value = "^.{1,80}$" } ] }
-unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce", resource = "go-test" }
+unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce", resource = "go-test", rerun = "test-rerun" }
 approve = { kind = "approval", role = "reviewer" }
 ~~~
 
@@ -52,7 +53,8 @@ the fields builtin; an empty fields list without shape = true, a bad regular exp
 values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares;
 a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an approval or
 word with no role; an invalid timeout or mode; resource on a builtin check, judge, approval or word, or a
-resource name that is blank or contains a path separator (at gates.<name>.resource).
+resource name that is blank or contains a path separator (at gates.<name>.resource); rerun on anything but a
+command check, or naming a command no member declares (at gates.<name>.rerun).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
 agent in the roster (error, cannot be accepted away).
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
@@ -85,5 +87,18 @@ Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELL
 the acceptance criteria the finding concerns (criteria the item lacks are dropped). Once the shell starts, nonzero
 exits, signals and timeouts reject. Output cannot declare an infrastructure wait. Only host-observed
 problems (queue, checkout, launch or cancellation) wait without spending a round. Output is captured
-up to 16 MiB; the result flags truncation. The Nth rejection with rounds=N would hold; earlier ones would
+up to 16 MiB; the result flags truncation.
+
+FAILED TESTS AND FLAKES
+
+When a rejected check's output is go test's (plain or -json), each failed test becomes a finding (ID gate:test)
+naming the test and its package with the last 40 lines of its failure; a parent failing only through its subtests
+is not listed, its failing subtests are. A check with rerun = "NAME" runs each failed test again, once, alone,
+with the member command NAME, in the same checkout and slot: SATELLE_TEST is the test, SATELLE_TEST_PACKAGE its
+package and SATELLE_TEST_RUN the go test -run pattern selecting exactly it. If every test passes alone the check
+passes, each test recorded as a flake finding (gate:flake, flake = true), and no round is spent; if any fails
+again the check rejects with those tests as its findings, as before. Nothing runs again when the output names no
+test, a package failed without one (a build failure, a package timeout), a data race was reported, or more than
+10 tests failed. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+[jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

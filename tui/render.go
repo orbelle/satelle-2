@@ -250,6 +250,12 @@ func flowLines(fl frame.Flow) []string {
 		}
 		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
 	}
+	if len(fl.Flakes) > 0 {
+		out = append(out, fmt.Sprintf("flaky tests over %s (failed, then passed alone):", fl.Window))
+	}
+	for _, t := range fl.Flakes {
+		out = append(out, fmt.Sprintf("  %d  %s %s (%s)", t.Count, t.Package, t.Test, t.Gate))
+	}
 	return out
 }
 

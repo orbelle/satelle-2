@@ -199,6 +199,7 @@ func (p Process) workflowCommands(f Flow) []string {
 		}
 		for _, gate := range st.Gates {
 			commands[p.Gates[gate].Command] = true
+			commands[p.Gates[gate].Rerun] = true
 		}
 	}
 	delete(commands, "")
@@ -253,6 +254,13 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	}
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
+	}
+	if g.Rerun != "" {
+		if g.Kind != "check" || g.Command == "" {
+			out = append(out, diagnostic(gateFile, loc+".rerun", "rerun on a gate that runs no command", "only a command check's failed tests can be run again", "remove rerun, or set it only on a command check"))
+		} else {
+			out = append(out, p.command(gateFile, loc+".rerun", g.Rerun)...)
+		}
 	}
 	if g.Resource != "" {
 		switch {

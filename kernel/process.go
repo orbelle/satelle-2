@@ -336,6 +336,7 @@ type Gate struct {
 	// sharing a resource serialise, distinct resources run side by side. Empty
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
+	Rerun    string `json:",omitempty"`
 }
 
 type RequestDeclarations struct {
