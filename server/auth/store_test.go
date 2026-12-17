@@ -235,8 +235,8 @@ func contractDeviceGrantListedAndRevoked(t *testing.T, s *Store, _ *clock) {
 	}
 }
 
-// Story 02 AC2, AC3: of concurrent redemptions of one refresh token, at most
-// one rotates it and every other is detected as reuse, revoking the grant.
+// Story 02 AC2, AC3: of concurrent redemptions of one refresh token, one
+// rotates it and every other is detected as reuse, revoking the grant.
 func contractRefreshConcurrent(t *testing.T, s *Store, _ *clock) {
 	p, err := s.IssueGrant(AccountKey("ns", "sub"), KindPerson, "")
 	if err != nil {
@@ -266,8 +266,8 @@ func contractRefreshConcurrent(t *testing.T, s *Store, _ *clock) {
 	}
 	close(start)
 	wg.Wait()
-	if rotated > 1 || rotated+reused != 8 {
-		t.Fatalf("AC3: %d rotations and %d refusals of one refresh token, want at most 1 rotation and the rest refused", rotated, reused)
+	if rotated != 1 || reused != 7 {
+		t.Fatalf("AC3: %d rotations and %d refusals of one refresh token, want 1 and 7", rotated, reused)
 	}
 	if g, err := s.Grants(); err != nil || len(g) != 0 {
 		t.Errorf("AC3: reuse left the grant live: %+v %v", g, err)
