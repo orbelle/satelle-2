@@ -9,7 +9,10 @@ Every command, grouped; global flags go before the command.
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
 Setup
-    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes
+    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
+                                                   unsettled upgrade attempt (runtime/driver-upgrade.json) and
+                                                   whether serve's rollback is guarded by the user unit or best
+                                                   effort
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -191,7 +194,19 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sweep, naming the running serve's pid; that serve and its
                                                    sessions carry on. To restart a serve use satelle serve --drain,
                                                    or satelle service restart when a unit runs it. A reload keeps
-                                                   the claim through the re-execution
+                                                   the claim through the re-execution.
+                                                   A binary reload is guarded: before exec serve writes
+                                                   .satelle/runtime/driver-upgrade.json; the new build records
+                                                   driver.upgraded after three sweeps that reach the hub within
+                                                   [driver] health (default 2m), else exits 75 and the unit's guard
+                                                   restores satelle.prev (driver.rolled-back); it pings the systemd
+                                                   watchdog once per completed sweep (satelle help release)
+    satelle serve --self-test                      check this build against the control checkout, joined or local,
+                                                   read-only: the applied policy at the hub's applied revision, the
+                                                   ledger (replica) chain and sealed snapshot, one dry sweep that
+                                                   selects and plans but sends and launches nothing, and the hub's
+                                                   /v1 protocol; prints each check and exits 0, or 1 naming the
+                                                   failure (the install contract runs it on the staged build)
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
                                                    exits 0 once its sessions, reviews and train pass finish (an

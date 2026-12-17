@@ -90,7 +90,7 @@ func TestTrainLeaseExpiredMidWorkIsLost(t *testing.T) {
 	tick := 5 * time.Millisecond
 	var once sync.Once
 	expire := func() { once.Do(func() { x.now.Add(int64(factory.LeaseSeconds+1) * 1000) }) }
-	tr := x.train(&pauseAfter{TrainLedger: x.f, step: factory.StepMerged, pause: 40 * tick, after: expire}, "satelle", x.repo)
+	tr := x.train(&pauseAfter{TrainLedger: x.f, step: factory.StepMerged, pause: 200 * tick, after: expire}, "satelle", x.repo)
 	tr.Tick, tr.Lease = tick, 3*time.Second
 	x.sweep(tr)
 	s := x.state(x.f)
