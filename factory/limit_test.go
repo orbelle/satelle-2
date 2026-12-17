@@ -1,8 +1,6 @@
 package factory
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -26,16 +24,10 @@ func rewriteStateFile(t *testing.T, dir string, recompute bool, edit func(*State
 	}
 	edit(&s)
 	if recompute {
-		fold := s
-		fold.Events, fold.Integrity = nil, ""
-		body, err := json.Marshal(&fold)
-		if err != nil {
-			t.Fatal(err)
+		if s.Seal == SealVersion {
+			s.Manifest = ManifestOf(s.Items)
 		}
-		h := sha256.New()
-		h.Write([]byte(s.Events[len(s.Events)-1].Hash))
-		h.Write(body)
-		s.Integrity = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		s.Integrity = integrityOf(&s)
 	}
 	out, err := json.Marshal(&s)
 	if err != nil {

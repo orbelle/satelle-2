@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,15 +44,35 @@ func approvalHub(t *testing.T) (*factory.Factory, *httptest.Server) {
 
 func reseal(s *factory.State) {
 	_, head := ledger.Head(s.Events)
-	c := *s
-	c.Events, c.Integrity = nil, ""
-	b, err := json.Marshal(&c)
+	if s.Seal != factory.SealVersion {
+		c := *s
+		c.Events, c.Integrity = nil, ""
+		b, err := json.Marshal(&c)
+		if err != nil {
+			panic(err)
+		}
+		h := sha256.New()
+		h.Write([]byte(head))
+		h.Write(b)
+		s.Integrity = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		return
+	}
+	s.Manifest = factory.ManifestOf(s.Items)
+	header, err := json.Marshal(struct {
+		*factory.State
+		Items, Events, Integrity, Manifest *struct{} `json:",omitempty"`
+	}{State: s})
 	if err != nil {
 		panic(err)
 	}
 	h := sha256.New()
-	h.Write([]byte(head))
-	h.Write(b)
+	h.Write([]byte("seal 2\n" + head + "\n"))
+	h.Write(header)
+	h.Write([]byte("\n"))
+	ids := slices.Sorted(maps.Keys(s.Manifest))
+	for _, id := range ids {
+		fmt.Fprintf(h, "%s %s %s\n", id, s.Manifest[id].Item, s.Manifest[id].Stub)
+	}
 	s.Integrity = "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
