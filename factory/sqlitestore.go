@@ -122,9 +122,9 @@ func (s *SQLiteStore) Close() error { return s.db.Close() }
 func (s *SQLiteStore) path() string { return filepath.Join(s.Dir, LedgerDB) }
 
 func (s *SQLiteStore) init() error {
-	var layout int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&layout); err != nil {
-		return fmt.Errorf("ledger.db: %w", err)
+	layout, err := tableLayout(s.db)
+	if err != nil {
+		return err
 	}
 	switch layout {
 	case sqliteLayout:
@@ -134,6 +134,31 @@ func (s *SQLiteStore) init() error {
 		return fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)
 	}
 	return s.immediate(func(c *sql.Conn) error { return createTables(c) })
+}
+
+func tableLayout(q querier) (int, error) {
+	var layout int
+	if err := q.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&layout); err != nil {
+		return 0, fmt.Errorf("ledger.db: %w", err)
+	}
+	if layout > sqliteLayout {
+		return layout, &NewerLedgerError{Err: fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)}
+	}
+	return layout, nil
+}
+
+func metaSchema(q querier) error {
+	var schema int
+	err := q.QueryRowContext(context.Background(), "SELECT schema FROM meta WHERE id = 1").Scan(&schema)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("ledger.db: meta: %w", err)
+	case schema > Schema:
+		return &NewerSchemaError{Ledger: schema, Build: Schema, File: LedgerDB}
+	}
+	return nil
 }
 
 type execer interface {
@@ -198,6 +223,9 @@ func headRow(q querier) (head Head, state []byte, ok bool, err error) {
 }
 
 func decodeState(b []byte, head Head) (*State, error) {
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema, File: LedgerDB}
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var st State
@@ -252,7 +280,7 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 	dec.DisallowUnknownFields()
 	var env ledger.Envelope
 	if err := dec.Decode(&env); err != nil {
-		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, err)
+		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, newerField(err))
 	}
 	e := env.Event(col.Hash)
 	if !bytes.Equal(canonical, e.Canonical()) {
@@ -420,6 +448,9 @@ func (s *SQLiteStore) verifyOpen() error {
 		var verified uint64
 		if err := tx.QueryRow("SELECT hub, schema, verified FROM meta WHERE id = 1").Scan(&hub, &schema, &verified); err != nil {
 			return fmt.Errorf("ledger.db: meta: %w", err)
+		}
+		if schema > Schema {
+			return &NewerSchemaError{Ledger: schema, Build: Schema, File: LedgerDB}
 		}
 		if verified > h.Seq {
 			return fmt.Errorf("ledger.db: verified to %d beyond the head %d: changed outside Satelle", verified, h.Seq)
@@ -728,12 +759,18 @@ func readSQLite(dir string) (*State, error) {
 	defer db.Close()
 	var st *State
 	err = (&SQLiteStore{Dir: dir, db: db}).read(func(tx *sql.Tx) error {
+		if _, err := tableLayout(tx); err != nil {
+			return err
+		}
 		h, b, ok, err := headRow(tx)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return errNoSQLiteLedger
+		}
+		if err := metaSchema(tx); err != nil {
+			return err
 		}
 		if st, err = decodeState(b, h); err != nil {
 			return err

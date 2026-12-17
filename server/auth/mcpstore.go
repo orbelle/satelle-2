@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -191,3 +192,27 @@ func (f FactoryGrants) ReleaseGrant(id string) ([]string, error) {
 }
 
 var _ hub.Grants = FactoryGrants{}
+
+var ErrGrantEnded = errors.New("the MCP grant was revoked, no longer reaches the factory or scope satelle.write, or its account is no longer bound to the principal")
+
+func (s *Store) MCPLive(grantID, factory, principal string) error {
+	g, err := s.readGrant(grantID)
+	if errors.Is(err, ErrUnknownGrant) {
+		return ErrGrantEnded
+	}
+	if err != nil {
+		return err
+	}
+	if g.Kind != KindMCP || !g.Expires.IsZero() && !s.now().Before(g.Expires) ||
+		!slices.Contains(g.Factories, factory) || !slices.Contains(strings.Fields(g.Scope), ScopeWrite) {
+		return ErrGrantEnded
+	}
+	bound, ok, err := s.Binding(g.Account)
+	if err != nil {
+		return fmt.Errorf("read the account's binding: %w", err)
+	}
+	if !ok || bound.Principal != principal {
+		return ErrGrantEnded
+	}
+	return nil
+}

@@ -20,10 +20,19 @@ Tools, every one naming a factory except list_factories and get_guide:
 - get_ledger(factory, after, limit): the hash-chained events, each with prev and hash, and the head.
 - status(factory): the activity frame (in progress, held, approvals, next queued, counts).
 - list_requests(factory): requests forwarded to a person, with their screening. (1.x list_requests, get_request and list_inbox.)
+- story_template(factory): the applied story shape: each section's heading, whether it is required, its template and which holds the acceptance criteria (Intent and Acceptance when no shape applies), with the shape's categories, require_category and tags and the declared members.
+- create_story(factory, title, sections, member, workflow, tags, category, park): one of the two tools that write. Needs scope satelle.write and role intake. Raises a story (story.new) with sections keyed by the headings story_template returns, and the answer names id, revision, state, inbox state, station and any shape findings. The same content raised twice is refused. park = true submits it parked. (1.x create_item.)
+- revise_story(factory, id, title, sections, member, workflow, tags, category, why): the other tool that writes. Needs scope satelle.write and role intake or operator. Records a new revision (story.revise) of a story still in the inbox, with why it was made; member, workflow, tags and category keep their current values when left out. A placed story is refused. (1.x update_item, for the inbox only.)
+
+The inbox: a raised story enters the factory's inbox. The kernel places it on its workflow in the same transaction when its start gates pass and it was not submitted parked; otherwise it waits there: parked (until a person unparks it with satelle unpark ID), returned (its start gates found something, with the findings and the revision they were found on), or held (its rounds are spent, until a person resumes it). While it waits, revise_story, the item page in the web UI or satelle story revise records a new revision, and each revision is submitted to the start gates again unless it is parked.
+
+The freeze: acceptance is frozen once a story is placed. No tool edits a placed story.
+
+Replacing a story: nothing in create_story links a new story to one it replaces. Raise the new story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW, which records the link.
 
 1.x tools not offered, and why:
 - answer_request: a request's answer is a person's word; answer it in the web UI, the tui or the CLI.
-- update_item: acceptance is frozen once a story is placed; a change is a new story.
+- update_item: revise_story revises a story in the inbox; once a story is placed its acceptance is frozen, and a change is a new story raised with create_story, linked by the owner's satelle story cancel OLD --superseded-by NEW.
 - attach: no command lets a person attach a note to an item yet.
 - migrate_items: items never move between factory ledgers; each factory is one chain.
 - bind_repository, unbind_repository, move_project, delete_project, archive_project, set_intake_project: members change only by a process item in the control repository.
@@ -31,12 +40,12 @@ Tools, every one naming a factory except list_factories and get_guide:
 - create_agent, list_agents, revoke_agent, trust_agent, list_agent_trusts, revoke_agent_trust: principals are added with satelle principal add and hub invite, machines by device grants.
 - list_documents, get_document, get_setup_document, publish_setup_document: documents live in the repositories.
 - marketplace_list, marketplace_get: process packs ship in the satelle binary.
-- create_item: raising a story is a write, offered separately when it is built.
+- create_item: create_story raises a story; other kinds (goals, requests) are not raised here.
 
 Call get_guide with a factory to see the principal and roles you act as there.`
 
 func Tools() []Tool {
-	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests()}
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory()}
 }
 
 func GetGuide() Tool {

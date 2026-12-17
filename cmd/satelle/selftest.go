@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/policy"
@@ -24,6 +25,9 @@ import (
 // it (exit 1). The ledger is unchanged either way.
 func serveSelfTest(ctx context.Context, w io.Writer, dir, control string) error {
 	fail := func(check string, err error) error {
+		if factory.IsNewerLedger(err) {
+			return fmt.Errorf("self-test failed: %s: %w", check, err)
+		}
 		fmt.Fprintf(w, "self-test: FAIL %s: %v\n", check, err)
 		return fmt.Errorf("self-test failed: %s: %w", check, err)
 	}

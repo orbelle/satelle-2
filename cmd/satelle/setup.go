@@ -33,15 +33,16 @@ const (
 )
 
 type setupRun struct {
-	ctx    context.Context
-	g      globals
-	root   string
-	clone  bool
-	h      *factoryHost
-	branch string
-	failed bool
-	person bool
-	left   []string
+	ctx     context.Context
+	g       globals
+	root    string
+	clone   bool
+	h       *factoryHost
+	branch  string
+	failed  bool
+	person  bool
+	left    []string
+	refusal error
 }
 
 func (r *setupRun) report(step, result, detail string) {
@@ -85,7 +86,11 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	if h.decl != nil {
 		r.branch = cmp.Or(h.decl.Members["self"].Main, factory.DefaultBranch)
 	}
-	if r.ledger() {
+	ok := r.ledger()
+	if r.refusal != nil {
+		return r.refusal
+	}
+	if ok {
 		if err := r.reopen(); err != nil {
 			return err
 		}
@@ -136,7 +141,12 @@ func (r *setupRun) ledger() bool {
 	if s.Hub != "" {
 		return r.join(hub.HubURL(s.Hub))
 	}
-	if existing := existingLedger(h.control, h.project, s); existing != "" {
+	existing, err := existingLedger(h.control, h.project, s)
+	if err != nil {
+		r.refusal = err
+		return false
+	}
+	if existing != "" {
 		r.report("ledger", resultFailed, existing+"; setup creates no second ledger")
 		return false
 	}

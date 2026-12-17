@@ -47,13 +47,17 @@ type Grant struct {
 func (g Grant) Can(scope string) bool { return slices.Contains(strings.Fields(g.Scope), scope) }
 
 type Place struct {
-	Factory   string                       `json:"factory"`
-	Principal string                       `json:"principal"`
-	Roles     []string                     `json:"roles"`
-	State     *factory.State               `json:"-"`
-	Blob      func(string) ([]byte, error) `json:"-"`
-	Index     *frame.Index                 `json:"-"`
+	Factory   string                         `json:"factory"`
+	Principal string                         `json:"principal"`
+	Roles     []string                       `json:"roles"`
+	State     *factory.State                 `json:"-"`
+	Blob      func(string) ([]byte, error)   `json:"-"`
+	Index     *frame.Index                   `json:"-"`
+	Apply     Apply                          `json:"-"`
+	Current   func() (*factory.State, error) `json:"-"`
 }
+
+type Apply func(ctx context.Context, by hub.Caller, c hub.Command) (hub.Result, error)
 
 type Reach func(factory, principal string) (Place, error)
 
@@ -61,6 +65,14 @@ type Call struct {
 	Grant     Grant
 	Arguments json.RawMessage
 	reach     Reach
+	live      func(factory string) error
+}
+
+func (c Call) Live(factory string) error {
+	if c.live == nil {
+		return errors.New("this connection cannot re-check its grant, so it writes nothing")
+	}
+	return c.live(factory)
 }
 
 func (c Call) Bind(v any) error {
@@ -331,7 +343,7 @@ func (h *Handler) call(w http.ResponseWriter, r *http.Request, g Grant, req requ
 		h.insufficient(w, req.ID, t.Name)
 		return
 	}
-	out, err := t.Run(r.Context(), Call{Grant: g, Arguments: p.Arguments, reach: h.Reach})
+	out, err := t.Run(r.Context(), Call{Grant: g, Arguments: p.Arguments, reach: h.Reach, live: h.live(g)})
 	if err != nil {
 		writeJSON(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: toolResult(err.Error(), true)})
 		return
@@ -343,6 +355,13 @@ func (h *Handler) call(w http.ResponseWriter, r *http.Request, g Grant, req requ
 		return
 	}
 	writeJSON(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: toolResult(string(text), false)})
+}
+
+func (h *Handler) live(g Grant) func(string) error {
+	if h.Store == nil {
+		return nil
+	}
+	return func(factory string) error { return h.Store.MCPLive(g.ID, factory, g.Principal) }
 }
 
 func toolResult(text string, isError bool) map[string]any {

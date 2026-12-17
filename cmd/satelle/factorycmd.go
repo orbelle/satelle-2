@@ -168,6 +168,9 @@ func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
 	h.local.HubSettings, h.hubErr = policy.LoadHubSettings(h.control)
 	if _, err := os.Lstat(h.runtime); err == nil {
 		h.state, h.principal, h.stateErr = replica.Peek(h.runtime)
+		if factory.IsNewerLedger(h.stateErr) {
+			return nil, h.stateErr
+		}
 		if errors.Is(h.stateErr, os.ErrNotExist) && h.local.Hub == "" {
 			h.state, h.stateErr = nil, nil // an empty runtime/: no ledger yet
 		}

@@ -135,6 +135,7 @@ type ItemView struct {
 	IntentText, BodyText     Rendered
 	Blobs                    []EvidenceRow
 	V1                       *V1View
+	Inbox                    *InboxView
 }
 
 type V1Attachment struct {
@@ -146,6 +147,23 @@ type V1View struct {
 	frame.V1History
 	HistoryHref string
 	Files       []V1Attachment
+}
+
+type RevisionRow struct {
+	Seq                      uint64
+	Number                   int
+	Op, At, Actor, Host, Why string
+}
+
+type InboxView struct {
+	State            string
+	Revision         int
+	Reason           string
+	Findings         []string
+	FindingsRevision int
+	Revisions        []RevisionRow
+	Revise           *StoryForm
+	Message          string
 }
 
 func ItemPath(slug, id string) string { return StoriesPath(slug) + "/" + url.PathEscape(id) }
@@ -204,7 +222,32 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 <tr><th>Revision</th><td>{{if .Revision}}{{if .RevisionHref}}<a href="{{.RevisionHref}}" rel="noreferrer">{{.Revision}}</a>{{else}}{{.Revision}}{{end}}{{else}}-{{end}}</td></tr>
 </tbody>
 </table>
-<h2>Intent</h2>
+{{with .Inbox}}<section class="inbox">
+<h2>Inbox</h2>
+<table class="item">
+<tbody>
+<tr><th>Inbox state</th><td>{{.State}}</td></tr>
+<tr><th>Current revision</th><td>{{.Revision}}</td></tr>
+{{if .Reason}}<tr><th>Why</th><td>{{.Reason}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if .Findings}}<h3>Findings on revision {{.FindingsRevision}}</h3>
+<ul class="findings">
+{{range .Findings}}<li>{{.}}</li>
+{{end}}</ul>
+{{end}}<h3>Revision history</h3>
+<table class="revisions">
+<thead><tr><th>Revision</th><th>Event</th><th>Time</th><th>By</th><th>Host</th><th>Why</th></tr></thead>
+<tbody>
+{{range .Revisions}}<tr><td>{{.Number}}</td><td>#{{.Seq}} {{.Op}}</td><td>{{or .At "-"}}</td><td>{{.Actor}}</td><td>{{or .Host "-"}}</td><td>{{or .Why "-"}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if .Message}}<p>{{.Message}}</p>
+{{end}}{{with .Revise}}<h3>Revise</h3>
+<form method="post" action="{{.Action}}" class="story">
+{{template "storyinputs" .}}</form>
+{{end}}</section>
+{{end}}<h2>Intent</h2>
 {{if .Intent}}{{template "rendered" .IntentText}}{{else}}<p>No intent recorded.</p>{{end}}
 {{if .Body}}<h2>Story</h2>
 {{template "rendered" .BodyText}}
@@ -293,10 +336,14 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 </body>
 </html>
 {{define "rendered"}}{{if .Large}}<p class="large">Over 256 KiB ({{.Size}} bytes), not shown here: <a href="{{.Href}}">download it</a>.</p>{{else}}<div class="markdown">
-{{.HTML}}</div>{{end}}{{end}}`)
+{{.HTML}}</div>{{end}}{{end}}`+storyInputs)
 
 func ItemPage(w http.ResponseWriter, status int, v ItemView) {
-	headers(w, assets.CSP)
+	csp := assets.CSP
+	if v.Inbox != nil && v.Inbox.Revise != nil {
+		csp += "; form-action 'self'"
+	}
+	headers(w, csp)
 	w.WriteHeader(status)
 	_ = itemPage.Execute(w, struct {
 		Layout assets.Layout

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -368,12 +369,32 @@ func (f *Factory) read(fn func(*State) error) error {
 	return run(f.ledger())
 }
 
-type NewerSchemaError struct{ Ledger, Build int }
+type NewerSchemaError struct {
+	Ledger, Build int
+	File          string
+}
 
 func (e *NewerSchemaError) Error() string {
-	return fmt.Sprintf("state.json: the ledger is at schema %d, newer than schema %d, the highest this build supports: a newer satelle wrote it, "+
+	return fmt.Sprintf("%s: the ledger is at schema %d, newer than schema %d, the highest this build supports: a newer satelle wrote it, "+
 		"so this build reads and writes nothing and records no gate result; the driver reloads onto the new build between sweeps "+
-		"(restart satelle serve if its [driver] reload is off), and commands run from the new build work now", e.Ledger, e.Build)
+		"(restart satelle serve if its [driver] reload is off), and commands run from the new build work now", cmp.Or(e.File, "state.json"), e.Ledger, e.Build)
+}
+
+type NewerLedgerError struct{ Err error }
+
+func (e *NewerLedgerError) Error() string { return e.Err.Error() }
+
+func (e *NewerLedgerError) Unwrap() error { return e.Err }
+
+func IsNewerLedger(err error) bool {
+	return errors.As(err, new(*NewerSchemaError)) || errors.As(err, new(*NewerLedgerError))
+}
+
+func newerField(err error) error {
+	if err != nil && strings.HasPrefix(err.Error(), "json: unknown field ") {
+		return &NewerLedgerError{Err: err}
+	}
+	return err
 }
 
 // FileStore keeps the ledger in Dir/state.json, the chain and the sealed
