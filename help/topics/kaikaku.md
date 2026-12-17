@@ -16,8 +16,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
   the policy writer. Once it has one, a person running policy apply with no item is refused: process changes are
   items on that workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
-  performs the agent-less land and apply stations, a person with role owner does: satelle land ITEM, then
-  satelle policy apply with SATELLE_ITEM. An agent is refused.
+  performs the agent-less land and apply stations, a person with role owner does, or an agent principal with
+  role orchestrator for an item that passed every gate and that it did not perform or review: satelle land
+  ITEM, then satelle policy apply with SATELLE_ITEM. Any other agent is refused.
 - Weakening: the validate station's weakening check compares, per station of every workflow, the applied
   policy's gate sets and modes with the revision's, and reports each gate removed (also when its station is
   still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,
@@ -187,7 +188,8 @@ Without --when-clear it refuses while a story waits on its gates under the appli
 --when-clear; with it, or at the apply station, it records a pending apply instead. While one is pending, another
 apply of a different revision, or with no flag, is refused until it is applied or cancelled.
 After that, only an item at the apply station applies, and only the revision its land station recorded.
-Until the driver performs these stations, a person with role owner does. satelle land ITEM runs the member's
+Until the driver performs these stations, a person with role owner does, or role orchestrator under the same
+conditions as above. satelle land ITEM runs the member's
 land command from the applied policy (item id as $1 and SATELLE_ITEM; {scripts}, shell-quoted, and SATELLE_SCRIPTS
 name a private copy of the applied revision's .satelle/scripts, read from Git and never from the working tree, so an
 uncommitted or checked-out edit to a script never runs; a symlink or a path leaving the directory refuses the

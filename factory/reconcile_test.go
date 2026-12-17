@@ -401,8 +401,8 @@ func TestOwnerReturnsAnItemToAnEarlierStation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ actor, to, why, want string }{
-		{"claude", "unit", "x", "is an agent"},
-		{"alice", "unit", "x", "lacks role owner"},
+		{"claude", "unit", "x", "lacks role orchestrator"},
+		{"alice", "unit", "x", "lacks role orchestrator"},
 		{"bob", "unit", " ", "names why"},
 		{"bob", "approval", "x", "not a station before"},
 		{"bob", "done", "x", "not a station before"},

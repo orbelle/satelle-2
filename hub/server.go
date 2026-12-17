@@ -242,9 +242,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("unknown principal")
 			}
 			switch c.Op {
-			case "policy.apply", factory.OpApplyCancel:
+			case "policy.apply":
+				if err := current.MayApply(actor, c.Item); err != nil {
+					return fmt.Errorf("remote policy apply: %w", err)
+				}
+			case factory.OpApplyCancel:
 				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
-					return errors.New("remote policy apply requires a person with role owner")
+					return errors.New("remote policy apply --cancel requires a person with role owner")
 				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
