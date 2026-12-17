@@ -44,6 +44,9 @@ inbox; the proof (10) closes Linux; macOS (11) follows.
 Story files in satelle-2-factory's .satelle/stories/ for these are raised after the design merges (out of scope of
 the design story, sto_9a4e48e7). The design supersedes sto_0e79cc49 (inbox-01), which the ledger shows cancelled.
 
+The cut-over from 1.x (SPEC 23.5) adds v1.origin and v1.hooks to the checks a host must pass before it takes work
+(02 carries them, from docs/stories-cutover/01), and 10's owner's run shows nuc-agents passing every v1 check.
+
 ## Open questions
 
 SPEC 22.6 lists them with recommendations: what "factory" names in the owner's sentence, one registration per factory
