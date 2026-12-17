@@ -119,8 +119,8 @@ func RollbackGuard(path string, getenv func(string) string) (bool, string) {
 	if getenv("NOTIFY_SOCKET") == "" || getenv("WATCHDOG_USEC") == "" {
 		missing = append(missing, "serve does not run under the systemd user unit with WatchdogSec (no NOTIFY_SOCKET or WATCHDOG_USEC)")
 	}
-	if fi, err := os.Stat(filepath.Join(filepath.Dir(path), GuardName)); err != nil || fi.Mode().Perm()&0o111 == 0 {
-		missing = append(missing, "no executable guard script "+filepath.Join(filepath.Dir(path), GuardName))
+	if fi, err := os.Stat(filepath.Join(filepath.Dir(path), GuardName)); err != nil || !fi.Mode().IsRegular() {
+		missing = append(missing, "no guard script "+filepath.Join(filepath.Dir(path), GuardName))
 	}
 	if _, err := os.Stat(path + PrevSuffix); err != nil {
 		missing = append(missing, "no previous build "+path+PrevSuffix)
