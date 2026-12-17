@@ -635,7 +635,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
 			case workflow == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
-			case !s.submitInbox(actor, it, workflow):
+			case !s.submitInbox(actor, it, workflow) && it.Assessing != nil:
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox for its risk assessment"})
+			case it.Station == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "returned to the inbox: its start gates failed"})
 			default:
 				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})

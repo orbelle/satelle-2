@@ -226,3 +226,18 @@ func KeepRef(dir, name, sha string) (string, error) {
 	}
 	return "", fmt.Errorf("no free branch name for %s", name)
 }
+
+func MainTip(checkout, main string) (string, error) {
+	ref := main
+	if _, err := Run(checkout, "remote", "get-url", "origin"); err == nil {
+		_, _ = Run(checkout, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+main+":refs/remotes/origin/"+main)
+		if HasCommit(checkout, "refs/remotes/origin/"+main) {
+			ref = "refs/remotes/origin/" + main
+		}
+	}
+	tip, err := Commit(checkout, ref)
+	if err != nil {
+		return "", fmt.Errorf("member checkout %s has no branch %s: %w", checkout, main, err)
+	}
+	return tip, nil
+}

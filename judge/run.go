@@ -68,6 +68,7 @@ type review struct {
 	backupOf map[string]string
 	skill    string
 	rubric   []string
+	risk     kernel.SkillRisk
 	timeout  time.Duration
 	result   factory.CheckResult
 
@@ -295,6 +296,11 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		}
 		if r.rubric, err = rubricIDs(r.skill); err != nil {
 			return r, err
+		}
+		if g.Kind == "approval" {
+			if r.risk, err = kernel.ParseSkillRisk(r.skill); err != nil {
+				return r, fmt.Errorf("%s: skill %s: %w", name, g.Skill, err)
+			}
 		}
 	}
 	excluded := map[string]string{}

@@ -1,4 +1,4 @@
-Gates are the obligations a station presents to: check, judge, approval, word.
+Gates are the obligations a station presents to: check, judge, assess, approval, word.
 
 MECHANISM
 
@@ -7,6 +7,7 @@ policy and gate digest; an agent's own report of a pass is never evidence.
 
     check      a named command (exit 0 passes) or a builtin, run on a clean detached checkout of the revision
     judge      a read-only panel from a roster, of a family other than every performer's (satelle help judges)
+    assess     at the start station only: a cold judge rates the story's risk before it is placed (satelle help judges)
     approval   a principal holding role, distinct from every performer; by default a reviewer agent
     word       a person principal holding role; never an agent
 
@@ -50,7 +51,11 @@ DIAGNOSTICS
 Errors: an unknown kind or builtin; a check with neither or both of command and builtin; fields on anything but
 the fields builtin; an empty fields list without shape = true, a bad regular expression or an in list with no
 values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares;
-a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an approval or
+a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an assess gate
+with no skill, an empty roster, a panel above 1, away from the start station, or whose roster has no entry of a
+family other than every performer family the workflow can dispatch (naming the gate and the roster); a
+[risk.levels.LEVEL] with an unknown at_raise or at_approval, an andon level whose request is not a requests policy of
+mode approval, or an unknown selection risk; an approval or
 word with no role; an invalid timeout or mode; resource on a builtin check, judge, approval or word, or a
 resource name that is blank or contains a path separator (at gates.<name>.resource).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer

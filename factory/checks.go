@@ -165,7 +165,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		var wait *CheckWait
 		rejected := false
 		for i, r := range results {
-			validKind := r.Kind == "check" || reviews && (r.Kind == "judge" || r.Kind == "approval")
+			validKind := r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval")
 			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
@@ -283,12 +283,20 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
+		action := ""
+		if reviews {
+			action = s.recordApprovalRisk(it, flow, results)
+		}
 		if len(enforced) > 0 {
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
-		if approver := approvedBy(results); approver != "" {
+		approver := approvedBy(results)
+		if approver != "" {
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
+		}
+		if action == ActionAndon && approver != "" {
+			return s.openRiskAndon(it, flow, first.Revision, first.Policy, approver)
 		}
 		// A check station downstream of the tree checked the recorded tip
 		// under the applied policy. When the last presentation was made
