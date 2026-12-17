@@ -42,6 +42,9 @@ func doctorCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if notice := updateNotice(true); notice != "" {
+		fmt.Println(notice)
+	}
 	opts := installOptions(repo)
 	s, err := replica.Snapshot(dir)
 	if err != nil {

@@ -12,7 +12,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort
+                                                   effort; and, per harness, the session-start context: the
+                                                   declared context limit, the composed constitution's size and
+                                                   the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -116,6 +118,15 @@ Setup
                                                    naming its file, read at the applied policy revision (git show,
                                                    never the working tree); --member self or none: the factory's only
     satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
+    satelle version --self-test                    the version line, then a check that the embedded help and packs load (satelle
+                                                   update runs it on a downloaded build before installing it)
+    satelle update --check                         installed version, latest published version and how many versions behind;
+                                                   exit 0 when current, 1 when behind; changes nothing
+    satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
+                                                   host, verify it against SHA256SUMS, run its self-test, replace the installed
+                                                   file keeping the old one as NAME.prev, print both versions; any failure
+                                                   changes nothing and exits non-zero naming the cause
+    satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
@@ -285,6 +296,9 @@ Work
                                                    claude; a claude command gets the applied hooks and autoMode as
                                                    --settings); the session's hooks bind to the lease and renew it
 Agent commands (run in a story worktree; they act on its lease)
+    satelle context                                print the station context again, as the driven prompt carries it:
+                                                   the constitution (the factory's, then the story's member's), the
+                                                   principles, the skill, the story, the station and how to finish
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -329,8 +343,10 @@ Read
                                                    member, main, ahead, state current|behind|unknown, why)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle story list [--tag T]... [--category C] [--state S] [--json]
-                                                   the stories, filtered; every --tag must be carried
+    satelle story list [--tag T]... [--category C] [--state S] [--all] [--json]
+                                                   the stories, filtered; every --tag must be carried;
+                                                   on a replica --tag and --category match active
+                                                   stories, and --all lists from the hub's full fold
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
@@ -344,7 +360,7 @@ Read
                                                    forwarded requests; answer them with satelle answer.
 
 Later stages: install for grok, pi and cursor, pack, work, resume, escape,
-and the agent commands context, run and attach.
+and the agent commands run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

@@ -9,11 +9,14 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/server/web"
 )
 
 // Cookie names. The flow cookie binds an upstream sign-in to the browser
@@ -33,6 +36,7 @@ type SignIn struct {
 	RP        *RP
 	Store     *Store
 	Base      string // origin of satelle-dev, no path
+	Site      string
 	Namespace string // namespace of the provider's subjects
 	// OwnerEmail and OwnerPrincipal bind the owner (SPEC 17.3).
 	OwnerEmail, OwnerPrincipal string
@@ -59,7 +63,7 @@ type flow struct {
 	verifier, nonce  string
 	started, expires time.Time
 	cli              *cliRequest // a CLI /oauth/authorize flow, or nil for the browser
-	next             string      // where a browser sign-in returns: "/" or /device
+	next             string      // where a browser sign-in returns, as ReturnPath keeps it
 }
 
 func (s *SignIn) now() time.Time {
@@ -106,20 +110,83 @@ func stateKey(state string) string {
 
 func (s *SignIn) redirectURI() string { return s.Base + CallbackPath }
 
-// Login starts a browser sign-in (GET /auth/login). With next=/device,
-// the only other page it returns to, the browser comes back to the device
-// page; otherwise to /.
+const (
+	SignInPath      = web.SignInPath
+	SignOutPath     = web.SignOutPath
+	ConnectionsPath = web.ConnectionsPath
+	DefaultReturn   = "/"
+)
+
+func ReturnPath(raw string) string {
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') {
+		return DefaultReturn
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return DefaultReturn
+		}
+	}
+	rawPath, _, _ := strings.Cut(raw, "?")
+	rawPath, _, _ = strings.Cut(rawPath, "#")
+	if strings.Contains(rawPath, "//") {
+		return DefaultReturn
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return DefaultReturn
+	}
+	p := u.Path
+	if strings.Contains(p, "//") || strings.ContainsRune(p, '\\') || path.Clean(p) != p {
+		return DefaultReturn
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			return DefaultReturn
+		}
+	}
+	if !returnPage(p) {
+		return DefaultReturn
+	}
+	out := u.EscapedPath()
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
+}
+
+func returnPage(p string) bool {
+	switch {
+	case p == "/", p == "/f", p == DevicePath, p == InvitePath:
+		return true
+	case strings.HasPrefix(p, "/f/"), strings.HasPrefix(p, "/account/"):
+		return true
+	}
+	return false
+}
+
+func (s *SignIn) SignInPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	next := ReturnPath(r.URL.Query().Get("next"))
+	if _, ok := s.session(r); ok {
+		http.Redirect(w, r, next, http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, LoginPath+"?"+url.Values{"next": {next}}.Encode(), http.StatusFound)
+}
+
+// Login starts a browser sign-in (GET /auth/login), returning to the page
+// its next names when ReturnPath keeps it, and otherwise to DefaultReturn.
 func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	next := "/"
-	if n := r.URL.Query().Get("next"); n == DevicePath || n == InvitePath {
-		next = n
-	}
-	s.startNext(w, r, nil, next)
+	s.startNext(w, r, nil, ReturnPath(r.URL.Query().Get("next")))
 }
 
 // start begins an upstream sign-in: a fresh single-use state (10 minutes),
@@ -129,7 +196,7 @@ func (s *SignIn) Login(w http.ResponseWriter, r *http.Request) {
 // cli, when set, is the CLI authorization request
 // the callback answers with a code instead of a browser session.
 func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) {
-	s.startNext(w, r, cli, "/")
+	s.startNext(w, r, cli, DefaultReturn)
 }
 
 func (s *SignIn) startNext(w http.ResponseWriter, r *http.Request, cli *cliRequest, next string) {
@@ -295,11 +362,7 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: session, Path: "/",
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	next := "/"
-	if f.next == DevicePath || f.next == InvitePath {
-		next = f.next
-	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, ReturnPath(f.next), http.StatusSeeOther)
 }
 
 // checkIss applies RFC 9207 section 2.4 to the callback's iss parameters

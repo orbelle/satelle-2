@@ -90,11 +90,11 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 	// A malformed story is raised and placed (observe), its fault recorded, citing AC2.
 	bad := filepath.Join(repo, "stories", "bad.md")
 	writeFile(t, bad, "+++\ntitle = \"Half shaped\"\ncategory = \"idea\"\ntags = [\"surface:tui\", \"priority:high\"]\n+++\n## Description\nMake it better.\n\n## Acceptance criteria\n1. Given a story, when I list, then it shows.\n2. It is fast.\n3. Given a story, when I list, then\n")
-	badID := strings.TrimSpace(c.expect(0, repo, "story", "new", bad))
+	badID := strings.Fields(c.expect(0, repo, "story", "new", bad))[0]
 
 	// Legacy Markdown with extra headings is raised and placed; the pack's
 	// shape reports what it lacks, in observe, and blocks nothing.
-	legacy := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
+	legacy := strings.Fields(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))[0]
 
 	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 	if err != nil {
