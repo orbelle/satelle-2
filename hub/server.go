@@ -30,7 +30,20 @@ type Server struct {
 	// Auth maps a bearer to a principal; nil means the token files of
 	// Factory.Dir, as satelle hub serve has always done.
 	Auth Authenticator
+	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
+	// nil answers 404 there.
+	Grants Grants
+	// Changes, when set, returns a channel closed at the next change of the
+	// ledger: an append announced from any machine, or the announcements'
+	// listener dropping or listening anew (SPEC 22.4 decision 3). A long
+	// poll waits on it and then reads the store. Nil watches the file
+	// store's state.json.
+	Changes func() <-chan struct{}
 }
+
+// changeFallback bounds a long poll's wait on Changes between reads of the
+// store, should a notice ever be lost.
+const changeFallback = 5 * time.Second
 
 func (h Server) authenticator() Authenticator {
 	if h.Auth != nil {
@@ -59,7 +72,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth := h.authenticator()
-	actor, scope, err := AuthenticateScoped(auth, token)
+	actor, credential, scope, err := authenticate(auth, token)
 	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
 		respond(403, err.Error())
 		return
@@ -99,6 +112,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
 		rep.State = s
+	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
+		rep.Identity = identity(s, actor, credential)
+	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):
+		if status, message := h.serveGrants(r, s, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/events" && r.Method == "GET":
 		q := r.URL.Query()
 		after, err := strconv.ParseUint(q.Get("after"), 10, 64)
@@ -113,10 +133,29 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+			for h.Changes != nil && after == s.Sequence && time.Now().Before(deadline) {
+				// Take the channel before reading, so that an append
+				// between the read and the wait still wakes this poll.
+				changed := h.Changes()
+				if s, err = h.Factory.Snapshot(); err != nil {
+					respond(503, err.Error())
+					return
+				}
+				rep.Position = At(s)
+				if after != s.Sequence {
+					break
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-changed:
+				case <-time.After(min(time.Until(deadline), changeFallback)):
+				}
+			}
 			// The store publishes by atomic rename. Avoid folding the same
 			// ledger for every idle waiter four times a second.
 			var last os.FileInfo
-			for after == s.Sequence && time.Now().Before(deadline) {
+			for h.Changes == nil && after == s.Sequence && time.Now().Before(deadline) {
 				select {
 				case <-r.Context().Done():
 					return

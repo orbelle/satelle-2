@@ -317,3 +317,37 @@ func TestUploadCarriesConstitutions(t *testing.T) {
 		}
 	}
 }
+
+// AC1, AC4: validate advises constitution-overlap with the file's own line
+// numbers, counted past the front matter; front matter that repeats across
+// files is not reported.
+func TestConstitutionOverlapLinesAndFrontMatter(t *testing.T) {
+	const summary = "The press prints every page the factory sells to its readers."
+	const rule = "Every change lands through a reviewed pull request, never a direct push."
+	repo, rev := policyRepo(t, map[string]string{
+		"satelle.toml":                      twoMembers,
+		"workflows/box.toml":                oneWorkflow,
+		"constitution.md":                   "+++\ntitle = \"Press\"\nsummary = \"" + summary + "\"\n+++\n\n# Press\n\n- " + rule + "\n",
+		"members/satelle-2/constitution.md": "+++\nsummary = \"" + summary + "\"\n+++\n# Satelle 2\n\nIt is the binary.\n\n- " + rule + "\n",
+	})
+	if c := ParseConstitution("constitution.md", []byte("+++\ntitle = \"x\"\n+++\n\n\nBody.\n")); c.Line != 6 {
+		t.Fatalf("text line: %+v", c)
+	}
+	if c := ParseConstitution("constitution.md", []byte("Body.\n")); c.Line != 1 {
+		t.Fatalf("text line without front matter: %+v", c)
+	}
+	_, ds, err := Validate(repo, rev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overlaps kernel.Diagnostics
+	for _, d := range ds.Warnings() {
+		if d.Code() == "constitution-overlap" {
+			overlaps = append(overlaps, d)
+		}
+	}
+	if len(overlaps) != 1 || overlaps[0].Key() != "constitution-overlap@.satelle/members/satelle-2/constitution.md:line 8" ||
+		!strings.Contains(overlaps[0].Message, ".satelle/constitution.md line 8") || strings.Contains(overlaps[0].Message, "press prints") {
+		t.Fatalf("overlaps: %v", overlaps)
+	}
+}

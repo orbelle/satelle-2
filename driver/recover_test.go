@@ -92,7 +92,8 @@ func TestARecoveredProbeReturnsToThePrimary(t *testing.T) {
 	host, _ := os.Hostname()
 	selectNow := func() Selection {
 		s := snapshot(t, f)
-		return SelectItem(&pol.Process, s, s.Items[id], st, nil, everything, s.Cooling(host, f.Now()))
+		sel, _ := SelectItem(&pol.Process, s, s.Items[id], st, nil, everything, s.Cooling(host, f.Now()))
+		return sel
 	}
 	if d.recoverAgents(t.Context(), pol, snapshot(t, f), snapshot(t, f).Items[id], wantedAgents(&pol.Process, st)) || probeCount(t, count) != 0 {
 		t.Fatal("a probe ran while gemini still cooled")
@@ -223,7 +224,8 @@ func TestAProbeRunsOncePerCoolingPeriod(t *testing.T) {
 						chosen <- err.Error()
 						return
 					}
-					chosen <- SelectItem(&pol.Process, fresh, fresh.Items[id], st, nil, everything, fresh.Cooling(host, f.Now())).Chosen
+					sel, _ := SelectItem(&pol.Process, fresh, fresh.Items[id], st, nil, everything, fresh.Cooling(host, f.Now()))
+					chosen <- sel.Chosen
 				})
 			}
 			wg.Wait()
@@ -351,7 +353,7 @@ func TestARunningBackupSessionIsNotInterrupted(t *testing.T) {
 		t.Fatalf("the running session's lease changed: %+v, was %+v", l, before)
 	}
 	host, _ := os.Hostname()
-	if sel := SelectItem(&pol.Process, s, s.Items[id], st, nil, everything, s.Cooling(host, f.Now())); sel.Chosen != "claude" || sel.Fallback {
+	if sel, _ := SelectItem(&pol.Process, s, s.Items[id], st, nil, everything, s.Cooling(host, f.Now())); sel.Chosen != "claude" || sel.Fallback {
 		t.Fatalf("the next selection: %+v", sel)
 	}
 }

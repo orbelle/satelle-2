@@ -119,6 +119,10 @@ type State struct {
 	// transaction. Never stored.
 	clock   func() time.Time
 	entropy io.Reader
+	// obsDir is the hub's observation log directory when the state was read
+	// from the file store on the hub host ("" on a replica or a store that
+	// keeps no log): readers fold its lines with the chain (Observations).
+	obsDir string
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -140,6 +144,9 @@ type Item struct {
 	// Tags and Category label a kernel item, from its file's front matter.
 	Tags     []string `json:",omitempty"`
 	Category string   `json:",omitempty"`
+	// Risk is the story's own risk from its front matter (low, medium or
+	// high; "" for none): part of the effective risk (SPEC 22.3).
+	Risk string `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`

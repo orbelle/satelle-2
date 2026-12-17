@@ -21,6 +21,8 @@ import (
 // sweepUntil sweeps every 100ms until cond holds for the ledger.
 func (p *inProcess) sweepUntil(t *testing.T, ctx context.Context, what string, timeout time.Duration, cond func(*factory.State) bool) *factory.State {
 	t.Helper()
+	// The interval of a poll on cond: a sweep does real Git work, so it is
+	// not spun faster than serve's own cadence.
 	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if err := p.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
@@ -86,6 +88,7 @@ func reviewCalls(x *driverFixture, id string) []string {
 // its gates, and its tree is reused for rework only once it is confirmed
 // stopped (it is stopped: the story has moved on), for both launchers.
 func TestALingeringSessionBlocksOnlyTheReuseOfItsTree(t *testing.T) {
+	t.Parallel()
 	for _, manager := range []bool{false, true} {
 		t.Run(map[bool]string{false: "headless", true: "manager"}[manager], func(t *testing.T) {
 			x := driverRepo(t, manager)
@@ -123,6 +126,7 @@ func TestALingeringSessionBlocksOnlyTheReuseOfItsTree(t *testing.T) {
 // Item 2: a restarted driver stops the whole session, a worker that
 // ignores TERM included, before the tree is reused.
 func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "has a worker", "worker")
 	first := x.inProcess(t, nil)
@@ -166,6 +170,7 @@ func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
 // neither an operator's open, nor a competing sweep, nor a direct claim
 // reuses the tree: one lapse, no new writer.
 func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	unknownID := x.story(t, "registration lost", "")
 	goneID := x.story(t, "driver gone", "")
@@ -224,6 +229,7 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 // Item 5: when both enforced reviewers reject, the station settles once
 // with both findings, and the rework prompt carries both.
 func TestEveryEnforcedRejectionReachesTheRework(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "two reviewers object", "")
@@ -254,6 +260,7 @@ func TestEveryEnforcedRejectionReachesTheRework(t *testing.T) {
 // Item 6: review passes while approval waits; on the retry the review's
 // vote is reused and no second verdict is recorded for it.
 func TestAReusedVoteRecordsNoSecondVerdict(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.setReviewers(t, 1) // the fake reviewer answers by launch order: one gate at a time
 	id := x.story(t, "approval waits once", "")
@@ -281,6 +288,7 @@ func TestAReusedVoteRecordsNoSecondVerdict(t *testing.T) {
 // distant reset is revisited at the wait's bound and held, with no
 // reviewer launched and no round spent.
 func TestAJudgeWaitIsHeldAtItsBound(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "quota forever", "")
 	x.until(t, 6, atJudge(id))
@@ -305,6 +313,7 @@ func TestAJudgeWaitIsHeldAtItsBound(t *testing.T) {
 // tree is clean at the recorded tip the driver dispatches it; until then it
 // waits.
 func TestAnExpiredInteractiveLeaseIsDispatchedOnceItsTreeIsSafe(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "left open", "")
 	x.toCode(t)
@@ -336,6 +345,7 @@ func TestAnExpiredInteractiveLeaseIsDispatchedOnceItsTreeIsSafe(t *testing.T) {
 // Follow-up: at a presented mixed station a failing enforce check returns
 // the story even though the observe judge beside it passes.
 func TestServeEnforcesAFailingCheckBesideAPassingObserveJudge(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	x.reapply(t, func(wf string) string {
 		return strings.Replace(wf, `gates = ["review", "approve"]`, `gates = ["strict", "glance"]`, 1)

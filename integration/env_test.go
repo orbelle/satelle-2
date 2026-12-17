@@ -27,6 +27,12 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	// Every fixture commits as Fixture. The identity is set once for the
+	// process, not per test, so tests can run in parallel (t.Setenv refuses
+	// a parallel test); the driver still commits under its own identity.
+	for k, v := range fixtureIdentity {
+		os.Setenv(k, v)
+	}
 	// Under GOFLAGS=-race (the integration gate) the satelle binary is a race
 	// build, which by default sleeps a second at exit for late reports. The
 	// suite runs satelle hundreds of times, so its binaries exit at once; a
@@ -45,6 +51,10 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(binDir)
 	os.Exit(code)
 }
+
+// fixtureIdentity is the git author and committer of every fixture commit.
+var fixtureIdentity = map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+	"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"}
 
 var (
 	// buildEnv is the environment the suite started with: the one build of
@@ -76,7 +86,10 @@ func buildSatelle(t *testing.T, bin string) {
 
 // clearSatelleEnv removes every SATELLE_* variable (except the test's isolated
 // SATELLE_GATE_LOCK) from the test process environment, as gate.Command does,
-// so fixtures succeed even when invoked from inside a driver session.
+// so fixtures succeed even when invoked from inside a driver session. TestMain
+// already cleared the inherited ones, so it changes the environment only in a
+// test that set one itself (which is then not parallel): a parallel test
+// calls it without touching the process environment.
 func clearSatelleEnv(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {

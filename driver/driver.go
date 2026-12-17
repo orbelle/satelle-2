@@ -80,6 +80,10 @@ type Driver struct {
 	Reload *Reloader
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// SlotDir, when set, holds this driver's check and review slots
+	// (gate.WithSlotDir) instead of the process's scope, so an embedded
+	// driver (a test's) shares them with no other driver in the process.
+	SlotDir string
 	// Credentials, when set, mints each dispatched session's lease
 	// credential (a driver joined to a sign-in hub with its device grant):
 	// the session gets it as SATELLE_TOKEN_FILE, written to
@@ -99,6 +103,7 @@ type Driver struct {
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried         map[string]time.Time
+	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	token         string
 	wg            sync.WaitGroup
@@ -142,6 +147,7 @@ func (d *Driver) pidfile(session string) string {
 // a process that is such a re-execution first adopts the sessions its
 // earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	wake := d.wakeup()
 	base, end := context.WithCancel(ctx)
 	defer end()
@@ -354,6 +360,7 @@ func (d *Driver) id() string {
 // judge station, an agent station to dispatch, or a station the driver
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
+	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	f := d.Factory
 	s, err := f.Snapshot()
 	if err != nil {
@@ -487,6 +494,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			// exists nothing may present or advance here.
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
+			if d.reconcilePolicy(s, it) {
+				continue // routed back or re-presented: the next sweep works it there
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
@@ -523,13 +533,18 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				}
 			}
 			// An agent whose cooling has passed is probed, once, before it
-			// is offered the station (SPEC 22.3 decision 5).
-			if d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, st)) {
+			// is offered the station at the item's effective risk (SPEC 22.3
+			// decision 5).
+			risked := st
+			risked.Risk = RiskFor(&pol.Process, pol.Process.Workflows[it.Workflow], it, st).Risk
+			if d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, risked)) {
 				if fresh, err := f.Snapshot(); err == nil {
 					s = fresh
 				}
 			}
-			sel := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			// The station at the item's effective risk (SPEC 22.3): the
+			// selection, a wait's performers and the prompt all use it.
+			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
@@ -1097,7 +1112,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 
 	// The context, also the prompt (SPEC 8.2), recorded as a blob.
 	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station,
+	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
 		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
 	if brief.Situation == Resume {
 		brief.LogTail = logTail(d.previousLog(before, id, epoch))

@@ -46,6 +46,7 @@ type trainFixture struct {
 	now                atomic.Int64
 	log                *strings.Builder
 	mu                 sync.Mutex
+	slots              string // the test's own gate slot directory
 }
 
 func (x *trainFixture) Write(p []byte) (int, error) {
@@ -72,11 +73,9 @@ func trainRepo(t *testing.T, min int, land string) *trainFixture {
 // table and an edit of the pack's release workflow (nil: as shipped).
 func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string) *trainFixture {
 	t.Helper()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
-		t.Setenv(k, v)
-	}
-	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}}
+	// The fixture identity is the process's (TestMain); the train runs in
+	// process under the test's own gate slots, so the test may run in parallel.
+	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, slots: t.TempDir()}
 	x.now.Store(time.Now().UnixMilli())
 	x.origin = filepath.Join(x.root, "origin.git")
 	git(t, x.root, "init", "-q", "--bare", "-b", "main", x.origin)
@@ -181,7 +180,7 @@ func (x *trainFixture) approve(f *factory.Factory, title string, files map[strin
 	if _, err := f.Present("dev", id, epoch, rev); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate.Run(t.Context(), f, x.repo, id, w.Base, rev); err != nil {
+	if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.slots), f, x.repo, id, w.Base, rev); err != nil {
 		t.Fatal(err)
 	}
 	x.now.Add(1000) // arrivals in order
@@ -198,7 +197,7 @@ func (x *trainFixture) train(ledger driver.TrainLedger, actor, control string) *
 
 func (x *trainFixture) sweep(tr *driver.Train) {
 	x.t.Helper()
-	if err := tr.Sweep(x.t.Context()); err != nil {
+	if err := tr.Sweep(gate.WithSlotDir(x.t.Context(), x.slots)); err != nil {
 		x.t.Fatalf("sweep: %v\n%s", err, x.logged())
 	}
 }
@@ -267,6 +266,7 @@ func (x *trainFixture) landedOnce(s *factory.State, c *factory.Item, stories ...
 // Three approved stories (min 3) land as one candidate after one
 // integration run; two waiting do not open one.
 func TestTrainLandsThreeStoriesAsOneCandidate(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 3, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	tr := x.train(x.f, "satelle", x.repo)
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
@@ -307,6 +307,7 @@ func TestTrainLandsThreeStoriesAsOneCandidate(t *testing.T) {
 // a time, extracts the culprit to code with the failing evidence as its
 // finding, and the other two land in a rebuilt, retested candidate.
 func TestTrainExtractsTheCulpritAndLandsTheRest(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 3, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	tr := x.train(x.f, "satelle", x.repo)
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
@@ -340,6 +341,7 @@ func TestTrainExtractsTheCulpritAndLandsTheRest(t *testing.T) {
 // with the conflict as its finding and no round; the candidate continues
 // without it.
 func TestTrainExtractsAConflictingStory(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 3, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	tr := x.train(x.f, "satelle", x.repo)
 	a := x.approve(x.f, "Shared one way", map[string]string{"shared.txt": "one\n"})
@@ -363,6 +365,7 @@ func TestTrainExtractsAConflictingStory(t *testing.T) {
 // finds main already at the candidate revision and records the landing as
 // a repair, without pushing or landing again.
 func TestTrainRepairsALandingPushedButNotRecorded(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	dying := &killAt{TrainLedger: x.f, step: factory.StepLanded}
@@ -399,6 +402,7 @@ func TestTrainRepairsALandingPushedButNotRecorded(t *testing.T) {
 // (main is not the candidate's base), the candidate is rebuilt on the new
 // main, retested and landed as a fast-forward of it.
 func TestTrainRebuildsWhenMainMoved(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	outside := ""
@@ -499,6 +503,7 @@ func (k *killAt) Renew(actor, id string, epoch uint64) (*factory.Item, error) {
 // is live and resumes it once the holder stops renewing. A principal
 // without role driver cannot open a train.
 func TestTwoReplicasRaceForTheTrain(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 2, "sh .satelle/scripts/land.sh {sha} {main} {remote}")
 	f := x.ledger(filepath.Join(x.root, "hub"))
 	for _, m := range []string{"m1", "m2"} {
@@ -586,6 +591,7 @@ func TestTwoReplicasRaceForTheTrain(t *testing.T) {
 // item is refused by name (AC4), and status, status --json and tui --once
 // list it with its stories, revision and hold reason (AC5).
 func TestShowAndStatusSurfaceAHeldCandidate(t *testing.T) {
+	t.Parallel()
 	x := trainRepo(t, 1, "echo land refused by the fixture; exit 1")
 	a := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
 	tr := x.train(x.f, "satelle", x.repo)

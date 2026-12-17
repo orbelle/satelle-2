@@ -449,7 +449,7 @@ func TestDeviceGrantStored(t *testing.T) {
 	for _, g := range grants {
 		if g.Kind == auth.KindDevice {
 			found++
-			if g.Principal != "worker" || g.Host != "nuc-agents" || g.Account != auth.AccountKey(namespace, bob.Subject) || len(g.ID) != 64 {
+			if g.Principal != "worker" || g.Host != "nuc-agents" || g.Account != auth.AccountKey(namespace, bob.Subject) || !strings.HasPrefix(g.ID, auth.GrantPrefix) {
 				t.Errorf("AC6: device grant %+v", g)
 			}
 			if d := g.Expires.Sub(g.Created); d != auth.DeviceGrantTTL {

@@ -208,6 +208,30 @@ func TestPromptUsesTheShapeAndFindings(t *testing.T) {
 	}
 }
 
+// AC1, AC2: the prompt names the risk the station is dispatched at: the
+// effective risk SelectItem returns, not the station's own.
+func TestPromptRendersTheEffectiveRisk(t *testing.T) {
+	pol := &policy.Policy{}
+	pol.Workflows = map[string]kernel.Flow{"delivery": {Stations: map[string]kernel.Station{
+		"code": {Task: "code", Risk: "medium", Worktree: true},
+	}}}
+	it := &factory.Item{ID: "sto_12345678", Kind: "story", Workflow: "delivery", Member: "self", Station: "code",
+		Fields: map[string]string{"title": "Risky"}, Risk: "high"}
+	_, st := SelectItem(&pol.Process, &factory.State{Items: map[string]*factory.Item{}}, it,
+		pol.Workflows["delivery"].Stations["code"], map[string]int{}, nil, nil)
+	if st.Risk != "high" {
+		t.Fatalf("effective risk %q, want high", st.Risk)
+	}
+	b := Brief{Factory: "demo", Policy: pol, Control: t.TempDir(), Item: it, Station: "code", Risk: st.Risk, Worktree: "/wt/x", Situation: Fresh}
+	if out := b.Prompt(); !strings.Contains(out, "- Task: code, risk high.") {
+		t.Fatalf("the prompt lacks the effective risk:\n%s", out)
+	}
+	b.Risk = ""
+	if out := b.Prompt(); !strings.Contains(out, "- Task: code, risk medium.") {
+		t.Fatalf("without an effective risk the prompt lacks the station's:\n%s", out)
+	}
+}
+
 func noRegister(int) error { return nil }
 
 // S10 rework round 2 item 2: a child session cannot work before its
@@ -219,6 +243,9 @@ func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 	worked := filepath.Join(dir, "worked")
 	plan := Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "touch " + worked}}
 	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr, func(group int) error {
+		// A fixed window, not a poll: a slow registration gives a session
+		// that wrongly ran early the time to show it, which no condition can
+		// signal (the correct outcome is that nothing happens).
 		time.Sleep(200 * time.Millisecond)
 		if _, err := os.Stat(worked); err == nil {
 			t.Error("the session worked before its group was registered")
@@ -228,6 +255,8 @@ func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 	if out != notStarted || err == nil || p != nil {
 		t.Fatalf("an unregistered session started: %v %v", out, err)
 	}
+	// A fixed window, not a poll: the assertion is that the unstarted
+	// session never works, which no condition can signal.
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(worked); err == nil {
 		t.Fatal("an unregistered session worked")

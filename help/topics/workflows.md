@@ -62,10 +62,31 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     GitHub App token; Satelle provisions none). Driver-opened pull requests take the story title, not the last
     commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
-    The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
+    Effective risk: a station's risk is raised by the story's own risk (front matter risk = "low|medium|high"),
+    by every agents.toml [[selection.risk]] rule whose when matches the story (member, category, kind: a name
+    or a list; tags_any: a list; every condition must hold), and, with [selection] escalate_on_rework = true,
+    by one level for each rejected round recorded at a station that returns the story to this one, up to high.
+    Nothing lowers it below the station's. satelle validate names a rule with an unknown when key or risk as
+    selection.risk[N]. For example, so that infra and kernel stories, and reworks, go to the most capable model:
+
+      [selection]
+      escalate_on_rework = true
+      [[selection.risk]]
+      when = { member = "satelle-2-infra" }
+      risk = "high"
+      [[selection.risk]]
+      when = { tags_any = ["surface:kernel", "surface:hub", "surface:auth"] }
+      risk = "high"
+
+    One harness with several models is several pool entries (claude-opus max_risk high cost high,
+    claude-sonnet max_risk medium cost medium): the cheapest allowed at the effective risk wins.
+
+    The driver selects: suited to the task, max_risk at least the effective risk, not read-only at a tree
     station, not cooling after an unavailable launch, installed, an agent principal with the station's role,
     under max_parallel; then the cheapest, then the least recently used. It records agent.selected with every
-    candidate and why it was dropped.
+    candidate and why it was dropped, the effective risk, risk_from (station, story or selection.risk[N], with
+    " + rework" when escalation raised it) and risk_parts. A pinned agent stands; one whose max_risk is below
+    the effective risk is a wait with that reason.
 
     Unavailable agents: a launch is unavailable when its session exits 75, prints a first line SATELLE-WAIT
     quota|busy|rate-limit|expired|auth [RESET], cannot be executed (cause launch; also a shell exit 126 or 127
@@ -232,6 +253,41 @@ calls exec with its original argv and environment. The process ID stays the same
 children: the new build adopts each handed-over session (renews its lease, supervises and reaps it), records itself
 in .satelle/runtime/driver.json and resumes sweeping. If exec fails, serve logs it and keeps supervising them.
 
+POLICY APPLY AND ITEMS IN FLIGHT
+
+A judge or approval station reviews only a presentation made under the applied policy. A story whose presentation
+an earlier check station took (its tree's gates, then unit) and that stands at a judge or approval station when a
+new policy is applied is reconciled by satelle serve on its next sweep, automatically, once, with no person
+involved and no rework round spent (an in-flight review that the apply made stale commits nothing, and the next
+sweep reconciles it the same way):
+
+- route back: when the applied policy inserted a station (such as update = { action = "rebase" }), moved a station
+  the story did not pass onto the route after the presenting station and before the story's station, or changed
+  the gates, a gate's definition, the effective mode or the action of a station on that part of the route, the
+  story returns to the earliest such station. The ledger records item.return by satelle with cause = "policy",
+  round 0, the old and new policy and the stale presentation; its wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
+  tip under the applied policy before the story moves on, so the judge station ahead reviews it.
+  A re-presentation keeps the presenting station of the presentation it replaces (presenting = STATION on the
+  present event), so a later policy that changes that check station, or one before it, still routes the story back.
+- re-present: when nothing on that part of the route changed and the stale presentation is of the story's
+  confirmed tip and base at its current epoch, satelle presents that tip and base again under the applied policy,
+  at the story's station and epoch (a present event with reconcile = true), and the judge station proceeds.
+
+The route-back is never repeated for the same presentation and policy. A presentation fenced by a later epoch, or
+older than the story's confirmed tip, is never reconciled into a reviewable one: the story waits for a new
+presentation, or an owner runs satelle return. A reconciliation that loses a race (another apply, or the story
+moved) is deferred to the next sweep. An earlier policy that cannot be read from Git leaves the story waiting, the
+reason recorded once (driver.wait), until an owner runs satelle return. satelle validate --plan (or --rev REV
+--plan) previews both beside the [migrate.from.N] migrations, before policy apply:
+
+    would route back sto_1 delivery/approval -> update: policy 1f7609e5a0b2 inserted station update
+    would re-present sto_2 delivery/approval 4c1d2e3f4a5b (presented under e90d1ea0c1d2): no station between ...
+
+An owner can also move an item back by hand: satelle return ITEM --to STATION --why REASON (a person with role
+owner; an active, unleased, unheld item; STATION earlier on its workflow's route). It clears the item's wait and
+presentation and records item.return with from, to, why and round 0. Agents, sessions (SATELLE_ITEM set), a live
+lease, an empty reason and a station that is not earlier are refused (exit 2).
+
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
@@ -244,7 +300,7 @@ launcher does not expand; any station type this build cannot perform (below); a 
 than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
+no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
 [driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)

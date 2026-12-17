@@ -27,6 +27,11 @@ const (
 	lockImport  int64 = 0x5a7e11e0a0000003
 )
 
+// MigrationLock is the advisory lock every schema migration of satelle-dev's
+// database runs under (the sign-in records here, the ledger in
+// server/ledgerpg), so machines starting together apply each once.
+const MigrationLock = lockMigrate
+
 // opTimeout bounds one store operation against the database.
 const opTimeout = 15 * time.Second
 
@@ -121,6 +126,29 @@ var migrations = []string{
 		ADD COLUMN epoch      bigint NOT NULL DEFAULT 0,
 		ADD COLUMN dispatcher text   NOT NULL DEFAULT '',
 		ADD COLUMN parent     text   NOT NULL DEFAULT '';`,
+	// 3: sign-in grants (story 02): a grant's record, the grant each access
+	// token names, and rotating refresh tokens kept until they lapse so a
+	// rotated one presented again is detected.
+	`ALTER TABLE auth_grants ADD COLUMN grant_id text NOT NULL DEFAULT '';
+	CREATE INDEX auth_grants_grant_id ON auth_grants (grant_id) WHERE grant_id <> '';
+	CREATE TABLE auth_signin_grants (
+		id        text PRIMARY KEY,
+		account   text NOT NULL,
+		principal text NOT NULL DEFAULT '',
+		kind      text NOT NULL,
+		host      text NOT NULL DEFAULT '',
+		created   timestamptz NOT NULL,
+		last_used timestamptz NOT NULL,
+		expires   timestamptz
+	);
+	CREATE TABLE auth_refresh (
+		digest   text PRIMARY KEY,
+		grant_id text NOT NULL,
+		created  timestamptz NOT NULL,
+		expires  timestamptz NOT NULL,
+		rotated  timestamptz
+	);
+	CREATE INDEX auth_refresh_grant_id ON auth_refresh (grant_id);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -199,6 +227,10 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 	}
 	return have, tx.Commit(ctx)
 }
+
+// Redact replaces every password connURL carries, and PGPASSWORD's, in msg,
+// so that no error or log line carries it.
+func Redact(msg, connURL string) string { return redact(msg, connURL) }
 
 // redact replaces every password connURL carries, and PGPASSWORD's, in msg.
 func redact(msg, connURL string) string {
@@ -333,17 +365,17 @@ func (p *pg) bindOwner(b Binding) (bool, error) {
 func (p *pg) putGrant(bucket, id string, g Grant) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		id, bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, ts(g.Created), ts(g.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		id, bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, g.GrantID, ts(g.Created), ts(g.Expires))
 	return err
 }
 
-const grantColumns = `digest, account, kind, principal, host, item, epoch, dispatcher, parent, created, expires`
+const grantColumns = `digest, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires`
 
-func scanGrant(row pgx.Row) (GrantRecord, error) {
-	var r GrantRecord
+func scanGrant(row pgx.Row) (TokenRecord, error) {
+	var r TokenRecord
 	var epoch int64
-	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Item, &epoch, &r.Dispatcher, &r.Parent, &r.Created, &r.Expires)
+	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Item, &epoch, &r.Dispatcher, &r.Parent, &r.GrantID, &r.Created, &r.Expires)
 	r.Epoch = uint64(epoch)
 	r.Created, r.Expires = r.Created.UTC(), r.Expires.UTC()
 	return r, err
@@ -359,7 +391,7 @@ func (p *pg) grant(bucket, id string) (Grant, bool, error) {
 	return r.Grant, err == nil, err
 }
 
-func (p *pg) grants(bucket string) ([]GrantRecord, error) {
+func (p *pg) grants(bucket string) ([]TokenRecord, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
 	rows, err := p.pool.Query(ctx, `SELECT `+grantColumns+` FROM auth_grants WHERE bucket = $1 ORDER BY created, digest`, bucket)
@@ -367,7 +399,7 @@ func (p *pg) grants(bucket string) ([]GrantRecord, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []GrantRecord
+	var out []TokenRecord
 	for rows.Next() {
 		r, err := scanGrant(rows)
 		if err != nil {
@@ -386,6 +418,162 @@ func (p *pg) deleteGrant(bucket, id string) (bool, error) {
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+func (p *pg) putSignIn(g GrantRecord) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (id) DO UPDATE SET principal = EXCLUDED.principal, last_used = EXCLUDED.last_used`,
+		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires))
+	return err
+}
+
+const signInColumns = `id, account, principal, kind, host, created, last_used, expires`
+
+func scanSignIn(row pgx.Row) (GrantRecord, error) {
+	var (
+		g       GrantRecord
+		expires *time.Time
+	)
+	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires)
+	g.Created, g.LastUsed, g.Expires = g.Created.UTC(), g.LastUsed.UTC(), fromNull(expires)
+	return g, err
+}
+
+func (p *pg) signIn(id string) (GrantRecord, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	g, err := scanSignIn(p.pool.QueryRow(ctx, `SELECT `+signInColumns+` FROM auth_signin_grants WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return GrantRecord{}, false, nil
+	}
+	return g, err == nil, err
+}
+
+func (p *pg) signIns() ([]GrantRecord, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	rows, err := p.pool.Query(ctx, `SELECT `+signInColumns+` FROM auth_signin_grants ORDER BY created, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []GrantRecord
+	for rows.Next() {
+		g, err := scanSignIn(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (p *pg) touchSignIn(id string, at time.Time) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `UPDATE auth_signin_grants SET last_used = $2 WHERE id = $1`, id, ts(at))
+	return err
+}
+
+func (p *pg) putRefresh(id string, r Refresh) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_refresh (digest, grant_id, created, expires, rotated) VALUES ($1, $2, $3, $4, $5)`,
+		id, r.Grant, ts(r.Created), ts(r.Expires), nullTS(r.Rotated))
+	return err
+}
+
+func scanRefresh(row pgx.Row) (Refresh, error) {
+	var (
+		r       Refresh
+		rotated *time.Time
+	)
+	err := row.Scan(&r.Grant, &r.Created, &r.Expires, &rotated)
+	r.Created, r.Expires, r.Rotated = r.Created.UTC(), r.Expires.UTC(), fromNull(rotated)
+	return r, err
+}
+
+func (p *pg) refresh(id string) (Refresh, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	r, err := scanRefresh(p.pool.QueryRow(ctx, `SELECT grant_id, created, expires, rotated FROM auth_refresh WHERE digest = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Refresh{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// rotateRefresh locks the row, so of concurrent redemptions, on one
+// machine or several, exactly one sees it unrotated.
+func (p *pg) rotateRefresh(id string, at time.Time) (Refresh, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	r, err := scanRefresh(p.pool.QueryRow(ctx, `WITH old AS (SELECT digest, grant_id, created, expires, rotated FROM auth_refresh WHERE digest = $1 FOR UPDATE)
+		UPDATE auth_refresh r SET rotated = coalesce(old.rotated, $2) FROM old WHERE r.digest = old.digest
+		RETURNING old.grant_id, old.created, old.expires, old.rotated`, id, ts(at)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Refresh{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+func (p *pg) revokeSignIn(id string) (bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM auth_signin_grants WHERE id = $1`, id)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_grants WHERE bucket = 'tokens' AND grant_id = $1`, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_refresh WHERE grant_id = $1`, id); err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, tx.Commit(ctx)
+}
+
+func (p *pg) pruneSignIns(now time.Time) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, q := range []string{
+		`DELETE FROM auth_grants WHERE bucket = 'tokens' AND grant_id <> '' AND expires <= $1`,
+		`DELETE FROM auth_refresh WHERE expires <= $1`,
+		`DELETE FROM auth_signin_grants g WHERE NOT EXISTS (SELECT 1 FROM auth_grants t WHERE t.bucket = 'tokens' AND t.grant_id = g.id AND t.expires > $1)
+			AND NOT EXISTS (SELECT 1 FROM auth_refresh r WHERE r.grant_id = g.id AND r.expires > $1)`,
+	} {
+		if _, err := tx.Exec(ctx, q, ts(now)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (p *pg) grantOf(bucket, id string) (string, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	q := `SELECT grant_id FROM auth_grants WHERE bucket = 'tokens' AND digest = $1`
+	if bucket == bucketRefresh {
+		q = `SELECT grant_id FROM auth_refresh WHERE digest = $1`
+	}
+	var g string
+	err := p.pool.QueryRow(ctx, q, id).Scan(&g)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return g, err == nil && g != "", err
 }
 
 func (p *pg) putCode(id string, c Code) error {

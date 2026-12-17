@@ -248,3 +248,65 @@ func (l reviewLauncher) Launch(ctx context.Context, s judge.Session) ([]byte, in
 	}
 	return out, exit, err
 }
+
+// reconcilePolicy reconciles an item at a judge or approval station whose
+// last presentation was made under an earlier policy than the applied one
+// (factory.PlanReconcile): once, it routes the item back to the earliest
+// station on the way the applied policy inserted or changed, or re-presents
+// its confirmed tip under the applied policy. It reports whether it acted
+// (wrote, waited because the earlier policy cannot be read, or deferred
+// because the write lost a race): the station is not reviewed against a
+// snapshot whose presentation is stale. A lost race is logged and the next
+// sweep plans again from the ledger as it then stands.
+func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item) bool {
+	if _, ok := s.ReviewPresentation(it.ID); ok {
+		return false
+	}
+	r, ok, err := factory.PlanReconcile(s, it.ID, s.Policy.Defs(), d.priorDefs)
+	if err != nil {
+		// Recorded once (DriverWait), not retried as a review: an owner
+		// can move it on with satelle return.
+		d.wait(it, "its presentation was made under an earlier policy that cannot be reconciled: "+err.Error()+
+			"; an owner can run satelle return "+it.ID+" --to STATION --why REASON")
+		return true
+	}
+	if !ok {
+		return false
+	}
+	if err := d.Factory.RecordReconcile(s, r); err != nil {
+		d.logf("%s: reconcile at %s deferred to the next sweep: %v", it.ID, it.Station, err)
+		return true
+	}
+	if r.To != "" {
+		d.logf("%s: routed back from %s to %s: presented under policy %s; %s", it.ID, it.Station, r.To, short(r.Previous), r.Reason)
+	} else {
+		d.logf("%s: re-presented %s at %s under policy %s (was %s): %s", it.ID, short(r.Revision), it.Station, short(r.Policy), short(r.Previous), r.Reason)
+	}
+	return true
+}
+
+// priorDefs reads an earlier policy revision from the control repository,
+// once per revision.
+func (d *Driver) priorDefs(rev string) (factory.PolicyDefs, error) {
+	d.mu.Lock()
+	defs, ok := d.priors[rev]
+	d.mu.Unlock()
+	if ok {
+		return defs, nil
+	}
+	if rev == "" {
+		return factory.PolicyDefs{}, fmt.Errorf("the presentation names no policy revision")
+	}
+	pol, err := policy.Load(d.Control, rev)
+	if err != nil {
+		return factory.PolicyDefs{}, err
+	}
+	defs = factory.DefsOf(rev, pol.Process)
+	d.mu.Lock()
+	if d.priors == nil {
+		d.priors = map[string]factory.PolicyDefs{}
+	}
+	d.priors[rev] = defs
+	d.mu.Unlock()
+	return defs, nil
+}

@@ -530,3 +530,50 @@ func TestHelpCommandsDocumentsOneServePerFactory(t *testing.T) {
 		}
 	}
 }
+
+// sto_dc54c163 AC9: docs/SPEC.md 7, 9.3, 10.1 and appendix D say that hook
+// observations live in the hub's observation log outside the hash chain,
+// bound by observe.anchor events, which operations stay in the chain, and
+// that replicas and agent sessions do not pull the log.
+func TestObservationLogIsSpecified(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return flat(string(b))
+	}
+	section := func(doc, start string) string {
+		_, after, ok := strings.Cut(doc, start)
+		if !ok {
+			t.Fatalf("no section %q", start)
+		}
+		body, _, _ := strings.Cut(after, " ## ")
+		body, _, _ = strings.Cut(body, " ### ")
+		return body
+	}
+	spec, appendix := read("../docs/SPEC.md"), read("../docs/SPEC-APPENDIX.md")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"SPEC 7": {section(spec, "## 7. Machines, the hub and sync"), []string{
+			"Hook observations live in an observation log at the hub, outside the hash chain",
+			"observe.anchor", "What moves or would hold an item stays in the chain:",
+			"refused) on a bound item", "would_refuse from gates and from satelle commit",
+			"Replicas and agent sessions do not pull the log"}},
+		"SPEC 9.3": {section(spec, "### 9.3 One fail-open rule"), []string{"appended to the hub's observation log (7), not to the chain"}},
+		"SPEC 10.1": {section(spec, "### 10.1 Observe and enforce"), []string{"a hook's is a line in the hub's observation log",
+			"satelle classify EVENT|OBSERVATION tp|fp"}},
+		"appendix D": {section(appendix, "## Appendix D. Sync protocol"), []string{"**Observation log**", "runtime/observations/log.jsonl",
+			"In the chain: refused on an item, would_refuse from gates and satelle commit", "observe.anchor",
+			"replicas and agent sessions never pull it"}},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, flat(want)) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+	}
+}
