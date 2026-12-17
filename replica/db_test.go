@@ -19,12 +19,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/factory/historytest"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/replica/replicadb"
 )
@@ -640,6 +642,122 @@ func TestAC7ACrashDuringTheMigrationLeavesTheOldReplicaAndStartsOver(t *testing.
 				t.Fatalf("AC7: the migration did not start over after a stop at %s", step)
 			}
 		})
+	}
+}
+
+func TestAC7AMigrationThatCouldNotPullKeepsTheReplicaDatabaseItAdvancedSince(t *testing.T) {
+	f, _, _ := newHub(t)
+	live := hub.NewHandler(f)
+	sw := &switchable{h: live}
+	srv := httptest.NewServer(sw)
+	t.Cleanup(srv.Close)
+	storyAndFinished(t, f)
+	s := join(t, f, srv.URL, "bob")
+	full, err := f.Snapshot()
+	check(t, err)
+	legacyReplica(t, s, full)
+	_, err = f.NewStory("bob", factory.StoryFile{Title: "after the old replica", Body: "## Intent\nPulled after the hub returns"})
+	check(t, err)
+	moved, err := f.Snapshot()
+	check(t, err)
+	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", http.StatusBadGateway) })
+	sw.to(down)
+	offline, err := Open(s.remote.dir)
+	check(t, err)
+	if !offline.remote.legacy() || !offline.remote.held() {
+		t.Fatal("AC7: a migration that could not pull removed the old files or wrote no replica.db")
+	}
+	sw.to(live)
+	check(t, offline.Sync(t.Context(), false))
+	sw.to(down)
+	again, err := Open(s.remote.dir)
+	check(t, err)
+	got, err := again.Snapshot()
+	check(t, err)
+	if seq, hash := got.Head(); seq != moved.Sequence || hash != moved.Events[seq-1].Hash {
+		t.Fatalf("AC7: reopening offline put the replica at %d, it had pulled to %d", seq, moved.Sequence)
+	}
+	sw.to(live)
+	done, err := Open(s.remote.dir)
+	check(t, err)
+	if done.remote.legacy() {
+		t.Fatal("AC7: the migration did not finish once the hub answered")
+	}
+	got, err = done.Snapshot()
+	check(t, err)
+	if seq, _ := got.Head(); seq != moved.Sequence {
+		t.Fatalf("AC7: the finished migration is at %d, the hub at %d", seq, moved.Sequence)
+	}
+}
+
+func TestAC7AReplicaJoinedBySignInAsAnotherPrincipalMigratesAsThatPrincipal(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("SATELLE_TOKEN_FILE", "")
+	f, fake, srv := newSignInHub(t)
+	check(t, f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{"reviewer"}}))
+	fake.mu.Lock()
+	ba, br := fake.issue("bob")
+	ca, cr := fake.issue("carol")
+	fake.mu.Unlock()
+	resource := srv.URL + "/v1"
+	check(t, hub.SaveCredential(hub.Credential{Resource: resource, Principal: "bob", Kind: hub.KindPerson, AccessToken: ba, RefreshToken: br, Expires: time.Now().Add(time.Hour)}))
+	check(t, hub.SaveCredential(hub.Credential{Resource: resource, Principal: "carol", Kind: hub.KindPerson, AccessToken: ca, RefreshToken: cr, Expires: time.Now().Add(time.Hour)}))
+	dir := filepath.Join(t.TempDir(), "runtime")
+	check(t, JoinLogin(t.Context(), dir, srv.URL, "carol", ""))
+	s, err := Open(dir)
+	check(t, err)
+	full, err := f.Snapshot()
+	check(t, err)
+	legacyReplica(t, s, full)
+	_, err = f.NewStory("bob", factory.StoryFile{Title: "after the old replica", Body: "## Intent\nPulled by carol's migration"})
+	check(t, err)
+	moved, err := f.Snapshot()
+	check(t, err)
+	migrated, err := Open(dir)
+	check(t, err)
+	if migrated.remote.legacy() || migrated.Principal != "carol" {
+		t.Fatalf("AC7: a replica joined as carol did not finish its migration (principal %q)", migrated.Principal)
+	}
+	got, err := migrated.Snapshot()
+	check(t, err)
+	if seq, _ := got.Head(); seq != moved.Sequence {
+		t.Fatalf("AC7: carol's migrated replica is at %d, the hub at %d", seq, moved.Sequence)
+	}
+}
+
+func TestAC8DoctorFindsAHubRestoredFromAnEarlierBackupAndAHubThatForkedAhead(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	path := filepath.Join(f.Dir, "state.json")
+	backup, err := os.ReadFile(path)
+	check(t, err)
+	earlier, err := f.Snapshot()
+	check(t, err)
+	_, err = f.NewStory("bob", factory.StoryFile{Title: "seen by the replica"})
+	check(t, err)
+	check(t, s.Sync(t.Context(), false))
+	held, err := s.Snapshot()
+	check(t, err)
+	check(t, writeAtomic(path, backup))
+	rep, err := s.Doctor(t.Context())
+	check(t, err)
+	row, _ := held.IndexAt(earlier.Sequence)
+	if rep.Agrees || !rep.HubBehind || rep.Refused != nil || rep.Unreachable != nil || rep.Hub != hub.At(earlier) ||
+		rep.Compared != earlier.Sequence || rep.IndexHash != row.Hash || rep.HubHash != earlier.Events[earlier.Sequence-1].Hash {
+		t.Fatalf("AC8: doctor agreed with a hub restored behind the replica: %+v", rep)
+	}
+	for _, title := range []string{"another history", "and beyond"} {
+		_, err = f.NewStory("bob", factory.StoryFile{Title: title})
+		check(t, err)
+	}
+	forked, err := f.Snapshot()
+	check(t, err)
+	rep, err = s.Doctor(t.Context())
+	check(t, err)
+	seq, hash := held.Head()
+	if rep.Agrees || rep.HubBehind || rep.OtherHub || rep.Hub != hub.At(forked) || rep.Compared != seq || rep.IndexHash != hash ||
+		rep.HubHash != forked.Events[seq-1].Hash || rep.HubHash == hash {
+		t.Fatalf("AC8: doctor on a hub that forked ahead of the replica: %+v", rep)
 	}
 }
 

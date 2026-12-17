@@ -198,16 +198,29 @@ func printReplicaDoctor(w io.Writer, rep replica.DoctorReport) error {
 	} else {
 		fmt.Fprintf(w, "replica: bodies: all %d re-hash to their index rows\n", rep.Bodies)
 	}
+	const reset = "inspect both heads, then a person may run satelle pull --reset"
+	var diverged string
 	switch {
 	case rep.Unreachable != nil:
 		fmt.Fprintf(w, "replica: hub: unreachable, the index was not compared: %v\n", rep.Unreachable)
-	case rep.Agrees:
-		fmt.Fprintf(w, "replica: hub %s at %d: the index agrees with the hub\n", rep.Hub.Hub, rep.Hub.Head.Seq)
-	default:
-		msg := fmt.Sprintf("hub %s at %d %s: the index row there is %q; the replica diverged, inspect both heads, then a person may run satelle pull --reset",
-			rep.Hub.Hub, rep.Hub.Head.Seq, rep.Hub.Head.Hash, rep.HubHash)
+	case rep.Refused != nil:
+		msg := fmt.Sprintf("hub: the hub refused the comparison, the index was not compared: %v", rep.Refused)
 		fmt.Fprintf(w, "replica: %s\n", msg)
 		bad = append(bad, errors.New(msg))
+	case rep.Agrees:
+		fmt.Fprintf(w, "replica: hub %s at %d: the index agrees with the hub\n", rep.Hub.Hub, rep.Hub.Head.Seq)
+	case rep.OtherHub:
+		diverged = fmt.Sprintf("hub %s at %d is not the hub this replica follows; %s", rep.Hub.Hub, rep.Hub.Head.Seq, reset)
+	case rep.HubBehind:
+		diverged = fmt.Sprintf("hub %s is at %d %s, behind the replica at %d, whose index row there is %q; the hub lost events the replica holds, %s",
+			rep.Hub.Hub, rep.Hub.Head.Seq, rep.Hub.Head.Hash, rep.Head.Seq, rep.IndexHash, reset)
+	default:
+		diverged = fmt.Sprintf("hub %s at %d: at the replica's head %d the hub has %q and the index row is %q; the replica diverged, %s",
+			rep.Hub.Hub, rep.Hub.Head.Seq, rep.Compared, rep.HubHash, rep.IndexHash, reset)
+	}
+	if diverged != "" {
+		fmt.Fprintf(w, "replica: %s\n", diverged)
+		bad = append(bad, errors.New(diverged))
 	}
 	return errors.Join(bad...)
 }

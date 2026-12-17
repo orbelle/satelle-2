@@ -85,8 +85,8 @@ func (r *remote) migrate(ctx context.Context) error {
 		if err := r.disk(func() error { return r.inspectLegacy(&v) }); err != nil {
 			return r.quarantine(v, hub.Position{}, err)
 		}
-		v.state = factory.Reduce(factory.Resealed(v.state, factory.SealVersion))
-		if err := r.disk(func() error { return r.convert(v) }); err != nil {
+		r.principal = v.Principal
+		if err := r.disk(func() error { return r.adopt(&v) }); err != nil {
 			return err
 		}
 		if err := r.step("replica.db"); err != nil {
@@ -114,6 +114,27 @@ func (r *remote) migrate(ctx context.Context) error {
 			return hostfs.SyncDir(r.path("replica"))
 		})
 	})
+}
+
+func (r *remote) adopt(legacy *view) error {
+	if v, ok := r.continues(*legacy); ok {
+		*legacy = v
+		return nil
+	}
+	legacy.state = factory.Reduce(factory.Resealed(legacy.state, factory.SealVersion))
+	return r.convert(*legacy)
+}
+
+func (r *remote) continues(legacy view) (view, bool) {
+	var v view
+	if !r.held() || r.inspect(&v) != nil || v.Hub != legacy.Hub || v.Principal != legacy.Principal || v.Head.Seq < legacy.Head.Seq {
+		return view{}, false
+	}
+	if legacy.Head.Seq == 0 {
+		return v, true
+	}
+	row, ok := v.state.IndexAt(legacy.Head.Seq)
+	return v, ok && row.Hash == legacy.Head.Hash
 }
 
 func (r *remote) convert(v view) error {

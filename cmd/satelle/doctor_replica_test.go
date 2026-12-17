@@ -41,3 +41,33 @@ func TestAC8DoctorReplicaReportsSizeHeldItemsStubsAndIndexRows(t *testing.T) {
 		t.Fatalf("AC8: doctor --replica offline: %v\n%s", err, out.String())
 	}
 }
+
+func TestAC8DoctorReplicaFailsOnAHubBehindAnotherHubOrARefusal(t *testing.T) {
+	base := replica.DoctorReport{
+		Report: replicadb.Report{Head: replicadb.Head{Seq: 7568, Hash: "sha256:ab"}, Index: 7568},
+		Hub:    hub.Position{Hub: "hub_0123456789abcdef", Head: hub.Head{Seq: 7500, Hash: "sha256:ef"}},
+	}
+	behind := base
+	behind.HubBehind, behind.Compared, behind.HubHash, behind.IndexHash = true, 7500, "sha256:ef", "sha256:ef"
+	other := base
+	other.OtherHub = true
+	refused := base
+	refused.Refused = errors.New("protocol mismatch: client 2, hub 3")
+	ahead := base
+	ahead.Hub.Head = hub.Head{Seq: 7600, Hash: "sha256:99"}
+	ahead.Compared, ahead.HubHash, ahead.IndexHash = 7568, "sha256:cd", "sha256:ab"
+	for name, c := range map[string]struct {
+		rep  replica.DoctorReport
+		want string
+	}{
+		"behind":  {behind, "behind the replica at 7568"},
+		"other":   {other, "is not the hub this replica follows"},
+		"refused": {refused, "protocol mismatch"},
+		"ahead":   {ahead, `at the replica's head 7568 the hub has "sha256:cd" and the index row is "sha256:ab"`},
+	} {
+		var out bytes.Buffer
+		if err := printReplicaDoctor(&out, c.rep); err == nil || !strings.Contains(out.String(), c.want) || strings.Contains(out.String(), "agrees") {
+			t.Fatalf("AC8: doctor --replica with a hub %s: %v\n%s", name, err, out.String())
+		}
+	}
+}

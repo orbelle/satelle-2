@@ -130,9 +130,14 @@ func (r *remote) fold(ctx context.Context, c *hub.Client, old *factory.State, fr
 type DoctorReport struct {
 	replicadb.Report
 	Hub         hub.Position
+	Compared    uint64
 	HubHash     string
+	IndexHash   string
+	OtherHub    bool
+	HubBehind   bool
 	Agrees      bool
 	Unreachable error
+	Refused     error
 }
 
 func (s *Store) Doctor(ctx context.Context) (DoctorReport, error) {
@@ -159,31 +164,42 @@ func (s *Store) Doctor(ctx context.Context) (DoctorReport, error) {
 		return rep, nil
 	}
 	at, err := c.EventsFold(ctx, rep.Head.Seq, 0, hub.FoldActive)
-	if at.Hub == "" {
+	switch {
+	case errors.Is(err, hub.ErrUnreachable):
 		rep.Unreachable = err
 		return rep, nil
+	case errors.Is(err, hub.ErrDiverged) && at.Hub != "":
+	case err != nil:
+		rep.Refused = err
+		return rep, nil
 	}
-	rep.Hub = at.Position
-	rep.HubHash, rep.Agrees, err = r.agrees(rep.Report, at)
-	return rep, err
+	return rep, r.compare(&rep, at, err != nil)
 }
 
-func (r *remote) agrees(local replicadb.Report, at hub.Reply) (string, bool, error) {
+func (r *remote) compare(rep *DoctorReport, at hub.Reply, behind bool) error {
 	db, err := replicadb.Open(r.dbPath())
 	if err != nil {
-		return "", false, err
+		return err
 	}
 	defer db.Close()
 	m, s, err := db.Load()
 	if err != nil {
-		return "", false, err
+		return err
 	}
+	rep.Hub = at.Position
 	if m.Hub != at.Hub {
-		return "", false, nil
+		rep.OtherHub = true
+		return nil
 	}
-	if at.Head.Seq <= local.Head.Seq {
-		row, ok := s.IndexAt(at.Head.Seq)
-		return row.Hash, ok && row.Hash == at.Head.Hash, nil
+	if behind || at.Head.Seq < rep.Head.Seq {
+		rep.HubBehind = true
+		rep.Compared, rep.HubHash = at.Head.Seq, at.Head.Hash
+		if row, ok := s.IndexAt(at.Head.Seq); ok {
+			rep.IndexHash = row.Hash
+		}
+		return nil
 	}
-	return at.Prev, at.Prev == local.Head.Hash, nil
+	rep.Compared, rep.HubHash, rep.IndexHash = rep.Head.Seq, at.Prev, rep.Head.Hash
+	rep.Agrees = rep.HubHash == rep.IndexHash
+	return nil
 }
