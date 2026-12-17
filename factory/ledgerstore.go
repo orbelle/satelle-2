@@ -207,6 +207,8 @@ func verifyLoaded(s *State, head Head) error {
 	return validateState(s)
 }
 
+func Sealed(s *State) *State { return sealedState(s) }
+
 // sealedState is s as a store keeps it beside the events: without them,
 // sealed with its integrity digest under s.Seal (with its manifest under
 // seal 2). It shares s's maps.
@@ -507,10 +509,12 @@ func (h *heldFile) Commit(expected Head, events []Event, state *State) error {
 	if err != nil {
 		return err
 	}
-	if err := install(h.fs.path(), b, false); err != nil {
+	info, err := installed(h.fs.path(), b, false)
+	if err != nil {
 		return err
 	}
 	h.loaded = &State{Events: slices.Clip(full.Events)}
+	wrote(newFileKey(h.fs.Dir), expected, events, state, info)
 	notifyCommit(h)
 	return nil
 }

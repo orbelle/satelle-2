@@ -149,6 +149,10 @@ func (w *headWatch) run() {
 
 func (h Server) Current() (*factory.State, error) { return watchOf(h.Factory, h.Changes).current() }
 
+func (h Server) Verified() (*factory.State, error) {
+	return watchOf(h.Factory, h.Changes).view.Verified()
+}
+
 func (h Server) WaitHead(ctx context.Context, after uint64, until time.Time) (*factory.State, error) {
 	w := watchOf(h.Factory, h.Changes)
 	s, err := w.current()

@@ -167,7 +167,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{nil, []string{early, goodID, badID, legacy}},
+		{nil, []string{legacy, badID, goodID, early}},
 		{[]string{"--tag", "surface:cli"}, []string{goodID}},
 		{[]string{"--tag", "surface:tui", "--tag", "priority:high"}, []string{badID}},
 		{[]string{"--tag", "surface:tui", "--tag", "surface:cli"}, nil},

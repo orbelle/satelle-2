@@ -198,6 +198,7 @@ type Counts struct {
 	Approvals int    `json:"approvals"`
 	Parked    int    `json:"parked"`
 	Queued    int    `json:"queued"`
+	Unplaced  int    `json:"unplaced"`
 	Done      int    `json:"done"`
 	Cancelled int    `json:"cancelled"`
 	Inbox     *Inbox `json:"inbox,omitempty"`
@@ -443,20 +444,15 @@ func Build(s *factory.State, set Settings) Frame {
 		}
 	}
 	for _, it := range s.Stories() {
-		row := story(s, it, claims, set.Now)
+		row := story(s, it, claims[it.ID], set.Now)
 		if sel, ok := selected[it.ID]; ok && row.Who != nil && row.Who.Agent != "" &&
 			(row.Who.Agent == sel.Principal || row.Who.Agent == sel.Chosen) {
 			row.Who.InsteadOf, row.Who.Spend = sel.InsteadOf, sel.Spend
 			f.Backups = append(f.Backups, Backup{Agent: sel.Chosen, Item: it.ID, Station: row.Station, InsteadOf: sel.InsteadOf, Spend: sel.Spend})
 		}
 		row.WouldRefuse = refusals[it.ID]
-		row.Round = it.Rejections[it.Station]
-		for _, n := range it.Rejections {
-			row.Rejections += n
-		}
-		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-			reason := w.Reason()
-			row.State, row.Waiting = "waiting", &reason
+		if it.Assessed != nil {
+			row.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 		}
 		f.Stories = append(f.Stories, row)
 	}
@@ -468,7 +464,7 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	sort.Strings(legacy)
 	for _, id := range legacy {
-		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
+		f.Stories = append(f.Stories, story(s, s.Items[id], claims[id], set.Now))
 	}
 	f.Agents = agents(s, set, f.Backups)
 	window, windowText := s.FlakeWindow()
@@ -506,7 +502,7 @@ func Build(s *factory.State, set Settings) Frame {
 	rows := make(map[string]*Story)
 	for i := range f.Stories {
 		row := &f.Stories[i]
-		if row.State != "done" {
+		if row.State != Done {
 			rows[row.ID] = row
 		}
 	}
@@ -522,7 +518,6 @@ func Build(s *factory.State, set Settings) Frame {
 	return f
 }
 
-// Count tallies stories by state; held splits into parked and the rest.
 func Count(stories []Story, approvals int) Counts {
 	c := Counts{Approvals: approvals}
 	var inbox Inbox
@@ -542,21 +537,21 @@ func Count(stories []Story, approvals int) Counts {
 			continue
 		}
 		switch st.State {
-		case "running":
+		case Unplaced:
+			c.Unplaced++
+		case Running:
 			c.Running++
-		case "gates":
+		case Gates:
 			c.Gates++
-		case "waiting":
+		case Waiting:
 			c.Waiting++
-		case "held":
-			if st.Hold != nil && st.Hold.Parked {
-				c.Parked++
-			} else {
-				c.Held++
-			}
-		case "done":
+		case Held:
+			c.Held++
+		case Parked:
+			c.Parked++
+		case Done:
 			c.Done++
-		case "cancelled":
+		case Cancelled:
 			c.Cancelled++
 		default:
 			c.Queued++
@@ -757,24 +752,23 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 	return out, progress
 }
 
-func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
-	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued",
+func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
+	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{},
+		State: StateOf(s, it, now), Round: it.Rejections[it.Station],
 		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
+	for _, n := range it.Rejections {
+		st.Rejections += n
+	}
 	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
 		switch flow, ok := s.Policy.Workflow(it.Workflow); {
 		case it.Done: // its route as it finished, never a later version's
-			st.State, st.Progress = "done", 1
+			st.Progress = 1
 			if it.Route != nil {
 				st.Route = it.Route
 			}
 			st.Station = it.Stub().Station
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
-			if _, presented := s.PresentedRevision(it.ID); presented {
-				st.State = "gates" // satelle done presented; the station's gates decide
-			} else if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
-				st.State = "running"
-			}
 		}
 	}
 	if it.InInbox() {
@@ -783,36 +777,32 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
 	}
-	if it.Assessed != nil {
-		st.Risk = factory.AssessmentLines(s.Assessments(it.ID))
-	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo
 		if st.Title == "" {
 			st.Title = it.Fields["intent"]
 		}
-		flow := s.Config.Flow
-		if s.Config.Substrate == factory.Workflows {
-			flow = s.Config.Workflows[it.Repo]
-		}
-		st.Route, st.Progress = route(flow, it.Station)
-		station, declared := flow.Stations[it.Station]
-		if declared && station.Next == "" {
-			st.State, st.Progress = "done", 1
+		st.Route, st.Progress = route(substrateFlow(s, it), it.Station)
+		if st.State == Done {
+			st.Progress = 1
 		}
 	}
-	switch {
-	case it.Cancelled:
-		st.State, st.Progress = "cancelled", 0
-	case it.Hold != nil:
-		st.State, st.Obligation = "held", it.Hold.Obligation
-		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
+	switch st.State {
+	case Cancelled:
+		st.Progress = 0
+	case Held, Parked:
+		st.Obligation = it.Hold.Obligation
+		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: st.State == Parked,
 			Recovery: factory.HoldRecovery(it)}
-	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
-		st.State = "running"
-		c := claims[it.ID]
-		st.Who = &Who{Host: c.Host, Session: c.Session}
-		if c.ActorKind == ledger.KindPerson || c.ActorKind == "" && s.Authority[it.Lease.Owner].Person {
+	case Waiting:
+		if w := it.CheckWait; w != nil {
+			reason := w.Reason()
+			st.Waiting = &reason
+		}
+	}
+	if live(it, now) && st.State != Done && st.State != Cancelled {
+		st.Who = &Who{Host: claim.Host, Session: claim.Session}
+		if claim.ActorKind == ledger.KindPerson || claim.ActorKind == "" && s.Authority[it.Lease.Owner].Person {
 			st.Who.Person = it.Lease.Owner
 		} else {
 			st.Who.Agent = it.Lease.Owner

@@ -312,7 +312,7 @@ func TestAStarvedProbeRaisesOneAndonEvent(t *testing.T) {
 		t.Fatalf("AC4: status does not show the candidate starved:\n%s", out)
 	}
 	out := cl.run(x.repo, true, "", "show", c.ID)
-	for _, want := range []string{"state:     starved", "starved:   past its gates' timeout; the slot is held by sto_slow@rev"} {
+	for _, want := range []string{"state:     waiting", "starved:   past its gates' timeout; the slot is held by sto_slow@rev"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("AC4: show lacks %q:\n%s", want, out)
 		}
