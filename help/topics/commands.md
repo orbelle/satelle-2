@@ -18,7 +18,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort
+                                                   effort; and, per harness, the session-start context: the
+                                                   declared context limit, the composed constitution's size and
+                                                   the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -308,6 +310,9 @@ Work
                                                    claude; a claude command gets the applied hooks and autoMode as
                                                    --settings); the session's hooks bind to the lease and renew it
 Agent commands (run in a story worktree; they act on its lease)
+    satelle context                                print the station context again, as the driven prompt carries it:
+                                                   the constitution (the factory's, then the story's member's), the
+                                                   principles, the skill, the story, the station and how to finish
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -367,7 +372,7 @@ Read
                                                    forwarded requests; answer them with satelle answer.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
-and the agent commands context, run and attach.
+and the agent commands run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

@@ -49,7 +49,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"return": returnCommand,
 		"resume": resumeCommand,
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
-		"show":   showCommand, "constitution": constitutionCommand,
+		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 		"service": serviceCommand,
 	}[op]
