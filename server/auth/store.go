@@ -46,6 +46,8 @@ type Binding struct {
 }
 
 // Grant is what a bearer or session stands for. Only its SHA-256 names it.
+// The access token of a sign-in or device grant names that grant (GrantID),
+// whose record must be live for the token to authenticate (grants.go).
 // A device grant (kind device) names the principal it acts as and the host
 // label of the machine holding it; Account is then the person who approved
 // it, and the grant acts as Principal whatever that account is bound to.
@@ -62,7 +64,8 @@ type Grant struct {
 	Item       string `json:"item,omitempty"`
 	Epoch      uint64 `json:"epoch,omitempty"`
 	Dispatcher string `json:"dispatcher,omitempty"`
-	// Parent is a lease grant's device grant (its ID, as Grants lists it):
+	GrantID    string `json:"grant,omitempty"`
+	// Parent is a lease grant's device token (its ID, as Tokens lists it):
 	// revoking that grant ends the lease credentials minted from it.
 	Parent  string    `json:"parent,omitempty"`
 	Created time.Time `json:"created"`
@@ -96,19 +99,22 @@ type Code struct {
 	Expires     time.Time `json:"expires"`
 }
 
-// Token prefixes: an access token, a browser session and a CLI
-// authorization code.
+// Token prefixes: an access token, a refresh token, a browser session and
+// a CLI authorization code.
 const (
 	AccessPrefix  = "sdat_"
+	RefreshPrefix = "sdrt_"
 	SessionPrefix = "sdss_"
 	CodePrefix    = "sdac_"
 )
 
-// AccessTTL is how long a sign-in access token lasts (not refreshed in
-// this slice; story 02). SessionTTL is a browser session's life.
+// AccessTTL is how long a sign-in access token lasts; RefreshIdle is how
+// long a refresh token may lie unused before it lapses (each use rotates
+// it). SessionTTL is a browser session's life.
 const (
-	AccessTTL  = 12 * time.Hour
-	SessionTTL = 12 * time.Hour
+	AccessTTL   = time.Hour
+	RefreshIdle = 30 * 24 * time.Hour
+	SessionTTL  = 12 * time.Hour
 )
 
 // Store holds accounts, bindings, sessions, tokens, codes and device
@@ -137,8 +143,26 @@ type backend interface {
 	bindOwner(b Binding) (bool, error)
 	putGrant(bucket, id string, g Grant) error
 	grant(bucket, id string) (Grant, bool, error)
-	grants(bucket string) ([]GrantRecord, error)
+	grants(bucket string) ([]TokenRecord, error)
 	deleteGrant(bucket, id string) (bool, error)
+	putSignIn(g GrantRecord) error
+	signIn(id string) (GrantRecord, bool, error)
+	signIns() ([]GrantRecord, error)
+	// touchSignIn sets the last use of grant id, only if it is stored.
+	touchSignIn(id string, at time.Time) error
+	putRefresh(id string, r Refresh) error
+	refresh(id string) (Refresh, bool, error)
+	// rotateRefresh marks refresh token id rotated at at unless it already
+	// is, atomically, and returns its record as it was before.
+	rotateRefresh(id string, at time.Time) (Refresh, bool, error)
+	// revokeSignIn deletes grant id's record and every access and refresh
+	// token naming it, and reports whether the record was stored.
+	revokeSignIn(id string) (bool, error)
+	// pruneSignIns deletes the access and refresh tokens of grants expired
+	// at now, and the record of every grant left with neither.
+	pruneSignIns(now time.Time) error
+	// grantOf returns the grant an access or refresh token digest names.
+	grantOf(bucket, id string) (string, bool, error)
 	putCode(id string, c Code) error
 	// takeCode removes and returns a code: it is taken at most once.
 	takeCode(id string) (Code, bool, error)
@@ -231,30 +255,30 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 	return s.b.bindOwner(Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
 }
 
-// IssueToken mints an opaque access token for an account, stored only as
-// its SHA-256. The CLI's token endpoint (/oauth/token) issues through it.
+// IssueToken starts a grant of kind for an account with one opaque access
+// token (ttl) and no refresh token, stored only as its SHA-256. The CLI's
+// token endpoint issues through IssueGrant, which adds a refresh token.
 func (s *Store) IssueToken(account, kind string, ttl time.Duration) (string, error) {
-	return s.issue(bucketTokens, AccessPrefix, Grant{Account: account, Kind: kind}, ttl)
+	g, err := s.newGrant(account, kind, "", "", 0)
+	if err != nil {
+		return "", err
+	}
+	access, err := s.issueAccess(g, ttl)
+	if err != nil {
+		return "", err
+	}
+	return access, s.b.putSignIn(g)
 }
 
-// GrantRecord is a stored access grant as a listing shows it: ID is the
-// SHA-256 of its token (the file name), never the token itself.
-type GrantRecord struct {
+// TokenRecord is a stored access token as a listing shows it: ID is its
+// SHA-256 (the file name), never the token itself.
+type TokenRecord struct {
 	ID string `json:"id"`
 	Grant
 }
 
-// Grants lists the stored access grants, live or not, by creation time.
-func (s *Store) Grants() ([]GrantRecord, error) { return s.b.grants(bucketTokens) }
-
-// Revoke deletes the access grant whose ID (as Grants lists it) is id, so
-// its token no longer authenticates. It reports whether there was one.
-func (s *Store) Revoke(id string) (bool, error) {
-	if !validKey(id) {
-		return false, nil
-	}
-	return s.b.deleteGrant(bucketTokens, id)
-}
+// Tokens lists the stored access tokens, live or not, by creation time.
+func (s *Store) Tokens() ([]TokenRecord, error) { return s.b.grants(bucketTokens) }
 
 // IssueCode mints a single-use CLI authorization code for c (CodeTTL),
 // stored only as its SHA-256 under codes/.
@@ -295,13 +319,22 @@ func (s *Store) StartSession(account string) (string, error) {
 	return s.issue(bucketSessions, SessionPrefix, Grant{Account: account, Kind: KindBrowser}, SessionTTL)
 }
 
-// IssueDeviceToken mints the access token of a device grant (SPEC 17.3):
-// it acts as principal, on the machine labelled host, approved by account.
+// IssueDeviceToken starts a device grant (SPEC 17.3) and mints its one
+// access token, lasting ttl: it acts as principal, on the machine labelled
+// host, approved by account. The grant is listed and revoked like any other.
 func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Duration) (string, error) {
 	if principal == "" {
 		return "", errors.New("a device grant needs a principal")
 	}
-	return s.issue(bucketTokens, AccessPrefix, Grant{Account: account, Kind: KindDevice, Principal: principal, Host: host}, ttl)
+	g, err := s.newGrant(account, KindDevice, host, principal, ttl)
+	if err != nil {
+		return "", err
+	}
+	access, err := s.issueAccess(g, ttl)
+	if err != nil {
+		return "", err
+	}
+	return access, s.b.putSignIn(g)
 }
 
 // IssueLeaseToken mints an agent session's lease credential (SPEC 17.3) in
@@ -365,11 +398,12 @@ func (s *Store) Session(secret string) (string, error) {
 	return g.Account, err
 }
 
-// Authenticate is the hub.Authenticator of sign-in tokens: a live device
-// grant authenticates as its principal; a live token whose account is bound
-// authenticates as its principal; a live token of an
-// unbound account is hub.ErrNotMember; a lease credential is hub.ErrScoped,
-// so a surface that knows no scopes never accepts one; anything else
+// Authenticate is the hub.Authenticator of sign-in tokens: a live token of
+// a live device grant authenticates as the principal its approval named; a
+// live token of a live grant whose account is bound authenticates as its
+// principal; a live token of an unbound account is hub.ErrNotMember; a
+// lease credential is hub.ErrScoped, so a surface that knows no scopes
+// never accepts one; anything else (unknown, expired, or its grant revoked)
 // hub.ErrUnauthenticated.
 func (s *Store) Authenticate(bearer string) (string, error) {
 	principal, scope, err := s.AuthenticateScoped(bearer)
@@ -383,27 +417,41 @@ func (s *Store) Authenticate(bearer string) (string, error) {
 // returning its principal and the lease it is bound to; the hub checks that
 // lease is live at every request (hub.Scope.Live).
 func (s *Store) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
+	principal, _, scope, err := s.AuthenticateKind(bearer)
+	return principal, scope, err
+}
+
+// AuthenticateKind is AuthenticateScoped that also reports, from the same
+// token record, the kind of the grant behind the bearer (person, device or
+// lease), so the hub never looks the kind up again after authenticating.
+func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, error) {
 	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	if g.Kind == KindLease {
 		if g.Principal == "" || g.Item == "" || g.Epoch == 0 || !validKey(g.Parent) {
-			return "", nil, hub.ErrUnauthenticated
+			return "", "", nil, hub.ErrUnauthenticated
 		}
 		// The device grant it was minted from must still be live: revoking
 		// the driver's grant ends its sessions' credentials at once.
 		d, ok, err := s.b.grant(bucketTokens, g.Parent)
 		if err != nil {
-			return "", nil, fmt.Errorf("read parent grant: %w", err)
+			return "", "", nil, fmt.Errorf("read parent grant: %w", err)
 		}
 		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) {
-			return "", nil, hub.ErrUnauthenticated
+			return "", "", nil, hub.ErrUnauthenticated
 		}
-		return g.Principal, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
+		return g.Principal, KindLease, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
+	}
+	if g.Kind == "" {
+		return "", "", nil, hub.ErrUnauthenticated
+	}
+	if err := s.live(g); err != nil {
+		return "", "", nil, err
 	}
 	principal, err := s.principal(g)
-	return principal, nil, err
+	return principal, g.Kind, nil, err
 }
 
 func (s *Store) principal(g Grant) (string, error) {

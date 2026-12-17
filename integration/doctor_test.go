@@ -12,6 +12,7 @@ import (
 // G29: generated grants, actual installed reach and arbitrary probes are
 // repository-local. No live model or forge is involved.
 func TestDoctorAppliedAutoMode(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	for i, command := range []string{"gh pr create", "make preview"} {
 		repo := testutil.TempDir(t)

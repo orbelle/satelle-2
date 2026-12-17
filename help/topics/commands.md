@@ -105,7 +105,10 @@ Hub (satelle help sync)
                                                    (not a hub awaiting its owner: seed or init it)
     satelle login [URL] --device [--as PRINCIPAL]  sign in a machine whose browser is elsewhere: prints a code and
                                                    <base>/device; a person approves it in any browser (RFC 8628)
-    satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
+    satelle logout [URL] [--as PRINCIPAL] [--ca FILE]  revoke that sign-in's grant at the hub (RFC 7009) and
+                                                   delete its hubs.toml entry (deleted even if the hub is unreachable)
+    satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
+    satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
@@ -116,7 +119,9 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|-                       raise a story (role intake); writes its id into FILE
+    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE; an agent
+                                                   at the [flow] open_limit is deferred (flow.deferred) unless it
+                                                   supersedes open story ID or an open story depends on it
     satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
                                                    holds (one line each; writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)

@@ -87,11 +87,14 @@ OAuth authorization server:
 | Endpoint | What it does |
 |---|---|
 | `GET /.well-known/oauth-protected-resource/v1` | RFC 9728 metadata of the resource `<base>/v1`: `resource`, `authorization_servers` = `[<base>]`, `satelle_client_id` = `satelle-cli` |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer` = `<base>`, the authorization and token endpoints, `code_challenge_methods_supported` = `["S256"]` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer` = `<base>`, the authorization, token and revocation endpoints, `grant_types_supported` = `["authorization_code", "refresh_token"]`, `code_challenge_methods_supported` = `["S256"]` |
 | `GET /oauth/authorize` | Public client `satelle-cli` only: `response_type=code`, a non-empty `state`, PKCE `S256`, `resource` = `<base>/v1` and a `redirect_uri` of exactly `http://127.0.0.1:PORT/callback`; anything else answers 400 and never reaches the provider. A valid request starts the upstream sign-in (the same flow cookie and checks as `/auth/login`), and the callback returns a single-use code with `state` unchanged to the CLI's loopback listener |
 | `POST /oauth/device_authorization` | RFC 8628 for `satelle-cli` (story 05): `resource` = `<base>/v1`, `host` (the machine's label) and optionally `principal` (the principal asked for; else the approving person's own). Returns `device_code`, `user_code` (`XXXX-XXXX`), `verification_uri` = `<base>/device`, `expires_in` (600) and `interval` (5). Pending requests are held in memory beside the `/data/auth/` files, or in Postgres with `SATELLE_DEV_DATABASE_URL` (so any machine polls or approves them) |
 | `GET`/`POST /device` | The code-entry page. `GET` only renders (a sign-in link that returns here, or the code form); a code is looked up, approved or denied only by `POST` with the session's CSRF token and `Origin` = `<base>`. The page shows the host label and the principal asked for. A person approves their own principal; only a person with role owner approves an agent principal; nobody approves another person. 5 wrong or unknown codes from one session or account lock it out with 429 for 15 minutes |
-| `POST /oauth/token` | `authorization_code`, and the device code grant (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or once approved a device grant: an access token of kind `device` for the principal, with its host label, lasting 30 days until story 02 adds refresh). `authorization_code`: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`). It returns an opaque access token lasting 12h and `principal`, the principal the account is bound to. Token exchange (RFC 8693, story login-06), for the driver: `subject_token` = the driver principal's device grant (`subject_token_type` access token), `client_id` = `satelle-cli`, and `principal`, `item` and `epoch` naming the lease the driver claimed for an agent (`claim` with `for`, which records the driver principal as the lease's dispatcher). It mints a lease credential (kind `lease`) only for a live lease of that item and epoch owned by that principal and dispatched by that driver principal (a principal with role `driver`); anything else answers 403 and mints nothing |
+| `POST /oauth/token` | `authorization_code`: a code redeems once, within 60 seconds, with its `code_verifier` and the `client_id`, `redirect_uri` and `resource` of its request (otherwise `invalid_grant`); it starts a grant (kind `person`, labelled with the optional `host_label`). `refresh_token` (client `satelle-cli`): a refresh token redeems once and rotates. Both return an opaque access token lasting 1h, an opaque refresh token, and `principal`, the principal the account is bound to. The device code grant answers `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or once approved starts a device grant: an access token of kind `device` for the principal, with its host label, lasting 30 days, with no refresh token. Token exchange (RFC 8693, story login-06), for the driver: `subject_token` = the driver principal's device grant (`subject_token_type` access token), `client_id` = `satelle-cli`, and `principal`, `item` and `epoch` naming the lease the driver claimed for an agent (`claim` with `for`, which records the driver principal as the lease's dispatcher). It mints a lease credential (kind `lease`) only for a live lease of that item and epoch owned by that principal and dispatched by that driver principal (a principal with role `driver`); anything else answers 403 and mints nothing |
+| `POST /oauth/revoke` | RFC 7009 for client `satelle-cli`: an access or refresh token revokes its whole grant; an unknown token answers 200 |
+| `GET /v1/whoami` | The bearer's principal, its kind (person or agent), roles and credential kind |
+| `GET /v1/grants`, `DELETE /v1/grants/ID` | Sign-in and device grants (id, principal, kind, host label, created, last used): an owner lists and revokes any grant of the factory, another person only their own (403 removing another's); an agent principal or lease credential gets 403 |
 
 A lease credential acts at `/v1` as its agent principal on its own item and
 epoch only, and only while that lease is live: it is refused (401) at the
@@ -102,20 +105,29 @@ and `observe`; everything else, and any other item or epoch, answers 403
 (the full table is docs/stories-self-hosting/21). The driver writes it to
 `runtime/credentials/<item>-<epoch>` (mode 0600) and passes it to the
 session as `SATELLE_TOKEN_FILE`; the session never holds the device grant
-or a person's sign-in.
+or a person's sign-in. Revoking the driver's device grant ends the lease
+credentials minted from it.
 
-Codes and access tokens are stored (under `/data/auth/`, or in Postgres) only
-as their SHA-256 digests and never logged. Access tokens are not refreshed or revoked at the
-server yet (story 02): sign in again after 12 hours. An account bound to no
-principal still receives a token, which `/v1` answers with 403
-`not a member of this factory`; the CLI stores nothing for it.
+Every code and token is stored (under `/data/auth/`, or in Postgres) only as
+its SHA-256 digest and never logged. An access or refresh token names its
+grant, whose record (`/data/auth/grants/`, or table `auth_signin_grants`)
+holds the account, principal, kind, host label, created and last used. Access
+tokens last 1h. Refresh tokens rotate on every use and lapse after 30 days
+unused; presenting a rotated refresh token (a sign of theft) answers
+`invalid_grant` and revokes every token of its grant. Revoking a grant
+(logout, `satelle hub grants rm`) deletes it and its tokens, so the next
+request with any of them gets 401. Access tokens issued before grants existed
+are refused: sign in again once. An account bound to no principal still
+receives a token, which `/v1` answers with 403 `not a member of this
+factory`; the CLI stores nothing for it.
 
 On a person's machine:
 
     satelle login "$URL" [--no-browser] [--ca FILE]   # opens the browser (or prints the URL); HTTPS unless loopback
     satelle login "$URL" --device [--as worker]       # the browser is elsewhere: approve the printed code at <base>/device
     satelle sync
-    satelle logout "$URL"                             # deletes this machine's entry
+    satelle whoami                                    # hub URL, principal, kind, roles
+    satelle logout "$URL"                             # revokes the grant at the hub, deletes this machine's entry
 
 `satelle login` reads the hub's metadata from the RFC 9728 well-known URI
 (computed by inserting `/.well-known/oauth-protected-resource` between the
@@ -123,14 +135,24 @@ hub URL's origin and its resource path), runs PKCE `S256` with a loopback
 listener on `127.0.0.1` (which refuses a callback whose `state` is missing or
 differs, without a token request), and stores the credential in
 `$XDG_CONFIG_HOME/satelle/hubs.toml` (mode `0600`; not 1.x's
-`credentials.toml`), one `person` entry per (resource, principal), printing
+`credentials.toml`), one `person` entry per (resource, principal) holding the
+access and refresh tokens, printing
 `Signed in to URL as PRINCIPAL`. In a control checkout not yet joined it also
 joins: `.satelle/hub.local.toml` records the URL with `auth = "login"` and no
 `token_file`, and no file under `.satelle/` holds the bearer. A checkout
 already joined with a token file keeps its settings and token file untouched.
 For a remote hub every command uses, in order, `SATELLE_TOKEN_FILE`, the
-sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file; after
-`satelle logout` a sign-in checkout's commands fail naming `satelle login URL`.
+sign-in credential in `hubs.toml`, then `hub.local.toml`'s token file. On a
+401 from any `/v1` call (long polls included) the CLI takes an exclusive lock
+on the sibling `hubs.toml.lock`, re-reads its entry (using the pair if another
+process already rotated it), otherwise redeems the refresh token once, writes
+the rotated pair by rename and retries the call once; a refused refresh (30
+days unused, revoked, or reused) names `satelle login URL`. `satelle logout`
+deletes the entry first and then posts its refresh token to `/oauth/revoke`;
+when the hub cannot be reached it says the server-side revocation was not
+confirmed (revoke the grant with `satelle hub grants rm` from another
+sign-in). After logout a sign-in checkout's commands fail naming
+`satelle login URL`.
 
 Its fourth step (story 04) claims an empty volume by sign-in; no seed token
 is generated, staged, delivered or unset, and satelle-dev never reads
@@ -564,16 +586,16 @@ discard the seed token (it is a one-time bootstrap secret, not a login).
 
 ### 3. Join a machine, add machines, and administer *(Operator)*
 
-**Sign-in mode** (target; invitations, device sign-in and grants arrive with
-stories 03, 05 and 02 and are not in this build): a person is invited, a
-machine is approved:
+**Sign-in mode** (target; invitations and device sign-in arrive with stories
+03 and 05 and are not in this build; grants, whoami and logout revocation
+are): a person is invited, a machine is approved:
 
     satelle hub invite ada --person --roles operator,intake   # owner; prints a one-time code and $URL/invite
     satelle login "$URL" --invite CODE                         # ada, in a fresh control clone
     satelle login "$URL" --device                              # on a build box; a person approves in a browser
-    satelle hub grants ls                                      # owner: every sign-in, device and lease grant
+    satelle hub grants ls                                      # owner: every sign-in, device and lease grant; others: their own
     satelle hub grants rm GRANT_ID                             # revoke; effective at the next request
-    satelle logout "$URL"                                      # forget this machine's entry (server-side revocation: story 02)
+    satelle logout "$URL"                                      # revoke this machine's grant and forget its entry
 
 An owner approves a device for an agent principal (for example `worker`); the
 driver on that machine then gives each agent session a lease credential that

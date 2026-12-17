@@ -19,18 +19,21 @@ import (
 )
 
 type cli struct {
-	t   *testing.T
-	bin string
-	env []string
+	t     *testing.T
+	bin   string
+	env   []string
+	slots string // the test's own gate slot directory (SATELLE_GATE_LOCK of its commands)
 }
 
 func newCLI(t *testing.T) *cli {
 	t.Helper()
 	clearSatelleEnv(t)
-	t.Setenv(gate.LockDirEnv, t.TempDir())
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
 	buildSatelle(t, bin)
-	return &cli{t: t, bin: bin}
+	// The test's own gate slot travels in the command environment, not the
+	// process's, so tests using a cli can run in parallel.
+	slots := t.TempDir()
+	return &cli{t: t, bin: bin, env: []string{gate.LockDirEnv + "=" + slots}, slots: slots}
 }
 
 func (c *cli) run(dir string, ok bool, input string, args ...string) string {
@@ -61,8 +64,9 @@ func git(t *testing.T, dir string, args ...string) string {
 // Stage 1: a blank install records only the owner, a story gets a prefixed
 // ID and attributed, chained events, and status --json prints the frame.
 func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
-	c.env = []string{"SATELLE_SESSION=fixture-session"}
+	c.env = append(c.env, "SATELLE_SESSION=fixture-session")
 	repo := filepath.Join(testutil.TempDir(t), "my-repo")
 	if err := os.Mkdir(repo, 0700); err != nil {
 		t.Fatal(err)
@@ -94,7 +98,7 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 	}
 
 	story := filepath.Join(testutil.TempDir(t), "story.md")
-	if err := os.WriteFile(story, []byte("+++\ntitle = \"Report lease holder in status\"\norigin = \"bootstrap\"\n+++\n"+
+	if err := writeLocked(story, []byte("+++\ntitle = \"Report lease holder in status\"\norigin = \"bootstrap\"\n+++\n"+
 		"## Intent\nOperators can see which agent holds each story.\n## Acceptance\n"+
 		"- Given a leased story, when I run satelle status, then holder, station and epoch are shown.\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -197,6 +201,7 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 // A global flag before validate is the global flag set's business, not a
 // usage error; a blank install's satelle.toml is valid policy with no workflow.
 func TestValidateAfterGlobalFlagsOnBlankInstall(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q")
@@ -216,6 +221,7 @@ func TestValidateAfterGlobalFlagsOnBlankInstall(t *testing.T) {
 // A v2.1 (schema 2) ledger stays readable by status and status --json and is
 // upgraded to schema 3 by its first write.
 func TestSchema2LedgerRemainsReadable(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	dir, forge := filepath.Join(root, "authority"), filepath.Join(root, "forge")
@@ -250,7 +256,7 @@ func TestSchema2LedgerRemainsReadable(t *testing.T) {
 	if data, err = json.Marshal(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	if err := writeLocked(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 

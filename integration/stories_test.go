@@ -52,6 +52,7 @@ func packRepo(t *testing.T, c *cli) (repo, project string) {
 // checked at intake in observe (recorded, never blocked), addressable
 // criteria in the ledger and the frame, and story list filters.
 func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project := packRepo(t, c)
 
@@ -197,6 +198,7 @@ const legacyMarkdown = "+++\ntitle = \"Legacy headings\"\n+++\n## Intent\nOperat
 // Under the policy stories had before S09 (intent and acceptance fields), legacy
 // Markdown with extra headings still raises, places and passes its gate.
 func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0o700); err != nil {
@@ -234,6 +236,7 @@ func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
 // duplicate, refused with the ledger byte for byte unchanged, and story done
 // still writes back into the unchanged, ID-less file.
 func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	runtime := filepath.Join(repo, ".satelle", "runtime")
@@ -292,6 +295,7 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 // workflows on a member, satelle policy apply and satelle story new place by
 // it from the applied policy, and validate reports a bad route.
 func TestStoriesRouteByCategory(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project := packRepo(t, c)
 	writeFile(t, filepath.Join(project, "workflows", "docs.toml"), strings.Replace(runnableDeliveryTOML, `name = "delivery"`, `name = "docs"`, 1))
@@ -346,5 +350,59 @@ func TestStoriesRouteByCategory(t *testing.T) {
 		if out := c.expect(0, repo, "help", topic); !strings.Contains(out, "members.<m>.workflows") {
 			t.Fatalf("help %s lacks category routing: %s", topic, out)
 		}
+	}
+}
+
+// story new mints every new story id: an id line is accepted only for a
+// story the ledger already has.
+func TestStoryNewMintsEveryID(t *testing.T) {
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	runtime := filepath.Join(repo, ".satelle", "runtime")
+
+	// AC1: no id line: a new id is minted, written back and the story raised.
+	minted := filepath.Join(repo, "stories", "minted.md")
+	writeFile(t, minted, "+++\ntitle = \"Minted\"\n+++\n## Intent\nminted\n")
+	id := strings.TrimSpace(c.expect(0, repo, "story", "new", minted))
+	if !strings.HasPrefix(mustRead(t, minted), "+++\nid = \""+id+"\"\n") {
+		t.Fatalf("AC1: id %q not written back: %s", id, mustRead(t, minted))
+	}
+	if s, err := factory.ReadSnapshot(runtime); err != nil || s.Items[id] == nil {
+		t.Fatalf("AC1: %s not raised: %v", id, err)
+	}
+	ledgerBytes := mustRead(t, filepath.Join(runtime, "state.json"))
+
+	// AC2 and AC4: an id the ledger lacks, or a malformed one, exits 1 with
+	// the same message; neither the ledger nor the file changes.
+	absent := "sto_b1a7c301"
+	if id == absent {
+		absent = "sto_b1a7c302"
+	}
+	for _, chosen := range []string{absent, "sto_B1A7C301", "sto_b1a7c30", "improve-01", "xyz_b1a7c301", ""} {
+		text := "+++\nid = \"" + chosen + "\"\ntitle = \"Chosen " + chosen + "\"\n+++\n## Intent\nchosen\n"
+		path := writeTemp(t, text)
+		out := c.expect(1, repo, "story", "new", path)
+		if !strings.Contains(out, "ids are minted by Satelle") || !strings.Contains(out, "remove the id line") {
+			t.Fatalf("AC2/AC4 %q: %s", chosen, out)
+		}
+		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes || mustRead(t, path) != text {
+			t.Fatalf("AC2/AC4 %q: a refused story was recorded or its file edited", chosen)
+		}
+	}
+
+	// AC3: an id the ledger has is refused as today (exit 2), naming the item.
+	again := writeTemp(t, "+++\nid = \""+id+"\"\ntitle = \"Another\"\n+++\n## Intent\nanother\n")
+	if out := c.expect(2, repo, "story", "new", again); !strings.Contains(out, "already raised") || !strings.Contains(out, id) || !strings.Contains(out, `"Minted"`) {
+		t.Fatalf("AC3: %s", out)
+	}
+	if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
+		t.Fatal("AC3: a refused duplicate changed the ledger")
+	}
+
+	// AC5: satelle help stories states that ids are minted.
+	if out := c.expect(0, repo, "help", "stories"); !strings.Contains(out, "ids are minted by Satelle") {
+		t.Fatalf("AC5: %s", out)
 	}
 }

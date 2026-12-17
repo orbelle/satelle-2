@@ -29,7 +29,7 @@ func fakeV1(t *testing.T) (dir, marker string) {
 	dir = testutil.TempDir(t)
 	marker = filepath.Join(dir, "ran-hook")
 	script := "#!/bin/sh\ncase \"$1\" in\nversion) echo 'satelle 1.0.332 (commit b7dd43140273)';;\nhook) : > '" + marker + "'; echo 'Usage: satelle hook ...';;\n*) echo \"satelle: unknown command \\\"$1\\\" for \\\"satelle\\\"\" >&2; exit 1;;\nesac\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(dir, "satelle"), []byte(script), 0o755); err != nil {
+	if err := writeLocked(filepath.Join(dir, "satelle"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir, marker
@@ -38,6 +38,7 @@ func fakeV1(t *testing.T) (dir, marker string) {
 // With 1.x first on PATH the shim must not run it: nothing is printed, a gap
 // line is left, the next Satelle 2 run records it, and a pinned binary works.
 func TestShimNeverRunsSatelle1x(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	v1dir, marker := fakeV1(t)
 	path := "PATH=" + v1dir + string(os.PathListSeparator) + os.Getenv("PATH")
@@ -100,19 +101,20 @@ func installWithPath(t *testing.T, c *claudeRepo, dir string, extra ...string) s
 }
 
 func TestInstallReportsIgnoredFiles(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	ignore := filepath.Join(filepath.Dir(c.root), ".config", "git", "ignore")
 	if err := os.MkdirAll(filepath.Dir(ignore), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ignore, []byte(".claude/\n"), 0o644); err != nil {
+	if err := writeLocked(ignore, []byte(".claude/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out := c.satelle(nil, "install", "--harness", "claude")
 	if !strings.Contains(out, ".claude/settings.json is ignored by Git") || strings.Contains(out, "claude.manifest is ignored") {
 		t.Fatalf("install did not report the ignored settings file: %s", out)
 	}
-	if err := os.WriteFile(ignore, nil, 0o644); err != nil {
+	if err := writeLocked(ignore, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out := c.satelle(nil, "install", "--harness", "claude"); strings.Contains(out, "ignored by Git") {
@@ -124,6 +126,7 @@ func TestInstallReportsIgnoredFiles(t *testing.T) {
 // permissions from that member's commands, and validate flags a command no such
 // member declares before apply. After apply, regenerated tracked files are named.
 func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	write := func(p, body string) {
@@ -191,6 +194,7 @@ func advisoryKey(t *testing.T, out, code string) string {
 }
 
 func TestAdvisoryAcceptedOnceIsNotRepeated(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, _, _ := appliedRepo(t, c)
 	out := c.expect(0, repo, "validate")
@@ -219,6 +223,7 @@ func TestAdvisoryAcceptedOnceIsNotRepeated(t *testing.T) {
 }
 
 func TestPrincipalReaddKeepsOSUserAndDoneWritesBack(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, project, _ := appliedRepo(t, c)
 	u, err := user.Current()
@@ -256,6 +261,7 @@ func TestPrincipalReaddKeepsOSUserAndDoneWritesBack(t *testing.T) {
 }
 
 func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "r")
 	if err := os.Mkdir(repo, 0o700); err != nil {
@@ -277,14 +283,15 @@ func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
 	}
 }
 
-// copyExecutable writes a copy of src as dst.
+// copyExecutable writes a copy of src as dst (writeLocked: no fork holds it
+// open, so it runs at once).
 func copyExecutable(t *testing.T, src, dst string) {
 	t.Helper()
 	b, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dst, b, 0o755); err != nil {
+	if err := writeLocked(dst, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -317,7 +324,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	dir := testutil.TempDir(t)
 	calls := filepath.Join(dir, "calls")
 	wrapper := filepath.Join(dir, "satelle")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexec '"+c.bin+"' \"$@\"\n"), 0o755); err != nil {
+	if err := writeLocked(wrapper, []byte("#!/bin/sh\necho \"$*\" >> '"+calls+"'\nexec '"+c.bin+"' \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
@@ -340,7 +347,7 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	scripts := testutil.TempDir(t)
 	script := func(name, body string) string {
 		p := filepath.Join(scripts, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		if err := writeLocked(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -355,22 +362,53 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		{"ignores TERM", script("stubborn", "trap '' TERM; "+deny+"; sleep 30"), "failed (exit", true},
 		{"a descendant keeps the output open", script("lingering", deny+"; sleep 30 & exec sleep 30"), "failed (exit", true},
 	}
+	// The cases run at once: three of them wait out the shim's 8 second
+	// budget, and each leaves a gap naming its own binary, so they need not
+	// queue behind one another.
 	_, haveTimeout := exec.LookPath("timeout")
-	for _, tc := range cases {
+	gaps = countLines(gapsLog)
+	type result struct {
+		out  string
+		err  error
+		took time.Duration
+	}
+	results := make([]result, len(cases))
+	var wg sync.WaitGroup
+	ran := 0
+	for i, tc := range cases {
 		if tc.slow && haveTimeout != nil {
 			continue // without the timeout utility a stall is unbounded, as help hooks says
 		}
-		gaps := countLines(gapsLog)
-		start := time.Now()
-		out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+tc.bin) // fails unless exit 0
-		if strings.TrimSpace(out) != "" {
-			t.Errorf("%s: forwarded %q", tc.name, out)
+		ran++
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start := time.Now()
+			out, err := c.shimRun("PreToolUse", "pre_write.json", "SATELLE_BIN="+tc.bin) // fails unless exit 0
+			results[i] = result{out, err, time.Since(start)}
+		}()
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(gapsLog)
+	if countLines(gapsLog) != gaps+ran {
+		t.Errorf("want %d new gaps: %q", ran, b)
+	}
+	for i, tc := range cases {
+		if tc.slow && haveTimeout != nil {
+			continue
 		}
-		if time.Since(start) > 10*time.Second {
-			t.Errorf("%s: took %v, over the harness budget", tc.name, time.Since(start))
+		r := results[i]
+		if r.err != nil {
+			t.Errorf("%s: %v", tc.name, r.err)
+			continue
 		}
-		b, _ := os.ReadFile(gapsLog)
-		if countLines(gapsLog) != gaps+1 || !strings.Contains(string(b), tc.gap) {
+		if strings.TrimSpace(r.out) != "" {
+			t.Errorf("%s: forwarded %q", tc.name, r.out)
+		}
+		if r.took > 10*time.Second {
+			t.Errorf("%s: took %v, over the harness budget", tc.name, r.took)
+		}
+		if !strings.Contains(string(b), tc.bin+" hook-v2 "+tc.gap) {
 			t.Errorf("%s: gap not recorded: %q", tc.name, b)
 		}
 	}
@@ -385,7 +423,7 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 	c := newClaudeRepo(t)
 	c.satelle(nil, "install", "--harness", "claude")
 	bin := filepath.Join(testutil.TempDir(t), "satelle")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
+	if err := writeLocked(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -397,6 +435,7 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 
 // A refused install keeps the pin that was there.
 func TestRefusedInstallKeepsThePin(t *testing.T) {
+	t.Parallel()
 	c := newClaudeRepo(t)
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
 	installWithPath(t, c, filepath.Dir(c.bin), "--binary", c.bin)
@@ -422,6 +461,7 @@ func TestRefusedInstallKeepsThePin(t *testing.T) {
 // pushes exactly that revision to main only as a fast-forward (never forced,
 // no forge, no pull request) and fails clearly with no arguments.
 func TestLandCommandAndScriptAgree(t *testing.T) {
+	t.Parallel()
 	dir, err := fs.Sub(policy.Packs, "packs/release-train")
 	if err != nil {
 		t.Fatal(err)
@@ -435,10 +475,7 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	if err != nil || pattern != "sh */land.sh * * *" || !strings.HasPrefix(command, "sh {scripts}/land.sh ") {
 		t.Fatalf("declared command %q gives %q, %v", command, pattern, err)
 	}
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain).
 	root := testutil.TempDir(t)
 	origin := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
@@ -493,14 +530,12 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 // judges against the real main and refuses with its own message, naming
 // main's commit; it leaves no ref behind.
 func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
+	t.Parallel()
 	pack, err := fs.Sub(policy.Packs, "packs/release-train")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain).
 	root := testutil.TempDir(t)
 	origin := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
@@ -564,6 +599,7 @@ func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 // story is left alone with a warning, and a title spanning lines that holds a
 // line beginning "state =" survives.
 func TestStoryDoneWritesOnlyTheStoryFile(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo, _, _ := appliedRepo(t, c)
 	a := filepath.Join(repo, "docs", "a.md")
@@ -598,6 +634,7 @@ func TestStoryDoneWritesOnlyTheStoryFile(t *testing.T) {
 // story names its workflow); (B) a sole workflow, self empty but matching the
 // control repository's origin, app runs it.
 func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
+	t.Parallel()
 	flow := func(name, commands string) string {
 		return "name = \"" + name + "\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\n" + commands + "next = \"done\"\n[stations.done]\nterminal = true\n"
 	}

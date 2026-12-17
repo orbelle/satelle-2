@@ -98,8 +98,7 @@ func (c *Client) seed(ctx context.Context, f *factory.Factory, actor string, sig
 	}
 	transfer := *c.http
 	transfer.Timeout = 5 * time.Minute
-	client := *c
-	client.http = &transfer
+	client := &Client{url: c.url, http: &transfer, token: c.bearer(), refresh: c.refresh}
 	reply, err := client.call(ctx, "POST", fmt.Sprintf("/v1/seed/sha256:%x", hash.Sum(nil)), tmp, nil)
 	if err == nil && reply.Position != pos {
 		err = ErrDiverged
