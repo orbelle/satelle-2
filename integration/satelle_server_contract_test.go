@@ -102,16 +102,38 @@ func TestSatelleServerImageContract(t *testing.T) {
 	if n := len(re.FindAllString(string(version), -1)); n != 1 {
 		t.Errorf("AC7: .version must hold exactly one satelle-server.version line, found %d", n)
 	}
-	for _, retired := range []string{"satelle-dev.Dockerfile", filepath.Join("cmd", "satelle-dev")} {
+}
+
+func TestSatelleDevImageContract(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	for _, retired := range []string{"satelle-dev.Dockerfile", filepath.Join("cmd", "satelle-dev"), filepath.Join(".github", "workflows", "image.yml")} {
 		if _, err := os.Stat(filepath.Join(root, retired)); !os.IsNotExist(err) {
 			t.Errorf("AC3: %s must be gone (stat: %v)", retired, err)
 		}
 	}
-	if strings.Contains(string(version), "satelle-dev") {
-		t.Error("AC3: .version still names satelle-dev")
+	for _, rel := range []string{".version", "satelle-server.Dockerfile"} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "satelle-dev") {
+			t.Errorf("AC3: %s still names satelle-dev", rel)
+		}
 	}
-	if strings.Contains(dockerfile, "satelle-dev") {
-		t.Error("AC3: satelle-server.Dockerfile still names satelle-dev")
+	workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range workflows {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "ghcr.io/orbelle/satelle-dev") || strings.Contains(string(raw), "satelle-dev.Dockerfile") {
+			rel, _ := filepath.Rel(root, path)
+			t.Errorf("AC4: %s still builds or pushes the retired satelle-dev image", rel)
+		}
 	}
 }
 
