@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/tui"
 )
@@ -100,5 +103,55 @@ func TestAC7StatusShowsTheSubstrateEverySessionReceivesAndFilesAndLinesChanged(t
 	files, lines, ok := numstat(repo, rev, "HEAD")
 	if !ok || files != 2 || lines != 4 {
 		t.Fatalf("AC7: files %d lines %d (%v), want 2 files, 4 lines", files, lines, ok)
+	}
+}
+
+func TestAC4SatelleFlowNamesEachHostSlotsHolderAndWaiters(t *testing.T) {
+	dir := t.TempDir()
+	ctx := gate.WithSlotDir(context.Background(), dir)
+	train, err := gate.AcquireSlot(ctx, "go-test", 1, gate.Ticket{Priority: gate.PriorityTrain, Key: "sto_x abc"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer train.Close()
+	unrecorded, err := gate.AcquireSlot(ctx, "", 1, gate.Ticket{}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unrecorded.Close()
+	if err := os.Remove(filepath.Join(dir, "gate.lock.holder")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(90 * time.Minute)
+	r := frame.FlowReport{Slots: []factory.SlotFlow{{Resource: "go-test", Holders: []factory.SlotHolder{},
+		Waiters: []factory.SlotWaiter{{Item: "sto_y", Station: "unit", Gate: "unit", Waited: "1h0m"}}}}}
+	slotHolders(ctx, &r, &factory.State{}, "", now)
+	by := map[string]factory.SlotFlow{}
+	for _, sl := range r.Slots {
+		by[sl.Resource] = sl
+	}
+	held := by["go-test"].Holders
+	if len(held) != 1 || held[0].Key != "sto_x abc" || held[0].Class != "train" || held[0].PID != os.Getpid() || held[0].Held != "1h30m" ||
+		len(by["go-test"].Waiters) != 1 {
+		t.Fatalf("AC4: go-test slot %+v", by["go-test"])
+	}
+	if def := by[""].Holders; len(def) != 1 || def[0] != (factory.SlotHolder{}) {
+		t.Fatalf("AC4: the unrecorded holder of the default slot %+v", by[""])
+	}
+	data, err := json.Marshal([][]factory.SlotHolder{by["go-test"].Holders, by[""].Holders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"since":""`) || strings.Contains(string(data), `"key":""`) || strings.Contains(string(data), "0001-01-01") {
+		t.Fatalf("AC4: an unrecorded holder is reported with an empty key or a zero time: %s", data)
+	}
+	text := strings.Join(r.Lines(), "\n")
+	for _, want := range []string{
+		"  go-test:\n    held by sto_x abc (train class) for 1h30m\n    waiting sto_y at unit gate unit for 1h0m",
+		"  the default slot:\n    held by an unrecorded holder for an unknown time",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AC4: flow lacks %q:\n%s", want, text)
+		}
 	}
 }

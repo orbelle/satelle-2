@@ -117,3 +117,51 @@ func TestAC8NoFlowKeysListNothingStale(t *testing.T) {
 		t.Fatalf("AC8: a limit with none declared: %d", s.OpenLimit())
 	}
 }
+
+func addEvent(s *factory.State, at time.Time, op, id, station string) {
+	s.Events = append(s.Events, factory.Event{Sequence: uint64(len(s.Events) + 1), At: at.UTC().Format(time.RFC3339Nano),
+		Actor: "owner", Operation: op, Subject: id, Station: station, Evidence: "{}"})
+	s.Sequence = uint64(len(s.Events))
+}
+
+func TestAC4StoriesClosedOrRecordedDoneCountAtTheEventThatFinishedThem(t *testing.T) {
+	s := fixedLedger("10d", "", 0)
+	s.Items["sto_g"] = &factory.Item{ID: "sto_g", Kind: "story", Member: "self", Workflow: "delivery", Station: "code", Done: true, Revision: "r"}
+	addEvent(s, day(12, 0), "story.new", "sto_g", "")
+	addEvent(s, day(12, 0), "item.place", "sto_g", "backlog")
+	addEvent(s, day(13, 0), factory.OpAdvance, "sto_g", "code")
+	addEvent(s, day(17, 0), factory.OpStoryClose, "sto_g", "code")
+	s.Items["sto_h"] = &factory.Item{ID: "sto_h", Kind: "story", Member: "self", Workflow: "delivery", Done: true, Revision: "r"}
+	addEvent(s, day(13, 0), "story.new", "sto_h", "")
+	addEvent(s, day(14, 0), factory.OpStoryDone, "sto_h", "")
+	p := s.Period(fixedNow.Add(-10*24*time.Hour), fixedNow)
+	if p.Raised != 6 || p.Done != 5 || p.DonePerDay != 0.5 {
+		t.Fatalf("AC4: velocity raised %d done %d (%.2f/day), want 6 raised and 5 done", p.Raised, p.Done, p.DonePerDay)
+	}
+	done := map[string]string{}
+	for _, c := range p.Complexity {
+		done[c.ID] = c.Done
+	}
+	if done["sto_g"] != day(17, 0).Format(time.RFC3339) || done["sto_h"] != day(14, 0).Format(time.RFC3339) {
+		t.Fatalf("AC4: done times %v, want sto_g at its close and sto_h at its story done", done)
+	}
+	before := s.Period(day(5, 0), day(15, 0))
+	if before.Done != 3 {
+		t.Fatalf("AC4: sto_g closed on day 17 was counted done before day 15: %d done", before.Done)
+	}
+}
+
+func TestAC4InboxStoriesWaitAsTheirOwnRow(t *testing.T) {
+	s := fixedLedger("10d", "", 0)
+	s.Items["sto_i"] = &factory.Item{ID: "sto_i", Kind: "story", Member: "self", Workflow: "delivery"}
+	addEvent(s, day(17, 0), "story.new", "sto_i", "")
+	var inbox *factory.StationNow
+	for _, sn := range s.StationsNow(fixedNow) {
+		if sn.Station == factory.InboxStation {
+			inbox = &sn
+		}
+	}
+	if inbox == nil || inbox.Waiting != 1 || inbox.OldestWait == nil || inbox.OldestWait.ID != "sto_i" || inbox.OldestWait.Age != "3d0h" {
+		t.Fatalf("AC4: inbox row %+v", inbox)
+	}
+}

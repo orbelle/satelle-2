@@ -118,7 +118,8 @@ func (r FlowReport) Lines() []string {
 	if r.Open.Limit > 0 {
 		limit = fmt.Sprintf("limit %d", r.Open.Limit)
 	}
-	out = append(out, fmt.Sprintf("open %d (%s): %d active, %d in backlog", r.Open.Open, limit, r.Open.Active, r.Open.Backlog))
+	out = append(out, fmt.Sprintf("open %d (%s): %d active, %d in backlog; oldest in progress %s; oldest in backlog %s",
+		r.Open.Open, limit, r.Open.Active, r.Open.Backlog, oldestOf(r.Open.OldestActive), oldestOf(r.Open.OldestBacklog)))
 	out = append(out, periodLine("velocity", r.Velocity))
 	out = append(out, "stations (waiting now, oldest wait; median dwell and visits over the window; returns to rework by causing gate):")
 	for _, st := range r.Stations {
@@ -144,7 +145,7 @@ func (r FlowReport) Lines() []string {
 			out = append(out, "    held by: unknown on this host")
 		}
 		for _, h := range sl.Holders {
-			out = append(out, fmt.Sprintf("    held by %s for %s", h.Key, h.Held))
+			out = append(out, "    held by "+holderOf(h))
 		}
 		for _, w := range sl.Waiters {
 			gate := ""
@@ -213,4 +214,29 @@ func gateCounts(gs []factory.GateCount) string {
 		parts = append(parts, fmt.Sprintf("%s %d", g.Gate, g.Count))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func oldestOf(a *factory.Aged) string {
+	if a == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%s %s", a.ID, a.Age)
+}
+
+func holderOf(h factory.SlotHolder) string {
+	who := h.Key
+	switch {
+	case who != "":
+	case h.PID > 0:
+		who = fmt.Sprintf("an unkeyed holder (pid %d)", h.PID)
+	default:
+		who = "an unrecorded holder"
+	}
+	if h.Class != "" {
+		who += " (" + h.Class + " class)"
+	}
+	if h.Held == "" {
+		return who + " for an unknown time"
+	}
+	return who + " for " + h.Held
 }

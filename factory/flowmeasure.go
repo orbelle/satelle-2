@@ -16,6 +16,7 @@ import (
 const (
 	WhereBacklog    = "backlog"
 	WhereInProgress = "in progress"
+	InboxStation    = "(inbox)"
 )
 
 type Aged struct {
@@ -102,11 +103,11 @@ type SlotWaiter struct {
 }
 
 type SlotHolder struct {
-	Key   string `json:"key"`
+	Key   string `json:"key,omitempty"`
 	Class string `json:"class,omitempty"`
 	PID   int    `json:"pid,omitempty"`
-	Since string `json:"since"`
-	Held  string `json:"held"`
+	Since string `json:"since,omitempty"`
+	Held  string `json:"held,omitempty"`
 }
 
 type SlotFlow struct {
@@ -164,7 +165,7 @@ type storyTimes struct {
 
 func (s *State) storyTimes() map[string]*storyTimes {
 	out := map[string]*storyTimes{}
-	for _, r := range s.IndexByOperation("story.new", OpAdvance) {
+	for _, r := range s.IndexByOperation("story.new", OpAdvance, OpStoryClose, OpStoryDone) {
 		it := s.Items[r.Item]
 		if it == nil || it.Kind != StoryKind {
 			continue
@@ -185,6 +186,10 @@ func (s *State) storyTimes() map[string]*storyTimes {
 			if t.started.IsZero() {
 				t.started = at
 			}
+			if it.Done {
+				t.done = at
+			}
+		case OpStoryClose, OpStoryDone:
 			if it.Done {
 				t.done = at
 			}
@@ -431,20 +436,26 @@ func (s *State) StationsNow(now time.Time) []StationNow {
 	type key struct{ workflow, station string }
 	at := map[key]*StationNow{}
 	entered := map[string]time.Time{}
-	for _, r := range s.IndexByOperation("item.place", OpAdvance, OpReturn) {
+	for _, r := range s.IndexByOperation("story.new", "item.place", OpAdvance, OpReturn) {
 		if t, ok := eventTime(r.At); ok {
 			entered[r.Item] = t
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
-		if it.Kind != StoryKind || it.Station == "" || it.Finished() != "" {
+		if it.Kind != StoryKind || it.Finished() != "" {
 			continue
 		}
 		k := key{it.Workflow, it.Station}
+		if it.Station == "" {
+			if !it.InInbox() {
+				continue
+			}
+			k.station = InboxStation
+		}
 		x := at[k]
 		if x == nil {
-			x = &StationNow{Workflow: it.Workflow, Station: it.Station}
+			x = &StationNow{Workflow: k.workflow, Station: k.station}
 			at[k] = x
 		}
 		x.Waiting++

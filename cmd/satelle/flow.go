@@ -85,14 +85,23 @@ func slotHolders(ctx context.Context, r *frame.FlowReport, s *factory.State, pro
 			at[resource] = i
 		}
 		for _, h := range held {
-			class := "story"
-			if h.Priority >= gate.PriorityTrain {
-				class = "train"
-			}
-			r.Slots[i].Holders = append(r.Slots[i].Holders, factory.SlotHolder{Key: h.Key, Class: class, PID: h.PID,
-				Since: h.Since.UTC().Format(time.RFC3339), Held: factory.FormatAge(now.Sub(h.Since))})
+			r.Slots[i].Holders = append(r.Slots[i].Holders, slotHolderOf(h, now))
 		}
 	}
+}
+
+func slotHolderOf(h gate.Holder, now time.Time) factory.SlotHolder {
+	x := factory.SlotHolder{Key: h.Key, PID: h.PID}
+	switch {
+	case h.Priority >= gate.PriorityTrain:
+		x.Class = "train"
+	case h != gate.Holder{}:
+		x.Class = "story"
+	}
+	if !h.Since.IsZero() {
+		x.Since, x.Held = h.Since.UTC().Format(time.RFC3339), factory.FormatAge(now.Sub(h.Since))
+	}
+	return x
 }
 
 var processCache struct {

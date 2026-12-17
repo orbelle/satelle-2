@@ -105,6 +105,7 @@ func TestAC4FlowGivesEachStationsWaitDwellReturnsAndSlotWaiters(t *testing.T) {
 		"  delivery/code: 2 waiting, oldest sto_f 14d0h; median dwell 24h0m over 3 visits",
 		"  delivery/unit: 0 waiting; median dwell 24h0m over 4 visits; returns unit 1",
 		"    waiting sto_e at code gate unit for 2h0m",
+		"open 3 (no limit): 2 active, 1 in backlog; oldest in progress sto_f 14d0h; oldest in backlog sto_d 6d0h",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("AC4: satelle flow lacks %q:\n%s", want, text)
@@ -127,5 +128,35 @@ func TestAC8WithNoFlowKeysTheFrameShowsNoFlow(t *testing.T) {
 	now := time.Now().UTC()
 	if f := frame.Build(flowfixture.Ledger(now, "", "", 0), frame.Settings{Now: now}); f.Flow != nil {
 		t.Fatalf("AC8: a flow with nothing declared: %+v", f.Flow)
+	}
+}
+
+func TestAC4FlowTextShowsNoneWhenNothingIsOpen(t *testing.T) {
+	now := time.Now().UTC()
+	s := &factory.State{Blank: true, Items: map[string]*factory.Item{}}
+	r, err := frame.FlowReportOf(s, now, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(r.Lines(), "\n"); !strings.Contains(text, "open 0 (no limit): 0 active, 0 in backlog; oldest in progress none; oldest in backlog none") {
+		t.Fatalf("AC4: flow with nothing open:\n%s", text)
+	}
+}
+
+func TestAC4FlowTextNamesEachKindOfSlotHolder(t *testing.T) {
+	r := frame.FlowReport{Slots: []factory.SlotFlow{{Resource: "go-test", Holders: []factory.SlotHolder{
+		{Key: "sto_x abc", Class: "train", PID: 7, Since: "2026-12-17T00:00:00Z", Held: "2h0m"},
+		{Class: "story", PID: 9, Since: "2026-12-17T01:00:00Z", Held: "1h0m"},
+		{},
+	}}}}
+	text := strings.Join(r.Lines(), "\n")
+	for _, want := range []string{
+		"    held by sto_x abc (train class) for 2h0m",
+		"    held by an unkeyed holder (pid 9) (story class) for 1h0m",
+		"    held by an unrecorded holder for an unknown time",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("AC4: flow lacks %q:\n%s", want, text)
+		}
 	}
 }

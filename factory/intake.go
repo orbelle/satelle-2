@@ -739,7 +739,7 @@ func markDone(s *State, actor string, it *Item, revision string) {
 	if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
 		it.Route = Route(flow)
 	}
-	s.record(actor, "story.done", it.ID, it.Station, mustJSON(map[string]string{
+	s.record(actor, OpStoryDone, it.ID, it.Station, mustJSON(map[string]string{
 		"origin": OriginBootstrap, "revision": revision, "recorded_by": "owner"}))
 }
 
