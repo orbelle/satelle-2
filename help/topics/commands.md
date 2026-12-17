@@ -12,9 +12,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort; and, per harness, the session-start context: the
-                                                   declared context limit, the composed constitution's size and
-                                                   the headroom
+                                                   effort; and, per required harness, the session-start context:
+                                                   the declared context limit, the composed constitution's size
+                                                   and the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,

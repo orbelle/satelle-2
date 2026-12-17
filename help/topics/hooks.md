@@ -34,10 +34,10 @@ CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-s
 number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
 about 10 KB). When Satelle's lines and the constitution together would exceed it, the hook gives a short index
 instead, naming the constitution files and satelle constitution [--member M], and records the fact (hook.gap).
-Unset means no limit: none is assumed without a measurement. satelle doctor lists, for each harness, whether its
-hooks deliver session-start context, the declared limit, the composed constitution's size for the factory and each
-member, and the headroom left for Satelle's own lines; grok, pi and cursor have no session-start hook in this
-build, and doctor says so.
+Unset means no limit: none is assumed without a measurement. satelle doctor lists, for each required harness,
+whether its hooks deliver session-start context, the declared limit, the composed constitution's size for the
+factory and each member, and the headroom left for Satelle's own lines; for a required harness with no
+session-start hook in this build (agy, grok, pi, cursor), doctor says so. It lists no harness outside the set.
 
 MODES. The claude hooks run in the applied policy's mode: [hooks.claude] mode, else the top-level mode (the most
 specific wins; observe when neither is set). In observe a write a check would refuse is recorded as would_refuse and

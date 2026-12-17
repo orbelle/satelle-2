@@ -2,8 +2,8 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -399,9 +399,26 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 	f.cli("claude", fakeClaude)
 	f.cli("agy", fakeAgy)
 	doctor := func() string {
-		var w bytes.Buffer
-		doctorHarnesses(context.Background(), &w, f.repo, f.policy(), nil)
-		return w.String()
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := make(chan []byte)
+		go func() {
+			b, _ := io.ReadAll(r)
+			read <- b
+		}()
+		stdout := os.Stdout
+		os.Stdout = w
+		doctorErr := doctorCommand(nil, globals{})
+		os.Stdout = stdout
+		w.Close()
+		out := string(<-read)
+		if doctorErr != nil && !strings.Contains(doctorErr.Error(), "conflicting Claude permissions") {
+			t.Fatalf("doctor: %v\n%s", doctorErr, out)
+		}
+		return out
 	}
 	out := doctor()
 	for _, want := range []string{"harnesses required: agy, claude, grok", "harness claude: configuration: orchestrator settings missing", "run satelle install",
@@ -411,8 +428,15 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 			t.Fatalf("doctor lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "harness pi") || strings.Contains(out, "harness cursor") {
-		t.Fatalf("doctor reports a harness outside the set:\n%s", out)
+	for _, outside := range []string{"pi", "cursor"} {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), outside+":") || strings.Contains(line, "harness "+outside) {
+				t.Fatalf("doctor reports %s, a harness outside the set:\n%s", outside, out)
+			}
+		}
+	}
+	if !strings.Contains(out, "claude installed=") || !strings.Contains(out, "session-start context") || !strings.Contains(out, "  grok: no session-start hook in this build") {
+		t.Fatalf("doctor does not report session-start context for the required harnesses:\n%s", out)
 	}
 	if o, err := f.install(); err != nil {
 		t.Fatalf("install: %v\n%s", err, o)
@@ -425,7 +449,7 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 	if !strings.Contains(out, "harness claude: not required, but Satelle's configuration for it remains ("+hook.ManifestFile+"); satelle install removes it") {
 		t.Fatalf("doctor does not report the leftover claude configuration:\n%s", out)
 	}
-	if strings.Count(out, "harness claude") != 1 {
+	if strings.Count(out, "harness claude") != 1 || strings.Contains(out, "  claude:") || strings.Contains(out, "claude installed=") {
 		t.Fatalf("doctor says more than the leftover about a harness outside the set:\n%s", out)
 	}
 }
