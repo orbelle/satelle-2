@@ -16,7 +16,7 @@ import (
 func resumeCommand(args []string, g globals) error {
 	const use = "usage: satelle resume ITEM --why REASON [--to STATION]"
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(errors.New("resume is a person's act; SATELLE_ITEM is set, so this is not an operator"))
+		return refused(errors.New("resume runs outside a lease (role orchestrator, or a person with role owner); SATELLE_ITEM is set, so this session works an item"))
 	}
 	var item, to, why string
 	for i := 0; i < len(args); i++ {
@@ -52,7 +52,7 @@ func resumeCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
