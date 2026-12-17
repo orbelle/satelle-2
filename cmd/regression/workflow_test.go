@@ -91,7 +91,7 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	requireAll(t, "AC2", "regression.yml", wf,
 		"issues: write",
 		"actions: read",
-		"if: always() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped'",
+		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
 		"VET: ${{ steps.vet.outcome }}",
 		"TEST: ${{ steps.test.outcome }}",
 		`go run ./cmd/regression report -commit "$GITHUB_SHA" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
@@ -100,6 +100,9 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	)
 	if n := strings.Count(wf, "continue-on-error: true"); n != 2 {
 		t.Errorf("AC2: %d steps continue on error, want vet and test", n)
+	}
+	if strings.Contains(wf, "if: always() && steps.") {
+		t.Error("AC2: regression.yml reports a cancelled run to the issue")
 	}
 }
 

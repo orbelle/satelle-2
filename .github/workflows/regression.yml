@@ -71,7 +71,7 @@ jobs:
             ${{ runner.temp }}/test-results.json
           if-no-files-found: warn
       - name: Open, update or close the regression issue
-        if: always() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped'
+        if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
