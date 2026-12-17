@@ -187,7 +187,8 @@ Hub (satelle help sync)
                                                    with satelle login's credential
                                                    (no token files), retire the local writer, join with auth = "login";
                                                    first copies runtime/ to .satelle/runtime.local.bak and prints its head
-    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair;
+    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair, and
+                                                   the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
