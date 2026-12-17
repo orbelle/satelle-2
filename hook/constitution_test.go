@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -231,6 +232,38 @@ func TestAC4GitShowFailingSaysSoAndRecordsTheGap(t *testing.T) {
 	}
 	if gapsNaming(r, "constitution not read") != 1 {
 		t.Fatalf("the gap is not recorded: %+v", r.events(factory.OpHookGap))
+	}
+}
+
+func TestAC4MultiLineGitDiagnosticStaysOnOneLine(t *testing.T) {
+	r := newRepo(t)
+	r.applyConstitution(0, testutil.FactoryConstitution)
+	env := r.env
+	env.Applied = func() (string, error) {
+		return "", errors.New("git show: fatal: bad object\nhint: run git fetch\n\thint: then retry")
+	}
+	text := context(t, r.handle(env, "SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
+	var notice []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.Contains(l, "fatal: bad object") || strings.Contains(l, "hint:") {
+			notice = append(notice, l)
+		}
+	}
+	want := "(git show: fatal: bad object hint: run git fetch hint: then retry)"
+	constitutionLines := 0
+	for _, l := range notice {
+		if !strings.Contains(l, want) {
+			t.Fatalf("the git diagnostic is split across lines:\n%s", text)
+		}
+		if strings.HasPrefix(l, "Constitution: could not be read") {
+			constitutionLines++
+		}
+	}
+	if constitutionLines != 1 {
+		t.Fatalf("want one constitution line holding the whole diagnostic, got %d:\n%s", constitutionLines, text)
+	}
+	if gapsNaming(r, "constitution not read: "+strings.TrimSuffix(strings.TrimPrefix(want, "("), ")")) != 1 {
+		t.Fatalf("the gap is not recorded on one line: %+v", r.events(factory.OpHookGap))
 	}
 }
 

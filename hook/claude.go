@@ -623,7 +623,7 @@ func (h *handler) context(full bool) string {
 	}
 	switch {
 	case pol.err != nil:
-		line("Policy: revision %s could not be read (%v). Satelle allows everything and records this gap.", short(pol.rev), pol.err)
+		line("Policy: revision %s could not be read (%s). Satelle allows everything and records this gap.", short(pol.rev), oneLine(pol.err))
 	case pol.p == nil:
 		line("Policy: blank install, no applied policy; no workflow, gate or agent is declared.")
 	default:
@@ -706,8 +706,9 @@ func (h *handler) member(state *factory.State) string {
 
 func (h *handler) constitution(pol applied, state *factory.State, used int) string {
 	if pol.err != nil {
-		h.gap(fmt.Sprintf("constitution not read: %v", pol.err))
-		return fmt.Sprintf("Constitution: could not be read at the applied policy (%v); this session goes without it until it is read again (satelle constitution prints it).\n", pol.err)
+		reason := oneLine(pol.err)
+		h.gap("constitution not read: " + reason)
+		return fmt.Sprintf("Constitution: could not be read at the applied policy (%s); this session goes without it until it is read again (satelle constitution prints it).\n", reason)
 	}
 	if pol.p == nil {
 		return ""
@@ -732,6 +733,12 @@ func (h *handler) constitution(pol applied, state *factory.State, used int) stri
 	h.gap(fmt.Sprintf("constitution index: Satelle's lines and the constitution are %d bytes, above the claude context limit of %d bytes", used+1+len(text), limit))
 	return fmt.Sprintf("\nConstitution: %s at the applied policy %s, not inlined because with Satelle's lines it is %d bytes, above the %d byte context limit declared for claude hooks ([hooks.claude] context_limit_bytes). Read it now with %s.\n",
 		strings.Join(files, " then "), short(pol.rev), used+1+len(text), limit, command)
+}
+
+// oneLine is err's text with its line breaks and runs of space folded to
+// single spaces, so a multi-line git diagnostic stays on one context line.
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
 func (h *handler) gap(what string) {
