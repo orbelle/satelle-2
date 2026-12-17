@@ -22,7 +22,7 @@ func inviteCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return errors.New(inviteUsage)
 	}
-	if err := personAct("hub invite"); err != nil {
+	if err := personAct("hub invite", ownerPerson); err != nil {
 		return err
 	}
 	fs := flag.NewFlagSet("hub invite", flag.ContinueOnError)
@@ -71,7 +71,7 @@ func membersCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) == 0 || args[0] == "ls" && len(args) != 1 || args[0] == "rm" && len(args) != 2 || args[0] != "ls" && args[0] != "rm" {
 		return errors.New("usage: satelle hub members ls | satelle hub members rm PRINCIPAL")
 	}
-	if err := personAct("hub members"); err != nil {
+	if err := personAct("hub members", ownerPerson); err != nil {
 		return err
 	}
 	dir, err := runtimeDir(g)

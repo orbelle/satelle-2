@@ -84,7 +84,7 @@ func answerCommand(args []string, g globals) error {
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(errors.New("answering is a person's act; SATELLE_ITEM is set, so this is not an operator (SPEC 15.4)"))
 	}
-	if err := personAct("answering"); err != nil {
+	if err := personAct("answering", "a person with role operator"); err != nil {
 		return err
 	}
 	var req, answer, receipt string

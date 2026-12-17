@@ -25,9 +25,11 @@ func agentSession() string {
 
 const principalRepair = "repair: the owner declares the session's agent (satelle principal add NAME --kind agent --roles orchestrator) and the session runs with " + principalEnv + "=NAME"
 
-func personAct(act string) error {
+const ownerPerson = "a person with role owner"
+
+func personAct(act, who string) error {
 	if marker := agentSession(); marker != "" {
-		return refused(fmt.Errorf("%s is a person's act; this is an agent session (%s is set), which never acts as the host's person", act, marker))
+		return refused(fmt.Errorf("%s is a person's act and needs %s; this is an agent session (%s is set), which never acts as the host's person", act, who, marker))
 	}
 	return nil
 }

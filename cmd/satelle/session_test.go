@@ -251,6 +251,22 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 			t.Errorf("%s in an unleased agent session: %v", name, err)
 		}
 	}
+	t.Setenv(principalEnv, "orc")
+	for name, run := range map[string]func() error{
+		"hub invite": func() error {
+			return inviteCommand(context.Background(), []string{"bob2", "--person", "--roles", "owner"}, g)
+		},
+		"hub members": func() error { return membersCommand(context.Background(), []string{"rm", "bob"}, g) },
+		"hub seed":    func() error { return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir) },
+		"hub init": func() error {
+			return hubCommand(context.Background(), "hub", []string{"init", "https://hub.invalid"}, g)
+		},
+	} {
+		if err := run(); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "role owner") {
+			t.Errorf("AC2: %s by an orchestrator does not name role owner: %v", name, err)
+		}
+	}
+	t.Setenv(principalEnv, "")
 	if after := sequence(t, f); after != before {
 		t.Fatalf("refusals wrote %d events", after-before)
 	}
@@ -322,5 +338,31 @@ func TestAC3AGrokSessionIsAnAgentSession(t *testing.T) {
 	}
 	if after := sequence(t, f); after != before {
 		t.Fatalf("the refusal wrote %d events", after-before)
+	}
+}
+
+func TestAC3StoryReviseInAnUnleasedAgentSessionIsNeverTheHostsPerson(t *testing.T) {
+	f, repo, g := orchestratedRepo(t)
+	path, _ := writeStory(t, repo, "stories/draft.md", "draft story")
+	id := submit(t, globals{dir: g.dir, actor: "bob"}, "--park", path)
+	reviseStoryFile(t, path, "## Description\ndraft story", "## Description\ndraft story, changed")
+	before := sequence(t, f)
+	t.Setenv("CLAUDECODE", "1")
+	for name, c := range map[string]struct{ actor, principal, want string }{
+		"no declared principal":   {"", "", "no declared principal"},
+		"the host's person named": {"bob", "", "no declared principal"},
+		"an orchestrator":         {"", "orc", "not a person"},
+	} {
+		t.Setenv(principalEnv, c.principal)
+		err := storyCommand(context.Background(), []string{"revise", path, "--why", "agent"}, globals{dir: g.dir, actor: c.actor})
+		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	if after := sequence(t, f); after != before {
+		t.Fatalf("refusals wrote %d events", after-before)
+	}
+	if it := stationOf(t, f, id); it.InboxRevision() != 1 {
+		t.Fatalf("story %s revised by an agent session: revision %d", id, it.InboxRevision())
 	}
 }

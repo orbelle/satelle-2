@@ -152,7 +152,7 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 			if os.Getenv("SATELLE_ITEM") != "" {
 				return refused(errors.New("pull --reset requires a person"))
 			}
-			if err := personAct("pull --reset"); err != nil {
+			if err := personAct("pull --reset", "a person"); err != nil {
 				return err
 			}
 			err = replica.Reset(ctx, dir)
@@ -182,7 +182,7 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
 			return refused(errors.New("hub init requires the pending owner, a person"))
 		}
-		if err := personAct("hub init"); err != nil {
+		if err := personAct("hub init", "the pending owner, "+ownerPerson); err != nil {
 			return err
 		}
 		fs := flag.NewFlagSet("hub init", flag.ContinueOnError)
@@ -198,7 +198,7 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
 			return refused(errors.New("hub seed requires the local owner"))
 		}
-		if err := personAct("hub seed"); err != nil {
+		if err := personAct("hub seed", ownerPerson); err != nil {
 			return err
 		}
 		fs := flag.NewFlagSet("hub seed", flag.ContinueOnError)
@@ -340,7 +340,7 @@ func grantsCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) == 0 || args[0] == "ls" && len(args) != 1 || args[0] == "rm" && len(args) != 2 || args[0] != "ls" && args[0] != "rm" {
 		return errors.New("usage: satelle hub grants ls | satelle hub grants rm ID")
 	}
-	if err := personAct("hub grants"); err != nil {
+	if err := personAct("hub grants", "a person, and "+ownerPerson+" for another principal's grant"); err != nil {
 		return err
 	}
 	dir, err := runtimeDir(g)
@@ -394,7 +394,7 @@ func printGrants(w io.Writer, grants []hub.GrantInfo) {
 // local writer as token-file seeding does, then joins this checkout in
 // sign-in mode (auth = "login") and pulls the initial replica.
 func seedSignedIn(ctx context.Context, url, ca, dir string) error {
-	if err := personAct("hub seed"); err != nil {
+	if err := personAct("hub seed", ownerPerson); err != nil {
 		return err
 	}
 	f, project, err := hubFactory(dir)
