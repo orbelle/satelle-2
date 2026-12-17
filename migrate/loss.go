@@ -62,7 +62,7 @@ func lossKind(rel string) (string, string) {
 		strings.Contains(base, "_test."), strings.Contains(base, ".test."), strings.HasPrefix(base, "test_"):
 		return "tests", rel
 	case slices.Contains(scriptExtensions, path.Ext(base)),
-		slices.ContainsFunc(dirs, func(d string) bool { return d == "scripts" || d == "checks" || d == "bin" }):
+		slices.ContainsFunc(dirs, func(d string) bool { return d == "scripts" || d == "checks" || d == "bin" || d == "flow" }):
 		return "scripts", rel
 	case len(segs) > 1 && segs[0] == "workflows":
 		return "workflows", rel
@@ -171,6 +171,14 @@ func (r Repo) v1InitShipped(rel string, cache map[string][]byte) ([]byte, bool) 
 	return out, true
 }
 
+func packRecorded(records map[string]bool, file, rel, sum string) bool {
+	names := []string{strings.TrimPrefix(file, ".satelle/"), rel}
+	if inSkill, ok := strings.CutPrefix(rel, "skills/"); ok {
+		names = append(names, inSkill)
+	}
+	return slices.ContainsFunc(names, func(n string) bool { return records[n+"\x00"+sum] })
+}
+
 func (r Repo) classify(p *RepoPlan, member, dir, base string, removed []string, control bool, cache map[string][]byte) {
 	type candidate struct{ owner, rel, kind, item string }
 	found := map[string]candidate{}
@@ -205,7 +213,7 @@ func (r Repo) classify(p *RepoPlan, member, dir, base string, removed []string, 
 		body, read := blobs[f]
 		if read {
 			sum := sha256.Sum256(body)
-			if inSkill, ok := strings.CutPrefix(c.rel, "skills/"); ok && records[inSkill+"\x00"+hex.EncodeToString(sum[:])] {
+			if packRecorded(records, f, c.rel, hex.EncodeToString(sum[:])) {
 				continue
 			}
 			if shipped, ok := r.v1InitShipped(c.rel, cache); ok && bytes.Equal(shipped, body) {
@@ -263,7 +271,7 @@ func (p *RepoPlan) lossCounts() []MemberLoss {
 			if l.Member != name {
 				continue
 			}
-			key := l.Kind + "\x00" + cmpOr(l.item, l.Path)
+			key := l.Repository + "\x00" + l.Kind + "\x00" + cmpOr(l.item, l.Path)
 			if !seen[key] {
 				seen[key] = true
 				counts[l.Kind]++
@@ -342,6 +350,13 @@ func (p *RepoPlan) printLossSummary(w io.Writer) {
 	} else {
 		fmt.Fprintf(w, "--accept-loss %s accepts losing them: applying removes them and lists every file in the pull request under \"%s\".\n", strings.Join(p.Accepted, ","), lossHeading)
 	}
+}
+
+func (p *RepoPlan) ApplyCommand() string {
+	if len(p.Losses) == 0 || len(p.Refused) > 0 {
+		return "satelle migrate repo"
+	}
+	return "satelle migrate repo --accept-loss " + strings.Join(p.lostKinds(), ",")
 }
 
 const lossHeading = "Removed with no Satelle 2 counterpart"

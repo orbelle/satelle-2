@@ -114,7 +114,7 @@ func migrateRepo(plan, asJSON bool, v1 string, accept []string, dir string) erro
 			fmt.Printf("Nothing was changed (--plan). Applying is refused until --accept-loss names %s.\n", strings.Join(p.Refused, ", "))
 			return nil
 		}
-		fmt.Println("Nothing was changed (--plan). Apply it with: satelle migrate repo")
+		fmt.Println("Nothing was changed (--plan). Apply it with: " + p.ApplyCommand())
 		return nil
 	}
 	if err := p.Refusal(); err != nil {

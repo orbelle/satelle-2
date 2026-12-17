@@ -2,7 +2,9 @@ package migrate
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -262,4 +264,107 @@ func TestHostPlanNamesAFactoryMigrateRepoWouldRefuseAC6(t *testing.T) {
 	if strings.Contains(out.String(), "not convertible") {
 		t.Fatalf("a factory of pack-shipped process is named not convertible:\n%s", out.String())
 	}
+}
+
+func TestFlowScriptsAreCountedAsScriptsAC1AC2(t *testing.T) {
+	f := newFixture(t)
+	f.commit(f.control, map[string]string{
+		".satelle/flow/land":       "#!/bin/sh\nexit 0\n",
+		".satelle/flow/promote.qa": "#!/bin/sh\nexit 0\n",
+		".satelle/flow/lib/common": "x=1\n",
+	})
+	p, err := f.repoMigrator().Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"self scripts .satelle/flow/land", "self scripts .satelle/flow/promote.qa", "self scripts .satelle/flow/lib/common"} {
+		if !slicesContains(lostPaths(p), want) {
+			t.Errorf("lost files lack %q: %v", want, lostPaths(p))
+		}
+	}
+	if !slicesContains(p.Refused, "scripts") {
+		t.Fatalf("flow scripts did not refuse: %v", p.Refused)
+	}
+	if got := p.Losses[0].Counts["scripts"]; p.Losses[0].Member != "self" || got != 3 {
+		t.Fatalf("self scripts counted %d: %+v", got, p.Losses)
+	}
+	var out bytes.Buffer
+	p.Print(&out)
+	contains(t, "plan", out.String(), "    .satelle/flow/land   (script)")
+}
+
+func TestPackRecordedFilesOutsideSkillsAreNotCountedAC3(t *testing.T) {
+	f := newFixture(t)
+	workflow := "name = \"packed\"\n"
+	script := "#!/bin/sh\nexit 0\n"
+	records := packRecordFor("workflows/packed.toml", workflow) + "\n  [[pack.file]]\n    path = \"flow/land\"\n    sha256 = \"" + sha(script) + "\"\n"
+	f.commit(f.control, map[string]string{
+		".satelle/workflows/packed.toml": workflow,
+		".satelle/flow/land":             script,
+		".satelle/packs.toml":            records,
+	}, ".satelle/skills/factory-build.md", ".satelle/queues/release-app.toml", ".satelle/repos/app/workflows/delivery.toml")
+	p, err := f.repoMigrator().Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Loss) != 0 || p.Refusal() != nil {
+		t.Fatalf("pack-recorded files outside skills/ counted as own: %v", lostPaths(p))
+	}
+	if !slicesContains(p.Remove, ".satelle/workflows/packed.toml") || !slicesContains(p.Remove, ".satelle/flow/land") {
+		t.Fatalf("the pack-recorded files are not removed as before: %v", p.Remove)
+	}
+}
+
+func TestSamePathInControlAndMemberCheckoutCountsTwiceAC1AC2(t *testing.T) {
+	f := newFixture(t)
+	f.commit(f.app, map[string]string{".satelle/workflows/delivery.toml": "name = \"app delivery\"\n"})
+	p, err := f.repoMigrator().Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app *MemberLoss
+	for i := range p.Losses {
+		if p.Losses[i].Member == "app" {
+			app = &p.Losses[i]
+		}
+	}
+	if app == nil || app.Counts["workflows"] != 2 {
+		t.Fatalf("app losses: %+v (lost %v)", p.Losses, lostPaths(p))
+	}
+	if err := p.Refusal(); err == nil || !strings.Contains(err.Error(), "  app: 2 workflows,") {
+		t.Fatalf("refusal: %v", err)
+	}
+}
+
+func TestPlanApplyCommandNamesAcceptedLossAC4(t *testing.T) {
+	f := newFixture(t)
+	f.ownProcess()
+	m := f.repoMigrator()
+	p, err := m.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ApplyCommand(); got != "satelle migrate repo" {
+		t.Errorf("refused plan apply command: %s", got)
+	}
+	m.Accept = LossKinds
+	if p, err = m.Plan(); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ApplyCommand(); got != "satelle migrate repo --accept-loss workflows,queues,skills,scripts,tests" {
+		t.Errorf("accepted plan apply command: %s", got)
+	}
+	g := newFixture(t)
+	g.packShipped()
+	q, err := g.repoMigrator().Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.ApplyCommand(); got != "satelle migrate repo" {
+		t.Errorf("pack-shipped plan apply command: %s", got)
+	}
+}
+
+func sha(body string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 }
