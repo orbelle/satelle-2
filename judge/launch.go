@@ -2,12 +2,15 @@ package judge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,7 +35,81 @@ type Session struct {
 	PromptDir string
 	// Contract restates the output the full prompt asks for, in the
 	// pointer prompt that replaces an oversized {prompt}.
-	Contract string
+	Contract    string
+	MaxArgBytes int
+}
+
+type Delivery struct {
+	Inline, File string
+	NeedFile     bool
+	Pointer      bool
+	Note         string
+	Exec         int
+	Refused      string
+}
+
+func (s Session) argLimit() int {
+	if s.MaxArgBytes > 0 {
+		return s.MaxArgBytes
+	}
+	return kernel.HostMaxArgBytes(runtime.GOOS).Bytes
+}
+
+func (s Session) args(d Delivery) []string {
+	file := ""
+	if d.NeedFile {
+		file = d.File
+	}
+	expand := strings.NewReplacer("{prompt}", d.Inline, kernel.PromptFilePlaceholder, file, "{session}", s.Name, "{settings}", s.Settings)
+	var args []string
+	for _, arg := range s.Launch[1:] {
+		args = append(args, expand.Replace(arg))
+	}
+	return args
+}
+
+func (s Session) Plan(path string, env []string) Delivery {
+	d := Delivery{Inline: s.Prompt, File: path}
+	limit := s.argLimit()
+	d.NeedFile, d.Pointer = kernel.PromptPlan(s.Launch, s.Prompt, limit)
+	if d.Pointer {
+		d.Inline = kernel.PromptPointer(path, len(s.Prompt), s.Contract)
+		d.Note = kernel.PromptByFile(kernel.PromptArgBytes(s.Launch, s.Prompt), limit)
+	}
+	measure := func() { d.Exec = kernel.ExecBytes(append([]string{s.Launch[0]}, s.args(d)...), env) }
+	measure()
+	argMax, known := kernel.HostArgMax()
+	if !known || d.Exec <= argMax.Bytes {
+		return d
+	}
+	if !d.Pointer && kernel.DeclaresPrompt(s.Launch) {
+		d.NeedFile, d.Pointer = true, true
+		d.Note = "prompt by file: " + kernel.OverArgMax(d.Exec, argMax)
+		d.Inline = kernel.PromptPointer(path, len(s.Prompt), s.Contract)
+		measure()
+	}
+	if d.Exec > argMax.Bytes {
+		d.Refused = kernel.OverArgMax(d.Exec, argMax) + " with the prompt by file"
+	}
+	return d
+}
+
+func (s Session) env(ctx context.Context) []string {
+	var env []string
+	for _, entry := range gate.Command(ctx, s.Dir, s.Launch[0]).Env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key != "CLAUDECODE" && key != "CLAUDE_PROJECT_DIR" && !strings.HasSuffix(key, "_SESSION_ID") {
+			env = append(env, entry)
+		}
+	}
+	return append(env, "SATELLE_SESSION="+s.Name, "SATELLE_AGENT="+s.Agent)
+}
+
+func (s Session) Measure(ctx context.Context) Delivery {
+	if len(s.Launch) == 0 {
+		return Delivery{}
+	}
+	return s.Plan(filepath.Join(cmp.Or(s.PromptDir, os.TempDir()), "satelle-prompt-000000000.md"), s.env(ctx))
 }
 
 // CauseExec is the wait cause of a reviewer that could not be executed for
@@ -107,34 +184,21 @@ func (Headless) Launch(ctx context.Context, s Session) ([]byte, int, error) {
 	if len(s.Launch) == 0 || !filepath.IsAbs(s.Launch[0]) && strings.ContainsAny(s.Launch[0], `/\`) {
 		return nil, -1, errors.New("use an installed reviewer or an absolute launcher path")
 	}
-	// A prompt too large for one argument goes to a file, and {prompt} gets
-	// a pointer to it; the recorded prompt stays the full one.
-	inline, path := s.Prompt, ""
-	if file, pointer := kernel.PromptPlan(s.Launch, s.Prompt); file {
-		var err error
-		if path, err = WritePrompt(s.PromptDir, s.Prompt); err != nil {
+	env := s.env(ctx)
+	d := s.Measure(ctx)
+	if d.NeedFile {
+		path, err := WritePrompt(s.PromptDir, s.Prompt)
+		if err != nil {
 			return nil, -1, err
 		}
 		defer os.Remove(path)
-		if pointer {
-			inline = kernel.PromptPointer(path, len(s.Prompt), s.Contract)
-		}
+		d = s.Plan(path, env)
 	}
-	expand := strings.NewReplacer("{prompt}", inline, kernel.PromptFilePlaceholder, path, "{session}", s.Name, "{settings}", s.Settings)
-	var args []string
-	for _, arg := range s.Launch[1:] {
-		args = append(args, expand.Replace(arg))
+	if d.Refused != "" {
+		return nil, -1, fmt.Errorf("%s: %w", d.Refused, syscall.E2BIG)
 	}
-	cmd := gate.Command(ctx, s.Dir, s.Launch[0], args...)
-	env := cmd.Env
-	cmd.Env = nil
-	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		if key != "CLAUDECODE" && key != "CLAUDE_PROJECT_DIR" && !strings.HasSuffix(key, "_SESSION_ID") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	cmd.Env = append(cmd.Env, "SATELLE_SESSION="+s.Name, "SATELLE_AGENT="+s.Agent)
+	cmd := gate.Command(ctx, s.Dir, s.Launch[0], s.args(d)...)
+	cmd.Env = env
 	if !strings.Contains(strings.Join(s.Launch, "\n"), "{prompt}") && !kernel.DeclaresPromptFile(s.Launch) {
 		cmd.Stdin = strings.NewReader(s.Prompt)
 	}
@@ -197,7 +261,7 @@ func permissions(dir string, restore bool) error {
 // settings as an attempt does. ctx bounds it.
 func ProbeLaunch(ctx context.Context, name string, a kernel.Agent, session, dir, prompt, reviewSettings string) ([]byte, int, error) {
 	s := Session{Name: session, Agent: name, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
-		PromptDir: filepath.Dir(dir), Contract: "Print only the line the prompt asks for."}
+		PromptDir: filepath.Dir(dir), Contract: "Print only the line the prompt asks for.", MaxArgBytes: a.ArgLimit().Bytes}
 	if a.Harness == "claude" {
 		if err := s.claudeSettings(reviewSettings); err != nil {
 			return nil, -1, err
