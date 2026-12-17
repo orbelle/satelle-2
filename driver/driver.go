@@ -1452,7 +1452,6 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 	stopped := func(st state, why string, exit error) {
 		k.stop()
 		fate := d.fate(id, epoch)
-		superseded := fate == fateTaken && d.supersededRun(id, epoch)
 		recorded := false
 		switch st {
 		case absent:
@@ -1462,7 +1461,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		default:
 			d.setRun(id, epoch, factory.RunUnknown, 0, why)
 		}
-		if superseded {
+		if d.supersededRun(id, epoch) {
 			d.logf("%s: superseded session %s ended (%s)", id, name, st)
 			if recorded {
 				d.orphan(id, epoch)
@@ -1515,11 +1514,10 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 				}
 				abandon(factory.LapseExpired, "the lease expired while the session ran", map[string]any{"session": st.String()})
 			case fateTaken:
-				superseded := d.supersededRun(id, epoch)
 				d.setRun(id, epoch, factory.RunStopping, 0, "its lease was settled elsewhere")
 				st := proc.terminate(ctx)
 				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, st)
-				if st == absent && d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled") && superseded {
+				if st == absent && d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled") && d.supersededRun(id, epoch) {
 					d.orphan(id, epoch)
 				}
 			}

@@ -3,6 +3,7 @@ package driver
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,8 +41,14 @@ func (d *Driver) supersededRun(id string, epoch uint64) bool {
 	if err != nil || s.Items[id] == nil {
 		return false
 	}
-	for _, r := range s.Items[id].Superseded {
-		if r.Epoch == epoch && r.Host() == d.host() {
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation != factory.OpSuperseded || e.Epoch != epoch {
+			continue
+		}
+		var ev struct {
+			Host string `json:"host"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Host == d.host() {
 			return true
 		}
 	}
