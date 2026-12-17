@@ -6,7 +6,7 @@ As an owner, I want a post-land request that nobody answers to expire at its sta
 to recovery, while the work behind it is selected and tested but does not land over it, so that an unanswered act
 is visible, bounded and never ends in a silent done.
 
-SPEC 25.4 (unanswered) and 25.5.
+SPEC 26.4 (unanswered) and 26.5.
 
 ## Acceptance criteria
 

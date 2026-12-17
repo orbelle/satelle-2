@@ -6,7 +6,7 @@ As an owner, I want a post-land station to name an environment and the hub to le
 at a time, in landing order, with a revert taking over a failed candidate's environments, so that one environment
 never receives two candidates at once and an older landing never deploys over a newer one.
 
-SPEC 25.5 (environments) and 25.3 (the revert's handover).
+SPEC 26.5 (environments) and 26.3 (the revert's handover).
 
 ## Acceptance criteria
 

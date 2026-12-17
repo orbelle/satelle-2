@@ -7,7 +7,7 @@ workflow names, with the command's output as evidence, and a follow-up route to 
 failed deploy has somewhere to go, the fix lands through the train, and the earlier stories are done only once a
 later candidate containing them has passed every post-land station.
 
-SPEC 25.3 (rounds, recovery, route follow-up), 25.5 (a follow-up recovery takes no unproven place) and 25.6.
+SPEC 26.3 (rounds, recovery, route follow-up), 26.5 (a follow-up recovery takes no unproven place) and 26.6.
 
 ## Acceptance criteria
 

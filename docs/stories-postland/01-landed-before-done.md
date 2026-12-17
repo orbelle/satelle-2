@@ -5,7 +5,7 @@
 As an owner whose stories are only finished when a deploy proves them, I want a landed story to wait at landed until
 its candidate's post-land stations have passed, so that a story is never recorded done before its proof.
 
-SPEC 25.2 and 25.6.
+SPEC 26.2 and 26.6.
 
 ## Acceptance criteria
 

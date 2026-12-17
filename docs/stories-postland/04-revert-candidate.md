@@ -7,7 +7,7 @@ other candidate, is tested, approved and deployed like any other, and then retur
 the failure as findings, so that main goes back to its earlier state through the train, nothing lands on the failed
 revision first, and no story is done.
 
-SPEC 25.3 (route revert) and 25.5 (the revert candidate and unproven).
+SPEC 26.3 (route revert) and 26.5 (the revert candidate and unproven).
 
 ## Acceptance criteria
 
@@ -26,4 +26,4 @@ SPEC 25.3 (route revert) and 25.5 (the revert candidate and unproven).
 
 ## Out of scope
 
-The decision a failed revert raises (05): until it is built, a revert candidate failing past its rounds is held as in 6, which is the outcome of that decision's hold option. Environments and their handover to the revert (06). Choosing a culprit among the reverted stories (SPEC 25.8 question 1).
+The decision a failed revert raises (05): until it is built, a revert candidate failing past its rounds is held as in 6, which is the outcome of that decision's hold option. Environments and their handover to the revert (06). Choosing a culprit among the reverted stories (SPEC 26.8 question 1).

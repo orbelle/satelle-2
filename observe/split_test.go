@@ -36,13 +36,16 @@ var steps = []step{
 	{op: factory.OpWouldRefuse, harness: "grok", rule: "protected-path", item: 2, class: "fp"},
 }
 
-// fixture records steps, the first split of them in the chain (a memory
-// store keeps hook observations in the chain, as every ledger did before
-// the observation log), then moves the ledger to a file store, where the
-// rest go to the observation log. split == len(steps) keeps all in the chain.
+type chainOnly struct{ factory.LedgerStore }
+
+// fixture records steps, the first split of them in the chain (a store
+// without an observation log keeps hook observations in the chain, as every
+// ledger did before the observation log), then moves the ledger to a file
+// store, where the rest go to the observation log. split == len(steps) keeps
+// all in the chain.
 func fixture(t *testing.T, split int) *factory.State {
 	t.Helper()
-	mem := storetest.NewMemStore()
+	mem := chainOnly{storetest.NewMemStore()}
 	f, err := factory.InitOwnedIn(mem, "x", factory.Owner{Name: "bob", OSUser: "bob"})
 	if err != nil {
 		t.Fatal(err)

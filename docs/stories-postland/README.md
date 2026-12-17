@@ -1,6 +1,6 @@
 # After a landing: stories
 
-Delivery order for SPEC 25: the stations after a landing are commands or a person's act with a verify, a story is
+Delivery order for SPEC 26: the stations after a landing are commands or a person's act with a verify, a story is
 done only when the last passes, a failure routes to a recovery station the workflow names, and the train starts new
 work while one environment receives one candidate at a time. Each story is one coding session in satelle-2, one
 behaviour, and leaves the driver working; each is shippable alone in this order. No story deploys anything, adds
@@ -33,7 +33,7 @@ names every story its acceptance uses.
 ## Preconditions outside this set
 
 - None in satelle-2: the post-land run action, the train, the Andon cord with person receipts and the decision mode
-  are built (SPEC 25, Today).
+  are built (SPEC 26, Today).
 - 01 makes validate refuse a train with post-land stations whose stories would be done before their proof, and 03
   makes it refuse a post-land station without recover. The release-train pack's publish station is changed in those
   stories; a factory with a run station (none in satelle-2-factory today) adds landed and recover as a process item
@@ -48,5 +48,5 @@ factory declares its break-glass act as a request station.
 
 ## Open questions
 
-SPEC 25.8 lists them with recommendations: which stories a revert returns, a follow-up that never lands, promotion
+SPEC 26.8 lists them with recommendations: which stories a revert returns, a follow-up that never lands, promotion
 between environments, retry after an expiry, and unproven above 1.

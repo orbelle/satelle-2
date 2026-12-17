@@ -5,7 +5,7 @@
 As an owner, I want the station's verify command to run after a person answers done, and the candidate to move on
 only when it passes, so that the act's effect is proved and the person's word is only the receipt.
 
-SPEC 25.4 (the verify).
+SPEC 26.4 (the verify).
 
 ## Acceptance criteria
 

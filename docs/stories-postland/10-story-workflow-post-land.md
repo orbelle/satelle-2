@@ -6,7 +6,7 @@ As an owner of a process change that lands and applies itself, I want run and re
 workflow's land or apply station to act on the story itself, so that the story is done only when its own proof
 passes.
 
-SPEC 25.2 (where they stand) and 25.3.
+SPEC 26.2 (where they stand) and 26.3.
 
 ## Acceptance criteria
 

@@ -19,7 +19,7 @@ import (
 
 const LedgerDB = "ledger.db"
 
-const sqliteLayout = 1
+const sqliteLayout = 2
 
 const sqliteTables = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -71,6 +71,29 @@ WHEN NEW.id != OLD.id OR NEW.hub != OLD.hub OR NEW.schema != OLD.schema
 BEGIN SELECT RAISE(ABORT, 'ledger: the hub ID and schema are fixed'); END;
 CREATE TRIGGER IF NOT EXISTS meta_no_delete BEFORE DELETE ON meta
 BEGIN SELECT RAISE(ABORT, 'ledger: meta is never deleted'); END;
+CREATE TABLE IF NOT EXISTS observations (
+	line     INTEGER PRIMARY KEY,
+	id       TEXT    NOT NULL UNIQUE,
+	hash     TEXT    NOT NULL UNIQUE,
+	prev     TEXT    NOT NULL UNIQUE,
+	at       TEXT    NOT NULL,
+	actor    TEXT    NOT NULL,
+	host     TEXT    NOT NULL,
+	session  TEXT    NOT NULL,
+	op       TEXT    NOT NULL,
+	subject  TEXT    NOT NULL,
+	epoch    INTEGER NOT NULL,
+	evidence TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS observations_op ON observations (op, line);
+CREATE TRIGGER IF NOT EXISTS observations_append BEFORE INSERT ON observations
+WHEN NEW.line != (SELECT COALESCE(MAX(line), 0) FROM observations) + 1
+  OR NEW.prev != COALESCE((SELECT hash FROM observations WHERE line = NEW.line - 1), '')
+BEGIN SELECT RAISE(ABORT, 'observations: a line must continue the log at its last line'); END;
+CREATE TRIGGER IF NOT EXISTS observations_no_update BEFORE UPDATE ON observations
+BEGIN SELECT RAISE(ABORT, 'observations: the log is append-only; a line is never changed'); END;
+CREATE TRIGGER IF NOT EXISTS observations_no_delete BEFORE DELETE ON observations
+BEGIN SELECT RAISE(ABORT, 'observations: the log is append-only; a line is never deleted'); END;
 `
 
 type SQLiteStore struct {
@@ -129,11 +152,30 @@ func (s *SQLiteStore) init() error {
 	switch layout {
 	case sqliteLayout:
 		return nil
-	case 0:
+	case 0, 1:
 	default:
 		return fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)
 	}
-	return s.immediate(func(c *sql.Conn) error { return createTables(c) })
+	imported, err := s.upgrade()
+	if err != nil || !imported {
+		return err
+	}
+	return setFileLogAside(s.Dir)
+}
+
+func (s *SQLiteStore) upgrade() (imported bool, err error) {
+	err = s.immediate(func(c *sql.Conn) error {
+		layout, err := tableLayout(c)
+		if err != nil || layout == sqliteLayout {
+			return err
+		}
+		if err := createTables(c); err != nil {
+			return err
+		}
+		imported, err = importFileLog(c, s.Dir)
+		return err
+	})
+	return imported, err
 }
 
 func tableLayout(q querier) (int, error) {
@@ -679,6 +721,7 @@ func MigrateToSQLite(dir string) (Head, error) {
 			return err
 		}
 		imp := &SQLiteStore{Dir: dir, db: db}
+		movedLog := false
 		err = imp.immediate(func(c *sql.Conn) error {
 			if err := createTables(c); err != nil {
 				return err
@@ -700,6 +743,9 @@ func MigrateToSQLite(dir string) (Head, error) {
 			if !ok || got != head {
 				return fmt.Errorf("import state.json: the imported head %d %s is not the file's %d %s", got.Seq, got.Hash, head.Seq, head.Hash)
 			}
+			if movedLog, err = importFileLog(c, dir); err != nil {
+				return err
+			}
 			return importHook(c)
 		})
 		if closeErr := db.Close(); err == nil {
@@ -719,6 +765,11 @@ func MigrateToSQLite(dir string) (Head, error) {
 		}
 		if err := hostfs.Replace(filepath.Join(dir, "state.json"), filepath.Join(dir, "state.json.migrated")); err != nil {
 			return err
+		}
+		if movedLog {
+			if err := setFileLogAside(dir); err != nil {
+				return err
+			}
 		}
 		if err := hostfs.SyncDir(dir); err != nil {
 			return err
@@ -781,7 +832,7 @@ func readSQLite(dir string) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.obsDir = filepath.Join(dir, "observations")
+	st.obs = sqliteAt(dir)
 	return st, nil
 }
 

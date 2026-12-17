@@ -164,6 +164,37 @@ func (r *run) compare(step string) {
 			r.t.Fatalf("%s: chains differ between %s and %s", step, r.sides[0].name, sd.name)
 		}
 	}
+	var log []byte
+	for i, sd := range r.sides {
+		lines, err := factory.ScanAll(factory.ObservationLogOf(sd.store), factory.ObsMatch{})
+		if err != nil {
+			r.t.Fatalf("%s: %s: %v", step, sd.name, err)
+		}
+		var b []byte
+		for _, o := range lines {
+			raw, err := o.Canonical()
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			b = append(append(b, raw...), '\n')
+		}
+		if i == 0 {
+			log = b
+			continue
+		}
+		if !bytes.Equal(b, log) {
+			r.t.Fatalf("%s: observation logs differ:\n%s:\n%s\n%s:\n%s", step, r.sides[0].name, log, sd.name, b)
+		}
+	}
+}
+
+func (r *run) lines() []factory.ObsLine {
+	r.t.Helper()
+	lines, err := factory.ScanAll(factory.ObservationLogOf(r.sides[0].store), factory.ObsMatch{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return lines
 }
 
 // do runs one command on every side, its cache dropped first so that the
@@ -464,6 +495,65 @@ func Parity(t *testing.T, a, b Harness) {
 		}
 		if late != 1 || orphans != 1 {
 			t.Fatalf("%d late observations, %d orphans, want one each", late, orphans)
+		}
+	})
+
+	t.Run("hook observations, their anchors and a late refused under a lease", func(t *testing.T) {
+		r := newRun(t, a, b)
+		r.grant("claude", "developer")
+		flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+			Stations: map[string]kernel.Station{"code": {Role: "developer", Task: "code", Next: "done"}, "done": {Terminal: true}}}
+		r.apply(process(map[string]kernel.Member{"self": {}}, flow), revA)
+		id := r.story("observed", factory.StoryFile{})
+		ok(r, "claim", func(f *factory.Factory) error { _, err := f.Claim("claude", factory.Claim{Item: id}); return err })
+		observe := func(op, subject string, once, want bool) {
+			t.Helper()
+			wrote := do(r, "observe "+op, true, func(f *factory.Factory) (bool, error) {
+				return f.Observe(op, subject, map[string]any{"harness": "claude", "rule": "protected-path", "epoch": 1}, once)
+			})
+			if wrote != want {
+				t.Fatalf("observe %s wrote %v", op, wrote)
+			}
+		}
+		observe(factory.OpWouldRefuse, id, false, true)
+		observe(factory.OpHookRun, id, false, true)
+		observe(factory.OpSessionSeen, "s1", true, true)
+		observe(factory.OpSessionSeen, "s1", true, false)
+		late := func(o factory.Observation) {
+			t.Helper()
+			ok(r, "late "+o.Op, func(f *factory.Factory) error { return f.RecordLate("claude", o) })
+		}
+		late(factory.Observation{ID: "obs-trip", Op: factory.OpTripwire, Item: id, LeaseItem: id, Epoch: 1, At: r.now,
+			Evidence: json.RawMessage(`{"harness":"claude","path":"x"}`)})
+		late(factory.Observation{ID: "obs-refused", Op: factory.OpRefused, Item: "remote-1", LeaseItem: id, Epoch: 1, At: r.now,
+			Evidence: json.RawMessage(`{"harness":"claude","rule":"outside-scope"}`)})
+		r.now = r.now.Add(16 * time.Minute)
+		r.story("anchors the log", factory.StoryFile{})
+		lines := r.lines()
+		if len(lines) != 4 {
+			t.Fatalf("%d log lines, want 4", len(lines))
+		}
+		ok(r, "classify by observation ID", func(f *factory.Factory) error { return f.ClassifyObservation("bob", lines[0].ID, "tp") })
+		s := r.state()
+		var anchor factory.Anchor
+		refused := 0
+		for _, e := range s.Events {
+			switch e.Operation {
+			case factory.OpObserveAnchor:
+				if err := json.Unmarshal([]byte(e.Evidence), &anchor); err != nil {
+					t.Fatal(err)
+				}
+			case factory.OpRefused:
+				if e.Subject == id && strings.Contains(e.Evidence, `"late":true`) {
+					refused++
+				}
+			}
+		}
+		if anchor.Line != 4 || anchor.Hash != lines[3].Hash || anchor.Totals[factory.OpSessionSeen] != 1 || anchor.Totals[factory.OpTripwire] != 1 {
+			t.Fatalf("anchor: %+v", anchor)
+		}
+		if refused != 1 {
+			t.Fatalf("%d late refused on %s in the chain, want 1", refused, id)
 		}
 	})
 

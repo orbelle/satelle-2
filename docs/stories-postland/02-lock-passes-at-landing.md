@@ -6,7 +6,7 @@ As an owner, I want the next candidate to be selected, merged and tested while a
 stations, but to land only while fewer than unproven landed candidates are unfinished, so that a long deploy does not
 stop the train and landed, unproven work stays bounded.
 
-SPEC 25.5 (the train lock, unproven).
+SPEC 26.5 (the train lock, unproven).
 
 ## Acceptance criteria
 

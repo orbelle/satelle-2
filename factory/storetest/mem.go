@@ -23,6 +23,7 @@ type MemStore struct {
 	mu     sync.Mutex
 	events []factory.Event
 	state  []byte // the sealed state, without events
+	obs    []factory.ObsLine
 }
 
 // NewMemStore is an empty store.
@@ -127,4 +128,53 @@ func firstName(s factory.State) string {
 		return name
 	}
 	return ""
+}
+
+func (m *MemStore) ObservationTail() (uint64, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.obs) == 0 {
+		return 0, "", nil
+	}
+	last := m.obs[len(m.obs)-1]
+	return last.N, last.Hash, nil
+}
+
+func (m *MemStore) ScanObservations(match factory.ObsMatch, fn func(factory.ObsLine) bool) error {
+	m.mu.Lock()
+	lines := slices.Clone(m.obs)
+	m.mu.Unlock()
+	for _, o := range lines {
+		if match.Matches(o) && !fn(o) {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (m *MemStore) AppendObservation(line factory.ObsLine, match factory.ObsMatch, dup func(factory.ObsLine) bool) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state == nil {
+		return false, errNoLedger
+	}
+	for _, o := range m.obs {
+		if dup != nil && match.Matches(o) && dup(o) {
+			return false, nil
+		}
+		if o.ID == line.ID {
+			return false, fmt.Errorf("memstore: observation %s is already line %d", o.ID, o.N)
+		}
+	}
+	var n uint64
+	var hash string
+	if len(m.obs) > 0 {
+		n, hash = m.obs[len(m.obs)-1].N, m.obs[len(m.obs)-1].Hash
+	}
+	next, _, err := factory.NextObsLine(line, n, hash)
+	if err != nil {
+		return false, err
+	}
+	m.obs = append(m.obs, next)
+	return true, nil
 }

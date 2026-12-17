@@ -6,7 +6,7 @@ As an owner, I want a post-land station to ask a person for an act only a person
 with a one-time code, and to record the answer with its receipt or a decline, so that a person's act after the merge
 has a form the workflow waits for.
 
-SPEC 25.4 (the request, the answer) and 25.6.
+SPEC 26.4 (the request, the answer) and 26.6.
 
 ## Acceptance criteria
 

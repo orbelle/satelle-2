@@ -114,9 +114,14 @@ func (e HookEvidence) Shortfalls() []string {
 // recorded in the chain before the log and those in the log count alike.
 // A log that cannot be read is a shortfall (Err), never missing evidence.
 func (s *State) Evidence(harness string) HookEvidence {
-	ev := HookEvidence{Harness: harness}
 	obs, err := s.Observations(OpClassify, OpHookRun, OpWouldRefuse, OpRefused)
+	ev := s.EvidenceOf(obs, harness)
 	ev.Err = err
+	return ev
+}
+
+func (s *State) EvidenceOf(obs []Observed, harness string) HookEvidence {
+	ev := HookEvidence{Harness: harness}
 	classes := map[string]string{}
 	for _, e := range obs {
 		if e.Operation == OpClassify {
@@ -164,19 +169,33 @@ func (s *State) Evidence(harness string) HookEvidence {
 // already enforcing under the applied policy is not promoted again. One
 // diagnostic per harness names every shortfall and its count.
 func CheckHookPromotion(s *State, proc kernel.Process) kernel.Diagnostics {
+	if s == nil {
+		return CheckHookPromotionFrom(nil, nil, proc)
+	}
+	return CheckHookPromotionFrom(s.Policy, s.Evidence, proc)
+}
+
+func PromotesHooks(applied *AppliedPolicy, proc kernel.Process) bool {
+	for _, h := range promotedHarnesses(proc) {
+		if HookMode(proc, h) == kernel.Enforce && appliedHookMode(applied, h) != kernel.Enforce {
+			return true
+		}
+	}
+	return false
+}
+
+func CheckHookPromotionFrom(applied *AppliedPolicy, evidence func(harness string) HookEvidence, proc kernel.Process) kernel.Diagnostics {
 	var out kernel.Diagnostics
 	for _, h := range promotedHarnesses(proc) {
 		if HookMode(proc, h) != kernel.Enforce {
 			continue
 		}
-		var ev HookEvidence
-		if s != nil {
-			if appliedHookMode(s.Policy, h) == kernel.Enforce {
+		ev := HookEvidence{Harness: h}
+		if evidence != nil {
+			if appliedHookMode(applied, h) == kernel.Enforce {
 				continue
 			}
-			ev = s.Evidence(h)
-		} else {
-			ev = HookEvidence{Harness: h}
+			ev = evidence(h)
 		}
 		short := ev.Shortfalls()
 		if len(short) == 0 {

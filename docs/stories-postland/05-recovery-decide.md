@@ -6,7 +6,7 @@ As an owner, I want a failed deploy routed to decide to ask a person, with the o
 raise a follow-up or revert, so that a failure whose cause needs judgement waits for a person and nothing is
 silently done.
 
-SPEC 25.3 (route decide) and 25.5 (a decide recovery keeps its unproven place).
+SPEC 26.3 (route decide) and 26.5 (a decide recovery keeps its unproven place).
 
 ## Acceptance criteria
 
