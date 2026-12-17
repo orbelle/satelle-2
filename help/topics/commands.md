@@ -123,8 +123,10 @@ Setup
                                                    (satelle, satelled), user service (satelle.service,
                                                    satelle-sync.service, satelle-sync.timer, satelle-follow.service),
                                                    global hook entry and autoMode line, cache and state directory,
-                                                   each registered 1.x factory's sync state and each checkout with 1.x
-                                                   hook files, and changes nothing (--json: one object). Without
+                                                   each registered 1.x factory's sync state, each factory satelle
+                                                   migrate repo would refuse as not convertible (its own process has
+                                                   no Satelle 2 counterpart) and each checkout with 1.x hook files,
+                                                   and changes nothing (--json: one object). Without
                                                    --plan it refuses (exit 2) before any change while a 1.x factory
                                                    has unsynced changes, naming it and the 1.x ledger push that syncs
                                                    it; otherwise it stops and removes the services, removes only the
@@ -134,19 +136,31 @@ Setup
                                                    checkout's 1.x hooks (allow, and print satelle migrate repo) and
                                                    moves ~/.satelle to $XDG_DATA_HOME/satelle/1x-archive/STAMP/ with
                                                    record.json. Never deletes the state. Refused under an item's lease
-    satelle migrate repo [--plan] [--json] [--v1-bin PATH] [DIR]
+    satelle migrate repo [--plan] [--json] [--v1-bin PATH] [--accept-loss KINDS] [DIR]
                                                    turn a repository governed by Satelle 1.x into a Satelle 2 factory.
-                                                   --plan prints the substrate it would write (workflows, gates,
-                                                   members and their commands, constitutions carried from the 1.x
-                                                   principles, a draft per open 1.x story in .satelle/stories/inbox/),
-                                                   the 1.x files it would remove (the 1.x .satelle/, hook files, a
-                                                   member's own .satelle/) and what it cannot convert with the reason;
-                                                   changes nothing. Without --plan it commits the change on a branch
-                                                   satelle-2-migration-STAMP in a separate worktree, pushes it and
-                                                   opens a pull request (gh for GitHub, az for Azure DevOps), and the
-                                                   same in each member with 1.x files; it never writes the default
-                                                   branch. 1.x stories are read with --v1-bin, a 1.x satelle on PATH,
-                                                   or the binary and state satelle migrate host archived
+                                                   --plan first states, per member, how many workflows, queues,
+                                                   skills, scripts and tests of the factory's own (not byte-identical
+                                                   to a file a 1.x pack recorded in packs.toml or 1.x init shipped)
+                                                   would be removed with no Satelle 2 counterpart, and whether
+                                                   applying is refused; then the substrate it would write (workflows,
+                                                   gates, members and the commands the 1.x factory declared, with a
+                                                   command inferred from go.mod, Cargo.toml, package.json, Makefile
+                                                   or pyproject.toml shown only as a commented-out suggestion, never
+                                                   written), constitutions carried from the 1.x principles, a draft
+                                                   per open 1.x story in .satelle/stories/inbox/), the 1.x files it
+                                                   would remove, each file of the factory's own process, and what it
+                                                   cannot convert with the reason; changes nothing. Without --plan it
+                                                   refuses (exit 2), changing and pushing nothing, while that own
+                                                   process holds a kind --accept-loss (comma-separated: workflows,
+                                                   queues, skills, scripts, tests) does not name, printing the counts
+                                                   and the command that lists them. Otherwise it commits the change on
+                                                   a branch satelle-2-migration-STAMP in a separate worktree, pushes
+                                                   it and opens a pull request (gh for GitHub, az for Azure DevOps)
+                                                   whose description lists every accepted file under "Removed with no
+                                                   Satelle 2 counterpart", and the same in each member with 1.x files;
+                                                   it never writes the default branch. 1.x stories and the files 1.x
+                                                   init shipped are read with --v1-bin, a 1.x satelle on PATH, or the
+                                                   binary and state satelle migrate host archived
     satelle validate [--rev REV] [--plan | --json] check policy files (working tree, or a commit) and print posture;
                                                    --json prints the diagnostics as JSON (exit 2 on an error);
                                                    --plan also previews each item migration policy apply would make

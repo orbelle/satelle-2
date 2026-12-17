@@ -38,7 +38,7 @@ func TestRepoPlanPrintsSubstrateRemovalsAndUnconvertedAC4(t *testing.T) {
 	contains(t, "plan", text,
 		"self   https://github.com/acme/acme-factory.git   main main   default workflow substrate",
 		"app   https://github.com/acme/app.git   main main   default workflow delivery",
-		"test = go test -race -count=1 ./...   (from go.mod)", "vet = go vet ./...", "validate = satelle validate --rev HEAD", "land = sh {scripts}/land.sh",
+		"# test = \"go test -race -count=1 ./...\"   (suggested from go.mod; not written to satelle.toml", "# vet = \"go vet ./...\"", "validate = satelle validate --rev HEAD", "land = sh {scripts}/land.sh",
 		".satelle/satelle.toml", ".satelle/workflows/delivery.toml", ".satelle/workflows/substrate.toml", ".satelle/gates.toml", ".satelle/agents.toml",
 		".satelle/constitution.md   the factory constitution, carried from the 1.x principles (2)",
 		".satelle/members/app/constitution.md", ".satelle/principles/start-small.md", ".satelle/principles/app-tests.md",
@@ -59,7 +59,7 @@ func TestRepoPlanPrintsSubstrateRemovalsAndUnconvertedAC4(t *testing.T) {
 	for _, w := range append(p.Write, p.Stories...) {
 		files[w.Path] = string(w.Body)
 	}
-	contains(t, "satelle.toml", files[".satelle/satelle.toml"], "name = \"acme-factory\"", "[members.app]", "default_workflow = \"delivery\"", "test = \"go test -race -count=1 ./...\"")
+	contains(t, "satelle.toml", files[".satelle/satelle.toml"], "name = \"acme-factory\"", "[members.app]", "default_workflow = \"delivery\"")
 	contains(t, "constitution", files[".satelle/constitution.md"], "title = \"acme-factory\"", "The control repository of the acme factory.", "Start small (principles/start-small.md): Each story is the smallest change")
 	contains(t, "member constitution", files[".satelle/members/app/constitution.md"], "summary = \"Order-zero context for app, a Go service.\"", "app is a Go module.")
 	for path, body := range files {
@@ -80,7 +80,7 @@ func TestRepoPlanPrintsSubstrateRemovalsAndUnconvertedAC4(t *testing.T) {
 	}
 
 	project := filepath.Join(t.TempDir(), ".satelle")
-	for path, body := range files {
+	for path, body := range withSuggested(p) {
 		writeFile(t, filepath.Join(filepath.Dir(project), path), body)
 	}
 	pol, err := policy.Load(filepath.Dir(project), "")
@@ -109,8 +109,9 @@ func TestRepoRefusesARepositoryNotOnSatelle1AC4(t *testing.T) {
 	}
 }
 
-func TestRepoApplyBranchPullRequestAndStoryDraftsAC5(t *testing.T) {
+func TestRepoApplyBranchPullRequestAndStoryDraftsAC3AC5(t *testing.T) {
 	f := newFixture(t)
+	f.packShipped()
 	writeFile(t, filepath.Join(f.root, "stories.json"), storiesJSON)
 	bareMain := runGit(t, f.root, "-C", filepath.Join(f.remotes, "acme-factory.git"), "rev-parse", "main")
 	localMain := runGit(t, f.control, "rev-parse", "main")
@@ -118,6 +119,9 @@ func TestRepoApplyBranchPullRequestAndStoryDraftsAC5(t *testing.T) {
 	p, err := m.Plan()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(p.Loss) != 0 || len(p.Refused) != 0 || p.Refusal() != nil {
+		t.Fatalf("AC3: a pack-shipped process counted as the factory's own: %+v", p.Loss)
 	}
 	before := tree(t, f.control, f.app)
 	var out bytes.Buffer
@@ -171,15 +175,15 @@ func TestRepoPlanSingleRepositoryValidatesAC4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Members) != 1 || p.Members[0].Name != "self" || p.Members[0].Workflow != "delivery" || p.Members[0].Commands["test"] != "go test -race -count=1 ./..." || p.Members[0].Commands["land"] == "" {
+	if len(p.Members) != 1 || p.Members[0].Name != "self" || p.Members[0].Workflow != "delivery" || p.Members[0].Suggest["test"] != "go test -race -count=1 ./..." || p.Members[0].Commands["test"] != "" || p.Members[0].Commands["land"] == "" {
 		t.Fatalf("members: %+v", p.Members)
 	}
 	var out bytes.Buffer
 	p.Print(&out)
 	contains(t, "plan", out.String(), ".satelle/satelle.toml\n", ".claude/settings.json: 2 1.x hook entries removed", "open 1.x stories: no Satelle 1.x binary")
 	dir := t.TempDir()
-	for _, w := range p.Write {
-		writeFile(t, filepath.Join(dir, w.Path), string(w.Body))
+	for path, body := range withSuggested(p) {
+		writeFile(t, filepath.Join(dir, path), body)
 	}
 	pol, err := policy.Load(dir, "")
 	if err != nil {
@@ -250,7 +254,7 @@ func TestRepoWithoutVetDeclaresNoVetGateAC4AC7(t *testing.T) {
 					t.Fatalf("vet is required of members without it:\n%s\n%s", files[".satelle/gates.toml"], files[".satelle/workflows/delivery.toml"])
 				}
 				dir := t.TempDir()
-				for path, body := range files {
+				for path, body := range withSuggested(p) {
 					writeFile(t, filepath.Join(dir, path), body)
 				}
 				pol, err := policy.Load(dir, "")
@@ -277,8 +281,8 @@ func TestRepoMixedLanguageFactoryKeepsVetOffDeliveryAC7(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, w := range p.Write {
-		writeFile(t, filepath.Join(dir, w.Path), string(w.Body))
+	for path, body := range withSuggested(p) {
+		writeFile(t, filepath.Join(dir, path), body)
 	}
 	pol, err := policy.Load(dir, "")
 	if err != nil {
@@ -288,9 +292,30 @@ func TestRepoMixedLanguageFactoryKeepsVetOffDeliveryAC7(t *testing.T) {
 	if ds := pol.Diagnose(auth); ds.HasErrors() {
 		t.Fatalf("the mixed-language substrate does not validate: %v", ds.Errors())
 	}
-	if pol.Members["app"].Commands["vet"] == "" {
-		t.Fatalf("the Go member lost its vet command: %+v", pol.Members["app"].Commands)
+	if p.Members[1].Name != "app" || p.Members[1].Suggest["vet"] == "" || p.Members[1].Commands["vet"] != "" {
+		t.Fatalf("the Go member's vet command is not a suggestion only: %+v", p.Members[1])
 	}
+}
+
+func withSuggested(p *RepoPlan) map[string]string {
+	files := map[string]string{}
+	for _, w := range p.Write {
+		files[w.Path] = string(w.Body)
+	}
+	members := make([]Member, len(p.Members))
+	for i, m := range p.Members {
+		cmds := map[string]string{}
+		for k, v := range m.Suggest {
+			cmds[k] = v
+		}
+		for k, v := range m.Commands {
+			cmds[k] = v
+		}
+		m.Commands = cmds
+		members[i] = m
+	}
+	files[".satelle/satelle.toml"] = settingsTOML(p.Name, members)
+	return files
 }
 
 func slicesContains(s []string, v string) bool {

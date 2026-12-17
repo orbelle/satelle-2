@@ -103,14 +103,13 @@ func TestEveryPackAndEveryWrittenCombinationValidatesOnItsBinaryAC1(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, u := range plan.Unconverted {
-				if strings.HasSuffix(u.What, ".commands.test") {
-					t.Fatalf("the fixture leaves a member without a test command: %+v", u)
-				}
-			}
 			repo := emptyRepo(t, dir, "written")
 			for _, w := range plan.Write {
-				writeFile(t, filepath.Join(repo, w.Path), string(w.Body))
+				body := string(w.Body)
+				if w.Path == ".satelle/satelle.toml" {
+					body = withSuggestedTests(t, plan, body)
+				}
+				writeFile(t, filepath.Join(repo, w.Path), body)
 			}
 			expectClean(t, c, repo, combo.name, "validate")
 			commit(t, repo, "the substrate migrate repo writes")
@@ -121,4 +120,23 @@ func TestEveryPackAndEveryWrittenCombinationValidatesOnItsBinaryAC1(t *testing.T
 			expectClean(t, c, repo, combo.name+" (its own validate command)", validate[1:]...)
 		})
 	}
+}
+
+func withSuggestedTests(t *testing.T, plan *migrate.RepoPlan, settings string) string {
+	t.Helper()
+	for _, m := range plan.Members {
+		if _, declared := m.Commands["test"]; declared || m.Workflow != "delivery" {
+			continue
+		}
+		suggested, ok := m.Suggest["test"]
+		if !ok {
+			t.Fatalf("member %s has no test command and the plan suggests none", m.Name)
+		}
+		header := "[members." + m.Name + ".commands]\n"
+		if !strings.Contains(settings, header) {
+			t.Fatalf("satelle.toml has no %q table:\n%s", header, settings)
+		}
+		settings = strings.Replace(settings, header, header+"test = \""+suggested+"\"\n", 1)
+	}
+	return settings
 }
