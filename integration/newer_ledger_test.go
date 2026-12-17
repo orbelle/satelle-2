@@ -140,7 +140,16 @@ func ledgerContent(t *testing.T, runtime string) string {
 func TestAC1AC4UpdateVersionAndHelpNeverOpenANewerLedger(t *testing.T) {
 	c := newCLI(t)
 	outside := testutil.TempDir(t)
-	for _, l := range newerLedgers(t, c) {
+	repo, runtime := fileFactory(t)
+	path := filepath.Join(runtime, "state.json")
+	b := mustRead(t, path)
+	unknown := strings.Replace(b, `{"Schema":3,`, `{"Schema":3,"Workflow":"delivery",`, 1)
+	if unknown == b {
+		t.Fatalf("the file store fixture does not start with schema 3: %.40s", b)
+	}
+	writeFile(t, path, unknown)
+	ledgers := append(newerLedgers(t, c), newerLedger{"file unknown field", repo, runtime, `json: unknown field "Workflow"`})
+	for _, l := range ledgers {
 		before := runtimeFiles(t, l.runtime)
 		for _, args := range [][]string{{"update"}, {"version"}, {"help"}, {"help", "commands"}} {
 			code, out, errOut := c.exec(l.repo, "", nil, args...)
