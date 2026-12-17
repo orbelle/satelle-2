@@ -376,6 +376,31 @@ as the landing identity under branch protection and closes the story pull reques
 the tested sha and tree before moving the stories to done. No person approves or merges. The id4me pack's land
 command does the same on Azure DevOps.
 
+With post-land stations (SPEC 25) the release workflow continues after land, and the delivery workflow's stories
+wait at landed until the last of them passes:
+
+    # workflows/release.toml, post-land stations
+    release = { gates = ["release-approve"], action = "land", command = "land", unproven = 1, next = "deploy" }
+    deploy = { action = "run", command = "deploy", environment = "fly-satelle-dev", rounds = 1,
+               recover = "deploy-failed", next = "break-glass" }
+    break-glass = { action = "request", policy = "break-glass", environment = "azure-prd",
+                    act = "Run scripts/breakglass/{candidate}.sh from main at {sha} with your one-time code.",
+                    receipt = "the run's id from the break-glass log", verify = "breakglass-verify",
+                    expires = "24h", rounds = 2, recover = "break-glass-failed", next = "done" }
+    deploy-failed = { action = "recover", route = "follow-up", next = "done" }
+    break-glass-failed = { action = "recover", route = "decide", policy = "post-land-failure", rounds = 2, next = "done" }
+    done = { terminal = true }
+
+    # workflows/delivery.toml
+    approved = { wait = "candidate", next = "landed" }
+    landed = { wait = "landed", return = "code", next = "done" }
+
+    # requests.toml
+    break-glass = { mode = "person", role = "operator", version = 1 }
+    post-land-failure = { mode = "decision", role = "operator", version = 1 }
+
+A recovery route is decide, follow-up or revert; a request's receipt is evidence, never the one-time code.
+
 ### A.7 The tui frame (section 16)
 
 The screen, from this frame:
