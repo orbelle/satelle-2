@@ -47,7 +47,6 @@ type CheckResult struct {
 	Excluded   map[string]string `json:"excluded,omitempty"`
 	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
 	Deferred   []Finding         `json:"deferred,omitempty"`
-	FollowUp   string            `json:"follow_up,omitempty"`
 	// Members are the item revisions a release candidate's revision merged
 	// (story -> approved revision): its evidence binds both.
 	Members map[string]string `json:"members,omitempty"`
@@ -121,9 +120,8 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 }
 
 func (f *Factory) recordGates(before *State, id string, given []CheckResult, reviews bool) error {
-	// recordReview writes the follow-up story into a result: each attempt
-	// starts from the results given (a stale-head retry, transact), and the
-	// caller gets them as the last attempt left them.
+	// Each attempt starts from the results given (a stale-head retry,
+	// transact), and the caller gets them as the last attempt left them.
 	var results []CheckResult
 	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
@@ -216,6 +214,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		// Every failed obligation whose mode is enforce, check or review, in
 		// station order: the station settles once, with all their findings.
 		var enforced []map[string]any
+		resultEvents := make([]uint64, len(results))
 		for i := range results {
 			r := &results[i]
 			// The event that carries this obligation's verdict: recorded
@@ -223,13 +222,14 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
 				var err error
-				if resultEvent, err = s.recordReview(it, r, !pending, f.now()); err != nil {
+				if resultEvent, err = s.recordReview(it, r, f.now()); err != nil {
 					return err
 				}
 			} else {
 				s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
 				resultEvent = s.Sequence
 			}
+			resultEvents[i] = resultEvent
 			if pending {
 				// Use the first wait event's clock so a replica can fold the same bound.
 				if r.Result == "wait" && wait.Since.IsZero() {
@@ -281,6 +281,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 			it.Git.Presented = nil
 		}
 		if len(enforced) > 0 {
+			enforced = withDeferred(enforced, results, resultEvents)
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
 		if approver := approvedBy(results); approver != "" {
@@ -304,6 +305,35 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		return nil
 	}
 	return err
+}
+
+// withDeferred adds each review gate's deferred findings to the failed
+// obligations a station settles with: a story that has not landed fixes
+// them in its own rework, so they return with it and no follow-up is
+// raised for them. A gate that passed with deferred findings is listed
+// with them, marked deferred.
+func withDeferred(failed []map[string]any, results []CheckResult, resultEvents []uint64) []map[string]any {
+	for i, r := range results {
+		if len(r.Deferred) == 0 {
+			continue
+		}
+		listed := false
+		for _, f := range failed {
+			if f["gate"] == r.Gate {
+				findings, _ := f["findings"].([]Finding)
+				f["findings"] = append(slices.Clone(findings), r.Deferred...)
+				listed = true
+			}
+		}
+		if !listed {
+			failed = append(failed, map[string]any{
+				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result": r.Result, "result_event": resultEvents[i],
+				"output": r.Output, "policy": r.Policy, "revision": r.Revision, "mode": r.Mode,
+				"findings": slices.Clone(r.Deferred), "deferred": true,
+			})
+		}
+	}
+	return failed
 }
 
 // Unchanged reports whether w and o are the same wait with the same start:

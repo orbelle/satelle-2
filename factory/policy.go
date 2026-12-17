@@ -357,8 +357,9 @@ func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch stri
 }
 
 // RecordLanding records the revision a land station merged and moves the
-// item onto the following apply station. A lease, when there is one, stays
-// at the same epoch. Until the driver performs this station, a person with
+// item onto the following apply station, raising the follow-ups its
+// reviews deferred (raiseFollowUps) from the landed revision. A lease,
+// when there is one, stays at the same epoch. Until the driver performs this station, a person with
 // role owner may land with no lease. rev is the merge sha, a commit id.
 // The caller (cmd/) has already required that rev contain the reviewed
 // revision; the ledger stays Git-free and records the sha it is given.
@@ -397,7 +398,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 

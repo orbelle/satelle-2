@@ -139,7 +139,7 @@ func (f *Factory) RecordReviews(before *State, id string, results []CheckResult)
 // recordReview records one review gate's result and returns the sequence of
 // the gate.result event that carries its verdict: the event it records, or,
 // for a reused verdict, the earlier event that recorded it.
-func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time) (uint64, error) {
+func (s *State) recordReview(it *Item, r *CheckResult, now time.Time) (uint64, error) {
 	p, ok := s.ReviewPresentation(it.ID)
 	if !ok || r.Presented != p.Seq {
 		return 0, errChanged
@@ -194,14 +194,6 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 			return 0, fmt.Errorf("gate %s: the weakening report has findings, so the approval needs a second reviewer; %d approved", r.Gate, len(approvers))
 		}
 	}
-	if final && len(r.Deferred) > 0 {
-		st := reviewFollowUp(s.Policy.Shapes[it.Kind], it, r)
-		child, err := s.raiseStory("satelle", st, it.Workflow)
-		if err != nil {
-			return 0, err
-		}
-		r.FollowUp = child.ID
-	}
 	reused := judge != nil
 	for _, a := range r.Reviews {
 		if (a.Result == "pass" || a.Result == "reject") && !a.Reused {
@@ -250,9 +242,94 @@ func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (ui
 	return 0, false
 }
 
+// FollowUp is one deferred finding a story's passing reviews reported
+// since its last return, with every gate and reviewer that reported it:
+// two reviewers reporting the same rubric ID at the same location are one
+// follow-up.
+type FollowUp struct {
+	Finding   Finding
+	Round     int
+	Gates     []string
+	Reviewers []string
+}
+
+// PendingFollowUps is what id's reviews deferred to follow-up work and
+// what its landing raises: each distinct deferred finding (rubric ID and
+// location) of a passing review gate recorded since the item's last
+// return, in the order first reported. A rejected review's findings
+// return with the story instead, and a return discards what earlier
+// reviews deferred: the rework is reviewed again.
+func (s *State) PendingFollowUps(id string) []FollowUp {
+	from := 0
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		if e := s.Events[i]; e.Subject == id && e.Operation == OpReturn {
+			from = i + 1
+			break
+		}
+	}
+	var out []FollowUp
+	index := map[string]int{}
+	for _, e := range s.Events[from:] {
+		if e.Subject != id || e.Operation != OpGateResult {
+			continue
+		}
+		var r CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &r) != nil || (r.Kind != "judge" && r.Kind != "approval") || r.Result != "pass" {
+			continue
+		}
+		for _, a := range r.Reviews {
+			if a.Result != "pass" && a.Result != "reject" {
+				continue
+			}
+			for _, f := range a.Findings {
+				if !Deferred(r.Round, f) {
+					continue
+				}
+				key := f.ID + "\x00" + f.Location
+				n, ok := index[key]
+				if !ok {
+					n = len(out)
+					index[key] = n
+					out = append(out, FollowUp{Finding: f, Round: r.Round})
+				}
+				if !slices.Contains(out[n].Gates, r.Gate) {
+					out[n].Gates = append(out[n].Gates, r.Gate)
+				}
+				if a.Agent != "" && !slices.Contains(out[n].Reviewers, a.Agent) {
+					out[n].Reviewers = append(out[n].Reviewers, a.Agent)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// OpFollowUp records a follow-up story raised for a deferred review finding
+// of a story that landed: the parent, the landed revision, the finding, its
+// reviewers and the story raised.
+const OpFollowUp = "review.follow-up"
+
+// raiseFollowUps raises one story per pending follow-up of it, which landed
+// at revision, in the transaction that records the landing. A story that
+// never lands (cancelled, or on a workflow that does not land) raises none:
+// its findings stay on its gate results.
+func (s *State) raiseFollowUps(it *Item, revision string) error {
+	for _, fu := range s.PendingFollowUps(it.ID) {
+		child, err := s.raiseStory("satelle", reviewFollowUp(s.Policy.Shapes[it.Kind], it, revision, fu), it.Workflow)
+		if err != nil {
+			return err
+		}
+		s.record("satelle", OpFollowUp, it.ID, it.Station, mustJSON(map[string]any{
+			"story": child.ID, "revision": revision, "finding": fu.Finding, "round": fu.Round,
+			"gates": fu.Gates, "reviewers": fu.Reviewers}))
+	}
+	return nil
+}
+
 // Use the applied headings and the same section parser and placement as
 // ordinary intake. Parent AC references are text; the child gets its own IDs.
-func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
+func reviewFollowUp(shape kernel.Shape, it *Item, revision string, fu FollowUp) StoryFile {
+	f := fu.Finding
 	var body strings.Builder
 	for _, section := range shape.Sections {
 		if section.Required && kernel.SectionField(section.Heading) != kernel.SectionField(shape.Criteria) {
@@ -260,17 +337,15 @@ func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
 			break
 		}
 	}
-	fmt.Fprintf(&body, "As a maintainer, I want to address unchanged findings from %s at %s (round %d), so that they are resolved independently.\n",
-		it.ID, r.Revision, r.Round)
+	fmt.Fprintf(&body, "As a maintainer, I want the finding %s at %s resolved, which %s reported in review of %s (round %d, gate %s), so that what %s landed at %s carries no deferred finding.\n",
+		f.ID, f.Location, strings.Join(fu.Reviewers, " and "), it.ID, fu.Round, strings.Join(fu.Gates, ", "), it.ID, revision)
 	if shape.Criteria != "" {
 		fmt.Fprintf(&body, "\n## %s\n", shape.Criteria)
 	}
-	for i, f := range r.Deferred {
-		fmt.Fprintf(&body, "%d. Given %s (%s, %s), when checked, then resolve %s: %s\n",
-			i+1, f.Location, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
-	}
+	fmt.Fprintf(&body, "1. Given %s at %s (%s, %s), when checked, then resolve %s: %s\n",
+		f.Location, revision, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
 	text := strings.TrimSpace(body.String())
-	return StoryFile{Title: "Follow up " + it.ID + " review: " + r.Gate, Origin: "review",
+	return StoryFile{Title: "Follow up " + it.ID + " review: " + f.ID + " at " + f.Location, Origin: "review",
 		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags,
 		Body: text, Sections: parseSections(text)}
 }
