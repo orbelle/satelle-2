@@ -113,6 +113,9 @@ func initProject(root string) error {
 // initBlocked explains why init refused: what the existing .satelle/ holds
 // and what to do about it. init never writes into an existing .satelle/.
 func initBlocked(root, project string) error {
+	if l := findLegacy(project, "init"); l != nil {
+		return refused(l)
+	}
 	where := project
 	if filepath.Dir(project) != root {
 		where = project + " (above this directory)"
@@ -133,11 +136,14 @@ func initBlocked(root, project string) error {
 			return fmt.Errorf("%s belongs to an existing factory and this checkout has already joined its hub (.satelle/hub.local.toml), so init made no changes; check this host with satelle factory doctor", where)
 		}
 		if tracked(filepath.Dir(project), filepath.Join(project, "satelle.toml")) {
-			return fmt.Errorf(`%s is an existing factory's control checkout on a new host (satelle.toml is tracked; there is no ledger here), so init made no changes: init creates a new factory with a new ledger.
-To prepare this host for the factory:
-  1. satelle login URL   (or satelle hub join URL --token-file FILE): join the factory's hub
-  2. satelle factory setup --clone   member checkouts and harness rules; it prints what is left for a person
-  3. satelle factory doctor   checks the host`, where)
+			return fmt.Errorf(`%s is an existing factory's control checkout on a new host (satelle.toml is tracked; there is no ledger here), so init made no changes: init creates a new factory with a new ledger and a new satelle.toml.
+Either path, by which is true:
+  Join the existing hub (the factory already runs elsewhere):
+    1. satelle login URL   (or satelle hub join URL --token-file FILE): join the factory's hub
+    2. satelle factory setup --clone   member checkouts and harness rules; it prints what is left for a person
+    3. satelle factory doctor   checks the host
+  First host (no ledger exists anywhere yet: moved from Satelle 1.x, or authored on a branch):
+    1. satelle init --first-ledger   creates the factory's first ledger here from the tracked substrate, you as owner, and prints the next commands`, where)
 		}
 	}
 	var held []string

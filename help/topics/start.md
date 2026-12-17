@@ -118,9 +118,48 @@ no-process-route (nothing may change .satelle/ through policy-validate and an ap
 substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
 (no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
 
+FIRST HOST OF A FACTORY WHOSE SUBSTRATE IS ALREADY TRACKED
+
+A factory whose Satelle 2 substrate was written and reviewed before any ledger existed (moved from Satelle 1.x, or
+authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and names
+both paths: join the existing hub (satelle login URL, then satelle factory setup), or, on the factory's first host,
+satelle init --first-ledger. In the control checkout, in this order:
+
+    git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
+    satelle validate --rev HEAD             # the substrate is valid as committed
+    satelle init --first-ledger             # the ledger of the factory satelle.toml names, you as owner; no tracked file changes
+    # run each principal grant it prints: the roles its stations and approval gates need
+    satelle validate --rev HEAD --plan      # against those grants
+    satelle policy apply main               # the first apply
+    satelle factory setup --clone           # member checkouts and harness rules
+    satelle factory doctor                  # every check passes before this host claims a story
+
+init --first-ledger writes only the ignored runtime/. It refuses (exit 2) and names what exists where the factory
+already has a ledger or hub: a runtime/ ledger in this checkout or the repository's main worktree, a joined hub
+(.satelle/hub.local.toml) or hub = in satelle.toml. One factory never gets a second ledger.
+
+MOVING FROM SATELLE 1.x
+
+A Satelle 1.x .satelle/ (its satelle.toml has [workflows], [hook], [board] or [repo] and no name) is not a Satelle 2
+install. satelle init and satelle factory setup refuse it (exit 2) and satelle factory doctor fails (exit 1); each
+changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
+.cursor/ and .agents/. Satelle never removes them for you. In this order:
+
+    satelle factory doctor                  # lists what to archive or remove
+    mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
+    git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
+    # edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
+    # write the Satelle 2 substrate on a branch (MECHANISM 2 and 4, satelle validate --rev HEAD) and merge it to main
+    satelle init --first-ledger             # then the commands it prints (above)
+
+With no Satelle 2 substrate to bring, run plain satelle init after the archive instead (a new factory, MECHANISM 1).
+While satelle on PATH is still 1.x, satelle factory doctor's binary check warns which commands would reach it (the
+harness hooks without a pin, check gates whose member command runs satelle) and what pins them: satelle install
+--harness claude --binary PATH, and Satelle 2 named by absolute path in those commands or first on satelle serve's PATH.
+
 STATUS IN THIS BUILD
 
-Built: init, validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
+Built: init (and init --first-ledger), validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
 install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
 --observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
