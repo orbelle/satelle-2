@@ -99,13 +99,9 @@ Setup
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
-<<<<<<< HEAD
-    satelle policy apply REV [--branch B]          least role orchestrator (SATELLE_ITEM at its apply station); with
-                                                   no item, a person with role owner records REV (the branch tip).
-=======
     satelle policy apply REV [--branch B] [--when-clear]
-                                                   a person with role owner records REV (the control branch tip).
->>>>>>> origin/main
+                                                   least role orchestrator (SATELLE_ITEM at its apply station); with
+                                                   no item, a person with role owner records REV (the branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
                                                    Until the driver performs that station, role orchestrator (an

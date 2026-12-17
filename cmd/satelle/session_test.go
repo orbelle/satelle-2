@@ -255,3 +255,20 @@ func TestAC3ALeasedAgentSessionActsAsItsLeaseHolder(t *testing.T) {
 		}
 	}
 }
+
+func TestAC3PolicyApplyCancelInAnAgentSessionIsNeverTheHostsPerson(t *testing.T) {
+	f, _, g := orchestratedRepo(t)
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv(principalEnv, "")
+	before := sequence(t, f)
+	if err := cancelPendingApply(g, "stale"); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "no declared principal") {
+		t.Fatalf("no declared principal: %v", err)
+	}
+	t.Setenv(principalEnv, "orc")
+	if err := cancelPendingApply(g, "stale"); err == nil || !strings.Contains(err.Error(), "role owner") || errors.Is(err, factory.ErrNoPendingApply) {
+		t.Fatalf("orchestrator: %v", err)
+	}
+	if after := sequence(t, f); after != before {
+		t.Fatalf("refusals wrote %d events", after-before)
+	}
+}
