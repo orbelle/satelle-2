@@ -22,6 +22,9 @@ type Harness struct {
 	TamperEvent func(t *testing.T, store factory.LedgerStore, seq uint64)
 	// TamperState changes the stored sealed state behind the store's back.
 	TamperState func(t *testing.T, store factory.LedgerStore)
+	// TamperManifest changes item id's digest in the stored state's
+	// manifest behind the store's back, leaving the item and the seal.
+	TamperManifest func(t *testing.T, store factory.LedgerStore, id string)
 	// Cached runs the store behind a factory.CachedLedger in the parity
 	// suite, its cache dropped before every command.
 	Cached bool
@@ -328,6 +331,32 @@ func Contract(t *testing.T, h Harness) {
 		}
 		if err := grant("cy")(f); err == nil {
 			t.Fatal("a command committed onto a changed state")
+		}
+	})
+
+	// AC3, AC5: a stored manifest changed outside Satelle fails its seal on
+	// load, naming the item whose digest no longer matches.
+	t.Run("a changed manifest fails its seal on load", func(t *testing.T) {
+		store := h.New(t)
+		f := genesis(t, store)
+		flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+			Stations: map[string]kernel.Station{"code": {Role: "developer", Task: "code", Next: "done"}, "done": {Terminal: true}}}
+		if _, err := f.ApplyPolicy("bob", "", policy(process(map[string]kernel.Member{"self": {}}, flow), revA)); err != nil {
+			t.Fatal(err)
+		}
+		story, err := f.NewStory("bob", factory.StoryFile{Title: "one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := load(t, store).Manifest[story.ID]; !ok {
+			t.Fatalf("the story %s is not in the manifest", story.ID)
+		}
+		h.TamperManifest(t, store, story.ID)
+		if _, err := factory.Load(store); err == nil || !strings.Contains(err.Error(), story.ID) {
+			t.Fatalf("a changed manifest loaded: %v", err)
+		}
+		if err := grant("cy")(f); err == nil {
+			t.Fatal("a command committed onto a changed manifest")
 		}
 	})
 

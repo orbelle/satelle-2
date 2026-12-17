@@ -130,16 +130,18 @@ func checkCommitSeal(state *State, head string) error {
 func VerifyOnto(head Head, events []Event) error { return verifyOnto(head, events) }
 
 // CheckSealed checks that a stored state is bound to head: it carries no
-// events, the head's sequence and an integrity digest of its content bound
-// to the head's hash (SPEC 22.4 decision 4).
+// events, the head's sequence and a seal bound to the head's hash, checked
+// as a commit checks it: under seal 2 its stored manifest against its items
+// and the seal over its header and that manifest (SPEC 22.4 decision 4).
 func CheckSealed(head Head, s *State) error {
 	switch {
 	case s == nil || len(s.Events) != 0:
 		return errors.New("the sealed state is stored with its events")
 	case s.Sequence != head.Seq:
 		return fmt.Errorf("the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
-	case s.Integrity == "" || s.Integrity != integrityAt(s, head.Hash):
-		return fmt.Errorf("the state's integrity digest does not match its content bound to head %d", head.Seq)
+	}
+	if err := checkCommitSeal(s, head.Hash); err != nil {
+		return fmt.Errorf("the state's seal does not match its content bound to head %d: %w", head.Seq, err)
 	}
 	return nil
 }

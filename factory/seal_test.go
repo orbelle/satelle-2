@@ -254,6 +254,62 @@ func TestTamperingIsRefusedUnderEitherSeal(t *testing.T) {
 	}
 }
 
+// AC3, AC5: CheckSealed, which a hosted store runs on its head row when it
+// loads a factory, refuses a seal 2 state whose stored manifest was changed,
+// emptied, dropped or extended, an unknown seal and a nil item, naming the
+// item whose digest no longer matches.
+func TestCheckSealedRefusesATamperedManifest(t *testing.T) {
+	x := newLeaseFixture(t)
+	full := x.state()
+	head := HeadOf(full.Events)
+	item := x.ids[0]
+	stored := func() *State {
+		b, err := json.Marshal(sealedState(full))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s State
+		if err := json.Unmarshal(b, &s); err != nil {
+			t.Fatal(err)
+		}
+		return &s
+	}
+	if err := CheckSealed(head, stored()); err != nil {
+		t.Fatalf("the untouched head row: %v", err)
+	}
+	cases := map[string]struct {
+		alter func(*State)
+		names string
+	}{
+		"manifest item digest": {func(s *State) {
+			e := s.Manifest[item]
+			e.Item = hexSum([]byte("other"))
+			s.Manifest[item] = e
+		}, item},
+		"manifest stub digest": {func(s *State) {
+			e := s.Manifest[item]
+			e.Stub = hexSum([]byte("other"))
+			s.Manifest[item] = e
+		}, item},
+		"manifest entry added":   {func(s *State) { s.Manifest["sto_zzz"] = ItemDigests{Item: "x", Stub: "y"} }, "sto_zzz"},
+		"manifest entry removed": {func(s *State) { delete(s.Manifest, item) }, item},
+		"manifest emptied":       {func(s *State) { s.Manifest = Manifest{} }, ""},
+		"manifest dropped":       {func(s *State) { s.Manifest = nil }, ""},
+		"unknown seal":           {func(s *State) { s.Seal = 7 }, "seal 7"},
+		"seal 1 claimed":         {func(s *State) { s.Seal = 0 }, ""},
+		"nil item":               {func(s *State) { s.Items[item] = nil }, item},
+		"item field":             {func(s *State) { s.Items[item].Fields["title"] = "uno" }, item},
+	}
+	for name, c := range cases {
+		s := stored()
+		c.alter(s)
+		err := CheckSealed(head, s)
+		if err == nil || c.names != "" && !strings.Contains(err.Error(), c.names) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
 // AC4: VerifyPartial accepts a subset of items and stubs of the others
 // against the header, manifest and seal, and refuses each kind of change.
 func TestVerifyPartial(t *testing.T) {
