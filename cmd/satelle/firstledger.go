@@ -167,7 +167,7 @@ func initFirstLedger(root string) error {
 	}
 	fmt.Printf("Created the first ledger of factory %q at %s from the substrate at %s: ledger schema %d, hub %s, owner %s (person: %s). No tracked file changed.\n",
 		s.Name, runtimeDir, short(p.Revision), state.Schema, state.HubID, owner.Name, strings.Join(factory.OwnerRoles, ", "))
-	if exec.Command("git", "-C", control, "check-ignore", "-q", "--", filepath.Join(runtimeDir, "state.json")).Run() != nil {
+	if exec.Command("git", "-C", control, "check-ignore", "-q", "--", filepath.Join(runtimeDir, factory.LedgerDB)).Run() != nil {
 		fmt.Println("warning: Git does not ignore .satelle/runtime/; add /runtime/ to .satelle/.gitignore in a process story, so the ledger is never committed")
 	}
 	fmt.Println("This host is the factory's hub until the owner seeds the ledger at a hub URL (satelle hub seed URL).")
@@ -228,11 +228,8 @@ func joinedHub(project string) string {
 	return fmt.Sprintf("the checkout at %s has joined the factory's hub %s (%s), so its ledger is there", filepath.Dir(project), url, path)
 }
 
-// holdsLedger reports whether runtime directory dir holds a local ledger
-// (state.json) or a joined replica (replica/, or .previous mid-publish),
-// rather than only machine files such as hook-binary.
 func holdsLedger(dir string) bool {
-	for _, name := range []string{"state.json", "replica", ".previous"} {
+	for _, name := range []string{factory.LedgerDB, "state.json", "replica", ".previous"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return true
 		}

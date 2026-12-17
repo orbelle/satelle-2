@@ -57,6 +57,7 @@ type factoryPages struct {
 	slug   string
 	poll   time.Duration
 	index  *frame.Index
+	chain  chainChecks
 }
 
 func (p *factoryPages) prime(logger interface{ Printf(string, ...any) }) {
@@ -70,6 +71,7 @@ func (p *factoryPages) prime(logger interface{ Printf(string, ...any) }) {
 	p.index.Sync(s, time.Now())
 	logger.Printf("factory pages: snapshot verified at sequence %d in %s, story index built in %s", s.Sequence,
 		loaded.Round(time.Millisecond), (time.Since(began) - loaded).Round(time.Millisecond))
+	logger.Printf("factory pages: full chain check: %s", p.verifyChain(time.Now()).Line())
 }
 
 func (p *factoryPages) resolve() (string, *factory.State, string, error) {
@@ -212,7 +214,7 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug, s, cause, stale, err := p.resolveStale()
-	if stale != nil && !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/stories") {
+	if stale != nil && !servesStale(r.URL.Path) {
 		err = stale
 	}
 	if err != nil {
@@ -251,9 +253,32 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.stories(w, r, slug, s, principal, stale)
 	case "head":
 		p.head(w, r, s)
+	case "ledger":
+		p.ledgerPage(w, r, slug, s, stale)
+	case "ledger/verify":
+		p.verifyNow(w, r, slug, s, stale)
+	case "ledger.jsonl":
+		p.export(w, r, s)
 	default:
-		http.NotFound(w, r)
+		id, sub, ok := storyPage(page)
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case sub == "events":
+			p.itemEvents(w, r, slug, s, id)
+		default:
+			p.item(w, slug, s, id)
+		}
 	}
+}
+
+func servesStale(path string) bool {
+	_, page, _ := strings.Cut(strings.TrimPrefix(path, web.FactoriesPath+"/"), "/")
+	switch strings.TrimSuffix(page, "/") {
+	case "stories", "ledger", "ledger/verify":
+		return true
+	}
+	return false
 }
 
 func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State) {

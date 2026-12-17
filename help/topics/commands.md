@@ -111,6 +111,13 @@ Setup
                                                    service, lingering). Refused under an item's lease. Exits 1 when a
                                                    step failed, 2 when one needs a person or the doctor fails, else
                                                    0; a second run reports each finished step as already done
+    satelle ledger migrate --to sqlite             move this factory's ledger from runtime/state.json (the file
+                                                   store) to runtime/ledger.db: every event and the sealed state in
+                                                   one transaction under the store lock, the imported head checked
+                                                   against the file's, state.json kept as state.json.migrated. Until
+                                                   it runs every command keeps the file store and prints a notice
+                                                   naming it. Refused while a satelle serve holds the factory's
+                                                   serve.lock, and under an item's lease
     satelle migrate host [--plan] [--json] [--v1-bin PATH]
                                                    move this host off Satelle 1.x. --plan lists every 1.x binary
                                                    (satelle, satelled), user service (satelle.service,

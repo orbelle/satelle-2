@@ -2,15 +2,12 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -20,145 +17,6 @@ import (
 )
 
 const showUsage = "usage: satelle show ITEM [--json]"
-
-// showItem is what satelle show prints of one ledger item: its state and
-// route, any hold, its gate results, the evidence blobs its events cite
-// and, for a release candidate or a request, what only they carry.
-type showItem struct {
-	ID        string               `json:"id"`
-	Kind      string               `json:"kind"`
-	Title     string               `json:"title"`
-	Member    string               `json:"member"`
-	Workflow  string               `json:"workflow"`
-	State     string               `json:"state"`
-	Station   string               `json:"station"`
-	Route     []string             `json:"route"`
-	Category  string               `json:"category,omitempty"`
-	Tags      []string             `json:"tags,omitempty"`
-	Risk      string               `json:"risk,omitempty"`
-	Criteria  []factory.Criterion  `json:"criteria,omitempty"`
-	Revision  string               `json:"revision,omitempty"`
-	Branch    string               `json:"branch,omitempty"`
-	Pushed    string               `json:"pushed,omitempty"`
-	Lease     *showLease           `json:"lease,omitempty"`
-	Waiting   string               `json:"waiting,omitempty"`
-	Pending   *frame.Pending       `json:"pending_apply,omitempty"`
-	Hold      *showHold            `json:"hold"`
-	Gates     []showGate           `json:"gates"`
-	Evidence  []showEvidence       `json:"evidence"`
-	CarriedBy string               `json:"carried_by,omitempty"`
-	Candidate *showCandidate       `json:"candidate,omitempty"`
-	Request   *showRequest         `json:"request,omitempty"`
-	Assessed  []factory.Assessment `json:"assessments,omitempty"`
-	Held      string               `json:"held,omitempty"`
-	Digest    string               `json:"digest,omitempty"`
-}
-
-type showLease struct {
-	Owner   string `json:"owner"`
-	Epoch   uint64 `json:"epoch"`
-	Until   string `json:"until"`
-	Session string `json:"session,omitempty"`
-	Live    bool   `json:"live"`
-}
-
-type showHold struct {
-	Station    string `json:"station"`
-	Obligation string `json:"obligation"`
-	Reason     string `json:"reason"`
-	Role       string `json:"role,omitempty"`
-	Recovery   string `json:"recovery"`
-	Evidence   string `json:"evidence,omitempty"`
-}
-
-type showGate struct {
-	Seq      uint64            `json:"seq"`
-	Station  string            `json:"station"`
-	Gate     string            `json:"gate"`
-	Kind     string            `json:"kind"`
-	Mode     string            `json:"mode"`
-	Result   string            `json:"result"`
-	Revision string            `json:"revision,omitempty"`
-	Cause    string            `json:"cause,omitempty"`
-	Findings []factory.Finding `json:"findings"`
-	Output   string            `json:"output,omitempty"`
-}
-
-// showEvidence is one blob digest an event of the item cites; Local says
-// whether this machine holds the blob.
-type showEvidence struct {
-	Seq     uint64 `json:"seq"`
-	Op      string `json:"op"`
-	Station string `json:"station,omitempty"`
-	Digest  string `json:"digest"`
-	Local   bool   `json:"local"`
-}
-
-type showCandidate struct {
-	Base      string            `json:"base,omitempty"`
-	Revision  string            `json:"revision,omitempty"`
-	Branch    string            `json:"branch,omitempty"`
-	Stories   []showMember      `json:"stories"`
-	Extracted []string          `json:"extracted"`
-	Refs      map[string]string `json:"refs"`
-	Passed    []showPass        `json:"passed"`
-	Failed    string            `json:"failed,omitempty"`
-	// Probes are the isolation probes recorded for the failed revision;
-	// Probe is the one waiting for the gate slot now.
-	Probes []factory.TrainProbe `json:"probes,omitempty"`
-	Probe  *showProbe           `json:"probe,omitempty"`
-	Land   showLand             `json:"land"`
-}
-
-// showProbe is the isolation probe a candidate waits on: the story it
-// rebuilds without, when its wait began and how long it has waited and,
-// once starved, who holds the gate slot.
-type showProbe struct {
-	Without string `json:"without"`
-	Since   string `json:"since"`
-	Waited  string `json:"waited"`
-	Starved bool   `json:"starved,omitempty"`
-	Holder  string `json:"holder,omitempty"`
-}
-
-type showMember struct {
-	ID       string `json:"id"`
-	Approved string `json:"approved"`
-}
-
-type showPass struct {
-	Station  string `json:"station"`
-	Revision string `json:"revision"`
-	Policy   string `json:"policy"`
-	// Current: the pass is of the candidate's revision under the applied
-	// policy, so it still counts toward landing.
-	Current bool `json:"current"`
-}
-
-// showLand is the candidate's land status: landed, failed (the last land
-// attempt failed) or pending, with the land command's output blob and,
-// when this machine holds it, its text.
-type showLand struct {
-	Status   string `json:"status"`
-	Revision string `json:"revision,omitempty"`
-	Seq      uint64 `json:"seq,omitempty"`
-	Why      string `json:"why,omitempty"`
-	Repaired bool   `json:"repaired,omitempty"`
-	Output   string `json:"output,omitempty"`
-	Text     string `json:"text,omitempty"`
-}
-
-type showRequest struct {
-	Kind       string   `json:"kind"`
-	Question   string   `json:"question"`
-	Status     string   `json:"status"`
-	Role       string   `json:"role,omitempty"`
-	Item       string   `json:"item,omitempty"`
-	Asker      string   `json:"asker,omitempty"`
-	Options    []string `json:"options,omitempty"`
-	Answer     string   `json:"answer,omitempty"`
-	AnsweredBy string   `json:"answered_by,omitempty"`
-}
 
 // showCommand is satelle show ITEM [--json]: one item's full state from the
 // ledger (a joined replica refreshes first), never a write.
@@ -202,145 +60,8 @@ func showCommand(args []string, g globals) error {
 	return nil
 }
 
-var blobRef = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
-
-// buildShow folds item id of s. blob reads a blob this machine holds.
-func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]byte, error)) (showItem, error) {
-	it := s.Items[id]
-	if it == nil {
-		return showItem{}, fmt.Errorf("no item %q in the ledger (satelle status lists the items)", id)
-	}
-	if it.Stubbed() {
-		st := it.Stub()
-		return showItem{ID: st.ID, Kind: st.Kind, Title: st.Title, State: st.Finished, Station: st.Station, Route: []string{},
-			Gates: []showGate{}, Evidence: []showEvidence{}, Held: "stub", Digest: it.HeldDigest()}, nil
-	}
-	local := func(sum string) bool {
-		_, err := blob(sum)
-		return err == nil
-	}
-	v := showItem{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
-		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria, Revision: it.Revision,
-		Gates: []showGate{}, Evidence: []showEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
-	if it.Done && it.Route != nil {
-		v.Route = it.Route
-	} else if flow, ok := s.Policy.Workflow(it.Workflow); ok {
-		v.Route = factory.Route(flow)
-	}
-	if it.Git != nil {
-		v.Branch, v.Pushed = it.Git.Branch, it.Git.Pushed
-	}
-	if l := it.Lease; l != nil {
-		v.Lease = &showLease{Owner: l.Owner, Epoch: l.Epoch, Until: time.UnixMilli(l.Until).UTC().Format(time.RFC3339),
-			Session: l.Session, Live: l.Until > now.UnixMilli()}
-	}
-	if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-		v.Waiting = w.Reason()
-	}
-	if h := it.Hold; h != nil {
-		v.Hold = &showHold{Station: h.Station, Obligation: h.Obligation, Reason: frame.HoldReason(h), Role: h.Role,
-			Recovery: factory.HoldRecovery(it), Evidence: h.Evidence}
-	}
-	v.State = frame.StateOf(s, it, now)
-	if it.Station != "" && !it.Done && !it.Cancelled {
-		v.Pending = frame.PendingOf(s, now)
-	}
-	seen := map[string]bool{}
-	for _, e := range s.ItemEvents(it.ID) {
-		if e.Operation == factory.OpGateResult {
-			var r factory.CheckResult
-			if json.Unmarshal([]byte(e.Evidence), &r) == nil {
-				findings := r.Findings
-				if findings == nil {
-					findings = []factory.Finding{}
-				}
-				v.Gates = append(v.Gates, showGate{Seq: e.Sequence, Station: e.Station, Gate: r.Gate, Kind: r.Kind,
-					Mode: string(r.Mode), Result: r.Result, Revision: r.Revision, Cause: r.Cause, Findings: findings, Output: r.Output})
-			}
-		}
-		for _, sum := range blobRef.FindAllString(e.Evidence, -1) {
-			if !seen[sum] {
-				seen[sum] = true
-				v.Evidence = append(v.Evidence, showEvidence{Seq: e.Sequence, Op: e.Operation, Station: e.Station, Digest: sum, Local: local(sum)})
-			}
-		}
-	}
-	v.Assessed = s.Assessments(it.ID)
-	if it.Train != nil {
-		v.Candidate = showTrain(s, it, now, blob)
-	}
-	if a := it.Andon; a != nil {
-		r := &showRequest{Kind: a.Kind, Question: a.Question, Status: a.Status, Role: a.Role, Item: a.Item,
-			Asker: a.Asker, Answer: a.Answer, AnsweredBy: a.AnsweredBy}
-		for _, o := range a.Options {
-			r.Options = append(r.Options, o.ID)
-		}
-		v.Request = r
-	}
-	return v, nil
-}
-
-func showTrain(s *factory.State, it *factory.Item, now time.Time, blob func(string) ([]byte, error)) *showCandidate {
-	t := it.Train
-	c := &showCandidate{Base: t.Base, Revision: t.Revision, Branch: t.Branch, Stories: []showMember{},
-		Extracted: append([]string{}, t.Extracted...), Refs: map[string]string{}, Passed: []showPass{}, Failed: t.Failed,
-		Probes: t.ProbesOf()}
-	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
-		c.Probe = &showProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
-			Waited: now.Sub(w.Since).Round(time.Second).String()}
-		if t.Starved != nil {
-			c.Probe.Starved, c.Probe.Holder = true, t.Starved.Holder
-		}
-	}
-	for _, id := range t.Stories {
-		c.Stories = append(c.Stories, showMember{ID: id, Approved: t.Revisions[id]})
-	}
-	for ref, rev := range t.Refs {
-		c.Refs[ref] = rev
-	}
-	policy := ""
-	if s.Policy != nil {
-		policy = s.Policy.Revision
-	}
-	for station, p := range t.Passed {
-		c.Passed = append(c.Passed, showPass{Station: station, Revision: p.Revision, Policy: p.Policy,
-			Current: t.PassedOn(station, policy)})
-	}
-	sort.Slice(c.Passed, func(i, j int) bool { return c.Passed[i].Station < c.Passed[j].Station })
-	c.Land = showLand{Status: "pending"}
-	events := s.ItemEvents(it.ID)
-	for i := len(events) - 1; i >= 0; i-- {
-		e := events[i]
-		if e.Operation != factory.OpTrainStep {
-			continue
-		}
-		var step struct {
-			Step, Cause, Why, Evidence, Revision string
-			Repaired                             bool
-		}
-		if json.Unmarshal([]byte(e.Evidence), &step) != nil {
-			continue
-		}
-		if step.Step != factory.StepLanded && !(step.Step == factory.StepFailed && step.Cause == "land") {
-			continue
-		}
-		c.Land = showLand{Status: "failed", Revision: step.Revision, Seq: e.Sequence, Why: step.Why,
-			Repaired: step.Repaired, Output: step.Evidence}
-		if step.Step == factory.StepLanded {
-			c.Land.Status = "landed"
-		}
-		if step.Evidence != "" {
-			if data, err := blob(step.Evidence); err == nil {
-				c.Land.Text = string(data)
-			}
-		}
-		break
-	}
-	if t.Landed != "" {
-		c.Land.Status, c.Land.Revision = "landed", t.Landed
-	}
-	return c
+func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]byte, error)) (frame.Item, error) {
+	return frame.ItemOf(s, id, now, blob)
 }
 
 // plain keeps ledger text out of terminal control sequences; multi keeps
@@ -357,7 +78,7 @@ func plain(s string, multi bool) string {
 	}, s)
 }
 
-func writeShow(w io.Writer, v showItem) {
+func writeShow(w io.Writer, v frame.Item) {
 	p := func(format string, a ...any) {
 		for i, x := range a {
 			if s, ok := x.(string); ok {
