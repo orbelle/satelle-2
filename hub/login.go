@@ -169,7 +169,50 @@ type Login struct {
 	Timeout time.Duration
 	// Host labels the grant (hub grants ls shows it); the hostname when empty.
 	Host string
+	// Progress receives the wait's messages: when it starts, that the
+	// browser must run on this machine and the time limit; with Remind,
+	// the time left once a minute. Nil writes nothing.
+	Progress io.Writer
+	// Remind adds the once-a-minute lines; the CLI sets it only when
+	// stderr is a terminal.
+	Remind bool
+	// Clock times the reminders; the real clock when nil.
+	Clock Clock
 }
+
+// Clock is the time source of the sign-in wait's reminders.
+type Clock interface {
+	Now() time.Time
+	// Ticker returns a channel that receives every d, and its stop.
+	Ticker(d time.Duration) (<-chan time.Time, func())
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// ShortDuration renders d without trailing zero units: 5m, 90s, 1h30m.
+func ShortDuration(d time.Duration) string {
+	if d >= time.Second {
+		d = d.Round(time.Second)
+	}
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// ErrSignInCancelled is a sign-in wait ended by its context (Ctrl-C).
+var ErrSignInCancelled = errors.New("sign-in cancelled")
 
 func randomString() (string, error) {
 	var b [32]byte
@@ -294,17 +337,9 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	wait, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	var res callbackResult
-	select {
-	case res = <-cb.done:
-	case <-wait.Done():
-		if ctx.Err() != nil {
-			return Credential{}, fmt.Errorf("sign-in not completed: %w", ctx.Err())
-		}
-		return Credential{}, fmt.Errorf("sign-in not completed: the browser did not reach this machine's loopback callback within %s; "+
-			"to sign in from a machine whose browser is elsewhere, run satelle login %s --device", timeout, HubURL(l.Hub))
+	res, err := l.wait(ctx, cb.done, timeout, ln.Addr().String())
+	if err != nil {
+		return Credential{}, err
 	}
 	if res.err != nil {
 		return Credential{}, res.err
@@ -314,6 +349,53 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 		host, _ = os.Hostname()
 	}
 	return exchange(ctx, c, d, res.code, verifier, redirect, host)
+}
+
+// wait waits for the loopback callback, at most timeout. It tells Progress
+// that the browser must run on this machine and the time limit, and with
+// Remind the time left once a minute.
+func (l Login) wait(ctx context.Context, done <-chan callbackResult, timeout time.Duration, callback string) (callbackResult, error) {
+	clock := l.Clock
+	if clock == nil {
+		clock = realClock{}
+	}
+	say := func(format string, args ...any) {
+		if l.Progress != nil {
+			fmt.Fprintf(l.Progress, format, args...)
+		}
+	}
+	// The deadline and the ticker are fixed before the start message, so a
+	// reader that acts on that message (a clock moved on) cannot shift them.
+	deadline := clock.Now().Add(timeout)
+	var tick <-chan time.Time
+	if l.Remind && l.Progress != nil {
+		c, stop := clock.Ticker(time.Minute)
+		defer stop()
+		tick = c
+	}
+	say("Waiting for the browser: it must run on this machine, as sign-in returns to %s.\n"+
+		"Waiting up to %s; press Ctrl-C to cancel.\n", callback, ShortDuration(timeout))
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		select {
+		case res := <-done:
+			return res, nil
+		case <-tick:
+			if left := deadline.Sub(clock.Now()); left > 0 {
+				say("Still waiting for the browser: %s left.\n", ShortDuration(left))
+			}
+		case <-wait.Done():
+			if err := ctx.Err(); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return callbackResult{}, ErrSignInCancelled
+				}
+				return callbackResult{}, fmt.Errorf("sign-in not completed: %w", err)
+			}
+			return callbackResult{}, fmt.Errorf("sign-in not completed within %s: no browser reached this machine; "+
+				"use satelle login %s --device if the browser is elsewhere", ShortDuration(timeout), HubURL(l.Hub))
+		}
+	}
 }
 
 // shutdownLoopback stops the loopback listener gracefully: it lets an
