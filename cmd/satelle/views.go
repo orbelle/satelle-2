@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -25,6 +26,7 @@ type storyView struct {
 	Cancelled                           bool
 	Hold                                *factory.Hold  `json:",omitempty"`
 	Lease                               *factory.Lease `json:",omitempty"`
+	Held                                string         `json:",omitempty"`
 }
 
 type candidateView struct {
@@ -40,11 +42,18 @@ func report(s *factory.State) any {
 		return map[string]any{"Blank": true, "Sequence": s.Sequence}
 	}
 	if s.Config.Substrate == factory.Workflows {
-		return map[string]any{"Factory": s.Config.Name, "Sequence": s.Sequence, "Items": s.Items}
+		out := map[string]any{"Factory": s.Config.Name, "Sequence": s.Sequence, "Items": s.Items}
+		if held := stubs(s); len(held) > 0 {
+			out["Stubs"] = held
+		}
+		return out
 	}
 	stories := make(map[string]storyView, len(s.Items))
 	for id, it := range s.Items {
-		stories[id] = storyView{it.Repo, it.Station, it.Revision, it.ApprovedBy, it.Cancelled, it.Hold, it.Lease}
+		stories[id] = storyView{it.Repo, it.Station, it.Revision, it.ApprovedBy, it.Cancelled, it.Hold, it.Lease, ""}
+		if it.Stubbed() {
+			stories[id] = storyView{Station: it.Station, Cancelled: it.Cancelled, Held: "hub"}
+		}
 	}
 	candidates := make(map[string]candidateView, len(s.Candidates))
 	for id, c := range s.Candidates {
@@ -54,4 +63,22 @@ func report(s *factory.State) any {
 		"Factory": s.Config.Name, "Sequence": s.Sequence, "Stories": stories,
 		"Goals": s.Goals, "Requests": s.Requests, "Candidates": candidates,
 	}
+}
+
+func stubs(s *factory.State) []string {
+	var out []string
+	for id, it := range s.Items {
+		if it.Stubbed() {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func rawNote(s *factory.State) string {
+	if !s.Reduced() {
+		return ""
+	}
+	return "satelle: this replica holds the active set: finished items are stubs and only held events are kept; satelle status --raw --hub URL prints the hub's full state"
 }

@@ -70,8 +70,9 @@ type Reconcile struct {
 // hides that check station, or one before it, from a later policy's
 // reconciliation (changedOnTheWay).
 func (s *State) LastPresentation(id string) (Presentation, bool) {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpPresent {
 			continue
 		}
@@ -189,7 +190,7 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 			c.Station = to
 			it = &c
 		}
-		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy}
+		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy, reduced: s.reduced}
 		r, ok, err := PlanReconcile(view, id, now, prior)
 		if err != nil {
 			return nil, err
@@ -204,8 +205,9 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 // reconciled reports whether the ledger records a reconciliation
 // route-back of the presentation seq under policy.
 func (s *State) reconciled(id string, seq uint64, policy string) bool {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpReturn {
 			continue
 		}
@@ -387,7 +389,7 @@ func (f *Factory) Return(actor, id, to, why string) error {
 		}
 		if it.Hold != nil {
 			return fmt.Errorf("%w: %s is held at %s for %s; %s", ErrReturn, id, it.Hold.Station, it.Hold.Obligation,
-				cmpOr(it.Hold.Recovery, "its own recovery releases it"))
+				cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
 		if it.Lease != nil && it.Lease.Until > f.now().UnixMilli() {
 			return fmt.Errorf("%w: %s holds a live lease (epoch %d, %s); return it once the lease ends", ErrReturn, id, it.Lease.Epoch, it.Lease.Owner)

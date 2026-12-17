@@ -46,7 +46,7 @@ func factoryTrainRepo(t *testing.T) *trainFixture {
 			"[members.app.commands]\nintegration = \"sh {scripts}/check.sh\"\nland = \"sh {scripts}/land.sh {sha} {main} {remote}\"\n", "git@example.com:me/app.git"),
 		".satelle/gates.toml":              "[gates]\nintegration = { kind = \"check\", command = \"integration\", timeout = \"5m\", mode = \"enforce\" }\n",
 		".satelle/workflows/delivery.toml": "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
-		".satelle/workflows/release.toml":  string(release),
+		".satelle/workflows/release.toml":  withoutPublish(t, string(release)),
 		".satelle/scripts/land.sh":         string(script),
 		".satelle/scripts/check.sh":        trainCheck,
 	}

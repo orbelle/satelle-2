@@ -3,6 +3,7 @@ package factory
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -132,5 +133,26 @@ func TestAC2HeldStoryFilesFindsOnlyFilesStillHoldingTheirStory(t *testing.T) {
 	}
 	if err := files[0].Remove(repo); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAC1RaisedStoryOfAnActiveStoryOnAReducedHistoryIsAsOnTheFullChain(t *testing.T) {
+	f := storyFilesFactory(t, nil)
+	st, err := ParseStory([]byte("+++\ntitle = \"Named\"\nworkflow = \"delivery\"\ncategory = \"feature\"\n+++\n## Description\nnamed.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("bob", st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reduced := Reduce(s)
+	full, held := s.RaisedStory(s.Items[r.ID], kernel.Shape{}), reduced.RaisedStory(reduced.Items[r.ID], kernel.Shape{})
+	if full.Workflow != "delivery" || !reflect.DeepEqual(held, full) {
+		t.Fatalf("AC1: reduced %+v, full %+v", held, full)
 	}
 }

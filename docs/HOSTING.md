@@ -203,8 +203,11 @@ volume satelle-dev refuses to start unless both `SATELLE_DEV_OWNER_EMAIL` and
   version 1. Label your build with the OCI `source` and `revision` of
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
-- **Version:** `satelle-hub.version` in `.version`, which is also stamped into
-  the binary as `main.Version`; `satelle-dev.version` for the server.
+- **Version:** `satelle-hub.version` in `.version` holds the line
+  (`MAJOR.MINOR`); the image, built without Git history, stamps
+  `MAJOR.MINOR.0-dev` as `main.Version`, while `make build` and published
+  releases stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering);
+  `satelle-dev.version` for the server.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-dev.Dockerfile`
   (also `scratch`, plus the builder's CA roots at
@@ -323,6 +326,7 @@ which it never reads:
 | Name | Kind | Meaning |
 |---|---|---|
 | `SATELLE_DEV_BASE_URL` | Setting | Public HTTPS origin; the issuer and resource (`<base>/v1`) derive from it |
+| `SATELLE_DEV_SITE_URL` | Setting (optional) | The public site's origin, linked from the signed-out page at `/`. Checked like `SATELLE_DEV_BASE_URL` (HTTPS unless loopback, no path, query, fragment or userinfo); a malformed value stops satelle-dev. Unset, no site link is shown |
 | `SATELLE_DEV_OIDC_ISSUER` | Setting | Upstream OpenID Connect issuer; endpoints and keys come from its discovery document |
 | `SATELLE_DEV_OIDC_CLIENT_ID` | Setting | satelle-dev's own client at the provider, redirect URI `<base>/auth/callback` |
 | `SATELLE_DEV_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
@@ -464,6 +468,34 @@ In token-file mode no other environment variables or secrets are read by the hub
   satelle-dev's optional `SATELLE_DEV_DATABASE_URL` (sign-in mode).
 - Principal bearer tokens are **not** environment variables; they live on
   `/data/authority/tokens/` and on each client machine.
+
+#### The GitHub App (designed, SPEC 24; not built)
+
+A workspace's GitHub integration (SPEC 24, docs/stories-integrations/) uses
+one App, satelle-2, registered by the owner. None of these is read by the
+server until docs/stories-integrations/03 lands; without them the
+integrations page says the App is not configured and `POST /github/webhook`
+answers 503.
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `SATELLE_DEV_GITHUB_APP_ID` | Setting | The App's id |
+| `SATELLE_DEV_GITHUB_APP_SLUG` | Setting | The App's slug, used only for the install URL |
+| `SATELLE_DEV_GITHUB_APP_CLIENT_ID` | Setting | The App's OAuth client id, for the installer check |
+| `SATELLE_DEV_GITHUB_APP_PRIVATE_KEY` | **Secret** | The App's private key (PEM); signs a JWT per call; never stored, logged or returned |
+| `SATELLE_DEV_GITHUB_APP_CLIENT_SECRET` | **Secret** | Exchanges the install flow's code for a user token used once and dropped |
+| `SATELLE_DEV_GITHUB_WEBHOOK_SECRET` | **Secret** | HMAC key of every delivery; a second value may be set during a rotation |
+| `SATELLE_DEV_GITHUB_EVENT_RETENTION` | Setting (Go duration, default `720h`) | How long a processed delivery's raw body is kept |
+
+The secrets are generated straight into Infisical, owned by satelle-2-infra,
+and staged to the server's app like the other secrets; they are never in the
+database, the ledger or this repository. The App's settings at GitHub
+(permissions Issues read and write, Checks read and write, Metadata read;
+events issues and repository; webhook `<base>/github/webhook`; callback
+`<base>/integrations/github/installed` with user authorization during
+installation) are the owner's to set, and move with the base at the apex
+move (SPEC 23, C17). The names take the `SATELLE_SERVER_` prefix with the
+other settings (infra-06).
 
 ### Resource needs
 
