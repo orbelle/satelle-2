@@ -26,10 +26,16 @@ the acting principal's grant and roles authorise, and the kernel moves items (th
 13. [10-import-1x-stories.md](10-import-1x-stories.md): the owner imports a 1.x project's stories into a factory once.
 
 Later, not in these stories: park, unpark and cancel from the web (the hub commands exist; a web-only story adds
-the forms); a person's note on an item (open question 3 below); the 1.x blog; intake rules from forge events; the
+the forms); a person's note on an item (open question 3 below); the 1.x blog; intake rules from forge events
+(designed in SPEC 24, docs/stories-integrations/); the
 site's own factory workflow is a process item (SPEC section 13), not a story here.
 
 No story changes the live satelle-server (version 1).
+
+**The hosted unit is a workspace** (SPEC 24.3, decision 25): before each of 01c and 02 to 09 is raised, edit its
+paths, tool names and words as 24.3 lists (/f to /w, list_factories to list_workspaces, the factory argument to
+workspace, SATELLE_DEV_FACTORY to SATELLE_DEV_WORKSPACE). A workspace is one factory at the server; nothing here
+becomes a grouping. Integrations and their page /w/<slug>/integrations are docs/stories-integrations/.
 
 The cut-over from 1.x (SPEC 23, docs/stories-cutover/) orders these stories among its steps: the site and its
 answers to 1.x's public paths (01, 01b and cutover 08) before the apex moves; 10's import after cutover 06 has
