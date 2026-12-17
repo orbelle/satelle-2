@@ -158,6 +158,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
 			}
+			if q := e.story.Queue; q != "" {
+				body = append(body, "    queued: "+q)
+			}
 		}
 		if more > 0 {
 			body = append(body, fmt.Sprintf("  +%d more queued (satelle story list)", more))
@@ -409,6 +412,9 @@ func detail(s frame.Story, width int) []string {
 	}
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)
+	}
+	if s.Queue != "" {
+		lines = append(lines, wrap("Queued: "+s.Queue, width)...)
 	}
 	if h := s.Hold; h != nil {
 		kind := "needs attention"

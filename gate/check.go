@@ -178,6 +178,9 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if err != nil || len(results) == 0 {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := f.RecordChecks(s, id, results); err != nil {
 		return nil, err
 	}

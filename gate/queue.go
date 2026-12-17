@@ -60,6 +60,17 @@ func PriorityOf(ctx context.Context) Priority {
 	return p
 }
 
+type queuedKey struct{}
+
+func WithQueued(ctx context.Context, queued func()) context.Context {
+	return context.WithValue(ctx, queuedKey{}, queued)
+}
+
+func queuedOf(ctx context.Context) func() {
+	fn, _ := ctx.Value(queuedKey{}).(func())
+	return fn
+}
+
 // Ticket is one waiter's request for the slot: its class and, for a waiter
 // that retries (a check suite on the next sweep), a key that keeps its place
 // for QueueKeep after it gives up. An empty key keeps no place.
@@ -196,6 +207,9 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	if err != nil {
 		file.Close()
 		return nil, err
+	}
+	if queued := queuedOf(ctx); queued != nil {
+		queued()
 	}
 	for {
 		// Checked before every attempt: a select whose poll and

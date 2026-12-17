@@ -98,5 +98,8 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	fr := frame.Build(s, set)
 	fr.Driver = cachedDriverBuild(s, project)
 	fr.Reload = appliedReload(s, project)
+	if pool := appliedPool(s, project); pool != nil {
+		frame.Dispatch(&fr, s, *pool, time.Now())
+	}
 	return fr, nil
 }

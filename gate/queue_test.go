@@ -554,3 +554,60 @@ func TestWithSlotDirIsolatesSlotsWithinAProcess(t *testing.T) {
 		t.Fatalf("LockPath = %q, %v: the process scope moved", path, err)
 	}
 }
+
+func TestAC4QueuedSuitesKeepArrivalOrderBehindTheTrain(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	held, err := Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcquireTicket(t.Context(), Ticket{Key: "sto_a@rev"}, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("AC4: the first suite's wait: %v, want %v", err, ErrQueueWait)
+	}
+	queued := make(chan string, 1)
+	var mu sync.Mutex
+	var order []string
+	running := 0
+	overlap := false
+	var wg sync.WaitGroup
+	for _, w := range []struct {
+		name string
+		t    Ticket
+	}{
+		{"later", Ticket{Key: "sto_b@rev"}},
+		{"returning", Ticket{Key: "sto_a@rev"}},
+		{"train", Ticket{Priority: PriorityTrain, Key: "cnd_c@rev"}},
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx := WithQueued(t.Context(), func() { queued <- w.name })
+			slot, err := AcquireTicket(ctx, w.t, 0)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			order = append(order, w.name)
+			running++
+			overlap = overlap || running > 1
+			mu.Unlock()
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			running--
+			mu.Unlock()
+			slot.Close()
+		}()
+		if got := <-queued; got != w.name {
+			t.Fatalf("AC4: %s reported its place, want %s", got, w.name)
+		}
+	}
+	held.Close()
+	wg.Wait()
+	if strings.Join(order, ",") != "train,returning,later" {
+		t.Fatalf("AC4: served %v, want train,returning,later", order)
+	}
+	if overlap {
+		t.Fatal("AC4: two suites held one slot at once")
+	}
+}
