@@ -256,6 +256,9 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		}
 		return storySubmit(ctx, dir, project, g.actor, file, superseding, park)
 	case "revise":
+		if os.Getenv("SATELLE_ITEM") != "" {
+			return refused(errors.New("story revise is a person's act; SATELLE_ITEM is set, so this is not a person with role intake or operator"))
+		}
 		file, why, err := storyReviseArgs(args[1:])
 		if err != nil {
 			return err
