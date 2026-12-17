@@ -162,9 +162,11 @@ type Item struct {
 	Category string   `json:",omitempty"`
 	// Risk is the story's own risk from its front matter (low, medium or
 	// high; "" for none): part of the effective risk (SPEC 22.3).
-	Risk     string       `json:",omitempty"`
-	Revised  int          `json:",omitempty"`
-	Returned *InboxReturn `json:",omitempty"`
+	Risk      string       `json:",omitempty"`
+	Revised   int          `json:",omitempty"`
+	Returned  *InboxReturn `json:",omitempty"`
+	Assessing *Assessing   `json:",omitempty"`
+	Assessed  *ItemRisk    `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`
@@ -212,6 +214,9 @@ type Andon struct {
 	Answer, AnsweredBy, Receipt             string
 	Verdict, Screener, Family               string
 	Unscreened                              bool
+	Revision                                string `json:",omitempty"`
+	Station                                 string `json:",omitempty"`
+	Risk                                    string `json:",omitempty"`
 }
 
 // AndonOption is one answer a decision request accepts.

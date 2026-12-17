@@ -210,6 +210,7 @@ type Story struct {
 	Inbox     string   `json:"inbox,omitempty"`
 	Revision  int      `json:"revision,omitempty"`
 	Findings  []string `json:"findings,omitempty"`
+	Risk      []string `json:"risk,omitempty"`
 	Candidate string   `json:"candidate,omitempty"` // the unfinished candidate carrying it
 	Queue     string   `json:"queue,omitempty"`
 	Events    []Event  `json:"events,omitempty"`
@@ -491,7 +492,7 @@ func Count(stories []Story, approvals int) Counts {
 	var inbox Inbox
 	for _, st := range stories {
 		switch st.Inbox {
-		case factory.InboxSubmitted:
+		case factory.InboxSubmitted, factory.InboxAssessing:
 			inbox.Submitted++
 			continue
 		case factory.InboxReturned:
@@ -748,6 +749,9 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	}
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
+	}
+	if it.Assessed != nil {
+		st.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo

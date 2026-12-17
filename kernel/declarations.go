@@ -277,7 +277,7 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
-	if g.Kind == "judge" || g.Kind == "approval" {
+	if g.Kind == "judge" || g.Kind == "approval" || g.Kind == AssessKind {
 		if g.Combine != "" && g.Combine != "all" || g.Panel < 0 {
 			out = append(out, diagnostic(gateFile, loc, "unsupported review panel", "the verdict cannot be combined", "use a positive panel size and combine = \"all\""))
 		}
@@ -304,12 +304,16 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		if g.Skill == "" || len(p.Rosters[g.Roster]) == 0 || g.Panel < 0 {
 			out = append(out, diagnostic(gateFile, loc, "judge needs a skill, a non-empty roster and a valid panel size", "no judge panel can run", "name a skill and a declared roster and use a positive panel size"))
 		}
+	case AssessKind:
+		if g.Skill == "" || len(p.Rosters[g.Roster]) == 0 || g.Panel > 1 {
+			out = append(out, diagnostic(gateFile, loc, "assess gate needs a skill, a non-empty roster and a panel of one", "no cold judge can assess a story", "name a skill and a declared roster, and leave panel at 1"))
+		}
 	case "approval", "word":
 		if g.Role == "" {
 			out = append(out, diagnostic(gateFile, loc+".role", "gate has no role", "no principal can satisfy the gate", "name the required role"))
 		}
 	default:
-		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, approval or word"))
+		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, assess, approval or word"))
 	}
 	return out
 }

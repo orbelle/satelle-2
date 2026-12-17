@@ -20,6 +20,7 @@ const (
 	InboxSubmitted = "submitted"
 	InboxReturned  = "returned"
 	InboxHeld      = "held"
+	InboxAssessing = "assessing"
 )
 
 type InboxReturn struct {
@@ -51,6 +52,8 @@ func (it *Item) InboxState() string {
 		return Parked
 	case it.HeldInInbox():
 		return InboxHeld
+	case it.Assessing != nil:
+		return InboxAssessing
 	case it.Returned != nil:
 		return InboxReturned
 	}
@@ -78,6 +81,9 @@ func (s *State) startFindings(it *Item, flow kernel.Flow) ([]InboxFinding, bool)
 	var out []InboxFinding
 	for _, name := range st.Gates {
 		g := s.Policy.Gates[name]
+		if g.Kind == kernel.AssessKind {
+			continue
+		}
 		if g.Builtin != "fields" || g.Kind != "check" {
 			return nil, false
 		}
@@ -122,10 +128,26 @@ func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
 	flow := s.Policy.Workflows[workflow]
 	findings, gated := s.startFindings(it, flow)
 	if !gated || len(findings) == 0 {
+		if it.returnedUnrevised(workflow) || s.awaitAssessment(it, workflow) {
+			return false
+		}
 		it.Returned = nil
 		s.place(actor, it, workflow)
 		return true
 	}
+	return s.returnInbox(actor, it, workflow, findings)
+}
+
+func (s *State) placeAssessed(actor string, it *Item, workflow string) bool {
+	if s.awaitAssessment(it, workflow) {
+		return false
+	}
+	s.place(actor, it, workflow)
+	return true
+}
+
+func (s *State) returnInbox(actor string, it *Item, workflow string, findings []InboxFinding) bool {
+	flow := s.Policy.Workflows[workflow]
 	st := flow.Stations[flow.Start]
 	round := 1
 	if it.Returned != nil {
@@ -154,8 +176,7 @@ func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
 			s.record("satelle", OpWouldHold, it.ID, "", mustJSON(map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds,
 				"revision": it.InboxRevision(), "sha256": it.SourceDigest, "applied_mode": kernel.Observe}))
 		}
-		s.place(actor, it, workflow)
-		return true
+		return s.placeAssessed(actor, it, workflow)
 	}
 	s.record("satelle", OpInboxReturn, it.ID, "", mustJSON(evidence))
 	if spent {

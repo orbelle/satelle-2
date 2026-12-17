@@ -341,7 +341,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
-	prompt := instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
+	prompt := instructions + approvalRiskInstructions(r.risk) + "Return the verdict on stdout only. Do not write any verdict file.\n"
 	if retry > 0 {
 		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
 	}
@@ -362,7 +362,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		// A prompt file goes beside the read-only checkout, in the private
 		// directory gate.Detached removes, never into the reviewed tree.
 		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
-			PromptDir: filepath.Dir(dir), Contract: verdictContract}
+			PromptDir: filepath.Dir(dir), Contract: approvalContract(r.risk)}
 		if a.Harness == "claude" {
 			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {
@@ -400,11 +400,15 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 			v.Cause = cause
 		}
 	default:
-		findings, parseErr := parseVerdict(raw, r.rubric)
+		body, risk := raw, (*factory.RiskVerdict)(nil)
+		if r.def.Kind == "approval" {
+			body, risk = splitApprovalRisk(raw, r.risk)
+		}
+		findings, parseErr := parseVerdict(body, r.rubric)
 		if parseErr != nil || !validCitations(x.item, findings) {
 			v.Cause = "verdict"
 		} else {
-			v.Result, v.Findings = "pass", findings
+			v.Result, v.Findings, v.Risk = "pass", findings, risk
 			if len(findings) > 0 {
 				v.Result = "reject"
 			}

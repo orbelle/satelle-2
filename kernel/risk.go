@@ -46,7 +46,8 @@ type RiskSubject struct {
 	Risk string
 	// Reworks counts the rejected rounds that returned the item to the
 	// station being dispatched.
-	Reworks int
+	Reworks  int
+	Assessed string
 }
 
 // RiskPart is one contribution to an effective risk: its source (station,
@@ -90,6 +91,9 @@ func (p Process) EffectiveRisk(st Station, sub RiskSubject) EffectiveRisk {
 	}
 	if sub.Risk != "" {
 		raise("story", sub.Risk)
+	}
+	if sub.Assessed != "" {
+		raise(AssessmentSource, sub.Assessed)
 	}
 	for i, r := range p.Selection.Risk {
 		if r.Matches(sub) {

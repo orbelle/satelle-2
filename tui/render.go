@@ -503,6 +503,9 @@ func detail(s frame.Story, width int) []string {
 	for _, finding := range s.Findings {
 		lines = append(lines, wrap("Finding: "+finding, width)...)
 	}
+	for _, risk := range s.Risk {
+		lines = append(lines, wrap("Risk: "+strings.TrimSpace(risk), width)...)
+	}
 	if s.Candidate != "" {
 		lines = append(lines, wrap("Candidate: "+s.Candidate+" (satelle show "+s.Candidate+")", width)...)
 	}
@@ -591,6 +594,9 @@ func findingLines(s frame.Story, width int) []string {
 	var lines []string
 	for _, finding := range s.Findings {
 		lines = append(lines, wrapList("    finding: "+finding, width, "      ")...)
+	}
+	for _, risk := range s.Risk {
+		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, "      ")...)
 	}
 	return lines
 }
