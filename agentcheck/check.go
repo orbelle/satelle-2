@@ -1,6 +1,7 @@
 package agentcheck
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -178,6 +180,8 @@ type Options struct {
 	// RunProbe, with Live, runs an agent's declared probe (SPEC 22.3
 	// decision 5) as the driver runs it before returning to the agent.
 	RunProbe func(ctx context.Context, argv []string, timeout time.Duration) Outcome
+	Starts   map[string]StartSample
+	GOOS     string
 }
 
 // Expanded is a launch template expanded for one role.
@@ -203,6 +207,8 @@ type Report struct {
 	Program, Path  string
 	Version        string
 	Notes          []string
+	Limits         []string
+	Warnings       []string
 	Problems       []string
 	Argv           []Expanded
 	Live           []LiveResult
@@ -306,6 +312,11 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 	if r.Role.Reviewer {
 		r.Argv = append(r.Argv, r.expand(o, a, true))
 	}
+	var sample *StartSample
+	if s, ok := o.Starts[name]; ok {
+		sample = &s
+	}
+	r.limits(a, cmp.Or(o.GOOS, runtime.GOOS), sample)
 	if !r.Used() {
 		r.Status = r.status()
 		return r
@@ -556,6 +567,12 @@ func Print(w io.Writer, r Report) {
 		r.Agent, orNone(r.Harness), r.Role, uses, orNone(r.Program), orNone(r.Path), r.Version, status)
 	for _, n := range r.Notes {
 		fmt.Fprintf(w, "  note: %s\n", n)
+	}
+	for _, l := range r.Limits {
+		fmt.Fprintf(w, "  %s\n", l)
+	}
+	for _, warn := range r.Warnings {
+		fmt.Fprintf(w, "  warning: %s\n", warn)
 	}
 	for _, e := range r.Argv {
 		stdin := ""

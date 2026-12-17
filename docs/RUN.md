@@ -27,6 +27,10 @@ Coexistence with Satelle 1.x (names keep the `-2` suffix until 1.x is parked):
 - With no `satelle` on PATH (it then installs into `~/.local/bin`), or one that
   reports 2.x, it installs or replaces `satelle` and keeps the replaced file as
   `satelle.prev` beside it. Any replaced file is kept as `<name>.prev`.
+- Installed beside a 1.x `satelle`, it prints the next step, `satelle-2
+  migrate host --plan`: moving a host off 1.x is `satelle migrate host`, then
+  `satelle migrate repo` in each repository it names ([Move from a Satelle 1.x
+  install](#move-from-a-satelle-1x-install)).
 - `satelle-2 install --harness claude` pins that file in
   `.satelle/runtime/hook-binary`, so the hooks run it; `satelle-2 serve` gives
   each session `SATELLE_BIN` naming it and puts a `satelle` link to it first on
@@ -543,7 +547,53 @@ A Satelle 1.x `.satelle/` (its `satelle.toml` has `[workflows]`, `[hook]`,
 init` and `satelle factory setup` refuse it (exit 2) and `satelle factory
 doctor` fails (exit 1); each changes nothing and lists the 1.x `.satelle/`
 and the 1.x hook files it finds among `.claude/settings.json`, `.grok/`,
-`.cursor/` and `.agents/`. Satelle never removes them for you. In this order:
+`.cursor/` and `.agents/`, and says the repository awaits migration.
+
+Moving to Satelle 2 is the same two steps on every host: update the host, then
+migrate each repository.
+
+```bash
+satelle-2 migrate host --plan    # every 1.x binary, service, global hook entry, cache and state directory, and each checkout with 1.x hooks; changes nothing
+satelle-2 migrate host           # from here on satelle is Satelle 2
+cd REPO && satelle migrate repo --plan   # the Satelle 2 substrate it would write, the 1.x files it would remove, what it cannot convert
+satelle migrate repo             # a branch and a pull request; nothing is written to the default branch
+# merge the pull request, then the commands it prints: satelle init --first-ledger, the grants, satelle policy apply main,
+# satelle factory setup --clone and satelle factory doctor
+```
+
+`satelle migrate host` first checks every factory registered in
+`~/.satelle/config.toml` with the 1.x binary (`ledger status --json`) and
+stops before changing anything while one has unsynced 1.x changes, naming the
+factory and the 1.x command that syncs it (`cd PATH && satelle ledger push`
+with the 1.x binary). Then it stops, disables and removes the 1.x user
+services (`satelle.service`, `satelle-sync.service`, `satelle-sync.timer`,
+`satelle-follow.service`), removes only the 1.x entries from
+`~/.claude/settings.json` (its `satelle hook ... --harness` hooks and the
+`autoMode.environment` lines the registered projects' `auto-mode.md` gave) and
+from the agy settings and hook files, backing each file up first, deletes the
+1.x caches (`~/.cache/satelle-*` other than `satelle-2*`, and each
+`cache.db`), moves the 1.x `satelle` and `satelled` into the archive and
+installs Satelle 2 as `satelle` where the 1.x one was, and moves
+`~/.satelle` into the dated archive
+`~/.local/share/satelle/1x-archive/<UTC stamp>/` (never deleted), with
+`record.json`. Each checkout that still carries 1.x hook files has its hooks
+replaced by a stub that allows the action and prints `satelle migrate repo
+--plan`, so no hook fails closed once 1.x is gone, and `satelle factory
+doctor` reports the checkout as awaiting migration (check `v1`) until it is
+migrated.
+
+`satelle migrate repo` writes the Satelle 2 substrate from the reference packs
+(jidoka-delivery's delivery workflow, kaikaku's substrate workflow, the andon
+request policies), members from `repos.toml` with commands taken from each
+member's checkout (`go.mod`, `Cargo.toml`, `package.json`, `Makefile` or
+`pyproject.toml`), the factory constitution and each member's carried from the
+1.x principles and constitutions, and each open 1.x story as a draft under
+`.satelle/stories/inbox/`. It removes the 1.x `.satelle/` and hook files, and a
+member's own `.satelle/` and hook files on a branch and pull request in that
+member. After `satelle migrate host` it reads 1.x stories with the archived 1.x
+binary and state.
+
+By hand instead, in this order:
 
 ```bash
 satelle factory doctor                  # lists what to archive or remove

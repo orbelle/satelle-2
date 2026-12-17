@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -30,11 +31,25 @@ func Validate(repo, rev string, auth kernel.Authority) (*Policy, kernel.Diagnost
 	if err != nil {
 		return nil, nil, err
 	}
-	ds := p.Diagnose(auth)
+	ds := append(p.Diagnose(auth), p.DiagnoseStartFit(policyReader(repo, p.Revision))...)
 	if ds.HasErrors() {
 		return nil, ds, ds.Errors()
 	}
 	return p, ds, nil
+}
+
+func policyReader(repo, rev string) func(string) ([]byte, error) {
+	if rev != "" {
+		return func(name string) ([]byte, error) { return Show(repo, rev, name) }
+	}
+	return func(name string) ([]byte, error) {
+		root, err := os.OpenRoot(filepath.Join(repo, ".satelle"))
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		return root.ReadFile(name)
+	}
 }
 
 // Load decodes the tracked formats. An empty revision selects the working tree.
@@ -197,6 +212,11 @@ func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
 			continue
 		}
 		if dst, ok := declarations[name]; ok {
+			if name == "agents.toml" {
+				if err := agentLimitTypes(b); err != nil {
+					return nil, err
+				}
+			}
 			if err := decode(name, b, dst); err != nil {
 				return nil, err
 			}
@@ -220,6 +240,25 @@ func load(files []string, read func(string) ([]byte, error)) (*Policy, error) {
 		p.Workflows[strings.TrimSuffix(path.Base(name), ".toml")] = flow
 	}
 	return p, nil
+}
+
+func agentLimitTypes(b []byte) error {
+	var raw struct{ Agents map[string]map[string]any }
+	if toml.Unmarshal(b, &raw) != nil {
+		return nil
+	}
+	for _, agent := range slices.Sorted(maps.Keys(raw.Agents)) {
+		for _, key := range []string{kernel.KeyMaxArgBytes, kernel.KeyMaxPromptBytes} {
+			v, ok := raw.Agents[agent][key]
+			if _, whole := v.(int64); !ok || whole {
+				continue
+			}
+			if d, bad := kernel.ByteLimitDiagnostic(agent, key, v); bad {
+				return d
+			}
+		}
+	}
+	return nil
 }
 
 func decode(name string, b []byte, dst any) error {
