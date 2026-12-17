@@ -48,7 +48,7 @@ import (
 
 // Driver is one host's driver over one factory's ledger.
 type Driver struct {
-	Factory *factory.Factory
+	Factory Ledger
 	// Control is the control repository's root (its .satelle/ holds the
 	// policy and runtime/).
 	Control string

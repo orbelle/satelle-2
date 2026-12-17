@@ -116,7 +116,11 @@ func (w *CheckWait) Reason() string {
 // Never expose this as a Do command: the performer cannot supply a verdict.
 // As in runChecks, the expensive work happens outside the transaction.
 func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) error {
-	return f.recordGates(before, id, results, false)
+	return f.RecordChecksAt(PreconditionOf(before, id), id, results)
+}
+
+func (f *Factory) RecordChecksAt(pre Precondition, id string, results []CheckResult) error {
+	return f.recordGates(pre, id, results, false)
 }
 
 // AdvanceUngated moves a presented worktree station that declares no gates
@@ -124,12 +128,17 @@ func (f *Factory) RecordChecks(before *State, id string, results []CheckResult) 
 // runner does, so a presented change is not stuck before the checks that
 // follow. The presentation stays on the present event.
 func (f *Factory) AdvanceUngated(before *State, id string) error {
+	return f.AdvanceUngatedAt(PreconditionOf(before, id), id)
+}
+
+func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
-			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.HubID != before.HubID || !reflect.DeepEqual(it, before.Items[id]) {
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
 			return errChanged
+		}
+		if err := pre.Check(s, id); err != nil {
+			return err
 		}
 		flow := s.Policy.Workflows[it.Workflow]
 		st := flow.Stations[it.Station]
@@ -158,16 +167,17 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 	})
 }
 
-func (f *Factory) recordGates(before *State, id string, given []CheckResult, reviews bool) error {
+func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, reviews bool) error {
 	var results []CheckResult
 	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
 		results = slices.Clone(given)
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
-			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.HubID != before.HubID || !SameItem(it, before.Items[id]) {
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
 			return errChanged
+		}
+		if err := pre.check(s, id, reviews); err != nil {
+			return err
 		}
 		flow := s.Policy.Workflows[it.Workflow]
 		st := flow.Stations[it.Station]
@@ -194,7 +204,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		var reviewed uint64
 		if reviews {
 			p, ok := s.ReviewPresentation(id)
-			if !ok || p.Base != first.Base || p.Revision != first.Revision || !reflect.DeepEqual(before.Authority, s.Authority) {
+			if !ok || p.Base != first.Base || p.Revision != first.Revision {
 				return errChanged
 			}
 			reviewed = p.Seq

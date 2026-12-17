@@ -37,8 +37,9 @@ type Repository struct {
 	Orchestrator Orchestrator `json:",omitzero"`
 	// Flow is the [flow] table: the factory's limit on open work. Nil (no
 	// table) sets no limit; the kernel holds no default for it.
-	Flow    *FlowSettings  `json:",omitempty"`
-	Stories *StorySettings `json:",omitempty"`
+	Flow       *FlowSettings                `json:",omitempty"`
+	Stories    *StorySettings               `json:",omitempty"`
+	Principals map[string]DeclaredPrincipal `json:",omitempty"`
 }
 
 type StorySettings struct {

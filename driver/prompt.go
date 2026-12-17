@@ -58,7 +58,9 @@ type Failure struct {
 	Tail     string            `json:"-"`
 }
 
-func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
+func lastReturn(s *factory.State, f interface {
+	Blob(sum string) ([]byte, error)
+}, id string) []Failure {
 	return returned(s, f.Blob, id)
 }
 

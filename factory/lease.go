@@ -234,6 +234,9 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		it.Epoch++
 		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
 			Dispatched: c.Selection != "", Dispatcher: dispatcher}
+		if dispatcher != "" {
+			it.Lease.Host = s.origin.Host
+		}
 		if it.Git == nil {
 			it.Git = &StoryGit{Branch: "story/" + it.ID}
 		}
@@ -243,6 +246,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}
 		if dispatcher != "" {
 			claim["for"] = owner
+			claim["dispatcher"], claim["host"] = dispatcher, it.Lease.Host
 		}
 		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(claim))
 		out = cloneItem(it)
@@ -319,6 +323,18 @@ func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
 	return it, nil
 }
 
+func (s *State) heldOrDispatched(actor, id string, epoch uint64, now int64) (*Item, error) {
+	if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Dispatcher != "" && it.Lease.Dispatcher == actor {
+		return s.held(it.Lease.Owner, id, epoch, now)
+	}
+	return s.held(actor, id, epoch, now)
+}
+
+func (s *State) Fenced(actor, id string, epoch uint64, now time.Time) error {
+	_, err := s.heldOrDispatched(actor, id, epoch, now.UnixMilli())
+	return err
+}
+
 // CheckCachedLease rejects a known fence or expiry without contacting the hub.
 // Only a hub transaction can establish current authority to push or present.
 func (s *State) CheckCachedLease(actor, id string, epoch uint64, now time.Time) error {
@@ -347,7 +363,7 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 	err := f.update(func(s *State) error {
 		out = nil                  // a stale-head retry starts over (transact)
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}
@@ -392,7 +408,7 @@ func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, er
 func (f *Factory) Release(actor, id string, epoch uint64) error {
 	return f.update(func(s *State) error {
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}
@@ -408,7 +424,7 @@ func (f *Factory) Release(actor, id string, epoch uint64) error {
 func (f *Factory) RecordWorktree(actor, id string, epoch uint64, branch, base string) error {
 	return f.update(func(s *State) error {
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}

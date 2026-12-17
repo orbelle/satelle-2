@@ -127,7 +127,7 @@ func (f *Factory) RecordOrphan(actor, id string, epoch uint64, rev, branch strin
 		if !revisionShape.MatchString(rev) || epoch == 0 {
 			return errors.New("invalid orphan revision or epoch")
 		}
-		if _, err := s.held(actor, id, epoch, f.now().UnixMilli()); err == nil {
+		if _, err := s.heldOrDispatched(actor, id, epoch, f.now().UnixMilli()); err == nil {
 			return errors.New("lease is still live")
 		}
 		evidence := mustJSON(map[string]string{"revision": rev, "branch": branch})

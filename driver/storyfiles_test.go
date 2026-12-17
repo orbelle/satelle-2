@@ -14,6 +14,7 @@ import (
 type storyFilesFixture struct {
 	t    *testing.T
 	d    *Driver
+	f    *factory.Factory
 	repo string
 }
 
@@ -38,7 +39,7 @@ func newStoryFilesFixture(t *testing.T, stories *kernel.StorySettings) *storyFil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return &storyFilesFixture{t: t, d: &Driver{Factory: f, Control: repo}, repo: repo}
+	return &storyFilesFixture{t: t, d: &Driver{Factory: f, Control: repo}, f: f, repo: repo}
 }
 
 func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
@@ -49,7 +50,7 @@ func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
 		x.t.Fatal(err)
 	}
 	st.Source = rel
-	r, err := x.d.Factory.NewStory("bob", st)
+	r, err := x.f.NewStory("bob", st)
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
 		x.t.Fatal(err)
 	}
 	if cancel {
-		if err := x.d.Factory.CancelStory("bob", r.ID, "obsolete", ""); err != nil {
+		if err := x.f.CancelStory("bob", r.ID, "obsolete", ""); err != nil {
 			x.t.Fatal(err)
 		}
 	}
@@ -70,22 +71,22 @@ func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
 
 func (x *storyFilesFixture) finish(id string) {
 	x.t.Helper()
-	if err := x.d.Factory.Park("bob", id, "landed outside the factory"); err != nil {
+	if err := x.f.Park("bob", id, "landed outside the factory"); err != nil {
 		x.t.Fatal(err)
 	}
-	if err := x.d.Factory.CloseStory("bob", id, strings.Repeat("c3", 20), "merged"); err != nil {
+	if err := x.f.CloseStory("bob", id, strings.Repeat("c3", 20), "merged"); err != nil {
 		x.t.Fatal(err)
 	}
 }
 
 func (x *storyFilesFixture) sweep() *factory.State {
 	x.t.Helper()
-	s, err := x.d.Factory.Snapshot()
+	s, err := x.f.Snapshot()
 	if err != nil {
 		x.t.Fatal(err)
 	}
 	x.d.dropFinishedStoryFiles(s)
-	if s, err = x.d.Factory.Snapshot(); err != nil {
+	if s, err = x.f.Snapshot(); err != nil {
 		x.t.Fatal(err)
 	}
 	return s
@@ -118,7 +119,7 @@ func TestAC2SweepRemovesAFinishedStorysFileAndRecordsThePath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(x.repo, ".satelle", "stories", "edited.md"), []byte("+++\ntitle = \"Edited\"\n+++\nChanged.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before, err := x.d.Factory.Snapshot()
+	before, err := x.f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
