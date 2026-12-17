@@ -21,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/judge"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/worktree"
 )
@@ -28,12 +29,12 @@ import (
 // doctorAgents is satelle doctor --agents [--live]: every agent of the
 // applied policy, checked on this host (package agentcheck). It never
 // installs anything; with live it launches each agent in use once.
-func doctorAgents(w io.Writer, repo string, pol *policy.Policy, s *factory.State, live bool, timeout time.Duration) error {
+func doctorAgents(w io.Writer, repo, ledger string, pol *policy.Policy, s *factory.State, live bool, timeout time.Duration) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := agentcheck.Options{Process: pol.Process, Revision: pol.Revision, Timeout: timeout,
 		Settings: filepath.Join(repo, ".satelle", "runtime", "harness", pol.Revision, "claude-settings.json"),
-		Starts:   startSamples(repo, pol, s)}
+		Starts:   startSamples(ctx, repo, &factory.Factory{Dir: ledger}, pol, s)}
 	agentcheck.HostLimits(w)
 	o.ReviewSettings, o.ReviewSettingsErr = hook.ReviewSettings(pol, pol.Members["self"].Origin)
 	if live {
@@ -48,17 +49,32 @@ func doctorAgents(w io.Writer, repo string, pol *policy.Policy, s *factory.State
 	return err
 }
 
-func startSamples(repo string, pol *policy.Policy, s *factory.State) map[string]agentcheck.StartSample {
+func startSamples(ctx context.Context, repo string, f *factory.Factory, pol *policy.Policy, s *factory.State) map[string]agentcheck.StartSample {
 	out := map[string]agentcheck.StartSample{}
 	if s == nil {
 		return out
+	}
+	note := func(agent, id, station string, start kernel.Start) {
+		if cur, seen := out[agent]; !seen || start.Total > cur.Start.Total {
+			out[agent] = agentcheck.StartSample{Item: id, Station: station, Start: start}
+		}
 	}
 	local, _ := policy.LoadLocal(repo)
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
 		flow, ok := pol.Workflows[it.Workflow]
 		st, declared := flow.Stations[it.Station]
-		if it.Done || it.Cancelled || !ok || !declared || !st.Performed() {
+		if it.Done || it.Cancelled || !ok || !declared {
+			continue
+		}
+		if judge.ReviewStation(st, pol) {
+			reviews, _ := judge.Starts(ctx, f, repo, pol, s, id)
+			for _, agent := range slices.Sorted(maps.Keys(reviews)) {
+				note(agent, id, it.Station+" gate "+reviews[agent].Gate, reviews[agent].Start)
+			}
+			continue
+		}
+		if !st.Performed() {
 			continue
 		}
 		st.Risk = driver.RiskFor(&pol.Process, flow, it, st).Risk
@@ -66,11 +82,9 @@ func startSamples(repo string, pol *policy.Policy, s *factory.State) map[string]
 		if local.Members[it.Member].Worktrees != "" {
 			worktree = filepath.Join(local.Members[it.Member].Worktrees, it.ID)
 		}
-		_, start := driver.BriefFor(pol, s, repo, nil, it, st, worktree, it.Epoch+1).Compose()
+		_, start := driver.BriefFor(pol, s, repo, f.Blob, it, st, worktree, it.Epoch+1).Compose()
 		for _, agent := range pol.Performers(st) {
-			if cur, seen := out[agent]; !seen || start.Total > cur.Start.Total {
-				out[agent] = agentcheck.StartSample{Item: id, Station: it.Station, Start: start}
-			}
+			note(agent, id, it.Station, start)
 		}
 	}
 	return out

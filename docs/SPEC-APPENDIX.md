@@ -153,7 +153,8 @@ constitutions (a performer of a station or an entry of a roster that member's wo
 max_prompt_bytes below the factory's and the member's constitution plus the largest skill and its principles it
 takes there, and advises tight-start when that leaves under a quarter of max_prompt_bytes (satelle advisory
 accept). satelle doctor --agents lists each agent's limits (declared, built-in or unverified default), the
-largest start it would take now with its parts and headroom, warns under 10% headroom and fails a start that
+largest start it would take now (a performer's at a station it performs, a reviewer's at a review station with a
+current presentation) with its parts and headroom, warns under 10% headroom and fails a start that
 would be refused.
 
 Principals are not in any tracked file. The hub holds them, and a person sets them with satelle principal add

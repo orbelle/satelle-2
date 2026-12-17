@@ -108,7 +108,7 @@ func (f *liveFixture) run(t *testing.T, performer, reviewer string, timeout time
 	t.Setenv("FAKE_PERFORMER", performer)
 	t.Setenv("FAKE_REVIEWER", reviewer)
 	var w bytes.Buffer
-	err := doctorAgents(&w, f.repo, f.pol, nil, true, timeout)
+	err := doctorAgents(&w, f.repo, "", f.pol, nil, true, timeout)
 	return w.String(), err
 }
 

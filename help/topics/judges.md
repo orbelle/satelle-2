@@ -31,8 +31,8 @@ and environment over the host's ARG_MAX, is not passed inline: Satelle writes th
 (mode 0600, beside the read-only checkout, removed when the session ends) and {prompt} becomes a short pointer
 naming that absolute path, telling the reviewer to read it completely, follow it exactly and print only the
 verdict; the attempt's start records "prompt by file: N bytes over max_arg_bytes M". A launch over ARG_MAX even
-with the pointer fails to exec and holds as below. A review prompt over the reviewer's max_prompt_bytes is never
-launched and never cut: the reviewer is passed over (an attempt with cause size, naming the total, the limit and
+with the pointer, or a review prompt over the reviewer's max_prompt_bytes, is never launched and never cut: the
+reviewer is passed over (an attempt with cause size, naming the total, the limit and
 the three largest parts, cooling nothing) and the roster moves to its next legal entry. Every attempt records its
 start: the bytes of each part (constitution, skill, story, findings, diff, rest), the total and the bytes of the
 argv with the environment. {prompt_file} always expands to

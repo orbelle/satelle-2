@@ -9,6 +9,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -204,5 +205,122 @@ func TestAC3AC5AReviewerOverMaxPromptBytesIsPassedOverForTheNextEntry(t *testing
 	s := snapshotOf(t, x.project)
 	if countOps(s, x.id, "", factory.OpUnavailable) != 0 {
 		t.Fatal("a refused start cooled the reviewer")
+	}
+}
+
+func TestAC3AC4AReviewerOverItsMaxArgBytesReceivesThePromptByFile(t *testing.T) {
+	x := reviewRepoProject(t, false, func(agents string) string {
+		return strings.Replace(agents, `independent={harness="claude",family="C",`, `independent={harness="claude",family="C",max_arg_bytes=1000,`, 1)
+	}, patientJudge(t))
+	x.present(t, "small", false)
+	out := x.run(t, "APPROVED", "pass")
+	var voted *factory.ReviewAttempt
+	for i, a := range out.Gates[0].Reviews {
+		if a.Agent == "independent" {
+			voted = &out.Gates[0].Reviews[i]
+		}
+	}
+	if voted == nil || voted.Result != "pass" || voted.Start == nil {
+		t.Fatalf("reviews: %+v", out.Gates[0].Reviews)
+	}
+	if !strings.HasPrefix(voted.Start.Delivery, "prompt by file: ") || !strings.HasSuffix(voted.Start.Delivery, " bytes over max_arg_bytes 1000") {
+		t.Fatalf("delivery %q", voted.Start.Delivery)
+	}
+	if _, err := os.Stat(filepath.Join(x.capture, "file-"+voted.Session)); err != nil {
+		t.Fatalf("independent was not given the prompt file: %v", err)
+	}
+	pointer, _ := os.ReadFile(filepath.Join(x.capture, voted.Session))
+	if len(pointer) > 1000 || !strings.Contains(string(pointer), kernel.PromptFileLabel) {
+		t.Fatalf("the argument is not the pointer (%d bytes): %.300s", len(pointer), pointer)
+	}
+}
+
+func padLaunch(t *testing.T, agents string, names ...string) string {
+	t.Helper()
+	argMax, known := kernel.HostArgMax()
+	if !known {
+		t.Fatal("no ARG_MAX on this host")
+	}
+	chunk := fmt.Sprintf("%q", strings.Repeat("x", 120000))
+	padded := `"{prompt}",` + strings.TrimSuffix(strings.Repeat(chunk+",", argMax.Bytes/120000+2), ",")
+	lines := strings.Split(agents, "\n")
+	for i, line := range lines {
+		for _, name := range names {
+			if strings.HasPrefix(line, name+"=") {
+				lines[i] = strings.Replace(line, `"{prompt}"`, padded, 1)
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestAC4AC5AReviewerWhosePointerLaunchExceedsArgMaxIsPassedOverWithoutCooling(t *testing.T) {
+	x := reviewRepoProject(t, false, func(agents string) string { return padLaunch(t, agents, "busy") }, patientJudge(t))
+	x.present(t, "small", false)
+	out := x.run(t, "APPROVED", "pass")
+	r := out.Gates[0]
+	if len(r.Reviews) != 2 || r.Reviews[0].Agent != "busy" || r.Reviews[0].Cause != factory.CauseSize || r.Reviews[1].Agent != "independent" || r.Reviews[1].Result != "pass" {
+		t.Fatalf("reviews: %+v", r.Reviews)
+	}
+	over := r.Reviews[0]
+	text, err := x.f.Blob(over.Output)
+	want := fmt.Sprintf("start %d bytes: argv and environment ", over.Start.Total)
+	if err != nil || over.Start == nil || !strings.HasPrefix(string(text), want) || !strings.Contains(string(text), " over ARG_MAX ") ||
+		!strings.Contains(string(text), "with the prompt by file (largest parts: ") || !strings.Contains(string(text), "never cut") {
+		t.Fatalf("the passed-over reviewer's evidence: %+v %q %v", over, text, err)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(x.capture, "calls")); strings.Contains(string(calls), "busy") {
+		t.Fatalf("busy was launched: %s", calls)
+	}
+	if countOps(snapshotOf(t, x.project), x.id, "", factory.OpUnavailable) != 0 {
+		t.Fatal("a refused start cooled the reviewer")
+	}
+}
+
+func TestAC4AC5AJudgeWhoseEveryReviewerExceedsArgMaxWaitsOnAnExecCause(t *testing.T) {
+	x := reviewRepoProject(t, false, func(agents string) string { return padLaunch(t, agents, "busy", "independent", "approver") }, patientJudge(t))
+	x.present(t, "small", false)
+	out := x.run(t, "APPROVED", "wait")
+	var cold factory.CheckResult
+	for _, g := range out.Gates {
+		if g.Gate == "cold" {
+			cold = g
+		}
+	}
+	if cold.Cause != judge.CauseExec || len(cold.Reviews) != 3 {
+		t.Fatalf("cold: %+v", cold)
+	}
+	for _, a := range cold.Reviews {
+		text, _ := x.f.Blob(a.Output)
+		if a.Cause != factory.CauseSize || !strings.Contains(string(text), fmt.Sprintf("start %d bytes: ", a.Start.Total)) || !strings.Contains(string(text), "(largest parts: ") {
+			t.Fatalf("%s: %+v %q", a.Agent, a, text)
+		}
+	}
+	if calls, _ := os.ReadFile(filepath.Join(x.capture, "calls")); len(calls) != 0 {
+		t.Fatalf("a reviewer was launched: %s", calls)
+	}
+	if countOps(snapshotOf(t, x.project), x.id, "", factory.OpUnavailable) != 0 {
+		t.Fatal("a refused start cooled a reviewer")
+	}
+}
+
+func TestAC8DoctorMeasuresAReviewersStartAtAReviewStation(t *testing.T) {
+	x := reviewRepoProject(t, false, func(agents string) string {
+		return strings.Replace(agents, `busy={harness="test",family="B",`, `busy={harness="test",family="B",max_prompt_bytes=100,`, 1)
+	}, patientJudge(t))
+	x.present(t, "small", false)
+	_, out, _ := x.c.exec(x.repo, "", nil, "doctor", "--agents")
+	_, busy, found := strings.Cut(out, "\nagent busy ")
+	if !found {
+		t.Fatalf("no busy block:\n%s", out)
+	}
+	if end := strings.Index(busy, "\nagent "); end > 0 {
+		busy = busy[:end]
+	}
+	for _, want := range []string{"largest start: " + x.id + " at review gate cold, ", "headroom ", "to max_prompt_bytes 100",
+		"fail: the start of " + x.id + " at review gate cold would be refused: start ", "over max_prompt_bytes 100 (largest parts: "} {
+		if !strings.Contains(busy, want) {
+			t.Fatalf("busy does not say %q:\n%s", want, out)
+		}
 	}
 }

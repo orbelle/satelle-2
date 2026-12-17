@@ -42,7 +42,7 @@ func headroom(total int, l kernel.Limit, key string) (string, bool) {
 func (r *Report) limits(a kernel.Agent, goos string, sample *StartSample) {
 	r.Limits = append(r.Limits, argCell(a, goos)+"; "+promptCell(a))
 	if sample == nil {
-		r.Limits = append(r.Limits, "largest start: none (no open item is at a station this agent performs)")
+		r.Limits = append(r.Limits, "largest start: none (no open item is at a station this agent takes)")
 		return
 	}
 	st := sample.Start

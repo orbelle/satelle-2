@@ -190,8 +190,6 @@ func (s *Store) Refresh(secret string) (TokenPair, error) {
 	if !validSecret(secret, RefreshPrefix) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
-	s.refreshing.Lock()
-	defer s.refreshing.Unlock()
 	now := s.now().UTC()
 	r, ok, err := s.b.rotateRefresh(digest(secret), now)
 	if err != nil {

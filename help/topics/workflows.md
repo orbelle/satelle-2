@@ -52,7 +52,7 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       agent.selected and session.launch record the parts, the total and the bytes of the argv with the
       environment. Validate errors when an agent's max_prompt_bytes is below the constitutions it receives
       plus its largest skill and principles, and advises tight-start under a quarter left. satelle doctor
-      --agents lists the limits, the largest open start and its headroom (warning under 10%)
+      --agents lists the limits, the largest open start (performed or reviewed) and its headroom (warning under 10%)
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in

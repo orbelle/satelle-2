@@ -63,7 +63,7 @@ func doctorCommand(args []string, g globals) error {
 		if opts.Policy == nil {
 			return errors.New("doctor --agents needs an applied policy: no agents are declared until one is applied")
 		}
-		return doctorAgents(os.Stdout, repo, opts.Policy, s, *live, *timeout)
+		return doctorAgents(os.Stdout, repo, dir, opts.Policy, s, *live, *timeout)
 	}
 	reportUpgrade(os.Stdout, repo, opts.Policy)
 	if cfg, err := readSettings(project); err == nil && cfg != nil {

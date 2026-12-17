@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestAC8DoctorMeasuresTheLargestOpenStartEachAgentCanTake(t *testing.T) {
 		"sto_large": item("sto_large", strings.Repeat("large ", 4000), false),
 		"sto_done":  item("sto_done", strings.Repeat("finished ", 9000), true),
 	}}
-	starts := startSamples(repo, pol, s)
+	starts := startSamples(context.Background(), repo, &factory.Factory{Dir: t.TempDir()}, pol, s)
 	got, ok := starts["claude"]
 	if !ok || got.Item != "sto_large" || got.Station != "code" || got.Start.Total < 24000 || got.Start.Total > 40000 {
 		t.Fatalf("claude's largest open start: %+v", got)

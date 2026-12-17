@@ -434,6 +434,9 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		}
 		d := s.Measure(ctx)
 		start.Exec, start.Delivery = d.Exec, d.Note
+		if d.Refused != "" {
+			return refusedStart{start.Refusal(fmt.Sprintf("start %d bytes: %s", start.Total, d.Refused))}
+		}
 		var launchErr error
 		raw, v.Exit, launchErr = x.launch(ctx, s)
 		if launchErr != nil {
@@ -441,7 +444,10 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		}
 		return gate.VerifyReadOnly(ctx, dir, r.result.Revision)
 	})
+	var refused refusedStart
 	switch {
+	case errors.As(err, &refused):
+		v.Cause, raw, err = factory.CauseSize, []byte(refused.Error()+"; not launched, and never cut to fit"), nil
 	case errors.Is(err, errUndeclaredVerdict):
 		v.Cause, v.Tampered = "verdict", true
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -478,6 +484,10 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	v.Output, err = x.f.PutBlob(raw)
 	return v, err
 }
+
+type refusedStart struct{ reason string }
+
+func (r refusedStart) Error() string { return r.reason }
 
 // quota reads an exit 75's cause and reset: its SATELLE-WAIT first line,
 // else quota with no reset.
