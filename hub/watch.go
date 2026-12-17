@@ -14,6 +14,10 @@ import (
 // signal announces.
 var watchInterval = 200 * time.Millisecond
 
+// changeFallback is how often the head watcher probes the head when a
+// change announcer (Server.Changes) wakes it, should a notice ever be lost.
+const changeFallback = 5 * time.Second
+
 // headWatch is a hub process's one view of a ledger and its one head
 // watcher. Every request reads the head through view (one full load per new
 // head, not one per request); every long poll waits on the view's Moved
@@ -26,18 +30,25 @@ type headWatch struct {
 	mu      sync.Mutex
 	waiters int
 	running bool
+	changes func() <-chan struct{}
 	runs    atomic.Uint64 // watcher starts, for tests
 }
 
 var watches sync.Map // *factory.LedgerView -> *headWatch
 
-func watchOf(f *factory.Factory) *headWatch {
+func watchOf(f *factory.Factory, changes func() <-chan struct{}) *headWatch {
 	v := factory.View(f)
-	if w, ok := watches.Load(v); ok {
-		return w.(*headWatch)
+	found, ok := watches.Load(v)
+	if !ok {
+		found, _ = watches.LoadOrStore(v, &headWatch{view: v})
 	}
-	w, _ := watches.LoadOrStore(v, &headWatch{view: v})
-	return w.(*headWatch)
+	w := found.(*headWatch)
+	if changes != nil {
+		w.mu.Lock()
+		w.changes = changes
+		w.mu.Unlock()
+	}
+	return w
 }
 
 // current is the verified State at the head; a new head wakes every poll.
@@ -110,17 +121,26 @@ func (w *headWatch) Running() bool {
 }
 
 func (w *headWatch) run() {
-	tick := time.NewTicker(watchInterval)
-	defer tick.Stop()
 	for {
-		// Take the signal before probing, so a commit during the probe is
+		w.mu.Lock()
+		changes := w.changes
+		w.mu.Unlock()
+		interval := watchInterval
+		var changed <-chan struct{}
+		if changes != nil {
+			interval, changed = changeFallback, changes()
+		}
+		// Take the signals before probing, so a commit during the probe is
 		// not missed.
 		commits := w.view.Commits()
 		_, _ = w.view.Current() // a new head wakes the polls; an error leaves them to time out
+		timer := time.NewTimer(interval)
 		select {
 		case <-commits:
-		case <-tick.C:
+		case <-changed:
+		case <-timer.C:
 		}
+		timer.Stop()
 		if w.idle() {
 			return
 		}

@@ -29,6 +29,12 @@ type Server struct {
 	// Auth maps a bearer to a principal; nil means the token files of
 	// Factory.Dir, as satelle hub serve has always done.
 	Auth Authenticator
+	// Changes, when set, returns a channel closed at the next change of the
+	// ledger: an append announced from any machine, or the announcements'
+	// listener dropping or listening anew (SPEC 22.4 decision 3). The head
+	// watcher waits on it and then reads the head; nil probes the head every
+	// watchInterval.
+	Changes func() <-chan struct{}
 }
 
 func (h Server) authenticator() Authenticator {
@@ -73,7 +79,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// One cached State per head: a request reads only the head (AC1). The
 	// State is shared by every request and is never changed here.
-	watch := watchOf(h.Factory)
+	watch := watchOf(h.Factory, h.Changes)
 	s, err := watch.current()
 	if err != nil {
 		respond(503, err.Error())
@@ -116,7 +122,8 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			// Every waiting poll is woken from one read of the new head: by
 			// the request that commits through this hub, or by the one head
-			// watcher for a commit made by another process (AC3, AC4). A wait
+			// watcher for a commit made by another process or announced on Changes
+			// (AC3, AC4). A wait
 			// that ends with no commit reads nothing (AC5).
 			if after == s.Sequence && seconds > 0 {
 				s, err = watch.wait(r.Context(), after, s, time.Now().Add(time.Duration(seconds)*time.Second))

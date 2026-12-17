@@ -631,12 +631,9 @@ func (h *handler) context(full bool) string {
 		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), hookMode(pol.p), strings.Join(wf, ", "))
 	}
 	if state != nil {
-		seen := 0
-		for _, e := range state.Events {
-			if e.Operation == factory.OpSessionSeen {
-				seen++
-			}
-		}
+		// The chain's session.seen events and the hub's observation log's
+		// (a replica has the chain's alone).
+		seen, _ := state.CountObserved(factory.OpSessionSeen)
 		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
 		switch b := h.b; {
 		case b.Item != nil:
@@ -721,7 +718,11 @@ func (h *handler) preToolUse() ([]byte, error) {
 		if len(checks) == 0 {
 			return nil, nil
 		}
-		_, err := h.f.Observe(factory.OpHookRun, subject, map[string]any{"harness": "claude", "checks": checks, "policy": pol.rev}, false)
+		run := map[string]any{"harness": "claude", "checks": checks, "policy": pol.rev}
+		if h.b.Item != nil {
+			run["epoch"] = h.b.Item.Lease.Epoch // the observation log line names it
+		}
+		_, err := h.f.Observe(factory.OpHookRun, subject, run, false)
 		return nil, err
 	}
 	mode, escaped := h.mode(pol.p, subject)
@@ -731,6 +732,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 		"policy": pol.rev, "mode": string(mode), "sees": "file path, not bytes"}
 	if escaped {
 		evidence["escaped"] = true
+	}
+	if h.b.Item != nil {
+		evidence["epoch"] = h.b.Item.Lease.Epoch
 	}
 	op := factory.OpWouldRefuse
 	if mode == kernel.Enforce {

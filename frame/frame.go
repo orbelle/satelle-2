@@ -259,14 +259,8 @@ func Build(s *factory.State, set Settings) Frame {
 	mine := map[string]bool{}
 	selected := map[string]selection{} // a backup's selection, by the item its claim serves
 	for i, e := range s.Events {
-		if e.Operation == factory.OpSessionSeen && f.NoWorkflows {
-			f.Sessions = append(f.Sessions, e.Session)
-		}
 		if set.Mine != "" && e.Actor == set.Mine && (e.Operation == "story.new" || e.Operation == "submit") {
 			mine[e.Subject] = true
-		}
-		if e.Operation == factory.OpWouldRefuse {
-			refusals[e.Subject]++
 		}
 		if e.Operation == "claim" {
 			claims[e.Subject] = e
@@ -280,6 +274,18 @@ func Build(s *factory.State, set Settings) Frame {
 				json.Unmarshal([]byte(prev.Evidence), &sel) == nil && sel.Fallback {
 				selected[e.Subject] = sel
 			}
+		}
+	}
+	// Hook observations are in the chain (recorded before the observation
+	// log, or kept there) and in the hub's log; a log that cannot be read
+	// leaves the chain's alone.
+	obs, _ := s.Observations(factory.OpSessionSeen, factory.OpWouldRefuse)
+	for _, e := range obs {
+		if e.Operation == factory.OpSessionSeen && f.NoWorkflows {
+			f.Sessions = append(f.Sessions, e.Session)
+		}
+		if e.Operation == factory.OpWouldRefuse {
+			refusals[e.Subject]++
 		}
 	}
 	for _, it := range s.Stories() {
