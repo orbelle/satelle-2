@@ -55,15 +55,17 @@ type Event struct {
 type Reply struct {
 	Protocol int `json:"protocol"`
 	Position
-	Principal string         `json:"principal"`
-	State     *factory.State `json:"state,omitempty"`
-	Events    []Event        `json:"events,omitempty"`
-	Prev      string         `json:"prev,omitempty"`
-	Result    *Result        `json:"result,omitempty"`
-	Identity  *Identity      `json:"identity,omitempty"`
-	Grants    []GrantInfo    `json:"grants,omitempty"`
-	Info      *HubInfo       `json:"info,omitempty"`
-	Error     string         `json:"error,omitempty"`
+	Principal  string         `json:"principal"`
+	State      *factory.State `json:"state,omitempty"`
+	Events     []Event        `json:"events,omitempty"`
+	Prev       string         `json:"prev,omitempty"`
+	Result     *Result        `json:"result,omitempty"`
+	Identity   *Identity      `json:"identity,omitempty"`
+	Grants     []GrantInfo    `json:"grants,omitempty"`
+	Info       *HubInfo       `json:"info,omitempty"`
+	Invitation *Invitation    `json:"invitation,omitempty"`
+	Members    []Member       `json:"members,omitempty"`
+	Error      string         `json:"error,omitempty"`
 }
 
 type Result struct {

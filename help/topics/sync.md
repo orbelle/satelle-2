@@ -24,6 +24,9 @@ FORMAT
     satelle logout [URL] [--as PRINCIPAL]          # revoke the grant at the hub, delete that hubs.toml entry
     satelle whoami                             # hub URL, principal, kind and roles
     satelle hub grants ls | rm ID              # sign-in grants (owner: all; a person: their own)
+    satelle hub invite PRINCIPAL --person --roles R,...  # owner: a one-time code for a colleague
+    satelle login [URL] --invite CODE          # sign in with your own account and join as the invited principal
+    satelle hub members ls | rm PRINCIPAL      # owner: account bindings; rm revokes that member's grants
     satelle sync                               # pull now, replay pending observations
     satelle status --json                      # hub.ok, hub.age_ms and ledger {schema, hub_id, seq, head}
 
@@ -64,6 +67,13 @@ satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code an
 in at that page in any browser, enters the code and approves. A person approves only their own principal (no
 --as); only an owner approves an agent principal; nobody approves another person. The device grant is the
 hubs.toml entry of kind device for that principal, beside any other entry on the machine.
+
+A colleague joins by invitation: the owner runs satelle hub invite PRINCIPAL --person --roles R,..., which records
+the principal and roles on the ledger and prints a one-time code (valid 7 days, stored only as a digest) and
+<base>/invite. The colleague signs in with their own account, either with satelle login URL --invite CODE or by
+entering the code at <base>/invite; the code never travels in a URL. One account binds to one principal per
+factory; a code for an account or principal already bound is refused (409) and stays unspent. satelle hub
+members rm PRINCIPAL removes a binding and revokes its grants at once; the principal stays on the ledger.
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive
