@@ -1,4 +1,4 @@
-/* The satelle header: one component shared by satelle-site and satelle-dev
+/* The satelle header: one component shared by satelle-site and satelle-server
    (partials/layout.html, "header"), from 1.x header.css. Colour and font
    tokens come from tokens.css. The nav is always visible (it wraps on narrow
    screens), so the header needs no script; only the theme toggle does, and it

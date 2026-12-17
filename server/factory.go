@@ -21,7 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
-const FactorySetting = "SATELLE_DEV_FACTORY"
+const FactorySetting = "SATELLE_SERVER_FACTORY"
 
 const maxSlug = 63
 

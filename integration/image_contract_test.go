@@ -126,7 +126,8 @@ func TestVersionFileContract(t *testing.T) {
 // deleted, because nothing consumed what it published (satelle-2-infra builds
 // the server image itself and refuses the satelle-hub app), and no workflow
 // left in the repository deploys, pushes an image or names the retired
-// HUB_FLY_APP swap, registry.fly.io or the GHCR satelle-dev image.
+// HUB_FLY_APP swap, registry.fly.io, the retired satelle-dev name or a GHCR
+// image.
 func TestNoImageWorkflow(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -145,7 +146,7 @@ func TestNoImageWorkflow(t *testing.T) {
 		}
 		wf := string(raw)
 		for _, banned := range []string{
-			"HUB_FLY_APP", "hub-production", "registry.fly.io", "satelle-dev",
+			"HUB_FLY_APP", "hub-production", "registry.fly.io", "satelle-dev", "ghcr.io",
 			"flyctl", "FLY_API_TOKEN", "docker push", "docker/login-action",
 			"packages: write", "environment:",
 		} {
@@ -288,6 +289,16 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	}
 	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
 		retiredOnly(t, "AC2: docs/HOSTING.md", doc, ref)
+	}
+	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
+		switch ref {
+		case "ghcr.io/orbelle/satelle-hub", "ghcr.io/orbelle/satelle-2-server":
+		default:
+			t.Errorf("AC4: docs/HOSTING.md names %s; only ghcr.io/orbelle/satelle-hub and ghcr.io/orbelle/satelle-2-server may appear, and satelle-dev is retired", ref)
+		}
+	}
+	if !strings.Contains(flat, "no GHCR image is pushed for it") {
+		t.Error("AC4: docs/HOSTING.md does not say that no GHCR image is pushed for the server")
 	}
 
 	for _, banned := range []string{

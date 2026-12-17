@@ -1,4 +1,4 @@
-// Command satelle-dev is the satelle.dev server (SPEC 17.1, 17.3): a public
+// Command satelle-server is the satelle.dev server (SPEC 17.1, 17.3): a public
 // landing page, /healthz, sign-in through the upstream OIDC provider and the
 // /v1 hub of one factory. It never dispatches, runs gates or changes process.
 package main
@@ -18,33 +18,33 @@ import (
 	"github.com/orbelle/satelle/v2/server"
 )
 
-// Version is stamped from satelle-dev.version in .version.
+// Version is stamped from satelle-server.version in .version.
 var Version = "dev"
 
-const usage = "usage: satelle-dev serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-dev version\n" +
-	"configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_CLIENT_SECRET,\n" +
-	"SATELLE_DEV_OIDC_NAMESPACE, SATELLE_DEV_OWNER_EMAIL, SATELLE_DEV_OWNER_PRINCIPAL, SATELLE_DEV_DATABASE_URL (optional: sign-in records in Postgres),\n" +
-	"SATELLE_DEV_SITE_URL (optional: the public site the signed-out page links), SATELLE_DEV_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
-	"SATELLE_DEV_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp)"
+const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-server version\n" +
+	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
+	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (optional: sign-in records in Postgres),\n" +
+	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
+	"SATELLE_SERVER_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp)"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "satelle-dev:", err)
+	if err := run(ctx, os.Args[1:], os.Environ(), os.Getenv, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "satelle-server:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args, environ []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	switch args[0] {
 	case "serve":
-		return serve(ctx, args[1:], getenv, stderr)
+		return serve(ctx, args[1:], environ, getenv, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, "satelle-dev", Version)
+		fmt.Fprintln(stdout, "satelle-server version", Version)
 		return nil
 	}
 	return errors.New(usage)
@@ -52,7 +52,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 // serve takes the flags of satelle hub serve, plus --token-files and
 // --import-auth-files.
-func serve(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+func serve(ctx context.Context, args, environ []string, getenv func(string) string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	addr := fs.String("addr", "127.0.0.1:27652", "listen address")
@@ -61,12 +61,15 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
 	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
-	importAuth := fs.Bool("import-auth-files", false, "copy the volume's auth/ files into SATELLE_DEV_DATABASE_URL once")
+	importAuth := fs.Bool("import-auth-files", false, "copy the volume's auth/ files into SATELLE_SERVER_DATABASE_URL once")
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return errors.New(usage)
 	}
 	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key}
 	if err := l.Check(); err != nil {
+		return err
+	}
+	if err := server.RetiredSettings(environ); err != nil {
 		return err
 	}
 	cfg := server.FromEnv(getenv)

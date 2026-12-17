@@ -14,7 +14,7 @@ import (
 // standard library, plus help, the one embedded source of the help text AC4
 // renders, which itself imports only the standard library (so no ledger,
 // hub, server, session or secret package, and nothing outside the standard
-// library); satelle and satelle-dev import nothing under site/; satelle-dev
+// library); satelle and satelle-server import nothing under site/; satelle-server
 // embeds web/assets as the site does.
 func TestSiteImportBoundary(t *testing.T) {
 	root := repoRoot(t)
@@ -56,7 +56,7 @@ func TestSiteImportBoundary(t *testing.T) {
 			t.Errorf("AC1: help imports %s; the site may take help only while it imports nothing but the standard library", p)
 		}
 	}
-	for _, bin := range []string{"./cmd/satelle", "./cmd/satelle-dev"} {
+	for _, bin := range []string{"./cmd/satelle", "./cmd/satelle-server"} {
 		sawAssets := false
 		for _, p := range deps(t, root, bin) {
 			rel, ok := strings.CutPrefix(p, modulePath)
@@ -68,8 +68,8 @@ func TestSiteImportBoundary(t *testing.T) {
 				t.Errorf("AC1: %s imports %s", bin, p)
 			}
 		}
-		if bin == "./cmd/satelle-dev" && !sawAssets {
-			t.Error("AC7: cmd/satelle-dev should embed web/assets, the look it shares with the site")
+		if bin == "./cmd/satelle-server" && !sawAssets {
+			t.Error("AC7: cmd/satelle-server should embed web/assets, the look it shares with the site")
 		}
 	}
 }
@@ -104,7 +104,7 @@ func TestSatelleSiteImageContract(t *testing.T) {
 	if i := strings.LastIndex(dockerfile, "\nFROM "); i < 0 || !strings.HasPrefix(dockerfile[i:], "\nFROM scratch\n") {
 		t.Error("AC9: the final stage of satelle-site.Dockerfile must be FROM scratch")
 	}
-	for _, banned := range []string{"satelle-hub", "./cmd/satelle-dev", "satelle-dev.version", "/data"} {
+	for _, banned := range []string{"satelle-hub", "./cmd/satelle-server", "satelle-server.version", "/data"} {
 		if strings.Contains(executableYAML(dockerfile), banned) {
 			t.Errorf("AC9: satelle-site.Dockerfile names %q", banned)
 		}

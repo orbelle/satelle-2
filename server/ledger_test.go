@@ -30,8 +30,8 @@ func query(t *testing.T, u, sql string, dest ...any) {
 	}
 }
 
-// AC1, AC5, AC7: with SATELLE_DEV_DATABASE_URL set on an empty volume,
-// satelle-dev migrates the ledger tables, the owner's init creates the
+// AC1, AC5, AC7: with SATELLE_SERVER_DATABASE_URL set on an empty volume,
+// satelle-server migrates the ledger tables, the owner's init creates the
 // factory's ledger in Postgres (nothing under authority/ on the volume),
 // commands commit there, and a restart loads and verifies it and serves it
 // with no fold. No log line carries the URL's password.
@@ -102,7 +102,7 @@ func TestDatabaseKeepsTheLedger(t *testing.T) {
 	}
 }
 
-// AC4: a ledger altered in the database by other means: satelle-dev still
+// AC4: a ledger altered in the database by other means: satelle-server still
 // starts (sign-in serves), and the factory refuses reads and writes, saying
 // to run satelle doctor --fix.
 func TestAlteredLedgerInDatabase(t *testing.T) {
@@ -153,13 +153,13 @@ func TestVolumeLedgerStaysUntilImported(t *testing.T) {
 	}
 }
 
-// AC6: without SATELLE_DEV_DATABASE_URL the ledger stays on the volume as
+// AC6: without SATELLE_SERVER_DATABASE_URL the ledger stays on the volume as
 // today: a held ledger is served from its state.json, and an empty volume's
 // init writes authority/state.json.
 func TestNoDatabaseKeepsLedgerOnVolume(t *testing.T) {
 	e := newEnv(t, volume(t), nil)
 	if e.srv.Ledger != nil || e.srv.Factory.Store != nil {
-		t.Fatal("AC6: a database store without SATELLE_DEV_DATABASE_URL")
+		t.Fatal("AC6: a database store without SATELLE_SERVER_DATABASE_URL")
 	}
 	empty := newEnv(t, emptyVolume(t), func(c *server.Config) {})
 	token, _ := empty.accessToken(bob)
@@ -167,7 +167,7 @@ func TestNoDatabaseKeepsLedgerOnVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	if empty.srv.Ledger != nil {
-		t.Fatal("AC6: a database store without SATELLE_DEV_DATABASE_URL")
+		t.Fatal("AC6: a database store without SATELLE_SERVER_DATABASE_URL")
 	}
 	if _, err := os.Stat(filepath.Join(empty.data, "authority", "state.json")); err != nil {
 		t.Fatalf("AC6: init did not write the volume's ledger: %v", err)

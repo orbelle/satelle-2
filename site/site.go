@@ -40,7 +40,7 @@ const (
 const CSP = assets.CSP + "; form-action 'none'"
 
 // ServerURL checks raw, the value of SATELLE_SITE_SERVER_URL, by the rule
-// server.Base applies to SATELLE_DEV_BASE_URL: an origin only (scheme, host,
+// server.Base applies to SATELLE_SERVER_BASE_URL: an origin only (scheme, host,
 // optional port; no userinfo, path, query or fragment), HTTPS unless the
 // host is a loopback IP, returned without a trailing slash. The error names
 // the setting. (The site may not import server/, so the rule is kept here
