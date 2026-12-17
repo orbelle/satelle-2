@@ -357,7 +357,7 @@ func TestAC3SQLiteCommitHelper(t *testing.T) {
 	}
 }
 
-func commits(t *testing.T, f *Factory, names ...string) {
+func grantDevelopers(t *testing.T, f *Factory, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		if err := grantDeveloper(f, name); err != nil {
@@ -374,7 +374,7 @@ func TestAC5SQLiteRefusesAChangedLedger(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		commits(t, f, "ada", "cy", "dee")
+		grantDevelopers(t, f, "ada", "cy", "dee")
 		return dir, &Factory{Dir: dir}
 	}
 	refused := func(t *testing.T, dir string, want string) {
@@ -635,9 +635,9 @@ func TestAC7BothLedgersInARuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commits(t, f, "ada")
+	grantDevelopers(t, f, "ada")
 	diverged := &Factory{Dir: other}
-	commits(t, diverged, "cy")
+	grantDevelopers(t, diverged, "cy")
 
 	t.Run("a prefix is stale", func(t *testing.T) {
 		notices := sqliteRuntimes(t)
@@ -782,7 +782,7 @@ func TestAC8StateFileRenderedFromSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commits(t, f, "ada")
+	grantDevelopers(t, f, "ada")
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)

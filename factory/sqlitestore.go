@@ -769,27 +769,3 @@ func (f *Factory) StateFile(s *State) ([]byte, error) {
 	}
 	return json.Marshal(s)
 }
-
-func (f *Factory) Mark() (string, error) {
-	switch store := f.ledger().(type) {
-	case *SQLiteStore:
-		head, err := store.headMark()
-		return fmt.Sprintf("%d %s", head.Seq, head.Hash), err
-	case *FileStore:
-		fi, err := os.Stat(store.path())
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size()), nil
-	default:
-		head, _, err := store.LoadHead()
-		return fmt.Sprintf("%d %s", head.Seq, head.Hash), err
-	}
-}
-
-func (f *Factory) StatePath() string {
-	if fs, ok := f.ledger().(*FileStore); ok {
-		return fs.path()
-	}
-	return ""
-}
