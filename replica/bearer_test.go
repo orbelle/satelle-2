@@ -24,7 +24,8 @@ func TestBearerUsesJoinedPrincipal(t *testing.T) {
 	}
 	for principal, want := range map[string]string{"worker": "sdat_worker", "bob": "sdat_bob", "": "sdat_bob", "gone": "sdat_bob"} {
 		r := &remote{url: "https://hub.example", principal: principal}
-		if got, err := r.bearer(); err != nil || got != want {
+		if _, cred, err := r.signIn(); err != nil || cred.AccessToken != want {
+			got := cred.AccessToken
 			t.Errorf("AC3: replica joined as %q uses %q (%v), want %q", principal, got, err, want)
 		}
 	}

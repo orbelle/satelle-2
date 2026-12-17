@@ -352,10 +352,27 @@ func TestSignInCLI(t *testing.T) {
 		t.Errorf("AC8: SATELLE_TOKEN_FILE did not take precedence: %d %s", code, msg)
 	}
 
+	// Story 02 AC6, AC7: whoami and hub grants in the sign-in checkout.
+	if out := c.expect(0, repo, "whoami"); !strings.Contains(out, "hub:        "+base) || !strings.Contains(out, "principal:  bob") ||
+		!strings.Contains(out, "kind:       person") || !strings.Contains(out, "owner") {
+		t.Errorf("story 02 AC6: whoami: %q", out)
+	}
+	if out := c.expect(0, repo, "hub", "grants", "ls"); !strings.Contains(out, "LAST USED") || strings.Count(out, "grt_") < 3 || !strings.Contains(out, " bob ") {
+		t.Errorf("story 02 AC7: hub grants ls: %q", out)
+	}
+	signedIn := credentials(t, config)[0]
+
 	// AC9: logout removes the entry; the next sync fails naming satelle
 	// login URL. Plain HTTP to another host is refused naming HTTPS.
-	if out := c.expect(0, repo, "logout", base); !strings.Contains(out, "Signed out of "+base+" (bob)") {
+	// Story 02 AC5: logout revokes the grant at the hub, with the CA the
+	// checkout was joined with.
+	if out := c.expect(0, repo, "logout", base); !strings.Contains(out, "Signed out of "+base+" (bob)") || !strings.Contains(out, "The hub revoked") {
 		t.Errorf("AC9: logout: %q", out)
+	}
+	if hc, err := hub.NewClientCA(base, signedIn.AccessToken, d.ca); err != nil {
+		t.Fatal(err)
+	} else if _, err := hc.Snapshot(t.Context()); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Errorf("story 02 AC5: the revoked grant's access token: %v", err)
 	}
 	if got := credentials(t, config); len(got) != 0 {
 		t.Errorf("AC9: hubs.toml after logout: %+v", got)
@@ -403,7 +420,9 @@ func TestHostingDocumentsSignIn(t *testing.T) {
 	for _, want := range []string{
 		"GET /.well-known/oauth-protected-resource/v1", "GET /.well-known/oauth-authorization-server",
 		"GET /oauth/authorize", "POST /oauth/token", "`satelle_client_id` = `satelle-cli`",
-		"http://127.0.0.1:PORT/callback", "within 60 seconds", "lasting 12h",
+		"http://127.0.0.1:PORT/callback", "within 60 seconds", "lasting 1h",
+		// Story 02: refresh rotation, revocation, whoami and grants.
+		"POST /oauth/revoke", "lapse after 30 days\nunused", "hubs.toml.lock", "satelle whoami", "GET /v1/grants",
 		"$XDG_CONFIG_HOME/satelle/hubs.toml", "`auth = \"login\"`", "satelle login \"$URL\" [--no-browser] [--ca FILE]",
 		"`SATELLE_TOKEN_FILE`, the\nsign-in credential in `hubs.toml`, then `hub.local.toml`'s token file",
 	} {
