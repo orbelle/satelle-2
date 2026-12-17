@@ -19,8 +19,8 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	}
 	p := s.Pending
 	blockers := s.ApplyBlockers()
-	if len(blockers) != 0 || d.reviews() != 0 {
-		d.keepWaiting(p, pol, cmpOrList(blockers, "the driver's reviews"))
+	if len(blockers) != 0 || d.reviews() != 0 || d.checksRunning() != 0 {
+		d.keepWaiting(p, pol, cmpOrList(blockers, "the driver's gate runs and reviews"))
 		return false
 	}
 	if d.ApplySource == nil {
@@ -29,6 +29,9 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		return false
 	}
 	rep, err := f.ApplyPending(d.ApplySource(p.Revision))
+	if errors.Is(err, factory.ErrNoPendingApply) {
+		return false
+	}
 	if err != nil && !errors.Is(err, factory.ErrPendingRefused) {
 		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
 		d.keepWaiting(p, pol, err.Error())
@@ -56,6 +59,12 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		d.Applied(rep)
 	}
 	return true
+}
+
+func (d *Driver) checksRunning() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.checking)
 }
 
 func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on string) {

@@ -35,7 +35,7 @@ func (x reviewFixture) promptFile(t *testing.T, session string) (int, string, st
 
 // patientJudge gives the cold judge a timeout these tests never reach: they
 // check how the prompt is passed, not timeouts, and under the full -race
-// suite the fixture's 2s budget can kill a reviewer before it records what
+// suite the fixture's 10s budget can kill a reviewer before it records what
 // it was given.
 func patientJudge(t *testing.T) func(project string) {
 	return func(project string) {
@@ -44,7 +44,7 @@ func patientJudge(t *testing.T) func(project string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		patient := strings.Replace(string(data), `timeout="2s"`, `timeout="2m"`, 1)
+		patient := strings.Replace(string(data), `timeout="10s"`, `timeout="2m"`, 1)
 		if patient == string(data) {
 			t.Fatal("the judge timeout is not in gates.toml")
 		}

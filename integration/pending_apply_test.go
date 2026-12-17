@@ -153,6 +153,13 @@ func TestAC7ThreeStoriesOnASlowGateAndOneWhenClearApplyWithNoRetry(t *testing.T)
 			t.Fatalf("AC2: %s at %s; its gate run was not let finish\n%s", id, it.Station, x.log)
 		}
 	}
+	if s.Pending != nil {
+		if s.Policy.Revision != v1 {
+			t.Fatalf("AC2: policy %s pending %+v while its gate runs finished beside the sweep\n%s", s.Policy.Revision, s.Pending, x.log)
+		}
+		x.sweep()
+		s = x.state()
+	}
 	if s.Policy.Revision != v2 || s.Pending != nil {
 		t.Fatalf("AC2: policy %s pending %+v after the sweep in which none waits\n%s", s.Policy.Revision, s.Pending, x.log)
 	}

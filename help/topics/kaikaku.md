@@ -40,8 +40,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
   a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
   or the apply station meeting such stories, records policy.pending naming the revision and the stories it waits
   for, returns at once and applies nothing. While it stands the driver starts no gate run or review for anything
-  else and opens no candidate; the gate runs of the stories it waits for finish and advance them, and the driver
-  applies the revision (by satelle, with waited_ms and requested_by) in the sweep in which none remains. A
+  else and opens no candidate; the gate runs of the stories it waits for finish beside the sweep and advance
+  them, and the driver applies the revision (by satelle, with waited_ms and requested_by) in the first sweep in
+  which none remains and none of its gate runs or reviews is still running; the last to finish wakes it. A
   presentation made while it waits is held, then re-presented under the new policy. A parked or held story never
   blocks the apply; it is re-presented under the applied policy when unparked or recovered. satelle status and
   satelle show print the pending revision and the stories in the way. Past [driver] apply_wait (default 30m) the

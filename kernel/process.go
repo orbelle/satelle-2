@@ -104,7 +104,30 @@ type Driver struct {
 	// landed release candidate landed on) is compared.
 	Member    string `toml:"member" json:",omitempty"`
 	ApplyWait string `toml:"apply_wait" json:",omitempty"`
+	// Health is the health window of a binary reload (a Go duration,
+	// default DefaultHealth): the re-executed build must complete three
+	// sweeps that reach the hub within it, or it exits with status 75 and
+	// the service's guard restores the previous build (SPEC 22.1 decision 5).
+	Health string `toml:"health" json:",omitempty"`
 }
+
+// DefaultHealth is the health window of a binary reload when [driver]
+// declares no health.
+const DefaultHealth = 2 * time.Minute
+
+// HealthWindow is the effective [driver] health: the declared duration or
+// DefaultHealth (also when it does not parse, which validate refuses).
+func (d Driver) HealthWindow() time.Duration {
+	if h, err := time.ParseDuration(d.Health); err == nil && h > 0 {
+		return h
+	}
+	return DefaultHealth
+}
+
+// SettleUpgrade is the station settle value whose passing command waits
+// for the driver to record driver.upgraded (or driver.rolled-back) for the
+// executable it installed.
+const SettleUpgrade = "upgrade"
 
 // Reload triggers ([driver] reload).
 const (

@@ -363,6 +363,13 @@ func (p Process) diagnoseDriverReload() Diagnostics {
 		out = append(out, warning(repoFile, "driver.restart", "restart is set but reload does not list policy",
 			"changing restart never re-executes satelle serve", "add \"policy\" to [driver] reload, or remove restart"))
 	}
+	if d.Health != "" {
+		if h, err := time.ParseDuration(d.Health); err != nil || h <= 0 {
+			out = append(out, diagnostic(repoFile, "driver.health", fmt.Sprintf("health %q is not a positive duration", d.Health),
+				"a reloaded satelle serve has no health window to prove itself in",
+				"use a Go duration such as 2m or 90s, or leave health unset for the default "+DefaultHealth.String()))
+		}
+	}
 	if d.Member != "" {
 		if _, ok := p.Members[d.Member]; !ok {
 			out = append(out, diagnostic(repoFile, "driver.member", fmt.Sprintf("undeclared member %q", d.Member),

@@ -196,6 +196,7 @@ type Story struct {
 	// parked it (parked) or it needs an operator's attention.
 	Hold      *Hold   `json:"hold,omitempty"`
 	Candidate string  `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue     string  `json:"queue,omitempty"`
 	Events    []Event `json:"events,omitempty"`
 }
 
