@@ -710,3 +710,66 @@ func (d *pgDevices) putFailures(key string, f failures) error {
 		key, f.Count, ts(f.First), nullTS(f.Locked))
 	return err
 }
+
+func (p *pg) putInvitation(id string, inv Invitation) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_invitations (digest, principal, invited_by, created, expires) VALUES ($1, $2, $3, $4, $5)`,
+		id, inv.Principal, inv.InvitedBy, ts(inv.Created), ts(inv.Expires))
+	return err
+}
+
+func (p *pg) redeemInvitation(id, account string, now time.Time) (Binding, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer tx.Rollback(ctx)
+	var (
+		principal string
+		expires   time.Time
+		accepted  *time.Time
+	)
+	err = tx.QueryRow(ctx, `SELECT principal, expires, accepted FROM auth_invitations WHERE digest = $1 FOR UPDATE`, id).Scan(&principal, &expires, &accepted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Binding{}, ErrInvitationInvalid
+	}
+	if err != nil {
+		return Binding{}, err
+	}
+	if accepted != nil || !now.Before(expires) {
+		return Binding{}, ErrInvitationInvalid
+	}
+	b := Binding{Account: account, Principal: principal, Created: ts(now)}
+	tag, err := tx.Exec(ctx, `INSERT INTO auth_bindings (account, principal, owner, created) VALUES ($1, $2, false, $3) ON CONFLICT DO NOTHING`,
+		b.Account, b.Principal, b.Created)
+	if err != nil {
+		return Binding{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		var accountBound bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_bindings WHERE account = $1)`, account).Scan(&accountBound); err != nil {
+			return Binding{}, err
+		}
+		if accountBound {
+			return Binding{}, ErrAccountBound
+		}
+		return Binding{}, ErrPrincipalBound
+	}
+	if _, err := tx.Exec(ctx, `UPDATE auth_invitations SET accepted = $2, account = $3 WHERE digest = $1`, id, b.Created, account); err != nil {
+		return Binding{}, err
+	}
+	return b, tx.Commit(ctx)
+}
+
+func (p *pg) unbind(principal string) (Binding, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	b, err := scanBinding(p.pool.QueryRow(ctx, `DELETE FROM auth_bindings WHERE principal = $1 RETURNING `+bindingColumns, principal))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Binding{}, false, nil
+	}
+	return b, err == nil, err
+}

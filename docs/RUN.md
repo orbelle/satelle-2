@@ -325,6 +325,38 @@ cancelled below the limit, `satelle story new FILE` raises one. `satelle
 validate` refuses zero, a negative or a non-integer value at
 `flow.open_limit`. The kernel holds no default limit.
 
+### Choose where a story lives
+
+A story is a file you write before it is raised; after it is raised, the
+ledger holds it whole (front matter, every section, its criteria, the path it
+was raised from and the digest of its content), so the file is a copy. The
+applied policy's `[stories]` table says whether that copy stays (before the
+first apply, the working tree's `satelle.toml` is read):
+
+```toml
+# .satelle/satelle.toml
+[stories]
+keep_files = false   # the ledger is the only copy; absent or true keeps files
+```
+
+- `keep_files` absent or true: `satelle story new FILE` writes the minted id
+  back into FILE, which stays in the repository (commit it) before and after
+  the story finishes, until `satelle story archive` removes it.
+- `keep_files = false`: after it is raised, a story lives only in the ledger.
+  `satelle story new FILE` writes the id into no file and removes FILE from
+  the working tree (a file outside the checkout is left as it is); it prints
+  the id on stdout and, on stderr, the path removed and `satelle story export
+  ID`. When a story is done or cancelled, `satelle serve` removes any file
+  still holding it from the control checkout in its next sweep and records
+  `story.file.removed` naming the path. `satelle factory doctor` lists the
+  tracked files that still hold raised stories and names one command,
+  `satelle story archive --raised`, which removes them. Commit the removals
+  yourself.
+
+`satelle story export ID` writes the story out as raised: it carries the id,
+its content has the digest the ledger recorded, and `satelle story new` refuses
+it as already raised.
+
 ## Start the first host of a factory whose substrate is tracked
 
 A factory whose Satelle 2 substrate was written and reviewed before any
@@ -559,6 +591,29 @@ Restore them as a set with the same paths and compatible binaries. Do not
 point this example at an existing installation.
 
 ## Checking a revision with make check
+
+### Prerequisites
+
+- Go at the version `go.mod` names, `make` and `git`.
+- Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
+  server whose user may create schemas, or Docker, which `cmd/with-postgres`
+  (and a plain `go test`, once per package) uses to start a throwaway
+  `postgres:17-alpine` container.
+- Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
+  three things from it: the `docker` CLI on PATH talking to a running daemon
+  (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
+  image, or the network to pull it; and a container port published on
+  `127.0.0.1` reachable from the host. It publishes on a free port it picks
+  below the host's ephemeral range (the first number in
+  `/proc/sys/net/ipv4/ip_local_port_range` on Linux, 32768 elsewhere),
+  because rootlesskit's implicit port driver with the pasta network
+  forwards only ports outside that range, and it tries another port when
+  Docker reports one already allocated. It changes no Docker or sysctl
+  setting. If Postgres in the container logs it is ready but the published
+  port still refuses connections 10 seconds later, `with-postgres` removes
+  the container and exits 1 with a message naming the port, the Docker
+  context and "published port not reachable from the host": the host's
+  port forwarding is the thing to fix.
 
 `make check` runs gofmt, `go vet`, the whole test suite under the race
 detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1

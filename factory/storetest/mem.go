@@ -103,6 +103,25 @@ func (m *MemStore) TamperState() {
 	m.state = b
 }
 
+// TamperManifest changes item id's digest in the stored state's manifest
+// behind the store's back.
+func (m *MemStore) TamperManifest(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var s factory.State
+	if err := json.Unmarshal(m.state, &s); err != nil {
+		panic(err)
+	}
+	e := s.Manifest[id]
+	e.Item = OtherDigest
+	s.Manifest[id] = e
+	b, err := json.Marshal(&s)
+	if err != nil {
+		panic(err)
+	}
+	m.state = b
+}
+
 func firstName(s factory.State) string {
 	for name := range s.Authority {
 		return name

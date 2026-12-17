@@ -20,6 +20,8 @@ import (
 	"github.com/orbelle/satelle/v2/pool"
 )
 
+var ErrUnreachable = errors.New("hub unreachable")
+
 type Client struct {
 	url  string
 	http *http.Client
@@ -166,7 +168,7 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return rep, fmt.Errorf("hub unreachable: %w", err)
+		return rep, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 200 && blob != nil {
@@ -186,7 +188,11 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		if rep.Error == ErrDiverged.Error() {
 			return rep, ErrDiverged
 		}
-		return rep, pool.RemoteError{StatusCode: resp.StatusCode, Message: rep.Error}
+		remote := pool.RemoteError{StatusCode: resp.StatusCode, Message: rep.Error}
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return rep, fmt.Errorf("%w: %w", ErrUnreachable, remote)
+		}
+		return rep, remote
 	}
 	return rep, nil
 }
