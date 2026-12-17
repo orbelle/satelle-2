@@ -23,11 +23,15 @@ changes nothing live: hooks and gates read the applied revision with git show.
   still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,
   fewer field predicates, a looser kind shape for a shape = true gate, a lower panel, another roster, role or
   skill) or demoted
-  (enforce to observe) with workflow, station and gate. It passes with that report as evidence: weakening is a
-  review matter. When it has findings, the review station's approval needs a second reviewer, a different agent
+  (enforce to observe) with workflow, station and gate. A constitution file (.satelle/constitution.md or
+  .satelle/members/<member>/constitution.md) the revision adds, changes or removes is reported too, as
+  constitution-changed with the file: it frames every agent, so it never changes on one reviewer's word. It
+  passes with that report as evidence: weakening is a review matter. When it has findings, the review station's approval needs a second reviewer, a different agent
   also of another family than the author's, and the item does not advance on one approval (from round 2 a vote
   whose every finding is unchanged counts as approving, as the panel counts it) (satelle validate
-  --plan lists second-approval on that station).
+  --plan lists second-approval on that station, naming the constitution rule). The constitution judge
+  (skill constitution-review, rubric id contradicts-constitution) judges by the constitution in force, the
+  applied policy's, carried in its prompt; a constitution in the diff is the proposal under review.
 - Migration: a changed workflow increments version and may map stations ([migrate.from.1] stations = {plan =
   "design"}). Removing or renaming a station items stand on, with no map, stays refused and nothing is written.
   With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the

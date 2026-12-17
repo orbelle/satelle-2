@@ -116,7 +116,7 @@ func sortedIDs(ids ...string) []string {
 	return slices.Sorted(slices.Values(ids))
 }
 
-func opsOf(s *State, op string) []Event {
+func eventsOf(s *State, op string) []Event {
 	var out []Event
 	for _, e := range s.Events {
 		if e.Operation == op {
@@ -137,11 +137,11 @@ func TestAC1WhenClearRecordsAPendingApplyNamingTheWaitingStoriesAndAppliesNothin
 	if s.Policy.Revision != polA || s.Pending == nil || s.Pending.Seq == 0 || !slices.Equal(s.ApplyBlockers(), sortedIDs(one, two)) {
 		t.Fatalf("after when-clear: policy %s pending %+v", s.Policy.Revision, s.Pending)
 	}
-	recorded := opsOf(s, OpApplyPending)
+	recorded := eventsOf(s, OpApplyPending)
 	if len(recorded) != 1 || recorded[0].Subject != tipC || recorded[0].Actor != "bob" || !strings.Contains(recorded[0].Evidence, one) || !strings.Contains(recorded[0].Evidence, two) {
 		t.Fatalf("pending events: %+v", recorded)
 	}
-	if len(opsOf(s, "policy.apply")) != 1 {
+	if len(eventsOf(s, "policy.apply")) != 1 {
 		t.Fatal("when-clear applied the policy")
 	}
 	before := ledgerBytes(t, x.f)
@@ -212,7 +212,7 @@ func TestAC2ThePendingApplyWaitsOnlyForPresentationsMadeBeforeItAndRecordsTheWai
 		t.Fatalf("pending apply: %+v %v", rep, err)
 	}
 	s = x.state()
-	applied := opsOf(s, "policy.apply")
+	applied := eventsOf(s, "policy.apply")
 	var ev struct {
 		Pending     uint64 `json:"pending"`
 		WaitedMS    int64  `json:"waited_ms"`
@@ -254,7 +254,7 @@ func TestAC4AnOverduePendingApplyRaisesOneAndonAndAnOwnerCancelsIt(t *testing.T)
 		}
 	}
 	s := x.state()
-	andons := opsOf(s, OpApplyOverdue)
+	andons := eventsOf(s, OpApplyOverdue)
 	if len(andons) != 1 || !strings.HasPrefix(andons[0].Operation, "andon.") || !strings.Contains(andons[0].Evidence, stuck) || !s.Pending.Overdue || s.Pending.Revision != tipC {
 		t.Fatalf("andons %+v pending %+v", andons, s.Pending)
 	}
@@ -266,7 +266,7 @@ func TestAC4AnOverduePendingApplyRaisesOneAndonAndAnOwnerCancelsIt(t *testing.T)
 		t.Fatalf("cancel: %+v %v", p, err)
 	}
 	s = x.state()
-	cancelled := opsOf(s, OpApplyCancel)
+	cancelled := eventsOf(s, OpApplyCancel)
 	if s.Pending != nil || s.Policy.Revision != polA || len(cancelled) != 1 || cancelled[0].Actor != "bob" || !strings.Contains(cancelled[0].Evidence, "too long") || !s.GateRunAllowed(stuck) {
 		t.Fatalf("after cancel: pending %+v events %+v", s.Pending, cancelled)
 	}

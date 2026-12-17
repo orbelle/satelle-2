@@ -2,6 +2,8 @@ package policy
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,7 +59,8 @@ type constitutionFront struct {
 // one bad file does not hide the policy's other diagnostics.
 func ParseConstitution(name string, data []byte) kernel.Constitution {
 	member, _ := kernel.ConstitutionMember(name)
-	c := kernel.Constitution{File: ".satelle/" + name, Member: member, Size: len(data)}
+	sum := sha256.Sum256(data)
+	c := kernel.Constitution{File: ".satelle/" + name, Member: member, Size: len(data), Digest: hex.EncodeToString(sum[:])}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	whole := text
 	if rest, ok := strings.CutPrefix(text, "+++\n"); ok {

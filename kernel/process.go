@@ -264,6 +264,12 @@ type Agent struct {
 	// owner's subscriptions (an API key): status and tui show it in use.
 	// Declaring it a backup is the owner's authorisation of that cost.
 	Spend string `json:",omitempty"`
+	// Probe is a cheap command whose exit 0 says the agent's service is
+	// available again (SPEC 22.3 decision 5): once a cooling agent's reset
+	// or cooldown passes, the driver runs it once before offering the agent
+	// work, and records agent.recovered or cools the agent again. Without
+	// one the agent's next real launch is the test.
+	Probe []string `json:",omitempty"`
 }
 
 type GateDeclarations struct{ Gates map[string]Gate }

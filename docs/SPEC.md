@@ -128,7 +128,15 @@ satelle tui shows "no workflows" and the recorded sessions. satelle doctor repor
 **init creates a factory; factory setup adds a host to one.** satelle init is only for a new factory: it starts a new
 ledger owned by the person running it. A clone of an existing factory's control repository (satelle.toml tracked,
 runtime/ ignored and so absent) is a new host for that factory, never a second ledger: there init refuses, changes
-nothing and names satelle login URL (or hub join) and satelle factory setup. satelle factory setup prepares the host
+nothing and names both paths: satelle login URL (or hub join) and satelle factory setup to join the existing hub, or
+satelle init --first-ledger on the factory's first host. A factory whose substrate was tracked before any ledger existed
+(moved from Satelle 1.x, or authored on a branch) gets its first ledger from satelle init --first-ledger: the factory
+satelle.toml names, the caller as owner, from the valid substrate at HEAD, writing only runtime/ and no tracked file,
+then printing the principal grants the policy's stations and approval gates need, satelle policy apply and satelle
+factory setup. It refuses where the factory already has a ledger or hub (runtime/ in this checkout or the main worktree,
+hub.local.toml, hub = in satelle.toml). A Satelle 1.x .satelle/ (satelle.toml with [workflows], [hook], [board] or
+[repo] and no name) is recognised, not mistaken for a new host: init and factory setup refuse it (exit 2), factory
+doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove. satelle factory setup prepares the host
 and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
 (--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
 applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
