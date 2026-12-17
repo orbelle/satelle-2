@@ -281,11 +281,12 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 }
 
 func policyCommand(args []string, g globals) error {
-	const policyUsage = "usage: satelle policy apply REV [--branch BRANCH] (REV: a commit or branch of this repository at the tip of the control branch; --branch names the control branch at the first apply, default main)"
+	const policyUsage = "usage: satelle policy apply REV [--branch BRANCH] [--when-clear] | satelle policy apply --cancel [--why REASON] (REV: a commit or branch of this repository at the tip of the control branch; --branch names the control branch at the first apply, default main; --when-clear records the apply to happen at the first moment no story waits on its gates, pausing new gate runs until then)"
 	if len(args) < 2 || args[0] != "apply" {
 		return errors.New(policyUsage)
 	}
-	var rev, branch string
+	var rev, branch, why string
+	var whenClear, cancel bool
 	for i := 1; i < len(args); i++ {
 		switch a := args[i]; {
 		case (a == "--branch" || a == "-branch") && i+1 < len(args) && branch == "":
@@ -294,13 +295,26 @@ func policyCommand(args []string, g globals) error {
 			if branch == "" {
 				return errors.New(policyUsage)
 			}
+		case (a == "--why" || a == "-why") && i+1 < len(args) && why == "":
+			i++
+			why = args[i]
+		case a == "--when-clear" || a == "-when-clear":
+			whenClear = true
+		case a == "--cancel" || a == "-cancel":
+			cancel = true
 		case !strings.HasPrefix(a, "-") && rev == "":
 			rev = a
 		default:
 			return errors.New(policyUsage)
 		}
 	}
-	if rev == "" {
+	if cancel {
+		if rev != "" || branch != "" || whenClear {
+			return errors.New(policyUsage)
+		}
+		return cancelPendingApply(g, why)
+	}
+	if rev == "" || why != "" {
 		return errors.New(policyUsage)
 	}
 	via := os.Getenv("SATELLE_ITEM")
@@ -333,9 +347,9 @@ func policyCommand(args []string, g globals) error {
 				return refused(errors.New("policy apply under SATELLE_ITEM needs SATELLE_EPOCH matching a live lease on that item"))
 			}
 		}
-		rep, err = f.ApplyFromStation(actor, via, epoch, branch, source)
+		rep, err = f.ApplyPolicyWhen(actor, factory.ApplyRequest{Via: via, Epoch: epoch, Branch: branch, WhenClear: whenClear}, source)
 	} else {
-		rep, err = f.ApplyPolicy(actor, branch, source)
+		rep, err = f.ApplyPolicyWhen(actor, factory.ApplyRequest{Branch: branch, WhenClear: whenClear}, source)
 	}
 	after, _ := f.Snapshot() // the owner's accepted advisories, if any
 	shown, accepted := printAdvisories(ds, after)
@@ -347,6 +361,11 @@ func policyCommand(args []string, g globals) error {
 		return err // the revision could not be read
 	case err != nil:
 		return refused(err)
+	}
+	if p := rep.Pending; p != nil {
+		fmt.Printf("policy apply of %s is pending (recorded by %s%s): %s waits for its gates; new gate runs pause, and the driver applies it at the first sweep none waits. Nothing is applied yet; satelle status shows it, and satelle policy apply --cancel withdraws it\n",
+			p.Revision, p.By, viaNote(p.Via), strings.Join(p.Waits, ", "))
+		return nil
 	}
 	previous := rep.Previous
 	if previous == "" {
@@ -372,6 +391,30 @@ func policyCommand(args []string, g globals) error {
 	} else {
 		regenerateHarness(repo, os.Stdout)
 	}
+	return nil
+}
+
+func viaNote(via string) string {
+	if via == "" {
+		return ""
+	}
+	return " via " + via
+}
+
+func cancelPendingApply(g globals, why string) error {
+	dir, _, err := ledgerPaths(g.dir)
+	if err != nil {
+		return err
+	}
+	f, actor, err := openLedger(dir, g.actor)
+	if err != nil {
+		return err
+	}
+	p, err := f.CancelPendingApply(actor, why)
+	if err != nil {
+		return refused(err)
+	}
+	fmt.Printf("cancelled the pending policy apply of %s%s (recorded by %s); gate runs resume\n", p.Revision, viaNote(p.Via), p.By)
 	return nil
 }
 
