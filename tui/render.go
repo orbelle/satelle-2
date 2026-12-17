@@ -4,10 +4,12 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 )
 
@@ -132,7 +134,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines = append(lines, "reload: "+f.Reload)
 	}
 	if f.Flow != nil {
-		lines = append(lines, flowLines(*f.Flow)...)
+		for _, line := range flowLines(*f.Flow) {
+			lines = append(lines, wordWrap(line, width, "      ")...)
+		}
 	}
 	lines = append(lines, tabs, counts(c))
 	if in := c.Inbox; in != nil {
@@ -283,6 +287,16 @@ func flowLines(fl frame.Flow) []string {
 			what += " \"" + d.Title + "\""
 		}
 		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	out = append(out, openWorkLines(fl)...)
+	if v := fl.Velocity; v != nil {
+		out = append(out, velocityLines(fl.VelocityWindow, *v)...)
+	}
+	if fl.StaleAge != "" {
+		out = append(out, staleLines(fl.StaleAge, fl.Stale)...)
+	}
+	if len(fl.Substrate) > 0 {
+		out = append(out, substrateLine(fl.Substrate))
 	}
 	if len(fl.Flakes) > 0 {
 		out = append(out, fmt.Sprintf("flaky tests over %s (failed, then passed alone):", fl.Window))
@@ -620,4 +634,82 @@ func findingLines(s frame.Story, width int) []string {
 		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, "      ")...)
 	}
 	return lines
+}
+
+func openWorkLines(fl frame.Flow) []string {
+	line := fmt.Sprintf("  %d active, %d in backlog", fl.Active, fl.Backlog)
+	if a := fl.OldestActive; a != nil {
+		line += fmt.Sprintf("; oldest in progress %s %s (at %s)", a.ID, a.Age, cmp.Or(a.Station, "?"))
+	}
+	if b := fl.OldestBacklog; b != nil {
+		line += fmt.Sprintf("; oldest in backlog %s %s", b.ID, b.Age)
+	}
+	return []string{line}
+}
+
+func velocityLines(window string, p factory.Period) []string {
+	median := cmp.Or(p.MedianToDone, "none done")
+	out := []string{fmt.Sprintf("velocity over %s: %.2f done/day (%d), %.2f raised/day (%d), median raise to done %s",
+		window, p.DonePerDay, p.Done, p.RaisedPerDay, p.Raised, median)}
+	if len(p.Complexity) == 0 {
+		return out
+	}
+	out = append(out, fmt.Sprintf("complexity over %s: median %.1f rework rounds, %d of %d done stories revisited a station",
+		window, p.MedianReworkRounds, p.StoriesWithRevisits, len(p.Complexity)))
+	const shown = 10
+	from := max(0, len(p.Complexity)-shown)
+	for _, c := range p.Complexity[from:] {
+		line := fmt.Sprintf("  %s  %d rework", c.ID, c.ReworkRounds)
+		if len(c.Revisited) > 0 {
+			line += ", revisited " + strings.Join(c.Revisited, ",")
+		}
+		if c.Files != nil && c.Lines != nil {
+			line += fmt.Sprintf(", %d files, %d lines", *c.Files, *c.Lines)
+		}
+		out = append(out, line)
+	}
+	if from > 0 {
+		out = append(out, fmt.Sprintf("  and %d earlier (status --json lists every one)", from))
+	}
+	return out
+}
+
+func staleLines(age string, stale []factory.StaleItem) []string {
+	if len(stale) == 0 {
+		return []string{fmt.Sprintf("stale (older than %s): none", age)}
+	}
+	out := []string{fmt.Sprintf("stale (older than %s): %d", age, len(stale))}
+	for _, x := range stale {
+		out = append(out, fmt.Sprintf("  %s %s %s at %s: %s", x.ID, x.Where, x.Age, cmp.Or(x.Station, "inbox"), x.Recovery))
+	}
+	return out
+}
+
+func substrateLine(bytes map[string]int) string {
+	var parts []string
+	for _, m := range slices.Sorted(maps.Keys(bytes)) {
+		parts = append(parts, fmt.Sprintf("%s %d", m, bytes[m]))
+	}
+	return "substrate every session receives (bytes): " + strings.Join(parts, ", ")
+}
+
+func wordWrap(line string, width int, indent string) []string {
+	if width <= 0 || len(line) <= width {
+		return []string{line}
+	}
+	lead := line[:len(line)-len(strings.TrimLeft(line, " "))]
+	var out []string
+	current := lead
+	for _, word := range strings.Fields(line) {
+		switch {
+		case strings.TrimSpace(current) == "":
+			current += word
+		case len(current)+1+len(word) > width:
+			out = append(out, current)
+			current = indent + word
+		default:
+			current += " " + word
+		}
+	}
+	return append(out, current)
 }

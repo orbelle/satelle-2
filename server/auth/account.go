@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/server/web"
@@ -118,8 +120,11 @@ func (s *SignIn) SignOut(w http.ResponseWriter, r *http.Request) {
 }
 
 func connectionKind(kind string) string {
-	if kind == KindDevice {
+	switch kind {
+	case KindDevice:
 		return "device"
+	case KindMCP:
+		return "AI client"
 	}
 	return "CLI"
 }
@@ -132,7 +137,12 @@ func stamp(t time.Time) string {
 }
 
 func connection(g GrantRecord) web.Connection {
-	return web.Connection{ID: g.ID, Kind: connectionKind(g.Kind), Principal: g.Principal, Host: g.Host, Created: stamp(g.Created), LastUsed: stamp(g.LastUsed)}
+	c := web.Connection{ID: g.ID, Kind: connectionKind(g.Kind), Principal: g.Principal, Host: g.Host, Created: stamp(g.Created), LastUsed: stamp(g.LastUsed),
+		Factories: strings.Join(g.Factories, ", "), Scope: g.Scope}
+	if g.Kind == KindMCP {
+		c.Client = cmp.Or(g.ClientName, g.ClientID)
+	}
+	return c
 }
 
 func (s *SignIn) Connections(w http.ResponseWriter, r *http.Request) {

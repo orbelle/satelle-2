@@ -163,6 +163,7 @@ func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 			it.Route = Route(flow)
 		}
 		s.record("satelle", "item.advance", id, next, mustJSON(map[string]string{"revision": p.Revision, "policy": p.Policy}))
+		s.storyDone(it)
 		return nil
 	})
 }
@@ -470,6 +471,7 @@ func (s *State) advance(it *Item, flow kernel.Flow, revision, policy string) err
 		it.Route = Route(flow)
 	}
 	s.record("satelle", OpAdvance, it.ID, next, mustJSON(map[string]string{"revision": revision, "policy": policy}))
+	s.storyDone(it)
 	return nil
 }
 

@@ -301,13 +301,15 @@ user manager, run this once in each factory's control checkout (the
 repository whose `.satelle/` holds `satelle.toml`):
 
 ```sh
-satelle service install [--bin PATH] [--env NAME]...
+satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
 ```
 
 It writes `~/.config/systemd/user/satelle-serve-<name>.service`, where
 `<name>` is `satelle.toml`'s name (letters, digits, `-`, `_` and `.` only),
 then runs `systemctl --user daemon-reload`, `enable` and `start` for it and
-prints each step. The unit:
+prints each step. The unit, when no upgrade guard stands beside the
+executable (with one, it also carries the guard and the watchdog: see [Run
+satelle serve as a user unit](#run-satelle-serve-as-a-user-unit-a-driver-that-upgrades-itself)):
 
 ```ini
 [Service]
@@ -362,7 +364,10 @@ satelle service uninstall   # in the checkout: disable --now (serve hands over; 
 Uninstall leaves the checkout and its runtime alone. `satelle doctor` in a
 control checkout reports the factory's unit as active, inactive, stale (its
 `ExecStart`, `WorkingDirectory` or settings differ from what install would
-write: install again) or absent (an advisory).
+write, or the guard now stands beside the executable and the unit lacks it:
+install again) or absent (an advisory). `satelle service status` and
+`satelle doctor` both say whether each unit carries the upgrade guard and
+the watchdog.
 
 **Lingering.** A user manager runs only while its user is logged in, unless
 lingering is enabled. Without it the factories stop at logout and do not
@@ -617,59 +622,81 @@ PATH`, and Satelle 2 named by absolute path in those commands or first on
 A factory whose release train installs a new satelle after each landing
 (`settle = "upgrade"`, `[driver] reload = ["binary"]`; `satelle help
 release`, SETTLE ON THE UPGRADE and INSTALL CONTRACT) runs `satelle serve`
-as a systemd user unit. The unit is the host's Level 1 setup (Linux first):
-it restarts serve, kills a build that stops sweeping, and runs the guard
-script that restores the previous build without running the new one.
-The unit `satelle service install` writes (above) has no watchdog and no
-guard: for a self-upgrading driver add the `WatchdogSec`, `NotifyAccess`
-and `ExecStartPre`/`ExecStopPost` lines below to it, or serve warns at
-reload that rollback is best effort and `satelle doctor` reports it.
+as a systemd user unit that restarts serve, kills a build that stops
+sweeping, and runs the guard script that restores the previous build
+without running the new one. This is the host's Level 1 setup (Linux
+first; the owner sets it up before the self-upgrade substrate is applied),
+and `satelle service install` writes it: no unit is written by
+hand. Once the install contract has placed the guard beside the executable,
+run in the factory's control checkout:
+
+```sh
+satelle service install --bin ~/.local/bin/satelle [--watchdog 5m]
+```
+
+When `satelle-upgrade-guard` stands beside the executable the unit runs,
+install writes the unit with the guard and the watchdog, and says so:
 
 ```ini
-# ~/.config/systemd/user/satelle.service
+# ~/.config/systemd/user/satelle-serve-<name>.service
 [Unit]
-Description=satelle serve (factory driver)
+Description=satelle serve for factory <name>
 
 [Service]
-Type=simple
-WorkingDirectory=%h/src/factory
-ExecStartPre=%h/.local/bin/satelle-upgrade-guard start %h/src/factory/.satelle/runtime/driver-upgrade.json
-ExecStart=%h/.local/bin/satelle serve
-ExecStopPost=%h/.local/bin/satelle-upgrade-guard stopped %h/src/factory/.satelle/runtime/driver-upgrade.json
+Type=notify
+NotifyAccess=main
+WatchdogSec=5min
+WorkingDirectory=<the control checkout>
+EnvironmentFile=<~/.config/satelle/service/<name>.env>
+ExecStartPre=-/bin/sh <the executable's directory>/satelle-upgrade-guard start <the control checkout>/.satelle/runtime/driver-upgrade.json
+ExecStart=<the executable's directory>/satelle serve
+ExecStopPost=-/bin/sh <the executable's directory>/satelle-upgrade-guard stopped <the control checkout>/.satelle/runtime/driver-upgrade.json
 Restart=always
 RestartSec=5
-WatchdogSec=120
-NotifyAccess=main
+KillMode=process
+TimeoutStopSec=60
 
 [Install]
 WantedBy=default.target
 ```
 
+- `Type=notify`: serve sends `READY=1` once it has opened the ledger and
+  taken its runtime files, before its first sweep, and again after each
+  re-execution; without `NOTIFY_SOCKET` it sends nothing. The unit's
+  executable must be a build that sends it (this one or later): systemd
+  fails a start that sends no `READY=1` within `TimeoutStartSec`.
 - `Restart=always` starts serve again after a new build exits (status 75
   when it did not complete three sweeps that reach the hub within `[driver]
   health`) or is killed.
-- `WatchdogSec` kills a build that stops sweeping: serve sends `WATCHDOG=1`
-  once per completed sweep, so keep it above the longest sweep plus the
-  sweep interval. `NotifyAccess=main` lets serve's pings through (the
-  re-executed build keeps the same process ID).
+- `WatchdogSec` (default 5 minutes, `--watchdog DURATION` to change it)
+  kills a build that stops sweeping: serve sends `WATCHDOG=1` once per
+  completed sweep, so keep it above the longest sweep plus the sweep
+  interval. `NotifyAccess=main` lets serve's messages through (the
+  re-executed build keeps the same process ID). A serve joined to another
+  host's hub pings it from its follow loop.
 - `ExecStopPost` records the exit status the service reports in a pending
   attempt; `ExecStartPre` restores `satelle.prev` over the executable when a
   service start finds the attempt still pending (a re-execution is no
-  service start) and marks it rolled back. The guard is POSIX sh
-  (`scripts/upgrade-guard.sh`), placed beside the binary as
-  `satelle-upgrade-guard` by the install contract, and always exits 0.
+  service start) and marks it rolled back, before any satelle code runs.
+  The guard is POSIX sh (`scripts/upgrade-guard.sh`), placed beside the
+  binary as `satelle-upgrade-guard` by the install contract; the unit runs
+  it with `/bin/sh`, so it needs no execute bit, and the leading `-` lets
+  serve start even if the guard is gone. It always exits 0.
 - The restored serve records `driver.rolled-back` (the failed digest and the
   exit status) with a fault on the candidate, removes the attempt file and
   does not try that build again until the executable's content changes.
 
-Enable it with `systemctl --user daemon-reload && systemctl --user enable
---now satelle` (and `loginctl enable-linger` to keep it running after you
-log out). Without the unit serve still re-executes, but it warns at reload
-that rollback is best effort and `satelle doctor` reports it; `satelle
-doctor` also reports an unsettled attempt, while which the install contract
-refuses to replace `satelle.prev`. A reboot inside a health window rolls
-back too (conservative): run the install again. Hosts without systemd are
-best effort.
+With no guard beside the executable, install writes the `Type=simple` unit
+above without these lines and says that rollback is best effort. Keep the
+factory running after you log out with `loginctl enable-linger` (`satelle
+service status` reports it). Without the guard and watchdog in the unit
+serve still re-executes, but it warns at reload that rollback is best
+effort and `satelle doctor` reports it; `satelle doctor` warns when
+`[driver] reload` includes "binary" and the factory's unit lacks them, and
+also reports an unsettled attempt, while which the install contract refuses
+to replace `satelle.prev`. A reboot inside a health window rolls back too
+(conservative): run the install again. Hosts without systemd are best
+effort.
 
 ## Add a host to a factory
 

@@ -684,3 +684,32 @@ func TestAC2KaikakuExplainsHowATighteningRuleBecomesAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	spec, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	topics := map[string][]string{
+		"workflows": {"[kaizen]", "improvement.due", "improvement.finding", "improvement.dropped", "improvement.merged", "improvement.deferred", "stale_age", "window"},
+		"commands":  {"satelle flow [--json] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
+		"stories":   {"origin = \"improvement\"", "never refuse anything"},
+	}
+	for name, wants := range topics {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("no %s topic", name)
+		}
+		for _, want := range wants {
+			if !strings.Contains(flat(topic.Body), want) {
+				t.Errorf("help %s lacks %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{"### 12.5 Kaizen", "improvement.finding", "[kaizen] repeat", "[flow] stale_age", "satelle flow [--json] [--since REV_OR_TIME]"} {
+		if !strings.Contains(flat(string(spec)), want) {
+			t.Errorf("docs/SPEC.md lacks %q", want)
+		}
+	}
+}

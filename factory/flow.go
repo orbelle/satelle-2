@@ -56,7 +56,7 @@ func (s *State) OpenLimit() int {
 // A person, a story superseding an open one (--superseding), a story an open
 // story names in its dependencies and a bootstrap story recorded as done are
 // raised as with no limit. A --superseding naming no open story is an error.
-func (s *State) checkOpenLimit(actor string, st StoryFile) (*DeferredError, error) {
+func (s *State) checkOpenLimit(actor string, st *StoryFile) (*DeferredError, error) {
 	if st.Superseding != "" {
 		switch other := s.Items[st.Superseding]; {
 		case other == nil || other.Kind != StoryKind:
@@ -72,7 +72,11 @@ func (s *State) checkOpenLimit(actor string, st StoryFile) (*DeferredError, erro
 		return nil, nil
 	}
 	open := s.OpenStories()
-	if open < limit || s.namedAsDependency(st) != "" {
+	if open < limit || s.namedAsDependency(*st) != "" {
+		return nil, nil
+	}
+	if st.Origin == OriginImprovement {
+		st.inboxWhy = fmt.Sprintf("open work is at the factory's limit: %d stories open, limit %d ([flow] open_limit in satelle.toml); this improvement story waits in the inbox until a person unparks it (satelle unpark ID)", open, limit)
 		return nil, nil
 	}
 	d := &DeferredError{Source: st.Source, SHA256: st.Digest(), Open: open, Limit: limit}

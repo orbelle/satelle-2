@@ -772,6 +772,9 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 | policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |
 | story.file.removed | path | RecordStoryFileRemoved |
 | driver.updated | updated (from, to, path; the hub records the command's origin host) | RecordDriverUpdated |
+| improvement.finding | improvement (agent, family, output, reply); the reply carries the outcome | RecordImprovement |
+| improvement.wait | cause, reason | RecordImprovementWait |
+| improvement.failed | failure (agent, family, cause, reason, output) | RecordImprovementFailure |
 
 pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
 digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose

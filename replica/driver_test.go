@@ -418,3 +418,77 @@ func TestAC2JoinedDriverRecordsItsSelfUpdateAtTheHub(t *testing.T) {
 		t.Fatalf("driver.updated without role driver: %v", err)
 	}
 }
+
+func reviewedLedger(t *testing.T) (*factory.Factory, []string) {
+	t.Helper()
+	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "bob"})
+	check(t, err)
+	check(t, f.AddPrincipal("bob", "driver", kernel.Principal{Roles: []string{factory.DriverRole}}))
+	repeat := 2
+	proc := kernel.Process{Workflows: map[string]kernel.Flow{"test": {Name: "test", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{"code": {Gates: []string{"unit"}, Next: "done"}, "done": {Terminal: true}}}}}
+	proc.Name, proc.Members = "test", map[string]kernel.Member{"self": {}}
+	proc.Gates = map[string]kernel.Gate{"unit": {Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "title", Op: "present"}}}}
+	proc.Kaizen = &kernel.KaizenSettings{Skill: "kaizen-review", Roster: "kaizen", Repeat: &repeat, Workflow: "test"}
+	_, err = f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return proc, strings.Repeat("a", 40), nil
+	})
+	check(t, err)
+	var ids []string
+	for _, title := range []string{"reviewed", "failed"} {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		check(t, err)
+		s, err := f.Snapshot()
+		check(t, err)
+		out, err := f.PutBlob([]byte("unit output"))
+		check(t, err)
+		check(t, f.RecordChecks(s, r.ID, []factory.CheckResult{{Kind: "check", Gate: "unit", Result: "pass", Policy: strings.Repeat("a", 40),
+			Output: out, GateDigest: factory.BlobDigest([]byte("unit"))}}))
+		ids = append(ids, r.ID)
+	}
+	s, err := f.Snapshot()
+	check(t, err)
+	if due := s.ImprovementsDue(); !slices.Equal(due, ids) {
+		t.Fatalf("improvement reviews due %v, want %v", due, ids)
+	}
+	return f, ids
+}
+
+func TestAC1AC2JoinedDriverRecordsTheImprovementReviewAtTheHub(t *testing.T) {
+	f, ids := reviewedLedger(t)
+	x := &drivenLedger{f: f}
+	d := join(t, f, x.serve(t), "driver")
+	after := head(t, f)
+	wrote, err := d.RecordImprovementWait(ids[0], "timeout", "gemini: slow")
+	check(t, err)
+	again, err := d.RecordImprovementWait(ids[0], "timeout", "gemini: slow")
+	check(t, err)
+	if !wrote || again {
+		t.Fatalf("AC2: improvement.wait wrote %v then %v", wrote, again)
+	}
+	output, err := d.PutBlob([]byte(`{"change":false}`))
+	check(t, err)
+	out, err := d.RecordImprovement(ids[0], factory.ImprovementReport{Agent: "gemini", Family: "google", Output: output})
+	check(t, err)
+	if out.Outcome != factory.ImprovementNone {
+		t.Fatalf("AC1: outcome from the hub %+v", out)
+	}
+	check(t, d.RecordImprovementFailure(ids[1], factory.ImprovementFailure{Agent: "gemini", Family: "google", Cause: "reply", Reason: "no JSON", Output: output}))
+	want := []string{factory.OpImprovementWait, factory.OpImprovementFinding, factory.OpImprovementFailed}
+	if ops := x.ops(t, after); !slices.Equal(ops, want) {
+		t.Fatalf("improvement review from a joined driver: %v, want %v", ops, want)
+	}
+	s, err := f.Snapshot()
+	check(t, err)
+	if due := s.ImprovementsDue(); len(due) != 0 {
+		t.Fatalf("AC1: reviews still due %v", due)
+	}
+	for _, id := range ids {
+		if it := s.Items[id]; !it.Done {
+			t.Fatalf("AC2: %s is not done: %+v", id, it)
+		}
+	}
+	if _, err := d.RecordImprovement(ids[0], factory.ImprovementReport{Agent: "gemini"}); err == nil {
+		t.Fatal("AC1: a second finding was recorded at the hub")
+	}
+}
