@@ -270,6 +270,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
+	notifyCommit(store)
 	return result, nil
 }
 
@@ -463,6 +464,7 @@ func (h *heldFile) Commit(expected Head, events []Event, state *State) error {
 		return err
 	}
 	h.loaded = &State{Events: slices.Clip(full.Events)}
+	notifyCommit(h)
 	return nil
 }
 
