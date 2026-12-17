@@ -55,6 +55,7 @@ func parkCommand(park bool, args []string, g globals) error {
 		return refused(err)
 	}
 	fmt.Printf("%s %sed by %s\n", item, name, actor)
+	printInboxOutcome(r.Item)
 	if r.Item != nil && r.Item.Station != "" {
 		fmt.Printf("%s placed at %s\n", item, r.Item.Station)
 		runLocalIntake(context.Background(), f, project, item)

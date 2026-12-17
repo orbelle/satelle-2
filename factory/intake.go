@@ -696,7 +696,7 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	case st.Park:
 		s.parkAtSubmission(actor, it)
 	case workflow != "":
-		s.place(actor, it, workflow)
+		s.submitInbox(actor, it, workflow)
 	}
 	return Result{ID: id, Item: it}, nil
 }

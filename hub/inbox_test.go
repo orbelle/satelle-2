@@ -188,8 +188,8 @@ func TestStoryReviseAC3AtTheHubPlacesAndRunsTheStartGates(t *testing.T) {
 	if code, rep := sendCommand(t, srv, "bob-token", Command{Op: factory.OpStoryRevise, Item: draft, Evidence: "routed", Story: &routed}); code != 200 {
 		t.Fatalf("revise: %d %s", code, rep.Error)
 	}
-	if it := itemAt(t, f, draft); it.Station != "backlog" {
-		t.Fatalf("a revision failing its start gates moved on: %+v", it)
+	if it := itemAt(t, f, draft); !it.InInbox() || it.Returned == nil || it.Returned.Revision != 2 {
+		t.Fatalf("a revision failing its start gates in enforce left the inbox: %+v", it)
 	}
 	passing := gatedStory(ready, "second story, ready to start", "delivery", false)
 	if code, rep := sendCommand(t, srv, "bob-token", Command{Op: factory.OpStoryRevise, Item: ready, Evidence: "routed and ready", Story: &passing}); code != 200 {
