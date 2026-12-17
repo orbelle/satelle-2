@@ -6,16 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/driver"
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/policy"
@@ -25,11 +28,13 @@ import (
 // doctorAgents is satelle doctor --agents [--live]: every agent of the
 // applied policy, checked on this host (package agentcheck). It never
 // installs anything; with live it launches each agent in use once.
-func doctorAgents(w io.Writer, repo string, pol *policy.Policy, live bool, timeout time.Duration) error {
+func doctorAgents(w io.Writer, repo string, pol *policy.Policy, s *factory.State, live bool, timeout time.Duration) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := agentcheck.Options{Process: pol.Process, Revision: pol.Revision, Timeout: timeout,
-		Settings: filepath.Join(repo, ".satelle", "runtime", "harness", pol.Revision, "claude-settings.json")}
+		Settings: filepath.Join(repo, ".satelle", "runtime", "harness", pol.Revision, "claude-settings.json"),
+		Starts:   startSamples(repo, pol, s)}
+	agentcheck.HostLimits(w)
 	o.ReviewSettings, o.ReviewSettingsErr = hook.ReviewSettings(pol, pol.Members["self"].Origin)
 	if live {
 		bin, _ := os.Executable()
@@ -41,6 +46,34 @@ func doctorAgents(w io.Writer, repo string, pol *policy.Policy, live bool, timeo
 	}
 	_, err := agentcheck.Check(ctx, w, o)
 	return err
+}
+
+func startSamples(repo string, pol *policy.Policy, s *factory.State) map[string]agentcheck.StartSample {
+	out := map[string]agentcheck.StartSample{}
+	if s == nil {
+		return out
+	}
+	local, _ := policy.LoadLocal(repo)
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		it := s.Items[id]
+		flow, ok := pol.Workflows[it.Workflow]
+		st, declared := flow.Stations[it.Station]
+		if it.Done || it.Cancelled || !ok || !declared || !st.Performed() {
+			continue
+		}
+		st.Risk = driver.RiskFor(&pol.Process, flow, it, st).Risk
+		worktree := ""
+		if local.Members[it.Member].Worktrees != "" {
+			worktree = filepath.Join(local.Members[it.Member].Worktrees, it.ID)
+		}
+		_, start := driver.BriefFor(pol, s, repo, nil, it, st, worktree, it.Epoch+1).Compose()
+		for _, agent := range pol.Performers(st) {
+			if cur, seen := out[agent]; !seen || start.Total > cur.Start.Total {
+				out[agent] = agentcheck.StartSample{Item: id, Station: it.Station, Start: start}
+			}
+		}
+	}
+	return out
 }
 
 // liveProbes runs doctor's live launches: a performer through the driver's
@@ -116,7 +149,7 @@ func (l liveProbes) Performer(ctx context.Context, p agentcheck.Probe) agentchec
 	}
 	defer logFile.Close()
 	v := driver.Vars{Settings: l.settings, Session: session, Dir: wt, Log: logPath, Model: p.Decl.Model, Item: session}
-	v.ProbeVars(p.Decl.Launch, p.Prompt, promptFile)
+	v.ProbeVars(p.Decl, p.Prompt, promptFile)
 	// As the driver starts a session, less the lease: no item or epoch
 	// (one inherited from the caller is cleared), the probe's nonce.
 	env := []string{agentcheck.ProbeEnv + "=" + p.Nonce, "SATELLE_SESSION=" + session, "SATELLE_ITEM=", "SATELLE_EPOCH="}

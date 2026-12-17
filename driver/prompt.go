@@ -13,7 +13,6 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
-	"github.com/pelletier/go-toml/v2"
 )
 
 // The session's context, which is also its initial prompt (SPEC 8.2): the
@@ -29,9 +28,6 @@ const (
 	Rework = "rework"
 	Resume = "resume"
 )
-
-// maxPrompt bounds the prompt (it is passed as one argument).
-const maxPrompt = 96 << 10
 
 // Brief is what a session's context is built from.
 type Brief struct {
@@ -60,9 +56,11 @@ type Failure struct {
 	Tail     string            `json:"-"`
 }
 
-// lastReturn is the failures of the item's last return to its current
-// station, if the item has been at no other station since.
 func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
+	return returned(s, f.Blob, id)
+}
+
+func returned(s *factory.State, blob func(string) ([]byte, error), id string) []Failure {
 	for i := len(s.Events) - 1; i >= 0; i-- {
 		e := s.Events[i]
 		if e.Subject != id {
@@ -77,7 +75,10 @@ func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
 				return nil
 			}
 			for i := range ev.Failed {
-				if out, err := f.Blob(ev.Failed[i].Output); err == nil {
+				if blob == nil {
+					continue
+				}
+				if out, err := blob(ev.Failed[i].Output); err == nil {
 					ev.Failed[i].Tail = tail(string(out), 30, 2048)
 				}
 			}
@@ -121,15 +122,7 @@ func (b Brief) skill(name string) (body string, principles []string) {
 			return "", nil
 		}
 	}
-	text := string(data)
-	if rest, ok := strings.CutPrefix(text, "+++\n"); ok {
-		if front, after, ok := strings.Cut(rest, "\n+++\n"); ok {
-			var meta struct{ Principles []string }
-			_ = toml.Unmarshal([]byte(front), &meta)
-			return strings.TrimSpace(after), meta.Principles
-		}
-	}
-	return strings.TrimSpace(text), nil
+	return kernel.SkillText(string(data))
 }
 
 func (b Brief) file(name string) string {
@@ -206,11 +199,18 @@ func headingOf(field string) string {
 	return strings.ToUpper(h[:1]) + h[1:]
 }
 
-// Prompt builds the session's context. It is deterministic for a brief, so
-// the recorded blob is exactly what the session was given.
 func (b Brief) Prompt() string {
+	prompt, _ := b.Compose()
+	return prompt
+}
+
+func (b Brief) Compose() (string, kernel.Start) {
 	var w bytes.Buffer
+	var start kernel.Start
 	line := func(f string, a ...any) { fmt.Fprintf(&w, f+"\n", a...) }
+	from := 0
+	begin := func() { from = w.Len() }
+	end := func(part string) { start.Add(part, w.Len()-from) }
 	it := b.Item
 	flow := b.Policy.Workflows[it.Workflow]
 	st := flow.Stations[b.Station]
@@ -221,11 +221,14 @@ func (b Brief) Prompt() string {
 	// The factory's constitution, then the item's member's, from the applied
 	// policy (SPEC 22.2 decision 4): the same section every judge and
 	// approver prompt carries.
+	begin()
 	if c := b.Policy.ConstitutionPrompt(it.Member); c != "" {
 		line("")
 		w.WriteString(c)
 	}
+	end(kernel.PartConstitution)
 	skill, principles := b.skill(st.Skill)
+	begin()
 	for _, name := range principles {
 		if text := b.file("principles/" + name + ".md"); text != "" {
 			line("")
@@ -234,12 +237,16 @@ func (b Brief) Prompt() string {
 			line("%s", text)
 		}
 	}
+	end(kernel.PartPrinciples)
+	begin()
 	if skill != "" {
 		line("")
 		line("## Skill: %s", st.Skill)
 		line("")
 		line("%s", skill)
 	}
+	end(kernel.PartSkill)
+	begin()
 	line("")
 	line("## Story %s: %s", it.ID, it.Fields["title"])
 	if len(it.Tags) > 0 || it.Category != "" {
@@ -252,6 +259,7 @@ func (b Brief) Prompt() string {
 		line("")
 		line("%s", sec.text)
 	}
+	end(kernel.PartStory)
 	line("")
 	line("## Station %s (workflow %s)", b.Station, it.Workflow)
 	line("")
@@ -275,6 +283,7 @@ func (b Brief) Prompt() string {
 	if len(st.Gates) > 0 {
 		line("- After you present, the driver runs the gates %s on the pushed revision.", strings.Join(st.Gates, ", "))
 	}
+	begin()
 	if len(b.Findings) > 0 {
 		line("")
 		line("## Findings from the last failed presentation (rework)")
@@ -304,6 +313,8 @@ func (b Brief) Prompt() string {
 			}
 		}
 	}
+	end(kernel.PartFindings)
+	begin()
 	if b.Situation == Resume {
 		line("")
 		line("## Resume")
@@ -317,6 +328,7 @@ func (b Brief) Prompt() string {
 			line("```")
 		}
 	}
+	end(kernel.PartResume)
 	line("")
 	line("## How to finish")
 	line("")
@@ -327,10 +339,8 @@ func (b Brief) Prompt() string {
 	line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
 	line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
 	out := w.String()
-	if len(out) > maxPrompt {
-		out = out[:maxPrompt] + "\n… (context cut at its size limit)\n"
-	}
-	return out
+	start.Finish(len(out))
+	return out, start
 }
 
 func quote(globs []string) []string {

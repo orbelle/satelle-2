@@ -38,8 +38,21 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       performer placeholders: {prompt} {prompt_file} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
       reviewer/judge placeholders: {prompt} {prompt_file} {session} {settings} only (validate rejects unexpanded placeholders)
       {prompt_file} is the path of a 0600 file holding the full prompt (a performer's is its {context} file); a
-      {prompt} argument over 96 KiB becomes a short pointer to that file (read it completely, follow it exactly)
+      {prompt} argument over max_arg_bytes, or an argv and environment over the host's ARG_MAX, becomes a short
+      pointer to that file (read it completely, follow it exactly), recorded as "prompt by file: N bytes over
+      max_arg_bytes M"; over ARG_MAX even with the pointer, nothing is launched
       cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
+      max_arg_bytes = 98304 (positive integer; unset: the host's built-in value, 98,304 bytes on Linux and
+      24,576 bytes where no value is verified, macOS and Windows today), max_prompt_bytes = 400000 (positive
+      integer; unset: no limit). A start over max_prompt_bytes is never launched and never cut: the agent is
+      dropped for that item ("start N bytes over max_prompt_bytes M" in agent.selected) and selection goes on;
+      with no agent left the item holds with obligation launch, naming each agent, the total, the limit and the
+      three largest parts, until satelle unpark or a change to the applied policy. The whole start goes to the
+      context file, measured by part (constitution, principles, skill, story, findings, resume, rest), and
+      agent.selected and session.launch record the parts, the total and the bytes of the argv with the
+      environment. Validate errors when an agent's max_prompt_bytes is below the constitutions it receives
+      plus its largest skill and principles, and advises tight-start under a quarter left. satelle doctor
+      --agents lists the limits, the largest open start and its headroom (warning under 10%)
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in

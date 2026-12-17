@@ -247,11 +247,13 @@ type Agent struct {
 	// SuitedTo lists the task types a station may declare that this agent
 	// performs; MaxRisk is the highest effective risk it may take (default
 	// low): the station's, raised by the story and [selection] (risk.go).
-	SuitedTo    []string `toml:"suited_to"`
-	MaxRisk     string   `toml:"max_risk"`
-	MaxParallel int      `toml:"max_parallel"`
-	Launch      []string
-	ReadOnly    bool `toml:"read_only"`
+	SuitedTo       []string `toml:"suited_to"`
+	MaxRisk        string   `toml:"max_risk"`
+	MaxParallel    int      `toml:"max_parallel"`
+	Launch         []string
+	MaxArgBytes    *int `toml:"max_arg_bytes" json:",omitempty"`
+	MaxPromptBytes *int `toml:"max_prompt_bytes" json:",omitempty"`
+	ReadOnly       bool `toml:"read_only"`
 	// Launcher overrides the default launcher for this agent.
 	Launcher string `json:",omitempty"`
 	// Unavailable is [agents.X.unavailable]: how a launch that found the

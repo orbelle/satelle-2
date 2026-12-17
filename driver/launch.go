@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,15 +34,52 @@ type Vars struct {
 const performerContract = "Work the station as that file describes, using the satelle commands it lists, and end as it says " +
 	"(satelle done when the work is presented, satelle fault or satelle ask when it cannot be)."
 
-// promptVars sets the prompt placeholders for launch: the prompt inline,
-// or, when its {prompt} argument would exceed kernel.MaxInlinePrompt, a
-// pointer to file, which already holds the full prompt (the session's
-// context file); {prompt_file} is always file.
-func (v *Vars) promptVars(launch []string, prompt, file string) {
+func (v *Vars) promptVars(agent kernel.Agent, prompt, file string) string {
 	v.Prompt, v.PromptFile = prompt, file
-	if _, pointer := kernel.PromptPlan(launch, prompt); pointer {
+	limit := agent.ArgLimit()
+	if _, pointer := kernel.PromptPlan(agent.Launch, prompt, limit.Bytes); pointer {
 		v.Prompt = kernel.PromptPointer(file, len(prompt), performerContract)
+		return kernel.PromptByFile(kernel.PromptArgBytes(agent.Launch, prompt), limit.Bytes)
 	}
+	return ""
+}
+
+type Fit struct {
+	Vars     Vars
+	Plan     Plan
+	Exec     int
+	Delivery string
+	Refused  string
+}
+
+func FitLaunch(l kernel.Launcher, agent kernel.Agent, v Vars, prompt, file string, env, environ []string) Fit {
+	fit := Fit{Vars: v}
+	fit.Delivery = fit.Vars.promptVars(agent, prompt, file)
+	measure := func() {
+		fit.Plan = Resolve(l, agent, fit.Vars, env)
+		fit.Exec = kernel.ExecBytes(execArgv(fit.Plan), append(slices.Clone(environ), env...))
+	}
+	measure()
+	argMax, known := kernel.HostArgMax()
+	if !known || fit.Exec <= argMax.Bytes {
+		return fit
+	}
+	if fit.Vars.Prompt == prompt && kernel.DeclaresPrompt(agent.Launch) {
+		fit.Delivery = "prompt by file: " + kernel.OverArgMax(fit.Exec, argMax)
+		fit.Vars.Prompt = kernel.PromptPointer(file, len(prompt), performerContract)
+		measure()
+	}
+	if fit.Exec > argMax.Bytes {
+		fit.Refused = kernel.OverArgMax(fit.Exec, argMax) + " with the prompt by file"
+	}
+	return fit
+}
+
+func execArgv(p Plan) []string {
+	if len(p.Alive) > 0 {
+		return p.Start
+	}
+	return append([]string{"/bin/sh", "-c", SessionGate, "satelle-session"}, p.Start...)
 }
 
 func (v Vars) expand(arg string) string {
