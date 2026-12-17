@@ -218,16 +218,20 @@ func TestNoNetworkOnFreshRead(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count.Add(1); h.ServeHTTP(w, r) }))
 	defer srv.Close()
 	s := join(t, f, srv.URL, "bob")
-	// The freshness window is wall-clock time since the last check; under a
-	// loaded -race run join alone can outlast it, so stamp the check now.
-	var m metadata
-	check(t, get(s.remote.path("replica/hub.json"), &m))
-	m.Checked = time.Now()
-	check(t, put(s.remote.path("replica/hub.json"), m))
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		check(t, s.Sync(context.Background(), false))
+		count.Store(0)
+		if age, ok := s.Age(); ok && age < time.Second {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the replica was never fresh within a second of a sync")
+		}
+	}
 	check(t, s.Refresh(time.Second, false))
 	_, err := s.Snapshot()
 	check(t, err)
-	if count.Load() != 1 {
+	if count.Load() != 0 {
 		t.Fatal(count.Load())
 	}
 }

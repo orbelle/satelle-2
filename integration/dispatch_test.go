@@ -37,6 +37,7 @@ func (p *pairCheck) Run(in factory.RunInput) (factory.RunResult, error) {
 }
 
 func TestAutomaticSharedDelivery(t *testing.T) {
+	t.Parallel()
 	cfg := factory.DefaultConfig("pair", testutil.TempDir(t))
 	cfg.Repositories["api"] = testutil.TempDir(t)
 	cfg.Delivery = map[string]factory.Gate{}
