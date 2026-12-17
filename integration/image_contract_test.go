@@ -120,250 +120,82 @@ func TestVersionFileContract(t *testing.T) {
 	}
 }
 
-// yamlJobSection returns the body of job name under the top-level jobs: block.
-func yamlJobSection(wf, name string) (string, bool) {
-	lines := strings.Split(wf, "\n")
-	inJobs := false
-	start := -1
-	prefix := "  " + name + ":"
-	for i, line := range lines {
-		if !inJobs {
-			if strings.TrimSpace(line) == "jobs:" && !strings.HasPrefix(line, " ") {
-				inJobs = true
-			}
-			continue
-		}
-		if start < 0 {
-			if line == prefix {
-				start = i
-			}
-			continue
-		}
-		if len(line) > 0 && !strings.HasPrefix(line, " ") {
-			return strings.Join(lines[start:i], "\n"), true
-		}
-		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
-			return strings.Join(lines[start:i], "\n"), true
-		}
-	}
-	if start >= 0 {
-		return strings.Join(lines[start:], "\n"), true
-	}
-	return "", false
-}
-
-// yamlStepSection returns the YAML block of the named step inside a job section.
-func yamlStepSection(job, name string) (string, bool) {
-	lines := strings.Split(job, "\n")
-	needle := "      - name: " + name
-	start := -1
-	for i, line := range lines {
-		if start < 0 {
-			if line == needle {
-				start = i
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "      - ") {
-			return strings.Join(lines[start:i], "\n"), true
-		}
-	}
-	if start >= 0 {
-		return strings.Join(lines[start:], "\n"), true
-	}
-	return "", false
-}
-
-// yamlConcurrencyGroup extracts the concurrency group value from a YAML block.
-func yamlConcurrencyGroup(block string) string {
-	lines := strings.Split(block, "\n")
-	inConc := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if !inConc {
-			if trimmed == "concurrency:" {
-				inConc = true
-			}
-			continue
-		}
-		if rest, ok := strings.CutPrefix(trimmed, "group:"); ok {
-			return strings.TrimSpace(rest)
-		}
-		if trimmed != "" && !strings.HasPrefix(trimmed, "cancel-in-progress:") {
-			break
-		}
-	}
-	return ""
-}
-
-// TestHubImageWorkflowContract pins .github/workflows/image.yml: main-only,
-// path-filtered, ubuntu-only, per-job concurrency (cancelling for image,
-// non-cancelling for deploy), GHCR publish to satelle-hub with .version tag,
-// hub-production environment on deploy, optional Fly image-only immediate swap
-// that never applies config or secrets, and an unauthenticated /healthz smoke
-// check after the swap.
-func TestHubImageWorkflowContract(t *testing.T) {
+// TestNoImageWorkflow is AC1 (sto_b1a7c305): .github/workflows/image.yml is
+// deleted, because nothing consumed what it published (satelle-2-infra builds
+// the server image itself and refuses the satelle-hub app), and no workflow
+// left in the repository deploys, pushes an image or names the retired
+// HUB_FLY_APP swap, registry.fly.io or the GHCR satelle-dev image.
+func TestNoImageWorkflow(t *testing.T) {
 	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "image.yml"))
+	if _, err := os.Stat(filepath.Join(root, ".github", "workflows", "image.yml")); !os.IsNotExist(err) {
+		t.Errorf("AC1: .github/workflows/image.yml must be deleted (stat: %v)", err)
+	}
+	dir := filepath.Join(root, ".github", "workflows")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read .github/workflows/image.yml: %v", err)
+		t.Fatal(err)
 	}
-	wf := executableYAML(string(raw))
-
-	for _, want := range []string{
-		"branches: [main]",
-		"paths:",
-		"'**.go'",
-		"'go.mod'",
-		"'go.sum'",
-		"'Dockerfile'",
-		"'.version'",
-		"'.github/workflows/image.yml'",
-		"runs-on: ubuntu-latest",
-		"ghcr.io/${{ github.repository_owner }}/satelle-hub",
-		"org.opencontainers.image.source=https://github.com/${{ github.repository }}",
-		"org.opencontainers.image.revision=${{ github.sha }}",
-		"${GHCR_IMAGE}:${{ github.sha }}",
-		"${GHCR_IMAGE}:${{ steps.version.outputs.version }}",
-		"${GHCR_IMAGE}:main",
-		"vars.HUB_FLY_APP != ''",
-		"environment: hub-production",
-		"secrets.FLY_API_TOKEN",
-		"registry.fly.io/${{ vars.HUB_FLY_APP }}",
-		"actions/checkout@v6",
-		"docker/login-action@v3",
-		"superfly/flyctl-actions/setup-flyctl@master",
-	} {
-		if !strings.Contains(wf, want) {
-			t.Errorf("image.yml missing required contract item %q", want)
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-
-	for _, banned := range []string{
-		"ghcr.io/${{ github.repository }}",
-		"pull_request:",
-		"matrix:",
-		"macos-",
-		"windows-",
-		"--config",
-		"--env",
-		"flyctl secrets",
-		"machine update",
-	} {
-		if strings.Contains(wf, banned) {
-			t.Errorf("image.yml must not contain %q", banned)
-		}
-	}
-
-	header, _, ok := strings.Cut(wf, "\njobs:\n")
-	if !ok {
-		t.Fatal("image.yml missing top-level jobs: block")
-	}
-	if strings.Contains(header, "concurrency:") {
-		t.Error("image.yml must set concurrency per job, not at workflow level (so a newer push cannot cancel an in-flight deploy)")
-	}
-
-	imageJob, ok := yamlJobSection(wf, "image")
-	if !ok {
-		t.Fatal("image.yml missing image job")
-	}
-	imageGroup := yamlConcurrencyGroup(imageJob)
-	if imageGroup == "" {
-		t.Error("image job missing concurrency group")
-	}
-	if !strings.Contains(imageJob, "cancel-in-progress: true") {
-		t.Error("image job must set cancel-in-progress: true")
-	}
-	if !strings.Contains(imageJob, "GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub") {
-		t.Error("image job must publish to ghcr.io/${{ github.repository_owner }}/satelle-hub")
-	}
-	versionStep, ok := yamlStepSection(imageJob, "Resolve version from .version")
-	if !ok {
-		t.Fatal("image job missing Resolve version from .version step")
-	}
-	for _, want := range []string{
-		"id: version",
-		"satelle-hub\\.version:",
-		".version",
-		"exit 1",
-		"version=$v",
-	} {
-		if !strings.Contains(versionStep, want) {
-			t.Errorf("version step missing %q", want)
-		}
-	}
-	if strings.Count(imageJob, `"${GHCR_IMAGE}:${{ steps.version.outputs.version }}"`) < 2 {
-		t.Error("image job must both tag and push the .version tag to GHCR")
-	}
-
-	deployJob, ok := yamlJobSection(wf, "deploy")
-	if !ok {
-		t.Fatal("image.yml missing deploy job")
-	}
-	deployGroup := yamlConcurrencyGroup(deployJob)
-	if deployGroup == "" {
-		t.Error("deploy job missing concurrency group")
-	}
-	if deployGroup == imageGroup {
-		t.Errorf("deploy job concurrency group %q must be distinct from image job group", deployGroup)
-	}
-	if !strings.Contains(deployJob, "cancel-in-progress: false") {
-		t.Error("deploy job must set cancel-in-progress: false")
-	}
-	if strings.Contains(deployJob, "cancel-in-progress: true") {
-		t.Error("deploy job must not set cancel-in-progress: true")
-	}
-	if !strings.Contains(deployJob, "environment: hub-production") {
-		t.Error("deploy job must run in environment hub-production")
-	}
-	if !strings.Contains(deployJob, "GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/satelle-hub") {
-		t.Error("deploy job must pull from ghcr.io/${{ github.repository_owner }}/satelle-hub")
-	}
-
-	foundDeploy := false
-	for _, line := range strings.Split(deployJob, "\n") {
-		if !strings.Contains(line, "flyctl deploy") {
-			continue
-		}
-		foundDeploy = true
-		for _, flag := range []string{"--app", "--image", "--strategy immediate"} {
-			if !strings.Contains(line, flag) {
-				t.Errorf("flyctl deploy command %q missing %q", strings.TrimSpace(line), flag)
+		wf := string(raw)
+		for _, banned := range []string{
+			"HUB_FLY_APP", "hub-production", "registry.fly.io", "satelle-dev",
+			"flyctl", "FLY_API_TOKEN", "docker push", "docker/login-action",
+			"packages: write", "environment:",
+		} {
+			if strings.Contains(wf, banned) {
+				t.Errorf("AC1/AC4: .github/workflows/%s contains %q; this repository deploys nothing and pushes no image", e.Name(), banned)
 			}
 		}
 	}
-	if !foundDeploy {
-		t.Error("deploy job missing flyctl deploy command")
-	}
+}
 
-	smokeStep, ok := yamlStepSection(deployJob, "Verify /healthz on public URL")
-	if !ok {
-		t.Fatal("deploy job missing Verify /healthz on public URL smoke step")
-	}
-	deployIdx := strings.Index(deployJob, "flyctl deploy")
-	smokeIdx := strings.Index(deployJob, "Verify /healthz on public URL")
-	if smokeIdx <= deployIdx {
-		t.Error("smoke step must run after flyctl deploy")
-	}
-	for _, want := range []string{
-		"if: steps.app.outputs.deployable == 'true'",
-		"https://${FLY_APP}.fly.dev/healthz",
-		`"200"`,
-		"exit 1",
-	} {
-		if !strings.Contains(smokeStep, want) {
-			t.Errorf("smoke step missing %q", want)
+// retiredOnly fails for every paragraph of text (blocks split by blank lines)
+// that names one of terms without saying it is retired.
+func retiredOnly(t *testing.T, name, text string, terms ...string) {
+	t.Helper()
+	for _, para := range strings.Split(text, "\n\n") {
+		for _, term := range terms {
+			if strings.Contains(para, term) && !strings.Contains(para, "retired") {
+				t.Errorf("%s names %q outside a history note that says retired:\n%s", name, term, para)
+			}
 		}
 	}
-	for _, banned := range []string{
-		"FLY_API_TOKEN",
-		"secrets.",
-		"Authorization",
-		"Bearer",
-	} {
-		if strings.Contains(smokeStep, banned) {
-			t.Errorf("smoke step must send no credentials (found %q)", banned)
+}
+
+// TestNoLiveHubFlyAppReference is AC3: searched for HUB_FLY_APP and
+// hub-production, the repository has no live reference; every remaining
+// mention (outside tests and the .satelle process records) is a history note
+// that says retired.
+func TestNoLiveHubFlyAppReference(t *testing.T) {
+	root := repoRoot(t)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".satelle", "bin", "dist":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, "_test.go") || !d.Type().IsRegular() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		retiredOnly(t, "AC3: "+rel, string(raw), "HUB_FLY_APP", "hub-production")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -402,23 +234,14 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 
 var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
-func assertOnlySatelleHubGHCR(t *testing.T, name, text string) {
-	t.Helper()
-	refs := ghcrImageRef.FindAllString(text, -1)
-	if len(refs) == 0 {
-		t.Errorf("%s missing published image name ghcr.io/orbelle/satelle-hub", name)
-		return
-	}
-	for _, ref := range refs {
-		if ref != "ghcr.io/orbelle/satelle-hub" {
-			t.Errorf("%s references %q; expected only ghcr.io/orbelle/satelle-hub", name, ref)
-		}
-	}
-}
-
 // TestHostingContractHasNoFlyCLI ensures docs/HOSTING.md stays an image
-// contract + operator runbook without Fly provisioning commands, and names the
-// published GHCR repository consistently with README.md.
+// contract + operator runbook without Fly provisioning commands. AC2: the
+// automated image swap and the GHCR sign-in mode image are gone; the doc says
+// the server image is built and pinned by satelle-2-infra's
+// scripts/build-image.sh to registry.fly.io and deployed by its
+// scripts/deploy.sh, and that this repository deploys nothing. GHCR images
+// appear only in the history note that says they are retired, and README.md
+// names none.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
@@ -426,14 +249,11 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		t.Fatalf("read docs/HOSTING.md: %v", err)
 	}
 	doc := string(raw)
+	flat := strings.Join(strings.Fields(doc), " ")
 
 	for _, want := range []string{
-		"ghcr.io/orbelle/satelle-hub",
-		"hub-production",
-		"HUB_FLY_APP",
 		".version",
 		"satelle-hub.version",
-		".fly.dev/healthz",
 		"--behind-proxy",
 		"private:8080",
 		"/healthz",
@@ -445,7 +265,24 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 			t.Errorf("docs/HOSTING.md missing image contract item %q", want)
 		}
 	}
-	assertOnlySatelleHubGHCR(t, "docs/HOSTING.md", doc)
+	for _, want := range []string{
+		"satelle-2-infra's `scripts/build-image.sh`",
+		"`registry.fly.io/<app>@sha256:<digest>`",
+		"`scripts/deploy.sh`",
+		"This repository deploys nothing",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("AC2: docs/HOSTING.md missing %q", want)
+		}
+	}
+	for _, gone := range []string{"Automated image swap", "Sign-in mode image:", "Not yet aligned"} {
+		if strings.Contains(flat, gone) {
+			t.Errorf("AC2: docs/HOSTING.md still has the %q passage", gone)
+		}
+	}
+	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
+		retiredOnly(t, "AC2: docs/HOSTING.md", doc, ref)
+	}
 
 	for _, banned := range []string{
 		"fly apps ",
@@ -464,5 +301,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	assertOnlySatelleHubGHCR(t, "README.md", string(readme))
+	if refs := ghcrImageRef.FindAllString(string(readme), -1); len(refs) > 0 {
+		t.Errorf("README.md names GHCR images %v; this repository publishes none", refs)
+	}
 }

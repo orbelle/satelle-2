@@ -3,13 +3,16 @@
 package judge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -26,11 +29,18 @@ type Result struct {
 }
 
 func Run(ctx context.Context, f *factory.Factory, controlRoot, storyID string) (Result, error) {
-	return Runner{Headless{}}.Run(ctx, f, controlRoot, storyID)
+	return Runner{Launcher: Headless{}}.Run(ctx, f, controlRoot, storyID)
 }
 
-// Runner lets the driver supply its own cold session launcher.
-type Runner struct{ Launcher Launcher }
+// Runner lets the driver supply its own cold session launcher. A station's
+// judge and approval gates run concurrently; their reviewer sessions are
+// bounded by [driver] max_reviewers and each agent's max_parallel, through
+// Sessions when set (the driver shares one across its runs) or else
+// through the run's own.
+type Runner struct {
+	Launcher Launcher
+	Sessions *Sessions
+}
 
 type suite struct {
 	Runner
@@ -40,21 +50,62 @@ type suite struct {
 	state        *factory.State
 	item         *factory.Item
 	presentation factory.Presentation
-	reset        map[string]time.Time
+
+	mu    sync.Mutex           // guards reset: a station's gates run concurrently
+	reset map[string]time.Time // agent -> the quota or cooldown reset it waits on
+
+	// weakening is what the weakening check reported on the presented
+	// revision: with findings, every approval gate needs a second
+	// reviewer (SPEC 13).
+	weakening []factory.Finding
 }
 
 type review struct {
-	def     kernel.Gate
-	roster  []string
-	skill   string
-	rubric  []string
-	timeout time.Duration
-	result  factory.CheckResult
+	def    kernel.Gate
+	roster []string
+	// backupOf maps each roster agent that is a declared backup of an
+	// entry to that entry: it judges only in its place.
+	backupOf map[string]string
+	skill    string
+	rubric   []string
+	timeout  time.Duration
+	result   factory.CheckResult
+
+	// after, when set, is closed once the previous gate has started its
+	// first session (or ended without one): sessions start in the
+	// station's declared gate order. started is this gate's (see turn).
+	after   <-chan struct{}
+	started func()
+}
+
+// turn waits until the previous gate has started its first session, so
+// concurrent gates start theirs in declared order.
+func (r *review) turn(ctx context.Context) error {
+	if r.after == nil {
+		return nil
+	}
+	select {
+	case <-r.after:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// begun records that this gate has started its first session (or will
+// start none), letting the next gate start its own.
+func (r *review) begun() {
+	if r.started != nil {
+		r.started()
+	}
 }
 
 func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id string) (Result, error) {
 	if runner.Launcher == nil {
 		runner.Launcher = Headless{}
+	}
+	if runner.Sessions == nil {
+		runner.Sessions = &Sessions{}
 	}
 	s, err := f.Snapshot()
 	if err != nil {
@@ -74,7 +125,8 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if p.Revision != pres.Policy || st.Next == "" || st.Wait != "" || st.Action != "" || st.Command != "" {
 		return Result{}, fmt.Errorf("%s needs a review station without a driver action", it.Station)
 	}
-	x := suite{runner, f, control, p, s, it, pres, make(map[string]time.Time)}
+	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
+		weakening: s.WeakeningFindings(id, pres.Revision)}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -103,8 +155,10 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 	if err != nil {
 		return Result{}, err
 	}
+	// A review holds one of [driver] max_reviewers review slots, never the
+	// host check slot: checks keep running while long reviews are under way.
 	queued := time.Now()
-	slot, queueErr := gate.Acquire(ctx)
+	slot, queueErr := gate.AcquireReview(ctx, p.Driver.ReviewLimit())
 	delay := time.Since(queued).Milliseconds()
 	if slot != nil {
 		defer slot.Close()
@@ -119,28 +173,19 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			return Result{}, errors.New("review inputs changed while queued")
 		}
 		x.state, s = current, current
+		// An agent unavailable until a known reset, whether it was
+		// performing or judging (agent.unavailable, or an earlier
+		// judge.unavailable), is not asked before it.
+		host, _ := os.Hostname()
 		for _, e := range s.Events {
-			if e.Operation == "judge.unavailable" {
-				var a factory.ReviewAttempt
-				if json.Unmarshal([]byte(e.Evidence), &a) == nil {
-					x.noteReset(a)
-				}
+			if u, ok := factory.UnavailableOf(e); ok && u.Reset != "" && factory.Cools(u.Cause) &&
+				(u.Scope != factory.ScopeHost || u.Host == "" || u.Host == host) {
+				x.noteReset(factory.ReviewAttempt{Agent: u.Agent, Reset: u.Reset})
 			}
 		}
 	}
-	for i := range reviews {
-		r := &reviews[i]
-		r.result.QueuedMS = delay
-		start := time.Now()
-		if queueErr != nil {
-			err = x.wait(&r.result, "queue", queueErr)
-		} else {
-			err = x.panel(ctx, r, checked)
-		}
-		if err != nil {
-			return Result{}, err
-		}
-		r.result.MS = time.Since(start).Milliseconds()
+	if err := x.reviewAll(ctx, reviews, checked, delay, queueErr); err != nil {
+		return Result{}, err
 	}
 	var results []factory.CheckResult
 	for _, name := range st.Gates {
@@ -161,6 +206,52 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 		out.Findings = append(out.Findings, r.Findings...)
 	}
 	return out, nil
+}
+
+// reviewAll runs the station's judge and approval gates, each into its
+// own entry of reviews, so their results keep the station's declared gate
+// order whatever order they finish in. Under max_reviewers = 1 they run
+// one after another in that order, as one session at a time allows; above
+// it they run concurrently, their first sessions started in declared
+// order, every session waiting for a place under max_reviewers and its
+// agent's max_parallel (panel).
+func (x *suite) reviewAll(ctx context.Context, reviews []review, checked []factory.CheckResult, delay int64, queueErr error) error {
+	run := func(r *review) error {
+		defer r.begun()
+		r.result.QueuedMS = delay
+		start := time.Now()
+		defer func() { r.result.MS = time.Since(start).Milliseconds() }()
+		if queueErr != nil {
+			return x.wait(&r.result, "queue", queueErr)
+		}
+		return x.panel(ctx, r, checked)
+	}
+	if x.p.Driver.ReviewLimit() == 1 || len(reviews) < 2 {
+		for i := range reviews {
+			if err := run(&reviews[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var after <-chan struct{}
+	for i := range reviews {
+		started := make(chan struct{})
+		var once sync.Once
+		reviews[i].after, reviews[i].started = after, func() { once.Do(func() { close(started) }) }
+		after = started
+	}
+	errs := make([]error, len(reviews))
+	var wg sync.WaitGroup
+	for i := range reviews {
+		wg.Add(1)
+		go func(r *review) {
+			defer wg.Done()
+			errs[i] = run(r)
+		}(&reviews[i])
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // The pinned performer still counts on an interactive lease. Include every
@@ -186,6 +277,14 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 
 func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
 	g, roster := x.p.ReviewRoster(st, g)
+	second := ""
+	if g.Kind == "approval" && len(x.weakening) > 0 && g.Panel < factory.SecondApproval {
+		// A gate removed, weakened or demoted needs a second approval by a
+		// different reviewer, also of a family other than the performers'
+		// (the roster below excludes those): the panel grows to two.
+		g.Panel = factory.SecondApproval
+		second = " (the weakening report has findings, so a second approval is required)"
+	}
 	if g.Skill == "" {
 		g.Skill = st.Skill
 	}
@@ -205,27 +304,44 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		}
 	}
 	excluded := map[string]string{}
-	for _, agent := range roster {
+	// Each entry is followed in place by its declared backups, each legal
+	// by the same rules (SPEC 12.2, 22.3 decision 4): a backup of a
+	// performer's family is dropped as any entry is.
+	entries, backupOf := x.p.RosterWithBackups(roster)
+	r.backupOf = map[string]string{}
+	seats := map[string]bool{}
+	for _, agent := range entries {
 		a := x.p.Agents[agent]
+		prefix := ""
+		if of := backupOf[agent]; of != "" {
+			prefix = "backup of " + of + ": "
+		}
 		switch {
 		case a.Family == "" || families[a.Family]:
-			excluded[agent] = "performer or unknown family"
+			excluded[agent] = prefix + "performer or unknown family"
 		case x.state.Authority[agent].Person:
-			excluded[agent] = "person"
+			excluded[agent] = prefix + "person"
 		case g.Kind == "approval" && !x.hasRole(agent, g.Role):
-			excluded[agent] = "missing role " + g.Role
+			excluded[agent] = prefix + "missing role " + g.Role
 		case !slices.Contains(r.roster, agent):
 			r.roster = append(r.roster, agent)
+			if of := backupOf[agent]; of != "" {
+				r.backupOf[agent] = of
+			}
+			seats[cmp.Or(backupOf[agent], agent)] = true
 		}
 	}
-	if len(r.roster) < max(1, g.Panel) {
-		return r, fmt.Errorf("%s: roster %q cannot supply independent agents outside performer families with required role %q", name, g.Roster, g.Role)
+	// A backup fills its entry's seat, never another: a panel needs as
+	// many entries with a legal agent.
+	if len(seats) < max(1, g.Panel) {
+		return r, fmt.Errorf("%s: roster %q cannot supply %d independent agents outside performer families with required role %q%s", name, g.Roster, max(1, g.Panel), g.Role, second)
 	}
 	if g.Combine != "" && g.Combine != "all" {
 		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
 	}
 	// Do not reuse votes recorded before isolated launch and verdict channels.
 	b, _ := json.Marshal([]any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents})
+	roster = entries // the evidence lists the backups in their places
 	p := x.presentation
 	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
 		Roster: g.Roster, Candidates: roster, Excluded: excluded,

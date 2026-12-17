@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -83,6 +84,24 @@ func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 
 // A crash followed by temp cleanup can leave a registration behind. A blanket
 // worktree prune could also forget worktrees on unmounted volumes.
+// worktreeLocks serialises the worktree administration (prune, add,
+// remove) of detached checks on one repository within this process:
+// concurrent checks or reviews on one repository (such as a station's
+// review gates run at once) would otherwise see each other's half-removed
+// worktrees as prunable and fail to add or remove their own.
+var worktreeLocks sync.Map // cleaned repository path -> *sync.Mutex
+
+func worktreeAdmin(repo string, do func() error) error {
+	key := filepath.Clean(repo)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	mu, _ := worktreeLocks.LoadOrStore(key, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	return do()
+}
+
 func pruneChecks(ctx context.Context, repo, tempRoot string) error {
 	// Git records canonical paths even when the system temp root is a symlink.
 	tempRoot, err := filepath.EvalSymlinks(tempRoot)
@@ -145,18 +164,23 @@ func Detached(ctx context.Context, repo, revision string, run func(string) error
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := pruneChecks(ctx, repo, filepath.Dir(tmp)); err != nil {
-		return err
-	}
 	dir := filepath.Join(tmp, "tree")
-	if _, err := git(ctx, repo, "worktree", "add", "--quiet", "--detach", dir, revision); err != nil {
+	if err := worktreeAdmin(repo, func() error {
+		if err := pruneChecks(ctx, repo, filepath.Dir(tmp)); err != nil {
+			return err
+		}
+		_, err := git(ctx, repo, "worktree", "add", "--quiet", "--detach", dir, revision)
+		return err
+	}); err != nil {
 		return err
 	}
 	defer func() {
 		clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, removeErr := git(clean, repo, "worktree", "remove", "--force", dir)
-		err = errors.Join(err, removeErr)
+		err = errors.Join(err, worktreeAdmin(repo, func() error {
+			_, err := git(clean, repo, "worktree", "remove", "--force", dir)
+			return err
+		}))
 	}()
 	head, err := git(ctx, dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {

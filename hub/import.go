@@ -26,7 +26,7 @@ func EmptyVolume(dir, secret string, next Server) (http.Handler, error) {
 	if !factory.ValidBlobDigest("sha256:" + secret) {
 		return nil, errors.New("empty volume requires SATELLE_SEED_TOKEN (64 lowercase hex digits)")
 	}
-	if err := empty(dir); err != nil {
+	if err := empty(dir, false); err != nil {
 		return nil, err
 	}
 	next.Factory = &factory.Factory{Dir: filepath.Join(dir, "authority")}
@@ -66,7 +66,7 @@ func EmptyVolume(dir, secret string, next Server) (http.Handler, error) {
 			send(404, "expected a seed archive")
 			return
 		}
-		pos, err := importSeed(dir, sum, http.MaxBytesReader(w, r.Body, maxSeed))
+		pos, err := importSeed(dir, sum, http.MaxBytesReader(w, r.Body, maxSeed), seedRules{})
 		if err != nil {
 			send(409, err.Error())
 			return
@@ -77,13 +77,25 @@ func EmptyVolume(dir, secret string, next Server) (http.Handler, error) {
 	}), nil
 }
 
-func empty(dir string) error {
+// AuthDir is satelle-dev's sign-in store on a volume (accounts, bindings,
+// grants). It is never part of a ledger or a seed, so the emptiness check of
+// sign-in mode ignores it: the pending owner's sign-in writes it first.
+const AuthDir = "auth"
+
+// Empty reports whether dir is an empty hub volume that sign-in mode may
+// claim: nothing but lost+found, transient .incoming-seed-* directories and
+// the sign-in store auth/.
+func Empty(dir string) error { return empty(dir, true) }
+
+// empty checks an empty volume. Token-file mode (satelle hub serve) ignores
+// only lost+found and .incoming-seed-*; signIn also ignores auth/.
+func empty(dir string, signIn bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if e.IsDir() && (e.Name() == "lost+found" || strings.HasPrefix(e.Name(), ".incoming-seed-")) {
+		if e.IsDir() && (e.Name() == "lost+found" || strings.HasPrefix(e.Name(), ".incoming-seed-") || signIn && e.Name() == AuthDir) {
 			continue
 		}
 		return errors.New("seed requires an empty volume")
@@ -91,9 +103,21 @@ func empty(dir string) error {
 	return nil
 }
 
-func importSeed(dir, sum string, body io.Reader) (Position, error) {
+// seedRules is what an import requires of the archive. The zero value is
+// token-file mode: the archive carries token files, one of them a person's
+// with role owner. In sign-in mode (Owner set) the archive needs no token
+// file; Owner must be a person with role owner on the seeded ledger, and a
+// tokens/ entry is refused unless TokenFiles.
+type seedRules struct {
+	Owner      string
+	TokenFiles bool
+}
+
+func (r seedRules) signIn() bool { return r.Owner != "" }
+
+func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, error) {
 	var zero Position
-	if err := empty(dir); err != nil {
+	if err := empty(dir, rules.signIn()); err != nil {
 		return zero, err
 	}
 	tmp, err := os.MkdirTemp(dir, ".incoming-seed-")
@@ -115,6 +139,9 @@ func importSeed(dir, sum string, body io.Reader) (Position, error) {
 		limit := seedLimit(h.Name)
 		if h.Typeflag != tar.TypeReg || limit == 0 || h.Size > limit {
 			return zero, errors.New("invalid seed entry")
+		}
+		if rules.signIn() && !rules.TokenFiles && strings.HasPrefix(h.Name, "tokens/") {
+			return zero, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-dev with --token-files to import them")
 		}
 		path := filepath.Join(tmp, h.Name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -147,7 +174,7 @@ func importSeed(dir, sum string, body io.Reader) (Position, error) {
 		return zero, errors.New("not a kernel ledger")
 	}
 	tokens, err := os.ReadDir(filepath.Join(tmp, "tokens"))
-	if err != nil {
+	if err != nil && !(rules.signIn() && errors.Is(err, os.ErrNotExist)) {
 		return zero, err
 	}
 	owner := false
@@ -161,19 +188,40 @@ func importSeed(dir, sum string, body io.Reader) (Position, error) {
 			owner = true
 		}
 	}
-	if !owner {
+	if rules.signIn() {
+		if !isOwner(state.Authority, rules.Owner) {
+			return zero, fmt.Errorf("the seeded ledger does not hold the pending owner %q as a person with role owner", rules.Owner)
+		}
+	} else if !owner {
 		return zero, errors.New("no owner token in seed")
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "lock"), nil, 0600); err != nil {
+	if err := publish(dir, tmp); err != nil {
 		return zero, err
+	}
+	return At(state), nil
+}
+
+// isOwner reports whether principal is a person with role owner.
+func isOwner(a kernel.Authority, principal string) bool {
+	p, ok := a[principal]
+	return ok && p.Person && kernel.Require(a, principal, "owner") == nil
+}
+
+// publish makes the prepared store tmp the volume's authority/ with one
+// rename, after syncing it: only a complete store ever becomes live.
+func publish(dir, tmp string) error {
+	if _, err := os.Lstat(filepath.Join(tmp, "lock")); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(filepath.Join(tmp, "lock"), nil, 0600); err != nil {
+			return err
+		}
 	}
 	for _, sub := range []string{"tokens", "blobs", "."} {
 		if err := hostfs.SyncDir(filepath.Join(tmp, sub)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return zero, err
+			return err
 		}
 	}
 	if err := os.Rename(tmp, filepath.Join(dir, "authority")); err != nil {
-		return zero, err
+		return err
 	}
-	return At(state), hostfs.SyncDir(dir)
+	return hostfs.SyncDir(dir)
 }

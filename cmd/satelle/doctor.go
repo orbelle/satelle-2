@@ -4,10 +4,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/orbelle/satelle/v2/agentcheck"
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -16,12 +20,16 @@ func doctorCommand(args []string, g globals) error {
 	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	var probes []string
 	flags.Func("command", "also evaluate this sample argv (repeatable; never executed)", func(s string) error { probes = append(probes, s); return nil })
+	agents := flags.Bool("agents", false, "check that every agent in agents.toml can run as configured on this host")
+	live := flags.Bool("live", false, "with --agents, launch each agent in use once with a tiny prompt (implies --agents)")
+	timeout := flags.Duration("timeout", agentcheck.DefaultTimeout, "bound on each --live launch")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 {
-		return errors.New("usage: satelle doctor [--command ARGV]...")
+	if flags.NArg() != 0 || *timeout <= 0 {
+		return errors.New("usage: satelle doctor [--command ARGV]... | satelle doctor --agents [--live] [--timeout D]")
 	}
+	*agents = *agents || *live
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
@@ -43,11 +51,52 @@ func doctorCommand(args []string, g globals) error {
 		if err != nil {
 			return err
 		}
+		printReload(os.Stdout, opts.Policy.Driver)
 		for _, tip := range policy.MainTips(repo, applied.Branch) {
 			if tip != applied.Revision {
 				fmt.Printf("drift: %s tip %s differs from applied policy %s\n", applied.Branch, tip, applied.Revision)
 			}
 		}
 	}
-	return hook.Doctor(os.Stdout, opts, probes)
+	if *agents {
+		if opts.Policy == nil {
+			return errors.New("doctor --agents needs an applied policy: no agents are declared until one is applied")
+		}
+		return doctorAgents(os.Stdout, repo, opts.Policy, *live, *timeout)
+	}
+	if cfg, err := readSettings(project); err == nil && cfg != nil {
+		serviceDoctor(os.Stdout, repo, cfg.Name)
+	}
+	err = hook.Doctor(os.Stdout, opts, probes)
+	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
+		fmt.Println(line)
+	}
+	return errors.Join(err, checkObservations(os.Stdout, s))
+}
+
+// checkObservations verifies the hub's observation log against its own
+// chain of line hashes and the observe.anchor events in the ledger (SPEC
+// 9.4); a replica holds no log and checks nothing. A log that no longer
+// hashes to its anchors is reported as tampered, naming the first line,
+// and doctor exits non-zero.
+func checkObservations(w io.Writer, s *factory.State) error {
+	n, err := s.VerifyObservations()
+	if err != nil {
+		fmt.Fprintf(w, "observations: %v\n", err)
+		return err
+	}
+	if n > 0 {
+		fmt.Fprintf(w, "observations: %d lines in the observation log, chained and matching their anchors\n", n)
+	}
+	return nil
+}
+
+// printReload prints the applied policy's effective [driver] reload and
+// whether it is the default or declared, and warns when serve would keep
+// running its old build after its executable is rebuilt or updated.
+func printReload(w io.Writer, d kernel.Driver) {
+	fmt.Fprintf(w, "reload: %s\n", d.ReloadSummary())
+	if !d.ReloadsOn(kernel.ReloadBinary) {
+		fmt.Fprintln(w, "warning: [driver] reload does not list binary: satelle serve keeps running its old build after its executable is rebuilt or updated, while the CLI and hooks run the new one; add \"binary\" or remove reload to use the default")
+	}
 }

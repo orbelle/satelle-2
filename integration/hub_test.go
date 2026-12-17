@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func TestHubCLI(t *testing.T) {
 	c.expect(0, a, "--hub", url, "--token-file", tokenPath, "status", "--json")
 	c.expect(0, a, "tui", "--hub", url, "--token-file", tokenPath, "--once", "--json")
 	c.expect(1, a, "--hub", url, "--token-file", tokenPath, "-actor", "claude", "status", "--json")
+	directHubForms(t, c, a, url, tokenPath, owner)
 	if code, _, msg := c.exec(a, "+++\ntitle='spoof'\n+++\n", nil, "-actor", "claude", "story", "new", "-"); code != 2 || !strings.Contains(msg, "token") {
 		t.Fatal(code, msg)
 	}
@@ -193,4 +195,134 @@ func startHub(t *testing.T, c *cli, repo, dir, secret string) (string, string, f
 		t.Fatal(line, err)
 	}
 	return "https://" + strings.TrimSpace(strings.TrimPrefix(line, "hub listening on ")), ca, stop
+}
+
+// sameFrame compares two status outputs. A --json frame carries the
+// wall-clock time it was built (Frame.At), so two runs are compared as
+// frames with At cleared; plain output carries no time and compares as text.
+func sameFrame(t *testing.T, isJSON bool, a, b string) bool {
+	t.Helper()
+	if !isJSON {
+		return a == b
+	}
+	var fa, fb frame.Frame
+	if err := json.Unmarshal([]byte(a), &fa); err != nil {
+		t.Fatalf("status --json: %v\n%s", err, a)
+	}
+	if err := json.Unmarshal([]byte(b), &fb); err != nil {
+		t.Fatalf("status --json: %v\n%s", err, b)
+	}
+	fa.At, fb.At = "", ""
+	return reflect.DeepEqual(fa, fb)
+}
+
+// directHubForms checks status and tui --hub after the command, with a
+// token file or a satelle login credential (sto_b1a7c303).
+func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
+	t.Helper()
+	token, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No credential store, and one holding the owner's sign-in for this hub.
+	none := []string{"XDG_CONFIG_HOME=" + testutil.TempDir(t)}
+	config := testutil.TempDir(t)
+	writeFile(t, filepath.Join(config, "satelle", "hubs.toml"), fmt.Sprintf(
+		"[[hub]]\nresource = %q\nprincipal = %q\nkind = \"person\"\naccess_token = %q\n",
+		strings.TrimRight(url, "/")+"/v1", owner, strings.TrimSpace(string(token))))
+	signedIn := []string{"XDG_CONFIG_HOME=" + config}
+	run := func(env []string, code int, args ...string) (string, string) {
+		t.Helper()
+		got, out, errOut := c.exec(dir, "", env, args...)
+		if got != code {
+			t.Fatalf("satelle %v: exit %d, want %d\n%s%s", args, got, code, out, errOut)
+		}
+		return out, errOut
+	}
+	// AC1: status --hub URL --token-file PATH prints the same frame as the
+	// global-flag form.
+	for _, format := range [][]string{nil, {"--json"}} {
+		before, _ := run(none, 0, append([]string{"--hub", url, "--token-file", tokenPath, "status"}, format...)...)
+		after, _ := run(none, 0, append(append([]string{"status"}, format...), "--hub", url, "--token-file", tokenPath)...)
+		if before == "" || !sameFrame(t, format != nil, after, before) {
+			t.Fatalf("AC1: status %v --hub differs from --hub status:\n%s\n---\n%s", format, after, before)
+		}
+	}
+	frame, _ := run(none, 0, "--hub", url, "--token-file", tokenPath, "status")
+	// AC2: a satelle login credential reads without a token file; with
+	// neither, status and tui exit non-zero naming both ways in.
+	if got, _ := run(signedIn, 0, "status", "--hub", url); got != frame {
+		t.Fatalf("AC2: signed-in status --hub:\n%s\nwant\n%s", got, frame)
+	}
+	if got, _ := run(signedIn, 0, "tui", "--hub", url, "--once"); got != frame {
+		t.Fatalf("AC2: signed-in tui --hub --once:\n%s\nwant\n%s", got, frame)
+	}
+	if got, _ := run(signedIn, 0, "-actor", owner, "tui", "--hub", url, "--once"); got != frame {
+		t.Fatalf("AC2: signed-in tui --hub --once with -actor:\n%s", got)
+	}
+	for _, args := range [][]string{{"status", "--hub", url}, {"tui", "--hub", url, "--once"}, {"--hub", url, "status"}} {
+		if _, msg := run(none, 1, args...); !strings.Contains(msg, "sign in with satelle login "+strings.TrimRight(url, "/")+" or pass --token-file") {
+			t.Fatalf("AC2: %v without a credential: %s", args, msg)
+		}
+	}
+	// AC3: --hub with a local setting, the legacy -server, or a command other
+	// than status or tui is refused with the existing messages.
+	local := "local settings cannot be combined with -server"
+	writes := "use --hub for status or tui; join a replica for writes"
+	for _, tc := range []struct {
+		args []string
+		msg  string
+	}{
+		{[]string{"-dir", dir, "status", "--hub", url, "--token-file", tokenPath}, local},
+		{[]string{"-dir", dir, "--hub", url, "--token-file", tokenPath, "status"}, local},
+		{[]string{"-dir", dir, "tui", "--once", "--hub", url}, local},
+		{[]string{"-config", tokenPath, "status", "--hub", url}, local},
+		{[]string{"-server", url, "status", "--hub", url}, writes},
+		{[]string{"--hub", url, "story", "list"}, writes},
+		{[]string{"story", "list", "--hub", url}, writes},
+		{[]string{"story", "list", "--hub=" + url}, writes},
+	} {
+		if _, msg := run(signedIn, 1, tc.args...); !strings.Contains(msg, tc.msg) {
+			t.Fatalf("AC3: %v: %s, want %q", tc.args, msg, tc.msg)
+		}
+	}
+	// AC4: help commands states where --hub goes, and every documented form
+	// parses and reads the hub, with a token file and signed in.
+	help := strings.Join(strings.Fields(c.expect(0, dir, "help", "commands")), " ")
+	for _, doc := range []string{
+		"given before or after the command",
+		"satelle --hub URL [--token-file PATH] status",
+		"satelle --hub URL [--token-file PATH] tui",
+		"satelle status [--json|--raw] --hub URL [--token-file PATH]",
+		"satelle tui [--once] [--json] --hub URL [--token-file PATH]",
+		"remote: --hub URL [--token-file PATH]",
+	} {
+		if !strings.Contains(help, doc) {
+			t.Errorf("AC4: help commands lacks %q", doc)
+		}
+	}
+	tokenFlag := []string{"--token-file", tokenPath}
+	for _, form := range [][]string{
+		{"--hub", url, "@", "status"},
+		{"--hub", url, "@", "tui", "--once"},
+		{"status", "--hub", url, "@"},
+		{"status", "--json", "--hub", url, "@"},
+		{"status", "--raw", "--hub", url, "@"},
+		{"tui", "--once", "--hub", url, "@"},
+		{"tui", "--once", "--json", "--hub", url, "@"},
+	} {
+		for _, env := range [][]string{none, signedIn} {
+			var args []string
+			for _, a := range form {
+				if a != "@" {
+					args = append(args, a)
+				} else if env[0] == none[0] {
+					args = append(args, tokenFlag...)
+				}
+			}
+			if out, _ := run(env, 0, args...); strings.TrimSpace(out) == "" {
+				t.Errorf("AC4: satelle %v printed nothing", args)
+			}
+		}
+	}
 }

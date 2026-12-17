@@ -33,6 +33,7 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 	out = append(out, p.diagnoseShapes()...)
 	out = append(out, p.diagnoseStationCommands()...)
 	out = append(out, p.diagnoseLaunchPlaceholders()...)
+	out = append(out, p.diagnoseConstitutions()...)
 	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
 		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
 	}
@@ -139,6 +140,12 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			out = append(out, p.diagnoseOutput(file, f, name)...)
 		}
 		out = append(out, diagnoseBuildSupport(file, name, loc, st)...)
+		switch st.Action {
+		case "run":
+			out = append(out, diagnoseRun(file, name, loc, f, st)...)
+		case "land":
+			out = append(out, diagnoseLandNext(file, name, loc, f, st)...)
+		}
 		if st.Action == "select" || st.Extract != "" {
 			out = append(out, p.diagnoseSelection(file, loc, f, st)...)
 		}
@@ -148,6 +155,11 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			if !ok {
 				out = append(out, diagnostic(file, at, fmt.Sprintf("undeclared gate %q", gate), "the station cannot present", "declare the gate in gates.toml or correct its name"))
 				continue
+			}
+			if st.Action == "rebase" && g.Kind != "check" {
+				out = append(out, diagnostic(file, at, fmt.Sprintf("rebase station %q declares %s gate %q", name, g.Kind, gate),
+					"the rebase station runs check gates on the updated revision; reviews belong to the station after it",
+					"move the gate to the review station the rebase station's next names"))
 			}
 			switch g.Kind {
 			case "judge":
@@ -193,36 +205,149 @@ func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 	if len(st.Outputs) > 0 {
 		out = append(out, diagnostic(file, loc+".outputs",
 			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),
-			"the station can never present and items wait here forever",
+			"the station can never present: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"remove outputs until satelle attach is built"))
 	}
 	if st.Performed() && !st.Worktree {
 		out = append(out, diagnostic(file, loc+".worktree",
 			fmt.Sprintf("agent station %q declares no worktree; tree-less agent stations need \"satelle attach\" to present (not built in this build; built in a later stage with satelle attach)", name),
-			"the driver cannot present a tree-less agent station and items wait here forever",
+			"the driver cannot present a tree-less agent station: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"set worktree = true (with scope and a scope gate) or remove this station until satelle attach is built"))
 	}
 	if st.Action != "" && !slices.Contains(BuiltActions, st.Action) {
 		out = append(out, diagnostic(file, loc+".action",
 			fmt.Sprintf("action %q is not implemented in this build (built by %s)", st.Action, actionBuilder(st.Action)),
-			"the driver cannot perform this action and items wait here forever",
+			"the driver cannot perform this action: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
 			"remove the action or station until that stage is built (implemented in this build: "+strings.Join(BuiltActions, ", ")+")"))
+	}
+	if st.Action == "rebase" {
+		out = append(out, diagnoseRebase(file, name, loc, st)...)
+	}
+	return out
+}
+
+// diagnoseRebase checks a station with action = "rebase": the driver
+// merges the member's main into the story branch there (no agent, no
+// worktree session), a conflict takes its return route within its rounds,
+// and opening or updating a pull request (a command) is not built.
+func diagnoseRebase(file, name, loc string, st Station) Diagnostics {
+	var out Diagnostics
+	if st.Failure != "" && st.Rounds <= 0 && len(st.Gates) == 0 {
+		// A gated station's return is already checked by diagnoseStation.
+		out = append(out, diagnostic(file, loc+".rounds",
+			fmt.Sprintf("rebase station %q declares return %q without positive rounds", name, st.Failure),
+			"merge conflicts could return the story forever without raising a fault",
+			"set rounds to a positive limit of conflict returns"))
+	}
+	if st.Command != "" {
+		out = append(out, diagnostic(file, loc+".command",
+			fmt.Sprintf("action \"rebase\" at station %q runs no command (%q): opening or updating a pull request is not built in this build", name, st.Command),
+			"the driver would merge main but never run the command, so the station would not do what it declares",
+			"remove command from the rebase station"))
+	}
+	if st.Performed() || st.Worktree {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("action \"rebase\" at station %q is the driver's: it takes no agent, task or worktree", name),
+			"an agent would be dispatched instead of the merge of main",
+			"move the agent work to its own station before the rebase station"))
+	}
+	if st.Next == "" {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("rebase station %q has no next station", name),
+			"an updated story has nowhere to go",
+			"name the review station the updated revision goes to"))
 	}
 	return out
 }
 
 // BuiltActions are the station actions this build performs: apply (a
-// person's satelle land) and the train's select, merge, isolate and land,
-// which satelle serve performs (SPEC 14).
-var BuiltActions = []string{"apply", "select", "merge", "isolate", "land"}
+// person's satelle land), rebase (the driver merges the member's main into
+// the story branch before review) and the train's select, merge, isolate,
+// land and run (a post-land command), which satelle serve performs (SPEC 14).
+var BuiltActions = []string{"apply", "rebase", "select", "merge", "isolate", "land", "run"}
 
-func actionBuilder(action string) string {
-	switch action {
-	case "rebase":
-		return "driver pr-station / stage 7 (SPEC 11)"
-	default:
-		return "no planned stage (supported in this build: " + strings.Join(BuiltActions, ", ") + "; planned: rebase in stage 7)"
+// postLand is the set of stations on f's normal path after its first land
+// station: where a post-land command station (action = "run") may stand.
+func postLand(f Flow) map[string]bool {
+	out := map[string]bool{}
+	landed := false
+	for st := range normalPath(f, f.Start) {
+		if st.Action == "land" {
+			landed = true
+		}
+		if landed && st.Next != "" {
+			out[st.Next] = true
+		}
 	}
+	return out
+}
+
+// diagnoseRun checks a post-land command station (action = "run"): after
+// a train's land station has landed the candidate (its stories already done
+// at the landed revision), the driver runs the member's declared command
+// named by command there, with the land command's placeholders and
+// environment. It is the driver's: no agent, task or worktree; it never
+// returns a landed candidate (no return, no gates), and it stands only after
+// land on the normal path, followed by another run station or the terminal.
+func diagnoseRun(file, name, loc string, f Flow, st Station) Diagnostics {
+	var out Diagnostics
+	if f.Stations[f.Start].Action != "select" {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("action \"run\" at station %q stands on a workflow that is not a train", name),
+			"only a release train runs a post-land command; nothing would run it here",
+			"move the station after the land station of a train workflow (one whose start station selects)"))
+	} else if !postLand(f)[name] {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("post-land station %q does not follow the land station on the normal path", name),
+			"a post-land command must run only once the candidate has landed and its stories are done",
+			"place it after the land station: land's next names it (or another post-land station does)"))
+	}
+	if st.Command == "" {
+		out = append(out, diagnostic(file, loc+".command",
+			fmt.Sprintf("post-land station %q names no command", name),
+			"the driver has nothing to run after the landing",
+			"set command to a named command the member declares under members.<name>.commands"))
+	}
+	if st.Performed() || st.Worktree || st.Skill != "" {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("action \"run\" at station %q is the driver's: it takes no agent, task, skill or worktree", name),
+			"an agent would be dispatched instead of the post-land command",
+			"remove agent, task, skill and worktree from the post-land station"))
+	}
+	if len(st.Gates) > 0 || st.Failure != "" || st.Extract != "" {
+		out = append(out, diagnostic(file, loc+".gates",
+			fmt.Sprintf("post-land station %q declares gates, return or extract", name),
+			"the candidate has already landed: nothing can be returned, extracted or un-landed after it",
+			"remove gates, return and extract; a failing command holds the candidate after its rounds"))
+	}
+	if st.Rounds < 0 {
+		out = append(out, diagnostic(file, loc+".rounds", fmt.Sprintf("post-land station %q declares negative rounds", name),
+			"failures cannot be counted", "set rounds to zero (hold on the first failure) or a positive count"))
+	}
+	if next, ok := f.Stations[st.Next]; st.Next == "" || !ok || !next.Terminal && next.Action != "run" {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("post-land station %q must be followed by another post-land station or the terminal station, not %q", name, st.Next),
+			"a landed candidate would be sent back into the train",
+			"name the terminal station (such as done) or another post-land station as next"))
+	}
+	return out
+}
+
+// diagnoseLandNext checks that a land station is followed by the terminal
+// station or a post-land command station: nothing else can follow a landing.
+func diagnoseLandNext(file, name, loc string, f Flow, st Station) Diagnostics {
+	next, ok := f.Stations[st.Next]
+	if st.Next == "" || !ok || next.Terminal || next.Action == "run" {
+		return nil
+	}
+	return Diagnostics{diagnostic(file, loc+".next",
+		fmt.Sprintf("land station %q is followed by %q, which is neither terminal nor a post-land station (action = \"run\")", name, st.Next),
+		"a landed candidate's stories are done; nothing but a post-land command can follow the landing",
+		"name the terminal station, or a post-land station with action = \"run\" and a command")}
+}
+
+func actionBuilder(string) string {
+	return "no planned stage (supported in this build: " + strings.Join(BuiltActions, ", ") + ")"
 }
 
 // Selection and extraction refer to the selected kind, not to the candidate

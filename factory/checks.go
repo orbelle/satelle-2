@@ -120,8 +120,14 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 	})
 }
 
-func (f *Factory) recordGates(before *State, id string, results []CheckResult, reviews bool) error {
+func (f *Factory) recordGates(before *State, id string, given []CheckResult, reviews bool) error {
+	// recordReview writes the follow-up story into a result: each attempt
+	// starts from the results given (a stale-head retry, transact), and the
+	// caller gets them as the last attempt left them.
+	var results []CheckResult
+	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
+		results = slices.Clone(given)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank ||
 			s.Policy == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
@@ -184,11 +190,11 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		// infrastructure wait gets retried as a suite and cannot spend a round.
 		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
-		// At a review station, the same infrastructure wait again with no
-		// new verdict is a retry of the wait already recorded (an
-		// unavailable judge): it is recorded once, not on every retry, and
-		// its bound runs from the first.
-		if reviews && pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
+		// The same infrastructure wait again (a busy gate slot, an
+		// unavailable judge) with no new verdict is a retry of the wait
+		// already recorded: it is recorded once, not on every sweep, and its
+		// bound runs from the first. A wait past its bound is recorded below.
+		if pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
 			return errUnchanged
 		}
 		// An enforced obligation whose wait outlived its bound holds the item
@@ -217,7 +223,7 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
 				var err error
-				if resultEvent, err = s.recordReview(it, r, !pending); err != nil {
+				if resultEvent, err = s.recordReview(it, r, !pending, f.now()); err != nil {
 					return err
 				}
 			} else {
@@ -281,6 +287,16 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
 		}
+		// A check station downstream of the tree checked the recorded tip
+		// under the applied policy. When the last presentation was made
+		// under an earlier one (a post-apply route-back to this station),
+		// the tip is re-presented under the applied policy, so the judge
+		// station ahead reviews it (ReviewPresentation) instead of waiting.
+		if !st.Worktree && it.Train == nil && it.Git != nil && it.Git.Pushed == first.Revision && it.Git.Base == first.Base {
+			if stale, ok := s.StalePresentation(id); ok {
+				s.represent(it, stale)
+			}
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
@@ -288,6 +304,12 @@ func (f *Factory) recordGates(before *State, id string, results []CheckResult, r
 		return nil
 	}
 	return err
+}
+
+// Unchanged reports whether w and o are the same wait with the same start:
+// a record between them added nothing (nil is no wait).
+func (w *CheckWait) Unchanged(o *CheckWait) bool {
+	return w != nil && sameWait(o, w) && w.Since.Equal(o.Since)
 }
 
 // sameWait reports whether an item already waits on w: the same gate,
@@ -311,7 +333,9 @@ func freshVerdict(results []CheckResult) bool {
 }
 
 // approvedBy returns the approving reviewer agent(s) when a station's approval
-// gate passed (D7). A rejected approval in observe mode returns "".
+// gate passed (D7): every vote that approves in the gate's round, as the
+// review panel counts it (Approves), so from round 2 a vote whose findings
+// are all deferred approves. A rejected approval in observe mode returns "".
 func approvedBy(results []CheckResult) string {
 	var approvers []string
 	for _, r := range results {
@@ -319,7 +343,7 @@ func approvedBy(results []CheckResult) string {
 			continue
 		}
 		for _, a := range r.Reviews {
-			if a.Result == "pass" && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
+			if Approves(r.Round, a) && a.Agent != "" && !slices.Contains(approvers, a.Agent) {
 				approvers = append(approvers, a.Agent)
 			}
 		}

@@ -1,0 +1,228 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/orbelle/satelle/v2/driver"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+// driverBuild is the build the local satelle serve runs, from its runtime
+// record in the control repository, compared with a member's main: the
+// applied [driver] member, else the member whose checkout on this host holds
+// the build's commit (several: the one the last landed release candidate
+// landed on), else the member of the last landing. Main's tip is the most
+// advanced of the member's last landed revision, its remote-tracking main
+// and its local main, as far as the checkout knows them (status never
+// fetches). It is nil when no satelle serve recorded itself here.
+func driverBuild(s *factory.State, project string) *frame.Driver {
+	if project == "" {
+		return nil
+	}
+	control := filepath.Dir(project)
+	r, err := driver.ReadRuntime(control)
+	if err != nil {
+		return nil
+	}
+	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: r.Alive(), PID: r.PID,
+		Started: r.Started, State: frame.DriverUnknown}
+	if s == nil || s.Policy == nil {
+		d.Why = "no policy is applied"
+		return d
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		d.Why = "the applied policy cannot be read: " + err.Error()
+		return d
+	}
+	local, _ := policy.LoadLocal(control)
+	checkout := func(member string) string {
+		c := local.Members[member].Checkout
+		if c == "" && member == "self" {
+			c = control
+		}
+		if fi, err := os.Stat(c); c == "" || err != nil || !fi.IsDir() {
+			return ""
+		}
+		return c
+	}
+	landed := lastLanded(s)
+	member := pol.Driver.Member
+	if member == "" {
+		var holding []string
+		for _, name := range slices.Sorted(maps.Keys(pol.Members)) {
+			if c := checkout(name); c != "" && d.Commit != "" && gitx.HasCommit(c, d.Commit) {
+				holding = append(holding, name)
+			}
+		}
+		switch {
+		case len(holding) == 1:
+			member = holding[0]
+		case len(holding) > 1 && slices.Contains(holding, landed.member):
+			member = landed.member
+		case len(holding) > 1:
+			member = holding[0]
+		default:
+			member = landed.member
+		}
+	}
+	d.Member = member
+	switch {
+	case member == "":
+		d.Why = "no member's checkout holds the build's commit and nothing has landed; set [driver] member"
+		return d
+	case d.Commit == "":
+		d.Why = "the driver's build records no commit (build it with make build, or go build inside the repository)"
+		return d
+	}
+	c := checkout(member)
+	if c == "" {
+		d.Why = fmt.Sprintf("member %s has no checkout on this host", member)
+		return d
+	}
+	if !gitx.HasCommit(c, d.Commit) {
+		d.Why = fmt.Sprintf("the build's commit %.7s is not in %s's checkout", d.Commit, member)
+		return d
+	}
+	main := cmp.Or(pol.Members[member].Main, "main")
+	var tips []string
+	if landed.revisions[member] != "" {
+		tips = append(tips, landed.revisions[member])
+	}
+	tips = append(tips, "refs/remotes/origin/"+main, "refs/heads/"+main)
+	compared := false
+	for _, ref := range tips {
+		tip, err := gitx.Commit(c, ref)
+		if err != nil || tip == "" {
+			continue
+		}
+		out, err := gitx.Run(c, "rev-list", "--count", d.Commit+".."+tip)
+		n, convErr := strconv.Atoi(strings.TrimSpace(out))
+		if err != nil || convErr != nil {
+			continue
+		}
+		if !compared || n > d.Ahead {
+			d.Ahead, d.Main = n, tip
+		}
+		compared = true
+	}
+	switch {
+	case !compared:
+		d.Why = fmt.Sprintf("%s's checkout has no %s to compare", member, main)
+	case d.Ahead > 0:
+		d.State = frame.DriverBehind
+	default:
+		d.State = frame.DriverCurrent
+	}
+	return d
+}
+
+// driverCache keeps the last driver build a few seconds: satelle tui builds
+// a frame every second, and the comparison reads the policy and runs git.
+var driverCache struct {
+	sync.Mutex
+	key string
+	at  time.Time
+	d   *frame.Driver
+}
+
+// cachedDriverBuild is driverBuild, recomputed when the runtime record, the
+// applied policy or the ledger changed, and at least every few seconds.
+func cachedDriverBuild(s *factory.State, project string) *frame.Driver {
+	if project == "" {
+		return nil
+	}
+	key := project
+	if fi, err := os.Stat(driver.RuntimeFile(filepath.Dir(project))); err == nil {
+		key += fmt.Sprintf(" %d %d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	if s != nil && s.Policy != nil {
+		key += fmt.Sprintf(" %s %d", s.Policy.Revision, len(s.Events))
+	}
+	driverCache.Lock()
+	defer driverCache.Unlock()
+	if driverCache.key == key && time.Since(driverCache.at) < 5*time.Second {
+		if driverCache.d == nil {
+			return nil
+		}
+		d := *driverCache.d
+		return &d
+	}
+	d := driverBuild(s, project)
+	driverCache.key, driverCache.at, driverCache.d = key, time.Now(), d
+	if d == nil {
+		return nil
+	}
+	c := *d
+	return &c
+}
+
+// reloadCache keeps the effective reload of the last applied revision read:
+// a committed revision never changes, and satelle tui builds a frame every
+// second.
+var reloadCache struct {
+	sync.Mutex
+	key, summary string
+}
+
+// appliedReload is the applied policy's effective [driver] reload and
+// whether it is the default or declared ("binary, policy (default)"), read
+// at the applied revision in the control checkout; empty with no project,
+// no applied policy, or a policy that cannot be read.
+func appliedReload(s *factory.State, project string) string {
+	if project == "" || s == nil || s.Policy == nil || s.Policy.Revision == "" {
+		return ""
+	}
+	control := filepath.Dir(project)
+	key := control + " " + s.Policy.Revision
+	reloadCache.Lock()
+	defer reloadCache.Unlock()
+	if reloadCache.key == key {
+		return reloadCache.summary
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return ""
+	}
+	reloadCache.key, reloadCache.summary = key, pol.Driver.ReloadSummary()
+	return reloadCache.summary
+}
+
+// landings is the last landed revision of each member's release
+// candidates, and the member of the last landing overall.
+type landings struct {
+	member    string
+	revisions map[string]string
+}
+
+func lastLanded(s *factory.State) landings {
+	out := landings{revisions: map[string]string{}}
+	for _, e := range s.Events {
+		if e.Operation != factory.OpTrainStep {
+			continue
+		}
+		var step struct{ Step, Revision string }
+		if json.Unmarshal([]byte(e.Evidence), &step) != nil || step.Step != factory.StepLanded || step.Revision == "" {
+			continue
+		}
+		it := s.Items[e.Subject]
+		if it == nil || it.Member == "" {
+			continue
+		}
+		out.member, out.revisions[it.Member] = it.Member, step.Revision
+	}
+	return out
+}

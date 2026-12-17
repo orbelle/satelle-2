@@ -133,7 +133,13 @@ func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
 		if want == 0 && (it.CheckWait == nil || it.CheckWait.Since.Format(time.RFC3339Nano) != firstWait) {
 			t.Fatalf("wait window changed: %+v, first event at %s", it.CheckWait, firstWait)
 		}
-		if runs != attempt*2 || refusals != want || it.Rejections[flow.Start] != want || it.Done != (want == 1) {
+		// AC4: the same queue wait again is recorded once, not per sweep;
+		// AC5: the completing run is recorded and settles the item.
+		wantRuns := 2
+		if attempt == 4 {
+			wantRuns = 4
+		}
+		if runs != wantRuns || refusals != want || it.Rejections[flow.Start] != want || it.Done != (want == 1) {
 			t.Fatalf("attempt %d: runs=%d refusals=%d item=%+v", attempt, runs, refusals, it)
 		}
 	}
@@ -268,5 +274,40 @@ func TestApprovalRecordsRevisionAndApprover(t *testing.T) {
 	}
 	if it := s.Items[id]; it.Revision != "" || it.ApprovedBy != "" {
 		t.Fatalf("new commit did not invalidate approval: %+v", it)
+	}
+}
+
+// AC1: approvedBy counts a vote as the review panel does (Approves): from
+// round 2 a rejecting vote whose every finding is deferred (unchanged code)
+// approves, so its agent is recorded; a vote with a finding that still
+// blocks, or the same vote in round 1, does not.
+func TestApprovedByCountsDeferredOnlyVotes(t *testing.T) {
+	deferred := []Finding{{ID: "f1", Text: "old code", Scope: "unchanged"}}
+	blocking := []Finding{{ID: "f2", Text: "new code", Scope: "changed"}}
+	gate := func(round int, reviews ...ReviewAttempt) []CheckResult {
+		return []CheckResult{{Gate: "approve", Kind: "approval", Result: "pass", Round: round, Reviews: reviews}}
+	}
+	cases := []struct {
+		name    string
+		results []CheckResult
+		want    string
+	}{
+		{"round 2 deferred-only vote approves", gate(2,
+			ReviewAttempt{Agent: "gemini", Result: "reject", Findings: deferred}), "gemini"},
+		{"round 2 pass and deferred-only votes both approve", gate(2,
+			ReviewAttempt{Agent: "gemini", Result: "pass"},
+			ReviewAttempt{Agent: "codex", Result: "reject", Findings: deferred}), "gemini,codex"},
+		{"round 2 blocking finding does not approve", gate(2,
+			ReviewAttempt{Agent: "gemini", Result: "pass"},
+			ReviewAttempt{Agent: "codex", Result: "reject", Findings: append(deferred, blocking...)}), "gemini"},
+		{"round 1 unchanged finding is not deferred", gate(1,
+			ReviewAttempt{Agent: "gemini", Result: "reject", Findings: deferred}), ""},
+		{"failed gate records no approver", []CheckResult{{Gate: "approve", Kind: "approval", Result: "reject", Round: 2,
+			Reviews: []ReviewAttempt{{Agent: "gemini", Result: "reject", Findings: deferred}}}}, ""},
+	}
+	for _, c := range cases {
+		if got := approvedBy(c.results); got != c.want {
+			t.Errorf("%s: approvedBy = %q, want %q", c.name, got, c.want)
+		}
 	}
 }

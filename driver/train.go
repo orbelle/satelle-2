@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -58,7 +59,12 @@ type TrainLedger interface {
 //     the member's declared land command, verifies the remote main is the
 //     candidate revision and records every item done with it; a landing
 //     found on the remote unrecorded is recorded (repair), a moved main
-//     rebuilds the candidate.
+//     rebuilds the candidate;
+//   - run, at a post-land station after land, runs the member's declared
+//     command in the member checkout with the land command's placeholders
+//     and environment, stores its output as evidence and moves on when it
+//     exits 0; a failure counts a round and holds past the station's rounds,
+//     and never reverts the landing or the stories it finished.
 //
 // Each step is one ledger transaction under the candidate's lease, so a
 // driver stopped at any point is resumed by whichever driver claims the
@@ -146,6 +152,9 @@ func (t *Train) Sweep(ctx context.Context) error {
 			stories, _ := t.pick(s, flow, flow.Start, member)
 			if len(stories) == 0 {
 				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err() // stopped: open no candidate
 			}
 			asked := time.Now()
 			it, err := t.Ledger.OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
@@ -309,6 +318,46 @@ type trainLease struct {
 	epoch  uint64
 	lapse  *time.Timer
 	cancel context.CancelFunc
+	// landing is set once this epoch asks to record its landing or a
+	// post-land run: either may finish the candidate, which ends its lease
+	// at the hub (factory's trainStep), so a renewal after it finds none.
+	landing atomic.Bool
+	ended   atomic.Bool
+	endOnce sync.Once
+}
+
+// endedByLand stops counting the lease and logs, once, that the land
+// ended it: a release, not a loss.
+func (l *trainLease) endedByLand() {
+	l.endOnce.Do(func() {
+		l.ended.Store(true)
+		l.lapse.Stop()
+		l.t.logf("%s: train lease epoch %d released after land", l.id, l.epoch)
+	})
+}
+
+// landedOut reports whether the lease was ended by this epoch's own
+// landing: it asked to record the land (or a post-land run) and the
+// ledger has the candidate done, landed, and holding no lease of epoch.
+func (l *trainLease) landedOut() bool {
+	if !l.landing.Load() {
+		return false
+	}
+	s, err := l.t.snapshot()
+	if err != nil {
+		return false
+	}
+	return landEnded(s.Items[l.id], l.epoch)
+}
+
+// landEnded reports whether epoch's own land (or post-land run) ended the
+// lease: it is a landed, done candidate still at epoch (no later epoch
+// claimed it) and holding no lease, as factory's trainStep leaves it when
+// the land finishes it. A candidate a later epoch claimed and finished was
+// not ended by this epoch: its renewal failing is a loss, not a release.
+func landEnded(it *factory.Item, epoch uint64) bool {
+	return it != nil && it.Done && it.Train != nil && it.Train.Landed != "" &&
+		it.Epoch == epoch && it.Lease == nil
 }
 
 func (l *trainLease) granted(asked time.Time) {
@@ -332,6 +381,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	l := &trainLease{t: t, id: id, epoch: epoch, cancel: cancel}
+	t.logf("%s: train lease epoch %d acquired", id, epoch)
 	l.lapse = time.AfterFunc(time.Until(asked.Add(t.lease()*9/10)), func() {
 		t.logf("%s: train lease epoch %d lapsed unrenewed; its work stops", id, epoch)
 		cancel()
@@ -339,6 +389,10 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 	defer l.lapse.Stop()
 	done := make(chan struct{})
 	var wg sync.WaitGroup
+	var stopOnce sync.Once
+	// stopRenewing ends the renewals and waits for the renewer to return:
+	// after it no renewal can run on a lease the work ended.
+	stopRenewing := func() { stopOnce.Do(func() { close(done); wg.Wait() }) }
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -354,6 +408,14 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			}
 			if err := l.renew(); err != nil {
 				if errors.Is(err, factory.ErrFenced) || strings.Contains(err.Error(), "lease") || strings.Contains(err.Error(), "role") {
+					// The landing that finished the candidate ended the
+					// lease; the work needs it no more (cleanup runs
+					// without), so renewing stops and the work, once it
+					// has logged the landing, logs the release.
+					if l.landedOut() {
+						l.lapse.Stop()
+						return
+					}
 					t.logf("%s: train lease epoch %d lost: %v", id, epoch, err)
 					cancel()
 					return
@@ -363,11 +425,17 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 		}
 	}()
 	defer func() {
-		close(done)
-		wg.Wait()
+		stopRenewing()
+		if l.ended.Load() {
+			return
+		}
 		if s, err := t.Ledger.Snapshot(); err == nil {
 			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
-				_ = t.Ledger.Release(t.Actor, id, epoch)
+				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
+					t.logf("%s: train lease epoch %d released", id, epoch)
+				}
+			} else if l.landing.Load() && landEnded(it, epoch) {
+				l.endedByLand()
 			}
 		}
 	}()
@@ -393,6 +461,12 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 		it := s.Items[id]
 		if it == nil || !trainActive(s, it) || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Owner != t.Actor {
 			if it != nil && it.Done && it.Train != nil && it.Train.Landed != "" {
+				// The landing ended the lease: stop renewing it before the
+				// cleanup, so no renewal finds it gone and calls it lost.
+				stopRenewing()
+				if l.landing.Load() && landEnded(it, epoch) {
+					l.endedByLand()
+				}
 				t.cleanup(s, pol, it)
 			}
 			return
@@ -427,14 +501,100 @@ type step struct {
 }
 
 func (x *step) record(st factory.TrainStep) error {
+	err := x.commit(st)
+	if err == nil {
+		x.t.logf("%s", stepLine(x.it.ID, x.it.Station, st))
+	}
+	return err
+}
+
+// commit records st under the train lease, without logging it.
+func (x *step) commit(st factory.TrainStep) error {
 	if err := x.ctx.Err(); err != nil {
 		return fmt.Errorf("the train lease of epoch %d ended; nothing is recorded under it: %w", x.epoch, err)
 	}
-	err := x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
-	if err == nil {
-		x.t.logf("%s: %s at %s %s%s", x.it.ID, st.Step, x.it.Station, cmp.Or(st.Story, short(st.Revision)), map[bool]string{true: " (" + st.Cause + ")", false: ""}[st.Cause != ""])
+	if x.lease != nil && (st.Step == factory.StepLanded || st.Step == factory.StepRan) {
+		x.lease.landing.Store(true) // set before asking: a renewal may race the hub's answer
 	}
-	return err
+	return x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+}
+
+// unchangedWait reports whether the candidate still waits exactly as it did
+// (before, with the same start): the last record added nothing.
+func (x *step) unchangedWait(before *factory.CheckWait) bool {
+	if before == nil {
+		return false
+	}
+	s, err := x.t.Ledger.Snapshot()
+	if err != nil {
+		return false
+	}
+	now := s.Items[x.it.ID]
+	return now != nil && before.Unchanged(now.CheckWait)
+}
+
+// stepLine is the serve log line of a recorded train step: the step, the
+// station and, when it has one, the story or revision and the cause. A
+// tested step says its verdict in plain words: pass, reject with the
+// failing enforced gates, or wait with the waiting gate and its cause.
+func stepLine(id, station string, st factory.TrainStep) string {
+	line := fmt.Sprintf("%s: %s at %s", id, st.Step, station)
+	if subject := cmp.Or(st.Story, short(st.Revision)); subject != "" {
+		line += " " + subject
+	}
+	if st.Step == factory.StepTested {
+		line += ": " + testedVerdict(st.Results)
+	}
+	if st.Cause != "" {
+		line += " (" + st.Cause + ")"
+	}
+	return line
+}
+
+// testedVerdict states a tested step's gate results in plain words, as
+// factory's trainTested reads them: a wait names the waiting gate and its
+// cause; an enforced rejection rejects with the failing gates; otherwise a
+// gate that is not enforced holds the candidate (as gate-failed when it
+// rejected, as not-enforced when it passed), since a candidate lands only
+// on an enforced pass; only an enforced pass of every gate passes.
+func testedVerdict(results []factory.CheckResult) string {
+	var waits, rejects, refused, unenforced []string
+	for _, r := range results {
+		if r.Mode != kernel.Enforce {
+			unenforced = append(unenforced, fmt.Sprintf("%s (%s)", r.Gate, cmp.Or(string(r.Mode), "no mode")))
+		}
+		switch r.Result {
+		case "wait":
+			waits = append(waits, fmt.Sprintf("gate %s: %s", r.Gate, cmp.Or(r.Cause, "no cause given")))
+		case "reject":
+			if r.Mode == kernel.Enforce {
+				rejects = append(rejects, r.Gate)
+			} else {
+				refused = append(refused, r.Gate)
+			}
+		}
+	}
+	switch {
+	case len(waits) > 0:
+		return "wait (" + strings.Join(waits, "; ") + ")"
+	case len(rejects) > 0:
+		return "reject (failing gates: " + strings.Join(rejects, ", ") + ")"
+	case len(refused) > 0:
+		return "hold as gate-failed (failing gates not enforced: " + strings.Join(refused, ", ") + "; a failing candidate never lands)"
+	case len(unenforced) > 0:
+		return "hold as not-enforced (gates not enforced: " + strings.Join(unenforced, ", ") + "; a candidate lands only on an enforced pass)"
+	case len(results) == 0:
+		return "no gates"
+	}
+	return "pass"
+}
+
+// landOutcome is a land command's result in plain words, never Go's <nil>.
+func landOutcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "failed: " + err.Error()
 }
 
 // space spaces this candidate's next attempt by RetryWait.
@@ -483,6 +643,8 @@ func (x *step) run() (bool, error) {
 			return false, nil
 		}
 		return true, x.record(factory.TrainStep{Step: factory.StepSelect, Stories: stories})
+	case x.st.Action == "run":
+		return x.postLand()
 	case x.it.Train != nil && x.it.Train.Failed != "" && x.it.Train.Failed == x.it.Train.Revision:
 		return x.isolate()
 	case x.st.Action == "merge":
@@ -671,14 +833,16 @@ func (x *step) merge() (bool, error) {
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
 }
 
-// gates runs the station's check gates on revision (built on base).
+// gates runs the station's check gates on revision (built on base). They
+// queue for the host gate slot with train priority, ahead of story checks,
+// so queued story gates cannot starve the train.
 func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 	for _, g := range x.st.Gates {
 		if k := x.pol.Gates[g].Kind; k != "check" {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(x.ctx, x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // test runs the station's gates on the candidate revision and records them.
@@ -699,15 +863,26 @@ func (x *step) test() (bool, error) {
 	}
 	for _, r := range results {
 		if r.Result == "wait" {
-			// The tested step keeps the gate's wait; the retry is spaced
-			// here, with no second wait overwriting it.
-			err := x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
-			x.space()
-			x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
-			return false, err
+			return false, x.testedWait(results, r)
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepTested, Results: results})
+}
+
+// testedWait records the tested step of a suite in which r waits: the step
+// keeps the gate's wait, and the retry is spaced here, with no second wait
+// overwriting it. The same wait again records nothing (the factory keeps
+// the wait already recorded) and is not logged again.
+func (x *step) testedWait(results []factory.CheckResult, r factory.CheckResult) error {
+	before := x.it.CheckWait
+	step := factory.TrainStep{Step: factory.StepTested, Results: results}
+	x.space()
+	if err := x.commit(step); err != nil || x.unchangedWait(before) {
+		return err
+	}
+	x.t.logf("%s", stepLine(x.it.ID, x.it.Station, step))
+	x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
+	return nil
 }
 
 // rebuild is one isolation rebuild: the candidate without one story.
@@ -915,6 +1090,48 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	return true, nil
 }
 
+// postLand runs a post-land station's command (action = "run") once the
+// candidate has landed: the member's declared command, in the member
+// checkout, under a lease renewed just now, with the land command's
+// placeholders and environment (runCommand). Its output is stored as an
+// evidence blob either way. Exit 0 records the ran step, which moves the
+// candidate to its next station (cleanup follows at the terminal one); a
+// failure records a failed step, which holds the candidate past the
+// station's rounds. Nothing here reverts the landing: the stories stay done.
+func (x *step) postLand() (bool, error) {
+	t := x.it.Train
+	if t == nil || t.Landed == "" {
+		return x.hold("not-landed", fmt.Sprintf("post-land station %s is reached before the candidate landed", x.it.Station), nil)
+	}
+	command := strings.TrimSpace(x.pol.Members[x.it.Member].Commands[x.st.Command])
+	if x.st.Command == "" || command == "" {
+		return x.hold("no-command", fmt.Sprintf("post-land station %s names no command member %s declares (command %q)", x.it.Station, x.it.Member, x.st.Command), nil)
+	}
+	if err := x.ctx.Err(); err != nil {
+		return false, err
+	}
+	if err := x.lease.renew(); err != nil {
+		return false, fmt.Errorf("the train lease could not be renewed before the post-land command; not running it: %w", err)
+	}
+	out, runErr := x.runCommand(command, "post-land command "+x.st.Command+" at "+x.it.Station)
+	if x.ctx.Err() != nil {
+		return false, x.ctx.Err()
+	}
+	blob, err := x.t.Ledger.PutBlob([]byte(out))
+	if err != nil {
+		return x.wait("evidence", fmt.Sprintf("the output of the post-land command %s cannot be stored: %v", x.st.Command, err))
+	}
+	if runErr == nil {
+		return true, x.record(factory.TrainStep{Step: factory.StepRan, Revision: t.Landed, Evidence: blob,
+			Why: fmt.Sprintf("post-land command %s exited 0 on the landed %s", x.st.Command, short(t.Landed))})
+	}
+	// The next attempt waits for a later sweep (RetryWait), not this loop.
+	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "post-land", Evidence: blob,
+		Why: fmt.Sprintf("post-land command %s failed on the landed %s: %v (the landing and its stories stand)", x.st.Command, short(t.Landed), runErr)})
+	x.space()
+	return false, err
+}
+
 // LandVars are the placeholders a land command may use. {scripts} is
 // added by runLand when the command names it (policy.MaterialiseScripts).
 func landVars(it *factory.Item, remote, main string) map[string]string {
@@ -929,12 +1146,21 @@ func landVars(it *factory.Item, remote, main string) map[string]string {
 // the control repository's working tree, which a factory's member
 // checkout does not have and a joined machine has at another path.
 func (x *step) runLand(command string) (string, error) {
+	return x.runCommand(command, "land command")
+}
+
+// runCommand runs a member command of a train station (land, or a
+// post-land station's) in the member checkout: the land placeholders
+// ({sha}, {main}, {remote}, {base}, {item}, {branch}, and {scripts} from the
+// applied policy's Git objects) and the SATELLE_* environment. what names
+// it in the serve log.
+func (x *step) runCommand(command, what string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
 	var scriptsEnv []string
 	if policy.UsesScripts(command) {
 		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
 		if err != nil {
-			x.t.logf("%s: land command %q not run: %v", x.it.ID, command, err)
+			x.t.logf("%s: %s %q not run: %v", x.it.ID, what, command, err)
 			return "", fmt.Errorf("scripts of the applied policy %s: %w", short(x.pol.Revision), err)
 		}
 		defer scripts.Remove()
@@ -964,7 +1190,7 @@ func (x *step) runLand(command string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	x.t.logf("%s: land command %q: %v", x.it.ID, expanded, err)
+	x.t.logf("%s: %s %q: %s", x.it.ID, what, expanded, landOutcome(err))
 	return out.String(), err
 }
 

@@ -26,12 +26,21 @@ import (
 // done), broken-once (commit a file the unit gate rejects, and remove it
 // when the prompt carries that finding), wait-peer (start only once
 // another story's session has started too), slow (work after 2s), hang
-// (never finish) or break-on-rework (from epoch 2 commit the rejected
-// file). Every session appends itself to writers-<item>; when watch names
-// a pid, it first records whether that process still runs.
+// (never finish), break-on-rework (from epoch 2 commit the rejected
+// file) or await (record its pid, then work only once go-<item> exists).
+// Every session appends itself to writers-<item>; when watch names a pid,
+// it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
+# What the session was given (login-06 AC5, AC6): its environment, its
+# arguments, and the bearer file it names with that file's mode.
+env > "$dir/env-$SATELLE_ITEM-$SATELLE_EPOCH"
+printf '%%s\n' "$0" "$@" > "$dir/args-$SATELLE_ITEM-$SATELLE_EPOCH"
+if [ -n "${SATELLE_TOKEN_FILE:-}" ] && [ -f "$SATELLE_TOKEN_FILE" ]; then
+	cp "$SATELLE_TOKEN_FILE" "$dir/token-$SATELLE_ITEM-$SATELLE_EPOCH"
+	stat -c %%a "$SATELLE_TOKEN_FILE" > "$dir/token-mode-$SATELLE_ITEM-$SATELLE_EPOCH"
+fi
 echo "$SATELLE_ITEM $SATELLE_EPOCH $$" >> "$dir/writers-$SATELLE_ITEM"
 prev="$dir/pid-$SATELLE_ITEM-$((SATELLE_EPOCH-1))"
 if [ -f "$prev" ]; then
@@ -44,13 +53,41 @@ if [ -f "$prev" ]; then
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
+# Unavailable services print before anything else: quota (exit 75 with a
+# SATELLE-WAIT first line, its reset from reset-<item>) and expired (a
+# harness's own expiry message, exit 1).
+case "$behaviour" in
+quota)
+	echo "SATELLE-WAIT quota $(cat "$dir/reset-$SATELLE_ITEM" 2>/dev/null || echo 2099-01-01T00:00:00Z)"
+	echo "usage limit reached"
+	exit 75 ;;
+expired)
+	echo "Your session has expired"
+	exit 1 ;;
+esac
 echo "fake agent: $SATELLE_ITEM epoch $SATELLE_EPOCH in $PWD: $behaviour"
 case "$behaviour" in
+bind-quota-once)
+	if [ "$SATELLE_EPOCH" -eq 1 ]; then
+		printf '{"session_id":"bound-%%s","hook_event_name":"SessionStart","cwd":"%%s"}' "$SATELLE_SESSION" "$PWD" |
+			"$SATELLE_BIN" hook claude SessionStart > "$dir/hook-$SATELLE_ITEM.out" 2>&1 || true
+		echo partial > "partial-$SATELLE_ITEM.txt"
+		git add "partial-$SATELLE_ITEM.txt"
+		"$SATELLE_BIN" commit -m "partial work on $SATELLE_ITEM"
+		exit 75
+	fi ;;
 die) exit 3 ;;
 slow) sleep 2 ;;
 hang)
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
+await)
+	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	i=0
+	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
+		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
+		sleep 0.05
+	done ;;
 worker)
 	(trap '' TERM; while :; do sleep 0.2; done) &
 	echo "$$ $!" > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
@@ -73,9 +110,16 @@ echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
 git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
-"$SATELLE_BIN" done
-if [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ] && [ "$SATELLE_EPOCH" -eq 1 ]; then
+# A lingering session records its pid before satelle done: once done has
+# presented, the driver may stop the session before done itself returns
+# (a -race build of satelle sleeps a second at exit).
+lingers=
+if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SATELLE_EPOCH" -eq 1 ]; then
+	lingers=1
 	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+fi
+"$SATELLE_BIN" done
+if [ -n "$lingers" ]; then
 	exec sleep 600
 fi
 `
@@ -101,7 +145,7 @@ if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 
 // fakeReviewer is a cold reviewer of another family: its verdict goes to
 // stdout. Per story (review-<item>) it waits on quota (default), approves,
-// is busy with no reset (busy),
+// is busy with no reset (busy), approves once release-<item> exists (hold),
 // or requests changes on its first call and approves after (reject-wait-once:
 // the sibling approval waits once after that first rejection).
 const fakeReviewer = `#!/bin/sh
@@ -129,6 +173,10 @@ reject-wait-once)
 	*) echo APPROVED ;;
 	esac ;;
 busy) echo 'SATELLE-WAIT busy'; exit 75 ;;
+hold)
+	n=0
+	while [ ! -e "$dir/release-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
+	echo APPROVED ;;
 pass-wait-once)
 	if [ "$(wc -l < "$dir/reviews-$item")" -eq 2 ]; then
 		echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75
@@ -480,6 +528,31 @@ func TestServeDrivesAStoryToTheFirstJudgeStation(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "story-shape=pass,scope=pass,unit=pass,review=wait,approve=wait" {
 		t.Fatalf("gate results: %v", got)
+	}
+	// Story sto_5c430ce3 AC1, AC2: the performer's prompt holds the
+	// constitution section before the principle and skill, and the
+	// judge's recorded prompt holds the same section.
+	section := "## Constitution\n\nThe factory's constitution, at the applied policy: what the repository is, its boundaries and its standing rules.\n" +
+		"\n### .satelle/constitution.md\n\nCONSTITUTION-TEXT: stop at the source.\n"
+	if c, p := strings.Index(prompt, section), strings.Index(prompt, "PRINCIPLE-TEXT"); c < 0 || p < c {
+		t.Fatalf("the performer's prompt lacks the constitution before its principle:\n%s", prompt)
+	}
+	f, err := factory.Open(filepath.Join(x.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := 0
+	for _, r := range results {
+		for _, a := range r.Reviews {
+			blob, err := f.Blob(a.Prompt)
+			if err != nil || !strings.Contains(string(blob), section) {
+				t.Fatalf("%s: the reviewer's recorded prompt %s lacks the constitution (%v):\n%s", r.Gate, a.Prompt, err, blob)
+			}
+			judged++
+		}
+	}
+	if judged == 0 {
+		t.Fatal("no reviewer prompt was recorded")
 	}
 	n := len(s.Events)
 	x.serve(t)

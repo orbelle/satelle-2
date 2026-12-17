@@ -17,32 +17,63 @@ type MemberPaths struct {
 	Members map[string]struct{ Checkout, Worktrees string }
 }
 
+// HubSettings is hub.local.toml. Auth is "login" for a checkout joined by
+// satelle login: it then has no token file, and its bearer is the sign-in
+// credential in $XDG_CONFIG_HOME/satelle/hubs.toml.
 type HubSettings struct {
 	Hub       string
 	CA        string `toml:"ca,omitempty"`
-	TokenFile string `toml:"token_file"`
+	Auth      string `toml:"auth,omitempty"`
+	TokenFile string `toml:"token_file,omitempty"`
 }
+
+// AuthLogin is HubSettings.Auth for a checkout joined by sign-in.
+const AuthLogin = "login"
 
 // LoadLocal reads the two optional machine files, not the token itself.
 func LoadLocal(repo string) (Local, error) {
 	var local Local
-	optional := func(name string, dst any) error {
-		data, err := os.ReadFile(filepath.Join(repo, ".satelle", name))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return decode(name, data, dst)
-	}
-	if err := optional("members.local.toml", &local.MemberPaths); err != nil {
+	var err error
+	if local.MemberPaths, err = LoadMemberPaths(repo); err != nil {
 		return Local{}, err
 	}
-	if err := optional("hub.local.toml", &local.HubSettings); err != nil {
+	if local.HubSettings, err = LoadHubSettings(repo); err != nil {
 		return Local{}, err
 	}
 	return local, nil
+}
+
+// LoadMemberPaths reads the optional members.local.toml on its own, so a
+// corrupt hub.local.toml does not hide it.
+func LoadMemberPaths(repo string) (MemberPaths, error) {
+	var paths MemberPaths
+	err := loadOptional(repo, "members.local.toml", &paths)
+	if err != nil {
+		return MemberPaths{}, err
+	}
+	return paths, nil
+}
+
+// LoadHubSettings reads the optional hub.local.toml on its own, so a
+// corrupt members.local.toml does not hide it.
+func LoadHubSettings(repo string) (HubSettings, error) {
+	var settings HubSettings
+	err := loadOptional(repo, "hub.local.toml", &settings)
+	if err != nil {
+		return HubSettings{}, err
+	}
+	return settings, nil
+}
+
+func loadOptional(repo, name string, dst any) error {
+	data, err := os.ReadFile(filepath.Join(repo, ".satelle", name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return decode(name, data, dst)
 }
 
 // FactoryRef is the tracked pointer in a member, not a second process.

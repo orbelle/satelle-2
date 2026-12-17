@@ -102,7 +102,17 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header, tabs, counts(c)}
+	lines := []string{header}
+	if f.Driver != nil {
+		lines = append(lines, driverLine(*f.Driver))
+	}
+	if len(f.Backups) > 0 {
+		lines = append(lines, backupsLine(f.Backups))
+	}
+	if f.Reload != "" {
+		lines = append(lines, "reload: "+f.Reload)
+	}
+	lines = append(lines, tabs, counts(c))
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
@@ -178,6 +188,49 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines[i] = strings.TrimRight(clip(line, width), " ")
 	}
 	return lines, v.Scroll
+}
+
+// driverLine is the header line of the build satelle serve runs: its
+// version and commit, whether it runs, and whether the compared member's
+// main is ahead of it (landed changes it does not run yet).
+func driverLine(d frame.Driver) string {
+	commit := "no commit"
+	if d.Commit != "" {
+		commit = fmt.Sprintf("%.7s", d.Commit)
+		if d.Modified {
+			commit += "+modified"
+		}
+	}
+	running := "running"
+	if !d.Running {
+		running = "not running"
+	}
+	line := fmt.Sprintf("driver %s %s (%s)", cmp.Or(d.Version, "?"), commit, running)
+	member := cmp.Or(d.Member, "member")
+	switch d.State {
+	case frame.DriverCurrent:
+		line += fmt.Sprintf("  %s main current", member)
+	case frame.DriverBehind:
+		line += fmt.Sprintf("  %s main %.7s is %d ahead", member, d.Main, d.Ahead)
+	default:
+		line += "  main ? (" + cmp.Or(d.Why, "unknown") + ")"
+	}
+	return line
+}
+
+// backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
+// with the item it serves, the agent it stands in for and, when its use is
+// paid, that it is.
+func backupsLine(bs []frame.Backup) string {
+	var parts []string
+	for _, b := range bs {
+		agent := b.Agent
+		if b.Spend != "" {
+			agent += " (" + b.Spend + ")"
+		}
+		parts = append(parts, fmt.Sprintf("%s for %s on %s at %s", agent, b.InsteadOf, b.Item, cmp.Or(b.Station, "?")))
+	}
+	return "backups in use: " + strings.Join(parts, ", ")
 }
 
 // counts is the summary line: active work first, then the totals that stand
@@ -319,7 +372,15 @@ func detail(s frame.Story, width int) []string {
 	lines = append(lines, fmt.Sprintf("%s  %s  round %d  rejections %d  would-refuse %d", s.State, s.Station, s.Round, s.Rejections, s.WouldRefuse))
 	lines = append(lines, wrap("Route: "+cmp.Or(strings.Join(s.Route, " -> "), "unplaced"), width)...)
 	if s.Who != nil {
-		lines = append(lines, wrap("Holder: "+who(s)+" "+s.Who.Session, width)...)
+		holder := "Holder: " + who(s) + " " + s.Who.Session
+		if s.Who.InsteadOf != "" {
+			holder += " (backup for " + s.Who.InsteadOf
+			if s.Who.Spend != "" {
+				holder += ", " + s.Who.Spend
+			}
+			holder += ")"
+		}
+		lines = append(lines, wrap(holder, width)...)
 	}
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)

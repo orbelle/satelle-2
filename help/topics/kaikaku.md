@@ -18,10 +18,32 @@ changes nothing live: hooks and gates read the applied revision with git show.
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
   performs the agent-less land and apply stations, a person with role owner does: satelle land ITEM, then
   satelle policy apply with SATELLE_ITEM. An agent is refused.
+- Weakening: the validate station's weakening check compares, per station of every workflow, the applied
+  policy's gate sets and modes with the revision's, and reports each gate removed (also when its station is
+  still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,
+  fewer field predicates, a looser kind shape for a shape = true gate, a lower panel, another roster, role or
+  skill) or demoted
+  (enforce to observe) with workflow, station and gate. It passes with that report as evidence: weakening is a
+  review matter. When it has findings, the review station's approval needs a second reviewer, a different agent
+  also of another family than the author's, and the item does not advance on one approval (from round 2 a vote
+  whose every finding is unchanged counts as approving, as the panel counts it) (satelle validate
+  --plan lists second-approval on that station).
 - Migration: a changed workflow increments version and may map stations ([migrate.from.1] stations = {plan =
   "design"}). Removing or renaming a station items stand on, with no map, stays refused and nothing is written.
   With a map, the items move and their leases are fenced in the same transaction as the policy. Changing the
   prefix of a kind with items stays refused.
+
+- Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
+  policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:
+  edit policy, install, validate, commit, merge, apply. In the process story's worktree: edit .satelle/, run
+  satelle install --harness claude (it writes the two files there, from the worktree's policy, never in the
+  control checkout), satelle validate, and commit the files with the policy; the story merges; then satelle
+  policy apply records the merged revision. validate exits non-zero on harness drift (committed files that
+  differ from what the tree's policy generates), naming each file and "run satelle install --harness claude and
+  commit". policy apply writes neither file in the control checkout, so git pull and git merge --ff-only keep
+  working there; at a drifted revision it refuses before the ledger or any file changes, names the files and
+  says a process story must commit them. A blank install's manifest is not checked: the first apply generates
+  the rules in place and the owner commits them with the bootstrap.
 
 FORMAT: a substrate workflow (from the kaikaku pack)
 
@@ -64,6 +86,7 @@ constitution = ["grok"]
 [gates]
 scope = { kind = "check", builtin = "scope" }
 validate = { kind = "check", command = "validate" }
+weakening = { kind = "check", builtin = "weakening" }
 constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
 process-approve = { kind = "approval", role = "reviewer" }
 ~~~
@@ -73,7 +96,7 @@ process-approve = { kind = "approval", role = "reviewer" }
 name = "substrate"
 kind = "story"
 prefix = "sto"
-version = 1
+version = 2
 start = "propose"
 
 [stations.propose]
@@ -81,12 +104,12 @@ role = "developer"
 agent = "claude"
 skill = "substrate"
 worktree = true
-scope.write = [".satelle/**"]
+scope.write = [".satelle/**", ".claude/settings.json"]
 scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 
 [stations.validate]
-gates = ["scope", "validate"]
+gates = ["scope", "validate", "weakening"]
 return = "propose"
 rounds = 3
 next = "review"

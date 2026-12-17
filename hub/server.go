@@ -27,6 +27,26 @@ type Server struct {
 	Factory  *factory.Factory
 	// Intake runs fields-only checks.
 	Intake func(context.Context, *factory.Factory, string) error
+	// Auth maps a bearer to a principal; nil means the token files of
+	// Factory.Dir, as satelle hub serve has always done.
+	Auth Authenticator
+	// Changes, when set, returns a channel closed at the next change of the
+	// ledger: an append announced from any machine, or the announcements'
+	// listener dropping or listening anew (SPEC 22.4 decision 3). A long
+	// poll waits on it and then reads the store. Nil watches the file
+	// store's state.json.
+	Changes func() <-chan struct{}
+}
+
+// changeFallback bounds a long poll's wait on Changes between reads of the
+// store, should a notice ever be lost.
+const changeFallback = 5 * time.Second
+
+func (h Server) authenticator() Authenticator {
+	if h.Auth != nil {
+		return h.Auth
+	}
+	return TokenFiles{Dir: h.Factory.Dir}
 }
 
 func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
@@ -44,20 +64,24 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(rep)
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || len(token) != 64 || len(r.Header.Values("Authorization")) != 1 {
-		respond(401, "invalid hub token")
+	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 {
+		respond(401, ErrUnauthenticated.Error())
 		return
 	}
-	principal, err := os.ReadFile(tokenPath(h.Factory.Dir, token))
-	if err != nil {
-		respond(401, "invalid hub token")
+	auth := h.authenticator()
+	actor, scope, err := AuthenticateScoped(auth, token)
+	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
+		respond(403, err.Error())
+		return
+	}
+	if err != nil || actor == "" {
+		respond(401, ErrUnauthenticated.Error())
 		return
 	}
 	if target, err := h.Factory.RetiredTo(); err != nil || target != "" {
 		respond(503, "local writer retired or unavailable")
 		return
 	}
-	actor := string(principal)
 	s, err := h.Factory.Snapshot()
 	if err != nil {
 		respond(503, err.Error())
@@ -66,6 +90,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.Authority[actor]; !ok || actor == "" {
 		respond(403, "unknown principal")
 		return
+	}
+	if scope != nil {
+		// A lease credential lives only as long as its lease (SPEC 17.3): it
+		// is refused at the first request after the lease is fenced,
+		// released or expires, reads included.
+		if err := scope.Live(s, actor, h.Factory.Now().UnixMilli()); err != nil {
+			respond(401, err.Error())
+			return
+		}
 	}
 	rep.Position, rep.Principal = At(s), actor
 	w.Header().Set("Satelle-Hub", s.HubID)
@@ -90,10 +123,29 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+			for h.Changes != nil && after == s.Sequence && time.Now().Before(deadline) {
+				// Take the channel before reading, so that an append
+				// between the read and the wait still wakes this poll.
+				changed := h.Changes()
+				if s, err = h.Factory.Snapshot(); err != nil {
+					respond(503, err.Error())
+					return
+				}
+				rep.Position = At(s)
+				if after != s.Sequence {
+					break
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-changed:
+				case <-time.After(min(time.Until(deadline), changeFallback)):
+				}
+			}
 			// The store publishes by atomic rename. Avoid folding the same
 			// ledger for every idle waiter four times a second.
 			var last os.FileInfo
-			for after == s.Sequence && time.Now().Before(deadline) {
+			for h.Changes == nil && after == s.Sequence && time.Now().Before(deadline) {
 				select {
 				case <-r.Context().Done():
 					return
@@ -143,11 +195,23 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, pool.ErrActorMismatch.Error())
 			return
 		}
+		if scope != nil {
+			if err := scope.Permit(c); err != nil {
+				respond(403, err.Error())
+				return
+			}
+		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
-			currentToken, err := os.ReadFile(tokenPath(f.Dir, token))
-			if err != nil || string(currentToken) != actor {
+			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
 				return errors.New("hub token revoked")
+			}
+			if scope != nil {
+				// Checked again under the store lock: a lease fenced since
+				// the request began ends the credential here too.
+				if err := scope.Live(current, actor, f.Now().UnixMilli()); err != nil {
+					return err
+				}
 			}
 			if c.Op == "token.rm" && c.Item == filepath.Base(tokenPath(f.Dir, token)) {
 				return errors.New("switch to another owner token before revoking this one")

@@ -2,8 +2,10 @@ package hub
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -22,10 +25,47 @@ const (
 
 // Seed checks the deployment secret and empty destination before freezing
 // the source. A lost POST reply must never result in two writable copies.
+// The archive carries the token files, one of them actor's (token-file mode).
 func (c *Client) Seed(ctx context.Context, f *factory.Factory, actor string) (Position, error) {
+	return c.seed(ctx, f, actor, false)
+}
+
+// SeedSignedIn seeds a sign-in hub (satelle-dev) awaiting its owner with the
+// pending owner's sign-in credential (SPEC 17.3). The archive carries no
+// tokens/ directory, so no hub token add comes first. Before the source is
+// frozen it checks that the hub's pending owner is actor, a person with role
+// owner on the local ledger, which the hub requires of the seeded ledger.
+func (c *Client) SeedSignedIn(ctx context.Context, f *factory.Factory, actor string) (Position, error) {
+	return c.seed(ctx, f, actor, true)
+}
+
+// Init starts a blank ledger named name on a sign-in hub awaiting its owner,
+// owned by the pending owner (SPEC 17.3).
+func (c *Client) Init(ctx context.Context, name string) (Reply, error) {
+	b, err := json.Marshal(InitRequest{Name: name})
+	if err != nil {
+		return Reply{}, err
+	}
+	return c.call(ctx, "POST", InitPath, bytes.NewReader(b), nil)
+}
+
+func (c *Client) seed(ctx context.Context, f *factory.Factory, actor string, signIn bool) (Position, error) {
 	var pos Position
-	if _, err := c.call(ctx, "GET", "/v1/seed", nil, nil); err != nil {
+	pre, err := c.call(ctx, "GET", "/v1/seed", nil, nil)
+	if err != nil {
 		return pos, err
+	}
+	if signIn {
+		if pre.Principal != actor {
+			return pos, fmt.Errorf("the hub awaits owner %q, but this ledger's owner here is %q", pre.Principal, actor)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			return pos, err
+		}
+		if p, ok := s.Authority[actor]; !ok || !p.Person || kernel.Require(s.Authority, actor, "owner") != nil {
+			return pos, fmt.Errorf("%q is not a person with role owner on this ledger", actor)
+		}
 	}
 	tmp, err := os.CreateTemp(f.Dir, ".seed-")
 	if err != nil {
@@ -37,7 +77,7 @@ func (c *Client) Seed(ctx context.Context, f *factory.Factory, actor string) (Po
 	err = f.Retire(actor, c.url, func(s *factory.State) error {
 		pos = At(s)
 		w := tar.NewWriter(io.MultiWriter(tmp, hash))
-		if err := export(w, f, actor); err != nil {
+		if err := export(w, f, actor, !signIn); err != nil {
 			return err
 		}
 		if err := w.Close(); err != nil {
@@ -86,7 +126,9 @@ func seedLimit(name string) int64 {
 	return 0
 }
 
-func export(w *tar.Writer, f *factory.Factory, actor string) error {
+// export writes the seed archive: state.json, the blobs and, withTokens,
+// the token files, one of which must be actor's.
+func export(w *tar.Writer, f *factory.Factory, actor string, withTokens bool) error {
 	ownerToken := false
 	add := func(name string) error {
 		path := filepath.Join(f.Dir, name)
@@ -116,7 +158,11 @@ func export(w *tar.Writer, f *factory.Factory, actor string) error {
 	if err := add("state.json"); err != nil {
 		return err
 	}
-	for _, dir := range []string{"tokens", "blobs"} {
+	dirs := []string{"blobs"}
+	if withTokens {
+		dirs = []string{"tokens", "blobs"}
+	}
+	for _, dir := range dirs {
 		path := filepath.Join(f.Dir, dir)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -139,7 +185,7 @@ func export(w *tar.Writer, f *factory.Factory, actor string) error {
 			}
 		}
 	}
-	if !ownerToken {
+	if withTokens && !ownerToken {
 		return fmt.Errorf("issue and save a token first: satelle hub token add %s", actor)
 	}
 	return nil

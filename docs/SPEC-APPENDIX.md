@@ -79,7 +79,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
     family = "anthropic"
     cost = "medium"                          # relative: low, medium, high
     suited_to = ["plan", "code", "recover"]  # task types a station may declare
-    max_risk = "medium"                      # highest station risk this agent may take
+    max_risk = "medium"                      # highest effective risk this agent may take
     max_parallel = 4
     launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
     [agents.gemini]
@@ -102,17 +102,32 @@ and the harness shims. Members carry no workflows, skills or ledger.
     launch = ["grok", "-p", "{prompt}"]
     read_only = true
 
+    [selection]                              # effective risk (SPEC 22.3 decision 1)
+    escalate_on_rework = true                # each rejected round that returned the item raises it a level
+    [[selection.risk]]                       # rules raise an item's risk; every condition must hold
+    when = { member = "satelle-2-infra" }    # keys: member, category, kind (a name or a list), tags_any (a list)
+    risk = "high"
+    [[selection.risk]]
+    when = { tags_any = ["surface:kernel", "surface:hub", "surface:auth"] }
+    risk = "high"
+
     [rosters]                                # ordered; the first legal entry judges (SPEC 12.2)
     code-review = ["gemini", "grok"]
     screener = ["grok", "gemini"]
     [judges]
     session = "cold"                         # cold (default): a fresh session; "long": a long-running reviewer, weaker
 
-Selection (SPEC 8.2): a station declares task and risk (or pins agent). The eligible agents are those suited to the task,
-with max_risk at least the station's, installed, under max_parallel, and (for judges and approvers) of a family other
+Selection (SPEC 8.2): a station declares task and risk (or pins agent). The effective risk is the highest of the
+station's, the story's own (A.2) and every matching [[selection.risk]] rule's (rule N is selection.risk[N], from 0);
+with escalate_on_rework, each rejected round recorded at a station whose return is this one raises it one more level,
+up to high. Nothing lowers it below the station's. The eligible agents are those suited to the task,
+with max_risk at least the effective risk, installed, under max_parallel, and (for judges and approvers) of a family other
 than every performer's; the cheapest wins, then the least recently used. The driver records agent.selected with the
-station, task, risk, the candidates with the reason each was dropped, the choice and the rule. An empty set is a wait,
-never a silent fallback to another family. The session is named item-epoch so the operator can find it with hc.
+station, task, the effective risk, risk_from (the source that set it: station, story or selection.risk[N], with
+" + rework" when escalation raised it), risk_parts (every part considered), the candidates with the reason each was dropped, the choice and the rule. An empty set is a wait,
+never a silent fallback to another family. A pinned agent stands, with the effective risk recorded; one whose
+max_risk is below it is a wait with that reason. The session is named item-epoch so the operator can find it with hc.
+Backups, unavailability patterns, cooldowns and probes are in SPEC 22.3.
 
 Principals are not in any tracked file. The hub holds them, and a person sets them with satelle principal add
 (person, OS user, roles; agent principals with roles such as developer, planner, intake, reviewer and screener; one
@@ -125,6 +140,7 @@ forge token live on the serve host and are placed by a person (credentials, SPEC
     +++
     title = "Report lease holder in status"
     member = "satelle-2"
+    risk = "high"
     +++
     ## Intent
     Operators can see which agent holds each story.
@@ -135,10 +151,19 @@ Keys: title (required); member (default self; declared in satelle.toml before th
 policy after it); workflow (optional: else the member's
 default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (written
 back by story new); state and revision (only state = "done" with the landed commit, only with origin = "bootstrap",
-only by the owner). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
+only by the owner); category and tags (labels; the kind's shape may list the allowed ones); risk (optional: low,
+medium or high; it raises the effective risk an agent must be allowed at every station of the story and never lowers
+it below a station's, A.1; any other value is refused by story new). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
 story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
 or content is already in the ledger, and writes the minted id into the front matter; on a ledger that lacks the
-id a file carries, the story is raised under it.
+id a file carries, the story is raised under it. The tracked story directory (.satelle/stories) holds active and
+backlog stories: satelle story archive [--dry-run] [ID...] deletes from the working tree the files of done and
+cancelled stories that still hold their story (its id, or content matching the recorded digest), one line per
+file, writing nothing to the ledger (the person or the orchestrator commits the removal); satelle story export
+ID [--out FILE] writes a story file from the ledger (front matter, the body as raised, or each field as its
+section with criteria numbered) that parses back to the item's fields and criteria. A path stays raised after
+its file is archived: story new refuses a new file there, naming the archived item. doctor reports finished
+stories' files still present as an advisory.
 
 ### A.3 The jidoka-delivery workflow and gates (sections 6, 11, 12)
 
@@ -400,7 +425,7 @@ Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker
 | 14 Delivery, goals | delivery.go isolation verdicts (194-240) and coverage; dispatch.go:71-72 idles while a candidate is held | Candidates on Git branches with trigger and lock; reuse the verdicts; extract a culprit and rebuild below min; replace a held candidate instead of idling; land by release pull request |
 | 15 Andon | factory/decision.go: four modes, scopes, receipts (48-67) | requests.toml, request files, screening with rounds, caps, waiting state |
 | 16 Monitor | cmd/satelle/views.go: a report only (37-57) | satelle tui and --json frame |
-| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (home, auth, web UI, workspaces, hosted /v1, MCP); shared ledger and protocol packages; separate release identities (appendix J) |
+| 17 Servers | cmd/satelle-server-2 serves pool | Fold into satelle serve (local hub) and cmd/satelle-dev (auth, factories, web UI, hosted /v1, MCP; SPEC 17.4), with the public pages in cmd/satelle-site (decision 17); shared ledger and protocol packages; separate release identities (appendix J) |
 | 18 CLI | main.go: init, install-hook, hook, agent-hooks, check-agent, bind-agent, commission, diagnose, configure, example, commission-example, do, status, report, work, preview, stage, rollback | The section 18 set. Removed: do, bind-agent, install-hook, agent-hooks, check-agent, example, commission-example, configure, commission, diagnose, report, work -adapter, preview, stage, rollback |
 | doctor | factory/adopt.go previews, stages and rolls back schema 1 to 2 adoption (29-39); no doctor checks | doctor checks and --fix for machine-local repairs; no adoption of v2.1 state (G13 proposed for removal, decision 4) |
 
@@ -510,8 +535,10 @@ rules in its settings, manifest or inline block. Uninstall removes only manifest
 | Endpoint | Purpose |
 |---|---|
 | POST /v1/command | Every write (existing). The result names the new head {seq, hash}. |
-| GET /v1/snapshot | Full folded state at a head (existing); used for a first pull and after --reset. |
-| GET /v1/events?after=N[&wait=S] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. |
+| GET /v1/snapshot | Full folded state at a head (existing). Protocol 2: no longer used by replicas (a join streams /v1/events from 0, SPEC 7.1); kept for --hub reads. |
+| GET /v1/events?after=N[&wait=S][&fold=active] | Events N+1 to head, at most 1000 per reply, with {hub, head}; wait long-polls up to S seconds. Protocol 2: on the last page fold=active carries the active fold: the header, the active set's items in full, a stub (ID, kind, station, title, done or cancelled) per other item, the manifest (each item's ID, item digest and stub digest), the pinned sequences and the seal 2 integrity (SPEC 7.1). |
+| GET /v1/items/<id>?at=N | Protocol 2: one item at the hub's head: its fields, manifest digest, every event naming it (envelope and hash) and the blob digests it cites; the client verifies it against the manifest and its chain index before use (SPEC 7.1 decision 5). |
+| GET /v1/observations[?item=ID] | Protocol 2: the observe report and each harness's promotion evidence, computed at the hub over the chain and the observation log (SPEC 7.1 decision 6). The log itself is never served to replicas. |
 | PUT /v1/blobs/sha256:<hex> | Upload a blob (default limit 16 MiB); idempotent; the hub verifies the digest. |
 | GET /v1/blobs/sha256:<hex> | Read a blob (evidence output, attachments, logs). |
 
@@ -531,9 +558,28 @@ take their actor kind from the current authority; time, session and host stay em
 The first write upgrades the file to schema 3, mints a hub ID and records ledger.upgrade. Schema 1 still needs
 adoption.
 
-**Replica layout** (runtime/, machine-local): replica/hub.json (hub ID, URL), replica/events.jsonl, replica/
-snapshot.json, replica/head; leases/<item>.json (item, epoch, until, base, policy, session); outbox.jsonl;
-blobs/<sha256>. On the hub host the ledger itself is the store directory and the replica is the store.
+**Observation log** (SPEC 7, amended 2026-12-17, sto_dc54c163). On the hub host, runtime/observations/log.jsonl,
+appended under runtime/observations/lock, never rewritten. One line per hook observation, every key present:
+{"n":1,"id":"obs_…","at":"…","actor":"satelle","host":"nuc","session":"7f3a…","op":"would_refuse","subject":"sto_1a2b3c4d",
+"epoch":7,"evidence":{…},"prev":""}; n counts lines from 1, id is the observation ID (a replica's outbox ID for a
+late observation, whose evidence carries late, stale, observed_at and observation_id), evidence is the JSON object
+itself, and prev is the hash of the line before ("" for line 1). A line's hash is "sha256:" + hex(sha256(the line's
+bytes without the newline)). In the log: session.seen, hook.gap, hook.run, tripwire, would_refuse whose evidence
+names a harness, and refused whose subject is not an item. In the chain: refused on an item, would_refuse from gates
+and satelle commit (no harness), classify, and observe.anchor, whose evidence is {"line":N,"hash":"sha256:…",
+"offset":BYTES,"from":PREVIOUS_LINE,"counts":{"op":n,…}}. session.seen is once per session and a late observation
+once per ID, both deduplicated from the log. The log is not served on /v1: replicas and agent sessions never pull
+it. Retention and the log in hosted stores are later stories.
+
+**Replica layout** (runtime/, machine-local): replica/replica.db (SPEC 7.1 decision 7: meta, head with header,
+manifest, pinned sequences and seal, the chain index of every event, held event bodies, items in full or as stubs);
+before protocol 2, replica/hub.json (hub ID, URL), replica/events.jsonl, replica/snapshot.json, replica/head, which
+the first open by a protocol 2 binary migrates; leases/<item>.json (item, epoch, until, base, policy, session);
+outbox.jsonl; blobs/<sha256> (the active set's blobs, fetched on read, or at pull by a driver). On the hub host the
+ledger itself is the store directory and the replica is the store.
+
+**Protocol 2** (SPEC 7.1). Hub.Protocol becomes 2. A protocol 2 hub answers a protocol 1 client for one release with
+the full fold, sealed with seal 1 computed for that reply; the release after refuses protocol 1 naming the upgrade.
 
 **When the CLI and hooks move data:**
 
@@ -557,8 +603,25 @@ tip (git ls-remote on the serve host) as the next holder's from.
 to launch if its fetched control repo is not at the returned policy, and releases the claim. The lease file is
 written before launch and removed on release.
 
+**Hosts and the inbox (SPEC 22.6).** Commands added by docs/stories-inbox/:
+
+| Command | Body | Effect |
+|---|---|---|
+| host.register | {host, os, arch, build {version, commit}, members [{name, state}], clis [{harness, binary, version}], programs [{name, digest, version}], slots {performer, gate, review, host_factories}, service, doctor {checks [{check, status}], at, digest}, separation} | Upserts the host's record (hub state outside the chain, bound to the credential's grant); records host.registered when the host is new or a cited field changed. The principal, grant and label come from the credential |
+| host.renew | {host, free_performer} | Refreshes the record's renewal time; writes no event |
+| host.leave | {host} | Records host.left and drops the record |
+| host.expired | {host, driver_epoch} | The primary only: records host.expired for a host unrenewed for 300 s |
+| item.take | {item, host} | Binds a placed story to the calling host (unbound, or its host expired more than [driver] rehost ago, recording from, to, station and reason) |
+| story.revise | {id, story, why} | Records a new revision of an inbox story (previous and new content digests, the previous body as a blob) and places it when its start gates pass and it is not parked; refused once placed |
+
+claim gains the binding: a claim of an unbound placed story binds it to the claiming host; a claim of a story bound
+to another host is refused with 409. Gate results, verdicts, rebase records and train steps carry the host stamp
+{host, label, os, arch, build, record digest}.
+
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
-true, and stale: true if the epoch is fenced. A late tripwire hit under the current epoch has its normal effect.
+true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
+a refused event in the chain on that item (SPEC 7.1 decision 6). A late tripwire hit under the current epoch has its
+normal effect.
 
 **Quarantine.** On a hub ID mismatch, or a hash at the replica's own sequence that differs from the hub's, the CLI
 writes replica/QUARANTINED with both heads, refuses every command but read-only ones (marked stale) and satelle
@@ -566,8 +629,10 @@ pull --reset, and flushes no outbox. pull --reset, which a person runs, archives
 replica-<time>, pulls a snapshot, and records replica.diverged at the hub with both heads, the archived path and the
 outbox digest; archived observations are never merged as events.
 
-**Scale note.** Events live inside state.json today and every save rewrites the file. That is kept until it is
-measured to matter; the events then move to an append-only file beside the snapshot without changing the protocol.
+**Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
+(ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
+observations leave the chain for the observation log above (SPEC 7.1 decision 6) and replicas hold only the active
+set (SPEC 7.1).
 
 **Credentials.** Each machine holds one token per principal it acts for. The driver passes the agent principal's
 token file to the session it launches (SATELLE_TOKEN_FILE). A person's token on the same OS user is readable by an
@@ -743,7 +808,7 @@ per-repo harness wiring; doctor; ID prefixes; most substrate content, as packs (
 | Parking rounds, block-breaker task, orchestrator review | 1.x | Rounds raise a fault; delegated recovery; the driver replaces the orchestrator. |
 | User-level hooks, auto-mode guidance, epic, update and upgrade | 1.x | Hooks per repo; goal replaces epic; doctor and install replace update. |
 | cmd/satelle-server-2 as a third binary; a separate server repository | v2, 1.x | Protocol changes landed twice. Two binaries from one repository share the packages (SPEC 17). |
-| Projects, intake projects, item migration between projects; rev 1's outbound link with an intent queue | 1.x, rev 1 | A workspace holds factories; satelle.dev is a factory's hub or not involved. |
+| Projects, intake projects, item migration between projects; rev 1's outbound link with an intent queue | 1.x, rev 1 | No workspaces: the server's factory replaces them (SPEC 17.4.1); satelle.dev is a factory's hub or not involved; 1.x stories are imported once (17.4.7). |
 
 ## Appendix J. Module layout and releases (section 17)
 
@@ -751,7 +816,8 @@ One Go module, github.com/orbelle/satelle/v2. Packages move from today's tree as
 a freeze.
 
     cmd/satelle/       binary satelle: the CLI, serve (local hub and driver), work, tui, hooks
-    cmd/satelle-dev/   binary satelle-dev: home page, auth, web UI, workspaces, hosted /v1 hub, MCP
+    cmd/satelle-dev/   binary satelle-dev: signed-out page, auth, /account, factories, web UI, hosted /v1 hub, MCP (SPEC 17.4)
+    cmd/satelle-site/  binary satelle-site: the public site, stateless; help topics read from help/ (SPEC 17.4.2)
     kernel/            workflow interpreter, Diagnose, validate errors and advisories (no I/O)
     ledger/            store, events, hash chain, snapshot fold, blobs (from factory/store.go)
     protocol/          /v1 types, handler, client, credentials, protocol version (from pool/)
@@ -759,15 +825,20 @@ a freeze.
     policy/            TOML at a Git revision; packs/<name>/ embedded
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
-    server/ (accounts, workspaces, web, mcp)  satelle-dev only
+    server/ (accounts, factories, web, mcp)  satelle-dev only
+    site/              satelle-site only: page handlers; the docs pages render help/'s topics
+    web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site
 
-Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/; cmd/satelle-dev
-imports nothing under driver/, gate/, hook/, gitx/ or tui/. Both import ledger/, protocol/, policy/ and frame/, so a
-protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
+Import rules, checked by a test over go list -deps: cmd/satelle imports nothing under server/ or site/; cmd/satelle-dev
+imports nothing under driver/, gate/, hook/, gitx/, tui/ or site/; cmd/satelle-site imports only site/, web/assets/
+and the standard library, plus help/ for the one embedded copy of the help text (help/ itself imports only the
+standard library, so it brings text and nothing else), so it can hold no ledger, session or secret. satelle and satelle-dev both import ledger/, protocol/, policy/ and frame/ (satelle-site imports none of
+them), so a protocol or ledger change is one commit tested against both binaries. cmd/satelle-server-2 is removed at stage 6;
 its handler becomes protocol/.
 
 Releases: satelle takes the module's tags (v2.x.y, so go install works) and ships per-platform binaries;
-satelle-dev is tagged satelle-dev/vX.Y.Z and ships its binary or container image. Each has its own version stamp,
+satelle-dev is tagged satelle-dev/vX.Y.Z and ships its binary or container image; satelle-site is tagged
+satelle-site/vX.Y.Z and ships its container image (SPEC 17.1). Each has its own version stamp,
 changelog and artifact digest, and release evidence binds the exact commit. /v1 replies carry {protocol: N}; a
 client and a hub with different N refuse each other with both versions named; CI runs the current satelle against
 the last released satelle-dev, and the reverse.
@@ -797,11 +868,17 @@ Numbers in parentheses are SPEC sections.
     Setup      satelle init | install --harness LIST | member add NAME --checkout P --worktrees W
                satelle pack list | show NAME | add NAME... [--set K=V] [--dry-run]
                satelle validate [--rev REV] [--plan] | doctor [--live] [--agents] [--fix] | help [TOPIC] [--json]
+               satelle factory doctor [--json] [--root DIR]   read-only: this host's control checkout, substrate,
+                                                              members, agent CLIs and hub, each with its fix
+               satelle factory setup [--clone] [--root DIR]   an existing factory on a new host: member entries and
+                                                              clones, harness rules; prints what needs a person.
+                                                              init creates a new factory; setup never does (4.1)
                satelle policy apply REV [--branch B]   the owner; refused once a workflow with an apply station is applied
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
                satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
+               satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]   the owner: 1.x stories, once (SPEC 17.4.7)
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)

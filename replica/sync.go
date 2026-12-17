@@ -18,11 +18,45 @@ import (
 )
 
 func (r *remote) client() (*hub.Client, error) {
-	token, err := os.ReadFile(r.tokenFile)
+	token, err := r.bearer()
 	if err != nil {
-		return nil, fmt.Errorf("hub token: %w", err)
+		return nil, err
 	}
-	return hub.NewClientCA(r.url, strings.TrimSpace(string(token)), r.ca)
+	return hub.NewClientCA(r.url, token, r.ca)
+}
+
+// bearer picks the credential (SPEC 17.3): SATELLE_TOKEN_FILE (a lease
+// credential from the driver), then the sign-in credential in hubs.toml
+// (the entry of the principal this replica joined as when there is one,
+// else the resource's default entry: its one person entry, or its only
+// entry, such as a headless box's one device grant), then hub.local.toml's
+// token file.
+func (r *remote) bearer() (string, error) {
+	readFile := func(path string) (string, error) {
+		token, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("hub token: %w", err)
+		}
+		return strings.TrimSpace(string(token)), nil
+	}
+	if r.leaseFile != "" {
+		return readFile(r.leaseFile)
+	}
+	c, err := hub.SignedIn(r.url, r.principal)
+	if r.principal != "" && errors.Is(err, hub.ErrNotSignedIn) {
+		c, err = hub.SignedIn(r.url, "")
+	}
+	if err == nil {
+		return c.AccessToken, nil
+	}
+	if !errors.Is(err, hub.ErrNotSignedIn) {
+		return "", err
+	}
+	if r.tokenFile != "" && r.auth != policy.AuthLogin {
+		return readFile(r.tokenFile)
+	}
+	url := hub.HubURL(r.url)
+	return "", fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
 }
 
 func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
@@ -49,6 +83,17 @@ func Join(ctx context.Context, dir, url, token string) error {
 }
 
 func JoinCA(ctx context.Context, dir, url, token, ca string) error {
+	return joinHub(ctx, dir, url, token, ca, false)
+}
+
+// JoinLogin joins with a sign-in credential: hub.local.toml records the URL
+// with auth = "login" and no token file, and no file under .satelle/ holds
+// the bearer, which stays in hubs.toml alone.
+func JoinLogin(ctx context.Context, dir, url, token, ca string) error {
+	return joinHub(ctx, dir, hub.HubURL(url), token, ca, true)
+}
+
+func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error {
 	if ca != "" {
 		abs, err := filepath.Abs(ca)
 		if err != nil {
@@ -63,7 +108,12 @@ func JoinCA(ctx context.Context, dir, url, token, ca string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	r := remote{dir, url, filepath.Join(dir, "hub.token"), ca}
+	r := remote{dir: dir, url: url, tokenFile: filepath.Join(dir, "hub.token"), ca: ca}
+	settings := policy.HubSettings{Hub: url, TokenFile: r.tokenFile, CA: ca}
+	if login {
+		r.tokenFile, r.auth = "", policy.AuthLogin
+		settings = policy.HubSettings{Hub: url, CA: ca, Auth: policy.AuthLogin}
+	}
 	return r.withSync(ctx, func() error {
 		config := filepath.Join(filepath.Dir(dir), "hub.local.toml")
 		for _, name := range []string{config, r.path("replica"), r.path("outbox.jsonl")} {
@@ -100,12 +150,14 @@ func JoinCA(ctx context.Context, dir, url, token, ca string) error {
 		if retired != nil && retired.Check(v.state) != nil {
 			return errors.New("hub does not contain the retired ledger")
 		}
-		cfg, err := toml.Marshal(policy.HubSettings{Hub: url, TokenFile: r.tokenFile, CA: ca})
+		cfg, err := toml.Marshal(settings)
 		if err != nil {
 			return err
 		}
-		if err := writeAtomic(r.tokenFile, []byte(token+"\n")); err != nil {
-			return err
+		if !login {
+			if err := writeAtomic(r.tokenFile, []byte(token+"\n")); err != nil {
+				return err
+			}
 		}
 		if err := r.publish(v); err != nil {
 			return err

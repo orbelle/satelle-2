@@ -1,0 +1,138 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+)
+
+// AC3: satelle-dev serve refuses to start while no owner is bound and
+// either owner setting is empty. The flags are those of satelle hub serve.
+func TestServeRefusesWithoutOwnerSettings(t *testing.T) {
+	data := t.TempDir()
+	if _, err := factory.InitOwned(data, "test", factory.Owner{Name: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{
+		"SATELLE_DEV_BASE_URL":           "https://hub.example",
+		"SATELLE_DEV_OIDC_ISSUER":        "https://issuer.example",
+		"SATELLE_DEV_OIDC_CLIENT_ID":     "client",
+		"SATELLE_DEV_OIDC_CLIENT_SECRET": "secret",
+		"SATELLE_DEV_OIDC_NAMESPACE":     "ns",
+		"SATELLE_DEV_OWNER_EMAIL":        "bob@example.com",
+		"SATELLE_DEV_OWNER_PRINCIPAL":    "bob",
+	}
+	for _, empty := range []string{"SATELLE_DEV_OWNER_EMAIL", "SATELLE_DEV_OWNER_PRINCIPAL"} {
+		getenv := func(k string) string {
+			if k == empty {
+				return ""
+			}
+			return settings[k]
+		}
+		var stderr bytes.Buffer
+		err := run(context.Background(), []string{"serve", "--addr", "127.0.0.1:0", "--tls-cert", "c", "--tls-key", "k", "--data", data, "--token-files"}, getenv, &stderr, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL") {
+			t.Errorf("AC3: started with %s empty: %v", empty, err)
+		}
+	}
+	var out bytes.Buffer
+	for _, args := range [][]string{
+		{"serve", "--data", data}, // neither TLS nor a proxy
+		{"serve", "--behind-proxy", "--tls-cert", "c", "--tls-key", "k"}, // both
+		{"serve", "--tls-cert", "c"},                                     // half a TLS pair
+		{"serve", "extra"},
+		{},
+	} {
+		if err := run(context.Background(), args, func(string) string { return "" }, &out, &out); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+	if err := run(context.Background(), []string{"version"}, nil, &out, &out); err != nil || !strings.HasPrefix(out.String(), "satelle-dev ") {
+		t.Errorf("version: %v %q", err, out.String())
+	}
+}
+
+// AC1: on an empty volume satelle-dev never asks for SATELLE_SEED_TOKEN and
+// gets as far as serving (here it stops loading the missing certificate);
+// with either owner setting empty it refuses to start on the empty volume.
+func TestServeEmptyVolume(t *testing.T) {
+	settings := map[string]string{
+		"SATELLE_DEV_BASE_URL":           "https://hub.example",
+		"SATELLE_DEV_OIDC_ISSUER":        "https://issuer.example",
+		"SATELLE_DEV_OIDC_CLIENT_ID":     "client",
+		"SATELLE_DEV_OIDC_CLIENT_SECRET": "secret",
+		"SATELLE_DEV_OIDC_NAMESPACE":     "ns",
+		"SATELLE_DEV_OWNER_EMAIL":        "bob@example.com",
+		"SATELLE_DEV_OWNER_PRINCIPAL":    "bob",
+		"SATELLE_SEED_TOKEN":             strings.Repeat("d", 64),
+	}
+	args := func(data string) []string {
+		return []string{"serve", "--addr", "127.0.0.1:0", "--tls-cert", "missing-cert", "--tls-key", "missing-key", "--data", data}
+	}
+	var read []string
+	getenv := func(k string) string {
+		read = append(read, k)
+		return settings[k]
+	}
+	var stderr bytes.Buffer
+	data := t.TempDir()
+	err := run(context.Background(), args(data), getenv, &stderr, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "missing-cert") {
+		t.Fatalf("AC1: serve on an empty volume stopped before serving: %v\n%s", err, stderr.String())
+	}
+	if slices.Contains(read, "SATELLE_SEED_TOKEN") {
+		t.Error("AC1: satelle-dev read SATELLE_SEED_TOKEN")
+	}
+	if !strings.Contains(stderr.String(), "empty volume awaiting its owner") {
+		t.Errorf("AC1: no awaiting-owner log line:\n%s", stderr.String())
+	}
+	for _, empty := range []string{"SATELLE_DEV_OWNER_EMAIL", "SATELLE_DEV_OWNER_PRINCIPAL"} {
+		getenv := func(k string) string {
+			if k == empty {
+				return ""
+			}
+			return settings[k]
+		}
+		err := run(context.Background(), args(t.TempDir()), getenv, &stderr, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "an empty volume awaits its owner") {
+			t.Errorf("AC1: started on an empty volume with %s empty: %v", empty, err)
+		}
+	}
+}
+
+// AC2, AC4: serve reads SATELLE_DEV_DATABASE_URL and takes
+// --import-auth-files, which needs it; an unreachable database is a
+// startup error naming the variable, never a fallback to the files.
+func TestServeDatabaseSettings(t *testing.T) {
+	data := t.TempDir()
+	if _, err := factory.InitOwned(data, "test", factory.Owner{Name: "bob"}); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]string{
+		"SATELLE_DEV_BASE_URL":           "https://hub.example",
+		"SATELLE_DEV_OIDC_ISSUER":        "https://issuer.example",
+		"SATELLE_DEV_OIDC_CLIENT_ID":     "client",
+		"SATELLE_DEV_OIDC_CLIENT_SECRET": "secret",
+		"SATELLE_DEV_OIDC_NAMESPACE":     "ns",
+		"SATELLE_DEV_OWNER_EMAIL":        "bob@example.com",
+		"SATELLE_DEV_OWNER_PRINCIPAL":    "bob",
+	}
+	args := []string{"serve", "--addr", "127.0.0.1:0", "--behind-proxy", "--data", data, "--import-auth-files"}
+	var stderr bytes.Buffer
+	err := run(context.Background(), args, func(k string) string { return settings[k] }, &stderr, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "--import-auth-files") || !strings.Contains(err.Error(), "SATELLE_DEV_DATABASE_URL") {
+		t.Fatalf("AC4: --import-auth-files without a database: %v", err)
+	}
+	settings["SATELLE_DEV_DATABASE_URL"] = "postgres://satelle:hunter2-secret@127.0.0.1:1/satelle?connect_timeout=2"
+	err = run(context.Background(), args, func(k string) string { return settings[k] }, &stderr, &stderr)
+	if err == nil || !strings.HasPrefix(err.Error(), "SATELLE_DEV_DATABASE_URL: cannot connect to Postgres") {
+		t.Fatalf("AC2: an unreachable database: %v", err)
+	}
+	if strings.Contains(err.Error()+stderr.String(), "hunter2-secret") {
+		t.Fatalf("AC6: the password leaked: %v\n%s", err, stderr.String())
+	}
+}

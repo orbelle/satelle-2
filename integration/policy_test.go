@@ -15,9 +15,7 @@ import (
 func TestValidatePolicyAtRevision(t *testing.T) {
 	clearSatelleEnv(t)
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	buildSatelle(t, bin)
 	repo := testutil.TempDir(t)
 	sub := filepath.Join(repo, "src")
 	if err := os.Mkdir(sub, 0700); err != nil {
@@ -55,7 +53,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	// D2: jidoka-delivery as shipped contains unbuilt plan and pr stations;
 	// validate must report them as errors rather than a clean result.
 	unbuilt := validate(2)
-	for _, want := range []string{`station "plan" declares outputs`, `agent station "plan" declares no worktree`, `action "rebase" is not implemented`, "satelle attach"} {
+	for _, want := range []string{`station "plan" declares outputs`, `agent station "plan" declares no worktree`, `action "rebase" at station "pr" runs no command`, "satelle attach"} {
 		if !strings.Contains(unbuilt, want) {
 			t.Fatalf("shipped jidoka-delivery missing %q:\n%s", want, unbuilt)
 		}
@@ -117,7 +115,7 @@ write={agent="claude",role="developer",worktree=true,gates=["approve"],return="w
 }
 
 // runnableDeliveryTOML is jidoka-delivery's workflow without the unbuilt plan
-// (outputs/tree-less agent) and pr (rebase action) stations.
+// (outputs/tree-less agent) and pr (a rebase that opens a pull request) stations.
 const runnableDeliveryTOML = `name = "delivery"
 kind = "story"
 prefix = "sto"

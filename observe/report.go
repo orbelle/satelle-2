@@ -1,4 +1,5 @@
-// Package observe folds runs and classifications from a verified event stream.
+// Package observe folds runs and classifications from a verified event
+// stream merged with the hub's observation log (factory.State.Observations).
 package observe
 
 import (
@@ -15,25 +16,29 @@ type Group struct {
 	Refusals []Refusal `json:"would_refuse"`
 }
 
+// Run and Refusal name a chain event by Event, or a line of the
+// observation log by Observation (Event 0).
 type Run struct {
-	Event   uint64 `json:"event"`
-	Subject string `json:"subject"`
-	Result  string `json:"result"`
+	Event       uint64 `json:"event"`
+	Observation string `json:"observation,omitempty"`
+	Subject     string `json:"subject"`
+	Result      string `json:"result"`
 }
 
 type Refusal struct {
-	Event    uint64          `json:"event"`
-	Subject  string          `json:"subject"`
-	Class    string          `json:"class"`
-	Action   string          `json:"action"`
-	Return   string          `json:"return,omitempty"`
-	Evidence json.RawMessage `json:"evidence"`
+	Event       uint64          `json:"event"`
+	Observation string          `json:"observation,omitempty"`
+	Subject     string          `json:"subject"`
+	Class       string          `json:"class"`
+	Action      string          `json:"action"`
+	Return      string          `json:"return,omitempty"`
+	Evidence    json.RawMessage `json:"evidence"`
 }
 
 // Report keeps first-seen order, separating each harness's evidence. A gate
 // result is the run, not its additional would_refuse. For hooks a refusal
 // itself records the attempted check, including on older ledgers.
-func Report(events []factory.Event, subject string) []*Group {
+func Report(events []factory.Observed, subject string) []*Group {
 	type key struct{ Gate, Harness, Rule string }
 	groups := map[key]*Group{}
 	out := []*Group{}
@@ -44,12 +49,12 @@ func Report(events []factory.Event, subject string) []*Group {
 		}
 		return groups[k]
 	}
-	classes := map[uint64]string{}
+	classes := map[string]string{}
 	for _, e := range events {
 		if e.Operation == factory.OpClassify {
 			var c factory.Classification
 			if json.Unmarshal([]byte(e.Evidence), &c) == nil {
-				classes[c.Event] = c.Class
+				classes[c.Ref()] = c.Class
 			}
 		}
 	}
@@ -58,7 +63,7 @@ func Report(events []factory.Event, subject string) []*Group {
 			continue
 		}
 		switch e.Operation {
-		case factory.OpGateResult, factory.OpHookRun, factory.OpWouldRefuse:
+		case factory.OpGateResult, factory.OpHookRun, factory.OpWouldRefuse, factory.OpRefused:
 		default:
 			continue
 		}
@@ -72,28 +77,31 @@ func Report(events []factory.Event, subject string) []*Group {
 		if d.Gate != "" {
 			if e.Operation == factory.OpGateResult {
 				g := group(key{Gate: d.Gate})
-				g.Runs = append(g.Runs, Run{e.Sequence, e.Subject, d.Result})
+				g.Runs = append(g.Runs, Run{e.Sequence, e.ID, e.Subject, d.Result})
 			}
 		} else {
 			for _, rule := range d.Checks {
 				if rule != d.Rule {
 					g := group(key{Harness: d.Harness, Rule: rule})
-					g.Runs = append(g.Runs, Run{e.Sequence, e.Subject, "pass"})
+					g.Runs = append(g.Runs, Run{e.Sequence, e.ID, e.Subject, "pass"})
 				}
 			}
 			if d.Rule != "" {
 				result := "pass"
-				if e.Operation == factory.OpWouldRefuse {
+				switch e.Operation {
+				case factory.OpWouldRefuse:
 					result = "reject"
+				case factory.OpRefused:
+					result = "refused" // an enforce refusal: a run, not observe evidence to classify
 				}
 				g := group(key{Harness: d.Harness, Rule: d.Rule})
-				g.Runs = append(g.Runs, Run{e.Sequence, e.Subject, result})
+				g.Runs = append(g.Runs, Run{e.Sequence, e.ID, e.Subject, result})
 			}
 		}
 		if e.Operation != factory.OpWouldRefuse {
 			continue
 		}
-		class := classes[e.Sequence]
+		class := classes[e.Ref()]
 		if class == "" {
 			class = "unclassified"
 		}
@@ -101,7 +109,7 @@ func Report(events []factory.Event, subject string) []*Group {
 			d.Action = "refuse"
 		}
 		g := group(key{d.Gate, d.Harness, d.Rule})
-		g.Refusals = append(g.Refusals, Refusal{e.Sequence, e.Subject, class, d.Action, d.Return, json.RawMessage(e.Evidence)})
+		g.Refusals = append(g.Refusals, Refusal{e.Sequence, e.ID, e.Subject, class, d.Action, d.Return, json.RawMessage(e.Evidence)})
 	}
 	return out
 }

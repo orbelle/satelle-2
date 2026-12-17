@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -30,14 +31,15 @@ func (s Station) Performed() bool { return s.Agent != "" || s.Task != "" }
 
 // Suits reports why agent a cannot take station st by declaration ("" when
 // it can): the task it suits, the risk it may take and, at a tree-writing
-// station, that it is not read-only. Installation, principals and load are
-// the driver's to check.
+// station, that it is not read-only. The driver passes the station with its
+// effective risk for the item (Process.EffectiveRisk) in st.Risk.
+// Installation, principals and load are the driver's to check.
 func (a Agent) Suits(st Station) string {
 	switch {
 	case st.Agent == "" && !slices.Contains(a.SuitedTo, st.Task):
 		return fmt.Sprintf("not suited to task %q", st.Task)
 	case Level(a.MaxRisk, "low") < Level(st.Risk, "low"):
-		return fmt.Sprintf("max_risk %s is below the station's risk %s", orDefault(a.MaxRisk, "low"), orDefault(st.Risk, "low"))
+		return fmt.Sprintf("max_risk %s is below the effective risk %s", orDefault(a.MaxRisk, "low"), orDefault(st.Risk, "low"))
 	case st.Worktree && a.ReadOnly:
 		return "read-only, and the station writes the tree"
 	}
@@ -217,6 +219,9 @@ func (p Process) diagnosePool() Diagnostics {
 	if p.Driver.MaxParallel < 0 || p.Driver.Redispatch < 0 {
 		out = append(out, diagnostic(repoFile, "driver", "negative driver limit", "the driver cannot honour it", "use non-negative max_parallel and redispatch"))
 	}
+	if p.Driver.MaxReviewers < 0 {
+		out = append(out, diagnostic(repoFile, "driver.max_reviewers", "negative max_reviewers", "no review run could take a review slot", fmt.Sprintf("use a positive max_reviewers, or omit it for the default %d", DefaultMaxReviewers)))
+	}
 	return out
 }
 
@@ -298,7 +303,8 @@ func (p Process) diagnoseLaunchPlaceholders() Diagnostics {
 func (p Process) reviewerAgents() map[string]bool {
 	out := map[string]bool{}
 	for _, roster := range p.Rosters {
-		for _, agent := range roster {
+		entries, _ := p.RosterWithBackups(roster) // a roster entry's backups judge in its place
+		for _, agent := range entries {
 			out[agent] = true
 		}
 	}
@@ -319,6 +325,7 @@ func (p Process) reviewerAgents() map[string]bool {
 					continue
 				}
 				_, roster := p.ReviewRoster(st, g)
+				roster, _ = p.RosterWithBackups(roster)
 				for _, agent := range roster {
 					if fam := p.Agents[agent].Family; fam != "" && !families[fam] {
 						out[agent] = true
@@ -328,4 +335,55 @@ func (p Process) reviewerAgents() map[string]bool {
 		}
 	}
 	return out
+}
+
+// LaunchPlaceholders lists the placeholders a launch template may use: the
+// judge runner's for a reviewer, the driver's for a performer (doctor
+// --agents expands a template with exactly these).
+func LaunchPlaceholders(reviewer bool) []string {
+	if reviewer {
+		return slices.Clone(judgeVars)
+	}
+	return slices.Clone(performerVars)
+}
+
+// UnexpandedPlaceholders returns the placeholders left in argv.
+func UnexpandedPlaceholders(argv []string) []string {
+	var out []string
+	for _, arg := range argv {
+		for _, ph := range launchPlaceholder.FindAllString(arg, -1) {
+			if !slices.Contains(out, ph) {
+				out = append(out, ph)
+			}
+		}
+	}
+	return out
+}
+
+// ReviewerAgents names every agent the judge runner may launch (see
+// reviewerAgents).
+func (p Process) ReviewerAgents() map[string]bool { return p.reviewerAgents() }
+
+// ClaudeReviewLaunch is a Claude reviewer's launch as the judge runner runs
+// it: --settings is additive, so Satelle supplies --setting-sources user and
+// --settings {settings} itself, before any -- separator, keeping the A.1
+// placeholder; a template that sets either itself is refused.
+func ClaudeReviewLaunch(launch []string) ([]string, error) {
+	if len(launch) == 0 {
+		return nil, errors.New("missing Claude launch argv")
+	}
+	args := []string{launch[0], "--setting-sources", "user", "--settings", "{settings}"}
+	for rest := launch[1:]; len(rest) > 0; rest = rest[1:] {
+		switch {
+		case len(rest) > 1 && rest[0] == "--settings" && rest[1] == "{settings}":
+			rest = rest[1:]
+		case rest[0] == "--settings={settings}":
+		case rest[0] == "--settings", strings.HasPrefix(rest[0], "--settings="),
+			rest[0] == "--setting-sources", strings.HasPrefix(rest[0], "--setting-sources="):
+			return nil, errors.New("Satelle supplies Claude review settings and setting sources")
+		default:
+			args = append(args, rest[0])
+		}
+	}
+	return args, nil
 }

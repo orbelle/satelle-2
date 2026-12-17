@@ -5,17 +5,16 @@ package gate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/intake"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -73,9 +72,13 @@ func RunExpect(ctx context.Context, f *factory.Factory, control, id string, e Ex
 
 // Intake presents a fields-only start station at story new (SPEC 11), before
 // a worktree exists. Leave work requiring a performer or action to the driver.
+// A data-only hub (no control checkout) runs the shared fields-only check.
 func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if control == "" {
+		return intake.Run(ctx, f, id)
 	}
 	_, err := run(ctx, f, control, id, "", "", true, nil)
 	return err
@@ -97,7 +100,7 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	}
 	flow := s.Policy.Workflows[it.Workflow]
 	st := flow.Stations[it.Station]
-	if intake && (it.Station != flow.Start || st.Performed() || st.Worktree || st.Action != "" || st.Wait != "" || len(st.Outputs) > 0 || len(st.Gates) == 0) {
+	if intake && !fieldsOnly(flow, it.Station) {
 		return nil, nil
 	}
 	// A presented worktree station with nothing to check moves on. Propose is
@@ -115,7 +118,10 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 		}
 		return nil, nil
 	}
-	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" || st.Command != "" || st.Next == "" {
+	// A rebase station's gates check the revision the driver's merge of
+	// main recorded there (factory.RecordRebase), like a presentation.
+	rebase := st.Action == "rebase"
+	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" && !rebase || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}
 	if len(st.Outputs) > 0 {
@@ -135,9 +141,13 @@ func run(ctx context.Context, f *factory.Factory, control, id, base, revision st
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")
 	}
-	if st.Worktree && !intake {
-		// A worktree station's gates check exactly what satelle done presented.
+	if (st.Worktree || rebase) && !intake {
+		// A worktree station's gates check exactly what satelle done presented;
+		// a rebase station's, exactly what the driver's update recorded.
 		p, ok := s.PresentedRevision(id)
+		if !ok && rebase {
+			return nil, fmt.Errorf("%s has no updated revision recorded at %s; the driver merges main there first", id, it.Station)
+		}
 		if !ok {
 			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
 		}
@@ -212,6 +222,9 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 		case "fields":
 		case "scope":
 			c.scope = writerScope(flow, it.Station)
+		case "weakening":
+			// Compares the applied policy with the revision's (weakening.go).
+			c.applied = p
 		case "":
 			c.command = p.Members[it.Member].Commands[g.Command]
 			if strings.TrimSpace(c.command) == "" {
@@ -231,31 +244,62 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
 }
 
-// One queue admission covers all tree checks in the presentation. Report
-// that same delay on each, outside its timeout. No slot for field predicates.
+// Only command checks queue, each on its resource's slot (the default host
+// check slot when it names none). Builtin checks (fields, scope, weakening) are quick and
+// read-only, so they run without holding any slot. Consecutive command checks
+// on one resource share one admission and report that same delay, outside their
+// timeout; a suite holds at most one slot at a time, so suites taking
+// resources in different orders never deadlock. Each admission waits in the
+// class ctx carries (WithPriority), and its key (the item and revision) keeps
+// its place in that resource's queue for the next sweep's retry.
 func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
+	type admission struct {
+		err      error
+		queuedMS int64
+	}
 	var slot *os.File
-	var queueErr error
-	var queuedMS int64
+	held, heldMS := "", int64(0)
+	failed := map[string]admission{}
+	defer func() {
+		if slot != nil {
+			slot.Close()
+		}
+	}()
 	results := make([]factory.CheckResult, 0, len(checks))
 	for _, c := range checks {
 		r := seed
 		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
-		fields := c.definition.Builtin == "fields"
-		if !fields {
-			if slot == nil && queueErr == nil {
-				queued := time.Now()
-				slot, queueErr = Acquire(ctx)
-				queuedMS = time.Since(queued).Milliseconds()
+		var queueErr error
+		if c.definition.Builtin == "" {
+			resource := c.definition.Resource
+			if a, ok := failed[resource]; ok {
+				queueErr, r.QueuedMS = a.err, a.queuedMS
+			} else if slot != nil && held == resource {
+				r.QueuedMS = heldMS
+			} else {
 				if slot != nil {
-					defer slot.Close()
+					slot.Close()
+					slot = nil
+				}
+				queued := time.Now()
+				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: queueKey(it, seed.Revision)}, QueueWait)
+				r.QueuedMS = time.Since(queued).Milliseconds()
+				if queueErr != nil {
+					slot = nil
+					failed[resource] = admission{queueErr, r.QueuedMS}
+				} else {
+					held, heldMS = resource, r.QueuedMS
 				}
 			}
-			r.QueuedMS = queuedMS
+		} else if slot != nil {
+			// A builtin never runs under a slot, not even one a preceding
+			// command check still holds.
+			slot.Close()
+			slot = nil
 		}
 		var output []byte
-		if !fields && queueErr != nil {
+		if queueErr != nil {
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)
@@ -269,6 +313,15 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		results = append(results, r)
 	}
 	return results, nil
+}
+
+// queueKey names a suite's place in the gate queue: the item's checks of
+// one revision. An item without an ID keeps no place.
+func queueKey(it *factory.Item, revision string) string {
+	if it == nil || it.ID == "" {
+		return ""
+	}
+	return it.ID + "@" + revision
 }
 
 // Diagnose allows the scope gate to follow its writer in a separate station.
@@ -289,20 +342,6 @@ func writerScope(flow kernel.Flow, at string) kernel.Scope {
 	return scope
 }
 
-// citedOnly keeps the criteria a finding cites only where the item has them:
-// a check's output comes from the tree and may name criteria that do not exist.
-func citedOnly(r *factory.CheckResult, it *factory.Item) {
-	for i := range r.Findings {
-		var kept []string
-		for _, id := range r.Findings[i].Criteria {
-			if it.HasCriterion(id) {
-				kept = append(kept, id)
-			}
-		}
-		r.Findings[i].Criteria = kept
-	}
-}
-
 type check struct {
 	name, command string
 	definition    kernel.Gate
@@ -310,29 +349,19 @@ type check struct {
 	mode          kernel.Mode
 	scope         kernel.Scope
 	timeout       time.Duration
+	applied       *policy.Policy // the applied policy, for the weakening builtin
 }
 
 func (c check) digest() string {
 	// Include what the gate resolves to, not just the command's symbolic name.
-	b, _ := json.Marshal([]any{c.name, c.definition, c.command, c.scope, c.shape})
-	return factory.BlobDigest(b)
+	return intake.Digest(c.name, c.definition, c.command, c.scope, c.shape)
 }
 
 func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
 	if c.definition.Builtin == "fields" {
-		values := it.FieldValues()
-		checks := slices.Clone(c.definition.Fields)
-		if c.shape != nil {
-			checks = append(checks, c.shape.Checks(values)...)
-		}
-		if err := kernel.CheckFields(checks, values); err != nil {
-			reject(r, 1, "fields", err.Error())
-			r.Findings[0].Criteria = failedCriteria(checks, values)
-			return []byte(err.Error())
-		}
-		return nil
+		return fields(r, c.definition, c.shape, it)
 	}
 	repo, err := Checkout(control, it.Member)
 	if err != nil {
@@ -346,6 +375,9 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 			return unavailable(r, "launch", err)
 		}
 		return scopeOutput(r, c.scope, paths)
+	}
+	if c.definition.Builtin == "weakening" {
+		return weakeningOutput(r, c.applied, repo)
 	}
 	return c.detached(ctx, control, repo, r)
 }
@@ -364,18 +396,6 @@ func Checkout(control, member string) (string, error) {
 		}
 	}
 	return repo, nil
-}
-
-// failedCriteria names the criteria (AC1 ...) whose own predicates fail, so
-// the finding cites them.
-func failedCriteria(checks []kernel.Check, values map[string]string) []string {
-	var out []string
-	for _, ch := range checks {
-		if kernel.IsCriterionID(ch.Field) && !slices.Contains(out, ch.Field) && kernel.CheckFields([]kernel.Check{ch}, values) != nil {
-			out = append(out, ch.Field)
-		}
-	}
-	return out
 }
 
 func scopeOutput(r *factory.CheckResult, scope kernel.Scope, paths []byte) []byte {
@@ -411,9 +431,10 @@ func unavailable(r *factory.CheckResult, cause string, err error) []byte {
 	return []byte(err.Error())
 }
 
-func reject(r *factory.CheckResult, exit int, class, text string) {
-	r.Result, r.Exit = "reject", exit
-	if len(r.Findings) == 0 {
-		r.Findings = []factory.Finding{{ID: r.Gate + ":" + class, Text: text}}
-	}
-}
+// The fields check and its helpers are shared with satelle-dev (package intake).
+var (
+	fields     = intake.Fields
+	fieldsOnly = intake.FieldsOnly
+	reject     = intake.Reject
+	citedOnly  = intake.CitedOnly
+)

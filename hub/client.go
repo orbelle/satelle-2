@@ -36,9 +36,19 @@ func NewClientCA(endpoint, token, ca string) (*Client, error) {
 	if token == "" {
 		return nil, errors.New("hub token required")
 	}
+	client, err := httpClient(u.Scheme, ca)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
+}
+
+// httpClient follows no redirects and, with ca, trusts only that PEM CA
+// (HTTPS only).
+func httpClient(scheme, ca string) (*http.Client, error) {
 	client := &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if ca != "" {
-		if u.Scheme != "https" {
+		if scheme != "https" {
 			return nil, errors.New("--ca requires HTTPS")
 		}
 		data, err := os.ReadFile(ca)
@@ -53,7 +63,7 @@ func NewClientCA(endpoint, token, ca string) (*Client, error) {
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 		client.Transport = transport
 	}
-	return &Client{strings.TrimRight(u.String(), "/"), token, client}, nil
+	return client, nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
@@ -131,4 +141,30 @@ func (c *Client) Blob(ctx context.Context, sum string) ([]byte, error) {
 		return nil, errors.New("blob digest mismatch")
 	}
 	return data, nil
+}
+
+// Answers asks the hub at hubURL whether it answers: one HEAD request for
+// /healthz, with no credential, following no redirect and trusting only ca
+// when one is given, bounded by timeout. Any HTTP reply is an answer; it
+// returns the reply's status line. It reads nothing from the ledger.
+func Answers(ctx context.Context, hubURL, ca string, timeout time.Duration) (string, error) {
+	u, err := pool.Endpoint(HubURL(hubURL))
+	if err != nil {
+		return "", err
+	}
+	client, err := httpClient(u.Scheme, ca)
+	if err != nil {
+		return "", err
+	}
+	client.Timeout = timeout
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, strings.TrimRight(u.String(), "/")+"/healthz", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	return resp.Status, nil
 }

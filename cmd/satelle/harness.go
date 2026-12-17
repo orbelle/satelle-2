@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/agentcheck"
 	"github.com/orbelle/satelle/v2/hook"
-	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -94,10 +94,10 @@ func hookCommand(args []string) (err error) {
 	out, herr := hook.Handle(hook.Env{
 		Root: root, Project: project, Control: control, Host: host,
 		Applied: func() (string, error) { return appliedRevision(control) },
-		// Stage 3 is observe only, whatever the policy declares: nothing refuses
-		// until a process item promotes a hook (SPEC 20).
-		Mode:   kernel.Observe,
+		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
+		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch: launchIdentity(),
+		Probe:  os.Getenv(agentcheck.ProbeEnv),
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -166,6 +166,10 @@ func harnessCommand(op string, args []string) error {
 	reportIgnored(os.Stdout, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {
 		fmt.Println("Blank install: no applied policy, so no permissions or auto-mode rules were generated.")
+		return nil
+	}
+	if rev == worktreePolicy {
+		fmt.Println("Generated permissions from this story worktree's policy: commit .claude/settings.json and .satelle/harness/claude.manifest with the policy change; satelle validate checks them, and policy apply writes neither in the control checkout.")
 		return nil
 	}
 	fmt.Printf("Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
@@ -259,9 +263,21 @@ func installOptions(root string) hook.InstallOptions {
 }
 
 // installHarness registers the claude hooks and generates their rules from the
-// applied revision (none for a blank install).
+// applied revision (none for a blank install). In a story worktree it
+// generates them from the worktree's own policy instead (rev "worktree"): the
+// process story that changes the policy commits the files with it, and
+// satelle validate holds them to it.
 func installHarness(root string) (hook.InstallResult, hook.InstallOptions, string, error) {
 	opts := installOptions(root)
+	if _, top, ok := worktree.ReadPointer(root); ok && sameDir(top, root) {
+		p, err := policy.Load(root, "")
+		if err != nil {
+			return hook.InstallResult{}, opts, worktreePolicy, fmt.Errorf("this worktree's policy: %w", err)
+		}
+		opts.Policy = p
+		res, err := hook.Install(opts)
+		return res, opts, worktreePolicy, err
+	}
 	rev, err := appliedRevision(root)
 	if err != nil {
 		return hook.InstallResult{}, opts, "", err
@@ -273,6 +289,16 @@ func installHarness(root string) (hook.InstallResult, hook.InstallOptions, strin
 	}
 	res, err := hook.Install(opts)
 	return res, opts, rev, err
+}
+
+// worktreePolicy stands for the revision when install generates from a story
+// worktree's own (uncommitted) policy.
+const worktreePolicy = "worktree"
+
+func sameDir(a, b string) bool {
+	pa, errA := filepath.EvalSymlinks(a)
+	pb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && pa == pb
 }
 
 // regenerateHarness runs after a successful policy apply: where the claude

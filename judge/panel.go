@@ -1,7 +1,7 @@
 package judge
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -26,10 +26,24 @@ func (x *suite) wait(r *factory.CheckResult, cause string, reason error) error {
 	return err
 }
 
+// noteReset records the reset an unavailable reviewer waits on; a
+// sibling gate running concurrently reads it (resetOf).
 func (x *suite) noteReset(a factory.ReviewAttempt) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
 	if reset, err := time.Parse(time.RFC3339, a.Reset); err == nil && reset.After(x.reset[a.Agent]) {
+		if x.reset == nil {
+			x.reset = map[string]time.Time{}
+		}
 		x.reset[a.Agent] = reset
 	}
+}
+
+// resetOf is the reset agent waits on (zero: none known).
+func (x *suite) resetOf(agent string) time.Time {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.reset[agent]
 }
 
 // Reuse a valid verdict when a sibling or another panel seat waited. A
@@ -96,11 +110,25 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	// The reviewer judges against the constitution the author worked under:
+	// the same section the performer's prompt carries (SPEC 22.2 decision
+	// 4), so the recorded prompt and context digests cover it.
+	if c := x.p.ConstitutionPrompt(item.Member); c != "" {
+		b.WriteString(c)
+	}
 	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
 		// whether the presentation may go on, on the station's evidence.
 		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
 			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
+	}
+	if result.Kind == "approval" && len(x.weakening) > 0 {
+		// The approver sees why it is one of two (SPEC 13).
+		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes. This approval needs a second, " +
+			"independent reviewer; approve only if each is intended and justified:\n")
+		for _, f := range x.weakening {
+			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
+		}
 	}
 	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
 	writeStory(&b, item)
@@ -166,29 +194,67 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		return 1
 	})
+	// cooling reports whether agent waits on a reset, noting it.
+	cooling := func(agent string) bool {
+		until := x.resetOf(agent)
+		if !until.After(time.Now()) {
+			return false
+		}
+		if r.Excluded == nil {
+			r.Excluded = map[string]string{}
+		}
+		r.Excluded[agent] = "reset " + until.UTC().Format(time.RFC3339)
+		if earliest.IsZero() || until.Before(earliest) {
+			earliest = until
+		}
+		return true
+	}
+	// seated marks the roster entries whose seat a vote filled: a backup
+	// judges only in place of an entry that gave none (SPEC 22.3 decision
+	// 3), and its entry is not asked after it.
+	seated := map[string]bool{}
+	seat := func(agent string) string { return cmp.Or(review.backupOf[agent], agent) }
 	for _, agent := range agents {
+		if seated[seat(agent)] {
+			continue
+		}
 		vote, ok := votes[agent]
 		if !ok {
-			if until := x.reset[agent]; until.After(time.Now()) {
-				if r.Excluded == nil {
-					r.Excluded = map[string]string{}
-				}
-				r.Excluded[agent] = "reset " + until.UTC().Format(time.RFC3339)
-				if earliest.IsZero() || until.Before(earliest) {
-					earliest = until
-				}
+			if cooling(agent) {
 				continue
 			}
+			// Wait for a place under max_reviewers and the agent's
+			// max_parallel, then look again: a sibling gate's session may
+			// have met the agent's quota meanwhile.
+			if err := review.turn(ctx); err != nil {
+				return x.wait(r, "launch", fmt.Errorf("waiting for the previous gate: %w", err))
+			}
+			release, err := x.acquire(ctx, agent)
+			if err != nil {
+				return x.wait(r, "launch", fmt.Errorf("waiting for a reviewer session: %w", err))
+			}
+			if cooling(agent) {
+				release()
+				continue
+			}
+			review.begun()
 			for attempt := 0; attempt < 2; attempt++ {
 				vote, err = x.attempt(ctx, repo, agent, input, review, attempt)
 				if err != nil {
+					release()
 					return err
 				}
 				r.Reviews = append(r.Reviews, vote)
+				if vote.Result == "wait" {
+					// Note a quota or cooldown reset before release, so a
+					// sibling gate waiting in acquire sees it when it wakes.
+					x.noteReset(vote)
+				}
 				if vote.Cause != "verdict" || vote.Tampered {
 					break
 				}
 			}
+			release()
 		} else {
 			r.Reviews = append(r.Reviews, vote)
 		}
@@ -197,7 +263,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		if vote.Result == "wait" {
 			unavailable = &vote
 			x.noteReset(vote)
-			if until := x.reset[agent]; until.After(time.Now()) && (earliest.IsZero() || until.Before(earliest)) {
+			if until := x.resetOf(agent); until.After(time.Now()) && (earliest.IsZero() || until.Before(earliest)) {
 				earliest = until
 			}
 			if vote.Cause == "verdict" || ctx.Err() != nil {
@@ -205,6 +271,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 			}
 			continue
 		}
+		seated[seat(agent)] = true
 		blocking, deferred := scopeFindings(r.Round, vote.Findings)
 		r.Findings = append(r.Findings, blocking...)
 		r.Deferred = append(r.Deferred, deferred...)
@@ -247,16 +314,30 @@ func execOnly(reviews []factory.ReviewAttempt, earliest time.Time) bool {
 	return true
 }
 
+// acquire takes a reviewer session's place under [driver] max_reviewers
+// and the agent's max_parallel (no bound without Sessions) and returns its
+// release.
+func (x *suite) acquire(ctx context.Context, agent string) (func(), error) {
+	if x.Sessions == nil {
+		return func() {}, nil
+	}
+	return x.Sessions.Acquire(ctx, agent, x.p.Driver.ReviewLimit(), x.p.Agents[agent].MaxParallel)
+}
+
 // verdictContract restates, in a pointer prompt, the output the full
 // review prompt defines.
 const verdictContract = "Print only the verdict in the format that file defines: exactly APPROVED alone, or CHANGES_REQUESTED " +
 	"followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). Print nothing else, no Markdown or commentary, and write no verdict file."
 
 func (x *suite) attempt(parent context.Context, repo, agent, input string, r *review, retry int) (factory.ReviewAttempt, error) {
+	a := x.p.Agents[agent]
+	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1,
+		Unavailable: a.Unavailable}
+	if of := r.backupOf[agent]; of != "" {
+		v.Fallback, v.InsteadOf = true, of
+	}
 	ctx, cancel := context.WithTimeout(parent, r.timeout)
 	defer cancel()
-	a := x.p.Agents[agent]
-	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: x.item.ID + "-" + rand.Text(), Result: "wait", Exit: -1}
 	contextText := fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", v.Session, agent, a.Family, a.Launch, input)
 	prompt := instructions + "Return the verdict on stdout only. Do not write any verdict file.\n"
 	if retry > 0 {
@@ -306,7 +387,16 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	case PermanentLaunch(err):
 		v.Cause = CauseExec
 	case err != nil || v.Exit != 0 || ctx.Err() != nil:
+		// A failed reviewer that said why (the SATELLE-WAIT first line, or
+		// output matching the agent's [agents.X.unavailable] patterns) is
+		// unavailable for that cause (SPEC 22.3 decision 2); otherwise its
+		// launch failed.
 		v.Cause = "launch"
+		if cause, reset, ok := kernel.WaitLine(raw); ok {
+			v.Cause, v.Reset = cause, reset
+		} else if cause := a.Unavailable.Match(string(raw)); cause != "" {
+			v.Cause = cause
+		}
 	default:
 		findings, parseErr := parseVerdict(raw, r.rubric)
 		if parseErr != nil || !validCitations(x.item, findings) {
@@ -325,19 +415,11 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 	return v, err
 }
 
+// quota reads an exit 75's cause and reset: its SATELLE-WAIT first line,
+// else quota with no reset.
 func quota(raw []byte) (cause, reset string) {
-	cause = "quota"
-	line, _, _ := bytes.Cut(raw, []byte("\n"))
-	fields := strings.Fields(string(line))
-	if len(fields) >= 2 && fields[0] == "SATELLE-WAIT" {
-		if fields[1] == "busy" {
-			cause = "busy"
-		}
-		if len(fields) == 3 {
-			if t, err := time.Parse(time.RFC3339, fields[2]); err == nil {
-				reset = t.UTC().Format(time.RFC3339)
-			}
-		}
+	if cause, reset, ok := kernel.WaitLine(raw); ok {
+		return cause, reset
 	}
-	return
+	return kernel.CauseQuota, ""
 }

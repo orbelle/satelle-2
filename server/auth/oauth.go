@@ -1,0 +1,261 @@
+package auth
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"time"
+)
+
+// satelle-dev as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
+// protected-resource metadata for the factory's resource, RFC 8414
+// authorization-server metadata, /oauth/authorize (which starts the upstream
+// sign-in) and /oauth/token. The CLI is the public client satelle-cli,
+// using PKCE S256 and a loopback redirect on 127.0.0.1.
+const (
+	CLIClientID = "satelle-cli"
+
+	ResourcePath          = "/v1"
+	ProtectedResourcePath = "/.well-known/oauth-protected-resource" + ResourcePath
+	ServerMetadataPath    = "/.well-known/oauth-authorization-server"
+	AuthorizePath         = "/oauth/authorize"
+	TokenPath             = "/oauth/token"
+
+	// CodeTTL is how long a CLI authorization code may be redeemed.
+	CodeTTL = 60 * time.Second
+)
+
+// cliRequest is a validated CLI authorization request, carried by the
+// upstream flow until the callback issues its code.
+type cliRequest struct {
+	ClientID, RedirectURI, Resource, State, Challenge string
+}
+
+// Resource is the factory's resource: <base>/v1.
+func (s *SignIn) Resource() string { return s.Base + ResourcePath }
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ProtectedResource serves the RFC 9728 metadata of <base>/v1, at the
+// well-known URI formed by inserting the well-known path between the origin
+// and the resource's path. satelle_client_id is the CLI's public client.
+func (s *SignIn) ProtectedResource(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"resource":                 s.Resource(),
+		"authorization_servers":    []string{s.Base},
+		"bearer_methods_supported": []string{"header"},
+		"satelle_client_id":        CLIClientID,
+	})
+}
+
+// ServerMetadata serves the RFC 8414 authorization-server metadata.
+func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"issuer":                                s.Base,
+		"authorization_endpoint":                s.Base + AuthorizePath,
+		"token_endpoint":                        s.Base + TokenPath,
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", DeviceGrantType, TokenExchangeGrantType},
+		"device_authorization_endpoint":         s.Base + DeviceAuthorizationPath,
+		"code_challenge_methods_supported":      []string{"S256"},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+	})
+}
+
+// loopbackRedirect is the only redirect_uri accepted: scheme http, the
+// literal IP 127.0.0.1, a numeric port and path exactly /callback, with no
+// userinfo, query or fragment.
+var loopbackRedirect = regexp.MustCompile(`^http://127\.0\.0\.1:([1-9][0-9]{0,4})/callback$`)
+
+// pkceChallenge is an S256 challenge: base64url of a SHA-256, unpadded.
+var pkceChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+func validRedirect(raw string) bool {
+	m := loopbackRedirect.FindStringSubmatch(raw)
+	if m == nil {
+		return false
+	}
+	port, err := strconv.Atoi(m[1])
+	if err != nil || port > 65535 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "http" && u.User == nil && u.Hostname() == "127.0.0.1" &&
+		u.Port() == m[1] && u.Path == "/callback" && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery
+}
+
+// authorizeRequest validates a CLI authorization request.
+func (s *SignIn) authorizeRequest(q url.Values) (*cliRequest, error) {
+	for k, v := range q {
+		if len(v) != 1 {
+			return nil, errors.New("parameter " + k + " repeated")
+		}
+	}
+	switch {
+	case q.Get("response_type") != "code":
+		return nil, errors.New("response_type must be code")
+	case q.Get("client_id") != CLIClientID:
+		return nil, errors.New("unknown client_id")
+	case q.Get("state") == "":
+		return nil, errors.New("missing state")
+	case q.Get("code_challenge_method") != "S256" || !pkceChallenge.MatchString(q.Get("code_challenge")):
+		return nil, errors.New("a PKCE S256 code_challenge is required")
+	case q.Get("resource") != s.Resource():
+		return nil, errors.New("resource must be " + s.Resource())
+	case !validRedirect(q.Get("redirect_uri")):
+		return nil, errors.New("redirect_uri must be http://127.0.0.1:PORT/callback")
+	}
+	return &cliRequest{
+		ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), Resource: q.Get("resource"),
+		State: q.Get("state"), Challenge: q.Get("code_challenge"),
+	}, nil
+}
+
+// Authorize is GET /oauth/authorize. An invalid request answers 400 and
+// never redirects, to the provider or anywhere else; a valid one starts the
+// upstream sign-in, which returns at /auth/callback.
+func (s *SignIn) Authorize(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	cli, err := s.authorizeRequest(r.URL.Query())
+	if err != nil {
+		s.logf("authorization request refused: %v", err)
+		http.Error(w, "invalid authorization request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.start(w, r, cli)
+}
+
+// finishCLI issues a single-use authorization code (60 seconds, stored as
+// its SHA-256) for a CLI flow and returns it, with the request's state
+// unchanged, to the loopback redirect.
+func (s *SignIn) finishCLI(w http.ResponseWriter, r *http.Request, acct Account, cli *cliRequest) {
+	code, err := s.Store.IssueCode(Code{
+		Account: acct.Key(), ClientID: cli.ClientID, RedirectURI: cli.RedirectURI,
+		Resource: cli.Resource, Challenge: cli.Challenge,
+	})
+	if err != nil {
+		s.logf("sign-in failed: issue code: %v", err)
+		http.Error(w, "sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	back := url.Values{"code": {code}, "state": {cli.State}}
+	http.Redirect(w, r, cli.RedirectURI+"?"+back.Encode(), http.StatusFound)
+}
+
+func tokenError(w http.ResponseWriter, status int, code, description string) {
+	writeJSON(w, status, map[string]string{"error": code, "error_description": description})
+}
+
+// TokenResponse is /oauth/token's successful answer. Principal is the
+// principal the grant acts as, so the CLI keys its entry before /v1 serves;
+// it is empty for an account bound to no principal of the factory.
+type TokenResponse struct {
+	AccessToken string `json:"access_token"`
+	// IssuedTokenType is RFC 8693's, set on a token exchange's answer.
+	IssuedTokenType string `json:"issued_token_type,omitempty"`
+	TokenType       string `json:"token_type"`
+	ExpiresIn       int64  `json:"expires_in"`
+	Principal       string `json:"principal,omitempty"`
+	Kind            string `json:"kind,omitempty"` // person, device or lease
+	Host            string `json:"host,omitempty"` // a device grant's host label
+	// Item and Epoch are a lease credential's lease.
+	Item  string `json:"item,omitempty"`
+	Epoch uint64 `json:"epoch,omitempty"`
+}
+
+// Token is POST /oauth/token for the authorization_code grant. A code
+// redeems once, within 60 seconds, with the code_verifier of its challenge
+// and the client_id, redirect_uri and resource of its authorization
+// request; anything else is invalid_grant. It returns an opaque access token
+// (12h, stored only as its SHA-256) and the bound principal.
+func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	if r.Method != http.MethodPost {
+		tokenError(w, http.StatusMethodNotAllowed, "invalid_request", "POST only")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		tokenError(w, http.StatusBadRequest, "invalid_request", "malformed form")
+		return
+	}
+	form := r.PostForm
+	for k, v := range form {
+		if len(v) != 1 {
+			tokenError(w, http.StatusBadRequest, "invalid_request", "parameter "+k+" repeated")
+			return
+		}
+	}
+	switch form.Get("grant_type") {
+	case "authorization_code":
+	case DeviceGrantType:
+		s.deviceToken(w, form)
+		return
+	case TokenExchangeGrantType:
+		s.leaseToken(w, form)
+		return
+	default:
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code, "+DeviceGrantType+" and "+TokenExchangeGrantType)
+		return
+	}
+	invalid := func(reason string) {
+		s.logf("token request refused: %s", reason)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "authorization code invalid, expired or already used")
+	}
+	c, err := s.Store.RedeemCode(form.Get("code"))
+	if err != nil {
+		invalid(err.Error())
+		return
+	}
+	switch {
+	case form.Get("client_id") != c.ClientID:
+		invalid("client_id differs from the authorization request")
+		return
+	case form.Get("redirect_uri") != c.RedirectURI:
+		invalid("redirect_uri differs from the authorization request")
+		return
+	case form.Get("resource") != c.Resource:
+		invalid("resource differs from the authorization request")
+		return
+	}
+	sum := sha256.Sum256([]byte(form.Get("code_verifier")))
+	if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(c.Challenge)) != 1 {
+		invalid("code_verifier does not match the challenge")
+		return
+	}
+	principal := ""
+	if b, ok, err := s.Store.Binding(c.Account); err != nil {
+		s.logf("token request failed: read binding: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	} else if ok {
+		principal = b.Principal
+	}
+	token, err := s.Store.IssueToken(c.Account, KindPerson, AccessTTL)
+	if err != nil {
+		s.logf("token request failed: issue token: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return
+	}
+	if principal == "" {
+		s.logf("access token issued to an account bound to no principal")
+	} else {
+		s.logf("access token issued for principal %q", principal)
+	}
+	writeJSON(w, http.StatusOK, TokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second), Principal: principal, Kind: KindPerson})
+}

@@ -100,6 +100,13 @@ done={terminal=true}
 	token := filepath.Join(testutil.TempDir(t), "token")
 	writeFile(t, token, "fixture\n")
 	remote := []string{"tui", "--once", "--json", "--hub", server.URL, "--actor", "other", "--token-file", token}
+	// sto_10b5dbf6 AC6: the local frame carries the applied policy's
+	// effective reload; a frame read from a hub has no control checkout to
+	// read it from, as it has no driver build.
+	if want.Reload != "binary, policy (default)" {
+		t.Fatalf("status --json reload %q", want.Reload)
+	}
+	want.Reload = ""
 	if got := read(remote...); !reflect.DeepEqual(got, want) {
 		t.Fatalf("remote: %+v", got)
 	}

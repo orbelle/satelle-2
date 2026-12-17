@@ -326,3 +326,67 @@ func TestTrainSelectWithoutWorkflowKeepsTheSealedEncoding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// AC4: a candidate's same gate wait again before WaitBound appends no
+// train event and keeps its start. AC5: a wait on another cause, a wait
+// past its bound and then a pass are each recorded, the pass advancing the
+// candidate as before.
+func TestTrainTestedRecordsAnUnchangedWaitOnce(t *testing.T) {
+	f, now := trainLedger(t)
+	c, _, _ := openMerged(t, f)
+	waiting := func(cause string) TrainStep {
+		r := passing("it", revB, revA)
+		r.Result, r.Cause, r.Exit = "wait", cause, -1
+		return TrainStep{Step: StepTested, Results: []CheckResult{r}}
+	}
+	events := func() int {
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return itemEvents(s, c.ID)
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, waiting("queue")); err != nil {
+		t.Fatal(err)
+	}
+	first := *candidate(t, f, c.ID).CheckWait
+	n := events()
+	for sweep := 1; sweep <= 3; sweep++ {
+		*now = now.Add(time.Second)
+		if err := f.RecordTrain("m1", c.ID, 1, waiting("queue")); err != nil {
+			t.Fatal(err)
+		}
+		if got := events(); got != n {
+			t.Fatalf("AC4: sweep %d appended %d events for an unchanged wait", sweep, got-n)
+		}
+		if w := candidate(t, f, c.ID).CheckWait; !w.Unchanged(&first) {
+			t.Fatalf("AC4: sweep %d changed the wait %+v, was %+v", sweep, w, first)
+		}
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, waiting("launch")); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(); got != n+1 {
+		t.Fatalf("AC5: a wait on another cause appended %d events, want 1", got-n)
+	}
+	n = events()
+	// The wait reaches its bound (moved back, so the train lease holds).
+	if err := f.update(func(s *State) error {
+		s.Items[c.ID].CheckWait.Since = now.Add(-WaitBound - time.Second)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, waiting("launch")); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(); got != n+1 {
+		t.Fatalf("AC5: a wait past WaitBound appended %d events, want 1", got-n)
+	}
+	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepTested, Results: []CheckResult{passing("it", revB, revA)}}); err != nil {
+		t.Fatal(err)
+	}
+	if it := candidate(t, f, c.ID); it.Station != "land" || it.CheckWait != nil {
+		t.Fatalf("AC5: a pass after the wait did not advance: %s %+v", it.Station, it.CheckWait)
+	}
+}

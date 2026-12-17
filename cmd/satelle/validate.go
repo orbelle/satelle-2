@@ -11,9 +11,13 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
 func validateCommand(args []string) error {
@@ -57,17 +61,63 @@ func validateCommand(args []string) error {
 		}
 		return err
 	}
+	// A harness moved to enforce needs its observe evidence in the factory's
+	// ledger (SPEC 10.2); policy apply runs the same check inside its
+	// transaction. A story or check worktree has no ledger of its own: the
+	// evidence is the control repository's.
+	evidence := ledgerState
+	if evidence == nil {
+		if evidence, err = controlLedger(repo); err != nil {
+			return err
+		}
+	}
+	if ds := factory.CheckHookPromotion(evidence, p.Process); len(ds) != 0 {
+		return fmt.Errorf("%w: %w", errAgentStopped, ds)
+	}
 	for _, d := range localDiagnostics(repo, p) {
 		fmt.Println(d)
 	}
+	if err := validateHarness(repo, *rev, p); err != nil {
+		return fmt.Errorf("%w: %w", errAgentStopped, err)
+	}
 	if *plan {
 		printPlan(p)
+		if err := printMigrations(repo, ledgerState, p); err != nil {
+			return fmt.Errorf("%w: %w", errAgentStopped, err)
+		}
 	}
 	if auth == nil && len(p.Workflows) != 0 {
 		fmt.Println("No local hub grants available; principal roles not checked.")
 	}
 	fmt.Printf("valid: %d workflows, %d advisories%s\n", len(p.Workflows), shown, acceptedNote(accepted))
 	return nil
+}
+
+// controlLedger reads the factory ledger for a checkout that has none of its
+// own: a story worktree's pointer names its factory, and a detached check
+// worktree (gate.Detached) shares the control repository's git directory.
+// No ledger found is nil, not an error.
+func controlLedger(repo string) (*factory.State, error) {
+	var candidates []string
+	if ptr, _, ok := worktree.ReadPointer(repo); ok {
+		candidates = append(candidates, filepath.Join(ptr.Project, "runtime"))
+	}
+	if common, err := gitx.CommonDir(repo); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(common), ".satelle", "runtime"))
+	}
+	for _, dir := range candidates {
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		state, err := replica.Snapshot(dir)
+		if err == nil {
+			return state, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return nil, nil
 }
 
 // localDiagnostics checks this machine's members.local.toml against the
@@ -129,10 +179,75 @@ func printPlan(p *policy.Policy) {
 			for _, key := range s.Gates {
 				gates = append(gates, key+":"+string(kernel.EffectiveMode(mode, p.Gates[key].Mode)))
 			}
-			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q\n",
-				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates)
+			// An approval that needs a second reviewer when the weakening
+			// check before it reports findings (SPEC 13).
+			second := ""
+			if approvals := gate.SecondApprovals(p.Gates, f, station); len(approvals) > 0 {
+				second = fmt.Sprintf(" second-approval=%q (when weakening reports findings: a second reviewer of another family than the author's)", approvals)
+			}
+			fmt.Printf("%s/%s mode=%s harness=%s permission-mode=%s scope.write=%q scope.deny=%q commands=%q command=%q gates=%q%s\n",
+				name, station, mode, harness, permission, s.Scope.Write, s.Scope.Deny, s.Commands, s.Command, gates, second)
 		}
 	}
+}
+
+// printMigrations previews what policy apply of p would do to the items
+// in flight in the ledger: each migration its maps make, or the error
+// that would refuse the apply. With no ledger there is nothing to move.
+func printMigrations(repo string, s *factory.State, p *policy.Policy) error {
+	if s == nil {
+		fmt.Println("No ledger; item migrations not previewed.")
+		return nil
+	}
+	moves, err := factory.PreviewMigrations(s, p.Process, p.Revision)
+	if err != nil {
+		return fmt.Errorf("policy apply would be refused: %w", err)
+	}
+	for _, m := range moves {
+		fmt.Printf("would migrate %s %s/%s -> %s\n", m.Item, m.Workflow, m.From, m.To)
+	}
+	if len(moves) == 0 {
+		fmt.Println("No item migrations: every item in flight stays on its station.")
+	}
+	if s.Policy != nil && s.Policy.Revision == p.Revision {
+		return nil // the applied policy itself: apply would change nothing
+	}
+	return printReconciles(repo, s, p, moves)
+}
+
+// printReconciles previews the driver's post-apply reconciliation of the
+// items at a judge or approval station whose presentation the candidate
+// would leave under an earlier policy: each route-back (item, workflow,
+// station, target, reason) and each re-presentation.
+func printReconciles(repo string, s *factory.State, p *policy.Policy, moves []factory.Migration) error {
+	prior := func(rev string) (factory.PolicyDefs, error) {
+		if s.Policy != nil && rev == s.Policy.Revision {
+			return s.Policy.Defs(), nil
+		}
+		if rev == "" {
+			return factory.PolicyDefs{}, errors.New("the presentation names no policy revision")
+		}
+		old, err := policy.Load(repo, rev)
+		if err != nil {
+			return factory.PolicyDefs{}, err
+		}
+		return factory.DefsOf(rev, old.Process), nil
+	}
+	plan, err := factory.PreviewReconcile(s, factory.DefsOf(p.Revision, p.Process), moves, prior)
+	if err != nil {
+		return fmt.Errorf("post-apply reconciliation cannot be previewed: %w", err)
+	}
+	for _, r := range plan {
+		if r.To != "" {
+			fmt.Printf("would route back %s %s/%s -> %s: %s\n", r.Item, r.Workflow, r.Station, r.To, r.Reason)
+		} else {
+			fmt.Printf("would re-present %s %s/%s %s (presented under %s): %s\n", r.Item, r.Workflow, r.Station, short(r.Revision), short(r.Previous), r.Reason)
+		}
+	}
+	if len(plan) == 0 {
+		fmt.Println("No post-apply reconciliation: no item at a judge or approval station would hold a presentation under an earlier policy.")
+	}
+	return nil
 }
 
 func permissionMode(argv []string) string {
@@ -145,4 +260,35 @@ func permissionMode(argv []string) string {
 		}
 	}
 	return "default"
+}
+
+// validationChecks runs satelle validate's checks of the policy at rev (""
+// for the working tree) and returns what they find as diagnostics (satelle
+// factory doctor): the policy files' errors and the advisories the owner has
+// not accepted, the hook promotion evidence in ledger, and the claude harness
+// files' drift. p is nil when the policy has errors; err is set only when rev
+// cannot be read at all. It writes nothing.
+func validationChecks(repo, rev string, auth kernel.Authority, ledger *factory.State) (p *policy.Policy, ds kernel.Diagnostics, err error) {
+	p, ds, err = policy.Validate(repo, rev, auth)
+	var isAccepted func(string) bool
+	if ledger != nil {
+		isAccepted = ledger.IsAccepted
+	}
+	ds, _ = ds.Unaccepted(isAccepted)
+	if err != nil {
+		var d kernel.Diagnostic
+		switch {
+		case ds.HasErrors():
+			return nil, ds, nil
+		case errors.As(err, &d):
+			return nil, append(ds, d), nil
+		}
+		return nil, ds, err
+	}
+	ds = append(ds, factory.CheckHookPromotion(ledger, p.Process)...)
+	if err := validateHarness(repo, rev, p); err != nil {
+		ds = append(ds, kernel.Diagnostic{Severity: kernel.SeverityError, File: hook.SettingsFile, Location: "file", Message: err.Error(),
+			Consequence: "satelle validate and policy apply refuse this revision", Suggestion: harnessFix + " in a process story"})
+	}
+	return p, ds, nil
 }

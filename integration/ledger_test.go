@@ -28,9 +28,7 @@ func newCLI(t *testing.T) *cli {
 	clearSatelleEnv(t)
 	t.Setenv(gate.LockDirEnv, t.TempDir())
 	bin := testutil.Executable(testutil.TempDir(t), "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	buildSatelle(t, bin)
 	return &cli{t: t, bin: bin}
 }
 

@@ -102,7 +102,11 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	out = append(out, p.diagnosePool()...)
+	out = append(out, p.diagnoseRiskRules()...)
+	out = append(out, p.diagnoseUnavailable()...)
+	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
+	out = append(out, p.diagnoseDriverReload()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {
@@ -245,6 +249,14 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	if g.Command != "" {
 		out = append(out, p.command(gateFile, loc+".command", g.Command)...)
 	}
+	if g.Resource != "" {
+		switch {
+		case g.Kind != "check" || g.Builtin != "":
+			out = append(out, diagnostic(gateFile, loc+".resource", "resource on a gate that takes no slot", "builtin checks, judges, approvals and words never queue on a check slot", "remove resource, or set it only on a command check"))
+		case !ValidResource(g.Resource):
+			out = append(out, diagnostic(gateFile, loc+".resource", fmt.Sprintf("invalid resource %q", g.Resource), "the check cannot name its host slot", "use a non-blank name without path separators, such as go-test"))
+		}
+	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
@@ -285,6 +297,15 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 	return out
 }
 
+// ValidResource reports whether name can name a check resource slot: not
+// blank, no surrounding whitespace, no path separators, no control characters.
+func ValidResource(name string) bool {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r == '\\' || r < 0x20 || r == 0x7f })
+}
+
 // diagnoseGitIdentity checks [driver] git_name and git_email: both or
 // neither, each a value Git accepts as an identity.
 func (d Driver) diagnoseGitIdentity() Diagnostics {
@@ -304,6 +325,43 @@ func (d Driver) diagnoseGitIdentity() Diagnostics {
 		local, domain, ok := strings.Cut(d.GitEmail, "@")
 		if !gitIdentityPart(d.GitEmail) || strings.ContainsAny(d.GitEmail, " \t") || !ok || local == "" || domain == "" {
 			out = append(out, diagnostic(repoFile, "driver.git_email", fmt.Sprintf("malformed git_email %q", d.GitEmail), consequence, suggestion))
+		}
+	}
+	return out
+}
+
+// diagnoseDriverReload checks [driver] reload, restart and member: reload
+// lists only the triggers binary and policy, each once; restart is a plain
+// one-line value; member, when set, is a declared member.
+func (p Process) diagnoseDriverReload() Diagnostics {
+	d := p.Driver
+	var out Diagnostics
+	seen := map[string]bool{}
+	for i, trigger := range d.Reload {
+		loc := fmt.Sprintf("driver.reload[%d]", i)
+		switch {
+		case trigger != ReloadBinary && trigger != ReloadPolicy:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("unknown reload trigger %q", trigger),
+				"satelle serve cannot tell when to re-execute itself",
+				"list binary (its executable changed) and/or policy (the applied [driver] restart changed), or set reload = [] to turn re-execution off (unset reload means [\"binary\", \"policy\"])"))
+		case seen[trigger]:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("reload trigger %q is listed twice", trigger),
+				"the declaration is ambiguous", "list each trigger once"))
+		}
+		seen[trigger] = true
+	}
+	if d.Restart != "" && !gitIdentityPart(d.Restart) {
+		out = append(out, diagnostic(repoFile, "driver.restart", fmt.Sprintf("malformed restart %q", d.Restart),
+			"a running satelle serve cannot compare it", "use a plain one-line value, such as a date or a counter"))
+	}
+	if d.Restart != "" && !d.ReloadsOn(ReloadPolicy) {
+		out = append(out, warning(repoFile, "driver.restart", "restart is set but reload does not list policy",
+			"changing restart never re-executes satelle serve", "add \"policy\" to [driver] reload, or remove restart"))
+	}
+	if d.Member != "" {
+		if _, ok := p.Members[d.Member]; !ok {
+			out = append(out, diagnostic(repoFile, "driver.member", fmt.Sprintf("undeclared member %q", d.Member),
+				"satelle status cannot compare the driver's build with that member's main", "name a member declared under [members]"))
 		}
 	}
 	return out

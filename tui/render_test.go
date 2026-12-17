@@ -281,3 +281,40 @@ Candidates
 		t.Fatalf("candidates without stories: %q", lines)
 	}
 }
+
+// AC6: the header's second line is the driver's build: version, commit,
+// running or not, and whether the member's main is ahead of it.
+func TestHeaderShowsTheDriverBuild(t *testing.T) {
+	for _, tc := range []struct {
+		d    frame.Driver
+		want string
+	}{
+		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Running: true, Member: "app", Main: "fedcba9876543210", Ahead: 3, State: frame.DriverBehind},
+			"driver 2.0.0 0123456 (running)  app main fedcba9 is 3 ahead"},
+		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Modified: true, Running: true, Member: "app", State: frame.DriverCurrent},
+			"driver 2.0.0 0123456+modified (running)  app main current"},
+		{frame.Driver{Version: "2.0.0", State: frame.DriverUnknown, Why: "no commit"},
+			"driver 2.0.0 no commit (not running)  main ? (no commit)"},
+	} {
+		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
+		if len(lines) < 3 || lines[1] != tc.want || lines[2] != "[Activity] Approvals" {
+			t.Errorf("header %q, want %q", lines[:3], tc.want)
+		}
+	}
+}
+
+// AC8 (story sto_d3626b04): satelle tui shows a paid backup in use with
+// the item it serves, in the header and in the story's detail.
+func TestAPaidBackupInUseShows(t *testing.T) {
+	f := fixture()
+	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
+	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
+	lines := Render(f, View{}, 120, 0)
+	if len(lines) < 3 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[2] != "[Activity] Approvals" {
+		t.Fatalf("header: %q", lines[:3])
+	}
+	detail := strings.Join(Render(f, View{Detail: true, Selected: 0}, 120, 0), "\n")
+	if !strings.Contains(detail, "Holder: claude-api@nuc 7f3abcde (backup for claude, paid)") {
+		t.Fatalf("detail:\n%s", detail)
+	}
+}

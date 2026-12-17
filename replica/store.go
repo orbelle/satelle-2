@@ -61,10 +61,7 @@ func open(dir string, reset bool) (*Store, error) {
 		}
 		return &Store{Local: f}, nil
 	}
-	if p := os.Getenv("SATELLE_TOKEN_FILE"); p != "" {
-		cfg.TokenFile = p
-	}
-	r := &remote{dir, cfg.Hub, cfg.TokenFile, cfg.CA}
+	r := &remote{dir: dir, url: cfg.Hub, tokenFile: cfg.TokenFile, ca: cfg.CA, leaseFile: os.Getenv("SATELLE_TOKEN_FILE"), auth: cfg.Auth}
 	if reset {
 		return &Store{remote: r}, nil
 	}
@@ -74,6 +71,7 @@ func open(dir string, reset bool) (*Store, error) {
 	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
 		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
+	r.principal = m.Principal
 	return &Store{remote: r, Principal: m.Principal, Timeout: 10 * time.Second}, nil
 }
 
@@ -105,7 +103,7 @@ func Snapshot(dir string) (*factory.State, error) {
 
 func (s *Store) Sync(ctx context.Context, reset bool) error {
 	if s.remote == nil {
-		return errors.New("no remote hub; use satelle hub join URL --token-file FILE")
+		return errors.New("no remote hub; use satelle login URL or satelle hub join URL --token-file FILE")
 	}
 	if reset {
 		return s.remote.reset(ctx)
@@ -211,8 +209,30 @@ func (s *Store) RecordDone(actor, id, rev string) error {
 	return err
 }
 
+// CloseStory records a story whose work landed outside the factory as done
+// (factory.CloseStory).
+func (s *Store) CloseStory(actor, id, rev, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpStoryClose, Item: id, Revision: rev, Evidence: why})
+	return err
+}
+
+// CancelStory cancels a story, optionally superseded by another
+// (factory.CancelStory).
+func (s *Store) CancelStory(actor, id, why, supersededBy string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpStoryCancel, Item: id, Evidence: why, SupersededBy: supersededBy})
+	return err
+}
+
 func (s *Store) Classify(actor string, seq uint64, class string) error {
 	_, err := s.run(actor, hub.Command{Op: "classify", Event: seq, Evidence: class})
+	return err
+}
+
+// ClassifyObservation classifies a would_refuse in the hub's observation
+// log by its observation ID (factory.ClassifyObservation): the hub command
+// classify naming the ID as its item and no event.
+func (s *Store) ClassifyObservation(actor, id, class string) error {
+	_, err := s.run(actor, hub.Command{Op: "classify", Item: id, Evidence: class})
 	return err
 }
 
@@ -396,7 +416,47 @@ func (s *Store) Unpark(actor, id, why string) error {
 	return err
 }
 
+// Return is satelle return: an owner moves an item back to an earlier station.
+func (s *Store) Return(actor, id, to, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpReturn, Item: id, To: to, Evidence: why})
+	return err
+}
+
 func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
 	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
 	return r.ID, err
+}
+
+// Peek reads the ledger at dir and writes nothing: no lock file, no
+// quarantine marker, no recovery rename and no upgrade on disk (satelle
+// factory doctor). A joined replica is verified as Snapshot verifies it, and
+// principal is the principal it joined as; a local ledger is read as
+// factory.Open reads it ("" principal). A replica being published at the same
+// moment may fail to read; the caller reports that and may run again.
+func Peek(dir string) (state *factory.State, principal string, err error) {
+	var cfg policy.HubSettings
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "hub.local.toml"))
+	if err == nil {
+		if err := toml.Unmarshal(b, &cfg); err != nil {
+			return nil, "", err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, "", err
+	}
+	if cfg.Hub == "" {
+		if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+			return nil, "", errors.New("replica without pinned hub.local.toml; restore machine settings")
+		}
+		s, err := (&factory.Factory{Dir: dir}).Snapshot()
+		return s, "", err
+	}
+	r := &remote{dir: dir, url: cfg.Hub}
+	if _, err := os.Stat(r.path("replica/QUARANTINED")); err == nil {
+		return nil, "", ErrQuarantined
+	}
+	var v view
+	if err := r.read(&v); err != nil {
+		return nil, "", fmt.Errorf("invalid replica: %w", err)
+	}
+	return v.state, v.Principal, nil
 }

@@ -32,8 +32,12 @@ func At(s *factory.State) Position {
 	return Position{s.HubID, Head{seq, hash}}
 }
 
+// Check refuses a base that is not on s's chain. It reads s.Events, so it
+// needs the whole chain to s's head (factory.Load); a base beyond the events
+// s holds is refused, never indexed.
 func (p Position) Check(s *factory.State) error {
-	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
+	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq > uint64(len(s.Events)) ||
+		p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
 		return ErrDiverged
 	}
 	return nil
@@ -74,11 +78,14 @@ type Command struct {
 	Origin factory.Origin    `json:"origin"`
 	Base   *Position         `json:"base,omitempty"`
 	// Expected is a precondition, never the source of identity.
-	Expected    string               `json:"expected,omitempty"`
-	Story       *factory.StoryFile   `json:"story,omitempty"`
-	Member      string               `json:"member,omitempty"`
-	Station     string               `json:"station,omitempty"`
-	Interactive bool                 `json:"interactive,omitempty"`
+	Expected    string             `json:"expected,omitempty"`
+	Story       *factory.StoryFile `json:"story,omitempty"`
+	Member      string             `json:"member,omitempty"`
+	Station     string             `json:"station,omitempty"`
+	Interactive bool               `json:"interactive,omitempty"`
+	// For names the agent principal a driver claims for (claim): the lease's
+	// owner, with the claiming driver principal as its dispatcher.
+	For         string               `json:"for,omitempty"`
 	Policy      string               `json:"policy,omitempty"`
 	Branch      string               `json:"branch,omitempty"`
 	Revision    string               `json:"revision,omitempty"`
@@ -96,6 +103,8 @@ type Command struct {
 	// Workflow names a release train's workflow (train.open).
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
+	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // Apply dispatches to the existing kernel transactions, not the retired
@@ -123,8 +132,12 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.NewStory(actor, st)
 	case "story.done":
 		err = f.RecordDone(actor, id, c.Revision)
+	case factory.OpStoryClose:
+		err = f.CloseStory(actor, id, c.Revision, c.Evidence)
+	case factory.OpStoryCancel:
+		err = f.CancelStory(actor, id, c.Evidence, c.SupersededBy)
 	case factory.OpClaim:
-		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For})
 		if err == nil {
 			r.ID = r.Item.ID
 			r.LeaseSeconds = factory.LeaseSeconds
@@ -152,7 +165,12 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		p, err = f.Present(actor, id, n, c.Revision)
 		r.Presented = &p
 	case factory.OpClassify:
-		err = f.Classify(actor, c.Event, c.Evidence)
+		if c.Event == 0 && id != "" {
+			// A would_refuse in the observation log, named by its ID.
+			err = f.ClassifyObservation(actor, id, c.Evidence)
+		} else {
+			err = f.Classify(actor, c.Event, c.Evidence)
+		}
 	case "advisory.accept":
 		err = f.AcceptAdvisory(actor, id, c.Evidence)
 	case "observe":
@@ -199,6 +217,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
 		err = f.Unpark(actor, id, c.Evidence)
+	case factory.OpReturn:
+		err = f.Return(actor, id, c.To, c.Evidence)
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {

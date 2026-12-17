@@ -45,6 +45,7 @@ const (
 func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error) {
 	held := false
 	err := f.update(func(s *State) error {
+		held = false // a stale-head retry starts over (transact)
 		now := f.now().UnixMilli()
 		it := s.Items[id]
 		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Interactive {
@@ -88,7 +89,9 @@ func (g *StoryGit) pending(to string) {
 }
 
 // lapses counts the item's lapses at its current station since it last
-// presented, advanced, returned or was held.
+// presented, advanced, returned or was held. An unavailable lapse (the
+// agent's service was unavailable, LapseUnavailable) is not counted: it is
+// the infrastructure's, not the work's.
 func (s *State) lapses(it *Item) int {
 	n := 0
 	for i := len(s.Events) - 1; i >= 0; i-- {
@@ -100,7 +103,7 @@ func (s *State) lapses(it *Item) int {
 		case OpPresent, OpAdvance, OpReturn, OpHold:
 			return n
 		case OpLapse:
-			if e.Station == it.Station {
+			if _, _, unavailable := unavailableLapse(e); e.Station == it.Station && !unavailable {
 				n++
 			}
 		}
@@ -109,7 +112,8 @@ func (s *State) lapses(it *Item) int {
 }
 
 // Lapses is how many times the item's sessions lapsed or ended without
-// satelle done at its current station since it last progressed.
+// satelle done at its current station since it last progressed, its
+// unavailable lapses not counted.
 func (s *State) Lapses(id string) int {
 	if it := s.Items[id]; it != nil {
 		return s.lapses(it)
@@ -184,6 +188,7 @@ func (f *Factory) RecordLaunch(id string, epoch uint64, run Run, evidence any) e
 		if it.Run.Unresolved() {
 			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
 		}
+		run := run // each attempt builds its own run (transact)
 		run.Epoch, run.State, run.Since = epoch, RunStarting, f.now().UnixMilli()
 		run.Interactive, run.Owner = false, ""
 		it.Run = &run
@@ -205,6 +210,7 @@ func (f *Factory) LaunchInteractive(actor, id string, epoch uint64, run Run) err
 		if it.Run.Unresolved() {
 			return fmt.Errorf("%s's session %s (epoch %d) is %s, not stopped", id, it.Run.Session, it.Run.Epoch, it.Run.State)
 		}
+		run := run // each attempt builds its own run (transact)
 		run.Epoch, run.State, run.Since, run.Interactive, run.Owner = epoch, RunStarting, now, true, actor
 		run.Group, run.Pid, run.Alive, run.Stop = 0, 0, nil, nil
 		it.Run = &run
@@ -237,6 +243,7 @@ func (f *Factory) SetOwnRunState(actor, id string, epoch uint64, state string, p
 func (f *Factory) setRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || it.Run == nil || it.Run.Epoch != epoch {
 			return fmt.Errorf("%w: %s has no session of epoch %d", ErrFenced, id, epoch)
@@ -278,12 +285,43 @@ func (f *Factory) setRunState(actor, id string, epoch uint64, state string, proc
 	return wrote, err
 }
 
+// AdoptRun records that driver (host:pid:token), a driver restarted on the
+// host where the item's dispatched session of epoch was launched, now
+// supervises it: the session is live and names driver, so a later restart
+// asks whether this driver still runs, not the one that launched it. Only a
+// live dispatched lease of epoch whose session may still run (starting,
+// live or unknown) is adopted.
+func (f *Factory) AdoptRun(id string, epoch uint64, driver, why string) error {
+	return f.update(func(s *State) error {
+		it := s.Items[id]
+		now := f.now().UnixMilli()
+		if it == nil || it.Lease == nil || it.Lease.Epoch != epoch || it.Lease.Interactive || it.Lease.Train || it.Lease.Until <= now {
+			return fmt.Errorf("%w: %s epoch %d is not a live dispatched lease", ErrFenced, id, epoch)
+		}
+		r := it.Run
+		if r == nil || r.Epoch != epoch || r.Interactive || !slices.Contains([]string{RunStarting, RunLive, RunUnknown}, r.State) {
+			return fmt.Errorf("%w: %s has no adoptable session of epoch %d", ErrFenced, id, epoch)
+		}
+		ev := map[string]any{"session": r.Session, "state": RunLive, "adopted": true, "driver": driver, "from": r.Driver}
+		if r.State != RunLive {
+			ev["was"] = r.State
+		}
+		if why != "" {
+			ev["why"] = why
+		}
+		r.State, r.Driver = RunLive, driver
+		s.recordEpoch("satelle", OpRunState, id, it.Station, epoch, mustJSON(ev))
+		return nil
+	})
+}
+
 // DriverWait records that the driver cannot work the item's station yet
 // (no agent available, a station kind not built): a wait, not a hold. The
 // same wait is recorded once; it reports whether it wrote.
 func (f *Factory) DriverWait(id, station, cause string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil {
 			return errChanged
@@ -332,6 +370,7 @@ func (f *Factory) RecordVerdict(id, station string, v Verdict) (bool, error) {
 	}
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errChanged

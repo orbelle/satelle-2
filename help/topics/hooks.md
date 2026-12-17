@@ -12,6 +12,36 @@ permission prompts). A missing binary, a crash or a timeout also prints no decis
 scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
 tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence.
 
+MODES. The claude hooks run in the applied policy's mode: [hooks.claude] mode, else the top-level mode (the most
+specific wins; observe when neither is set). In observe a write a check would refuse is recorded as would_refuse and
+nothing is printed. In enforce the same write is denied (permissionDecision deny, exit 0) and recorded as refused,
+with the same fields (rule, path, reason, instead, checks, policy, mode). The refusal text names the rule, the path,
+why, and what to do instead, for example:
+
+  Satelle refused this write (rule no-lease): src/a.go. Why: No live lease covers this checkout; file-tool writes
+  belong in a leased story worktree. Instead: open a story lease with satelle open ITEM and write in its worktree.
+
+The session bound to a worktree's lease writes inside its station's scope with nothing refused. .satelle/ process
+files are written only by a process story: one bound to a workflow with an apply station whose station scope
+declares the path. .satelle/runtime/ and .git/ are refused to every file tool. Calls no check refuses, and Bash and
+Code Mode, print no decision in either mode: a printed allow would bypass the harness's own permission prompts.
+
+PROMOTION. A harness moves to enforce by a process story whose revision sets its mode (SPEC 10.2). satelle validate,
+and so satelle policy apply, refuse that revision until the ledger holds that harness's observe evidence: at least
+10 runs over 3 items, every would-refuse classified (satelle classify EVENT|OBSERVATION tp|fp) and no false positive among the
+last 10 would-refuse events. The error names each shortfall with its count. satelle status --observe shows the
+evidence. A harness already enforcing under the applied policy is not asked again; demotion is also a process story.
+
+OBSERVATION LOG. What the hooks record (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the
+hub's observation log, .satelle/runtime/observations/log.jsonl, one JSON line each chained by the hash of the line
+before; it never rewrites the ledger. An enforce refusal on a bound item is still a ledger event on that item. The
+hub's next command anchors the log in the ledger (observe.anchor) once the last anchor is 15 minutes old or 500 lines
+behind; satelle doctor reports a line changed after its anchor as tampered and exits non-zero. satelle status
+--observe and promotion read the ledger and the log alike; replicas do not pull the log, so read it on the hub host.
+
+ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes enforce behave as observe until its
+window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.
+
 WHICH BINARY RUNS. The shim runs one process per hook, "satelle hook-v2 claude EVENT", a top-level command only Satelle 2 has
 (satelle hook claude EVENT is kept as an alias for people). Satelle 1.x rejects hook-v2 and exits nonzero, so a 1.x
 binary first on PATH is never asked to run a hook. The shim forwards the output only when the process exits 0; on any
@@ -27,8 +57,9 @@ from every member that declares the full command set of the workflow (its runner
 placed on by its own workflow name, the member's category route (members.<m>.workflows), its default_workflow or the
 sole workflow of its kind. Runners whose origin is this repository or whose default or category route it is are preferred when there are any; every distinct template of a command gets a
 rule. validate reports a workflow no member can run in full before apply.
-install also warns when a file it wrote is ignored by Git, such as .claude/ in a user-level ignore. After policy
-apply regenerates the rules it lists the tracked generated files that changed, to commit with the next change.
+install also warns when a file it wrote is ignored by Git, such as .claude/ in a user-level ignore. A tracked
+generated file that differs from what the tree's policy would generate is drift: satelle validate and satelle policy
+apply refuse it until a process story runs satelle install --harness claude and commits the files.
 
 FORMAT (.satelle/satelle.toml)
 
@@ -42,7 +73,14 @@ mode = "observe"
 ~~~
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
+DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
+that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
-STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe mode only (nothing
-refuses until a process item promotes a hook). satelle policy apply regenerates an installed harness's rules from
-the newly applied revision.
+STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe or enforce as the applied
+policy says; enforce refuses file-tool writes for claude only (grok, pi and cursor arrive at stage 15). satelle
+escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
+hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
+that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story
+worktree install generates from the worktree's policy, satelle validate refuses harness drift, and satelle policy
+apply never writes them in the control checkout (it refuses a drifted revision). Only a blank install's manifest,
+at the first apply, is still regenerated in place.

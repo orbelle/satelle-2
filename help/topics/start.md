@@ -113,9 +113,10 @@ EXAMPLE SESSION
 
 DIAGNOSTICS
 
-Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets two of them:
+Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above still gets three of them:
 no-process-route (nothing may change .satelle/ through policy-validate and an apply station: add a kaikaku
-substrate workflow, satelle help kaikaku) and no-andon (no request policy: satelle help andon).
+substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
+(no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
 
 STATUS IN THIS BUILD
 
@@ -123,13 +124,17 @@ Built: init, validate, policy apply, story (template, new, list, done), principa
 install/uninstall (claude), doctor, member add, open, commit, push, done, status (human frame, --json, --raw,
 --observe), classify, tui, help, hub (serve, token, seed, join), sync/pull, check/judge/approval gates (satelle
 judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corrections), land, the driver
-(satelle serve) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
-satelle help release).
+(satelle serve), its update of a story branch with main before review (action = "rebase"; satelle help
+workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
+satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
+its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
-- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built yet.
+- action = "rebase" with a command (e.g. jidoka-delivery's pr station): PR open/update is not built yet; the
+  driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
+  workflows).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits there until something moves it; a release
   train's select station takes the items waiting at the station it names (satelle help release).

@@ -5,12 +5,17 @@
 // a launcher declared in substrate. It runs a presented station's check
 // gates (package gate), hands judge and approval stations to a Judge,
 // notices lapsed leases and sessions that ended without satelle done, and
-// keeps at most the substrate's number of sessions running at once.
+// keeps at most the substrate's number of performer sessions running at
+// once ([driver] max_parallel) and, apart from them, at most its number of
+// reviewer sessions ([driver] max_reviewers). Restarted, it adopts the live
+// sessions an earlier driver on this host left running (adopt.go); stopped,
+// it hands its live sessions over to the next driver, or, drained, it
+// starts no new work and stops once what runs has finished.
 //
 // Its own acts (agent.selected, the claim, session.launch, gate results,
-// item.advance, item.return, lease.lapse, hold, driver.wait) are real in
-// every mode; what it would refuse in observe mode is recorded as such by
-// the gates (SPEC 10.1).
+// item.advance, item.return, lease.lapse, hold, driver.wait, driver.rebase)
+// are real in every mode; what it would refuse in observe mode is recorded
+// as such by the gates (SPEC 10.1).
 package driver
 
 import (
@@ -35,6 +40,7 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/worktree"
@@ -69,14 +75,34 @@ type Driver struct {
 	// sweep: it runs in the background, one pass at a time, so a long
 	// integration run never holds up dispatch.
 	Train *Train
+	// Reload, when set, re-executes satelle serve in place between sweeps
+	// when the applied [driver] reload asks (reload.go).
+	Reload *Reloader
+	// Build is the build this process runs, recorded for satelle status.
+	Build Build
+	// Credentials, when set, mints each dispatched session's lease
+	// credential (a driver joined to a sign-in hub with its device grant):
+	// the session gets it as SATELLE_TOKEN_FILE, written to
+	// runtime/credentials/<item>-<epoch>, and never the driver's grant or a
+	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
+	// session's environment as it always was.
+	Credentials LeaseMinter
 
-	mu        sync.Mutex
-	own       map[string]*owned // item -> the session this driver supervises
-	reviewing map[string]bool   // items whose judge station is being reviewed
-	tried     map[string]time.Time
-	training  bool
-	token     string
-	wg        sync.WaitGroup
+	mu            sync.Mutex
+	settings      kernel.Driver // the [driver] table the last sweep applied
+	settingsKnown bool
+	own           map[string]*owned // item -> the session this driver supervises
+	reviewing     map[string]bool   // items whose judge station is being reviewed
+	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
+	tried         map[string]time.Time
+	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
+	training      bool
+	token         string
+	wg            sync.WaitGroup
+	// draining is set by Drain: no new work is started, and Serve returns
+	// once what runs has finished; wake ends Serve's wait between sweeps.
+	draining bool
+	wake     chan struct{}
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -102,25 +128,146 @@ func (d *Driver) pidfile(session string) string {
 	return filepath.Join(d.runtime(), "sessions", session+".pid")
 }
 
-// Serve sweeps every interval until ctx ends. Sessions it started keep
-// running when it stops; their leases lapse unrenewed and the next driver
-// reconciles them (stops a session still running) before dispatching again.
+// Serve sweeps every interval until ctx ends, or, once Drain was called,
+// until every session it supervises, every review and any train pass has
+// finished. When ctx ends the sessions it supervises are handed over: each
+// keeps running, its lease renewed once (supervise), so the next driver on
+// this host adopts it (adoptLeft) instead of letting it lapse. Call Stop
+// after Serve returns so the hand-over and any ledger write in flight
+// finish. Between sweeps, and only there, it re-executes itself when the
+// applied [driver] reload asks (Reload, reload.go) and it is not draining;
+// a process that is such a re-execution first adopts the sessions its
+// earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	wake := d.wakeup()
+	base, end := context.WithCancel(ctx)
+	defer end()
+	run, stop := sweepContext(base)
+	adopted, err := d.adoptHandover(run, nil)
+	if err != nil {
+		d.logf("reload: %v", err)
+	}
+	d.recordRuntime(adopted)
 	for {
-		if err := d.Sweep(ctx); err != nil && ctx.Err() == nil {
+		if err := d.Sweep(run); err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
+		}
+		if ctx.Err() == nil && d.drained() {
+			d.logf("drained: no session, review or train pass is left running")
+			return nil
+		}
+		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
+			if settings, ok := d.driverSettings(); ok {
+				if rl := d.Reload.due(settings, d.logf); rl != nil {
+					sessions, procs, err := d.reexec(ctx, rl, stop)
+					if err == nil {
+						return nil // replaced (only a test's Exec returns)
+					}
+					if ctx.Err() != nil {
+						return nil
+					}
+					d.logf("reload: %v; serve keeps running its current build", err)
+					if run.Err() != nil {
+						// The sweep context was ended for the handover:
+						// supervise the sessions again in this process.
+						run, stop = sweepContext(base)
+						for _, h := range sessions {
+							d.adopt(run, h, procs[h.Item])
+						}
+					}
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-wake:
 		case <-time.After(every):
 		}
 	}
 }
 
+// sweepContext is the context sweeps and the sessions they start run under:
+// ended (by its stop) for a re-execution's handover, or with its parent.
+func sweepContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(parent)
+}
+
 // Wait blocks until every session this driver started has ended and been
 // settled (satelle serve --once).
 func (d *Driver) Wait() { d.wg.Wait() }
+
+// Stop waits, at most grace, for the driver's goroutines to finish after
+// its context ended: each supervised session's hand-over renewal and any
+// ledger write in flight. It reports whether they all finished.
+func (d *Driver) Stop(grace time.Duration) bool {
+	done := make(chan struct{})
+	go func() { d.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(grace):
+		d.logf("stop: work still running after %s; leaving it to the next driver", grace)
+		return false
+	}
+}
+
+// Drain stops the driver starting new work (no claim, review, gate run or
+// train pass); the sessions, reviews and train pass already running carry
+// on, their leases renewed, and Serve returns once they have all finished.
+func (d *Driver) Drain() {
+	wake := d.wakeup()
+	d.mu.Lock()
+	first := !d.draining
+	d.draining = true
+	d.mu.Unlock()
+	if first {
+		d.logf("draining: no new work is started; serve stops once the running sessions, reviews and train pass finish")
+	}
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Driver) wakeup() chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.wake == nil {
+		d.wake = make(chan struct{}, 1)
+	}
+	return d.wake
+}
+
+func (d *Driver) drainingNow() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.draining
+}
+
+// halted reports whether the driver may start no new work: it drains or
+// its context has ended (a stop hands over).
+func (d *Driver) halted(ctx context.Context) bool { return ctx.Err() != nil || d.drainingNow() }
+
+// drained reports whether a draining driver has nothing left running.
+func (d *Driver) drained() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && !d.training
+}
+
+// Supervised lists the items whose sessions this driver supervises (it
+// started or adopted them), sorted.
+func (d *Driver) Supervised() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]string, 0, len(d.own))
+	for id := range d.own {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
 
 // items lists the placed kernel items: stories in the order raised, then
 // other kinds by ID.
@@ -136,12 +283,15 @@ func items(s *factory.State) []*factory.Item {
 	return append(out, other...)
 }
 
-// owned is a session this driver started and supervises, from its claim
-// until its process is confirmed stopped (or the driver stops).
+// owned is a session this driver started (from its claim) or adopted, and
+// supervises until its process is confirmed stopped (or the driver stops).
 type owned struct {
-	epoch uint64
-	agent string
-	proc  *process // nil until started
+	epoch      uint64
+	agent      string
+	principal  string   // the agent principal holding the lease
+	session    string   // the session name, once launched
+	redispatch int      // the [driver] redispatch it was dispatched under
+	proc       *process // nil until started
 }
 
 // supervising reports whether this driver supervises a session of the
@@ -179,10 +329,10 @@ func (d *Driver) reviews() int {
 
 // publish records the started session's process, under the lock that
 // owned copies under.
-func (d *Driver) publish(o *owned, proc *process) {
+func (d *Driver) publish(o *owned, proc *process, session string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	o.proc = proc
+	o.proc, o.session = proc, session
 }
 
 // id names this driver process in the sessions it starts.
@@ -213,9 +363,18 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
+	d.setSettings(pol.Driver)
+	// A drain or a stop may arrive at any point of the sweep: every place
+	// that starts work (the item loop, a dispatch, a review, the train
+	// pass deferred here) asks again (halted) instead of trusting a
+	// snapshot taken at the start.
 	defer d.train(ctx)
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
+	// Sessions an earlier driver on this host left running under a live
+	// lease are adopted (or settled at once when gone) before anything is
+	// counted or lapsed.
+	d.adoptLeft(ctx, s, pol, now)
 	for _, it := range items(s) {
 		l := it.Lease
 		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
@@ -231,12 +390,19 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.logf("%s: lease epoch %d lapsed", it.ID, l.Epoch)
 		}
 	}
+	if d.halted(ctx) {
+		return nil // no new work: what runs is supervised until it ends
+	}
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	// Performer sessions take the max_parallel slots; reviewer sessions do
+	// not: a review run counts against max_reviewers only, so coding never
+	// waits for reviews to finish (and the reverse).
 	limit := max(pol.Driver.MaxParallel, 1)
+	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
-	live := d.reviews()
+	live := 0
 	counted := map[string]string{} // item -> the agent whose session takes a slot
 	for _, it := range s.Items {
 		if o, ok := d.owned(it.ID); ok {
@@ -249,32 +415,46 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		running[agent]++
 		live++
 	}
-	// slot reports whether the item may start a session (its own or a
-	// reviewer's). When every slot is taken and one is its own session,
-	// still running after it presented, that session is stopped (the story
-	// has moved on and needs the slot) and its slot reused; when it cannot
-	// be stopped the item waits with the reason.
-	slot := func(it *factory.Item) bool {
-		if live < limit {
-			return true
-		}
+	// yield stops the item's own session, still running after it
+	// presented, when every performer slot is taken: the story has moved
+	// on and its slot is needed. It reports why when it cannot.
+	yield := func(it *factory.Item) (bool, string) {
 		agent, own := counted[it.ID]
-		if !own || it.Lease != nil && it.Lease.Until > now {
-			return false // queued: the slots are other stories'
+		if live < limit || !own || it.Lease != nil && it.Lease.Until > now {
+			return false, ""
 		}
 		if ok, why := d.reconcile(ctx, it); !ok {
-			d.wait(it, "its own earlier session holds the only free slot: "+why)
-			return false
+			return false, why
 		}
 		delete(counted, it.ID)
 		running[agent]--
 		live--
+		return true, ""
+	}
+	// slot reports whether the item may start a performer session. When
+	// every slot is taken and one is its own lingering session, that
+	// session yields it; when it cannot be stopped the item waits with
+	// the reason.
+	slot := func(it *factory.Item) bool {
+		if live < limit {
+			return true
+		}
+		if ok, why := yield(it); !ok {
+			if why != "" {
+				d.wait(it, "its own earlier session holds the only free slot: "+why)
+			}
+			return false // queued: the slots are other stories'
+		}
 		return true
 	}
 	set, setErr := pol.LauncherSet()
+	host, _ := os.Hostname()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if d.drainingNow() {
+			return nil // drained mid-sweep: no item after this point is started
 		}
 		// A live lease is its holder's; an expired dispatched one is settled
 		// above (or by its supervisor); an expired interactive one may be
@@ -304,16 +484,19 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			// exists nothing may present or advance here.
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
+			if d.reconcilePolicy(s, it) {
+				continue // routed back or re-presented: the next sweep works it there
+			}
 			if d.Judge == nil {
-				if !d.reviewingNow(it.ID) && !slot(it) {
-					continue // queued: reviewers are sessions too
+				if d.reviews() >= reviewLimit {
+					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
 				}
-				if !d.reviewingNow(it.ID) {
-					d.review(ctx, s, pol, it)
-					if d.reviewingNow(it.ID) {
-						live++
-					}
+				// A review takes no performer slot, but a lingering
+				// performer of this story gives its slot back first.
+				if _, why := yield(it); why != "" {
+					d.logf("%s: its earlier session still runs beside the review: %s", it.ID, why)
 				}
+				d.review(ctx, s, pol, it)
 				continue
 			}
 			d.judge(ctx, &pol.Process, it, st)
@@ -339,15 +522,26 @@ func (d *Driver) Sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			sel := Select(&pol.Process, s, it.Station, st, running, d.installed)
+			// The station at the item's effective risk (SPEC 22.3): the
+			// selection, a wait's performers and the prompt all use it.
+			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
-				d.wait(it, sel.Why)
+				if reset, cooling := sel.Unavailable(); cooling {
+					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
+				} else {
+					d.wait(it, sel.Why)
+				}
 				continue
+			}
+			if d.halted(ctx) {
+				return nil // a drain or stop came while this item was prepared
 			}
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
 				live++
 			}
+		case st.Action == "rebase":
+			d.rebase(ctx, pol, it, st)
 		case st.Action == "apply":
 			// A person lands a substrate item (satelle land) in this build.
 			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
@@ -360,13 +554,14 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	return nil
 }
 
-// train starts a pass of the trains unless one still runs.
+// train starts a pass of the trains unless one still runs, the driver
+// drains or its context has ended.
 func (d *Driver) train(ctx context.Context) {
 	if d.Train == nil {
 		return
 	}
 	d.mu.Lock()
-	if d.training {
+	if d.training || d.draining || ctx.Err() != nil {
 		d.mu.Unlock()
 		return
 	}
@@ -459,6 +654,11 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 			case now.Station != it.Station:
 				where = "; now at " + now.Station
 			case now.CheckWait != nil:
+				if it.CheckWait.Unchanged(now.CheckWait) {
+					// RecordChecks kept the wait already recorded (the
+					// same wait again): nothing new to log.
+					return
+				}
 				where = "; waits"
 			}
 		}
@@ -543,6 +743,11 @@ func (d *Driver) setRun(id string, epoch uint64, state string, group int, why st
 // exited unstarted, and a launcher's start is probed only after its start
 // command could no longer be running.
 func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
+	if foreign(r.Driver) {
+		// Another host's process group, pid or launcher is not this host's
+		// to probe or stop.
+		return unknown
+	}
 	switch {
 	case r.Group != 0:
 		return groupState(r.Group)
@@ -583,6 +788,14 @@ func pidState(pid int) state {
 		return absent
 	}
 	return unknown
+}
+
+// foreign reports whether a recorded driver (host:pid:token) names another
+// host. A record without one is taken as this host's.
+func foreign(driver string) bool {
+	host, _, _ := strings.Cut(driver, ":")
+	me, _ := os.Hostname()
+	return host != "" && host != me
 }
 
 // starter is whether the process that recorded a session's start still
@@ -693,7 +906,7 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 		return false
 	}
 	epoch := claimed.Lease.Epoch
-	o := &owned{epoch: epoch, agent: sel.Chosen}
+	o := &owned{epoch: epoch, agent: sel.Chosen, principal: sel.Principal, redispatch: cmp.Or(pol.Driver.Redispatch, 1)}
 	d.mu.Lock()
 	if d.own == nil {
 		d.own = map[string]*owned{}
@@ -725,6 +938,9 @@ type keeper struct {
 	gone chan struct{}
 	quit chan struct{}
 	once sync.Once
+	// The lease it renews: its holder, item and epoch.
+	principal, id string
+	epoch         uint64
 }
 
 func (k *keeper) stop() { k.once.Do(func() { close(k.quit) }) }
@@ -739,19 +955,27 @@ func (k *keeper) lost() bool {
 }
 
 func (d *Driver) keep(ctx context.Context, principal, id string, epoch uint64) *keeper {
-	k := &keeper{gone: make(chan struct{}), quit: make(chan struct{})}
+	return d.keeping(ctx, principal, id, epoch, false)
+}
+
+// keeping is keep; with now the first renewal is made at once (an adopted
+// session's lease, renewed as soon as it is adopted), not a tick later.
+func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64, now bool) *keeper {
+	k := &keeper{gone: make(chan struct{}), quit: make(chan struct{}), principal: principal, id: id, epoch: epoch}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
 		t := time.NewTicker(d.tick())
 		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-k.quit:
-				return
-			case <-t.C:
+		for first := now; ; first = false {
+			if !first {
+				select {
+				case <-ctx.Done():
+					return
+				case <-k.quit:
+					return
+				case <-t.C:
+				}
 			}
 			renewed, err := d.Factory.Renew(principal, id, epoch)
 			switch {
@@ -766,6 +990,28 @@ func (d *Driver) keep(ctx context.Context, principal, id string, epoch uint64) *
 		}
 	}()
 	return k
+}
+
+// handover renews a supervised session's lease once as the driver stops
+// (satelle serve interrupted or terminated), so the next driver on this
+// host has a whole lease to adopt the session in; the session keeps
+// running. A lease already ended (presented, settled) is left alone.
+func (d *Driver) handover(k *keeper, name string) {
+	k.stop()
+	if k.lost() {
+		return
+	}
+	renewed, err := d.Factory.Renew(k.principal, k.id, k.epoch)
+	switch {
+	case errors.Is(err, factory.ErrFenced):
+		d.logf("%s: session %s runs on after serve stops (its lease epoch %d has already ended)", k.id, name, k.epoch)
+	case err != nil:
+		d.logf("%s: hand-over renewal of epoch %d failed: %v", k.id, k.epoch, err)
+	default:
+		_ = worktree.Update(d.runtime(), k.id, k.epoch, func(l *worktree.Lease) { l.Until = renewed.Lease.Until })
+		d.logf("%s: handed over session %s: it runs on under lease epoch %d until %s for the next satelle serve to adopt",
+			k.id, name, k.epoch, time.UnixMilli(renewed.Lease.Until).UTC().Format(time.RFC3339))
+	}
 }
 
 // fate is what became of a lease whose renewal was refused.
@@ -804,23 +1050,7 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, before *factory.State, it *factory.Item, st kernel.Station, sel Selection, k *keeper, o *owned) {
 	f, id, epoch := d.Factory, it.ID, it.Lease.Epoch
 	agentName, principal := sel.Chosen, sel.Principal
-	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
-	abandon := func(cause, why string, extra map[string]any) {
-		_ = worktree.Remove(d.runtime(), id, epoch)
-		if extra == nil {
-			extra = map[string]any{}
-		}
-		extra["reason"] = why
-		held, err := f.Lapse(id, epoch, cause, redispatch, extra)
-		switch {
-		case err != nil:
-			d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
-		case held:
-			d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
-		default:
-			d.logf("%s: epoch %d: %s; dispatching again", id, epoch, why)
-		}
-	}
+	abandon := d.abandoner(id, epoch, cmp.Or(pol.Driver.Redispatch, 1))
 	fail := func(why string) { abandon(factory.LapseEnded, why, nil) }
 	agent := pol.Agents[agentName]
 	checkout, root, err := d.memberPlace(it.Member)
@@ -862,7 +1092,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 
 	// The context, also the prompt (SPEC 8.2), recorded as a blob.
 	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station,
+	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
 		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
 	if brief.Situation == Resume {
 		brief.LogTail = logTail(d.previousLog(before, id, epoch))
@@ -909,6 +1139,16 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		// never the one it runs (x01 D4).
 		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
+	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
+		path, err := d.writeCredential(ctx, principal, id, epoch)
+		if err != nil {
+			fail("the session's lease credential cannot be minted: " + err.Error())
+			return
+		}
+		// Appended last, so it replaces any SATELLE_TOKEN_FILE the driver
+		// itself inherited: the session's only bearer is its lease's.
+		env = append(env, "SATELLE_TOKEN_FILE="+path)
+	}
 	if k.lost() || ctx.Err() != nil {
 		// Nothing is launched once the lease is gone or the driver stops.
 		if k.lost() && d.fate(id, epoch) == fateExpired {
@@ -953,6 +1193,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 			if d.fate(id, epoch) == fateExpired {
 				abandon(factory.LapseExpired, "the lease expired before the session launched", nil)
 			}
+		case unrunnable(err):
+			// The agent's program cannot be executed: the agent is
+			// unavailable (cause launch) and cools.
+			abandon(factory.LapseEnded, "the session could not start: "+err.Error(), map[string]any{unrunnableKey: err.Error()})
 		default:
 			fail("the session could not start: " + err.Error())
 		}
@@ -966,7 +1210,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		d.logf("%s: launched %s via %s as %s (%s; log %s)", id, agentName, plan.Launcher, name, brief.Situation, logPath)
 	}
-	d.publish(o, proc)
+	d.publish(o, proc, name)
 	d.supervise(ctx, proc, k, lf, name, abandon)
 }
 
@@ -995,7 +1239,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 	tick := time.NewTicker(d.tick())
 	defer tick.Stop()
 	var exited <-chan struct{}
-	if !proc.detached() {
+	if !proc.polled() {
 		exited = proc.exited
 	}
 	gone := k.gone
@@ -1014,6 +1258,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		}
 		if d.fate(id, epoch) != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
+			d.dropCredential(id, epoch)
 			d.logf("%s: session %s ended (%s)", id, name, st)
 			return
 		}
@@ -1021,12 +1266,18 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 		if exit != nil {
 			extra["exit"] = exit.Error()
 		}
+		if code, ok := exitCode(exit); ok && exited != nil && proc.cmd != nil && proc.cmd.ProcessState != nil {
+			extra[exitKey] = code
+		}
 		abandon(factory.LapseEnded, "the session ended without satelle done", extra)
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			return // the driver stops: the session runs on; the next driver reconciles it
+			// The driver stops: the session runs on, handed over to the
+			// next driver on this host, which adopts it.
+			d.handover(k, name)
+			return
 		case <-exited:
 			// The leader exited: the session ends when its whole group has.
 			st := settle(ctx, func() state { return groupState(proc.group) })
@@ -1060,7 +1311,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 			return
 		case <-tick.C:
-			if !proc.detached() {
+			if !proc.polled() {
 				if r := d.currentRun(id); r != nil && r.Epoch == epoch && r.State == factory.RunStopped {
 					return // stopped by reconcile; the exit settles nothing more
 				}
@@ -1068,7 +1319,11 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 			switch proc.state(ctx) {
 			case absent:
-				stopped(absent, "its launcher reports it gone", nil)
+				why := "its launcher reports it gone"
+				if !proc.detached() {
+					why = "its process group is gone"
+				}
+				stopped(absent, why, nil)
 				return
 			case live:
 				if unknowns > 0 {
@@ -1115,8 +1370,10 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 }
 
 // takesSlot reports whether an item's live lease takes one of the
-// driver's agent slots (max_parallel): an agent's or reviewer's lease does;
-// an interactive session's and a train's do not (a train runs no agent).
+// driver's performer slots (max_parallel): a dispatched agent's lease
+// does; an interactive session's and a train's do not (a train runs no
+// agent). Reviewers hold no lease and never take a performer slot: their
+// runs and sessions count against max_reviewers (d.reviews, d.sessions).
 func takesSlot(it *factory.Item, now int64) bool {
 	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
 }

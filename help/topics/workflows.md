@@ -43,10 +43,18 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
-    [driver] max_parallel = 2 (sessions at once on this host), redispatch = 1 (lapses before a hold),
+    [driver] max_parallel = 2 (performer sessions at once on this host; reviewers never take one of these slots),
+      max_reviewers = 2 (judge or approval runs holding a review slot at once on this host, and cold reviewer
+      sessions at once across every review and a station's gates, which run concurrently; default 2; validate
+      errors on a negative value at driver.max_reviewers; each reviewer agent's max_parallel bounds its own
+      reviewer sessions too; a review run never takes the host check slot (gate.lock), so command checks keep
+      running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
-      default Satelle <satelle@localhost>, never the host's git config user.name and user.email)
+      default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
+      reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
+      (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
+      (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
@@ -54,9 +62,64 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     GitHub App token; Satelle provisions none). Driver-opened pull requests take the story title, not the last
     commit subject. See satelle help release (DRIVER IDENTITY AND THE FORGE).
 
-    The driver selects: suited to the task, max_risk at least the station's risk, not read-only at a tree
-    station, installed, an agent principal with the station's role, under max_parallel; then the cheapest,
-    then the least recently used. It records agent.selected with every candidate and why it was dropped.
+    Effective risk: a station's risk is raised by the story's own risk (front matter risk = "low|medium|high"),
+    by every agents.toml [[selection.risk]] rule whose when matches the story (member, category, kind: a name
+    or a list; tags_any: a list; every condition must hold), and, with [selection] escalate_on_rework = true,
+    by one level for each rejected round recorded at a station that returns the story to this one, up to high.
+    Nothing lowers it below the station's. satelle validate names a rule with an unknown when key or risk as
+    selection.risk[N]. For example, so that infra and kernel stories, and reworks, go to the most capable model:
+
+      [selection]
+      escalate_on_rework = true
+      [[selection.risk]]
+      when = { member = "satelle-2-infra" }
+      risk = "high"
+      [[selection.risk]]
+      when = { tags_any = ["surface:kernel", "surface:hub", "surface:auth"] }
+      risk = "high"
+
+    One harness with several models is several pool entries (claude-opus max_risk high cost high,
+    claude-sonnet max_risk medium cost medium): the cheapest allowed at the effective risk wins.
+
+    The driver selects: suited to the task, max_risk at least the effective risk, not read-only at a tree
+    station, not cooling after an unavailable launch, installed, an agent principal with the station's role,
+    under max_parallel; then the cheapest, then the least recently used. It records agent.selected with every
+    candidate and why it was dropped, the effective risk, risk_from (station, story or selection.risk[N], with
+    " + rework" when escalation raised it) and risk_parts. A pinned agent stands; one whose max_risk is below
+    the effective risk is a wait with that reason.
+
+    Unavailable agents: a launch is unavailable when its session exits 75, prints a first line SATELLE-WAIT
+    quota|busy|rate-limit|expired|auth [RESET], cannot be executed (cause launch; also a shell exit 126 or 127
+    before the session binds), or exits before its session binds with output matching one of the agent's
+    [agents.X.unavailable] output patterns (Go regular expressions; the cause, expired, quota, rate-limit or
+    auth, is read from what matched). The driver records agent.unavailable (agent, cause, reset, until, host,
+    scope, the output as a blob) and the agent cools until the reset, else for its cooldown (default 30m,
+    doubling at each consecutive unavailable launch up to 4h; its next successful launch resets the doubling).
+    The lapse that follows has cause unavailable: it counts toward no abandonment (redispatch) and no round,
+    the worktree is kept and the next session starts in situation resume. A cooling agent is dropped from
+    selection as "unavailable until T (cause)"; with none eligible the item waits (driver.wait cause quota)
+    until the earliest reset (a suited agent merely at max_parallel is a queued wait, not a quota one). After
+    6 unavailable lapses of one item within 24h with no agent available to it since (a session that binds,
+    presenting, a hold or an unpark starts afresh), and then 6h more with none available, the item holds with
+    obligation infrastructure naming them (satelle unpark it once one is back). A quota, busy or rate-limit cools the agent on every host (a shared account); expired, auth and
+    launch cool it only on the host where they happened. Judges record the same agent.unavailable (satelle help
+    judges). validate errors on a pattern that does not compile or a cooldown that is not a positive duration.
+
+    Backup agents: backup = ["b", "c"] on [agents.a] names other pool agents, in order, that stand in for a
+    while it cools. When the agent selection would take (the station's pin, or the pool's cheapest, least
+    recently used) is cooling, the driver walks its list and takes the first entry eligible by every rule above
+    (suited to the station's task, max_risk, installed, a principal with the station's role, under its own
+    max_parallel, not cooling); each entry passed over is recorded with why. With none eligible the pool's
+    next agent is considered (a pinned station has none). A backup of a family new to the item is also
+    dropped as "would leave no reviewer of another family" when a judge or approval roster still ahead in the
+    workflow would then hold no entry of a family outside the item's performers. agent.selected records
+    fallback = true, instead_of, the entry's position and why (for example "claude unavailable until T
+    (quota); backup claude-api at position 1 of its list"). A backup whose launch proves unavailable cools and
+    the item is dispatched again at once to the next entry; when the list is spent the item waits as above.
+    Only the cooling agent's own list is followed (a backup's backups are not), so two agents may name each
+    other. spend = "paid" marks an agent whose use is paid: status --json (backups, who.spend) and tui show
+    it in use with the item it serves. validate errors on a backup that is undeclared, the agent itself or
+    named twice, and on a spend other than "paid".
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
@@ -80,6 +143,18 @@ proofread = "vale docs/"
 harness = "claude"
 family = "anthropic"
 launch = ["claude", "-p", "{prompt}"]
+
+backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
+
+[agents.writer.unavailable]       # output that means the service, not the work, failed; cooling after it
+output = ["(?i)usage limit reached", "(?i)oauth token has expired|please run /login"]
+cooldown = "30m"
+
+[agents.writer-api]               # the same family through an API key
+harness = "claude"
+family = "anthropic"
+spend = "paid"
+launch = ["claude-api", "-p", "{prompt}"]
 
 [agents.editor]
 harness = "agy"
@@ -133,6 +208,67 @@ GRANTS: the owner gives the writer agent its role before validating against the 
 
     satelle principal add writer --kind agent --roles writer
 
+DRIVER SELF-RELOAD
+
+satelle serve can re-execute itself in place so a rebuilt binary (a release train's post-land command, satelle help
+release, POST-LAND COMMANDS) takes effect without a person restarting it. The applied policy's [driver] decides:
+
+    [driver]
+    reload = ["binary", "policy"]   # binary: its executable file's content changed; policy: restart changed
+    restart = "2026-12-16"          # change it (with "policy" in reload) to ask serve to re-execute
+    member = "app"                  # optional: whose main satelle status compares with the running build
+
+Unset reload means reload = ["binary", "policy"] (the default), so a rebuilt or updated satelle takes effect with no
+one restarting serve, and serve never runs an older build than the CLI and hooks that share its executable. Set
+reload = [] to opt out: serve then never re-executes. An explicit list is taken as written. satelle doctor and satelle
+status print the effective reload and whether it is the default or declared (reload: binary, policy (default)); doctor
+warns when binary is not in it. The check runs strictly between sweeps, never during a sweep or a
+train step. The executable is the file serve was started from, compared by its content digest; nothing names a
+repository, member, station or build command. Before re-executing, serve verifies the replacement: a regular,
+executable, non-empty file whose "satelle version" answers as Satelle 2. A missing, non-executable, truncated or
+failing replacement is logged once, serve keeps running its current build, and that same file content is not tried
+again until the file on disk changes. A verified replacement: serve stops sweeping, waits for the in-flight train
+pass, local reviews and session starts to settle (live performer sessions keep running, none is stopped), renews
+the leases of the sessions it supervises, writes them to .satelle/runtime/driver-handover.json, logs the reload and
+calls exec with its original argv and environment. The process ID stays the same, so the sessions remain its
+children: the new build adopts each handed-over session (renews its lease, supervises and reaps it), records itself
+in .satelle/runtime/driver.json and resumes sweeping. If exec fails, serve logs it and keeps supervising them.
+
+POLICY APPLY AND ITEMS IN FLIGHT
+
+A judge or approval station reviews only a presentation made under the applied policy. A story whose presentation
+an earlier check station took (its tree's gates, then unit) and that stands at a judge or approval station when a
+new policy is applied is reconciled by satelle serve on its next sweep, automatically, once, with no person
+involved and no rework round spent (an in-flight review that the apply made stale commits nothing, and the next
+sweep reconciles it the same way):
+
+- route back: when the applied policy inserted a station (such as update = { action = "rebase" }), moved a station
+  the story did not pass onto the route after the presenting station and before the story's station, or changed
+  the gates, a gate's definition, the effective mode or the action of a station on that part of the route, the
+  story returns to the earliest such station. The ledger records item.return by satelle with cause = "policy",
+  round 0, the old and new policy and the stale presentation; its wait is cleared. A rebase station presents anew; a check-only station whose gates pass re-presents the recorded
+  tip under the applied policy before the story moves on, so the judge station ahead reviews it.
+  A re-presentation keeps the presenting station of the presentation it replaces (presenting = STATION on the
+  present event), so a later policy that changes that check station, or one before it, still routes the story back.
+- re-present: when nothing on that part of the route changed and the stale presentation is of the story's
+  confirmed tip and base at its current epoch, satelle presents that tip and base again under the applied policy,
+  at the story's station and epoch (a present event with reconcile = true), and the judge station proceeds.
+
+The route-back is never repeated for the same presentation and policy. A presentation fenced by a later epoch, or
+older than the story's confirmed tip, is never reconciled into a reviewable one: the story waits for a new
+presentation, or an owner runs satelle return. A reconciliation that loses a race (another apply, or the story
+moved) is deferred to the next sweep. An earlier policy that cannot be read from Git leaves the story waiting, the
+reason recorded once (driver.wait), until an owner runs satelle return. satelle validate --plan (or --rev REV
+--plan) previews both beside the [migrate.from.N] migrations, before policy apply:
+
+    would route back sto_1 delivery/approval -> update: policy 1f7609e5a0b2 inserted station update
+    would re-present sto_2 delivery/approval 4c1d2e3f4a5b (presented under e90d1ea0c1d2): no station between ...
+
+An owner can also move an item back by hand: satelle return ITEM --to STATION --why REASON (a person with role
+owner; an active, unleased, unheld item; STATION earlier on its workflow's route). It clears the item's wait and
+presentation and records item.return with from, to, why and round 0. Agents, sessions (SATELLE_ITEM set), a live
+lease, an empty reason and a station that is not earlier are refused (exit 2).
+
 DIAGNOSTICS (satelle validate)
 
 Errors: an undeclared route, gate, agent or command; a members.<m>.workflows.<category> entry naming an
@@ -141,18 +277,39 @@ required station unreachable from start; a terminal with routes; a tree-writing 
 before the next writer or review; a station with gates and a return but no positive rounds (every gated return,
 approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
 harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
-launcher does not expand; any station type this build cannot perform (below). With hub grants: an agent station
+launcher does not expand; any station type this build cannot perform (below); a [driver] reload trigger other
+than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon; an unreachable station.
+no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
+[driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)
 
 - Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
 - Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
-- action = "rebase" (e.g. pr station): driver rebase and PR open/update are not built (validate errors).
+- action = "rebase" with command = "..." (e.g. jidoka-delivery's pr station): opening or updating a pull request
+  is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
   release train's select station takes the items waiting at the station it names.
 
-Built: action = "select", "merge", "isolate" and "land" (release-train candidate stations), performed by satelle
-serve; see satelle help release.
+Built: action = "select", "merge", "isolate", "land" and "run" (release-train candidate stations; run is a
+post-land command station after land), performed by satelle serve; see satelle help release.
+
+Built: action = "rebase", performed by satelle serve: before review, the driver brings the story branch up to
+date with the member's main by merging it (a merge, never a history rewrite):
+
+    update = { action = "rebase", gates = ["unit"], return = "code", rounds = 3, next = "approval" }
+
+At the station the driver reconciles any session still recorded on the story's tree, fetches origin/<main> and,
+in the story's worktree, merges it into story/<id> under the driver's Git identity ([driver] git_name and
+git_email), then pushes the branch with --force-with-lease on its recorded tip. A branch that already contains
+main is not merged again. The ledger records driver.rebase and a presentation of the updated revision with the new
+base (the merge-base with main), so the station's own check gates and every later check, judge and approval
+(diff base..revision) are bound to it, and a passing approval records it as the approved revision for the
+release train. Without gates the story moves on to next at once. A conflict is aborted (git merge --abort; the
+tree stays at its tip), its output kept as evidence, and the story returns along return with a finding naming the
+conflicting paths, counting a round (past rounds it holds), before any review is spent. A fetch, worktree or push
+failure is a driver.wait: no round, no return, no hold, and a later sweep tries again. Validate errors on a rebase
+station with return but no positive rounds, with a command, an agent, task or worktree, or a judge or approval
+gate, or without next.

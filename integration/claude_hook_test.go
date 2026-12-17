@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -29,9 +30,7 @@ func newClaudeRepo(t *testing.T) *claudeRepo {
 	clearSatelleEnv(t)
 	dir := testutil.TempDir(t)
 	bin := testutil.Executable(dir, "satelle")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/satelle").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	buildSatelle(t, bin)
 	root := filepath.Join(dir, "repo")
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -111,10 +110,15 @@ func (c *claudeRepo) events(op string) []factory.Event {
 	if err != nil {
 		c.t.Fatal(err)
 	}
+	// Hook observations are in the observation log, the rest in the chain.
+	obs, err := s.Observations()
+	if err != nil {
+		c.t.Fatal(err)
+	}
 	var out []factory.Event
-	for _, e := range s.Events {
+	for _, e := range obs {
 		if e.Operation == op {
-			out = append(out, e)
+			out = append(out, e.Event)
 		}
 	}
 	return out
@@ -157,8 +161,14 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 	if n := len(c.events("would_refuse")); n != 0 {
 		t.Fatalf("blank install: %d would_refuse", n)
 	}
-	if st := c.satelle(nil, "status", "--raw"); !strings.Contains(st, "session.seen") {
-		t.Fatal("status does not show the recorded session")
+	// session.seen is in the observation log, not the raw ledger state; a
+	// blank install's frame lists the session (sto_dc54c163 AC8).
+	if st := c.satelle(nil, "status", "--raw"); strings.Contains(st, "session.seen") {
+		t.Fatal("session.seen is in the ledger's chain")
+	}
+	var fr struct{ Sessions []string }
+	if err := json.Unmarshal([]byte(c.satelle(nil, "status", "--json")), &fr); err != nil || len(fr.Sessions) != 1 || fr.Sessions[0] != "sess-fixture-1" {
+		t.Fatalf("status does not show the recorded session: %+v %v", fr, err)
 	}
 	// uninstall leaves the repository as it was
 	c.satelle(nil, "uninstall", "--harness", "claude")
@@ -355,5 +365,176 @@ func TestClaudeHookJudgesLargeWrite(t *testing.T) {
 	}
 	if gaps := c.events("hook.gap"); len(gaps) != 0 {
 		t.Fatalf("unexpected gaps: %+v", gaps)
+	}
+}
+
+// satelleExit runs satelle and returns its exit status and combined output.
+func (c *claudeRepo) satelleExit(args ...string) (int, string) {
+	c.t.Helper()
+	return c.satelleExitIn(c.root, args...)
+}
+
+func (c *claudeRepo) satelleExitIn(dir string, args ...string) (int, string) {
+	c.t.Helper()
+	cmd := exec.Command(c.bin, args...)
+	cmd.Dir = dir
+	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), string(out)
+	}
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return 0, string(out)
+}
+
+func (c *claudeRepo) commitPolicy(toml string) {
+	c.t.Helper()
+	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
+			c.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(c.root, p), []byte(body), 0o644); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("commit", "-q", "--allow-empty", "-m", "policy")
+}
+
+// AC3, AC1, AC4 end to end: validate and policy apply refuse to promote the
+// claude hooks to enforce without observe evidence, naming each shortfall;
+// with the evidence the revision applies, the installed shim prints a deny
+// with the rule and guidance and the ledger records refused; and a missing,
+// crashing or stalled binary still allows and leaves a gap line.
+func TestClaudeHookEnforceEndToEnd(t *testing.T) {
+	c := newClaudeRepo(t)
+	const base = "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	c.commitPolicy(base)
+	c.satelle(nil, "policy", "apply", "main")
+	c.satelle(nil, "install", "--harness", "claude")
+	c.commitPolicy(base + "[hooks.claude]\nmode = \"enforce\"\n")
+	code, out := c.satelleExit("validate")
+	if code != 2 || !strings.Contains(out, "hook-promotion") || !strings.Contains(out, "0 runs recorded, at least 10 needed") || !strings.Contains(out, "runs cover 0 items, at least 3 needed") {
+		t.Fatalf("validate without evidence: exit %d %s", code, out)
+	}
+	if code, out := c.satelleExit("policy", "apply", "main"); code != 2 || !strings.Contains(out, "hook-promotion") {
+		t.Fatalf("apply without evidence: exit %d %s", code, out)
+	}
+	// A linked worktree of the control repository (a detached check worktree,
+	// as gate.Detached makes) has .satelle/ but no runtime: validate reads the
+	// control repository's ledger for the evidence.
+	linked := filepath.Join(filepath.Dir(c.root), "linked")
+	c.git("worktree", "add", "--quiet", "--detach", linked, "HEAD")
+	if _, err := os.Stat(filepath.Join(linked, ".satelle", "runtime")); !os.IsNotExist(err) {
+		t.Fatalf("the linked worktree must have no ledger of its own: %v", err)
+	}
+	if code, out := c.satelleExitIn(linked, "validate"); code != 2 || !strings.Contains(out, "0 runs recorded") {
+		t.Fatalf("validate in a linked worktree without evidence: exit %d %s", code, out)
+	}
+
+	// Seed observe evidence: 10 claude runs over 3 stories, every would-refuse classified.
+	runtime := filepath.Join(c.root, ".satelle", "runtime")
+	f, err := factory.Open(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	owner := ""
+	for name, p := range s.Authority {
+		if p.Person {
+			owner = name
+		}
+	}
+	for i := range 3 {
+		r, err := f.NewStory(owner, factory.StoryFile{Title: "evidence " + string(rune('a'+i))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			if _, err := f.Observe(factory.OpHookRun, r.ID, map[string]any{"harness": "claude", "checks": []string{"protected-path"}}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, e := range c.events(factory.OpWouldRefuse) {
+		if err := f.Classify(owner, e.Sequence, "tp"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, out := c.satelleExit("validate"); code != 0 {
+		t.Fatalf("validate with evidence: exit %d %s", code, out)
+	}
+	if code, out := c.satelleExitIn(linked, "validate"); code != 0 {
+		t.Fatalf("validate in a linked worktree with the control ledger's evidence: exit %d %s", code, out)
+	}
+	c.satelle(nil, "policy", "apply", "main")
+
+	// AC1 through the installed shim and the real binary.
+	out = c.shim("PreToolUse", "pre_write.json")
+	var v struct {
+		HookSpecificOutput struct{ PermissionDecision, PermissionDecisionReason string }
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.HookSpecificOutput.PermissionDecision != "deny" ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "rule no-lease") ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "notes.txt") ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "satelle open ITEM") {
+		t.Fatalf("enforce deny: %q %v", out, err)
+	}
+	if ev := c.events(factory.OpRefused); len(ev) != 1 || !strings.Contains(ev[0].Evidence, `"rule":"no-lease"`) {
+		t.Fatalf("refused: %+v", ev)
+	}
+	if out := c.shim("PreToolUse", "pre_bash.json"); strings.TrimSpace(out) != "" {
+		t.Fatalf("Bash is not judged: %q", out)
+	}
+
+	// AC4: a hook never blocks by failing, in enforce too.
+	gaps := filepath.Join(runtime, "hook-gaps.log")
+	if out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN=/nonexistent/satelle"); strings.TrimSpace(out) != "" {
+		t.Fatalf("missing binary must allow: %q", out)
+	}
+	if b, _ := os.ReadFile(gaps); !strings.Contains(string(b), "binary not found") {
+		t.Fatalf("missing binary gap: %q", b)
+	}
+	if goruntime.GOOS == "windows" {
+		return // the fake binaries below are shell scripts
+	}
+	deny := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"x"}}`
+	fakes := testutil.TempDir(t)
+	crash := filepath.Join(fakes, "crash")
+	stall := filepath.Join(fakes, "stall")
+	for p, body := range map[string]string{crash: "#!/bin/sh\necho '" + deny + "'\nexit 3\n", stall: "#!/bin/sh\necho '" + deny + "'\nexec sleep 30\n"} {
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+crash); strings.TrimSpace(out) != "" {
+		t.Fatalf("a crashed hook's output is discarded (allow): %q", out)
+	}
+	// The shim bounds the run with timeout -k 1 8; a stand-in timeout cuts
+	// that to one second so the test does not wait the full budget.
+	real, err := exec.LookPath("timeout")
+	if err != nil {
+		t.Log("no timeout utility: the stalled-binary case is unbounded by the shim and not run")
+		return
+	}
+	short := filepath.Join(fakes, "timeout")
+	if err := os.WriteFile(short, []byte("#!/bin/sh\nshift 3\nexec "+real+" -k 1 1 \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+stall, "PATH="+fakes+string(os.PathListSeparator)+os.Getenv("PATH")); strings.TrimSpace(out) != "" {
+		t.Fatalf("a stalled hook's output is discarded (allow): %q", out)
+	}
+	b, _ := os.ReadFile(gaps)
+	if n := strings.Count(string(b), "failed (exit"); n != 2 {
+		t.Fatalf("crash and timeout gaps: %q", b)
+	}
+	// The next healthy run records them as hook.gap.
+	c.shim("SessionStart", "session_start.json")
+	if n := len(c.events(factory.OpHookGap)); n != 3 {
+		t.Fatalf("hook.gap events: %d", n)
 	}
 }

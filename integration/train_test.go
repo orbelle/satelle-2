@@ -36,7 +36,7 @@ import (
 const trainCheck = "#!/bin/sh\n" +
 	"if [ -e broken ]; then echo 'SATELLE-FINDING broken-file the tree holds broken'; exit 1; fi\n" +
 	"if [ -e left ] && [ -e right ]; then echo 'SATELLE-FINDING pair left and right clash'; exit 1; fi\n" +
-	"if [ -e slow ]; then sleep 5; fi\n"
+	"if [ -e slow ]; then sleep 30; fi\n"
 
 type trainFixture struct {
 	t                  *testing.T
@@ -66,11 +66,13 @@ func (x *trainFixture) logged() string {
 // and a ledger with the policy applied. min is the selection's min.
 func trainRepo(t *testing.T, min int, land string) *trainFixture {
 	t.Helper()
-	return trainRepoWith(t, min, land, nil)
+	return trainRepoWith(t, min, land, "", nil, nil)
 }
 
-// trainRepoWith is trainRepo with extra files in the control repository.
-func trainRepoWith(t *testing.T, min int, land string, extra map[string]string) *trainFixture {
+// trainRepoWith is trainRepo with extra lines for the member's commands
+// table, an edit of the pack's release workflow (nil: as shipped) and
+// extra files in the control repository.
+func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string, extra map[string]string) *trainFixture {
 	t.Helper()
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
 		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
@@ -92,13 +94,16 @@ func trainRepoWith(t *testing.T, min int, land string, extra map[string]string) 
 	files := map[string]string{
 		".satelle/.gitignore": "runtime/\n*.local.toml\n",
 		".satelle/satelle.toml": fmt.Sprintf("name = \"app\"\nmode = \"observe\"\n[members.self]\norigin = %q\nmain = \"main\"\n"+
-			"[members.self.commands]\nintegration = \"sh check.sh\"\nland = %q\n", x.origin, land),
+			"[members.self.commands]\nintegration = \"sh check.sh\"\nland = %q\n%s", x.origin, land, commands),
 		".satelle/gates.toml":              "[gates]\nintegration = { kind = \"check\", command = \"integration\", timeout = \"5m\", mode = \"enforce\" }\n",
 		".satelle/workflows/delivery.toml": "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
 		".satelle/workflows/release.toml":  strings.Replace(string(release), "min = 1", fmt.Sprintf("min = %d", min), 1),
 		".satelle/scripts/land.sh":         string(script),
 		"check.sh":                         trainCheck,
 		"README.md":                        "app\n",
+	}
+	if edit != nil {
+		files[".satelle/workflows/release.toml"] = edit(files[".satelle/workflows/release.toml"])
 	}
 	for name, body := range extra {
 		files[name] = body
@@ -314,7 +319,7 @@ func TestTrainLandsThreeStoriesAsOneCandidate(t *testing.T) {
 // declares approved too is never selected by Sweep: the train lands the
 // delivery stories alone and the other story stays where it waits.
 func TestTrainSweepSelectsOnlyTheNamedWorkflow(t *testing.T) {
-	x := trainRepoWith(t, 2, "sh .satelle/scripts/land.sh {sha} {main} {remote}", map[string]string{
+	x := trainRepoWith(t, 2, "sh .satelle/scripts/land.sh {sha} {main} {remote}", "", nil, map[string]string{
 		".satelle/workflows/driven.toml": "name = \"driven\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
 	})
 	tr := x.train(x.f, "satelle", x.repo)

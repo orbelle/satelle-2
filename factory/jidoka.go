@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // FaultReport is one classified fault (satelle fault, or a later gate that
@@ -39,6 +38,7 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 	}
 	var opened string
 	err := f.update(func(s *State) error {
+		opened = "" // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; fault needs a ledger created by satelle init")
 		}
@@ -57,7 +57,7 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 				window = d
 			}
 		}
-		now := time.Now().UTC()
+		now := s.wallNow().UTC()
 		n := 0
 		if counted && window > 0 {
 			n = 1 + countSignature(s.Events, sig, now, window)
@@ -195,7 +195,7 @@ func raiseCorrection(s *State, src *Item, gate string, findings []string, sig st
 	if err != nil {
 		return "", err
 	}
-	id, err := ledger.NewID(s.Prefix(StoryKind), func(id string) bool { return s.Items[id] != nil })
+	id, err := s.newID(s.Prefix(StoryKind))
 	if err != nil {
 		return "", err
 	}

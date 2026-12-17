@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // Trains (SPEC 14, appendix A.6): a train is one run of a contained,
@@ -50,13 +49,20 @@ const (
 	StepExtract = "extract" // one story leaves the candidate for its extract station
 	StepRebuild = "rebuild" // the candidate returns to its merge station (main moved, revision lost)
 	StepLanded  = "landed"  // main is at (or contains) the candidate revision
+	StepRan     = "ran"     // a post-land station's command exited 0 after the landing
 	StepFailed  = "failed"  // a land attempt failed; counts a round, holds past the rounds
 	StepHold    = "hold"    // the candidate stops (interaction, infrastructure, not built)
 	StepWait    = "wait"    // the step cannot run yet; recorded once per cause
 )
 
 // TrainActions are the station actions the train performs.
-var TrainActions = []string{"select", "merge", "isolate", "land"}
+var TrainActions = []string{"select", "merge", "isolate", "land", "run"}
+
+// PostLandSteps are the steps a candidate records once it has landed: its
+// stories are done at the landed revision, so nothing may rebuild, extract
+// or land it again, only run its post-land commands, count their failures,
+// hold or wait.
+var PostLandSteps = []string{StepRan, StepFailed, StepHold, StepWait}
 
 // ErrTrainLocked refuses a second candidate for a member main.
 var ErrTrainLocked = errors.New("the member's train is locked")
@@ -301,6 +307,7 @@ func (s *State) trainOf(it *Item) (kernel.Flow, kernel.Station, error) {
 func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
+		out = nil // a stale-head retry starts over (transact)
 		if !s.Blank || s.Policy == nil {
 			return errors.New("a train needs a ledger created by satelle init with an applied policy")
 		}
@@ -323,7 +330,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 				return fmt.Errorf("%w: %s is %s's candidate on %s", ErrTrainLocked, id, member, workflow)
 			}
 		}
-		id, err := ledger.NewID(s.Prefix(flow.Kind), func(id string) bool { return s.Items[id] != nil })
+		id, err := s.newID(s.Prefix(flow.Kind))
 		if err != nil {
 			return err
 		}
@@ -356,6 +363,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
+		out = nil // a stale-head retry starts over (transact)
 		if err := s.trainDriver(actor); err != nil {
 			return err
 		}
@@ -415,6 +423,10 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		it.Train = &Train{}
 	}
 	t := it.Train
+	if t.Landed != "" && !slices.Contains(PostLandSteps, step.Step) {
+		return fmt.Errorf("%s landed %s and its stories are done; after the landing only %s are recorded, not %q",
+			it.ID, short(t.Landed), strings.Join(PostLandSteps, ", "), step.Step)
+	}
 	for _, b := range []string{step.Evidence, step.Output} {
 		if b != "" && !blobName.MatchString(b) {
 			return fmt.Errorf("evidence %q is not a blob digest", b)
@@ -497,7 +509,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		record(map[string]any{"base": t.Base, "revision": t.Revision, "branch": t.Branch, "stories": t.Stories, "revisions": t.Revisions})
 		return s.advance(it, flow, t.Revision, s.Policy.Revision)
 	case StepTested:
-		return s.trainTested(it, flow, st, step)
+		return s.trainTested(it, flow, st, step, time.UnixMilli(now))
 	case StepExtract:
 		return s.trainExtract(actor, it, flow, st, step, record)
 	case StepRebuild:
@@ -554,8 +566,32 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				"revision": t.Revision, "approved": t.Revisions[sid], "candidate": it.ID, "policy": s.Policy.Revision}))
 		}
 		t.Landed = t.Revision
-		it.Lease = nil
-		return s.advance(it, flow, t.Revision, s.Policy.Revision)
+		if err := s.advance(it, flow, t.Revision, s.Policy.Revision); err != nil {
+			return err
+		}
+		if it.Done {
+			it.Lease = nil
+		}
+		// A post-land station keeps the lease: the same pass runs its command.
+		return nil
+	case StepRan:
+		if st.Action != "run" {
+			return fmt.Errorf("station %s runs no post-land command", it.Station)
+		}
+		if t.Landed == "" {
+			return fmt.Errorf("%s has not landed; a post-land command runs only after the landing", it.ID)
+		}
+		if step.Revision != "" && step.Revision != t.Landed {
+			return fmt.Errorf("the post-land step names %s, the candidate landed %s", short(step.Revision), short(t.Landed))
+		}
+		record(map[string]any{"revision": t.Landed, "command": st.Command})
+		if err := s.advance(it, flow, t.Landed, s.Policy.Revision); err != nil {
+			return err
+		}
+		if it.Done {
+			it.Lease = nil
+		}
+		return nil
 	case StepFailed:
 		if step.Cause == "" {
 			return errors.New("a failure names its cause")
@@ -595,8 +631,11 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 	evidence := mustJSON(map[string]any{"cause": cause, "why": step.Why, "evidence": step.Evidence,
 		"revision": it.Train.Revision, "stories": it.Train.Stories, "findings": step.Findings})
 	st, _ := s.stationOf(it)
-	it.Hold = &Hold{Station: it.Station, Obligation: cause, Evidence: evidence, Role: st.Role,
-		Recovery: "the candidate keeps its stories (no other candidate selects them); fix the cause, then satelle unpark " + it.ID + " to rebuild it, or cancel it"}
+	recovery := "the candidate keeps its stories (no other candidate selects them); fix the cause, then satelle unpark " + it.ID + " to rebuild it, or cancel it"
+	if it.Train.Landed != "" {
+		recovery = "the candidate landed " + short(it.Train.Landed) + " and its stories stay done (nothing is reverted); fix the cause, then satelle unpark " + it.ID + " to run the post-land command at " + it.Station + " again"
+	}
+	it.Hold = &Hold{Station: it.Station, Obligation: cause, Evidence: evidence, Role: st.Role, Recovery: recovery}
 	it.Lease, it.CheckWait = nil, nil
 	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 	return nil
@@ -611,8 +650,10 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 // revision failed and the candidate stays for isolation. A rejection or a
 // pass of a gate that is not enforced records what it would refuse and
 // holds the candidate: a candidate never lands on gates that do not bind.
-// A wait is kept as the candidate's wait.
-func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step TrainStep) error {
+// A wait is kept as the candidate's wait: the same wait again within
+// WaitBound (same gate, cause, reset, revision, base and policy) records
+// nothing and keeps its start.
+func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step TrainStep, now time.Time) error {
 	t := it.Train
 	if len(st.Gates) == 0 || t.Revision == "" {
 		return fmt.Errorf("station %s has no gates to test, or the candidate no revision", it.Station)
@@ -650,6 +691,9 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		default:
 			return errors.New("unknown check result")
 		}
+	}
+	if w := it.CheckWait; wait != nil && sameWait(w, wait) && now.Sub(w.Since) < WaitBound {
+		return errUnchanged
 	}
 	for i := range step.Results {
 		r := step.Results[i]

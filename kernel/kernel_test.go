@@ -154,3 +154,70 @@ func TestRequire(t *testing.T) {
 		})
 	}
 }
+
+// AC5: resource belongs only on command checks and must be a usable slot name;
+// satelle validate points at gates.<name>.resource otherwise.
+func TestGateResourceValidation(t *testing.T) {
+	p := Process{}
+	p.Members = map[string]Member{"self": {Commands: map[string]string{"test": "go test ./..."}}}
+	p.Rosters = map[string][]string{"review": {"judge"}}
+	resourceErrors := func(g Gate) []Diagnostic {
+		var out []Diagnostic
+		for _, d := range p.diagnoseGate("gates.g", g) {
+			if d.Severity == SeverityError && d.Location == "gates.g.resource" {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	for _, g := range []Gate{
+		{Kind: "check", Builtin: "fields", Fields: []Check{{Field: "intent", Op: "matches", Value: "x"}}, Resource: "r"},
+		{Kind: "check", Builtin: "fields", Shape: true, Resource: "r"},
+		{Kind: "check", Builtin: "scope", Resource: "r"},
+		{Kind: "judge", Skill: "review", Roster: "review", Resource: "r"},
+		{Kind: "approval", Role: "reviewer", Resource: "r"},
+		{Kind: "word", Role: "owner", Resource: "r"},
+		{Kind: "check", Command: "test", Resource: "   "},
+		{Kind: "check", Command: "test", Resource: "go/test"},
+		{Kind: "check", Command: "test", Resource: `go\test`},
+		{Kind: "check", Command: "test", Resource: ".."},
+	} {
+		if len(resourceErrors(g)) != 1 {
+			t.Errorf("AC5: %+v: want one error at gates.g.resource, got %+v", g, p.diagnoseGate("gates.g", g))
+		}
+	}
+	for _, g := range []Gate{
+		{Kind: "check", Command: "test"},
+		{Kind: "check", Command: "test", Resource: "go-test"},
+		{Kind: "check", Command: "test", Resource: "pr"},
+	} {
+		if ds := resourceErrors(g); len(ds) != 0 {
+			t.Errorf("AC5: %+v: unexpected %+v", g, ds)
+		}
+	}
+}
+
+// AC3: [driver] max_reviewers defaults to a positive bound and satelle
+// validate rejects a negative one.
+func TestDriverMaxReviewers(t *testing.T) {
+	if got := (Driver{}).ReviewLimit(); got != DefaultMaxReviewers || got < 1 {
+		t.Fatalf("AC3: default review limit %d", got)
+	}
+	if got := (Driver{MaxReviewers: 3}).ReviewLimit(); got != 3 {
+		t.Fatalf("AC3: declared review limit %d", got)
+	}
+	for _, n := range []int{-1, 0, 4} {
+		p := Process{}
+		p.Name = "x"
+		p.Driver.MaxReviewers = n
+		found := false
+		for _, d := range p.Diagnose(Authority{}) {
+			if d.Severity == SeverityError && d.Location == "driver.max_reviewers" {
+				found = true
+			}
+		}
+		if found != (n < 0) {
+			t.Errorf("AC3: max_reviewers = %d: diagnosed %v", n, found)
+		}
+	}
+}

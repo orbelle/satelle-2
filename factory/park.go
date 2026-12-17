@@ -83,16 +83,23 @@ func (f *Factory) Unpark(actor, id, why string) error {
 					return fmt.Errorf("%w: %s runs for member %s; unpark after it lands", ErrTrainLocked, other.ID, it.Member)
 				}
 			}
-			if m := MergeStation(flow); m != "" && len(it.Train.Stories) > 0 {
+			switch m := MergeStation(flow); {
+			case it.Train.Landed != "":
+				// Landed: its stories are done. It stays at its post-land
+				// station, which runs its command again; nothing is rebuilt.
+				it.Rejections = nil
+			case m != "" && len(it.Train.Stories) > 0:
 				it.Station = m
-			} else {
+			default:
 				it.Station = flow.Start
 			}
-			t := it.Train.clone()
-			t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
-			it.Train = t
-			it.Rejections = nil
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed:
+			if it.Train.Landed == "" {
+				t := it.Train.clone()
+				t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
+				it.Train = t
+				it.Rejections = nil
+			}
+		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure:
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))
 		}
@@ -125,6 +132,7 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 	wrote := false
 	now := f.now().UnixMilli()
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || s.Policy == nil {
 			return errUnchanged
@@ -158,6 +166,7 @@ func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errUnchanged
@@ -187,6 +196,7 @@ func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bo
 func (f *Factory) ReleaseLaunchHold(id, why string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
+		wrote = false // a stale-head retry starts over (transact)
 		it := s.Items[id]
 		if it == nil || !active(it) || it.Hold == nil || it.Hold.Obligation != LaunchFailed {
 			return errUnchanged
@@ -205,7 +215,7 @@ func (f *Factory) ReleaseLaunchHold(id, why string) (bool, error) {
 
 // driverOps are the operations only a driver records: a ledger holding
 // any of them has been driven before.
-var driverOps = []string{OpDriverEnabled, OpDriverWait, OpLaunch, OpRunState, OpTrainOpen}
+var driverOps = []string{OpDriverEnabled, OpDriverWait, OpLaunch, OpRunState, OpTrainOpen, OpRebase}
 
 // EnableDriver records, once per ledger, that satelle serve drives it. On a
 // ledger no driver has worked yet, every active, unleased, unheld item
@@ -216,6 +226,7 @@ func (f *Factory) EnableDriver(adopt bool) ([]string, error) {
 	var parked []string
 	now := f.now().UnixMilli()
 	err := f.update(func(s *State) error {
+		parked = nil // a stale-head retry starts over (transact)
 		for _, e := range s.Events {
 			if slices.Contains(driverOps, e.Operation) {
 				return errUnchanged

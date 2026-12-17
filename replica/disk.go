@@ -29,8 +29,15 @@ type view struct {
 	state *factory.State
 }
 
+// remote is a joined hub. Its bearer is, in order: leaseFile
+// (SATELLE_TOKEN_FILE), the sign-in credential in hubs.toml, then tokenFile
+// (hub.local.toml's token_file).
 type remote struct {
 	dir, url, tokenFile, ca string
+	leaseFile, auth         string
+	// principal is the principal this replica joined as: its hubs.toml
+	// entry is preferred over the resource's default entry.
+	principal string
 }
 
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
@@ -162,48 +169,52 @@ func (r *remote) publish(v view) error {
 }
 
 func (r *remote) load() (v view, err error) {
-	err = r.disk(func() error {
-		var head hub.Head
-		if err := get(r.path("replica/hub.json"), &v.metadata); err != nil {
-			return err
-		}
-		if err := get(r.path("replica/head"), &head); err != nil {
-			return err
-		}
-		if head != v.Head || v.URL != r.url || v.Principal == "" {
-			return errors.New("replica head or hub metadata changed")
-		}
-		var s factory.State
-		if err := get(r.path("replica/snapshot.json"), &s); err != nil {
-			return err
-		}
-		if s.Events != nil {
-			return errors.New("unexpected history in replica fold")
-		}
-		data, err := os.ReadFile(r.path("replica/events.jsonl"))
-		if err != nil {
-			return err
-		}
-		for line := range bytes.Lines(data) {
-			var e hub.Event
-			if err := json.Unmarshal(line, &e); err != nil {
-				return err
-			}
-			s.Events = append(s.Events, e.Event(e.Hash))
-		}
-		if hub.At(&s) != v.Position {
-			return errors.New("replica history does not match head")
-		}
-		if err := factory.VerifyReplica(&s); err != nil {
-			return err
-		}
-		v.state = &s
-		return nil
-	})
+	err = r.disk(func() error { return r.read(&v) })
 	if err != nil {
 		err = fmt.Errorf("invalid replica (tampering or corruption): %w", err)
 	}
 	return
+}
+
+// read reads and verifies the published replica into v. It takes no lock
+// and writes nothing; load wraps it in the view lock.
+func (r *remote) read(v *view) error {
+	var head hub.Head
+	if err := get(r.path("replica/hub.json"), &v.metadata); err != nil {
+		return err
+	}
+	if err := get(r.path("replica/head"), &head); err != nil {
+		return err
+	}
+	if head != v.Head || v.URL != r.url || v.Principal == "" {
+		return errors.New("replica head or hub metadata changed")
+	}
+	var s factory.State
+	if err := get(r.path("replica/snapshot.json"), &s); err != nil {
+		return err
+	}
+	if s.Events != nil {
+		return errors.New("unexpected history in replica fold")
+	}
+	data, err := os.ReadFile(r.path("replica/events.jsonl"))
+	if err != nil {
+		return err
+	}
+	for line := range bytes.Lines(data) {
+		var e hub.Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			return err
+		}
+		s.Events = append(s.Events, e.Event(e.Hash))
+	}
+	if hub.At(&s) != v.Position {
+		return errors.New("replica history does not match head")
+	}
+	if err := factory.VerifyReplica(&s); err != nil {
+		return err
+	}
+	v.state = &s
+	return nil
 }
 
 var ErrQuarantined = errors.New("replica quarantined; inspect both heads, then a person may run satelle pull --reset")
