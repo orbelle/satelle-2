@@ -78,6 +78,11 @@ func HasCommit(dir, rev string) bool {
 	return err == nil
 }
 
+func HasPath(dir, rev, path string) bool {
+	_, err := Run(dir, "cat-file", "-e", rev+":"+path)
+	return err == nil
+}
+
 // TopLevel returns the physical top-level directory of the work tree holding dir.
 func TopLevel(dir string) (string, error) {
 	top, err := Run(dir, "rev-parse", "--show-toplevel")
@@ -207,6 +212,11 @@ func RemoteTip(dir, remote, branch string) (string, error) {
 // push.followTags says (SPEC 8.3).
 func PushWithLease(dir, remote, branch, from, to string) error {
 	_, err := Run(dir, "push", "--porcelain", "--no-follow-tags", "--force-with-lease=refs/heads/"+branch+":"+from, remote, to+":refs/heads/"+branch)
+	return err
+}
+
+func Push(dir, remote, branch, rev string) error {
+	_, err := Run(dir, "push", "--porcelain", "--no-follow-tags", remote, rev+":refs/heads/"+branch)
 	return err
 }
 

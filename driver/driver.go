@@ -574,6 +574,10 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
 		}
+		if p, ok := s.Undelivered(it.ID); ok {
+			d.deliver(it, p)
+			continue
+		}
 		flow, ok := pol.Workflows[it.Workflow]
 		st, declared := flow.Stations[it.Station]
 		if !ok || !declared || st.Terminal {

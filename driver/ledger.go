@@ -25,6 +25,7 @@ type Ledger interface {
 	RecordProbeUnavailable(subject, station string, u factory.Unavailable, decl kernel.Unavailability) (factory.Unavailable, bool, error)
 	RecordRecovered(subject, station string, r factory.Recovered) (bool, error)
 	DriverHold(id, station, cause string) (bool, error)
+	RecordDelivery(id string, d factory.PushDelivery) (bool, error)
 	InfrastructureHold(id, station, why string, agents []string) (bool, error)
 	DriverWait(id, station, cause string) (bool, error)
 	DriverWaitQuota(id, station, why, reset string) (bool, error)

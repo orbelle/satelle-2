@@ -131,6 +131,7 @@ type Command struct {
 	Revision    string               `json:"revision,omitempty"`
 	From        string               `json:"from,omitempty"`
 	To          string               `json:"to,omitempty"`
+	Deliver     bool                 `json:"deliver,omitempty"`
 	Evidence    string               `json:"evidence,omitempty"`
 	Observation *factory.Observation `json:"observation,omitempty"`
 	Event       uint64               `json:"event,omitempty"`
@@ -231,7 +232,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case "renew.bound":
 		r.Item, err = f.RenewBound(id, n, c.Origin.Session)
 	case factory.OpPush:
-		err = f.Push(actor, id, n, c.From, c.To)
+		if c.Deliver {
+			err = f.PushForDriver(actor, id, n, c.From, c.To)
+		} else {
+			err = f.Push(actor, id, n, c.From, c.To)
+		}
 	case factory.OpPushed:
 		err = f.PushConfirmed(actor, id, n, c.To)
 	case "push.diverged":

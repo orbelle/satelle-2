@@ -321,6 +321,11 @@ func (s *Store) Push(actor, id string, n uint64, from, to string) error {
 	return err
 }
 
+func (s *Store) PushForDriver(actor, id string, n uint64, from, to string) error {
+	_, err := s.run(actor, hub.Command{Op: "push", Item: id, Epoch: n, From: from, To: to, Deliver: true})
+	return err
+}
+
 func (s *Store) PushConfirmed(actor, id string, n uint64, to string) error {
 	_, err := s.run(actor, hub.Command{Op: "push.confirm", Item: id, Epoch: n, To: to})
 	return err

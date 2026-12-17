@@ -422,11 +422,17 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    the constitution (the factory's, then the story's member's), the
                                                    principles, the skill, the story, the station and how to finish
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
-                                                   recorded as would_refuse (observe) or refused (enforce)
+                                                   recorded as would_refuse (observe) or refused (enforce); the
+                                                   placeholders a harness sandbox leaves are never committed
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
-                                                   that moved is a fault with cause diverged, its tip kept as orphan/
-    satelle done                                   present the pushed, clean HEAD; ends the lease and returns at once
-                                                   (the gates run afterwards, not in the session)
+                                                   that moved is a fault with cause diverged, its tip kept as orphan/.
+                                                   A contained session's push is performed by the driver: under the
+                                                   launch settings (SATELLE_PUSH=driver) push contacts no remote and
+                                                   records HEAD, and after done the driver pushes it with a plain push
+                                                   before the gates run; a failed driver push holds the story
+    satelle done                                   present the pushed (or, contained, the recorded) clean HEAD; the
+                                                   sandbox's placeholders do not count as changes; ends the lease
+                                                   and returns at once (the gates run afterwards, not in the session)
     satelle ask --file F [--item ID]               raise a request; the named item (or SATELLE_ITEM) waits.
                                                    A live lease ends only when the asker holds it (SATELLE_EPOCH).
                                                    Linking an item with no live lease needs a person who holds

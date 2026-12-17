@@ -56,6 +56,7 @@ type StoryGit struct {
 	Pushed string `json:",omitempty"`
 	// Pending is a push the hub accepted and whose git push is unconfirmed.
 	Pending string `json:",omitempty"`
+	Deliver string `json:",omitempty"`
 	// Presented is the revision satelle done presented at a station, until
 	// the gates of that station take it (stage 5).
 	Presented *Presentation `json:",omitempty"`
@@ -250,7 +251,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		if it.Git == nil {
 			it.Git = &StoryGit{Branch: "story/" + it.ID}
 		}
-		it.Git.Pending = ""
+		it.Git.Pending, it.Git.Deliver = "", ""
 		claim := map[string]any{
 			"epoch": it.Epoch, "until": it.Lease.Until, "interactive": c.Interactive,
 			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}
@@ -503,6 +504,14 @@ func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
 // then pushes with --force-with-lease and confirms (PushConfirmed) or
 // reports the remote tip (PushDiverged).
 func (f *Factory) Push(actor, id string, epoch uint64, from, to string) error {
+	return f.push(actor, id, epoch, from, to, false)
+}
+
+func (f *Factory) PushForDriver(actor, id string, epoch uint64, from, to string) error {
+	return f.push(actor, id, epoch, from, to, true)
+}
+
+func (f *Factory) push(actor, id string, epoch uint64, from, to string, driver bool) error {
 	return f.update(func(s *State) error {
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
 		it, err := s.held(actor, id, epoch, now)
@@ -518,9 +527,13 @@ func (f *Factory) Push(actor, id string, epoch uint64, from, to string) error {
 		if from != it.Git.Pushed {
 			return fmt.Errorf("push from %q, but the hub last recorded %s at %q", short(from), it.Git.Branch, short(it.Git.Pushed))
 		}
-		it.Git.Pending = to
-		s.record(actor, OpPush, it.ID, it.Station, mustJSON(map[string]any{
-			"epoch": epoch, "branch": it.Git.Branch, "from": from, "to": to}))
+		it.Git.Pending, it.Git.Deliver = to, ""
+		evidence := map[string]any{"epoch": epoch, "branch": it.Git.Branch, "from": from, "to": to}
+		if driver {
+			it.Git.Deliver = to
+			evidence["by"] = "driver"
+		}
+		s.record(actor, OpPush, it.ID, it.Station, mustJSON(evidence))
 		return nil
 	})
 }
@@ -537,7 +550,7 @@ func (f *Factory) PushConfirmed(actor, id string, epoch uint64, to string) error
 		if it.Git.Pending != to || to == "" {
 			return fmt.Errorf("no pending push of %s to confirm", short(to))
 		}
-		it.Git.Pushed, it.Git.Pending = to, ""
+		it.Git.Pushed, it.Git.Pending, it.Git.Deliver = to, "", ""
 		if it.Revision != "" && it.Revision != to {
 			it.Revision, it.ApprovedBy = "", ""
 		}
@@ -559,12 +572,69 @@ func (f *Factory) PushDiverged(actor, id string, epoch uint64, remote, orphan st
 			return err
 		}
 		pending := it.Git.Pending
-		it.Git.Pending = ""
+		it.Git.Pending, it.Git.Deliver = "", ""
 		s.record(actor, OpFault, it.ID, it.Station, mustJSON(map[string]any{
 			"cause": "diverged", "epoch": epoch, "branch": it.Git.Branch, "recorded": it.Git.Pushed,
 			"remote": remote, "pushing": pending, "orphan": orphan, "mode": string(s.itemMode(it))}))
 		return nil
 	})
+}
+
+const (
+	OpDelivered = "push.deliver"
+	PushFailed  = "push-failed"
+)
+
+func (s *State) Undelivered(id string) (Presentation, bool) {
+	p, ok := s.PresentedRevision(id)
+	if !ok {
+		return Presentation{}, false
+	}
+	g := s.Items[id].Git
+	if p.Revision == g.Pushed || p.Revision != g.Pending || p.Revision != g.Deliver {
+		return Presentation{}, false
+	}
+	return p, true
+}
+
+type PushDelivery struct {
+	Revision string `json:"revision"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (f *Factory) RecordDelivery(id string, d PushDelivery) (bool, error) {
+	wrote := false
+	err := f.update(func(s *State) error {
+		wrote = false
+		p, ok := s.Undelivered(id)
+		it := s.Items[id]
+		if !ok || p.Revision != d.Revision || it.Hold != nil || it.Lease != nil || s.Policy == nil {
+			return errUnchanged
+		}
+		if d.Error != "" {
+			role := s.Policy.Workflows[it.Workflow].Stations[it.Station].Role
+			it.Hold = &Hold{Station: it.Station, Obligation: PushFailed, Evidence: d.Error, Role: role,
+				Recovery: "make the remote accept a plain push of " + short(d.Revision) + " to " + it.Git.Branch + " from the driver's host, then satelle unpark " + id}
+			it.CheckWait = nil
+			s.record("satelle", OpHold, id, it.Station, mustJSON(map[string]string{
+				"cause": PushFailed, "why": d.Error, "revision": d.Revision, "branch": it.Git.Branch}))
+			wrote = true
+			return nil
+		}
+		from := it.Git.Pushed
+		it.Git.Pushed, it.Git.Pending, it.Git.Deliver = d.Revision, "", ""
+		if it.Revision != "" && it.Revision != d.Revision {
+			it.Revision, it.ApprovedBy = "", ""
+		}
+		s.record("satelle", OpDelivered, id, it.Station, mustJSON(map[string]any{
+			"branch": it.Git.Branch, "from": from, "tip": d.Revision, "presented": p.Seq}))
+		wrote = true
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return wrote, err
 }
 
 // itemMode is the effective mode of an item's station in the applied policy.
@@ -601,14 +671,18 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 		if it.Git.Base == "" {
 			return fmt.Errorf("%s has no recorded base, so a presentation of its tree cannot be checked; satelle open records it", it.ID)
 		}
-		if it.Git.Pushed == "" || revision != it.Git.Pushed {
+		deliver := revision != "" && revision != it.Git.Pushed && revision == it.Git.Pending && revision == it.Git.Deliver
+		if !deliver && (it.Git.Pushed == "" || revision != it.Git.Pushed) {
 			return fmt.Errorf("%s is not the recorded tip of %s (%q); satelle push first", short(revision), it.Git.Branch, short(it.Git.Pushed))
 		}
 		p = Presentation{Station: it.Station, Revision: revision, Base: it.Git.Base, Policy: s.Policy.Revision, By: actor, Epoch: epoch}
 		s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", it.Lease.Session, f.now(), it.ID, it.Station)
 		it.Lease = nil
-		s.recordEpoch(actor, OpPresent, it.ID, it.Station, epoch, mustJSON(map[string]any{
-			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))
+		evidence := map[string]any{"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}
+		if deliver {
+			evidence["push"] = "driver"
+		}
+		s.recordEpoch(actor, OpPresent, it.ID, it.Station, epoch, mustJSON(evidence))
 		p.Seq = s.Sequence
 		it.Git.Presented = &p
 		it.Git.Origin = p.Seq

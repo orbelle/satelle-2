@@ -670,7 +670,7 @@ They act on the lease found from the working directory:
 | satelle context | Print the station context again. |
 | satelle run NAME | Run a named command from the station's list; advisory evidence, not gate evidence. |
 | satelle commit -m MSG | Check staged paths against scope, then commit on the item branch (local; not fenced). |
-| satelle push | Hub-checked against the epoch, then push the item branch, and only it, with --force-with-lease. |
+| satelle push | Hub-checked against the epoch, then push the item branch, and only it, with --force-with-lease. A contained session's push is performed by the driver (9.7). |
 | satelle attach NAME FILE | Store a named attachment (station outputs). |
 | satelle done | Present: require a clean, pushed worktree, record HEAD as the revision, and return at once. The driver runs the gates; the session may end. |
 | satelle fault --cause C --evidence E | Report an abnormality, including "satelle is wrong"; holds the item (enforce) or records it (observe). |
@@ -813,8 +813,17 @@ writable to a factory session. satelle factory doctor --json prints it.
 - **Shell.** Confined by the harness and the OS, never by parsing command text (9.1). install generates the harness's
   sandbox settings: for Claude Code a Satelle-owned sandbox block in the committed settings (enabled, no unsandboxed
   retry, the runtime's credentials unreadable by the sandbox and by the Read tool), part of the drift-checked harness
-  files (A.9), and the host's boundary as the writable paths in the launch settings, written as absolute //paths.
-  Satelle sets no network rule. Reads outside the boundary are not refused.
+  files (A.9), and the host's boundary as the writable paths in the launch settings, written as absolute //paths,
+  with the build caches the members' commands use (GOCACHE and XDG_CACHE_HOME as the environment or the command
+  gives them). Satelle sets no network rule. Reads outside the boundary are not refused.
+- **Push.** A contained session's push is performed by the driver, so no session needs network egress or a Git
+  credential. The launch settings set SATELLE_PUSH=driver: satelle push then contacts no remote and records the
+  committed HEAD as the revision to push, and satelle done presents it. Before the first gate runs on that
+  presentation the driver pushes the revision to the story branch with its own environment, by a plain push that
+  never forces, and records it (push.deliver); a failed push holds the item with the Git error as evidence (obligation
+  push-failed) and nothing is dispatched or gated until a person unparks it. The empty files, folders and device
+  nodes a harness sandbox places at protected names while a command runs are not changes: satelle commit leaves them
+  out and satelle done does not count them.
 - **Where shell writes cannot be confined** (no bubblewrap or socat on the host, sandbox settings not installed or
   overridden, or a harness with no sandbox Satelle configures), doctor and the session-start context say so and name
   what would enforce it; containment is reported enforced only from the settings the session reads, never from the

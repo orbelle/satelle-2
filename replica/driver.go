@@ -82,6 +82,11 @@ func (s *Store) DriverHold(id, station, cause string) (bool, error) {
 	return r.Wrote, err
 }
 
+func (s *Store) RecordDelivery(id string, d factory.PushDelivery) (bool, error) {
+	r, err := s.driveItem(hub.OpDelivered, id, hub.Act{Delivery: &d})
+	return r.Wrote, err
+}
+
 func (s *Store) InfrastructureHold(id, station, why string, agents []string) (bool, error) {
 	r, err := s.driveItem(hub.OpInfrastructureHold, id, hub.Act{Station: station, Cause: why, Agents: agents})
 	return r.Wrote, err

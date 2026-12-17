@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/hook"
 )
 
 func repoRoot(t *testing.T) string {
@@ -188,14 +190,14 @@ func TestNoLiveHubFlyAppReference(t *testing.T) {
 			}
 			return nil
 		}
-		if strings.HasSuffix(path, "_test.go") || !d.Type().IsRegular() {
+		rel, _ := filepath.Rel(root, path)
+		if strings.HasSuffix(path, "_test.go") || !d.Type().IsRegular() || hook.SandboxPlaceholder(root, rel) {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(root, path)
 		retiredOnly(t, "AC3: "+rel, string(raw), "HUB_FLY_APP", "hub-production")
 		return nil
 	})

@@ -98,7 +98,7 @@ func orchestratorFiles(p *policy.Policy, control, harness string) (map[string][]
 	switch harness {
 	case "claude":
 		var host SandboxRules
-		if host, err = hostSandbox(control); err != nil {
+		if host, err = hostSandbox(control, p); err != nil {
 			return nil, err
 		}
 		main, err = marshal(map[string]any{

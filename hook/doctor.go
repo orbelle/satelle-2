@@ -121,7 +121,7 @@ func (d diagnosis) checkInstallation(root string, p *policy.Policy, origin strin
 		launch = rules
 	}
 	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(launch.AutoMode.Allow[1:], "")), MaxProseByte)
-	host, err := hostSandbox(root)
+	host, err := hostSandbox(root, p)
 	if err != nil {
 		fmt.Fprintln(w, "factory boundary unreadable:", err)
 	}

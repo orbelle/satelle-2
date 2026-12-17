@@ -70,6 +70,17 @@ expired)
 esac
 echo "fake agent: $SATELLE_ITEM epoch $SATELLE_EPOCH in $PWD: $behaviour"
 case "$behaviour" in
+contained)
+	export SATELLE_PUSH=driver GIT_SSH_COMMAND=false GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.ssh://git@unreachable.invalid/app.git.insteadOf GIT_CONFIG_VALUE_0="$(git remote get-url origin)"
+	if git ls-remote origin > /dev/null 2>&1; then touch "$dir/reachable-$SATELLE_ITEM"; fi
+	: > .bashrc
+	: > .mcp.json
+	echo "$SATELLE_ITEM $SATELLE_EPOCH" >> "work-$SATELLE_ITEM.txt"
+	git add -A
+	"$SATELLE_BIN" commit -m "contained work on $SATELLE_ITEM"
+	"$SATELLE_BIN" push > "$dir/push-$SATELLE_ITEM.out" 2>&1
+	"$SATELLE_BIN" done > "$dir/done-$SATELLE_ITEM.out" 2>&1
+	exit 0 ;;
 bind-quota-once)
 	if [ "$SATELLE_EPOCH" -eq 1 ]; then
 		printf '{"session_id":"bound-%%s","hook_event_name":"SessionStart","cwd":"%%s"}' "$SATELLE_SESSION" "$PWD" |

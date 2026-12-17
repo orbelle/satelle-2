@@ -66,10 +66,11 @@ func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
 		"hooks":       handlers(AppliedEvents),
 		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, host.readDeny()))},
 		"sandbox":     host.block(),
+		"env":         launchEnv(),
 	})
 }
 
-func hostSandbox(root string) (SandboxRules, error) {
+func hostSandbox(root string, p *policy.Policy) (SandboxRules, error) {
 	b, err := LoadBoundary(root, filepath.Join(root, ".satelle", "runtime"))
 	if err != nil {
 		return SandboxRules{}, err
@@ -78,7 +79,7 @@ func hostSandbox(root string) (SandboxRules, error) {
 	if err != nil {
 		return SandboxRules{}, err
 	}
-	return HostSandbox(b, hub), nil
+	return withBuildCaches(HostSandbox(b, hub), p), nil
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -96,10 +97,11 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	host, err := hostSandbox(root)
+	host, err := hostSandbox(root, p)
 	if err != nil {
 		return "", fmt.Errorf("factory boundary: %w", err)
 	}
+	ensureBuildCaches(p)
 	b, err := launchSettingsBytes(rules, host)
 	if err != nil {
 		return "", err

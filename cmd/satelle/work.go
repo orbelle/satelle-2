@@ -532,7 +532,7 @@ func commitCommand(args []string, g globals) error {
 	if err := x.state.CheckCachedLease(x.actor, x.lease.Item, x.lease.Epoch, time.Now()); err != nil {
 		return refused(err)
 	}
-	staged, err := gitx.Staged(x.lease.Worktree)
+	staged, err := unstagePlaceholders(x.lease.Worktree)
 	if err != nil {
 		return err
 	}
@@ -638,6 +638,9 @@ func pushCommand(args []string, g globals) error {
 		return refused(err)
 	}
 	from := x.item.Git.Pushed
+	if hook.DriverPushes() {
+		return recordForDriver(x, from, head)
+	}
 	remote, err := gitx.RemoteTip(wt, "origin", branch)
 	if err != nil {
 		return err
@@ -677,6 +680,22 @@ func pushCommand(args []string, g globals) error {
 	return nil
 }
 
+func recordForDriver(x *leased, from, head string) error {
+	branch := x.item.Git.Branch
+	switch {
+	case head == from:
+		fmt.Printf("%s is already pushed at %s\n", branch, shortRev(head))
+		return nil
+	case head != x.item.Git.Pending || head != x.item.Git.Deliver:
+		if err := x.f.PushForDriver(x.actor, x.item.ID, x.lease.Epoch, from, head); err != nil {
+			return refused(err)
+		}
+	}
+	fmt.Printf("recorded %s for origin %s (from %s); this session is contained, so the driver will push it after satelle done, before the gates run\n",
+		shortRev(head), branch, shortRev(from))
+	return nil
+}
+
 // diverged records a remote story branch that is not where the hub recorded
 // it: a fault with cause diverged (observe: recorded, not held). The remote
 // tip is kept on a new orphan/<id>-<epoch> branch, only when the fetched
@@ -705,6 +724,38 @@ func diverged(x *leased, branch, from, remote string) error {
 		branch, shortRev(remote), shortRev(from), kept))
 }
 
+func sessionChanges(wt string) ([]gitx.Change, error) {
+	changes, err := gitx.Status(wt, nil)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(changes, func(c gitx.Change) bool {
+		return c.XY == "??" && hook.SandboxPlaceholder(wt, c.Path)
+	}), nil
+}
+
+func unstagePlaceholders(wt string) ([]string, error) {
+	staged, err := gitx.Staged(wt)
+	if err != nil {
+		return nil, err
+	}
+	var kept, dropped []string
+	for _, p := range staged {
+		if !gitx.HasPath(wt, "HEAD", p) && hook.SandboxPlaceholder(wt, p) {
+			dropped = append(dropped, p)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if len(dropped) > 0 {
+		if _, err := gitx.Run(wt, append([]string{"rm", "--cached", "--quiet", "--"}, dropped...)...); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(os.Stderr, "satelle: left out %s: placeholders of the harness sandbox are never committed\n", strings.Join(dropped, ", "))
+	}
+	return kept, nil
+}
+
 func doneCommand(args []string, g globals) error {
 	if len(args) != 0 {
 		return errors.New("usage: satelle done (presents the pushed HEAD; gates run after it, not in this session)")
@@ -713,7 +764,7 @@ func doneCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	changes, err := gitx.Status(x.lease.Worktree, nil)
+	changes, err := sessionChanges(x.lease.Worktree)
 	if err != nil {
 		return err
 	}
@@ -728,12 +779,14 @@ func doneCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	remote, err := gitx.RemoteTip(x.lease.Worktree, "origin", x.item.Git.Branch)
-	if err != nil {
-		return err
-	}
-	if remote != head {
-		return refused(fmt.Errorf("HEAD %s is not pushed (origin %s is at %s); satelle push first", shortRev(head), x.item.Git.Branch, shortRev(remote)))
+	if !hook.DriverPushes() {
+		remote, err := gitx.RemoteTip(x.lease.Worktree, "origin", x.item.Git.Branch)
+		if err != nil {
+			return err
+		}
+		if remote != head {
+			return refused(fmt.Errorf("HEAD %s is not pushed (origin %s is at %s); satelle push first", shortRev(head), x.item.Git.Branch, shortRev(remote)))
+		}
 	}
 	p, err := x.f.Present(x.actor, x.item.ID, x.lease.Epoch, head)
 	if err != nil {

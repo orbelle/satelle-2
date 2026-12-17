@@ -3,6 +3,7 @@ package hook
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,7 +62,7 @@ func TestAC3InstallConfinesShellWritesAndDeniesCredentialReads(t *testing.T) {
 	}
 	ls := launch.Sandbox
 	b, _ := LoadBoundary(r.root, filepath.Join(r.project, "runtime"))
-	if !ls.Enabled || ls.AllowUnsandboxedCommands || ls.Network != nil || !slices.Equal(ls.Filesystem.AllowWrite, sandboxPaths(b.Roots())) {
+	if !ls.Enabled || ls.AllowUnsandboxedCommands || ls.Network != nil || !slices.Equal(ls.Filesystem.AllowWrite, append(sandboxPaths(b.Roots()), sandboxPaths(BuildCaches(os.Getenv, memberCommands(p)))...)) {
 		t.Fatalf("launch sandbox: %+v want writes %v", ls, b.Roots())
 	}
 	for _, p := range []string{resolveExisting(member), resolveExisting(worktrees), resolveExisting(scratch), physicalPath(r.root)} {

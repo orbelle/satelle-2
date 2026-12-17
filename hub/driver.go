@@ -39,6 +39,7 @@ const (
 	OpImprovementFinding = factory.OpImprovementFinding
 	OpImprovementWait    = factory.OpImprovementWait
 	OpImprovementFailed  = factory.OpImprovementFailed
+	OpDelivered          = factory.OpDelivered
 	OpDispatchedLaunch   = factory.OpLaunch
 	OpDispatchedRunState = factory.OpRunState
 )
@@ -46,7 +47,7 @@ const (
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed}
+	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpDelivered}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -77,6 +78,7 @@ type Act struct {
 	Reason       string                           `json:"reason,omitempty"`
 	Improvement  *factory.ImprovementReport       `json:"improvement,omitempty"`
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
+	Delivery     *factory.PushDelivery            `json:"delivery,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -194,6 +196,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		r.Wrote, err = f.LaunchHold(id, a.Station, a.Cause, a.Detail)
 	case OpLaunchRelease:
 		r.Wrote, err = f.ReleaseLaunchHold(id, a.Cause)
+	case OpDelivered:
+		if a.Delivery == nil {
+			return r, fmt.Errorf("%s: missing delivery", c.Op)
+		}
+		r.Wrote, err = f.RecordDelivery(id, *a.Delivery)
 	case OpVerdict:
 		if a.Verdict == nil {
 			return r, fmt.Errorf("%s: missing verdict", c.Op)

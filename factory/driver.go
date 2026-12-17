@@ -86,7 +86,7 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 
 func (g *StoryGit) pending(to string) {
 	if g != nil {
-		g.Pending = to
+		g.Pending, g.Deliver = to, ""
 	}
 }
 
