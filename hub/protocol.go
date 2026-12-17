@@ -64,6 +64,7 @@ type Reply struct {
 	Result     *Result        `json:"result,omitempty"`
 	Identity   *Identity      `json:"identity,omitempty"`
 	Grants     []GrantInfo    `json:"grants,omitempty"`
+	Info       *HubInfo       `json:"info,omitempty"`
 	Invitation *Invitation    `json:"invitation,omitempty"`
 	Members    []Member       `json:"members,omitempty"`
 	Error      string         `json:"error,omitempty"`
@@ -114,9 +115,11 @@ type Command struct {
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
-	SupersededBy string `json:"superseded_by,omitempty"`
-	WhenClear    bool   `json:"when_clear,omitempty"`
-	Main         string `json:"main,omitempty"`
+	SupersededBy string    `json:"superseded_by,omitempty"`
+	WhenClear    bool      `json:"when_clear,omitempty"`
+	Main         string    `json:"main,omitempty"`
+	Seeded       *Position `json:"seeded,omitempty"`
+	Host         string    `json:"host,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -289,6 +292,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 	case OpUpgradeOverdue:
 		_, err = f.HoldOverdueUpgrade(actor, id)
+	case OpHubRetire:
+		if c.Seeded == nil {
+			return r, errors.New("hub retire names the seeded head")
+		}
+		err = f.RetireHosted(actor, c.Seeded.Hub, factory.Head{Seq: c.Seeded.Head.Seq, Hash: c.Seeded.Head.Hash}, c.Host)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

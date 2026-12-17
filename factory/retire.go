@@ -1,10 +1,12 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // RetiredTo is durable even if the process loses the import acknowledgement.
@@ -48,5 +50,116 @@ func (f *Factory) Retire(actor, url string, prepare func(*State) error) error {
 			return err
 		}
 		return publishOnce(filepath.Join(f.Dir, "RETIRED"), []byte(url))
+	})
+}
+
+const OpHubSeeded = "hub.seeded"
+
+const OpHubRetired = "hub.retired"
+
+var ErrHostedRetired = errors.New("the hub retired this factory")
+
+type Seeded struct {
+	Hub  string `json:"archived_hub"`
+	Seq  uint64 `json:"archived_seq"`
+	Hash string `json:"archived_hash"`
+}
+
+type Retirement struct {
+	Host string `json:"host"`
+	Seq  uint64 `json:"seeded_seq"`
+	Hash string `json:"seeded_hash"`
+}
+
+func SeedBookkeeping(op string) bool { return op == OpHubSeeded || op == OpSeal }
+
+func HostedRetired(s *State) (Retirement, bool) {
+	var r Retirement
+	if s == nil || len(s.Events) == 0 {
+		return r, false
+	}
+	last := s.Events[len(s.Events)-1]
+	if last.Operation != OpHubRetired {
+		return r, false
+	}
+	_ = json.Unmarshal([]byte(last.Evidence), &r)
+	return r, true
+}
+
+func InitOnly(s *State) error {
+	owner := false
+	for i, e := range s.Events {
+		switch {
+		case i == 0 && e.Operation == "init", i > 0 && e.Operation == OpSeal:
+			continue
+		case i > 0 && !owner && e.Operation == "principal.add" && e.Subject == s.Events[0].Actor && s.Authority[e.Subject].Person:
+			owner = true
+			continue
+		}
+		return fmt.Errorf("the hub's ledger holds more than its init events: event %d is %s %s by %s", e.Sequence, e.Operation, e.Subject, e.Actor)
+	}
+	switch {
+	case len(s.Events) == 0:
+		return errors.New("the hub holds no ledger")
+	case len(s.Items) != 0 || s.Policy != nil || len(s.Authority) != 1:
+		return errors.New("the hub's ledger holds work beyond its init events")
+	}
+	return nil
+}
+
+func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
+	run := func() error {
+		s, err := f.Snapshot()
+		if err != nil {
+			return err
+		}
+		if err := InitOnly(s); err != nil {
+			return err
+		}
+		if entries, err := os.ReadDir(filepath.Join(f.Dir, "blobs")); err == nil && len(entries) != 0 {
+			return errors.New("the hub's ledger holds blobs")
+		}
+		return swap(s)
+	}
+	if f.Store == nil {
+		return f.locked(false, run)
+	}
+	if x, ok := f.Store.(Serialized); ok {
+		return x.Serialize(run)
+	}
+	return run()
+}
+
+func (f *Factory) RecordSeeded(actor string, archived Seeded) error {
+	return f.update(func(s *State) error {
+		if err := requirePerson(s.Authority, actor, "owner", "hub seed"); err != nil {
+			return err
+		}
+		s.record(actor, OpHubSeeded, s.HubID, "", mustJSON(archived))
+		return nil
+	})
+}
+
+func (f *Factory) RetireHosted(actor, hub string, seeded Head, host string) error {
+	return f.update(func(s *State) error {
+		if err := requirePerson(s.Authority, actor, "owner", "hub retire"); err != nil {
+			return err
+		}
+		if strings.TrimSpace(host) == "" {
+			return errors.New("hub retire names the host that restores the factory")
+		}
+		if hub != s.HubID {
+			return fmt.Errorf("the seeded head names hub %s, this hub holds %s", hub, s.HubID)
+		}
+		if seeded.Seq == 0 || seeded.Seq > uint64(len(s.Events)) || s.Events[seeded.Seq-1].Hash != seeded.Hash {
+			return fmt.Errorf("the hub's ledger does not hold the seeded head %d %s", seeded.Seq, seeded.Hash)
+		}
+		for _, e := range s.Events[seeded.Seq:] {
+			if !SeedBookkeeping(e.Operation) {
+				return fmt.Errorf("the hub recorded event %d (%s %s by %s) after the seeded head %d: its ledger is the factory's and the backup is evidence", e.Sequence, e.Operation, e.Subject, e.Actor, seeded.Seq)
+			}
+		}
+		s.record(actor, OpHubRetired, s.HubID, "", mustJSON(Retirement{Host: host, Seq: seeded.Seq, Hash: seeded.Hash}))
+		return nil
 	})
 }

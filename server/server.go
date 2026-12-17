@@ -326,20 +326,37 @@ func New(cfg Config) (_ *Server, err error) {
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
 		},
+		Features: []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
+		Storage:  hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+	}
+	boundOwner := func() (string, error) {
+		b, ok, err := store.Owner()
+		if err != nil || !ok {
+			return "", err
+		}
+		return b.Principal, nil
+	}
+	switch {
+	case pgStore != nil:
+		h.Storage.Ledger = hub.StorePostgres
+		hosted, cached := f, f.Store.(*factory.CachedLedger)
+		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data,
+			Publish: func(blank *factory.State, seeded string) error {
+				if err := publishHosted(pgStore, cached, hosted.Dir, blank, seeded); err != nil {
+					return err
+				}
+				logger.Printf("factory %s archived blank at sequence %d; the seed's factory %s is served from Postgres", blank.HubID, blank.Sequence, pgStore.ID())
+				return nil
+			}}
+	case f.Dir == filepath.Join(cfg.Data, "authority"):
+		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data, Publish: hub.VolumePublish(cfg.Data)}
 	}
 	if listener != nil {
 		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
 	}
 	var claim *hub.Claim
 	if awaiting {
-		owner := func() (string, error) {
-			b, ok, err := store.Owner()
-			if err != nil || !ok {
-				return "", err
-			}
-			return b.Principal, nil
-		}
-		if claim, err = hub.NewClaim(cfg.Data, authn, owner, cfg.TokenFiles, h); err != nil {
+		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
 			return nil, err
 		}
 		if pgStore != nil {
@@ -544,4 +561,73 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 	}
 	logger.Printf("imported the auth files under %s into the database in one transaction: %s; the files are left in place", dir, n)
 	return nil
+}
+
+func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, blank *factory.State, seeded string) error {
+	state, err := factory.ReadSnapshot(seeded)
+	if err != nil {
+		return err
+	}
+	target := &factory.Factory{Dir: dir}
+	var written []string
+	undo := func(err error) error {
+		for _, path := range written {
+			if rm := os.Remove(path); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				err = errors.Join(err, rm)
+			}
+		}
+		return err
+	}
+	if err := eachSeeded(seeded, "blobs", func(_ string, data []byte) error {
+		path := filepath.Join(dir, "blobs", factory.BlobDigest(data)[len("sha256:"):])
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			written = append(written, path)
+		}
+		_, err := target.PutBlob(data)
+		return err
+	}); err != nil {
+		return undo(err)
+	}
+	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state); err != nil {
+		return undo(err)
+	}
+	if cached != nil {
+		cached.Drop()
+	}
+	return eachSeeded(seeded, "tokens", func(name string, data []byte) error {
+		return writeNew(filepath.Join(dir, "tokens", name), data)
+	})
+}
+
+func eachSeeded(seeded, sub string, fn func(name string, data []byte) error) error {
+	entries, err := os.ReadDir(filepath.Join(seeded, sub))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(seeded, sub, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := fn(e.Name(), data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeNew(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if existing, err := os.ReadFile(path); err == nil {
+		if string(existing) != string(data) {
+			return fmt.Errorf("%s exists with other content", path)
+		}
+		return nil
+	}
+	return os.WriteFile(path, data, 0o600)
 }
