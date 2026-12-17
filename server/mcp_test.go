@@ -252,6 +252,13 @@ func TestMCPRegistrationAC2(t *testing.T) {
 		"fragment":               {"redirect_uris": []string{"https://client.example/cb#f"}},
 		"userinfo":               {"redirect_uris": []string{"https://user@client.example/cb"}},
 		"relative":               {"redirect_uris": []string{"/cb"}},
+		"wildcard host":          {"redirect_uris": []string{"https://*/cb"}},
+		"wildcard subdomain":     {"redirect_uris": []string{"https://*.client.example/cb"}},
+		"sub-delim host":         {"redirect_uris": []string{"https://a.example;sandbox/cb"}},
+		"csp separator host":     {"redirect_uris": []string{"https://a.example,evil.example/cb"}},
+		"empty port":             {"redirect_uris": []string{"https://client.example:/cb"}},
+		"zero-padded port":       {"redirect_uris": []string{"https://client.example:0443/cb"}},
+		"underscore host":        {"redirect_uris": []string{"https://a_b.example/cb"}},
 		"no redirect":            {"client_name": "x"},
 		"one bad of two":         {"redirect_uris": []string{mcpRedirect, "javascript:alert(1)"}},
 	}

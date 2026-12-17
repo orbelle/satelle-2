@@ -382,7 +382,8 @@ moves there too (next section).
 - **Moving an existing volume** (`--import-auth-files`). When
   `/data/auth/` holds records and the database has none, start once with
   `satelle-dev serve ... --import-auth-files`: every record (accounts,
-  bindings, tokens, sessions, codes) is copied in one transaction, the counts
+  bindings, tokens, sessions, codes, grants, refresh tokens, invitations, MCP
+  clients and revoked MCP grant records) is copied in one transaction, the counts
   are logged, and the import is recorded in `auth_imports`. The files are left
   in place and are never read again; later starts, with or without the flag,
   do not import again. Without the flag, satelle-dev refuses to start while

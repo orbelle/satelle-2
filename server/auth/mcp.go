@@ -62,13 +62,8 @@ func RedirectAllowed(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.User != nil || u.Host == "" || u.Hostname() == "" {
+	if err != nil || u.Opaque != "" || u.User != nil || !plainHost(u) {
 		return false
-	}
-	if p := u.Port(); p != "" {
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return false
-		}
 	}
 	switch u.Scheme {
 	case "https":
@@ -80,6 +75,50 @@ func RedirectAllowed(raw string) bool {
 		}
 	}
 	return false
+}
+
+func plainHost(u *url.URL) bool {
+	h, p := u.Hostname(), u.Port()
+	if h == "" {
+		return false
+	}
+	if p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != p {
+			return false
+		}
+	}
+	want := h
+	if a, err := netip.ParseAddr(h); err == nil {
+		if a.Zone() != "" {
+			return false
+		}
+		if a.Is6() {
+			want = "[" + h + "]"
+		}
+	} else if !dnsName(h) {
+		return false
+	}
+	if p != "" {
+		want += ":" + p
+	}
+	return u.Host == want
+}
+
+func dnsName(h string) bool {
+	if len(h) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(strings.TrimSuffix(h, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func grantTypes(v []string) ([]string, error) {
@@ -388,7 +427,7 @@ func redirectWith(base string, v url.Values) string {
 
 func redirectOrigin(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || !RedirectAllowed(raw) {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host

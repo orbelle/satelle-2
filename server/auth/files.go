@@ -13,7 +13,7 @@ import (
 )
 
 // fileSubdirs are the directories of a file store, one per kind of record.
-var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh", "invitations"}
+var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh", "invitations", "clients", "revoked"}
 
 // files keeps the records as one JSON file each under dir (mode 0700
 // directories, files renamed into place), and device requests in memory.
