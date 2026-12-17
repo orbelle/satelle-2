@@ -333,8 +333,15 @@ func (e RemoteError) Error() string {
 	return fmt.Sprintf("remote authority returned %d: %s", e.StatusCode, e.Message)
 }
 
+// Is matches target when the remote message is target's text, or ends with
+// it after ": " as a local fmt.Errorf("...: %w", target) would print, so a
+// sentinel wrapped by the authority survives the wire.
 func (e RemoteError) Is(target error) bool {
-	return target != nil && e.Message == target.Error()
+	if target == nil {
+		return false
+	}
+	want := target.Error()
+	return e.Message == want || (want != "" && strings.HasSuffix(e.Message, ": "+want))
 }
 
 // Endpoint checks the transport boundary shared by legacy and bearer clients.
