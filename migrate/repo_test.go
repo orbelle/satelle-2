@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestRepoPlanPrintsSubstrateRemovalsAndUnconvertedAC4(t *testing.T) {
 	contains(t, "plan", text,
 		"self   https://github.com/acme/acme-factory.git   main main   default workflow substrate",
 		"app   https://github.com/acme/app.git   main main   default workflow delivery",
-		"# test = \"go test -race -count=1 ./...\"   (suggested from go.mod; not written to satelle.toml", "# vet = \"go vet ./...\"", "validate = satelle validate --rev", "land = sh {scripts}/land.sh",
+		"# test = \"go test -race -count=1 ./...\"   (suggested from go.mod; not written to satelle.toml", "# vet = \"go vet ./...\"", "validate = satelle validate --rev HEAD", "land = sh {scripts}/land.sh",
 		".satelle/satelle.toml", ".satelle/workflows/delivery.toml", ".satelle/workflows/substrate.toml", ".satelle/gates.toml", ".satelle/agents.toml",
 		".satelle/constitution.md   the factory constitution, carried from the 1.x principles (2)",
 		".satelle/members/app/constitution.md", ".satelle/principles/start-small.md", ".satelle/principles/app-tests.md",
@@ -324,4 +325,74 @@ func slicesContains(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+func endsInFlagWithoutValue(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return true
+	}
+	last := fields[len(fields)-1]
+	return strings.HasPrefix(last, "-") && !strings.Contains(last, "=")
+}
+
+func TestRepoWritesCompleteMemberCommandsAC4(t *testing.T) {
+	for _, incomplete := range []string{"satelle validate --rev", "sh land.sh --pr", ""} {
+		if !endsInFlagWithoutValue(incomplete) {
+			t.Fatalf("the check passes the incomplete command %q", incomplete)
+		}
+	}
+	f := newFixture(t)
+	for _, root := range []string{f.control, f.app} {
+		p, err := Repo{Root: root}.Plan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		for _, w := range p.Write {
+			writeFile(t, filepath.Join(dir, w.Path), string(w.Body))
+		}
+		pol, err := policy.Load(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, m := range pol.Members {
+			for key, command := range m.Commands {
+				if endsInFlagWithoutValue(command) {
+					t.Errorf("members.%s.commands.%s = %q ends in a flag without its value", name, key, command)
+				}
+				for _, word := range strings.Fields(command) {
+					if rel, ok := strings.CutPrefix(word, policy.ScriptsPlaceholder+"/"); ok {
+						if _, err := os.Stat(filepath.Join(dir, ".satelle", "scripts", rel)); err != nil {
+							t.Errorf("members.%s.commands.%s names a script the migration does not write: %v", name, key, err)
+						}
+					}
+				}
+			}
+		}
+		if got := pol.Members["self"].Commands["validate"]; got != "satelle validate --rev HEAD" {
+			t.Errorf("validate = %q: the check runs in a checkout of the revision, so it validates HEAD", got)
+		}
+		land := pol.Members["self"].Commands["land"]
+		if land != "sh {scripts}/land.sh" {
+			t.Fatalf("land = %q", land)
+		}
+		scripts := filepath.Join(dir, ".satelle", "scripts")
+		run := func(item string) (string, error) {
+			if err := os.Remove(f.ghLog); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", strings.ReplaceAll(land, policy.ScriptsPlaceholder, policy.ShellQuote(scripts)), "satelle-land", item)
+			cmd.Env = append(os.Environ(), "SATELLE_ITEM="+item)
+			out, err := cmd.CombinedOutput()
+			gh, _ := os.ReadFile(f.ghLog)
+			return string(out) + string(gh), err
+		}
+		if out, err := run("sto_1a2b3c4d"); err != nil || !strings.Contains(out, "pr merge story/sto_1a2b3c4d --merge") {
+			t.Fatalf("the land command with the item satelle land passes: %v\n%s", err, out)
+		}
+		if out, err := run(""); err == nil || !strings.Contains(out, "usage: land.sh") {
+			t.Fatalf("the land command without an item: %v\n%s", err, out)
+		}
+	}
 }

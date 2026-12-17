@@ -163,7 +163,7 @@ func (r Repo) begin() (*RepoPlan, *v1Settings, []string, error) {
 	_ = readTOML(filepath.Join(root, ".satelle", "repos.toml"), &repos)
 	_ = readTOML(filepath.Join(root, ".satelle", "repos.local.toml"), &local)
 	targets := slices.Sorted(maps.Keys(repos.Repos))
-	self := Member{Name: "self", Origin: p.Origin, Main: p.Main, Commands: map[string]string{"validate": "satelle validate --rev", "land": "sh {scripts}/land.sh"}}
+	self := Member{Name: "self", Origin: p.Origin, Main: p.Main, Commands: map[string]string{"validate": "satelle validate --rev HEAD", "land": "sh {scripts}/land.sh"}}
 	if len(targets) == 0 {
 		self.code, self.Workflow, self.Checkout = true, "delivery", root
 	} else {

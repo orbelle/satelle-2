@@ -51,16 +51,9 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 	if err := os.CopyFS(project, example); err != nil {
 		t.Fatal(err)
 	}
-	// D2: jidoka-delivery as shipped contains unbuilt plan and pr stations;
-	// validate must report them as errors rather than a clean result.
-	unbuilt := validate(2)
-	for _, want := range []string{`station "plan" declares outputs`, `agent station "plan" declares no worktree`, `action "rebase" at station "pr" runs no command`, "satelle attach"} {
-		if !strings.Contains(unbuilt, want) {
-			t.Fatalf("shipped jidoka-delivery missing %q:\n%s", want, unbuilt)
-		}
+	if shipped := validate(0); strings.Contains(shipped, "error:") {
+		t.Fatalf("shipped jidoka-delivery does not validate clean:\n%s", shipped)
 	}
-	// Replace delivery.toml with a runnable workflow (without unbuilt plan/pr)
-	// to exercise committed vs working-tree validation and --plan.
 	if err := writeLocked(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +108,8 @@ write={agent="claude",role="developer",worktree=true,gates=["approve"],return="w
 	validate(1, "extra")
 }
 
-// runnableDeliveryTOML is jidoka-delivery's workflow without the unbuilt plan
-// (outputs/tree-less agent) and pr (a rebase that opens a pull request) stations.
+// runnableDeliveryTOML is a delivery workflow without the update station
+// jidoka-delivery ships, the shape the integration fixtures drive end to end.
 const runnableDeliveryTOML = `name = "delivery"
 kind = "story"
 prefix = "sto"

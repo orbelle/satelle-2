@@ -14,7 +14,7 @@ main = "main"
 default_workflow = "substrate"
 
 [members.self.commands]
-validate = "satelle validate --rev"
+validate = "satelle validate --rev HEAD"
 land = "sh {scripts}/land.sh"
 
 [jidoka]
