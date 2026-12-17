@@ -14,9 +14,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// ledgerBytes is the ledger in a runtime as one document, the chain and the
-// sealed state, whichever store holds it: a reader that changes nothing
-// leaves it byte for byte the same.
 func ledgerBytes(t *testing.T, runtime string) []byte {
 	t.Helper()
 	s, err := factory.ReadSnapshot(runtime)
@@ -30,9 +27,6 @@ func ledgerBytes(t *testing.T, runtime string) []byte {
 	return b
 }
 
-// tamperLedgerDB changes a runtime's ledger.db outside Satelle with edit,
-// its append-only triggers dropped first, and returns a function restoring
-// the database as it was. No satelle process may run in between.
 func tamperLedgerDB(t *testing.T, runtime string, edit func(db *sql.DB) error) (restore func()) {
 	t.Helper()
 	path := filepath.Join(runtime, factory.LedgerDB)
@@ -101,10 +95,7 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
-// AC1, AC6 and AC8 through the CLI: satelle init keeps the ledger in
-// runtime/ledger.db, satelle doctor reports it, and a runtime holding only
-// state.json is imported by the first command, which prints one line.
-func TestRuntimeLedgerInSQLite(t *testing.T) {
+func TestAC1AC6AC8RuntimeLedgerInSQLite(t *testing.T) {
 	c := newCLI(t)
 	repo := testutil.TempDir(t)
 	git(t, repo, "init", "-q", "-b", "main")
@@ -131,7 +122,6 @@ func TestRuntimeLedgerInSQLite(t *testing.T) {
 		t.Fatalf("a second init: %d %s%s", code, out, errOut)
 	}
 
-	// A runtime written by a satelle that kept state.json.
 	old := testutil.TempDir(t)
 	git(t, old, "init", "-q", "-b", "main")
 	project := filepath.Join(old, ".satelle")
@@ -168,7 +158,6 @@ func TestRuntimeLedgerInSQLite(t *testing.T) {
 	}
 }
 
-// run2 runs a command that must succeed and returns its stdout and stderr.
 func (c *cli) run2(dir string, args ...string) (string, string) {
 	c.t.Helper()
 	code, out, errOut := c.exec(dir, "", nil, args...)

@@ -167,8 +167,6 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatalf("story fields: %+v", s.Items[first].Fields)
 	}
 
-	// Tampering with the recorded history stops every reader. The ledger
-	// is runtime/ledger.db: the head row's sealed state and the events.
 	runtime := filepath.Join(project, "runtime")
 	restore := tamperLedgerDB(t, runtime, func(db *sql.DB) error {
 		var state []byte

@@ -20,8 +20,6 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-// sqliteRuntimes turns on SQLite runtimes for one test, as satelle does,
-// and captures the store's notices.
 func sqliteRuntimes(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	was, notices := SQLiteRuntimes, LedgerNotices
@@ -31,7 +29,6 @@ func sqliteRuntimes(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// newRuntime is an empty factory runtime: .satelle/runtime beside satelle.toml.
 func newRuntime(t *testing.T) string {
 	t.Helper()
 	project := filepath.Join(t.TempDir(), ".satelle")
@@ -69,9 +66,7 @@ func grantDeveloper(f *Factory, name string) error {
 	return f.AddPrincipal("owner", name, kernel.Principal{Roles: []string{"developer"}})
 }
 
-// AC1: satelle init creates the runtime's ledger in ledger.db (WAL,
-// synchronous FULL, a busy timeout) with the events, head and meta tables.
-func TestInitCreatesSQLiteLedger(t *testing.T) {
+func TestAC1InitCreatesSQLiteLedger(t *testing.T) {
 	sqliteRuntimes(t)
 	dir := newRuntime(t)
 	f, err := InitOwned(dir, "app", testOwner)
@@ -145,7 +140,6 @@ func TestInitCreatesSQLiteLedger(t *testing.T) {
 	if hub != s.HubID || schema != Schema || verified != s.Sequence {
 		t.Fatalf("meta %s %d %d, ledger %s %d %d", hub, schema, verified, s.HubID, Schema, s.Sequence)
 	}
-	// A directory that is not a runtime keeps state.json (satelle-dev's volume).
 	plain := filepath.Join(t.TempDir(), "authority")
 	if _, err := InitOwned(plain, "app", testOwner); err != nil {
 		t.Fatal(err)
@@ -155,8 +149,7 @@ func TestInitCreatesSQLiteLedger(t *testing.T) {
 	}
 }
 
-// AC1: satelle builds with CGO_ENABLED=0, as make build does.
-func TestSatelleBuildsWithoutCgo(t *testing.T) {
+func TestAC1SatelleBuildsWithoutCgo(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds satelle")
 	}
@@ -175,10 +168,7 @@ func TestSatelleBuildsWithoutCgo(t *testing.T) {
 	}
 }
 
-// AC4: SQL cannot change or remove an event, append one that does not
-// continue the chain, or move the head anywhere but to a higher sequence
-// whose event exists.
-func TestSQLiteTriggersKeepTheRecordAppendOnly(t *testing.T) {
+func TestAC4SQLiteTriggersKeepTheRecordAppendOnly(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "runtime")
 	store, err := OpenSQLite(dir)
 	if err != nil {
@@ -237,7 +227,6 @@ func TestSQLiteTriggersKeepTheRecordAppendOnly(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A head move to a higher sequence whose event exists is the one change.
 	if err := insert(e); err != nil {
 		t.Fatal(err)
 	}
@@ -246,10 +235,7 @@ func TestSQLiteTriggersKeepTheRecordAppendOnly(t *testing.T) {
 	}
 }
 
-// AC3: two processes that loaded the same head both commit: exactly one
-// transaction moves the head, the other gets ErrStaleHead and runs the
-// command again on the new head, and the events form one unbroken chain.
-func TestSQLiteTwoProcessesCompareAndAppend(t *testing.T) {
+func TestAC3SQLiteTwoProcessesCompareAndAppend(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "runtime")
 	store, err := OpenSQLite(dir)
 	if err != nil {
@@ -267,7 +253,7 @@ func TestSQLiteTwoProcessesCompareAndAppend(t *testing.T) {
 	var procs []*exec.Cmd
 	var outs []*bytes.Buffer
 	for _, name := range []string{"ada", "cy"} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestSQLiteCommitHelper$", "-test.count=1")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAC3SQLiteCommitHelper$", "-test.count=1")
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		cmd.Env = append(os.Environ(), "SATELLE_SQLITE_CHILD="+strings.Join([]string{dir, name, gate}, "\n"))
@@ -325,10 +311,6 @@ func TestSQLiteTwoProcessesCompareAndAppend(t *testing.T) {
 	}
 }
 
-// gatedStore holds its first commit until the gate file exists, after
-// telling the parent (gate.NAME) that it has loaded the head. It embeds the
-// interface, not the store, so the store's flock is not taken: two
-// processes load the same head.
 type gatedStore struct {
 	LedgerStore
 	gate, name string
@@ -358,12 +340,10 @@ func (g *gatedStore) Commit(expected Head, evs []Event, state *State) error {
 	return err
 }
 
-// TestSQLiteCommitHelper is the child process of
-// TestSQLiteTwoProcessesCompareAndAppend.
-func TestSQLiteCommitHelper(t *testing.T) {
+func TestAC3SQLiteCommitHelper(t *testing.T) {
 	env := os.Getenv("SATELLE_SQLITE_CHILD")
 	if env == "" {
-		t.Skip("a child process of TestSQLiteTwoProcessesCompareAndAppend")
+		t.Skip("a child process of TestAC3SQLiteTwoProcessesCompareAndAppend")
 	}
 	args := strings.Split(env, "\n")
 	store, err := OpenSQLite(args[0])
@@ -377,7 +357,6 @@ func TestSQLiteCommitHelper(t *testing.T) {
 	}
 }
 
-// commits grants n principals, one command each.
 func commits(t *testing.T, f *Factory, names ...string) {
 	t.Helper()
 	for _, name := range names {
@@ -387,9 +366,7 @@ func commits(t *testing.T, f *Factory, names ...string) {
 	}
 }
 
-// AC5: a ledger.db changed outside Satelle is refused on open, naming the
-// first bad sequence, and refuses writes.
-func TestSQLiteRefusesAChangedLedger(t *testing.T) {
+func TestAC5SQLiteRefusesAChangedLedger(t *testing.T) {
 	setup := func(t *testing.T) (string, *Factory) {
 		sqliteRuntimes(t)
 		dir := newRuntime(t)
@@ -408,7 +385,6 @@ func TestSQLiteRefusesAChangedLedger(t *testing.T) {
 			}
 			t.Fatalf("open: %v, want %q", err, want)
 		}
-		// A fresh process (here: a fresh handle) refuses every write.
 		shared.Lock()
 		delete(shared.stores, dir)
 		shared.Unlock()
@@ -435,8 +411,6 @@ func TestSQLiteRefusesAChangedLedger(t *testing.T) {
 		if _, err := db.Exec("UPDATE events SET canonical = replace(canonical, '\"evidence\":\"', '\"evidence\":\"x') WHERE seq = 2"); err != nil {
 			t.Fatal(err)
 		}
-		// The open checks from the last verified sequence; every load
-		// verifies the whole chain, so the change is still refused.
 		if err := grantDeveloper(&Factory{Dir: dir}, "eve"); err == nil || !strings.Contains(err.Error(), "event 2") {
 			t.Fatalf("write: %v", err)
 		}
@@ -453,8 +427,6 @@ func TestSQLiteRefusesAChangedLedger(t *testing.T) {
 		}
 		refused(t, dir, "event 3")
 	})
-	// The hash covers the canonical form, so bytes that decode to the same
-	// event but are not that form were rewritten.
 	for name, edit := range map[string]string{
 		"trailing bytes after an event": "UPDATE events SET canonical = CAST(canonical || ' ' AS BLOB) WHERE seq = 3",
 		"an event re-encoded":           "UPDATE events SET canonical = CAST(replace(canonical, '\"seq\":', '\"seq\": ') AS BLOB) WHERE seq = 3",
@@ -500,10 +472,6 @@ func TestSQLiteRefusesAChangedLedger(t *testing.T) {
 	})
 }
 
-// bigLedger writes a synthetic ledger at the scale of satelle-2-factory's
-// own on 2026-12-16 (6,402 events, 103 items, 5.4 MB) as dir/state.json, as
-// the file store writes it. It is synthetic so that no person's names,
-// hosts or paths enter the repository.
 func bigLedger(t *testing.T, dir string) (Head, []byte) {
 	t.Helper()
 	was := SQLiteRuntimes
@@ -547,10 +515,7 @@ func bigLedger(t *testing.T, dir string) (Head, []byte) {
 	return HeadOf(s.Events), b
 }
 
-// AC6: a runtime holding only state.json is imported into ledger.db on the
-// first open, under the store lock and in one transaction; a crash before
-// the commit leaves nothing half-imported and the next open starts over.
-func TestImportStateJSONIntoSQLite(t *testing.T) {
+func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 	notices := sqliteRuntimes(t)
 	dir := newRuntime(t)
 	head, file := bigLedger(t, dir)
@@ -558,8 +523,7 @@ func TestImportStateJSONIntoSQLite(t *testing.T) {
 		t.Fatalf("the fixture is %d bytes, want a 5 MB ledger", len(file))
 	}
 
-	// A crash inside the import transaction, in a child process.
-	cmd := exec.Command(os.Args[0], "-test.run=^TestImportCrashHelper$", "-test.count=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAC6ImportCrashHelper$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "SATELLE_IMPORT_CRASH="+dir)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -573,7 +537,6 @@ func TestImportStateJSONIntoSQLite(t *testing.T) {
 		t.Fatalf("a crashed import changed state.json: %v", err)
 	}
 
-	// The import waits for the store lock.
 	held, release, opened := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		_ = lockDir(dir, false, func() error { close(held); <-release; return nil })
@@ -627,7 +590,6 @@ func TestImportStateJSONIntoSQLite(t *testing.T) {
 		t.Fatalf("imported %d events: %v", len(all), err)
 	}
 
-	// From then on only ledger.db is read and written.
 	if err := os.WriteFile(filepath.Join(dir, "state.json.migrated"), []byte("{not a ledger"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -651,12 +613,10 @@ func TestImportStateJSONIntoSQLite(t *testing.T) {
 	}
 }
 
-// TestImportCrashHelper is the child of TestImportStateJSONIntoSQLite: it
-// dies inside the import transaction, before the commit.
-func TestImportCrashHelper(t *testing.T) {
+func TestAC6ImportCrashHelper(t *testing.T) {
 	dir := os.Getenv("SATELLE_IMPORT_CRASH")
 	if dir == "" {
-		t.Skip("a child process of TestImportStateJSONIntoSQLite")
+		t.Skip("a child process of TestAC6ImportStateJSONIntoSQLite")
 	}
 	SQLiteRuntimes = true
 	importHook = func(*sql.Conn) error { os.Exit(3); return nil }
@@ -664,11 +624,8 @@ func TestImportCrashHelper(t *testing.T) {
 	t.Fatalf("the import returned: %v", err)
 }
 
-// AC7: a runtime holding both ledgers starts only when state.json's chain
-// is a prefix of ledger.db's, and then says state.json is stale.
-func TestBothLedgersInARuntime(t *testing.T) {
+func TestAC7BothLedgersInARuntime(t *testing.T) {
 	sqliteRuntimes(t)
-	// Two runtimes of one factory: one imported and moved on, one still a file.
 	dir, other := newRuntime(t), newRuntime(t)
 	head, file := bigLedger(t, other)
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), file, 0600); err != nil {
@@ -679,7 +636,7 @@ func TestBothLedgersInARuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	commits(t, f, "ada")
-	diverged := &Factory{Dir: other} // still the file store
+	diverged := &Factory{Dir: other}
 	commits(t, diverged, "cy")
 
 	t.Run("a prefix is stale", func(t *testing.T) {
@@ -758,9 +715,7 @@ func TestBothLedgersInARuntime(t *testing.T) {
 	}
 }
 
-// AC1, AC6, AC7: init on a runtime still holding state.json refuses before
-// creating ledger.db, so the next open still imports the file.
-func TestInitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
+func TestAC6AC7InitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
 	notices := sqliteRuntimes(t)
 	dir := newRuntime(t)
 	SQLiteRuntimes = false
@@ -782,10 +737,7 @@ func TestInitBesideStateJSONLeavesNoLedgerDB(t *testing.T) {
 	}
 }
 
-// AC6, AC7: a process that chose the file store and then waited on the lock
-// through an import that stopped after installing ledger.db, but before
-// renaming state.json, commits to ledger.db and leaves state.json alone.
-func TestWaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
+func TestAC6AC7WaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
 	sqliteRuntimes(t)
 	dir := newRuntime(t)
 	SQLiteRuntimes = false
@@ -793,14 +745,13 @@ func TestWaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	SQLiteRuntimes = true
-	if _, err := Open(dir); err != nil { // imports state.json
+	if _, err := Open(dir); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.ReadFile(filepath.Join(dir, "state.json.migrated"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The interrupted import: ledger.db installed, state.json not renamed.
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), file, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -812,8 +763,6 @@ func TestWaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The file store stands for the store this process chose before ledger.db
-	// appeared.
 	waiter := &Factory{Dir: dir, Store: NewFileStore(dir)}
 	if err := grantDeveloper(waiter, "ada"); err != nil {
 		t.Fatal(err)
@@ -826,9 +775,7 @@ func TestWaiterAfterAnInterruptedImportWritesLedgerDB(t *testing.T) {
 	}
 }
 
-// AC8: a SQLite-backed factory's state.json is rendered from the store as
-// the file store holds it: the file store opens it at the same head.
-func TestStateFileRenderedFromSQLite(t *testing.T) {
+func TestAC8StateFileRenderedFromSQLite(t *testing.T) {
 	sqliteRuntimes(t)
 	dir := newRuntime(t)
 	f, err := InitOwned(dir, "app", testOwner)

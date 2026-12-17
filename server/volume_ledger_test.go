@@ -10,10 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/server"
 )
 
-// AC9 (SQLite story): satelle-dev opens /data/authority/state.json as
-// before, even in a process that keeps factory runtimes in SQLite: no
-// import runs on a volume, and its commands still write state.json.
-func TestVolumeLedgerStaysStateJSON(t *testing.T) {
+func TestAC9VolumeLedgerStaysStateJSON(t *testing.T) {
 	was := factory.SQLiteRuntimes
 	factory.SQLiteRuntimes = true
 	t.Cleanup(func() { factory.SQLiteRuntimes = was })

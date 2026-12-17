@@ -202,8 +202,6 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("gap not left: %q", b)
 	}
 	// 2. The ledger is unreadable: the hook still exits 0, prints nothing, and notes the gap.
-	// The ledger is ledger.db (with its WAL files): move them aside and
-	// leave a corrupt database in their place.
 	ledgerDB, aside := filepath.Join(runtime, "ledger.db"), t.TempDir()
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.Rename(ledgerDB+suffix, filepath.Join(aside, "ledger.db"+suffix)); err != nil && !os.IsNotExist(err) {

@@ -273,8 +273,6 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	return result, nil
 }
 
-// ledger is the store this factory writes through: Store, else the SQLite
-// store when Dir holds ledger.db, else the file store at Dir.
 func (f *Factory) ledger() LedgerStore {
 	if f.Store != nil {
 		return f.Store
@@ -285,8 +283,6 @@ func (f *Factory) ledger() LedgerStore {
 	return &FileStore{Dir: f.Dir}
 }
 
-// openShared is this process's SQLite store for dir, or a store refusing
-// every operation with the reason it could not be opened.
 func openShared(dir string) LedgerStore {
 	s, err := sharedSQLite(dir)
 	if err != nil {
@@ -295,12 +291,6 @@ func openShared(dir string) LedgerStore {
 	return s
 }
 
-// moved reports whether a file store's ledger was imported into ledger.db
-// after the store was chosen: a process that waited on the lock through
-// the import continues on ledger.db. ledger.db alone decides it: an import
-// that stopped after installing ledger.db but before renaming state.json
-// leaves both, and the SQLite store then reports state.json stale (AC7)
-// instead of this process committing to the file and diverging from it.
 func moved(dir string) bool {
 	return hasSQLite(dir)
 }

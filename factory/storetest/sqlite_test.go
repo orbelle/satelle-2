@@ -10,7 +10,6 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-// SQLite is the harness of the SQLite store: ledger.db in a runtime.
 var SQLite = Harness{
 	Name: "sqlite",
 	New: func(t *testing.T) factory.LedgerStore {
@@ -59,8 +58,6 @@ var SQLite = Harness{
 	},
 }
 
-// rawSQL edits a store's ledger.db behind its back, as a person with the
-// sqlite3 shell would: the append-only triggers dropped first.
 func rawSQL(t *testing.T, store factory.LedgerStore, edit func(*sql.DB)) {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(store.(*factory.SQLiteStore).Dir, factory.LedgerDB))
@@ -76,18 +73,11 @@ func rawSQL(t *testing.T, store factory.LedgerStore, edit func(*sql.DB)) {
 	edit(db)
 }
 
-// AC2: the SQLite store passes self-17's store contract (and its retry on
-// a stale head).
-func TestSQLiteStoreContract(t *testing.T) { Contract(t, SQLite) }
+func TestAC2SQLiteStoreContract(t *testing.T) { Contract(t, SQLite) }
 
-// AC2: one command sequence against the file store and the SQLite store
-// commits byte-identical sealed states after every command, with the same
-// head and chain.
-func TestParityFileAndSQLite(t *testing.T) { Parity(t, File, SQLite) }
+func TestAC2ParityFileAndSQLite(t *testing.T) { Parity(t, File, SQLite) }
 
-// The SQLite store behind a cache, dropped before every command, against
-// the reference store: a cache hides no missing read.
-func TestParitySQLiteCachedAndMem(t *testing.T) {
+func TestAC2ParitySQLiteCachedAndMem(t *testing.T) {
 	cached := SQLite
 	cached.Name, cached.Cached = "sqlite-cached", true
 	Parity(t, cached, Mem)

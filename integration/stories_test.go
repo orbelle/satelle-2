@@ -251,9 +251,6 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "stories", "legacy.md"), story)
 	writeFile(t, filepath.Join(repo, "stories", "copy.md"), story)
 
-	// The first command imports state.json into ledger.db; the ledger it
-	// holds is the file's, unchanged by a refused duplicate. The file
-	// predates the integrity digest, which the import seals it with.
 	unsealed := func() string {
 		s, err := factory.ReadSnapshot(runtime)
 		if err != nil {
@@ -372,7 +369,18 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 	if s, err := factory.ReadSnapshot(runtime); err != nil || s.Items[id] == nil {
 		t.Fatalf("AC1: %s not raised: %v", id, err)
 	}
-	ledgerBytes := mustRead(t, filepath.Join(runtime, "state.json"))
+	ledger := func() string {
+		s, err := factory.ReadSnapshot(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ledgerBytes := ledger()
 
 	// AC2 and AC4: an id the ledger lacks, or a malformed one, exits 1 with
 	// the same message; neither the ledger nor the file changes.
@@ -387,7 +395,7 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 		if !strings.Contains(out, "ids are minted by Satelle") || !strings.Contains(out, "remove the id line") {
 			t.Fatalf("AC2/AC4 %q: %s", chosen, out)
 		}
-		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes || mustRead(t, path) != text {
+		if ledger() != ledgerBytes || mustRead(t, path) != text {
 			t.Fatalf("AC2/AC4 %q: a refused story was recorded or its file edited", chosen)
 		}
 	}
@@ -397,7 +405,7 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 	if out := c.expect(2, repo, "story", "new", again); !strings.Contains(out, "already raised") || !strings.Contains(out, id) || !strings.Contains(out, `"Minted"`) {
 		t.Fatalf("AC3: %s", out)
 	}
-	if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
+	if ledger() != ledgerBytes {
 		t.Fatal("AC3: a refused duplicate changed the ledger")
 	}
 

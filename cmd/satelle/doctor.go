@@ -94,9 +94,6 @@ func checkObservations(w io.Writer, s *factory.State) error {
 	return nil
 }
 
-// printLedger reports where this host's local ledger is kept: the store
-// kind, its size on disk, the head and the last sequence verified (AC8). A
-// joined checkout keeps a replica instead and prints nothing here.
 func printLedger(w io.Writer, dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -113,7 +110,6 @@ func printLedger(w io.Writer, dir string) error {
 	return nil
 }
 
-// humanBytes prints a size in bytes, KB or MB (powers of 1000).
 func humanBytes(n int64) string {
 	switch {
 	case n >= 1_000_000:

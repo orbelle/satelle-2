@@ -33,7 +33,6 @@ func (c *claudeRepo) satelleCode(args ...string) (int, string) {
 }
 
 // sto_dc54c163 AC1, AC5, AC7: under an applied policy the claude hooks'
-// would_refuse go to the hub's observation log, not the chain; satelle
 // status --observe lists them by observation ID, satelle classify ID tp|fp
 // classifies one, and satelle doctor verifies the log against its anchors,
 // reporting a line changed after an anchor as tampered and exiting non-zero.

@@ -60,7 +60,6 @@ func seedInterruption(t *testing.T, owned func(*testing.T, string) *factory.Fact
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The seeded volume holds the source's ledger at its head, as state.json.
 	seeded, err := factory.Open(filepath.Join(volume, "authority"))
 	if err != nil {
 		t.Fatal(err)

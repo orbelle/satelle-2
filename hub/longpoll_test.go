@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,17 +11,22 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-// AC10 (SQLite story): a long poll on the local hub wakes when a command
-// moves the head, whichever store holds the ledger; a SQLite ledger is
-// polled by its head row.
-func TestLongPollWakesOnACommit(t *testing.T) {
+func TestAC10LongPollWakesOnACommit(t *testing.T) {
 	stores(t, func(t *testing.T, owned func(*testing.T, string) *factory.Factory) {
 		f := owned(t, "owner")
 		token, err := AddToken(f, "owner", "owner")
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := httptest.NewServer(&Server{Factory: f})
+		hub := &Server{Factory: f}
+		arrived := make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/events" {
+				once.Do(func() { close(arrived) })
+			}
+			hub.ServeHTTP(w, r)
+		}))
 		defer srv.Close()
 		client, err := NewClient(srv.URL, token)
 		if err != nil {
@@ -30,7 +37,8 @@ func TestLongPollWakesOnACommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		go func() {
-			time.Sleep(400 * time.Millisecond)
+			<-arrived
+			time.Sleep(50 * time.Millisecond)
 			_ = f.AddPrincipal("owner", "ada", kernel.Principal{Roles: []string{"developer"}})
 		}()
 		start := time.Now()

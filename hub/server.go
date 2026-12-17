@@ -154,7 +154,6 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			// The store publishes by atomic rename. Avoid folding the same
 			// ledger for every idle waiter four times a second.
-			// A SQLite ledger is polled by its head row alone.
 			var last os.FileInfo
 			var lastMark string
 			for h.Changes == nil && after == s.Sequence && time.Now().Before(deadline) {

@@ -107,8 +107,6 @@ func ownedBy(t *testing.T, owner string) *factory.Factory {
 	return f
 }
 
-// sqliteOwnedBy is ownedBy in a factory runtime, whose ledger satelle keeps
-// in SQLite (ledger.db).
 func sqliteOwnedBy(t *testing.T, owner string) *factory.Factory {
 	t.Helper()
 	was := factory.SQLiteRuntimes
@@ -131,9 +129,6 @@ func sqliteOwnedBy(t *testing.T, owner string) *factory.Factory {
 	return f
 }
 
-// stores runs a seed test against a source factory in each store (AC8 of
-// the SQLite story: the seed import accepts a state.json rendered from
-// ledger.db).
 func stores(t *testing.T, test func(t *testing.T, owned func(*testing.T, string) *factory.Factory)) {
 	t.Run("file", func(t *testing.T) { test(t, ownedBy) })
 	t.Run("sqlite", func(t *testing.T) { test(t, sqliteOwnedBy) })
@@ -187,13 +182,11 @@ func TestClaimAwaitsOwner(t *testing.T) {
 func TestClaimSeedRules(t *testing.T) {
 	stores(t, func(t *testing.T, owned func(*testing.T, string) *factory.Factory) {
 		x := newClaim(t, false)
-		// The pending owner is not on the seeded ledger.
 		other := owned(t, "alice")
 		body, path := archive(t, other, "alice", false)
 		if code, rep := x.do("POST", path, "owner-token", body); code != 409 || !strings.Contains(rep.Error, `pending owner "bob"`) {
 			t.Errorf("AC3: a ledger not owned by the pending owner: %d %q", code, rep.Error)
 		}
-		// The pending owner is on it, but not with role owner.
 		f := owned(t, "alice")
 		if err := f.AddPrincipal("alice", "bob", kernel.Principal{Person: true, Roles: []string{"operator"}}); err != nil {
 			t.Fatal(err)
@@ -202,7 +195,6 @@ func TestClaimSeedRules(t *testing.T) {
 		if code, _ := x.do("POST", path, "owner-token", body); code != 409 {
 			t.Errorf("AC3: the pending owner without role owner: %d", code)
 		}
-		// A token file in the archive is refused without --token-files.
 		f = owned(t, "bob")
 		if _, err := AddToken(f, "bob", "bob"); err != nil {
 			t.Fatal(err)
@@ -214,7 +206,6 @@ func TestClaimSeedRules(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(x.volume, "authority")); !os.IsNotExist(err) {
 			t.Fatalf("a refused seed published authority/: %v", err)
 		}
-		// No tokens/: accepted.
 		body, path = archive(t, f, "bob", false)
 		if bytes.Contains(body, []byte("tokens/")) {
 			t.Fatal("AC3: the sign-in archive carries tokens/")
@@ -230,8 +221,6 @@ func TestClaimSeedRules(t *testing.T) {
 		if entries, _ := os.ReadDir(filepath.Join(x.volume, "authority", "tokens")); len(entries) != 0 {
 			t.Errorf("AC3: token files on the seeded volume: %v", entries)
 		}
-		// AC5: it never reopens: seed and init now reach the hub, which knows
-		// no such endpoint, and a new claim refuses the volume.
 		for _, p := range []string{"/v1/seed", InitPath} {
 			if code, _ := x.do("POST", p, "owner-token", []byte("{}")); code != 404 {
 				t.Errorf("AC5: %s after the seed: %d", p, code)

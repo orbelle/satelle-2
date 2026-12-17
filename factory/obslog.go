@@ -245,9 +245,6 @@ func (l obsLog) read(ops ...string) ([]ObsLine, error) {
 // needleOp is the bytes every line of operation op contains.
 func needleOp(op string) []byte { return []byte(`"op":` + strconv.Quote(op)) }
 
-// obsDir is the observation log's directory: under the runtime directory
-// of the file store or the SQLite store. A hosted store keeps hook
-// observations in the chain, as before the log (its own log is a later story).
 func (f *Factory) obsDir() string {
 	switch store := f.ledger().(type) {
 	case *FileStore:

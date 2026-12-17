@@ -126,9 +126,6 @@ func seedLimit(name string) int64 {
 }
 
 // export writes the seed archive: state.json, the blobs and, withTokens,
-// the token files, one of which must be actor's. state.json is the ledger
-// as the file store holds it, rendered from s when the factory keeps it in
-// SQLite.
 func export(w *tar.Writer, f *factory.Factory, s *factory.State, actor string, withTokens bool) error {
 	ownerToken := false
 	put := func(name string, data []byte) error {

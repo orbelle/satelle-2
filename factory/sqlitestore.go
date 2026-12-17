@@ -14,23 +14,13 @@ import (
 
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/ledger"
-	_ "modernc.org/sqlite" // pure Go: satelle builds with CGO_ENABLED=0
+	_ "modernc.org/sqlite"
 )
 
-// LedgerDB is the SQLite ledger of a factory runtime (SPEC 22.4 decision 6
-// as amended): the events, one per row, and the sealed state at their head
-// in one row, so that a command writes its events and the state, never the
-// whole history.
 const LedgerDB = "ledger.db"
 
-// sqliteLayout is the version of the tables below (PRAGMA user_version).
 const sqliteLayout = 1
 
-// The record is append-only (SPEC 22.4 decision 4): triggers refuse a
-// change or removal of an event, an event that does not continue the chain,
-// and any change of the head but a move to a higher sequence whose event
-// exists. meta keeps the hub ID and the ledger schema fixed and the last
-// sequence an open verified.
 const sqliteTables = `
 CREATE TABLE IF NOT EXISTS meta (
 	id       INTEGER PRIMARY KEY CHECK (id = 1),
@@ -83,21 +73,13 @@ CREATE TRIGGER IF NOT EXISTS meta_no_delete BEFORE DELETE ON meta
 BEGIN SELECT RAISE(ABORT, 'ledger: meta is never deleted'); END;
 `
 
-// SQLiteStore keeps a factory's ledger in Dir/ledger.db (AC1): WAL mode,
-// synchronous FULL and a busy timeout. A commit is a compare-and-append in
-// one transaction: BEGIN IMMEDIATE, the head row checked against the
-// expected head, the new events inserted, and the head row moved by an
-// UPDATE that names the expected sequence and hash and must touch one row.
 type SQLiteStore struct {
 	Dir string
 	db  *sql.DB
 }
 
-// errNoSQLiteLedger is LoadHead on a database holding no head yet.
 var errNoSQLiteLedger = errors.New("ledger.db: no ledger yet")
 
-// sqliteDSN opens path with the pragmas every connection runs. The busy
-// timeout lets BEGIN IMMEDIATE wait for another process's commit.
 func sqliteDSN(path string, wal bool) string {
 	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(FULL)&_pragma=foreign_keys(1)"
 	if wal {
@@ -106,16 +88,10 @@ func sqliteDSN(path string, wal bool) string {
 	return path + q
 }
 
-// OpenSQLite opens the SQLite ledger in dir, creating the database and its
-// tables when missing. A database holding a ledger is verified first (AC5):
-// the chain from meta's last verified sequence to the head and the head
-// row's seal and binding; a ledger that fails is refused, naming the first
-// bad sequence. A state.json beside it must be a prefix of it (AC7).
 func OpenSQLite(dir string) (*SQLiteStore, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	// The flock serialises transactions and the import; create its file.
 	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, err
@@ -141,12 +117,10 @@ func OpenSQLite(dir string) (*SQLiteStore, error) {
 	return s, nil
 }
 
-// Close releases the database.
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 func (s *SQLiteStore) path() string { return filepath.Join(s.Dir, LedgerDB) }
 
-// init creates the tables of a new database in one transaction.
 func (s *SQLiteStore) init() error {
 	var layout int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&layout); err != nil {
@@ -174,8 +148,6 @@ func createTables(c execer) error {
 	return err
 }
 
-// immediate runs fn in a BEGIN IMMEDIATE transaction on one connection: the
-// write lock is taken first, so the head it reads is the head it commits on.
 func (s *SQLiteStore) immediate(fn func(*sql.Conn) error) (err error) {
 	ctx := context.Background()
 	c, err := s.db.Conn(ctx)
@@ -200,7 +172,6 @@ func (s *SQLiteStore) immediate(fn func(*sql.Conn) error) (err error) {
 	return nil
 }
 
-// read runs fn in one read transaction, a consistent snapshot in WAL mode.
 func (s *SQLiteStore) read(fn func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -215,7 +186,6 @@ type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// headRow reads the head row; ok is false on a database with no ledger.
 func headRow(q querier) (head Head, state []byte, ok bool, err error) {
 	err = q.QueryRowContext(context.Background(), "SELECT seq, hash, state FROM head WHERE id = 1").Scan(&head.Seq, &head.Hash, &state)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -227,7 +197,6 @@ func headRow(q querier) (head Head, state []byte, ok bool, err error) {
 	return head, state, true, nil
 }
 
-// decodeState decodes a head row's sealed state as strictly as state.json.
 func decodeState(b []byte, head Head) (*State, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
@@ -244,7 +213,6 @@ func decodeState(b []byte, head Head) (*State, error) {
 	return &st, nil
 }
 
-// events reads the events after sequence after up to and including to.
 func events(q querier, after, to uint64) ([]Event, error) {
 	if to <= after {
 		return nil, nil
@@ -279,8 +247,6 @@ func events(q querier, after, to uint64) ([]Event, error) {
 	return out, nil
 }
 
-// decodeEvent takes an event from its canonical bytes, the record its hash
-// covers; the columns beside them are an index and must agree with them.
 func decodeEvent(col Event, canonical []byte) (Event, error) {
 	dec := json.NewDecoder(bytes.NewReader(canonical))
 	dec.DisallowUnknownFields()
@@ -289,8 +255,6 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, err)
 	}
 	e := env.Event(col.Hash)
-	// The hash covers the canonical form: bytes that decode to the same
-	// event in another encoding, or with anything after it, were rewritten.
 	if !bytes.Equal(canonical, e.Canonical()) {
 		return Event{}, fmt.Errorf("ledger: event %d: its stored bytes are not its canonical form: changed outside Satelle (tampering)", col.Sequence)
 	}
@@ -300,7 +264,6 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 	return e, nil
 }
 
-// LoadHead returns the head and the sealed state in the head row.
 func (s *SQLiteStore) LoadHead() (Head, *State, error) {
 	var head Head
 	var st *State
@@ -322,7 +285,6 @@ func (s *SQLiteStore) LoadHead() (Head, *State, error) {
 	return head, st, nil
 }
 
-// ReadEvents returns the events after sequence after, at most limit.
 func (s *SQLiteStore) ReadEvents(after uint64, limit int) ([]Event, error) {
 	var out []Event
 	err := s.read(func(tx *sql.Tx) error {
@@ -346,7 +308,6 @@ func (s *SQLiteStore) ReadEvents(after uint64, limit int) ([]Event, error) {
 	return out, err
 }
 
-// loadFull reads the head row and the chain to it in one read transaction.
 func (s *SQLiteStore) loadFull() (*State, Head, error) {
 	var st *State
 	var head Head
@@ -374,9 +335,6 @@ func (s *SQLiteStore) loadFull() (*State, Head, error) {
 	return st, head, nil
 }
 
-// Commit appends events after expected and moves the head row to the last
-// of them with state, in one transaction, only where the head row still
-// holds expected (AC3); otherwise it writes nothing and returns ErrStaleHead.
 func (s *SQLiteStore) Commit(expected Head, evs []Event, state *State) error {
 	if err := CheckCommit(expected, evs, state); err != nil {
 		return err
@@ -421,8 +379,6 @@ func (s *SQLiteStore) Commit(expected Head, evs []Event, state *State) error {
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return ErrStaleHead
 		}
-		// The chain to expected was verified and the new events chain onto
-		// it (CheckCommit), so a verified head moves with the commit.
 		_, err = c.ExecContext(ctx, "UPDATE meta SET verified = ? WHERE id = 1 AND verified = ?", next.Seq, expected.Seq)
 		return err
 	})
@@ -442,10 +398,6 @@ func insertEvents(c execer, evs []Event) error {
 	return nil
 }
 
-// exclusive holds the runtime's flock for a whole transaction, as the file
-// store does, and refuses a retired writer or a joined replica first. The
-// head compare in Commit is the guarantee; the lock stops two processes on
-// one host spending retries on one ledger.
 func (s *SQLiteStore) exclusive(fn func(LedgerStore) error) error {
 	return lockDir(s.Dir, false, func() error {
 		if err := writable(s.Dir); err != nil {
@@ -455,10 +407,6 @@ func (s *SQLiteStore) exclusive(fn func(LedgerStore) error) error {
 	})
 }
 
-// verifyOpen is the check an open makes (AC5): the events from meta's last
-// verified sequence to the head continue the chain, the head row names the
-// last of them, and its state holds the integrity digest bound to it. A
-// ledger that passes is recorded as verified to its head.
 func (s *SQLiteStore) verifyOpen() error {
 	var head Head
 	err := s.read(func(tx *sql.Tx) error {
@@ -512,16 +460,10 @@ func (s *SQLiteStore) verifyOpen() error {
 	if err != nil || head.Seq == 0 {
 		return err
 	}
-	// Recording progress is an optimisation for the next open: a read-only
-	// or busy database still serves a verified ledger.
 	_, _ = s.db.Exec("UPDATE meta SET verified = ? WHERE id = 1 AND verified < ?", head.Seq, head.Seq)
 	return nil
 }
 
-// checkStaleFile refuses a runtime holding both ledgers (AC7) unless the
-// chain in state.json is a prefix of ledger.db's: the same hub ID and the
-// same hash at state.json's head sequence. Then ledger.db is the ledger
-// and state.json is reported stale.
 func (s *SQLiteStore) checkStaleFile() error {
 	if _, err := os.Lstat(filepath.Join(s.Dir, "state.json")); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -560,7 +502,6 @@ func (s *SQLiteStore) checkStaleFile() error {
 	return nil
 }
 
-// headMark returns the head row's sequence and hash without the state.
 func (s *SQLiteStore) headMark() (Head, error) {
 	var head Head
 	err := s.db.QueryRow("SELECT seq, hash FROM head WHERE id = 1").Scan(&head.Seq, &head.Hash)
@@ -570,24 +511,15 @@ func (s *SQLiteStore) headMark() (Head, error) {
 	return head, err
 }
 
-// LedgerNotices receives the one-line notices of the SQLite store: an
-// import of state.json and a stale state.json beside ledger.db.
 var LedgerNotices io.Writer = os.Stderr
 
-// SQLiteRuntimes makes this process keep a factory runtime's ledger in
-// SQLite: init creates ledger.db, and Open imports a runtime's state.json
-// into it once (AC6). A runtime is a ledger directory with satelle.toml
-// beside it (.satelle/runtime). satelle sets it; satelle-dev leaves it off,
-// so a hosted volume keeps /data/authority/state.json (SPEC 22.4 decision 6).
 var SQLiteRuntimes bool
 
-// isRuntime reports whether dir is a factory runtime: satelle.toml beside it.
 func isRuntime(dir string) bool {
 	_, err := os.Stat(filepath.Join(filepath.Dir(filepath.Clean(dir)), "satelle.toml"))
 	return err == nil
 }
 
-// useSQLite reports whether a new ledger in dir is created in SQLite.
 func useSQLite(dir string) bool { return SQLiteRuntimes && isRuntime(dir) }
 
 var shared struct {
@@ -595,8 +527,6 @@ var shared struct {
 	stores map[string]*SQLiteStore
 }
 
-// sharedSQLite is this process's one handle on dir's ledger.db, opened and
-// verified once.
 func sharedSQLite(dir string) (*SQLiteStore, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -618,14 +548,11 @@ func sharedSQLite(dir string) (*SQLiteStore, error) {
 	return s, nil
 }
 
-// hasSQLite reports whether dir holds a SQLite ledger.
 func hasSQLite(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, LedgerDB))
 	return err == nil
 }
 
-// failedStore is a store that could not be opened: every operation answers
-// with why, so a damaged ledger refuses reads and writes.
 type failedStore struct{ err error }
 
 func (f failedStore) LoadHead() (Head, *State, error)         { return Head{}, nil, f.err }
@@ -634,8 +561,6 @@ func (f failedStore) Commit(Head, []Event, *State) error      { return f.err }
 func (f failedStore) exclusive(func(LedgerStore) error) error { return f.err }
 func (f failedStore) loadFull() (*State, Head, error)         { return nil, Head{}, f.err }
 
-// writable refuses a transaction on a retired writer or beside a joined
-// replica, whichever store holds the ledger.
 func writable(dir string) error {
 	f := &Factory{Dir: dir}
 	if target, err := f.RetiredTo(); err != nil {
@@ -643,20 +568,12 @@ func writable(dir string) error {
 	} else if target != "" {
 		return fmt.Errorf("local writer retired to %s; join the hub", target)
 	}
-	// Joining never converts an old local ledger into another authority.
-	// Legacy callers must not write a shadow history beside a replica.
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("joined replica: submit the command to the hub")
 	}
 	return nil
 }
 
-// importFileLedger moves a runtime's state.json into ledger.db once (AC6),
-// under the store lock: every event and the sealed state in one
-// transaction, into a database beside the runtime that only becomes
-// ledger.db once committed, after checking that the imported head equals
-// the file's. state.json is then renamed state.json.migrated. A crash
-// before the rename leaves no ledger.db, and the next open starts over.
 func importFileLedger(dir string) error {
 	if hasSQLite(dir) {
 		return nil
@@ -669,14 +586,14 @@ func importFileLedger(dir string) error {
 	}
 	return lockDir(dir, true, func() error {
 		if hasSQLite(dir) {
-			return nil // another process imported it while this one waited
+			return nil
 		}
 		st, head, err := NewFileStore(dir).loadFull()
 		if err != nil {
 			return err
 		}
 		if st.upgraded {
-			return nil // a schema 2 ledger is upgraded by its next write first
+			return nil
 		}
 		chain := st.Events
 		sealed := sealedState(st)
@@ -693,8 +610,6 @@ func importFileLedger(dir string) error {
 				return err
 			}
 		}
-		// A rollback journal, not WAL, so that the committed import is one
-		// file to rename; ledger.db switches to WAL when it is opened.
 		db, err := sql.Open("sqlite", sqliteDSN(tmp, false))
 		if err != nil {
 			return err
@@ -749,8 +664,6 @@ func importFileLedger(dir string) error {
 	})
 }
 
-// importHook runs inside the import transaction before it commits; tests
-// replace it to stand for a crash there.
 var importHook = func(*sql.Conn) error { return nil }
 
 func syncFile(path string) error {
@@ -762,8 +675,6 @@ func syncFile(path string) error {
 	return f.Sync()
 }
 
-// HasLedger reports whether dir holds a local ledger: ledger.db or
-// state.json.
 func HasLedger(dir string) (bool, error) {
 	for _, name := range []string{LedgerDB, "state.json"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
@@ -775,8 +686,6 @@ func HasLedger(dir string) (bool, error) {
 	return false, nil
 }
 
-// readSQLite reads the whole State in dir/ledger.db on its own connection,
-// without verifying it (ReadSnapshot).
 func readSQLite(dir string) (*State, error) {
 	db, err := sql.Open("sqlite", sqliteDSN(filepath.Join(dir, LedgerDB), false))
 	if err != nil {
@@ -805,17 +714,14 @@ func readSQLite(dir string) (*State, error) {
 	return st, nil
 }
 
-// LedgerInfo describes where a factory keeps its ledger (satelle doctor).
 type LedgerInfo struct {
-	Kind     string // "sqlite" or "file"
+	Kind     string
 	Path     string
-	Size     int64 // bytes on disk, the WAL included
+	Size     int64
 	Head     Head
-	Verified uint64 // the last sequence verified on open (the file store verifies all on load)
+	Verified uint64
 }
 
-// Describe reports the factory's ledger store (AC8): its kind, path, size,
-// head and last verified sequence.
 func (f *Factory) Describe() (LedgerInfo, error) {
 	switch store := f.ledger().(type) {
 	case *SQLiteStore:
@@ -849,10 +755,6 @@ func (f *Factory) Describe() (LedgerInfo, error) {
 	}
 }
 
-// StateFile is the ledger as state.json holds it, s being the verified
-// State at the head the caller loaded: the file itself for the file store,
-// else rendered from s, the chain and the sealed state in one document, as
-// the seed archive carries it (AC8).
 func (f *Factory) StateFile(s *State) ([]byte, error) {
 	if fs, ok := f.ledger().(*FileStore); ok {
 		if info, err := os.Lstat(fs.path()); err != nil {
@@ -868,9 +770,6 @@ func (f *Factory) StateFile(s *State) ([]byte, error) {
 	return json.Marshal(s)
 }
 
-// Mark is a cheap token that changes when the ledger's head moves: the head
-// row's sequence and hash, or the file's identity for state.json. A long
-// poll compares marks instead of loading the ledger.
 func (f *Factory) Mark() (string, error) {
 	switch store := f.ledger().(type) {
 	case *SQLiteStore:
@@ -888,8 +787,6 @@ func (f *Factory) Mark() (string, error) {
 	}
 }
 
-// StatePath is the path of state.json when the factory keeps its ledger in
-// the file store, else "".
 func (f *Factory) StatePath() string {
 	if fs, ok := f.ledger().(*FileStore); ok {
 		return fs.path()
