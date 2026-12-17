@@ -10,7 +10,11 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/blobstore"
+	"github.com/orbelle/satelle/v2/blobstore/s3store"
+	"github.com/orbelle/satelle/v2/blobstore/s3store/s3fake"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/intake"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
 )
 
@@ -125,5 +129,77 @@ func TestCommandBlobsAreTheFieldsThatNameBlobs_AC4(t *testing.T) {
 	}
 	if got := cmd.Blobs(); !slices.Equal(got, []string{a, b, c}) {
 		t.Fatalf("AC4: blobs %v", got)
+	}
+}
+
+const bucketURL = "https://fly.storage.tigris.dev/satelle-blobs"
+
+func bucketHub(t *testing.T, intakeCheck bool) (*Client, *factory.Factory, *s3fake.Fake) {
+	t.Helper()
+	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := AddToken(f, "owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := s3fake.New()
+	store := &s3store.Store{Client: bucket, Bucket: "satelle-blobs", Spool: t.TempDir()}
+	f.Blobs = blobstore.Indexed{Store: store, Index: &memIndex{rows: map[string]int64{}}, Factory: func() string { return "factory-a" }}
+	h := Server{Factory: f, CheckBlobs: true}
+	if intakeCheck {
+		h.Intake = intake.Run
+	}
+	s := httptest.NewTLSServer(h)
+	t.Cleanup(s.Close)
+	c, err := NewClient(s.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.http = s.Client()
+	return c, f, bucket
+}
+
+func TestPolicyApplyWithTheBucketUnreachableAnswers503WithoutTheBucketURL_AC5_AC7(t *testing.T) {
+	c, _, bucket := bucketHub(t, false)
+	ctx := context.Background()
+	tree, err := c.UploadPolicy(ctx, map[string][]byte{"satelle.toml": []byte("name='test'\n[members.self]\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket.Break(errors.New("operation error S3: GetObject, " + bucketURL + ": dial tcp: connection refused"))
+	_, err = c.Command(ctx, Command{Op: "policy.apply", Revision: strings.Repeat("a", 40), Branch: "main", Tree: tree})
+	var remote pool.RemoteError
+	if !errors.Is(err, ErrUnreachable) || !errors.As(err, &remote) || remote.StatusCode != 503 || remote.Message != ErrBlobStore.Error() {
+		t.Fatalf("AC7: policy.apply with the bucket unreachable: %v", err)
+	}
+	if strings.Contains(err.Error(), bucketURL) {
+		t.Fatalf("AC5: the reply carries the bucket URL: %v", err)
+	}
+}
+
+func TestIntakeWithTheBucketUnreachableWarnsWithoutTheBucketURL_AC5_AC7(t *testing.T) {
+	c, f, bucket := bucketHub(t, true)
+	ctx := context.Background()
+	flow := kernel.Flow{Name: "sample", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Mode: kernel.Enforce,
+		Stations: map[string]kernel.Station{"backlog": {Gates: []string{"probe"}, Next: "done"}, "done": {Terminal: true}}}
+	p := kernel.Process{Workflows: map[string]kernel.Flow{"sample": flow}}
+	p.Members = map[string]kernel.Member{"self": {}}
+	p.Gates = map[string]kernel.Gate{"probe": {Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "title", Op: "present"}}}}
+	load := func(kernel.Authority, string) (kernel.Process, string, error) { return p, strings.Repeat("1", 40), nil }
+	if _, err := f.ApplyPolicy("owner", "", load); err != nil {
+		t.Fatal(err)
+	}
+	bucket.Break(errors.New("operation error S3: PutObject, " + bucketURL + ": dial tcp: connection refused"))
+	rep, err := c.Command(ctx, Command{Op: "story.new", Story: &factory.StoryFile{Title: "evidence"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Result == nil || rep.Result.Item.Station == "" || rep.Result.Warning != ErrBlobStore.Error() {
+		t.Fatalf("AC7: story.new with the bucket unreachable: %+v", rep.Result)
+	}
+	if strings.Contains(rep.Result.Warning, bucketURL) {
+		t.Fatalf("AC5: the warning carries the bucket URL: %q", rep.Result.Warning)
 	}
 }

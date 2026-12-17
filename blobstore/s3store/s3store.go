@@ -83,7 +83,7 @@ func (s *Store) Put(ctx context.Context, body io.Reader, want string) (blobstore
 		IfNoneMatch:   aws.String("*"),
 	})
 	if err != nil && status(err) != http.StatusPreconditionFailed {
-		return blobstore.Blob{}, fmt.Errorf("put blob %s: %w", sp.Digest, err)
+		return blobstore.Blob{}, fmt.Errorf("put blob %s: %w: %w", sp.Digest, blobstore.ErrUnavailable, err)
 	}
 	return sp.Blob, nil
 }
@@ -97,7 +97,7 @@ func (s *Store) Open(ctx context.Context, digest string) (io.ReadCloser, error) 
 		return nil, blobstore.ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open blob %s: %w", digest, err)
+		return nil, fmt.Errorf("open blob %s: %w: %w", digest, blobstore.ErrUnavailable, err)
 	}
 	return out.Body, nil
 }
@@ -111,7 +111,7 @@ func (s *Store) Has(ctx context.Context, digest string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("look up blob %s: %w", digest, err)
+		return false, fmt.Errorf("look up blob %s: %w: %w", digest, blobstore.ErrUnavailable, err)
 	}
 	return true, nil
 }

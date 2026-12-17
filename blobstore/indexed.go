@@ -37,7 +37,7 @@ func (s Indexed) Put(ctx context.Context, body io.Reader, want string) (Blob, er
 		return Blob{}, err
 	}
 	if err := s.Index.Record(ctx, id, b); err != nil {
-		return Blob{}, fmt.Errorf("record blob %s: %w", b.Digest, err)
+		return Blob{}, fmt.Errorf("record blob %s: %w: %w", b.Digest, ErrUnavailable, err)
 	}
 	return b, nil
 }
@@ -61,5 +61,9 @@ func (s Indexed) Has(ctx context.Context, digest string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return s.Index.Recorded(ctx, id, digest)
+	ok, err := s.Index.Recorded(ctx, id, digest)
+	if err != nil {
+		return false, fmt.Errorf("look up blob %s: %w: %w", digest, ErrUnavailable, err)
+	}
+	return ok, nil
 }

@@ -20,6 +20,8 @@ var (
 	ErrMismatch = errors.New("blob digest mismatch")
 	ErrTooLarge = fmt.Errorf("blob over the %d MiB limit", MaxSize>>20)
 	ErrInvalid  = errors.New("invalid blob digest")
+
+	ErrUnavailable = errors.New("blob store unavailable")
 )
 
 type Blob struct {

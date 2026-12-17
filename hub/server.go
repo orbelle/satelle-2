@@ -42,7 +42,7 @@ type Server struct {
 	CheckBlobs bool
 }
 
-var ErrBlobStore = errors.New("blob store unavailable")
+var ErrBlobStore = blobstore.ErrUnavailable
 
 func checkBlobs(ctx context.Context, store blobstore.Store, c Command) (int, string) {
 	for _, sum := range c.Blobs() {
@@ -262,12 +262,18 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result, err = c.Apply(f, actor)
 		}
+		if errors.Is(err, blobstore.ErrUnavailable) {
+			respond(503, ErrBlobStore.Error())
+			return
+		}
 		if err != nil {
 			respond(409, err.Error())
 			return
 		}
 		if c.Op == "story.new" && result.Item.Station != "" && h.Intake != nil {
-			if err := h.Intake(r.Context(), h.Factory, result.ID); err != nil {
+			if err := h.Intake(r.Context(), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
+				result.Warning = ErrBlobStore.Error()
+			} else if err != nil {
 				result.Warning = err.Error()
 			}
 		}

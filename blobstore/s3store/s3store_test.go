@@ -61,11 +61,14 @@ func TestPutAnswersOtherStatusesAsErrors_AC7(t *testing.T) {
 	f := s3fake.New()
 	f.Fail = s3fake.Status(http.StatusServiceUnavailable)
 	s := &s3store.Store{Client: f, Bucket: "b", Spool: t.TempDir()}
-	if _, err := s.Put(context.Background(), strings.NewReader("x"), ""); err == nil {
-		t.Fatal("AC7: a 503 from the bucket was taken as stored")
+	if _, err := s.Put(context.Background(), strings.NewReader("x"), ""); !errors.Is(err, blobstore.ErrUnavailable) {
+		t.Fatalf("AC7: a 503 from the bucket was not taken as unavailable: %v", err)
 	}
-	if ok, err := s.Has(context.Background(), blobstore.Digest([]byte("x"))); ok || err == nil {
+	if ok, err := s.Has(context.Background(), blobstore.Digest([]byte("x"))); ok || !errors.Is(err, blobstore.ErrUnavailable) {
 		t.Fatalf("AC7: a 503 from the bucket was taken as an answer: %v %v", ok, err)
+	}
+	if _, err := s.Open(context.Background(), blobstore.Digest([]byte("x"))); !errors.Is(err, blobstore.ErrUnavailable) {
+		t.Fatalf("AC7: a 503 from the bucket was not taken as unavailable on open: %v", err)
 	}
 }
 
