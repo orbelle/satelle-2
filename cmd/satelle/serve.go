@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -76,6 +77,10 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	defer claim.Release()
+	host, err := policy.LoadHostSettings(control)
+	if err != nil {
+		return err
+	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
 		return serveJoined(ctx, dir, control, *once, *every, *tick)
 	}
@@ -102,6 +107,18 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
 		} else {
 			d.Reload.Claim = claim // the re-executed image keeps it
+		}
+	}
+	if host.Driver.Update == policy.UpdateRelease && !*once {
+		switch {
+		case !isRelease():
+			fmt.Printf("satelle serve: [driver] update = %q is ignored: this satelle (%s) is built from source, and a build from source is never replaced\n", policy.UpdateRelease, Version)
+		case d.Reload == nil:
+			fmt.Printf("satelle serve: [driver] update = %q is ignored: self-reload is unavailable, so serve could not restart into an update\n", policy.UpdateRelease)
+		default:
+			every := host.Driver.Every(driver.DefaultUpdateEvery)
+			d.SelfUpdate = &driver.SelfUpdate{Every: every, Update: func(ctx context.Context) (string, string, error) { return driverUpdate(ctx, bin) }}
+			fmt.Printf("satelle serve: [driver] update = %q: serve updates itself from the releases at %s between sweeps, looking every %s\n", policy.UpdateRelease, release.Base(), every)
 		}
 	}
 	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick}

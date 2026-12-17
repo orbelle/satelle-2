@@ -82,13 +82,15 @@ FORMAT (the release-train pack's workflow; the items it selects come from a work
     approved-prs      = { action = "select", select = { kind = "story", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
     merge-candidate   = { action = "merge", extract = "code", next = "integration-tests" }
     integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate", rounds = 3, next = "release" }
-    release           = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "done" }
+    release           = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "publish" }
+    publish           = { action = "run", command = "publish", rounds = 2, next = "done" }
     done              = { terminal = true }
 
     # .satelle/satelle.toml
     [members.self.commands]
     integration = "go test ./..."
     land = "sh {scripts}/land.sh {sha} {main} {remote}"
+    publish = "sh {scripts}/publish.sh {sha} {main}"
     [driver]
     git_name = "Satelle"                   # the driver's merge commits' author and committer (both or neither;
     git_email = "satelle@example.com"      # default Satelle <satelle@localhost>, never the host's git config)
@@ -127,6 +129,19 @@ A post-land command that rebuilds the executable satelle serve runs makes the ne
 re-executes itself: "binary" in [driver] reload, as an unset reload has by default (reload = ["binary"] also does,
 reload = [] does not; satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
 the build serve runs and whether the member's main is ahead of it.
+
+PUBLISH
+
+The pack's publish station is a post-land run station: each landed candidate publishes its landed commit as a
+release. Its command, sh {scripts}/publish.sh {sha} {main} [WORKFLOW], dispatches the forge's release workflow
+(default release.yml) with gh for {sha} on {main} (gh workflow run WORKFLOW --ref MAIN -f commit=SHA), finds the run
+the dispatch started (titled "Release SHA") and waits for it (gh run watch --exit-status). The workflow builds that
+commit, so the release carries the commit's own version as its tag (vMAJOR.MINOR.N: VERSIONS in satelle help start).
+gh missing, a dispatch that starts no run within 120s (SATELLE_PUBLISH_FIND_SECONDS) or a failed run exits non-zero:
+the failure is recorded on the candidate as a post-land failure, retried on a later sweep and, past rounds, holds the
+candidate at publish; the landing stands and its stories stay done. satelle unpark CANDIDATE publishes again. The
+candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
+Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
 LAND CONTRACT
 

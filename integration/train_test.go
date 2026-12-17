@@ -89,14 +89,16 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 		t.Fatal(err)
 	}
 	script, _ := fs.ReadFile(pack, "scripts/land.sh")
+	publish, _ := fs.ReadFile(pack, "scripts/publish.sh")
 	release, _ := fs.ReadFile(pack, "workflows/release.toml")
 	files := map[string]string{
-		".satelle/.gitignore": "runtime/\n*.local.toml\n",
+		".satelle/scripts/publish.sh": string(publish),
+		".satelle/.gitignore":         "runtime/\n*.local.toml\n",
 		".satelle/satelle.toml": fmt.Sprintf("name = \"app\"\nmode = \"observe\"\n[members.self]\norigin = %q\nmain = \"main\"\n"+
 			"[members.self.commands]\nintegration = \"sh check.sh\"\nland = %q\n%s", x.origin, land, commands),
 		".satelle/gates.toml":              "[gates]\nintegration = { kind = \"check\", command = \"integration\", timeout = \"5m\", mode = \"enforce\" }\n",
 		".satelle/workflows/delivery.toml": "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
-		".satelle/workflows/release.toml":  strings.Replace(string(release), "min = 1", fmt.Sprintf("min = %d", min), 1),
+		".satelle/workflows/release.toml":  strings.Replace(withoutPublish(t, string(release)), "min = 1", fmt.Sprintf("min = %d", min), 1),
 		".satelle/scripts/land.sh":         string(script),
 		"check.sh":                         trainCheck,
 		"README.md":                        "app\n",
@@ -117,6 +119,15 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 	git(t, x.root, "clone", "-q", x.origin, x.dev)
 	x.f = x.ledger(filepath.Join(x.repo, ".satelle", "runtime"))
 	return x
+}
+
+func withoutPublish(t *testing.T, release string) string {
+	t.Helper()
+	const landNext, publish = `rounds = 2, next = "publish" }`, "publish = { action = \"run\", command = \"publish\", rounds = 2, next = \"done\" }\n"
+	if !strings.Contains(release, landNext) || !strings.Contains(release, publish) {
+		t.Fatalf("the pack's release and publish stations changed: %s", release)
+	}
+	return strings.Replace(strings.Replace(release, publish, "", 1), landNext, `rounds = 2, next = "done" }`, 1)
 }
 
 // ledger makes an owned ledger in dir with the fixture's policy applied

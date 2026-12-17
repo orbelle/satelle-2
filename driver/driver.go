@@ -77,7 +77,8 @@ type Driver struct {
 	Train *Train
 	// Reload, when set, re-executes satelle serve in place between sweeps
 	// when the applied [driver] reload asks (reload.go).
-	Reload *Reloader
+	Reload     *Reloader
+	SelfUpdate *SelfUpdate
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
 	// SlotDir, when set, holds this driver's check and review slots
@@ -166,6 +167,7 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
+			d.selfUpdate(run)
 			if settings, ok := d.driverSettings(); ok {
 				if rl := d.Reload.due(settings, d.logf); rl != nil {
 					sessions, procs, err := d.reexec(ctx, rl, stop)

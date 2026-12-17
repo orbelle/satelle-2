@@ -128,7 +128,8 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe string
+	Probe  string
+	Update func() string
 }
 
 // Launch is a launched session's identity.
@@ -651,6 +652,11 @@ func (h *handler) context(full bool) string {
 		}
 	}
 	if full {
+		if h.Update != nil {
+			if notice := h.Update(); notice != "" {
+				line("%s", notice)
+			}
+		}
 		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
 	}
 	return b.String()

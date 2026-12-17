@@ -99,6 +99,7 @@ func hookCommand(args []string) (err error) {
 		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch: launchIdentity(),
 		Probe:  os.Getenv(agentcheck.ProbeEnv),
+		Update: func() string { return updateNotice(true) },
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
