@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
@@ -126,6 +127,8 @@ type Store struct {
 	Dir string // the auth/ directory of a file store; "" in Postgres
 	Now func() time.Time
 	b   backend
+
+	refreshing sync.Mutex
 }
 
 // backend keeps the records of a Store. Grants live in one of two buckets,
