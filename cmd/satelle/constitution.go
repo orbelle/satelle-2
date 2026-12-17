@@ -63,7 +63,9 @@ func constitutionControl(g globals) (control, dir string, err error) {
 
 // printConstitution writes the constitutions a session of member receives
 // at revision rev of control: the factory's, then the member's, each under a
-// heading naming its file. member "" or self is the factory's only.
+// heading naming its file. member "" or self is the factory's only. The
+// last line states the composed text's size in bytes and how many
+// constitution-overlap advisories the member's constitution draws.
 func printConstitution(w io.Writer, control, rev, member string) error {
 	p, err := policy.Load(control, rev)
 	if err != nil {
@@ -82,13 +84,31 @@ func printConstitution(w io.Writer, control, rev, member string) error {
 	if len(cs) == 0 || cs[0].Member != "" {
 		fmt.Fprintf(w, "(no .satelle/%s at the applied revision)\n\n", kernel.FactoryConstitution)
 	}
-	if _, err := io.WriteString(w, policy.Format(cs)); err != nil {
+	composed := policy.Format(cs)
+	if _, err := io.WriteString(w, composed); err != nil {
 		return err
 	}
-	if name := kernel.ConstitutionPath(member); name != kernel.FactoryConstitution {
+	name := kernel.ConstitutionPath(member)
+	if name != kernel.FactoryConstitution {
 		if _, ok := p.Constitutions[name]; !ok {
 			fmt.Fprintf(w, "\n(no .satelle/%s at the applied revision: member %s has only the factory's)\n", name, member)
 		}
 	}
-	return nil
+	overlaps := 0
+	for _, d := range p.ConstitutionOverlaps() {
+		if d.File == ".satelle/"+name {
+			overlaps++
+		}
+	}
+	_, err = fmt.Fprintf(w, "\nComposed: %d bytes, %d constitution-overlap advisories%s.\n", len(composed), overlaps, forMember(member))
+	return err
+}
+
+// forMember names the member a summary is for, or nothing for the
+// factory's own constitution.
+func forMember(member string) string {
+	if member == "" || member == "self" {
+		return " (the factory's constitution only)"
+	}
+	return " for member " + member
 }
