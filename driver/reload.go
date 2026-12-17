@@ -145,11 +145,11 @@ type Reloader struct {
 	// it is passed through exec, so the re-executed image keeps it.
 	Claim *ServeClaim
 
-	digest  string // the content this process runs
-	stamp   string // the file's stat stamp when last hashed
-	current string // the file's digest at that stamp
-	failed  string // the key of the replacement that last failed verification
-	restart *string
+	digest    string // the content this process runs
+	stamp     string // the file's stat stamp when last hashed
+	current   string // the file's digest at that stamp
+	failed    string // the key of the replacement that last failed verification
+	restart   *string
 	requested string
 
 	// refused is a build the service's guard rolled back: not tried again
