@@ -68,6 +68,13 @@ func (w *headWatch) active(s *factory.State) *ActiveFold {
 	return d.active
 }
 
+func (w *headWatch) activeIntegrity(s *factory.State) string {
+	if s.Seal == factory.SealVersion {
+		return s.Integrity
+	}
+	return w.active(s).State.Integrity
+}
+
 func (w *headWatch) integrity(s *factory.State, proto int) string {
 	if proto < 2 {
 		return w.sealOne(s).Integrity

@@ -225,6 +225,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 			}
 		}
+		if fold == FoldActive {
+			rep.Integrity = watch.activeIntegrity(s)
+		}
 		if after > s.Sequence {
 			respond(409, ErrDiverged.Error())
 			return

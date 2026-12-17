@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -226,6 +227,76 @@ func TestAC1AnActiveFoldThatDiffersFromItsSealIsRefused(t *testing.T) {
 		if err := rep.Active.Verify(rep.Position); err == nil {
 			t.Fatalf("AC1: an active fold with %s changed verifies", c.name)
 		}
+	}
+}
+
+func sealWithSealOne(t *testing.T, dir string) {
+	t.Helper()
+	s, err := factory.ReadSnapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range s.Events {
+		if e.Operation != factory.OpSeal {
+			continue
+		}
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+			t.Fatal(err)
+		}
+		delete(ev, "seal")
+		b, err := json.Marshal(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Events[i].Evidence = string(b)
+	}
+	ledger.Seal(s.Events)
+	one := factory.Resealed(s, 1)
+	b, err := json.Marshal(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAC1ASeal1HubServesTheActiveFoldAndItsIdlePollsUnderSeal2(t *testing.T) {
+	h := newFoldHub(t)
+	sealWithSealOne(t, h.x.Factory.Dir)
+	full := h.full(t)
+	if full.Seal != 0 || full.Manifest != nil {
+		t.Fatalf("AC1: the hub's ledger is sealed with seal %d", full.Seal)
+	}
+	rep := h.active(t)
+	a := rep.Active
+	if a == nil {
+		t.Fatal("AC1: the last page carries no active fold")
+	}
+	if err := a.Verify(rep.Position); err != nil {
+		t.Fatalf("AC1: the active fold of a seal 1 hub does not verify: %v", err)
+	}
+	if rep.Integrity != a.State.Integrity || rep.Integrity == full.Integrity {
+		t.Fatalf("AC1: the reply's integrity %s, the active fold's %s, the hub's seal 1 %s", rep.Integrity, a.State.Integrity, full.Integrity)
+	}
+	for _, wait := range []int{0, 1} {
+		idle, err := h.c.EventsFold(context.Background(), rep.Head.Seq, wait, FoldActive)
+		switch {
+		case err != nil:
+			t.Fatalf("AC1: idle poll with wait %d: %v", wait, err)
+		case idle.Active != nil || len(idle.Events) != 0 || idle.Position != rep.Position:
+			t.Fatalf("AC1: idle poll with wait %d moved: %+v", wait, idle.Position)
+		case idle.Integrity != a.State.Integrity:
+			t.Fatalf("AC1: idle poll with wait %d carries integrity %s, the active fold %s", wait, idle.Integrity, a.State.Integrity)
+		}
+	}
+	whole, err := h.c.EventsFold(context.Background(), 0, 0, FoldFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Integrity != full.Integrity || whole.State == nil || whole.State.Integrity != full.Integrity {
+		t.Fatalf("AC1: a full pull of a seal 1 hub carries integrity %s, the hub %s", whole.Integrity, full.Integrity)
 	}
 }
 
