@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 // parkCommand is satelle park ITEM [--why TEXT] and satelle unpark ITEM
@@ -34,7 +37,7 @@ func parkCommand(park bool, args []string, g globals) error {
 	if item == "" {
 		return errors.New(use)
 	}
-	dir, _, err := ledgerPaths(g.dir)
+	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
 	}
@@ -42,14 +45,20 @@ func parkCommand(park bool, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	var r factory.Result
 	if park {
 		err = f.Park(actor, item, why)
 	} else {
-		err = f.Unpark(actor, item, why)
+		r, err = f.UnparkItem(actor, item, why)
 	}
 	if err != nil {
 		return refused(err)
 	}
 	fmt.Printf("%s %sed by %s\n", item, name, actor)
+	printInboxOutcome(r.Item)
+	if r.Item != nil && r.Item.Station != "" {
+		fmt.Printf("%s placed at %s\n", item, r.Item.Station)
+		runLocalIntake(context.Background(), f, project, item)
+	}
 	return nil
 }

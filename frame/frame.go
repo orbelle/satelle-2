@@ -147,16 +147,26 @@ type Driver struct {
 // can show a large backlog as totals rather than rows. Held excludes parked
 // items: a parked hold is a person's choice, not a call for attention.
 type Counts struct {
-	Running   int `json:"running"`
-	Gates     int `json:"gates"`
-	Waiting   int `json:"waiting"`
-	Held      int `json:"held"`
-	Approvals int `json:"approvals"`
-	Parked    int `json:"parked"`
-	Queued    int `json:"queued"`
-	Done      int `json:"done"`
-	Cancelled int `json:"cancelled"`
+	Running   int    `json:"running"`
+	Gates     int    `json:"gates"`
+	Waiting   int    `json:"waiting"`
+	Held      int    `json:"held"`
+	Approvals int    `json:"approvals"`
+	Parked    int    `json:"parked"`
+	Queued    int    `json:"queued"`
+	Done      int    `json:"done"`
+	Cancelled int    `json:"cancelled"`
+	Inbox     *Inbox `json:"inbox,omitempty"`
 }
+
+type Inbox struct {
+	Submitted int `json:"submitted"`
+	Returned  int `json:"returned"`
+	Parked    int `json:"parked"`
+	Held      int `json:"held"`
+}
+
+func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held }
 
 type Hub struct {
 	OK    bool  `json:"ok"`
@@ -194,10 +204,13 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold      *Hold   `json:"hold,omitempty"`
-	Candidate string  `json:"candidate,omitempty"` // the unfinished candidate carrying it
-	Queue     string  `json:"queue,omitempty"`
-	Events    []Event `json:"events,omitempty"`
+	Hold      *Hold    `json:"hold,omitempty"`
+	Inbox     string   `json:"inbox,omitempty"`
+	Revision  int      `json:"revision,omitempty"`
+	Findings  []string `json:"findings,omitempty"`
+	Candidate string   `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue     string   `json:"queue,omitempty"`
+	Events    []Event  `json:"events,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -458,7 +471,22 @@ func Build(s *factory.State, set Settings) Frame {
 // Count tallies stories by state; held splits into parked and the rest.
 func Count(stories []Story, approvals int) Counts {
 	c := Counts{Approvals: approvals}
+	var inbox Inbox
 	for _, st := range stories {
+		switch st.Inbox {
+		case factory.InboxSubmitted:
+			inbox.Submitted++
+			continue
+		case factory.InboxReturned:
+			inbox.Returned++
+			continue
+		case factory.Parked:
+			inbox.Parked++
+			continue
+		case factory.InboxHeld:
+			inbox.Held++
+			continue
+		}
 		switch st.State {
 		case "running":
 			c.Running++
@@ -479,6 +507,9 @@ func Count(stories []Story, approvals int) Counts {
 		default:
 			c.Queued++
 		}
+	}
+	if inbox.Total() > 0 {
+		c.Inbox = &inbox
 	}
 	return c
 }
@@ -702,6 +733,12 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			}
 		}
 	}
+	if it.InInbox() {
+		st.Inbox, st.Revision = it.InboxState(), it.InboxRevision()
+	}
+	if it.Returned != nil && !it.Done && !it.Cancelled {
+		st.Findings = factory.InboxFindingLines(it.Returned)
+	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo
 		if st.Title == "" {
@@ -723,7 +760,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	case it.Hold != nil:
 		st.State, st.Obligation = "held", it.Hold.Obligation
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
-			Recovery: it.Hold.Recovery}
+			Recovery: factory.HoldRecovery(it)}
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 		st.State = "running"
 		c := claims[it.ID]

@@ -214,6 +214,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if c.Op == factory.OpStoryRevise && !s.Authority[actor].Person {
+			respond(403, fmt.Sprintf("principal %q is not a person: story revise needs a person's sign-in with role intake or operator", actor))
+			return
+		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
 			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
@@ -290,7 +294,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(409, err.Error())
 			return
 		}
-		if c.Op == "story.new" && result.Item.Station != "" && h.Intake != nil {
+		if placesStory(c.Op) && result.Item != nil && result.Item.Station != "" && h.Intake != nil {
 			if err := h.Intake(r.Context(), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
 				result.Warning = ErrBlobStore.Error()
 			} else if err != nil {
@@ -352,4 +356,8 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(200, "")
+}
+
+func placesStory(op string) bool {
+	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark
 }
