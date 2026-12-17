@@ -357,6 +357,9 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 		if err := s.trainDriver(actor); err != nil {
 			return err
 		}
+		if s.Pending != nil {
+			return fmt.Errorf("%w: %s; no candidate opens until it is applied", ErrApplyPending, short(s.Pending.Revision))
+		}
 		flow, ok := s.Policy.Workflow(workflow)
 		if !ok || !IsTrain(flow) {
 			return fmt.Errorf("workflow %q is not a train (its start station must select)", workflow)
