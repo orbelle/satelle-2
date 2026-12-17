@@ -28,9 +28,16 @@ Code Mode, print no decision in either mode: a printed allow would bypass the ha
 
 PROMOTION. A harness moves to enforce by a process story whose revision sets its mode (SPEC 10.2). satelle validate,
 and so satelle policy apply, refuse that revision until the ledger holds that harness's observe evidence: at least
-10 runs over 3 items, every would-refuse classified (satelle classify EVENT tp|fp) and no false positive among the
+10 runs over 3 items, every would-refuse classified (satelle classify EVENT|OBSERVATION tp|fp) and no false positive among the
 last 10 would-refuse events. The error names each shortfall with its count. satelle status --observe shows the
 evidence. A harness already enforcing under the applied policy is not asked again; demotion is also a process story.
+
+OBSERVATION LOG. What the hooks record (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the
+hub's observation log, .satelle/runtime/observations/log.jsonl, one JSON line each chained by the hash of the line
+before; it never rewrites the ledger. An enforce refusal on a bound item is still a ledger event on that item. The
+hub's next command anchors the log in the ledger (observe.anchor) once the last anchor is 15 minutes old or 500 lines
+behind; satelle doctor reports a line changed after its anchor as tampered and exits non-zero. satelle status
+--observe and promotion read the ledger and the log alike; replicas do not pull the log, so read it on the hub host.
 
 ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes enforce behave as observe until its
 window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.

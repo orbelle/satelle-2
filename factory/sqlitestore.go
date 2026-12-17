@@ -798,7 +798,11 @@ func readSQLite(dir string) (*State, error) {
 		st.Events, err = events(tx, 0, h.Seq)
 		return err
 	})
-	return st, err
+	if err != nil {
+		return nil, err
+	}
+	st.obsDir = filepath.Join(dir, "observations")
+	return st, nil
 }
 
 // LedgerInfo describes where a factory keeps its ledger (satelle doctor).

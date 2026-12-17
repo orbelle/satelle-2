@@ -110,10 +110,15 @@ func (c *claudeRepo) events(op string) []factory.Event {
 	if err != nil {
 		c.t.Fatal(err)
 	}
+	// Hook observations are in the observation log, the rest in the chain.
+	obs, err := s.Observations()
+	if err != nil {
+		c.t.Fatal(err)
+	}
 	var out []factory.Event
-	for _, e := range s.Events {
+	for _, e := range obs {
 		if e.Operation == op {
-			out = append(out, e)
+			out = append(out, e.Event)
 		}
 	}
 	return out
@@ -156,8 +161,14 @@ func TestClaudeHookBlankInstallEndToEnd(t *testing.T) {
 	if n := len(c.events("would_refuse")); n != 0 {
 		t.Fatalf("blank install: %d would_refuse", n)
 	}
-	if st := c.satelle(nil, "status", "--raw"); !strings.Contains(st, "session.seen") {
-		t.Fatal("status does not show the recorded session")
+	// session.seen is in the observation log, not the raw ledger state; a
+	// blank install's frame lists the session (sto_dc54c163 AC8).
+	if st := c.satelle(nil, "status", "--raw"); strings.Contains(st, "session.seen") {
+		t.Fatal("session.seen is in the ledger's chain")
+	}
+	var fr struct{ Sessions []string }
+	if err := json.Unmarshal([]byte(c.satelle(nil, "status", "--json")), &fr); err != nil || len(fr.Sessions) != 1 || fr.Sessions[0] != "sess-fixture-1" {
+		t.Fatalf("status does not show the recorded session: %+v %v", fr, err)
 	}
 	// uninstall leaves the repository as it was
 	c.satelle(nil, "uninstall", "--harness", "claude")

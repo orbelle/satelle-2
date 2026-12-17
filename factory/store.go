@@ -398,6 +398,7 @@ func Open(dir string) (*Factory, error) {
 // ReadSnapshot reads the whole State at the head of the ledger in dir,
 // its chain included, from ledger.db when dir holds one, else state.json,
 // without verifying it. It is os.ErrNotExist when dir holds no ledger.
+// The state it returns folds the observation log beside the ledger.
 func ReadSnapshot(dir string) (*State, error) {
 	if hasSQLite(dir) {
 		return readSQLite(dir)
@@ -423,6 +424,7 @@ func ReadStateFile(dir string) (*State, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return nil, errors.New("state.json: trailing data")
 	}
+	s.obsDir = filepath.Join(dir, "observations")
 	return &s, nil
 }
 
@@ -431,7 +433,7 @@ func ReadStateFile(dir string) (*State, error) {
 // It reads through the factory's store: the full State at its head.
 func (f *Factory) Snapshot() (*State, error) {
 	s, _, err := loadFull(f.ledger())
-	return s, err
+	return f.attach(s), err
 }
 
 func validateState(s *State) error {
@@ -578,6 +580,9 @@ func (f *Factory) update(fn func(*State) error) error {
 	store := f.ledger()
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
+	}
+	if x, ok := store.(Serialized); ok {
+		return x.Serialize(func() error { return f.transact(store, fn) })
 	}
 	return f.transact(store, fn)
 }
