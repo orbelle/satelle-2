@@ -20,7 +20,10 @@ import (
 // writes the ID back into FILE's front matter. The actor is -actor when
 // given, else the principal mapped to this OS user. project is the .satelle
 // directory whose satelle.toml declares the members ("" for a bare ledger).
-func storyNew(ctx context.Context, dir, project, actor, path string) error {
+// superseding names the open story this one replaces ("" none). At the
+// applied limit on open work an agent's story is not raised: the deferral is
+// recorded and the file is left as it is (SPEC 5).
+func storyNew(ctx context.Context, dir, project, actor, path, superseding string) error {
 	var data []byte
 	var info os.FileInfo
 	var err error
@@ -40,6 +43,7 @@ func storyNew(ctx context.Context, dir, project, actor, path string) error {
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
 	st.Source = storySource(project, path)
+	st.Superseding = superseding
 	f, actor, err := openLedger(dir, actor)
 	if err != nil {
 		return err
