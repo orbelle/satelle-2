@@ -124,6 +124,7 @@ type EvidenceRow struct {
 
 type ItemView struct {
 	Slug, Home, Stories, Events string
+	RequestBase                 string
 	frame.Item
 	Steps                    []RouteStep
 	BranchHref, RevisionHref string
@@ -149,6 +150,7 @@ func render(src, href string) Rendered {
 
 func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	v := ItemView{Slug: slug, Home: FactoryPath(slug), Stories: StoriesPath(slug), Events: ItemPath(slug, it.ID) + "/events",
+		RequestBase: FactoryPath(slug) + "/requests/",
 		Item: it, Seq: seq, Head: head}
 	v.IntentText = render(it.Intent, ItemPath(slug, it.ID)+"/intent")
 	v.BodyText = render(it.Body, ItemPath(slug, it.ID)+"/body")
@@ -239,7 +241,7 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{if .Requests}}<table>
 <thead><tr><th>Request</th><th>Kind</th><th>Question</th><th>Options</th><th>Screening</th><th>Status</th><th>Answer</th><th>Answered by</th></tr></thead>
 <tbody>
-{{range .Requests}}<tr><td>{{.ID}}</td><td>{{.Kind}}</td><td>{{.Question}}</td><td>{{range $i, $o := .Choices}}{{if $i}}; {{end}}{{$o.ID}}{{if $o.Label}} ({{$o.Label}}){{end}}{{else}}-{{end}}</td><td>{{if .Verdict}}{{.Verdict}}{{if .Screener}} by {{.Screener}}{{end}}{{else if .Unscreened}}unscreened{{else}}-{{end}}</td><td>{{.Status}}</td><td>{{or .Answer "-"}}</td><td>{{or .AnsweredBy "-"}}</td></tr>
+{{range .Requests}}<tr><td><a href="{{$.RequestBase}}{{.ID}}">{{.ID}}</a></td><td>{{.Kind}}</td><td>{{.Question}}</td><td>{{range $i, $o := .Choices}}{{if $i}}; {{end}}{{$o.ID}}{{if $o.Label}} ({{$o.Label}}){{end}}{{else}}-{{end}}</td><td>{{if .Verdict}}{{.Verdict}}{{if .Screener}} by {{.Screener}}{{end}}{{else if .Unscreened}}unscreened{{else}}-{{end}}</td><td>{{.Status}}</td><td>{{or .Answer "-"}}</td><td>{{or .AnsweredBy "-"}}</td></tr>
 {{end}}</tbody>
 </table>
 {{else}}<p>No requests raised on this item.</p>

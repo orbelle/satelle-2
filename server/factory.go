@@ -50,6 +50,7 @@ func Slug(name string) string {
 }
 
 type factoryPages struct {
+	cmd    hub.Server
 	signIn *auth.SignIn
 	store  *auth.Store
 	hub    hub.Server
@@ -210,8 +211,18 @@ func roles(p kernel.Principal) string {
 
 func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !getOnly(w, r) {
+	_, wanted, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, web.FactoriesPath+"/"), "/")
+	posted := r.Method == http.MethodPost && actionPage(wanted)
+	if !posted && !getOnly(w, r) {
 		return
+	}
+	var browser auth.Browser
+	if posted {
+		b, ok := p.signIn.Posted(w, r, "web action", MaxActionForm)
+		if !ok {
+			return
+		}
+		browser = b
 	}
 	slug, s, cause, stale, err := p.resolveStale()
 	if stale != nil && !servesStale(r.URL.Path) {
@@ -225,12 +236,15 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "factory "+cause+": "+web.NextStep(cause), http.StatusServiceUnavailable)
 		return
 	}
-	account, signedIn := p.signIn.Account(r)
-	if !signedIn {
-		http.Redirect(w, r, auth.SignInFor(auth.ReturnPath(r.URL.RequestURI())), http.StatusFound)
-		return
+	if !posted {
+		b, signedIn := p.signIn.Browser(r)
+		if !signedIn {
+			http.Redirect(w, r, auth.SignInFor(auth.ReturnPath(r.URL.RequestURI())), http.StatusFound)
+			return
+		}
+		browser = b
 	}
-	principal, ok, err := p.member(account, s)
+	principal, ok, err := p.member(browser.Account, s)
 	if err != nil {
 		p.unavailable(w, err)
 		return
@@ -259,7 +273,13 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.verifyNow(w, r, slug, s, stale)
 	case "ledger.jsonl":
 		p.export(w, r, s)
+	case "stories/new":
+		p.newStory(w, r, slug, s, principal, browser)
 	default:
+		if id, ok := strings.CutPrefix(page, "requests/"); ok && id != "" && !strings.Contains(id, "/") {
+			p.request(w, r, slug, s, principal, browser, id)
+			return
+		}
 		if name, ok := strings.CutPrefix(page, "blobs/"); ok {
 			p.blob(w, r, s, name)
 			return

@@ -220,7 +220,7 @@ func TestItemPageShowsRequestsAC3(t *testing.T) {
 	x := itemVolume(t, 0)
 	e := newEnv(t, x.data, nil)
 	_, body := e.get(itemPath(x.story), nil, e.session(bob))
-	want := "<tr><td>" + requestID + "</td><td>decision</td><td>Ship the item page?</td><td>yes (Ship); no (Hold)</td>" +
+	want := "<tr><td><a href=\"/f/satelle-2-factory/requests/" + requestID + "\">" + requestID + "</a></td><td>decision</td><td>Ship the item page?</td><td>yes (Ship); no (Hold)</td>" +
 		"<td>needs-person by gemini</td><td>answered</td><td>yes</td><td>bob</td></tr>"
 	if !strings.Contains(html.UnescapeString(body), want) {
 		t.Errorf("AC3: the item page lacks the request row %q:\n%s", want, body)
