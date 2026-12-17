@@ -108,9 +108,18 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header}
+	var lines []string
+	if f.Invalid != nil {
+		for _, line := range f.Invalid.Lines() {
+			lines = append(lines, wrap(line, width)...)
+		}
+	}
+	lines = append(lines, header)
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
+		if f.Driver.ReloadHold != "" {
+			lines = append(lines, wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)
+		}
 	}
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
@@ -271,6 +280,12 @@ func flowLines(fl frame.Flow) []string {
 			what += " \"" + d.Title + "\""
 		}
 		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	if len(fl.Flakes) > 0 {
+		out = append(out, fmt.Sprintf("flaky tests over %s (failed, then passed alone):", fl.Window))
+	}
+	for _, t := range fl.Flakes {
+		out = append(out, fmt.Sprintf("  %d  %s %s (%s)", t.Count, t.Package, t.Test, t.Gate))
 	}
 	return out
 }

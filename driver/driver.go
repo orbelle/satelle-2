@@ -77,7 +77,8 @@ type Driver struct {
 	Train *Train
 	// Reload, when set, re-executes satelle serve in place between sweeps
 	// when the applied [driver] reload asks (reload.go).
-	Reload *Reloader
+	Reload     *Reloader
+	SelfUpdate *SelfUpdate
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
 	// Hub reports whether the hub can be reached (default: the local
@@ -115,6 +116,7 @@ type Driver struct {
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
 	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
+	revision      string
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
@@ -196,7 +198,14 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
-				if rl := d.Reload.due(settings, d.logf); rl != nil && d.mayReexec() {
+				d.Reload.revision = d.appliedRevision()
+				if d.Reload.OnHold == nil {
+					d.Reload.OnHold = d.recordReloadHold
+				}
+				if d.window() == nil {
+					d.selfUpdate(run)
+				}
+				if rl := d.reloadDue(ctx, settings); rl != nil && d.mayReexec() {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)
@@ -442,6 +451,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.setAppliedRevision(s.Policy.Revision)
 	d.dropFinishedStoryFiles(s)
 	// A drain or a stop may arrive at any point of the sweep: every place
 	// that starts work (the item loop, a dispatch, a review, the train
@@ -1172,6 +1182,10 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if err != nil {
 		return fateExpired
 	}
+	return fateOf(s, id, epoch)
+}
+
+func fateOf(s *factory.State, id string, epoch uint64) fate {
 	it := s.Items[id]
 	if it == nil {
 		return fateTaken
@@ -1182,8 +1196,9 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if it.Lease != nil {
 		return fateTaken
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		if e := s.Events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
 			return fateTaken
 		}
 	}

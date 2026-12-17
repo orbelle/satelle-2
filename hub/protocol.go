@@ -34,16 +34,18 @@ type Position struct {
 }
 
 func At(s *factory.State) Position {
-	seq, hash := ledger.Head(s.Events)
+	seq, hash := s.Head()
 	return Position{s.HubID, Head{seq, hash}}
 }
 
-// Check refuses a base that is not on s's chain. It reads s.Events, so it
-// needs the whole chain to s's head (factory.Load); a base beyond the events
-// s holds is refused, never indexed.
 func (p Position) Check(s *factory.State) error {
-	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq > uint64(len(s.Events)) ||
-		p.Head.Seq == 0 && p.Head.Hash != "" || p.Head.Seq > 0 && s.Events[p.Head.Seq-1].Hash != p.Head.Hash {
+	if p.Hub != s.HubID || p.Head.Seq > s.Sequence || p.Head.Seq == 0 && p.Head.Hash != "" {
+		return ErrDiverged
+	}
+	if p.Head.Seq == 0 {
+		return nil
+	}
+	if row, ok := s.IndexAt(p.Head.Seq); !ok || row.Hash != p.Head.Hash {
 		return ErrDiverged
 	}
 	return nil
@@ -170,7 +172,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		r.Result, err = f.ReviseStory(actor, *c.Story, c.Evidence)
 	case "story.done":
-		err = f.RecordDone(actor, id, c.Revision)
+		r.Item, err = f.RecordDone(actor, id, c.Revision)
 	case factory.OpStoryClose:
 		err = f.CloseStory(actor, id, c.Revision, c.Evidence)
 	case factory.OpStoryCancel:
@@ -297,6 +299,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("hub retire names the seeded head")
 		}
 		err = f.RetireHosted(actor, c.Seeded.Hub, factory.Head{Seq: c.Seeded.Head.Seq, Hash: c.Seeded.Head.Hash}, c.Host)
+	case factory.OpTrainCleaned:
+		err = f.TrainCleaned(actor, id)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

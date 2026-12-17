@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -17,23 +18,28 @@ type releaseOptions struct {
 	Root string // repository root: .version, scripts/install.sh, ./cmd/satelle and its Git history
 	Out  string // output directory; created, and must not hold an earlier build
 	Only string // GOOS/GOARCH to build alone (local checks); empty builds every platform
+	Main string
 }
 
-// buildRelease checks the version and its tag first, so a version that is
-// not raised fails before anything is built, then builds one stamped binary
-// per platform, adds install.sh and writes SHA256SUMS over every asset. It
-// returns the tag the release will carry.
 func buildRelease(o releaseOptions) (string, error) {
 	dot, err := os.ReadFile(filepath.Join(o.Root, ".version"))
 	if err != nil {
 		return "", err
 	}
-	version, err := release.Version(dot)
+	line, err := release.ReadLine(dot)
 	if err != nil {
 		return "", err
 	}
+	stamp, err := release.Describe(o.Root, line, o.Main)
+	if err != nil {
+		return "", err
+	}
+	if !stamp.OnMain {
+		return "", fmt.Errorf("commit %.12s is not a landing of main (not on the first-parent history of %s): only a commit of main is published", stamp.Commit, cmp.Or(stamp.Main, "main"))
+	}
+	version := stamp.Version
 	tag := release.Tag(version)
-	if err := release.CheckTag(o.Root, tag); err != nil {
+	if err := release.CheckTag(o.Root, tag, stamp.Commit); err != nil {
 		return "", err
 	}
 	platforms := release.Platforms
@@ -47,10 +53,6 @@ func buildRelease(o releaseOptions) (string, error) {
 		if platforms == nil {
 			return "", fmt.Errorf("-only %s is not a release platform", o.Only)
 		}
-	}
-	commit, err := exec.Command("git", "-C", o.Root, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return "", fmt.Errorf("reading the commit: %w", err)
 	}
 	if entries, err := os.ReadDir(o.Out); err == nil && len(entries) > 0 {
 		return "", fmt.Errorf("%s is not empty: remove the earlier build first", o.Out)
@@ -68,7 +70,7 @@ func buildRelease(o releaseOptions) (string, error) {
 		fmt.Fprintln(os.Stderr, "Building", name, version)
 		path := filepath.Join(out, name)
 		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false",
-			"-ldflags", release.LDFlags(version, strings.TrimSpace(string(commit))), "-o", path, "./cmd/satelle")
+			"-ldflags", release.LDFlags(version, stamp.Commit), "-o", path, "./cmd/satelle")
 		cmd.Dir = o.Root
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+p.OS, "GOARCH="+p.Arch)
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -117,4 +119,23 @@ func copyFile(from, to string, mode os.FileMode) error {
 		return err
 	}
 	return os.Chmod(to, mode)
+}
+
+func buildVersion(root, main string) string {
+	dot, err := os.ReadFile(filepath.Join(root, ".version"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dist -version:", err)
+		return "0.0.0-dev"
+	}
+	line, err := release.ReadLine(dot)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dist -version:", err)
+		return "0.0.0-dev"
+	}
+	stamp, err := release.Describe(root, line, main)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dist -version: %v; building as %d.%d.0-dev\n", err, line.Major, line.Minor)
+		return fmt.Sprintf("%d.%d.0-dev", line.Major, line.Minor)
+	}
+	return stamp.Version
 }

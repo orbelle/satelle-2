@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,11 +25,18 @@ func validateCommand(args []string) error {
 	flags := flag.NewFlagSet("validate", flag.ContinueOnError)
 	rev := flags.String("rev", "", "Git commit or ref (default: working tree)")
 	plan := flags.Bool("plan", false, "show each station's scope, commands, permissions and gates")
+	asJSON := flags.Bool("json", false, "print the diagnostics as JSON (exit 2 on an error)")
+	candidate := flags.String("candidate", "", "check that the satelle binary at PATH reports no error on the applied policy that this build does not")
+	control := flags.String("control", "", "with --candidate, the control checkout (default SATELLE_CONTROL, else the checkout of the working directory)")
+	base := flags.String("base", "", "with --candidate, the base revision whose merged stories are named (default SATELLE_BASE)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 {
-		return errors.New("usage: satelle validate [--rev REV] [--plan]")
+	if flags.NArg() != 0 || *candidate != "" && (*plan || *asJSON) || *candidate == "" && (*control != "" || *base != "") || *plan && *asJSON {
+		return errors.New("usage: satelle validate [--rev REV] [--plan | --json] | satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]")
+	}
+	if *candidate != "" {
+		return candidateCommand(context.Background(), *candidate, *control, *rev, *base)
 	}
 	repo, err := os.Getwd()
 	if err != nil {
@@ -51,6 +59,9 @@ func validateCommand(args []string) error {
 		}
 	} else if *rev == "" {
 		return errors.New("no .satelle project found")
+	}
+	if *asJSON {
+		return printValidateJSON(repo, *rev, auth, ledgerState)
 	}
 	p, ds, err := policy.Validate(repo, *rev, auth)
 	shown, accepted := printAdvisories(ds.Warnings(), ledgerState)
@@ -124,6 +135,25 @@ func controlLedger(repo string) (*factory.State, error) {
 // policy: every entry names a declared member and an existing checkout
 // directory. They are machine facts, not policy: reported, never counted.
 func localDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
+	return append(memberDiagnostics(repo, p), hostDiagnostics(repo)...)
+}
+
+func hostDiagnostics(repo string) kernel.Diagnostics {
+	_, err := policy.LoadHostSettings(repo)
+	if err == nil {
+		return nil
+	}
+	d := kernel.Diagnostic{Severity: kernel.SeverityWarning, File: ".satelle/" + policy.HostFile, Location: "file", Message: err.Error(),
+		Consequence: "satelle serve refuses to start on this machine until it is corrected",
+		Suggestion:  `set [driver] update = "release" to let serve update itself from published releases, or remove the key`}
+	var de kernel.Diagnostic
+	if errors.As(err, &de) {
+		d.Location, d.Message = de.Location, de.Message
+	}
+	return kernel.Diagnostics{d}
+}
+
+func memberDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
 	const file = ".satelle/members.local.toml"
 	warn := func(loc, msg string) kernel.Diagnostic {
 		return kernel.Diagnostic{Severity: kernel.SeverityWarning, File: file, Location: loc, Message: msg,
