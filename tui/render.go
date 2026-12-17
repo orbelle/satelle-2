@@ -108,9 +108,18 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header}
+	var lines []string
+	if f.Invalid != nil {
+		for _, line := range f.Invalid.Lines() {
+			lines = append(lines, wrap(line, width)...)
+		}
+	}
+	lines = append(lines, header)
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
+		if f.Driver.ReloadHold != "" {
+			lines = append(lines, wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)
+		}
 	}
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
