@@ -44,6 +44,7 @@ func orchestratorBytes(p *policy.Policy, control string) ([]byte, error) {
 		"autoMode":    OrchestratorAutoMode(p, control),
 		"hooks":       handlers(AppliedEvents),
 		"permissions": map[string]any{"deny": toAny(slices.Concat(kernel.NeverPermissionsDeny(), host.readDeny()))},
+		"sandbox":     host.block(),
 	})
 }
 
