@@ -56,6 +56,13 @@ and the harness shims. Members carry no workflows, skills or ledger.
     refusals = 3                             # refusals in one lease before a fault (enforce only)
     correction = "correction"                # workflow for correction items; unset: advisory no-process-route
 
+    [principals.claude]                      # granted by satelle factory setup, as the owner; reviewed like any process change
+    kind = "agent"                           # agent or person (a person may add os_user)
+    roles = ["developer"]                    # builtin (operator, intake, driver, probe) or a station, gate or request role
+    [principals.gemini]                      # owner is never declared: an agent never holds it, a person gets it at the hub
+    kind = "agent"
+    roles = ["reviewer"]
+
     # members.local.toml (machine-local, written by satelle member add)
     [members.satelle-2]
     checkout  = "/home/bob/Development/orbelle/satelle-2"
@@ -1001,9 +1008,10 @@ Numbers in parentheses are SPEC sections.
                satelle validate [--rev REV] [--plan] | doctor [--live] [--agents] [--fix] | help [TOPIC] [--json]
                satelle factory doctor [--json] [--root DIR]   read-only: this host's control checkout, substrate,
                                                               members, agent CLIs and hub, each with its fix
-               satelle factory setup [--clone] [--root DIR]   an existing factory on a new host: member entries and
-                                                              clones, harness rules; prints what needs a person.
-                                                              init creates a new factory; setup never does (4.1)
+               satelle factory setup [--no-clone] [--root DIR]   a clone to a running factory: joins the hub
+                                                              satelle.toml names or creates the first ledger, grants
+                                                              [principals], the first apply, members, harness rules,
+                                                              doctor; one line per step, idempotent (4.1)
                satelle policy apply REV [--branch B]   the owner; refused once a workflow with an apply station is applied
                satelle principal add NAME --kind person|agent --roles R,... [--os-user U]   a person, at the hub
     Driver     satelle serve [--hub URL] | work --hub URL [--max N]
