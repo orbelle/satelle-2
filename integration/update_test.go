@@ -204,6 +204,10 @@ func TestAC5UpdateToAVersionAndRollBack(t *testing.T) {
 	if code, out := h.run("update", "--to", "2.9"); code == 0 || !strings.Contains(out, "not a published version") {
 		t.Fatalf("AC5: --to 2.9: exit %d\n%s", code, out)
 	}
+	before := readBytes(t, h.bin)
+	if code, out := h.run("update", "--to", "v"); code == 0 || !strings.Contains(out, "not a published version") || !bytes.Equal(readBytes(t, h.bin), before) {
+		t.Fatalf("AC5: --to v: exit %d\n%s", code, out)
+	}
 }
 
 func releaseDriverRepo(t *testing.T, srv *releaseServer, assets string) *driverFixture {

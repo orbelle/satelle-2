@@ -110,9 +110,9 @@ func updateCommand(args []string, _ globals) error {
 		fmt.Printf("satelle update: restored %s from %s.prev (%s); the build it replaced (%s) is kept as %s.prev\n", target, target, runVersion(target), Version, target)
 		return nil
 	}
-	want := strings.TrimPrefix(*to, "v")
-	if want != "" {
-		v, ok := release.Parse(want)
+	var want string
+	if *to != "" {
+		v, ok := release.Parse(strings.TrimPrefix(*to, "v"))
 		if !ok || v.Dev {
 			return fmt.Errorf("--to %q is not a published version X.Y.Z", *to)
 		}

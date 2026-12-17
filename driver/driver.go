@@ -167,9 +167,9 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
-			d.selfUpdate(run)
 			if settings, ok := d.driverSettings(); ok {
-				if rl := d.Reload.due(settings, d.logf); rl != nil {
+				d.selfUpdate(run)
+				if rl := d.reloadDue(ctx, settings); rl != nil {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)

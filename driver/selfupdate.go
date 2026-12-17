@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const DefaultUpdateEvery = 15 * time.Minute
@@ -30,6 +31,12 @@ func (d *Driver) selfUpdate(ctx context.Context) {
 	if u == nil || u.Update == nil || d.Reload == nil || d.Reload.requested != "" {
 		return
 	}
+	if onDisk, err := d.Reload.onDisk(); err != nil || onDisk != d.Reload.digest {
+		if err == nil {
+			d.Reload.Request(fmt.Sprintf("its executable %s was replaced while it ran", d.Reload.Path))
+		}
+		return
+	}
 	now := u.now()
 	if now.Before(u.next) {
 		return
@@ -48,4 +55,11 @@ func (d *Driver) selfUpdate(ctx context.Context) {
 	}
 	d.logf("update: installed release %s over %s at %s; restarting into it between sweeps (live sessions keep running)", to, from, d.Reload.Path)
 	d.Reload.Request(fmt.Sprintf("satelle update installed release %s over %s", to, from))
+}
+
+func (d *Driver) reloadDue(ctx context.Context, settings kernel.Driver) *reload {
+	if d.halted(ctx) {
+		return nil
+	}
+	return d.Reload.due(settings, d.logf)
 }
