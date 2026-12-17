@@ -13,12 +13,13 @@ SPEC 25.2 (where they stand) and 25.3.
 1. Given a story workflow land, then apply, then a run station, then done, when satelle validate runs, then it reports no error; given a run or request station before the land or apply station, then an error.
 2. Given a story at that run station, when its command exits 0, then the story reaches done; when it fails past its rounds, then the story moves to its recovery station with the output, its landed revision unchanged.
 3. Given a request station on that workflow, when the story reaches it, then the request, answer, verify and expiry behave as for a candidate (07, 08, 09), linked to the story.
-4. Given a follow-up recovery on a story workflow, when a later story of the same member passes the same station on a revision containing this one's, then this story reaches its recovery station's next, naming proved_by.
-5. Given the implementation in `satelle-2`, when `go test -race -count=1 ./...` and `go vet ./...` run, then both pass.
+4. Given a follow-up recovery on a story workflow, when a later story of the same member reaches its terminal through every post-land station on a revision containing this one's, then this story reaches its recovery station's next, the terminal, naming proved_by; when the later story passes only the failed station, then this story stays waiting.
+5. Given a decide recovery on a story workflow, when the story arrives, then its decision offers retry and follow-up, not revert.
+6. Given the implementation in `satelle-2`, when `go test -race -count=1 ./...` and `go vet ./...` run, then both pass.
 
 ## Depends on
 
-03, 09.
+03, 05, 07, 08, 09.
 
 ## Out of scope
 
