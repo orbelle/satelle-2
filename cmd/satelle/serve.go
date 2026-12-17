@@ -65,6 +65,13 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err := serveBlockers(control, dir); err != nil {
 		return err
 	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := driver.UseSatelle(control, bin); err != nil {
+		return err
+	}
 	// One serve runs per factory per host: a second one (in a terminal, by
 	// an agent, beside a unit) stops here, before its first sweep.
 	claim, err := claimServe(dir)
@@ -88,10 +95,6 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	for _, id := range parked {
 		fmt.Printf("%s parked: placed before satelle serve was first enabled (satelle unpark %s lets serve work it)\n", id, id)
-	}
-	bin, err := os.Executable()
-	if err != nil {
-		return err
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo()}
