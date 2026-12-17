@@ -25,7 +25,8 @@ Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leave
 Satelle 2 as satelle-2 in the same directory; use it as satelle-2 (for example satelle-2 help start). With no satelle
 on PATH, or one that reports 2.x, it installs or replaces satelle and keeps the replaced file as satelle.prev.
 satelle-2 install --harness claude pins that file for the hooks, and satelle-2 serve gives its sessions that file as
-SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle.
+SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle. Installed beside 1.x, it
+prints the next step: satelle-2 migrate host --plan (MOVING FROM SATELLE 1.x).
 
 Pin a version, name or directory by setting, in front of sh: SATELLE_VERSION=2.2.0 (a release), SATELLE_INSTALL_NAME
 and SATELLE_INSTALL_DIR. For example:
@@ -186,8 +187,28 @@ MOVING FROM SATELLE 1.x
 
 A Satelle 1.x .satelle/ (its satelle.toml has [workflows], [hook], [board] or [repo] and no name) is not a Satelle 2
 install. satelle init and satelle factory setup refuse it (exit 2) and satelle factory doctor fails (exit 1); each
-changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
-.cursor/ and .agents/. Satelle never removes them for you. In this order:
+changes nothing, lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
+.cursor/ and .agents/, and says the repository awaits migration.
+
+Moving to Satelle 2 is two steps on every host: update the host, then migrate each repository.
+
+    satelle-2 migrate host --plan    # 1.x binaries, services, global hook entries, caches, state, checkouts with 1.x hooks
+    satelle-2 migrate host           # satelle is Satelle 2 from here on
+    satelle migrate repo --plan      # in each repository: the substrate it writes, the 1.x files it removes, what it cannot convert
+    satelle migrate repo             # a branch and a pull request; the default branch is not written
+
+migrate host stops before changing anything while a registered 1.x factory has unsynced changes, naming it and the 1.x
+command that syncs it. Then it stops and removes the 1.x user services, removes only the 1.x entries from the global
+agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
+installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
+checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
+factory doctor reports it as awaiting migration (check v1). migrate repo writes the reference packs' workflows and
+gates, the members and their commands (from each member's go.mod, Cargo.toml, package.json, Makefile or
+pyproject.toml), constitutions carried from the 1.x principles and each open 1.x story as a draft under
+.satelle/stories/inbox/; after merging, run the commands it prints (satelle init --first-ledger, the grants, satelle
+policy apply, satelle factory setup, satelle factory doctor).
+
+By hand instead, in this order:
 
     satelle factory doctor                  # lists what to archive or remove
     mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it

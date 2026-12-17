@@ -44,7 +44,8 @@ func (l *legacyInstall) Error() string {
 			fmt.Fprintf(&b, "  %s   1.x hooks\n", f)
 		}
 	}
-	b.WriteString("Then: satelle init for a new factory, or commit the Satelle 2 substrate and run satelle init --first-ledger (satelle help start).")
+	b.WriteString("Then: satelle init for a new factory, or commit the Satelle 2 substrate and run satelle init --first-ledger (satelle help start).\n")
+	b.WriteString("This repository awaits migration: satelle migrate repo --plan shows the Satelle 2 substrate it would write and the 1.x files it would remove, and satelle migrate repo writes them on a branch with a pull request.")
 	return b.String()
 }
 

@@ -69,7 +69,7 @@ func Probe(ctx context.Context, agent kernel.Agent, v Vars, dir string, env []st
 // ProbeVars sets the prompt placeholders for a probe as a session's are
 // set: the prompt inline (or a pointer, were it too large), {prompt_file}
 // and {context} the file holding it.
-func (v *Vars) ProbeVars(launch []string, prompt, file string) {
-	v.promptVars(launch, prompt, file)
+func (v *Vars) ProbeVars(agent kernel.Agent, prompt, file string) {
+	v.promptVars(agent, prompt, file)
 	v.Context = file
 }

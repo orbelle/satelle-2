@@ -71,6 +71,7 @@ type review struct {
 	risk     kernel.SkillRisk
 	timeout  time.Duration
 	result   factory.CheckResult
+	parts    kernel.Start
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
