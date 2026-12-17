@@ -32,3 +32,26 @@ func TestSessionPATH(t *testing.T) {
 		t.Fatalf("AC6: the link still names %q after the driver's binary changed", target)
 	}
 }
+
+// AC6: UseSatelle puts the driver's satelle first on this process's PATH, so
+// a command gate (gate.Command inherits PATH, drops SATELLE_BIN) runs it,
+// and applying it twice, or once more for the session, adds nothing.
+func TestUseSatelleAC6(t *testing.T) {
+	control := t.TempDir()
+	host := t.TempDir()
+	bin := filepath.Join(host, "satelle-2")
+	t.Setenv("PATH", host+string(os.PathListSeparator)+"/usr/bin")
+	for range 2 {
+		if err := UseSatelle(control, bin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(control, ".satelle", "runtime", "bin")
+	want := link + string(os.PathListSeparator) + host + string(os.PathListSeparator) + "/usr/bin"
+	if got := os.Getenv("PATH"); got != want {
+		t.Fatalf("AC6: PATH %q, want %q", got, want)
+	}
+	if got := SessionPATH(control, bin, os.Getenv("PATH")); got != want {
+		t.Fatalf("AC6: the session PATH repeats the link directory: %q", got)
+	}
+}

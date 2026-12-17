@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -440,8 +441,11 @@ func TestInstallRefuses(t *testing.T) {
 // AC6: a release binary installed as satelle-2 beside a 1.x satelle that is
 // first on PATH: satelle-2 install --harness claude pins that file for the
 // hooks, and satelle-2 serve gives its session that file as SATELLE_BIN and
-// as the first satelle on the session's PATH, so the session's satelle
-// commands, its hooks and the gates never run the 1.x satelle.
+// as the first satelle on the session's PATH, and runs its command gate and
+// its reviewer with it first on PATH, so the session's satelle commands, its
+// hooks, the gates and the reviewers never run the 1.x satelle. The command
+// gate and the reviewer each run plain satelle, and the installed SessionStart
+// shim runs with the 1.x satelle first on PATH and no SATELLE_BIN.
 func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 	assets := fixtureRelease(t)
 	x := driverRepo(t, false)
@@ -454,7 +458,19 @@ func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 	sat2 := filepath.Join(host, "satelle-2")
 	copyExecutable(t, filepath.Join(assets, release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})), sat2)
 	x.c.bin = sat2
-	x.c.env = append(x.c.env, "PATH="+host+string(os.PathListSeparator)+os.Getenv("PATH"))
+	hostPATH := host + string(os.PathListSeparator) + os.Getenv("PATH")
+	x.c.env = append(x.c.env, "PATH="+hostPATH)
+	gateSaw := filepath.Join(x.agentDir, "gate-satelle")
+	reviewerSaw := filepath.Join(x.agentDir, "reviewer-satelle")
+	for script, saw := range map[string]string{"unit.sh": gateSaw, "reviewer.sh": reviewerSaw} {
+		p := filepath.Join(x.agentDir, script)
+		body := mustRead(t, p)
+		head, rest, _ := strings.Cut(body, "\n")
+		writeFile(t, p, head+"\nsatelle version >> "+saw+" 2>&1\n"+rest)
+		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	out := x.c.expect(0, x.repo, "install", "--harness", "claude")
 	if pin := strings.TrimSpace(mustRead(t, hook.PinFile(x.repo))); pin != sat2 {
@@ -480,9 +496,44 @@ func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 	if got, err := filepath.EvalSymlinks(filepath.Join(first, "satelle")); err != nil || got != sat2 {
 		t.Fatalf("AC6: the first satelle on the session's PATH (%s) is %q (%v), want %s", path, got, err, sat2)
 	}
+	for what, saw := range map[string]string{"command gate": gateSaw, "reviewer": reviewerSaw} {
+		if got := mustRead(t, saw); !strings.Contains(got, " release") || strings.Contains(got, "1.0.332") {
+			t.Fatalf("AC6: the %s's satelle reported %q, want the release satelle-2", what, got)
+		}
+	}
+
+	shim := exec.Command("sh", "-c", claudeShim(t, x.repo, "SessionStart"))
+	shim.Dir = x.repo
+	shim.Stdin = strings.NewReader(strings.ReplaceAll(mustRead(t, filepath.Join("testdata", "claude", "session_start.json")), "__CWD__", jsonEscaped(x.repo)))
+	shim.Env = append(cleanEnv(gitEnv(filepath.Dir(x.repo))...), "PATH="+hostPATH, "CLAUDE_PROJECT_DIR="+x.repo)
+	hookOut, err := shim.Output()
+	if err != nil || !strings.Contains(string(hookOut), `"hookEventName":"SessionStart"`) {
+		t.Fatalf("AC6: the SessionStart shim did not run satelle-2: %v %q", err, hookOut)
+	}
+	if gaps, err := os.ReadFile(filepath.Join(x.project, "runtime", "hook-gaps.log")); err == nil {
+		t.Fatalf("AC6: the shim recorded a gap: %s", gaps)
+	}
 	if b, err := os.ReadFile(calls); err == nil {
 		t.Fatalf("AC6: the 1.x satelle ran: %s", b)
 	}
+}
+
+// claudeShim is the command the installed .claude/settings.json in repo runs
+// for event.
+func claudeShim(t *testing.T, repo, event string) string {
+	t.Helper()
+	var cfg struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string }
+		}
+	}
+	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(repo, ".claude", "settings.json"))), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Hooks[event]) == 0 || len(cfg.Hooks[event][0].Hooks) == 0 {
+		t.Fatalf("no %s hook in settings.json", event)
+	}
+	return cfg.Hooks[event][0].Hooks[0].Command
 }
 
 // AC1: the release workflow runs only when dispatched (a push to main

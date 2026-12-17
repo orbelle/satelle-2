@@ -1,9 +1,11 @@
 package driver
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // SessionPATH is the PATH a session (or a doctor probe) runs with: the
@@ -14,7 +16,8 @@ import (
 // session then gets runtime/bin under the control repository's .satelle,
 // holding a satelle link to bin, and a session, hook or gate that runs plain
 // satelle runs this driver's binary. If the link cannot be made, bin's own
-// directory stands in (SATELLE_BIN still names bin).
+// directory stands in (SATELLE_BIN still names bin). A path that already
+// starts with that directory is returned unchanged.
 func SessionPATH(control, bin, path string) string {
 	dir := filepath.Dir(bin)
 	if name := filepath.Base(bin); name != "satelle" && name != "satelle.exe" && control != "" && runtime.GOOS != "windows" {
@@ -22,10 +25,19 @@ func SessionPATH(control, bin, path string) string {
 			dir = link
 		}
 	}
-	if path == "" {
-		return dir
+	if first, _, _ := strings.Cut(path, string(os.PathListSeparator)); path == "" || first == dir {
+		return cmp.Or(path, dir)
 	}
 	return dir + string(os.PathListSeparator) + path
+}
+
+// UseSatelle makes bin the satelle that every process this one starts finds
+// first on PATH (SessionPATH): command gates, train commands and reviewer
+// launches inherit this process's PATH (gate.Command drops SATELLE_BIN), so a
+// gate that runs plain satelle under satelle-2 serve or satelle-2 judge runs
+// bin, never a 1.x satelle earlier on the host's PATH.
+func UseSatelle(control, bin string) error {
+	return os.Setenv("PATH", SessionPATH(control, bin, os.Getenv("PATH")))
 }
 
 // satelleLink makes dir/satelle a symbolic link to bin, replacing a link to
