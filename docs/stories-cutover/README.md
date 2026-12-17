@@ -39,6 +39,8 @@ Also to raise: `docs/stories-login/08-many-factories-postgres.md` as a factory s
   session's intended text).
 - docs/stories-self-hosting/17 to 20, i1, 15 and p4 (C7, C8) and docs/stories-login/08 (C10) before 09; login-03
   before 09 if anyone but the owner works in the second factory.
+- docs/stories-login/08 (login-08), docs/stories-login/02, web-01c, web-07 and rename-satelle-dev-to-satelle-server
+  before 07.
 - web-04, web-05 and web-10 before 06's trial import.
 - web-01 (sto_de0f854e) and web-01b AC 1, 2, 4 and 5 before 08 is deployed.
 - workspace-01's decision on the 1.x GitHub App before 10.

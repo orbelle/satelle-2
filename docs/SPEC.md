@@ -3186,7 +3186,7 @@ closed with its evidence attached, or an infra item's receipt in satelle-2-infra
 | C14 | 1.x integrations moved or retired: the GitHub App's webhook and callback, 1.x MCP clients, other 1.x users told | C12; workspace-01's decision on the App | The App's settings page and 1.x MCP connections list showing nothing on satelle.dev, recorded on 10's process item | Restore the App's previous URLs (kept in the record) | Owner |
 | C15 | 1.x frozen and the final import: 1.x units uninstalled on every host, the final export verified against heads, the 1.x Fly machines stopped, then every kept project imported from the verified files | C5 for every kept repository, C13, C14 | docs/stories-cutover/10: export heads verified immediately before the machines stop; the machines' stopped state; import counts; a re-run records nothing | Start the 1.x machines, reinstall 1.x units (satelle service install, 1.x) and carry on in 1.x; the imported stories are cancelled with story.cancel by the owner | Owner |
 | C16 | 1.x parked, and the parked record written: the machines (stopped at C15) confirmed stopped, the final backup verified, each 1.x host's parked marker written, repositories archived | C15 | docs/stories-cutover/11's checklist (23.11), closed by the owner: the parked record | Unpark: start the 1.x machines, reinstall its units and clear each host's parked marker (satelle migrate-1x parked --clear); nothing was deleted | Owner |
-| C17 | The apex moves: satelle.dev to the site, the server to app.satelle.dev, v2.satelle.dev kept as the former base | C16, C12, C14; docs/stories-cutover/07 (the hub moved notice), 12 (the DNS scripts) | web-01b AC 3's plan run, ending with its check (sign-in, satelle login, an MCP connection, a web POST on the new host), and every joined checkout following the move; recorded as 13's receipt | Point the server's base back to v2.satelle.dev (still certified) and the apex records to the values saved in the receipt | Owner |
+| C17 | The apex moves: satelle.dev to the site, the server to app.satelle.dev, v2.satelle.dev kept as the former base | C16, C12, C14; docs/stories-cutover/07 (the hub moved notice, after docs/stories-login/08), 12 (the DNS scripts) | web-01b AC 3's plan run, ending with its check (sign-in, satelle login, an MCP connection, a web POST on the new host), and every joined checkout following the move; recorded as 13's receipt | Point the server's base back to v2.satelle.dev (still certified) and the apex records to the values saved in the receipt | Owner |
 | C18 | Satelle 2 validated | C17 | The evidence of 23.11, recorded as docs/stories-cutover/14's first part | None: a step that fails is fixed before the record | Owner |
 | C19 | Names swapped: the satelle binary on PATH, the repository satelle-2 to satelle; the 1.x binary to satelle-1 | C18 | Every host's factory doctor passing v1.binary with satelle on PATH resolving to Satelle 2; 14's second part | Rename back; pins, units and SATELLE_BIN name absolute paths, so no session changes build (23.12) | Owner |
 
@@ -3249,7 +3249,7 @@ What 1.x can put in front of a Satelle 2 session, where it fires and what stops 
   A driven session (the fixture harness under the driver) and an interactive one (the shim run as Claude Code runs
   it, with and without the pin) each run a hook: the fake 1.x binary is never run, the v2 hook events are recorded,
   hook-gaps.log is written only in the unpinned case, and factory doctor --json reports v1.binary failing unpinned
-  and passing pinned, v1.automode warning, and v1.origin failing when the fixture 1.x project lists a v2 member.
+  and warning pinned (until C19, 23.7), v1.automode warning, and v1.origin failing when the fixture 1.x project lists a v2 member.
 - *A recorded run* on this workstation, with 1.x 1.0.332 and its units installed: one story driven to done by the
   second factory's service and one interactive Claude Code session opened by the owner in its control checkout.
   Evidence: the sessions' session.seen events at the v2 hub naming the v2 build; empty hook-gaps.log; the
@@ -3358,7 +3358,7 @@ commands that make them.
     satelle migrate-1x member CHECKOUT --from V1CONTROL --into V2CONTROL [--name NAME] [--v1-bin PATH] [--dry-run]
     satelle migrate-1x self CHECKOUT [--v1-bin PATH] [--dry-run]
     satelle migrate-1x control V1CONTROL [--v1-bin PATH] [--dry-run]
-    satelle migrate-1x restore RECORD [--dry-run]
+    satelle migrate-1x restore RECORD [--v1-bin PATH] [--dry-run]
     satelle migrate-1x list
     satelle migrate-1x parked --record ITEM | --clear [--dry-run]
 

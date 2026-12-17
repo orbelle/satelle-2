@@ -22,8 +22,9 @@ SPEC 23.9; needed before step C17 of 23.2.
 
 ## Depends on
 
-docs/stories-login/02 (refresh), web-01c (/account/connections), web-07 (MCP grants), rename-satelle-dev-to-satelle-server
-(the SATELLE_SERVER_ prefix; before it, the setting is SATELLE_DEV_FORMER_BASE_URL).
+docs/stories-login/02 (refresh), docs/stories-login/08 (login-08: the /f/<slug>/v1 paths criteria 1, 2 and 4 serve and
+test), web-01c (/account/connections), web-07 (MCP grants), rename-satelle-dev-to-satelle-server (the SATELLE_SERVER_
+prefix; before it, the setting is SATELLE_DEV_FORMER_BASE_URL).
 
 ## Out of scope
 
