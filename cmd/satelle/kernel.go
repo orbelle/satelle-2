@@ -205,7 +205,10 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 	}
 	if f.Local == nil {
 		if actor != "" && actor != f.Principal {
-			return nil, "", refused(errors.New("actor does not match hub token"))
+			if os.Getenv("SATELLE_ITEM") == "" || os.Getenv("SATELLE_TOKEN_FILE") == "" {
+				return nil, "", refused(errors.New("actor does not match hub token"))
+			}
+			f.ActAs(actor)
 		}
 		return f, f.Principal, nil
 	}

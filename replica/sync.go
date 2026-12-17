@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/pool"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -23,6 +25,14 @@ import (
 // (signIn; it refreshes itself once on HTTP 401), then hub.local.toml's
 // token file.
 func (r *remote) client() (*hub.Client, error) {
+	c, err := r.credentialed()
+	if err == nil {
+		c.ObserveClock(func(skew time.Duration) { r.skew.Store(int64(skew)) })
+	}
+	return c, err
+}
+
+func (r *remote) credentialed() (*hub.Client, error) {
 	readFile := func(path string) (*hub.Client, error) {
 		token, err := os.ReadFile(path)
 		if err != nil {
@@ -45,6 +55,11 @@ func (r *remote) client() (*hub.Client, error) {
 	}
 	url := hub.HubURL(r.url)
 	return nil, fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+}
+
+func (r *remote) leaseEnded(err error) bool {
+	var refused pool.RemoteError
+	return r.leaseFile != "" && errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized
 }
 
 // signIn is the sign-in client of hubs.toml: the entry of the principal
@@ -245,7 +260,7 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
 			return bad(hub.ErrDiverged)
 		}
-		if rep.Principal != v.Principal {
+		if rep.Principal != r.as(*v) {
 			return errors.New("hub token belongs to another principal")
 		}
 		advertised = append(advertised, rep.Position)
@@ -298,12 +313,12 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 
 func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Command) (hub.Reply, error) {
 	cmd.Base = &v.Position
-	cmd.Expected = v.Principal
+	cmd.Expected = r.as(v)
 	rep, err := c.Command(ctx, cmd)
 	if errors.Is(err, hub.ErrDiverged) {
 		return rep, r.quarantine(v, rep.Position, err)
 	}
-	if err == nil && (rep.Hub != v.Hub || rep.Principal != v.Principal || rep.Result == nil) {
+	if err == nil && (rep.Hub != v.Hub || rep.Principal != r.as(v) || rep.Result == nil) {
 		return rep, r.quarantine(v, rep.Position, hub.ErrDiverged)
 	}
 	return rep, err
@@ -327,12 +342,12 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		// Pull before replay, then pin every command to the verified prefix too:
 		// the hub may have been replaced between the GET and POST.
-		if cmd == nil || r.hasOutbox() {
+		if cmd == nil || r.flushes() {
 			if err := r.pull(ctx, c, &v, nil); err != nil {
 				return err
 			}
 		}
-		if r.hasOutbox() {
+		if r.flushes() {
 			if err := r.flush(ctx, c, &v); err != nil {
 				return err
 			}
@@ -340,7 +355,7 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		if cmd == nil {
 			return r.preserve(ctx, c, &v)
 		}
-		if cmd.Expected != "" && cmd.Expected != v.Principal {
+		if cmd.Expected != "" && cmd.Expected != r.as(v) {
 			return errors.New("actor does not match hub token")
 		}
 		if cmd.Upload != nil {
@@ -358,6 +373,9 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		res = *rep.Result
 		if err := r.pull(ctx, c, &v, &rep.Position); err != nil {
+			if r.leaseEnded(err) {
+				return nil
+			}
 			return fmt.Errorf("hub accepted %s at %d; local refresh failed, run satelle sync: %w", cmd.Op, rep.Head.Seq, err)
 		}
 		return nil

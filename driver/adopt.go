@@ -41,7 +41,7 @@ func (d *Driver) adoptLeft(ctx context.Context, s *factory.State, pol *policy.Po
 		}
 		l, r := it.Lease, it.Run
 		if l == nil || l.Interactive || l.Train || l.Until <= now || r == nil || r.Interactive || r.Epoch != l.Epoch ||
-			r.Driver == "" || r.Driver == me || foreign(r.Driver) || d.supervising(it.ID) {
+			r.Driver == "" || r.Driver == me || d.foreign(r.Driver) || d.supervising(it.ID) {
 			continue
 		}
 		if d.starter(r.Driver) != absent {

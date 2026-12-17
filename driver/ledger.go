@@ -19,6 +19,7 @@ type Ledger interface {
 	RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error
 	SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error)
 	AdoptRun(id string, epoch uint64, driver, why string) error
+	RecordOrphan(actor, id string, epoch uint64, rev, branch string) error
 	Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error)
 	LapseUnavailable(id string, epoch uint64, u factory.Unavailable, decl kernel.Unavailability, evidence map[string]any) (factory.Unavailable, error)
 	RecordProbeUnavailable(subject, station string, u factory.Unavailable, decl kernel.Unavailability) (factory.Unavailable, bool, error)

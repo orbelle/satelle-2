@@ -127,6 +127,7 @@ func (s *State) stationOf(it *Item) (kernel.Station, bool) {
 
 // claimable explains why actor cannot take a lease on it now ("" when it can).
 func (s *State) claimable(actor string, it *Item, interactive bool, now int64) string {
+	host := s.origin.Host
 	switch {
 	case it == nil:
 		return "no such item"
@@ -143,10 +144,13 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case it.Lease != nil && it.Lease.Until > now:
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
-	case it.Run.Unresolved():
+	case it.Run.Unresolved() && !it.Run.supersedable(host):
 		// A launched session is confirmed stopped before anyone reuses its
 		// tree, an operator's open as much as the driver's claim.
 		return fmt.Sprintf("%s's session %s (epoch %d) is %s; its tree is reused once it is confirmed stopped", it.ID, it.Run.Session, it.Run.Epoch, it.Run.State)
+	case it.supersededOn(host) != nil:
+		r := it.supersededOn(host)
+		return fmt.Sprintf("%s's session %s (epoch %d) on host %s was superseded by another host's claim and is %s; this host claims %s again once it confirms that session stopped", it.ID, r.Session, r.Epoch, r.Host(), r.State, it.ID)
 	case it.Lease != nil && it.Lease.Dispatched:
 		// A dispatched epoch is settled with exactly one lapse (Lapse) before
 		// anything replaces it: its session may still run in the tree.
@@ -231,6 +235,12 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			s.record("satelle", OpSelected, it.ID, it.Station, c.Selection)
 		}
 		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
+		if r := it.Run; r.Unresolved() {
+			s.recordEpoch("satelle", OpSuperseded, it.ID, it.Station, r.Epoch, mustJSON(map[string]any{
+				"session": r.Session, "epoch": r.Epoch, "state": r.State, "host": r.Host(), "driver": r.Driver, "by": s.origin.Host}))
+			it.Superseded = append(it.Superseded, *r)
+			it.Run = nil
+		}
 		it.Epoch++
 		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
 			Dispatched: c.Selection != "", Dispatcher: dispatcher}
@@ -289,6 +299,7 @@ func cloneItem(it *Item) *Item {
 		r := *it.Run
 		c.Run = &r
 	}
+	c.Superseded = slices.Clone(it.Superseded)
 	c.Fields = maps.Clone(it.Fields)
 	c.Train = it.Train.clone()
 	return &c

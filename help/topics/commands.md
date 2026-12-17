@@ -287,8 +287,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sessions) and advances or returns the story; holds a story whose
                                                    sessions lapse twice; stops a session whose lease is gone before
                                                    dispatching again; --once is one sweep that waits for its work.
-                                                   It drives trains too (satelle help release); joined to another
-                                                   host's hub, it drives only trains, as a principal with role driver.
+                                                   It drives trains too (satelle help release). Joined to another
+                                                   host's hub (hub.local.toml), it drives stories as a local serve
+                                                   does, as its principal with role driver: every claim, lease and
+                                                   driver act is a hub command, so two machines never work one
+                                                   story. It claims for the agent it selects and gives each session
+                                                   only that lease's credential (SATELLE_TOKEN_FILE), minted from
+                                                   the driver principal's device grant; a person's sign-in never
+                                                   drives. A session another host's claim superseded after its
+                                                   lease lapsed is stopped when its host returns, its unpushed
+                                                   commits kept as orphan/<id>-<epoch> and its tree removed.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -299,6 +307,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    max_parallel and supervises them until they present or exit;
                                                    a session found gone is settled at once and dispatched again;
                                                    another host's, or one whose probe cannot tell, is left alone.
+                                                   Joined, it renews the adopted leases at the hub.
                                                    Interrupted or terminated (SIGINT, SIGTERM) serve hands over:
                                                    it starts nothing new, renews each live session's lease once,
                                                    leaves the sessions running for the next serve to adopt and

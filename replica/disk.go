@@ -50,6 +50,8 @@ type remote struct {
 	// principal is the principal this replica joined as: its hubs.toml
 	// entry is preferred over the resource's default entry.
 	principal string
+	acting    string
+	skew      atomic.Int64
 
 	seen      atomic.Pointer[known]
 	confirmed atomic.Int64
