@@ -232,7 +232,7 @@ func TestAnUnprovenBuildExits75AndPingsTheWatchdogPerSweep_AC7(t *testing.T) {
 // NOTIFY_SOCKET (a no-op without one).
 func TestNotifySendsTheWatchdogPing_AC7(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "")
-	if err := notify("WATCHDOG=1"); err != nil {
+	if err := SdNotify("WATCHDOG=1"); err != nil {
 		t.Fatalf("without a socket: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "notify")
@@ -242,7 +242,7 @@ func TestNotifySendsTheWatchdogPing_AC7(t *testing.T) {
 	}
 	defer conn.Close()
 	t.Setenv("NOTIFY_SOCKET", path)
-	if err := notify("WATCHDOG=1"); err != nil {
+	if err := SdNotify("WATCHDOG=1"); err != nil {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 64)
@@ -365,5 +365,39 @@ func TestThreeSweepsThatReachTheHubRecordDriverUpgraded_AC6(t *testing.T) {
 	}
 	if d.window() != nil {
 		t.Fatal("the window is still open")
+	}
+}
+
+// AC1, AC4 (story service-guard): the unit runs the guard with /bin/sh, so
+// a guard script without the execute bit guards rollback; a directory in its
+// place, or no guard, leaves rollback best effort.
+func TestRollbackGuardTakesANonExecutableGuardScript_AC1_AC4(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "satelle")
+	for _, p := range []string{bin, bin + PrevSuffix} {
+		if err := os.WriteFile(p, []byte("build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := map[string]string{"NOTIFY_SOCKET": "/run/user/1000/systemd/notify", "WATCHDOG_USEC": "300000000"}
+	getenv := func(k string) string { return env[k] }
+	guard := filepath.Join(dir, GuardName)
+	if ok, why := RollbackGuard(bin, getenv); ok || !strings.Contains(why, "no guard script "+guard) {
+		t.Fatalf("without a guard: %v %q", ok, why)
+	}
+	if err := os.Mkdir(guard, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := RollbackGuard(bin, getenv); ok || !strings.Contains(why, "no guard script "+guard) {
+		t.Fatalf("a directory in place of the guard: %v %q", ok, why)
+	}
+	if err := os.Remove(guard); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(guard, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := RollbackGuard(bin, getenv); !ok || why != "" {
+		t.Fatalf("a 0644 guard script: %v %q", ok, why)
 	}
 }
