@@ -243,6 +243,7 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
 	out = append(out, h.binaryCheck())
+	out = append(out, h.v1Checks()...)
 	out = append(out, h.hubChecks(ctx)...)
 	return append(out, notChecked()...)
 }

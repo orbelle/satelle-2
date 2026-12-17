@@ -840,7 +840,7 @@ a freeze.
     replica/           replica, outbox, quarantine
     policy/            TOML at a Git revision; packs/<name>/ embedded
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
-    gitx/ gate/ hook/ driver/ tui/          satelle only
+    gitx/ gate/ hook/ driver/ tui/ migrate/  satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
     site/              satelle-site only: page handlers; the docs pages render help/'s topics
     web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site

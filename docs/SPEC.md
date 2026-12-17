@@ -753,7 +753,7 @@ the applied policy revision's stations and their named commands**, never from pr
 permissions.allow and permissions.deny in the repository's .claude/settings.json, a Satelle-owned marked key set
 with a manifest (A.9); and the autoMode block (environment, allow, soft_deny, hard_deny, each led by "$defaults"),
 which Claude's classifier reads only from user, managed or --settings configuration and ignores in project settings, passed inline with --settings on every session Satelle launches.
-Satelle never edits user-level settings. Rules are regenerated on policy apply (a pending revision generates
+Satelle never edits user-level settings, except satelle migrate host (23.7), which removes only Satelle 1.x's entries from them after writing a backup. Rules are regenerated on policy apply (a pending revision generates
 nothing), removed on uninstall by manifest match only, and bounded (40 allow entries, 8 KB of prose; apply fails
 naming the station). Nothing is merged across repositories. The fixed never-list is not derived from policy: force push (also +refspec); pushing main (permissions.deny and hard_deny, unconditional: landing merges a pull request, never pushes main); merging into main at a station that names the command (soft_deny prose, since a permission rule cannot name a station); bypassing branch protection; production targets and
 unnamed deploys; deleting remotes or cloud resources; secrets; approving as a person. A station command matching the never-list fails generation, naming the station. Project permissions.allow takes effect only once the user has trusted the workspace (deny applies at once), so allow entries are inert in an untrusted checkout; doctor says so. Other harnesses (A.9): agy
@@ -3374,6 +3374,17 @@ forever for repositories, tags and the export files.
 | DNS: the vault host | Kept pointing at the parked vault; removed after retention | After retention |
 
 ### 23.7 Moving a repository: satelle migrate-1x and the v1 checks
+
+**The update path (sto_dad4a668, the owner's ruling of 2026-12-17).** Moving any 1.x factory is the same two steps on
+every host: satelle migrate host (stops and removes the 1.x user services, removes only the 1.x entries from the
+global agent settings with a backup, deletes the 1.x caches, replaces the 1.x binaries so that satelle is Satelle 2,
+stubs each checkout's 1.x hooks so they allow and print the migrate command, and moves ~/.satelle to a dated archive,
+never deleting it; it stops before any change while a registered 1.x factory has unsynced changes), then satelle
+migrate repo in each repository (the Satelle 2 substrate from the reference packs, members and their commands,
+constitutions carried from the 1.x principles and open 1.x stories as inbox drafts, on a branch with a pull request;
+the default branch is never written). Each has a --plan form that changes nothing. satelle factory doctor reports a
+checkout still carrying 1.x as awaiting migration (check v1). docs/RUN.md, Move from a Satelle 1.x install, is the
+runbook. The migrate-1x design below is the earlier, per-mode form of the same move.
 
 **satelle migrate-1x** (new; docs/stories-cutover/03). It runs on the host where the repository's 1.x project is
 registered, by the owner, and changes only the repositories it names and the host archive. It reads 1.x state only
