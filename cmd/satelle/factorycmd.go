@@ -129,7 +129,7 @@ type factoryHost struct {
 	hubErr     error
 }
 
-func openFactoryHost(g globals, root string) (*factoryHost, error) {
+func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -143,6 +143,9 @@ func openFactoryHost(g globals, root string) (*factoryHost, error) {
 	}
 	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
 		return nil, fmt.Errorf("%s has no satelle.toml, so this is not a factory's control checkout", project)
+	}
+	if l := findLegacy(project, command); l != nil {
+		return nil, l
 	}
 	h := &factoryHost{project: project, control: filepath.Dir(project), runtime: filepath.Join(project, "runtime")}
 	if g.dir != "" {
@@ -240,6 +243,7 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.substrateChecks()...)
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
+	out = append(out, h.binaryCheck())
 	out = append(out, h.hubChecks(ctx)...)
 	return append(out, notChecked()...)
 }
@@ -758,7 +762,18 @@ func checkLine(c hostCheck) string {
 }
 
 func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) error {
-	h, err := openFactoryHost(g, root)
+	h, err := openFactoryHost(g, root, "factory doctor")
+	var legacy *legacyInstall
+	if errors.As(err, &legacy) && asJSON {
+		host, _ := os.Hostname()
+		b := buildInfo()
+		lines := strings.Split(legacy.Error(), "\n")
+		check := fail("install", ".satelle/satelle.toml", lines[0], strings.Join(lines[1:], " "))
+		if err := printJSON(doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: []hostCheck{check}}); err != nil {
+			return err
+		}
+		return exitStatus(1)
+	}
 	if err != nil {
 		return err
 	}
@@ -789,7 +804,10 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("factory setup prepares a host for a person; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
-	h, err := openFactoryHost(g, root)
+	h, err := openFactoryHost(g, root, "factory setup")
+	if errors.As(err, new(*legacyInstall)) {
+		return refused(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -809,7 +827,7 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 		broke = true
 	}
 	// The doctor reads the host again, after the changes above.
-	after, err := openFactoryHost(g, root)
+	after, err := openFactoryHost(g, root, "factory setup")
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -21,6 +22,11 @@ func judgeCommand(ctx context.Context, args []string, g globals) error {
 	dir, _, control, err := controlRepo(g, "judge")
 	if err != nil {
 		return err
+	}
+	if bin, err := os.Executable(); err == nil {
+		if err := driver.UseSatelle(control, bin); err != nil {
+			return err
+		}
 	}
 	f, err := factory.Open(dir)
 	if err != nil {

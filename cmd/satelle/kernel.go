@@ -80,6 +80,12 @@ var Version = "2.0.0-dev"
 // stands in (a go build inside the repository records it).
 var Commit = ""
 
+// Build says what kind of build this binary is: "release" when the release
+// workflow built it (go run ./cmd/dist -release stamps -X main.Build=release),
+// "dev" for make build, go build and go run. A release binary is an installed
+// file: satelle install --harness pins it (installPin).
+var Build = "dev"
+
 // buildInfo is the build this binary runs: its version and commit.
 func buildInfo() driver.Build {
 	b := driver.Build{Version: Version, Commit: Commit}
@@ -106,7 +112,7 @@ func versionCommand([]string, globals) error {
 			line += " (modified)"
 		}
 	}
-	fmt.Println(line)
+	fmt.Println(line + " " + Build)
 	return nil
 }
 

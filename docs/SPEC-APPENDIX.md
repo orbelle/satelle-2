@@ -634,6 +634,20 @@ pull --reset, and flushes no outbox. pull --reset, which a person runs, archives
 replica-<time>, pulls a snapshot, and records replica.diverged at the hub with both heads, the archived path and the
 outbox digest; archived observations are never merged as events.
 
+**Hub reads.** A hub process (satelle serve's /v1 handler, satelle hub serve) keeps one verified State per
+ledger in memory (factory.View). Each /v1 request reads only the head: state.json's identity, size and
+modification time for the file store, the head (LoadHead) for any other store. Only a moved head is read again:
+the whole file for the file store, which holds the chain and the state in one document, and only the events after
+the cached head, verified onto its chain, for a store that reads events by sequence. A head that does not extend
+the cached chain (a ledger restored from a backup) is never spliced onto it: the store is loaded and verified
+whole, and a replica ahead of it is refused as diverged. Every long poll waits on that one view: a commit through
+the hub wakes them all from the one read of its new head; a commit by another process on the host (the CLI and
+hooks open the local store directly) is noticed by one head watcher per ledger, which probes the head on any
+commit made in the process and every 200 ms, runs only while a poll waits, and wakes them all. Where the hub has
+an announcer of appends (satelle-dev's Postgres LISTEN/NOTIFY listener, Server.Changes), the watcher probes the
+head on each notice and every 5 s instead. A wait that ends with no commit returns an empty page at the same head
+and reads nothing from the store.
+
 **Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
 (ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
 observations leave the chain for the observation log above (SPEC 7.1 decision 6) and replicas hold only the active

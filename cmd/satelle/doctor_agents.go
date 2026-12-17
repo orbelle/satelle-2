@@ -34,6 +34,10 @@ func doctorAgents(w io.Writer, repo string, pol *policy.Policy, live bool, timeo
 	if live {
 		bin, _ := os.Executable()
 		o.Live = liveProbes{control: repo, settings: o.Settings, reviewSettings: o.ReviewSettings, bin: bin}
+		o.RunProbe = func(ctx context.Context, argv []string, timeout time.Duration) agentcheck.Outcome {
+			r := driver.RunProbe(ctx, argv, repo, timeout)
+			return agentcheck.Outcome{Output: r.Output, Exit: r.Exit, TimedOut: r.TimedOut, Err: r.Err}
+		}
 	}
 	_, err := agentcheck.Check(ctx, w, o)
 	return err
@@ -117,7 +121,7 @@ func (l liveProbes) Performer(ctx context.Context, p agentcheck.Probe) agentchec
 	// (one inherited from the caller is cleared), the probe's nonce.
 	env := []string{agentcheck.ProbeEnv + "=" + p.Nonce, "SATELLE_SESSION=" + session, "SATELLE_ITEM=", "SATELLE_EPOCH="}
 	if filepath.IsAbs(l.bin) {
-		env = append(env, "SATELLE_BIN="+l.bin, "PATH="+filepath.Dir(l.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		env = append(env, "SATELLE_BIN="+l.bin, "PATH="+driver.SessionPATH(l.control, l.bin, os.Getenv("PATH")))
 	}
 	r := driver.Probe(ctx, p.Decl, v, wt, env, logFile, p.Timeout)
 	o := agentcheck.Outcome{Exit: r.Exit, TimedOut: r.TimedOut, Err: r.Err}
