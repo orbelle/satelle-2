@@ -176,7 +176,7 @@ func TestAC2InstallWritesNothingForClaudeWhenNoAgentUsesIt(t *testing.T) {
 }
 
 func TestAC3InstallAndApplyRemoveByManifestWhatAHarnessNoLongerRequiredWasGiven(t *testing.T) {
-	for _, via := range []string{"install", "policy apply"} {
+	for _, via := range []string{"install", "policy apply", "policy apply over a committed settings file"} {
 		t.Run(via, func(t *testing.T) {
 			f := newOrchFactory(t, claudeAgent+agyAgent)
 			f.cli("claude", fakeClaude)
@@ -198,14 +198,31 @@ func TestAC3InstallAndApplyRemoveByManifestWhatAHarnessNoLongerRequiredWasGiven(
 			if err := os.WriteFile(settings, b, 0o644); err != nil {
 				t.Fatal(err)
 			}
+			committed := via == "policy apply over a committed settings file"
+			if committed {
+				if out, err := gitCmd(f.repo, "add", "-f", ".claude/settings.json").CombinedOutput(); err != nil {
+					t.Fatalf("git add: %v\n%s", err, out)
+				}
+			}
 			f.reapply(agyAgent, "")
 			var out string
-			if via == "install" {
+			switch {
+			case via == "install":
 				var err error
 				if out, err = f.install(); err != nil {
 					t.Fatalf("install: %v\n%s", err, out)
 				}
-			} else {
+			case committed:
+				var w bytes.Buffer
+				harnessApplied(f.repo, f.rev, false, &w)
+				out = w.String()
+				if strings.Contains(out, "are stale") || strings.Contains(out, "install --harness claude") {
+					t.Fatalf("AC3: the apply reports an unrequired claude harness stale:\n%s", out)
+				}
+				if _, err := os.Stat(filepath.Join(hook.RuntimeHarnessDir(f.repo, f.rev), "claude-settings.json")); err == nil {
+					t.Fatal("AC3: the apply wrote launch settings for an unrequired claude")
+				}
+			default:
 				var w bytes.Buffer
 				regenerateHarness(f.repo, &w)
 				out = w.String()

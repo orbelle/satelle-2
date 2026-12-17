@@ -171,8 +171,16 @@ func staleHarness(repo, rev string, w io.Writer) bool {
 		fmt.Fprintf(w, "warning: claude harness: %v; nothing was written to tracked files\n", err)
 		return true
 	}
+	if !opts.Policy.Requires("claude") {
+		return false
+	}
 	if _, err := hook.LaunchSettings(repo, opts.Policy, opts.Origin); err != nil {
 		fmt.Fprintf(w, "warning: the policy is applied, but its launch settings were not written: %v; run satelle install --harness claude\n", err)
+	}
+	if path, err := hook.OrchestratorSettings(repo, opts.Policy); err != nil {
+		fmt.Fprintf(w, "warning: the policy is applied, but its orchestrator settings were not written: %v; run satelle install\n", err)
+	} else {
+		fmt.Fprintf(w, "wrote the orchestrator settings %s (start it with satelle orchestrate)\n", path)
 	}
 	var stale []string
 	g, err := hook.Render(settings, manifest, opts.Policy)
