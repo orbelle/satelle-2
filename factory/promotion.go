@@ -26,8 +26,7 @@ const (
 	PromotionWindow = 10
 )
 
-// Harnesses are the harnesses a hook mode can name.
-var Harnesses = []string{"claude", "grok", "pi", "cursor"}
+var Harnesses = kernel.HarnessNames()
 
 // HookMode is the effective hook mode of a harness under a process: the
 // top-level mode, overridden by [hooks.<harness>].mode (the most specific wins).

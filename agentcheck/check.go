@@ -272,37 +272,15 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 		r.Status = Fail
 		return r
 	}
-	path, err := o.LookPath(r.Program)
-	if err != nil {
-		r.Path = "not found"
-		install := "install " + r.Program
-		if registered {
-			install = fmt.Sprintf("install %s: %s", h.Name, h.Install)
-		}
-		r.Problems = append(r.Problems, fmt.Sprintf("%s not found on PATH; %s, or otherwise change agents.%s in agents.toml through a process item", r.Program, install, name))
-	} else {
-		r.Path = path
-		if abs, err := filepath.Abs(path); err == nil {
-			r.Path = abs
-		}
-		version, verr := firstLine(ctx, r.Path, "--version")
-		r.Version = version
-		if version == "" {
-			r.Version = fmt.Sprintf("(--version: %v)", verr)
-		}
-		switch {
-		case !registered:
-			r.Notes = append(r.Notes, fmt.Sprintf("harness not registered: identity unverified (%q)", a.Harness))
-		default:
-			ident := version
-			if h.IdentityFlag != "--version" {
-				ident, _ = firstLine(ctx, r.Path, h.IdentityFlag)
-			}
-			if !h.Identity.MatchString(ident) {
-				r.Problems = append(r.Problems, fmt.Sprintf("found %s at %s, which is not %s (%s %s: %q); install %s: %s",
-					r.Program, r.Path, h.Name, r.Program, h.IdentityFlag, ident, h.Name, h.Install))
-			}
-		}
+	cli := CheckCLI(ctx, a.Harness, r.Program, o.LookPath)
+	r.Path, r.Version = cli.Path, cli.Version
+	switch {
+	case cli.Missing:
+		r.Problems = append(r.Problems, fmt.Sprintf("%s, or otherwise change agents.%s in agents.toml through a process item", cli.Problem, name))
+	case cli.Problem != "":
+		r.Problems = append(r.Problems, cli.Problem)
+	case cli.Note != "":
+		r.Notes = append(r.Notes, cli.Note)
 	}
 	// Every declared agent's launch is expanded and checked, an unused one
 	// as a performer (as validate reads an agent no judge runner launches).
@@ -334,6 +312,63 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 	}
 	r.Status = r.status()
 	return r
+}
+
+type CLI struct {
+	Harness, Program, Path, Version string
+	Missing                         bool
+	Problem, Note                   string
+}
+
+func (c CLI) Line() string {
+	if c.Problem != "" {
+		return fmt.Sprintf("cli %s: %s", c.Harness, c.Problem)
+	}
+	line := fmt.Sprintf("cli %s: %s at %s (%s)", c.Harness, c.Program, c.Path, c.Version)
+	if c.Note != "" {
+		line += "; " + c.Note
+	}
+	return line
+}
+
+func CheckCLI(ctx context.Context, harness, program string, lookPath func(string) (string, error)) CLI {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	c := CLI{Harness: harness, Program: program}
+	h, registered := Lookup(harness)
+	path, err := lookPath(program)
+	if err != nil {
+		c.Path, c.Missing = "not found", true
+		install := "install " + program
+		if registered {
+			install = fmt.Sprintf("install %s: %s", h.Name, h.Install)
+		}
+		c.Problem = fmt.Sprintf("%s not found on PATH; %s", program, install)
+		return c
+	}
+	c.Path = path
+	if abs, err := filepath.Abs(path); err == nil {
+		c.Path = abs
+	}
+	version, verr := firstLine(ctx, c.Path, "--version")
+	c.Version = version
+	if version == "" {
+		c.Version = fmt.Sprintf("(--version: %v)", verr)
+	}
+	if !registered {
+		c.Note = fmt.Sprintf("harness not registered: identity unverified (%q)", harness)
+		return c
+	}
+	ident := version
+	if h.IdentityFlag != "--version" {
+		ident, _ = firstLine(ctx, c.Path, h.IdentityFlag)
+	}
+	if !h.Identity.MatchString(ident) {
+		c.Problem = fmt.Sprintf("found %s at %s, which is not %s (%s %s: %q); install %s: %s",
+			program, c.Path, h.Name, program, h.IdentityFlag, ident, h.Name, h.Install)
+	}
+	return c
 }
 
 func (r Report) status() string {

@@ -35,6 +35,10 @@ type Store interface {
 	Has(ctx context.Context, digest string) (bool, error)
 }
 
+type Holder interface {
+	HoldsAny(ctx context.Context) (bool, error)
+}
+
 var digestShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 func Valid(digest string) bool { return digestShape.MatchString(digest) }

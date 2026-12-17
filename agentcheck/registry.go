@@ -14,56 +14,15 @@ package agentcheck
 import (
 	"path/filepath"
 	"regexp"
-	"slices"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
-// Harness is one entry of the harness registry: the program the vendor
-// installs, how it identifies itself, the vendor's documented install route
-// and its sign-in command.
-type Harness struct {
-	Name, Program string
-	// IdentityFlag is the flag whose first output line Identity matches:
-	// --version, or --help where the version is a bare number (agy, pi).
-	IdentityFlag string
-	Identity     *regexp.Regexp
-	// Install is the vendor's documented install route; doctor names it
-	// and never runs it.
-	Install string
-	// SignIn is the harness's sign-in command.
-	SignIn string
-	// Hooks says this build runs the harness's hooks, so a live performer
-	// probe's session is recorded by its hook (runtime/probes/NONCE.json).
-	Hooks bool
-}
+type Harness = kernel.Harness
 
-// Registry is every harness Satelle knows. Install routes are the vendors'
-// own documented installers (checked 2026-12-17).
-var Registry = []Harness{
-	{Name: "claude", Program: "claude", IdentityFlag: "--version", Identity: regexp.MustCompile(`\(Claude Code\)`),
-		Install: "curl -fsSL https://claude.ai/install.sh | bash (https://docs.anthropic.com/en/docs/claude-code/setup)",
-		SignIn:  "claude auth login", Hooks: true},
-	{Name: "agy", Program: "agy", IdentityFlag: "--help", Identity: regexp.MustCompile(`^Usage of agy:`),
-		Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash (https://antigravity.google/docs/cli/install)",
-		SignIn:  "agy login"},
-	{Name: "grok", Program: "grok", IdentityFlag: "--version", Identity: regexp.MustCompile(`^grok \d`),
-		Install: "curl -fsSL https://x.ai/cli/install.sh | bash (https://docs.x.ai/build/overview)",
-		SignIn:  "grok login"},
-	{Name: "pi", Program: "pi", IdentityFlag: "--help", Identity: regexp.MustCompile(`^pi - AI coding assistant`),
-		Install: "npm install -g @mariozechner/pi-coding-agent",
-		SignIn:  "pi auth login PROVIDER"},
-	{Name: "cursor", Program: "cursor-agent", IdentityFlag: "--help", Identity: regexp.MustCompile(`(?i)cursor`),
-		Install: "curl https://cursor.com/install -fsS | bash (https://cursor.com/cli)",
-		SignIn:  "cursor-agent login"},
-}
+var Registry = kernel.Harnesses
 
-// Lookup returns the registered harness named name.
-func Lookup(name string) (Harness, bool) {
-	i := slices.IndexFunc(Registry, func(h Harness) bool { return h.Name == name })
-	if i < 0 {
-		return Harness{}, false
-	}
-	return Registry[i], true
-}
+func Lookup(name string) (Harness, bool) { return kernel.LookupHarness(name) }
 
 // ProbeRecord is what a harness's hook writes when it runs in a live
 // performer probe (SATELLE_PROBE set): the session it saw. It binds no
