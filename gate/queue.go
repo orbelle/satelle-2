@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,10 @@ var QueueWait = time.Minute
 
 // QueueKeep is how long a keyed waiter that gave up at QueueWait keeps its
 // place in the queue for its next attempt with the same key. While it is
-// away its ticket is skipped, never waited on, so the slot does not idle.
+// away its ticket is skipped by waiters of its own class or a higher one, so
+// the slot does not idle for them; a waiter of a lower class waits behind
+// it, so story checks cannot take the slot a release train keeps its place
+// for between sweeps.
 var QueueKeep = 5 * time.Minute
 
 // Priority is a waiter's class in the gate queue: a higher class is served
@@ -69,6 +73,22 @@ func WithQueued(ctx context.Context, queued func()) context.Context {
 func queuedOf(ctx context.Context) func() {
 	fn, _ := ctx.Value(queuedKey{}).(func())
 	return fn
+}
+
+type queueKeyKey struct{}
+
+// WithQueueKey returns ctx carrying key as the queue key of the check
+// suites run under it, in place of the item and revision: a waiter whose
+// revision changes from one attempt to the next (a release train's
+// isolation probe, rebuilt on every sweep) keeps one place by it.
+func WithQueueKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, queueKeyKey{}, key)
+}
+
+// QueueKeyOf is the queue key ctx carries ("" for none).
+func QueueKeyOf(ctx context.Context) string {
+	k, _ := ctx.Value(queueKeyKey{}).(string)
+	return k
 }
 
 // Ticket is one waiter's request for the slot: its class and, for a waiter
@@ -189,7 +209,7 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	q := queue{dir: path + ".queue", mutex: path + ".queue.lock"}
+	q := slotQueue(path)
 	if err := os.MkdirAll(q.dir, 0700); err != nil {
 		return nil, err
 	}
@@ -219,7 +239,7 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 			file.Close()
 			return nil, err
 		}
-		ok, err := q.take(ctx, mine, file)
+		ok, err := q.take(ctx, mine, t, file)
 		if err != nil {
 			q.leave(mine, false)
 			file.Close()
@@ -324,8 +344,13 @@ func acquireAny(ctx context.Context, paths []string, wait time.Duration) (*os.Fi
 	return nil, ctx.Err()
 }
 
-// queue is the ticket directory of one slot and the lock guarding it.
-type queue struct{ dir, mutex string }
+// queue is the ticket directory of one slot, the lock guarding it, the slot
+// itself and the record of who holds it.
+type queue struct{ dir, mutex, slot, holder string }
+
+func slotQueue(path string) queue {
+	return queue{dir: path + ".queue", mutex: path + ".queue.lock", slot: path, holder: path + ".holder"}
+}
 
 // ticket is a waiter's place: its file (locked while its waiter waits).
 type ticket struct {
@@ -445,8 +470,10 @@ func (q queue) enqueue(ctx context.Context, t Ticket) (*ticket, error) {
 }
 
 // take reports whether mine is the first live ticket and took the slot.
-// Stale tickets ahead of it are removed; kept places ahead of it are skipped.
-func (q queue) take(ctx context.Context, mine *ticket, slot *os.File) (bool, error) {
+// Stale tickets ahead of it are removed; kept places ahead of it are
+// skipped, unless they are of a higher class than t's: those it waits
+// behind, as it would behind their waiters.
+func (q queue) take(ctx context.Context, mine *ticket, t Ticket, slot *os.File) (bool, error) {
 	took := false
 	err := q.locked(ctx, func() error {
 		names, err := q.list()
@@ -462,6 +489,7 @@ func (q queue) take(ctx context.Context, mine *ticket, slot *os.File) (bool, err
 				}
 				took = true
 				mine.file.Close()
+				q.hold(t)
 				return os.Remove(filepath.Join(q.dir, name))
 			}
 			f, free, err := q.claim(name)
@@ -476,6 +504,9 @@ func (q queue) take(ctx context.Context, mine *ticket, slot *os.File) (bool, err
 			kept := keptUntil(f)
 			f.Close()
 			if time.Now().Before(kept) {
+				if n.class > t.Priority {
+					return nil // a higher class keeps this place: wait behind it
+				}
 				continue
 			}
 			if err := os.Remove(filepath.Join(q.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -532,6 +563,232 @@ func (q queue) leave(mine *ticket, keep bool) {
 		mine.file.Close() // before removing: Windows removes no open file
 		return os.Remove(filepath.Join(q.dir, mine.name))
 	})
+}
+
+// Reserve takes ticket t's place in resource's queue (the default host check
+// slot when resource is empty) without waiting: the place is kept for
+// QueueKeep as if its waiter had just given up, so the waiter that asks
+// later with t's key (AcquireResourceTicket) takes it, and waiters of a
+// lower class wait behind it meanwhile. A key's existing place is kept
+// where it is: renewed for QueueKeep from now when its waiter is away, left
+// alone while its waiter waits on it. A release train reserves the places
+// of its isolation probes before the first runs, and renews them while
+// earlier probes run, so a story check does not take the slot between two
+// probes. Only a keyed ticket keeps a place.
+func Reserve(ctx context.Context, resource string, t Ticket) error {
+	if t.Key == "" {
+		return errors.New("only a keyed ticket keeps a place in the gate queue")
+	}
+	if QueueKeep <= 0 {
+		return nil
+	}
+	path, err := resourceLockPath(ctx, resource)
+	if err != nil {
+		return err
+	}
+	q := slotQueue(path)
+	if err := os.MkdirAll(q.dir, 0700); err != nil {
+		return err
+	}
+	return q.locked(ctx, func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		key := keyDigest(t.Key)
+		var last uint64
+		var f *os.File
+		for _, n := range names {
+			last = max(last, n.seq)
+			if n.key != key || n.class != t.Priority || f != nil {
+				continue
+			}
+			claimed, free, err := q.claim(n.String())
+			if err != nil {
+				return err
+			}
+			if !free {
+				if _, err := os.Stat(filepath.Join(q.dir, n.String())); err == nil {
+					return nil
+				}
+				continue
+			}
+			f = claimed
+		}
+		if f == nil {
+			name := ticketName{class: t.Priority, seq: last + 1, key: key}.String()
+			f, err = os.OpenFile(filepath.Join(q.dir, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+			if err != nil {
+				return err
+			}
+			if ok, err := tryLock(f); !ok || err != nil {
+				f.Close()
+				os.Remove(filepath.Join(q.dir, name))
+				return cmp.Or(err, fmt.Errorf("gate queue ticket %s is locked", name))
+			}
+		}
+		defer f.Close()
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		_, err = f.WriteAt([]byte(time.Now().Add(QueueKeep).UTC().Format(time.RFC3339Nano)), 0)
+		return err
+	})
+}
+
+// Forget removes the place key keeps in resource's queue while its waiter
+// is away (a reservation no longer needed). A waiter that holds the place
+// now keeps it.
+func Forget(ctx context.Context, resource, key string) error {
+	if key == "" {
+		return nil
+	}
+	path, err := resourceLockPath(ctx, resource)
+	if err != nil {
+		return err
+	}
+	q := slotQueue(path)
+	digest := keyDigest(key)
+	err = q.locked(context.Background(), func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if n.key != digest {
+				continue
+			}
+			f, free, err := q.claim(n.String())
+			if err != nil {
+				return err
+			}
+			if !free {
+				continue
+			}
+			f.Close() // before removing: Windows removes no open file
+			if err := os.Remove(filepath.Join(q.dir, n.String())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Holder is who took a slot: its waiter's class and key, its process and
+// when it took it.
+type Holder struct {
+	Priority Priority  `json:"priority"`
+	Key      string    `json:"key,omitempty"`
+	PID      int       `json:"pid"`
+	Since    time.Time `json:"since"`
+}
+
+// String names the holder in plain words: its key (the item and revision
+// whose checks hold the slot), else its process.
+func (h Holder) String() string {
+	class := "story"
+	if h.Priority >= PriorityTrain {
+		class = "train"
+	}
+	who := cmp.Or(h.Key, fmt.Sprintf("an unkeyed waiter (pid %d)", h.PID))
+	return fmt.Sprintf("%s (%s class, since %s)", who, class, h.Since.UTC().Format(time.RFC3339))
+}
+
+// hold records t as the slot's holder. The record is advisory: SlotHolder
+// trusts it only while the slot is taken.
+func (q queue) hold(t Ticket) {
+	b, _ := json.Marshal(Holder{Priority: t.Priority, Key: t.Key, PID: os.Getpid(), Since: time.Now().UTC()})
+	_ = os.WriteFile(q.holder, b, 0600)
+}
+
+// SlotHolder reports who holds resource's slot (the default host check
+// slot when resource is empty): false when it is free. A slot taken
+// outside the queue (no record) is held by an unknown waiter.
+func SlotHolder(ctx context.Context, resource string) (Holder, bool, error) {
+	path, err := resourceLockPath(ctx, resource)
+	if err != nil {
+		return Holder{}, false, err
+	}
+	q := slotQueue(path)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return Holder{}, false, nil
+	}
+	held := false
+	// Under the queue lock, so this look never makes the slot seem taken
+	// to a waiter that tries it at the same moment.
+	err = q.locked(context.Background(), func() error {
+		f, err := os.OpenFile(path, os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		ok, err := tryLock(f)
+		held = err == nil && !ok
+		return err
+	})
+	if err != nil || !held {
+		return Holder{}, false, err
+	}
+	var h Holder
+	if b, err := os.ReadFile(q.holder); err == nil {
+		_ = json.Unmarshal(b, &h)
+	}
+	return h, true, nil
+}
+
+// Queued is one ticket in a slot's queue: its class, its place (arrival
+// number), its key's digest ("-" for none), its name, whether its waiter is
+// waiting now and, for a place kept while its waiter is away, until when.
+type Queued struct {
+	Name     string
+	Priority Priority
+	Seq      uint64
+	Key      string
+	Live     bool
+	Kept     time.Time
+}
+
+// KeyDigest is the digest a key's tickets carry in their names (Queued.Key).
+func KeyDigest(key string) string { return keyDigest(key) }
+
+// Queue lists resource's queue (the default host check slot when resource
+// is empty) in service order.
+func Queue(ctx context.Context, resource string) ([]Queued, error) {
+	path, err := resourceLockPath(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	q := slotQueue(path)
+	var out []Queued
+	err = q.locked(context.Background(), func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			f, free, err := q.claim(n.String())
+			if err != nil {
+				return err
+			}
+			e := Queued{Name: n.String(), Priority: n.class, Seq: n.seq, Key: n.key, Live: !free}
+			if free {
+				e.Kept = keptUntil(f)
+				f.Close()
+			} else if _, err := os.Stat(filepath.Join(q.dir, n.String())); err != nil {
+				continue // gone meanwhile
+			}
+			out = append(out, e)
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return out, err
 }
 
 // claim locks ticket name if no waiter holds it. A free ticket's file is

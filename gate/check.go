@@ -4,6 +4,7 @@ package gate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -204,7 +205,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 		if intake && g.Builtin != "fields" {
 			return nil, nil
 		}
-		c := check{name: name, definition: g, timeout: 15 * time.Minute, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
+		c := check{name: name, definition: g, timeout: factory.DefaultGateTimeout, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
 		if g.Shape {
 			shape, ok := p.Shapes[it.Kind]
 			if !ok {
@@ -253,8 +254,9 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 // on one resource share one admission and report that same delay, outside their
 // timeout; a suite holds at most one slot at a time, so suites taking
 // resources in different orders never deadlock. Each admission waits in the
-// class ctx carries (WithPriority), and its key (the item and revision) keeps
-// its place in that resource's queue for the next sweep's retry.
+// class ctx carries (WithPriority), and its key (the one ctx carries,
+// WithQueueKey, else the item and revision) keeps its place in that
+// resource's queue for the next sweep's retry.
 func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item, checks []check, seed factory.CheckResult) ([]factory.CheckResult, error) {
 	type admission struct {
 		err      error
@@ -286,7 +288,8 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 					slot = nil
 				}
 				queued := time.Now()
-				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: queueKey(it, seed.Revision)}, QueueWait)
+				key := cmp.Or(QueueKeyOf(ctx), queueKey(it, seed.Revision))
+				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
 				r.QueuedMS = time.Since(queued).Milliseconds()
 				if queueErr != nil {
 					slot = nil
@@ -324,7 +327,13 @@ func queueKey(it *factory.Item, revision string) string {
 	if it == nil || it.ID == "" {
 		return ""
 	}
-	return it.ID + "@" + revision
+	return QueueKey(it.ID, revision)
+}
+
+// QueueKey is the key item id's checks of revision keep their place in the
+// gate queue by (when the context names none, WithQueueKey).
+func QueueKey(id, revision string) string {
+	return id + "@" + revision
 }
 
 // Diagnose allows the scope gate to follow its writer in a separate station.

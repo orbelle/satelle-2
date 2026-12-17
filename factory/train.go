@@ -53,6 +53,8 @@ const (
 	StepFailed  = "failed"  // a land attempt failed; counts a round, holds past the rounds
 	StepHold    = "hold"    // the candidate stops (interaction, infrastructure, not built)
 	StepWait    = "wait"    // the step cannot run yet; recorded once per cause
+	StepProbed  = "probed"  // one isolation probe's gate results on its rebuilt revision
+	StepStarved = "starved" // an isolation probe waited past its gates' timeout for the slot
 )
 
 // TrainActions are the station actions the train performs.
@@ -99,6 +101,15 @@ type Train struct {
 	Landed string `json:",omitempty"`
 	// Extracted lists the stories that left this candidate, in order.
 	Extracted []string `json:",omitempty"`
+	// Probes are the isolation rebuilds recorded for the Failed revision,
+	// in the order they finished: a later sweep resumes after them.
+	Probes []TrainProbe `json:",omitempty"`
+	// Probing is the story the isolation probe now waiting for a gate slot
+	// rebuilds without (the candidate's CheckWait is that wait).
+	Probing string `json:",omitempty"`
+	// Starved is set once the waiting probe has waited past its gates'
+	// timeout with no result (one andon-class event records it).
+	Starved *TrainStarved `json:",omitempty"`
 }
 
 func (t *Train) clone() *Train {
@@ -111,6 +122,11 @@ func (t *Train) clone() *Train {
 	c.Revisions = maps.Clone(t.Revisions)
 	c.Passed = maps.Clone(t.Passed)
 	c.Refs = maps.Clone(t.Refs)
+	c.Probes = slices.Clone(t.Probes)
+	if t.Starved != nil {
+		starved := *t.Starved
+		c.Starved = &starved
+	}
 	return &c
 }
 
@@ -163,6 +179,11 @@ type TrainStep struct {
 	// Repaired marks a landing found on the remote rather than made now (a
 	// driver stopped between the push and its record).
 	Repaired bool `json:"repaired,omitempty"`
+	// Probe is a probed step's rebuild: the story it leaves out, the
+	// stories and revision it built and what its gates said.
+	Probe *TrainProbe `json:"probe,omitempty"`
+	// Holder names who holds the gate slot a starved probe waits for.
+	Holder string `json:"holder,omitempty"`
 }
 
 // IsTrain reports whether flow is a train: its start station
@@ -492,6 +513,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			return fmt.Errorf("the candidate ref of %s at %s is %s, derived from the candidate; a step does not name it (%q)", it.ID, short(step.Revision), branch, step.Branch)
 		}
 		t.Base, t.Revision, t.Passed, t.Failed, t.Branch = step.Base, step.Revision, nil, "", branch
+		t.endIsolation()
 		if t.Refs == nil {
 			t.Refs = map[string]string{}
 		}
@@ -500,6 +522,10 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		return s.advance(it, flow, t.Revision, s.Policy.Revision)
 	case StepTested:
 		return s.trainTested(it, flow, st, step, time.UnixMilli(now))
+	case StepProbed:
+		return s.trainProbed(it, flow, st, step, record)
+	case StepStarved:
+		return s.trainStarved(it, st, step, time.UnixMilli(now))
 	case StepExtract:
 		return s.trainExtract(actor, it, flow, st, step, record)
 	case StepRebuild:
@@ -513,6 +539,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		record(map[string]any{"revision": t.Revision, "base": t.Base, "to": to})
 		from := it.Station
 		t.Base, t.Revision, t.Passed, t.Failed = "", "", nil, ""
+		t.endIsolation()
 		it.Station, it.CheckWait = to, nil
 		s.record("satelle", OpReturn, it.ID, to, mustJSON(map[string]any{"from": from, "to": to, "cause": step.Cause, "round": 0}))
 		return nil
@@ -606,12 +633,21 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if step.Cause == "" {
 			return errors.New("a wait names its cause")
 		}
-		if w := it.CheckWait; w != nil && w.Gate == "" && w.Cause == step.Cause {
+		// A probe's wait is one wait while the same probe waits: its start
+		// stays, so how long the probe has waited is the wait's age.
+		if w := it.CheckWait; w != nil && w.Gate == "" && w.Cause == step.Cause && t.Probing == step.Story {
 			return errUnchanged
 		}
-		s.record("satelle", OpDriverWait, it.ID, it.Station, mustJSON(map[string]string{"cause": step.Cause, "why": step.Why}))
-		at, _ := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
-		it.CheckWait = &CheckWait{Cause: step.Cause, Since: at}
+		if step.Story != "" && (t.Failed == "" || t.Failed != t.Revision || !slices.Contains(t.Stories, step.Story)) {
+			return fmt.Errorf("a wait names a probe without %s, and %s isolates no failed revision carrying it", step.Story, it.ID)
+		}
+		ev := map[string]string{"cause": step.Cause, "why": step.Why}
+		if step.Story != "" {
+			ev["story"] = step.Story
+		}
+		s.record("satelle", OpDriverWait, it.ID, it.Station, mustJSON(ev))
+		it.CheckWait = &CheckWait{Cause: step.Cause, Since: time.UnixMilli(now)}
+		t.Probing, t.Starved = step.Story, nil
 		return nil
 	}
 	return fmt.Errorf("unknown train step %q", step.Step)
@@ -627,6 +663,7 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 	}
 	it.Hold = &Hold{Station: it.Station, Obligation: cause, Evidence: evidence, Role: st.Role, Recovery: recovery}
 	it.Lease, it.CheckWait = nil, nil
+	it.Train.Probing, it.Train.Starved = "", nil
 	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 	return nil
 }
@@ -706,6 +743,7 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		return nil
 	}
 	it.CheckWait = nil
+	t.endIsolation()
 	if rejected {
 		t.Failed = t.Revision
 		return nil
@@ -766,6 +804,7 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	delete(t.Revisions, step.Story)
 	t.Extracted = append(t.Extracted, step.Story)
 	t.Base, t.Revision, t.Passed, t.Failed = "", "", nil, ""
+	t.endIsolation()
 	it.CheckWait = nil
 	if st.Action == "isolate" || len(st.Gates) > 0 {
 		if it.Rejections == nil {

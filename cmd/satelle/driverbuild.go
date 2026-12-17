@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -170,12 +171,13 @@ func cachedDriverBuild(s *factory.State, project string) *frame.Driver {
 	return &c
 }
 
-// reloadCache keeps the effective reload of the last applied revision read:
-// a committed revision never changes, and satelle tui builds a frame every
-// second.
+// reloadCache keeps the effective reload and the declared agents of the
+// last applied revision read: a committed revision never changes, and
+// satelle tui builds a frame every second.
 var reloadCache struct {
 	sync.Mutex
 	key, summary string
+	agents       map[string]kernel.Agent
 }
 
 // appliedReload is the applied policy's effective [driver] reload and
@@ -183,22 +185,34 @@ var reloadCache struct {
 // at the applied revision in the control checkout; empty with no project,
 // no applied policy, or a policy that cannot be read.
 func appliedReload(s *factory.State, project string) string {
+	summary, _ := appliedPolicy(s, project)
+	return summary
+}
+
+// appliedAgents is the applied policy's declared agents, read as
+// appliedReload reads it (nil when it cannot be).
+func appliedAgents(s *factory.State, project string) map[string]kernel.Agent {
+	_, agents := appliedPolicy(s, project)
+	return agents
+}
+
+func appliedPolicy(s *factory.State, project string) (string, map[string]kernel.Agent) {
 	if project == "" || s == nil || s.Policy == nil || s.Policy.Revision == "" {
-		return ""
+		return "", nil
 	}
 	control := filepath.Dir(project)
 	key := control + " " + s.Policy.Revision
 	reloadCache.Lock()
 	defer reloadCache.Unlock()
 	if reloadCache.key == key {
-		return reloadCache.summary
+		return reloadCache.summary, reloadCache.agents
 	}
 	pol, err := policy.Load(control, s.Policy.Revision)
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	reloadCache.key, reloadCache.summary = key, pol.Driver.ReloadSummary()
-	return reloadCache.summary
+	reloadCache.key, reloadCache.summary, reloadCache.agents = key, pol.Driver.ReloadSummary(), pol.Agents
+	return reloadCache.summary, reloadCache.agents
 }
 
 // landings is the last landed revision of each member's release
