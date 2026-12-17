@@ -343,6 +343,14 @@ func (f *Factory) read(fn func(*State) error) error {
 	return run(f.ledger())
 }
 
+type NewerSchemaError struct{ Ledger, Build int }
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("state.json: the ledger is at schema %d, newer than schema %d, the highest this build supports: a newer satelle wrote it, "+
+		"so this build reads and writes nothing and records no gate result; the driver reloads onto the new build between sweeps "+
+		"(restart satelle serve if its [driver] reload is off), and commands run from the new build work now", e.Ledger, e.Build)
+}
+
 // FileStore keeps the ledger in Dir/state.json, the chain and the sealed
 // state at its head in one file, replaced by atomic rename under the flock
 // on Dir/lock.
