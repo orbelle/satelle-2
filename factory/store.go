@@ -563,6 +563,9 @@ func validateState(s *State) error {
 
 // Lock a stable inode, not the state file (which is atomically replaced).
 func (f *Factory) locked(create bool, fn func() error) error {
+	if err := refuseJoined(f.Dir); err != nil {
+		return err
+	}
 	return lockDir(f.Dir, create, fn)
 }
 
@@ -593,6 +596,11 @@ func lockDir(dir string, create bool, fn func() error) error {
 // (see transact). The file store holds its lock for the whole transaction.
 func (f *Factory) update(fn func(*State) error) error {
 	store := f.ledger()
+	if fs, ok := store.(*FileStore); ok {
+		if err := refuseJoined(fs.Dir); err != nil {
+			return err
+		}
+	}
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
 	}

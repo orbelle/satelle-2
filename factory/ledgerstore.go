@@ -411,6 +411,9 @@ func (fs *FileStore) loadFull() (*State, Head, error) {
 // Commit takes the lock, so that of two committers after one head exactly
 // one wins. A zero expected head creates the ledger, refused when it exists.
 func (fs *FileStore) Commit(expected Head, events []Event, state *State) error {
+	if err := refuseJoined(fs.Dir); err != nil {
+		return err
+	}
 	if err := CheckCommit(expected, events, state); err != nil {
 		return err
 	}
@@ -435,10 +438,8 @@ func (fs *FileStore) exclusive(fn func(LedgerStore) error) error {
 		} else if target != "" {
 			return fmt.Errorf("local writer retired to %s; join the hub", target)
 		}
-		// Joining never converts an old local ledger into another authority.
-		// Legacy callers must not write a shadow history beside a replica.
-		if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("joined replica: submit the command to the hub")
+		if err := refuseJoined(fs.Dir); err != nil {
+			return err
 		}
 		return fn(&heldFile{fs: fs})
 	})

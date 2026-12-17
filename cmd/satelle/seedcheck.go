@@ -170,7 +170,7 @@ func (c *seedCheck) hubPreconditions() []precondition {
 	storage := precondition{Name: "hub storage", Detail: fmt.Sprintf("ledger on %s, blobs on %s", in.Ledger, in.Blobs),
 		Met: in.Ledger == hub.StorePostgres && in.Blobs == hub.StoreTigris}
 	if !storage.Met {
-		storage.Repair = "set SATELLE_DEV_DATABASE_URL and the blob bucket (SPEC 22.4) so the seed is written to Postgres and Tigris and the ledger moves once"
+		storage.Repair = "give satelle-dev its Postgres database and the blob bucket (SPEC 22.4, docs/HOSTING.md) so the seed is written to Postgres and Tigris and the ledger moves once"
 	}
 	state := precondition{Name: "hub ledger", Detail: in.State, Met: in.State == hub.HubAwaitingOwner || in.State == hub.HubBlank}
 	switch in.State {
