@@ -3,11 +3,12 @@ package web
 import (
 	"html/template"
 	"net/http"
-	"strings"
-	"unicode/utf8"
 	"net/url"
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -132,6 +133,18 @@ type ItemView struct {
 	Head                     string
 	IntentText, BodyText     Rendered
 	Blobs                    []EvidenceRow
+	V1                       *V1View
+}
+
+type V1Attachment struct {
+	factory.ImportAttachment
+	Href string
+}
+
+type V1View struct {
+	frame.V1History
+	HistoryHref string
+	Files       []V1Attachment
 }
 
 func ItemPath(slug, id string) string { return StoriesPath(slug) + "/" + url.PathEscape(id) }
@@ -154,6 +167,12 @@ func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	v.BodyText = render(it.Body, ItemPath(slug, it.ID)+"/body")
 	for _, e := range it.Evidence {
 		v.Blobs = append(v.Blobs, EvidenceRow{ItemEvidence: e, Href: BlobPath(slug, e.Digest)})
+	}
+	if h := it.V1; h != nil {
+		v.V1 = &V1View{V1History: *h, HistoryHref: BlobPath(slug, h.History)}
+		for _, a := range h.Attachments {
+			v.V1.Files = append(v.V1.Files, V1Attachment{ImportAttachment: a, Href: BlobPath(slug, a.SHA256)})
+		}
 	}
 	for _, st := range it.Route {
 		v.Steps = append(v.Steps, RouteStep{Station: st, Current: st == it.Station})
@@ -243,6 +262,23 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{end}}</tbody>
 </table>
 {{else}}<p>No requests raised on this item.</p>
+{{end}}{{with .V1}}<section class="v1-history">
+<h2>1.x history (read-only)</h2>
+<p>Imported from 1.x item <code>{{.ID}}</code> (status {{or .Status "-"}}, recorded {{.State}}) at #{{.Seq}}.{{if .Unverified}} <strong>Unverified:</strong> its 1.x hash chain did not verify.{{else}} Its 1.x hash chain verified.{{end}} <a href="{{.HistoryHref}}">The 1.x events</a>.</p>
+{{if .Loaded}}{{if .Events}}<table class="v1-events">
+<thead><tr><th>Seq</th><th>At</th><th>Actor</th><th>Kind</th><th>Payload</th></tr></thead>
+<tbody>
+{{range .Events}}<tr><td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Actor}}</td><td>{{.Kind}}</td><td>{{if .Payload}}<code>{{.Payload}}</code>{{else}}-{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p>No 1.x events.</p>
+{{end}}{{else}}<p>The 1.x events are not held here.</p>
+{{end}}<h3>1.x attachments</h3>
+{{if .Files}}<ul class="v1-attachments">
+{{range .Files}}<li>{{.Name}}{{if .MediaType}} ({{.MediaType}}){{end}} <a href="{{.Href}}"><code>{{.SHA256}}</code></a></li>
+{{end}}</ul>
+{{else}}<p>No 1.x attachments.</p>
+{{end}}</section>
 {{end}}<h2>Evidence</h2>
 {{if .Blobs}}<ul class="evidence">
 {{range .Blobs}}<li>#{{.Seq}} {{.Op}}{{if .Gate}} gate {{.Gate}}{{end}}{{if .Station}} at {{.Station}}{{end}} {{.Field}} <a href="{{.Href}}"><code>{{.Digest}}</code></a></li>

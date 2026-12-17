@@ -8,7 +8,7 @@ import (
 
 const (
 	OpPolicyApply   = "policy.apply"
-	OpStoryImport   = "story.import"
+	OpStoryImport   = factory.OpStoryImport
 	OpAttachmentAdd = "attachment.added"
 )
 

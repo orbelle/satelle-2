@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/v1x"
 )
 
 var ErrNoItem = errors.New("no such item in the ledger")
@@ -50,6 +51,62 @@ type Item struct {
 	Assessed      []factory.Assessment `json:"assessments,omitempty"`
 	Held          string               `json:"held,omitempty"`
 	Digest        string               `json:"digest,omitempty"`
+	V1            *V1History           `json:"v1,omitempty"`
+}
+
+type V1History struct {
+	Seq         uint64                     `json:"seq"`
+	ID          string                     `json:"id"`
+	Status      string                     `json:"status"`
+	State       string                     `json:"state"`
+	Unverified  bool                       `json:"unverified,omitempty"`
+	History     string                     `json:"history"`
+	Attachments []factory.ImportAttachment `json:"attachments"`
+	Loaded      bool                       `json:"loaded"`
+	Events      []V1Event                  `json:"events,omitempty"`
+}
+
+type V1Event struct {
+	Seq     int64  `json:"seq,omitempty"`
+	ID      string `json:"id"`
+	At      string `json:"at"`
+	Actor   string `json:"actor"`
+	Kind    string `json:"kind"`
+	Payload string `json:"payload,omitempty"`
+	Hash    string `json:"hash"`
+}
+
+func v1Of(e factory.Event) *V1History {
+	var p struct {
+		V1ID        string                     `json:"v1_id"`
+		Status      string                     `json:"v1_status"`
+		State       string                     `json:"state"`
+		Unverified  bool                       `json:"unverified"`
+		History     string                     `json:"history"`
+		Attachments []factory.ImportAttachment `json:"attachments"`
+	}
+	if json.Unmarshal([]byte(e.Evidence), &p) != nil {
+		return nil
+	}
+	if p.Attachments == nil {
+		p.Attachments = []factory.ImportAttachment{}
+	}
+	return &V1History{Seq: e.Sequence, ID: p.V1ID, Status: p.Status, State: p.State, Unverified: p.Unverified,
+		History: p.History, Attachments: p.Attachments}
+}
+
+func (h *V1History) Load(data []byte) error {
+	hist, err := v1x.ReadHistory(data)
+	if err != nil {
+		return err
+	}
+	h.Events = make([]V1Event, 0, len(hist.Events))
+	for _, e := range hist.Events {
+		h.Events = append(h.Events, V1Event{Seq: e.Seq, ID: e.ID, At: e.At.UTC().Format(time.RFC3339), Actor: e.Actor,
+			Kind: e.Kind, Payload: string(e.Payload), Hash: e.Hash})
+	}
+	h.Loaded = true
+	return nil
 }
 
 type ItemLease struct {
@@ -255,6 +312,12 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	rounds := map[string]int{}
 	for _, e := range s.ItemEvents(it.ID) {
 		switch e.Operation {
+		case factory.OpStoryImport:
+			if v.V1 = v1Of(e); v.V1 != nil {
+				if data, err := blob(v.V1.History); err == nil {
+					_ = v.V1.Load(data)
+				}
+			}
 		case factory.OpPresent:
 			var p struct {
 				Revision, Base string
