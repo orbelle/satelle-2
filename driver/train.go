@@ -938,7 +938,8 @@ func (x *step) isolate() (bool, error) {
 	for _, p := range t.ProbesOf() {
 		recorded[p.Without] = p
 	}
-	x.reserveProbes(recorded)
+	kept := x.reserveProbes(recorded)
+	defer kept.stop()
 	var probes []factory.TrainProbe
 	var culprits []string
 	for i, without := range t.Stories {
@@ -946,7 +947,7 @@ func (x *step) isolate() (bool, error) {
 		if !done {
 			rest := append(slices.Clone(t.Stories[:i]), t.Stories[i+1:]...)
 			p = factory.TrainProbe{Without: without, Stories: rest, Failed: t.Revision}
-			moved, waited, err := x.probe(&p)
+			moved, waited, err := x.probe(&p, kept)
 			if waited || err != nil {
 				return moved, err
 			}
@@ -974,10 +975,11 @@ func (x *step) isolate() (bool, error) {
 // before it returns. A probe that cannot finish now records a wait and
 // reports waited; a wait that has outlasted the gates' timeout also records
 // the candidate starved, naming the slot's holder (probeWait).
-func (x *step) probe(p *factory.TrainProbe) (moved, waited bool, err error) {
+func (x *step) probe(p *factory.TrainProbe, kept *probePlaces) (moved, waited bool, err error) {
 	t := x.it.Train
 	dir := filepath.Join(x.root, x.it.ID+"-probe")
 	rev, bad, why, _, err := x.build(dir, t.Base, p.Stories, t.Revisions)
+	kept.drop(p.Without)
 	switch {
 	case err != nil:
 		moved, err = x.wait("isolate", fmt.Sprintf("rebuilding without %s: %v", p.Without, err))
@@ -1024,25 +1026,89 @@ func (x *step) probeResources() []string {
 }
 
 // reserveProbes keeps a place in the gate queue for every probe still to
-// run, in order, with the train's priority. The place the candidate's own
-// run of the failed revision kept, if it ever gave one up, is given up: that
-// run is over, and a train's kept place holds story checks back.
-func (x *step) reserveProbes(recorded map[string]factory.TrainProbe) {
+// run, in order, with the train's priority, and renews those places while
+// the earlier probes run (a probe's check may outlast gate.QueueKeep), until
+// the probe's own turn comes (drop) or the pass ends (stop). The place the
+// candidate's own run of the failed revision kept, if it ever gave one up,
+// is given up: that run is over, and a train's kept place holds story
+// checks back.
+func (x *step) reserveProbes(recorded map[string]factory.TrainProbe) *probePlaces {
 	t := x.it.Train
-	for _, resource := range x.probeResources() {
+	k := &probePlaces{ctx: x.ctx, resources: x.probeResources(), keys: map[string]string{}, done: make(chan struct{}), logf: x.t.logf, id: x.it.ID}
+	for _, resource := range k.resources {
 		_ = gate.Forget(resource, gate.QueueKey(x.it.ID, t.Revision))
 	}
 	for _, without := range t.Stories {
-		if _, done := recorded[without]; done {
-			continue
+		if _, done := recorded[without]; !done {
+			k.order = append(k.order, without)
+			k.keys[without] = probeKey(x.it.ID, t.Revision, without)
 		}
-		for _, resource := range x.probeResources() {
-			key := probeKey(x.it.ID, t.Revision, without)
-			if err := gate.Reserve(x.ctx, resource, gate.Ticket{Priority: gate.PriorityTrain, Key: key}); err != nil {
-				x.t.logf("%s: reserving the gate place of the probe without %s: %v", x.it.ID, without, err)
+	}
+	k.renew()
+	if every := gate.QueueKeep / 3; every > 0 && len(k.resources) > 0 && len(k.order) > 0 {
+		k.wg.Add(1)
+		go k.loop(every)
+	}
+	return k
+}
+
+// probePlaces are the reserved gate queue places of the probes of one
+// isolation pass still to run, renewed until each probe's turn.
+type probePlaces struct {
+	ctx       context.Context
+	resources []string
+	id        string
+	logf      func(string, ...any)
+	done      chan struct{}
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	order     []string
+	keys      map[string]string
+}
+
+func (k *probePlaces) loop(every time.Duration) {
+	defer k.wg.Done()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-k.done:
+			return
+		case <-k.ctx.Done():
+			return
+		case <-tick.C:
+			k.renew()
+		}
+	}
+}
+
+// renew keeps the place of every probe still to run for gate.QueueKeep
+// from now, in order.
+func (k *probePlaces) renew() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, without := range k.order {
+		for _, resource := range k.resources {
+			if err := gate.Reserve(k.ctx, resource, gate.Ticket{Priority: gate.PriorityTrain, Key: k.keys[without]}); err != nil {
+				k.logf("%s: reserving the gate place of the probe without %s: %v", k.id, without, err)
 			}
 		}
 	}
+}
+
+// drop stops renewing the place of the probe without story: its turn has
+// come, and it takes that place when it queues.
+func (k *probePlaces) drop(without string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.order = slices.DeleteFunc(k.order, func(s string) bool { return s == without })
+}
+
+// stop ends the renewals. The places still reserved stay kept for
+// gate.QueueKeep, for the next sweep's pass.
+func (k *probePlaces) stop() {
+	close(k.done)
+	k.wg.Wait()
 }
 
 // forgetProbe gives up the reserved places of a probe that runs no gates.

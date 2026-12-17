@@ -646,8 +646,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			ev["story"] = step.Story
 		}
 		s.record("satelle", OpDriverWait, it.ID, it.Station, mustJSON(ev))
-		at, _ := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
-		it.CheckWait = &CheckWait{Cause: step.Cause, Since: at}
+		it.CheckWait = &CheckWait{Cause: step.Cause, Since: time.UnixMilli(now)}
 		t.Probing, t.Starved = step.Story, nil
 		return nil
 	}

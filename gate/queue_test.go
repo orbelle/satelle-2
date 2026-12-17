@@ -683,3 +683,59 @@ func TestSlotHolderNamesTheHolder(t *testing.T) {
 	}
 	again.Close()
 }
+
+// AC1 (sto_6edba8de): reserving a place again renews its keep from now
+// where it stands, and leaves alone a place whose waiter waits on it.
+func TestAC1ReserveRenewsAKeptPlaceAndLeavesALiveOneAlone(t *testing.T) {
+	t.Setenv(LockDirEnv, t.TempDir())
+	prev := QueueKeep
+	QueueKeep = time.Minute
+	t.Cleanup(func() { QueueKeep = prev })
+	for _, key := range []string{"p1", "p2"} {
+		if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := trainTickets(t)
+	time.Sleep(20 * time.Millisecond)
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: "p2"}); err != nil {
+		t.Fatal(err)
+	}
+	after := trainTickets(t)
+	if len(after) != 2 || after[1].Name != before[1].Name || !after[1].Kept.After(before[1].Kept) || !after[0].Kept.Equal(before[0].Kept) {
+		t.Fatalf("AC1: renewing p2: before %+v after %+v", before, after)
+	}
+	slot, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "holder"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		f, err := AcquireTicket(t.Context(), Ticket{Priority: PriorityTrain, Key: "p1"}, 5*time.Second)
+		if err == nil {
+			f.Close()
+		}
+		waiting <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if q := trainTickets(t); len(q) == 2 && q[0].Live {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("p1's waiter never took its place")
+		}
+	}
+	if err := Reserve(t.Context(), "", Ticket{Priority: PriorityTrain, Key: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := trainTickets(t); len(q) != 2 || q[0].Name != before[0].Name || !q[0].Live {
+		t.Fatalf("AC1: reserving a live waiter's place changed the queue: %+v", q)
+	}
+	slot.Close()
+	if err := <-waiting; err != nil {
+		t.Fatal(err)
+	}
+	if q := trainTickets(t); len(q) != 1 || q[0].Name != before[1].Name {
+		t.Fatalf("AC1: after p1 took the slot: %+v", q)
+	}
+}

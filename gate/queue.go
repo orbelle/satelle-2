@@ -526,13 +526,18 @@ func (q queue) leave(mine *ticket, keep bool) {
 // slot when resource is empty) without waiting: the place is kept for
 // QueueKeep as if its waiter had just given up, so the waiter that asks
 // later with t's key (AcquireResourceTicket) takes it, and waiters of a
-// lower class wait behind it meanwhile. A key's existing place is kept as
-// it is, renewed. A release train reserves the places of its isolation
-// probes before the first runs, so a story check does not take the slot
-// between two probes. Only a keyed ticket keeps a place.
+// lower class wait behind it meanwhile. A key's existing place is kept
+// where it is: renewed for QueueKeep from now when its waiter is away, left
+// alone while its waiter waits on it. A release train reserves the places
+// of its isolation probes before the first runs, and renews them while
+// earlier probes run, so a story check does not take the slot between two
+// probes. Only a keyed ticket keeps a place.
 func Reserve(ctx context.Context, resource string, t Ticket) error {
 	if t.Key == "" {
 		return errors.New("only a keyed ticket keeps a place in the gate queue")
+	}
+	if QueueKeep <= 0 {
+		return nil
 	}
 	path, err := ResourceLockPath(resource)
 	if err != nil {
@@ -542,12 +547,50 @@ func Reserve(ctx context.Context, resource string, t Ticket) error {
 	if err := os.MkdirAll(q.dir, 0700); err != nil {
 		return err
 	}
-	mine, err := q.enqueue(ctx, t)
-	if err != nil {
+	return q.locked(ctx, func() error {
+		names, err := q.list()
+		if err != nil {
+			return err
+		}
+		key := keyDigest(t.Key)
+		var last uint64
+		var f *os.File
+		for _, n := range names {
+			last = max(last, n.seq)
+			if n.key != key || n.class != t.Priority || f != nil {
+				continue
+			}
+			claimed, free, err := q.claim(n.String())
+			if err != nil {
+				return err
+			}
+			if !free {
+				if _, err := os.Stat(filepath.Join(q.dir, n.String())); err == nil {
+					return nil
+				}
+				continue
+			}
+			f = claimed
+		}
+		if f == nil {
+			name := ticketName{class: t.Priority, seq: last + 1, key: key}.String()
+			f, err = os.OpenFile(filepath.Join(q.dir, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+			if err != nil {
+				return err
+			}
+			if ok, err := tryLock(f); !ok || err != nil {
+				f.Close()
+				os.Remove(filepath.Join(q.dir, name))
+				return cmp.Or(err, fmt.Errorf("gate queue ticket %s is locked", name))
+			}
+		}
+		defer f.Close()
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		_, err = f.WriteAt([]byte(time.Now().Add(QueueKeep).UTC().Format(time.RFC3339Nano)), 0)
 		return err
-	}
-	q.leave(mine, true)
-	return nil
+	})
 }
 
 // Forget removes the place key keeps in resource's queue while its waiter

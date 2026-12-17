@@ -106,9 +106,28 @@ func soon(t *testing.T, what string, cond func() bool) {
 // before them too. AC3: each probe's gate result is recorded with its
 // evidence, and the extraction follows in the same sweep.
 func TestAProbeTakesTheReleasedSlotBeforeQueuedStoryChecks(t *testing.T) {
+	probesBeforeStoryChecks(t, 0, "")
+}
+
+// AC1/AC3: a probe's check that outlasts the queue's keep (QueueKeep) does
+// not let the queued story checks take the slot before the next probe: the
+// places of the probes still to run are renewed while an earlier one runs.
+func TestAProbeLongerThanTheQueueKeepKeepsTheNextProbesPlace(t *testing.T) {
+	probesBeforeStoryChecks(t, 300*time.Millisecond, "1")
+}
+
+// probesBeforeStoryChecks runs AC1 and AC3 with the queue keeping a place
+// for keep (the default when zero) and each check sleeping sleep seconds.
+func probesBeforeStoryChecks(t *testing.T, keep time.Duration, sleep string) {
 	order := filepath.Join(t.TempDir(), "order")
 	t.Setenv("TRAIN_ORDER", order)
+	t.Setenv("TRAIN_SLEEP", sleep)
 	x, tr, c, a, b, slow := isolating(t)
+	if keep > 0 {
+		prev := gate.QueueKeep
+		gate.QueueKeep = keep
+		t.Cleanup(func() { gate.QueueKeep = prev })
+	}
 	gate.QueueWait = 30 * time.Second // the probe waits for the slot in this sweep
 	var mu sync.Mutex
 	note := func(line string) {
@@ -297,5 +316,66 @@ func TestAStarvedProbeRaisesOneAndonEvent(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("AC4: show lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// AC3: a sweep resumes isolation after the probes already recorded: with
+// the probe without a recorded on an earlier sweep, the next sweep runs
+// only the probe without b (the probe without a, run again, would check a
+// tree holding b's broken file), records it and extracts b in the same
+// sweep.
+func TestAC3ASweepResumesIsolationAfterTheRecordedProbes(t *testing.T) {
+	order := filepath.Join(t.TempDir(), "order")
+	t.Setenv("TRAIN_ORDER", order)
+	x, tr, c, a, b, slow := isolating(t)
+	claimed, err := x.f.ClaimTrain("satelle", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := x.state(x.f)
+	flow := s.Policy.Workflows[c.Workflow]
+	st := flow.Stations[c.Station]
+	out, _ := x.f.PutBlob([]byte("SATELLE-FINDING broken-file the tree holds broken\n"))
+	rev := strings.Repeat("a", 40)
+	var results []factory.CheckResult
+	for _, name := range st.Gates {
+		g := s.Policy.Gates[name]
+		results = append(results, factory.CheckResult{Gate: name, Kind: "check", Result: "reject", Exit: 1,
+			Mode: kernel.EffectiveMode(kernel.Mode(s.Policy.Mode), flow.Mode, st.Mode, g.Mode), Policy: s.Policy.Revision,
+			Revision: rev, Base: c.Train.Base, GateDigest: factory.BlobDigest([]byte(name)), Output: out})
+	}
+	p := factory.TrainProbe{Without: a, Stories: []string{b}, Revision: rev, Result: "reject"}
+	if err := x.f.RecordTrain("satelle", c.ID, claimed.Epoch, factory.TrainStep{Step: factory.StepProbed, Story: a, Revision: rev, Probe: &p, Results: results}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.Release("satelle", c.ID, claimed.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	slow.Close()
+	x.sweep(tr)
+	raw, _ := os.ReadFile(order)
+	if lines := strings.Fields(string(raw)); len(lines) == 0 || lines[0] != "check-clean" || strings.Contains(string(raw), "check-broken") {
+		t.Fatalf("AC3: the resumed sweep ran %v, want only the probe without %s\n%s", lines, b, x.logged())
+	}
+	s = x.state(x.f)
+	probed := events(s, c.ID, factory.OpProbeResult)
+	if len(probed) != 2 {
+		t.Fatalf("AC3: %d probe results, want 2\n%s", len(probed), x.logged())
+	}
+	var r factory.ProbeResult
+	if err := json.Unmarshal([]byte(probed[1].Evidence), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Without != b || r.Result != "pass" || r.Candidate != c.Train.Revision {
+		t.Fatalf("AC3: the resumed probe's result: %+v", r)
+	}
+	if it := s.Items[b]; it.Station != "code" {
+		t.Fatalf("AC3: the culprit %s is at %s\n%s", b, it.Station, x.logged())
+	}
+	if it := s.Items[a]; it.Station == "code" {
+		t.Fatalf("AC3: %s was extracted too\n%s", a, x.logged())
+	}
+	if n := len(trainQueue(t)); n != 0 {
+		t.Fatalf("AC1: %d train places left in the queue", n)
 	}
 }
