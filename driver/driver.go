@@ -1313,7 +1313,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		vars.Settings = settings
 	}
-	env := d.sessionEnv(id, epoch, name)
+	env := d.sessionEnv(id, epoch, name, vars.Settings)
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)
 		if err != nil {

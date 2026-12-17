@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -35,10 +36,15 @@ func orchestratorBytes(p *policy.Policy, control string) ([]byte, error) {
 	if d := p.OrchestratorDiagnostics().Errors(); len(d) > 0 {
 		return nil, errors.Join(errors.New("orchestrator settings cannot be generated"), d)
 	}
+	host, err := hostSandbox(control)
+	if err != nil {
+		return nil, err
+	}
 	return marshal(map[string]any{
 		"autoMode":    OrchestratorAutoMode(p, control),
 		"hooks":       handlers(AppliedEvents),
-		"permissions": map[string]any{"deny": kernel.NeverPermissionsDeny()},
+		"permissions": map[string]any{"deny": toAny(slices.Concat(kernel.NeverPermissionsDeny(), host.readDeny()))},
+		"sandbox":     host.block(),
 	})
 }
 

@@ -307,6 +307,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if it == nil || it.Lease == nil || it.Lease.Owner != actor {
 					return factory.ErrFenced
 				}
+			case factory.OpContainment:
+				it := current.Items[c.Item]
+				if it == nil || it.Lease == nil || it.Lease.Owner != actor && it.Lease.Dispatcher != actor {
+					return factory.ErrFenced
+				}
 			case factory.OpClaim:
 				if current.Policy != nil && c.Policy != "" && current.Policy.Revision != c.Policy {
 					return errors.New("policy moved; fetch the applied revision and sync before claiming")

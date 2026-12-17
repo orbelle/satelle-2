@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -46,8 +47,11 @@ func (d *Driver) planStart(pol *policy.Policy, s *factory.State, it *factory.Ite
 	return &startPlan{prompt: prompt, start: start, worktree: worktree, fits: map[string]Fit{}}
 }
 
-func (d *Driver) sessionEnv(id string, epoch uint64, name string) []string {
+func (d *Driver) sessionEnv(id string, epoch uint64, name, settings string) []string {
 	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
+	if settings != "" {
+		env = append(env, hook.SettingsEnv+"="+settings)
+	}
 	if d.Bin != "" {
 		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+SessionPATH(d.Control, d.Bin, os.Getenv("PATH")))
 	}
@@ -72,7 +76,7 @@ func (d *Driver) fit(pol *policy.Policy, set kernel.LauncherSet, it *factory.Ite
 		v.Settings = filepath.Join(d.runtime(), "harness", pol.Revision, "claude-settings.json")
 	}
 	launcher, _, _ := Choose(set, agent, d.installed)
-	f := FitLaunch(launcher, agent, v, sp.prompt, contextPath, d.sessionEnv(it.ID, epoch, v.Session), os.Environ())
+	f := FitLaunch(launcher, agent, v, sp.prompt, contextPath, d.sessionEnv(it.ID, epoch, v.Session, v.Settings), os.Environ())
 	sp.fits[name] = f
 	return f
 }

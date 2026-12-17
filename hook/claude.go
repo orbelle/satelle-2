@@ -21,13 +21,6 @@
 //     script are still seen individually; direct filesystem writes from the
 //     script (node fs, child processes it spawns itself) are not. doctor --live
 //     must confirm the REPL input field per Claude Code version (appendix E).
-//   - The mode is the applied policy's, per harness (SPEC 10.1): [hooks.claude]
-//     mode over the top-level mode. In observe mode nothing is refused and no
-//     decision is printed: emitting permissionDecision "allow" would skip the
-//     user's own permission prompts, which Satelle must not do. In enforce mode
-//     a refused file-tool write prints permissionDecision "deny" (never exit 2)
-//     and every other call still prints nothing. A person's escape (SPEC 10.3)
-//     in the ledger turns enforce back into observe for its window.
 package hook
 
 import (
@@ -61,6 +54,7 @@ type Input struct {
 	Reason    string          `json:"reason"`
 	ToolName  string          `json:"tool_name"`
 	ToolInput json.RawMessage `json:"tool_input"`
+	ToolUseID string          `json:"tool_use_id"`
 }
 
 type toolInput struct {
@@ -194,9 +188,6 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	}
 	if e.Probe != "" {
 		return nil, recordProbe(e, event, in)
-	}
-	if e.Member != "" && event == "PreToolUse" {
-		return nil, nil
 	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
@@ -646,6 +637,10 @@ func (h *handler) context(full bool) string {
 		if h.Orchestrator.Active() {
 			line("%s", h.Orchestrator.Context())
 		}
+		if bnd, err := h.boundary(); err == nil {
+			line("Factory boundary: %s. A file-tool write outside it is refused in every mode, observe included (rule %s); host setup and work across factories belong to a session started outside every factory.", bnd, RuleOutsideFactory)
+		}
+		line("%s", Containment("claude", ClaudeSettings(h.Root)...).Line())
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0
@@ -836,23 +831,30 @@ func hookMode(p *policy.Policy) kernel.Mode {
 	return kernel.EffectiveMode(p.Mode, p.Hooks["claude"].Mode)
 }
 
+var shellTools = map[string]bool{"Bash": true, "REPL": true}
+
 var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
 
 func (h *handler) preToolUse() ([]byte, error) {
-	if !fileWriteTools[h.in.ToolName] {
-		// Bash and REPL (Code Mode) inputs are shell text and JavaScript source.
-		// Neither names the paths it writes, and Satelle does not parse either
-		// (SPEC 9.1), so there is nothing to decide here. Reads, searches and
-		// MCP tools are not refused by any rule.
-		return nil, nil
+	if shellTools[h.in.ToolName] {
+		return nil, h.recordListing()
 	}
-	pol := h.policy()
-	if pol.p == nil {
-		return nil, pol.err // blank install: Satelle refuses nothing
+	if !fileWriteTools[h.in.ToolName] {
+		return nil, nil
 	}
 	var ti toolInput
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
 		return nil, err
+	}
+	if out, refused, err := h.outsideBoundary(firstNonEmpty(ti.FilePath, ti.NotebookPath)); refused || err != nil {
+		return out, err
+	}
+	if h.Member != "" {
+		return nil, nil
+	}
+	pol := h.policy()
+	if pol.p == nil {
+		return nil, pol.err
 	}
 	var checks []string
 	r := decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), h.b, pol.p, func(rule string) { checks = append(checks, rule) })
@@ -898,6 +900,44 @@ func (h *handler) preToolUse() ([]byte, error) {
 		return Deny(r.Text()), nil
 	}
 	return nil, nil
+}
+
+func (h *handler) outsideBoundary(target string) ([]byte, bool, error) {
+	if target == "" {
+		return nil, false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(h.in.Cwd, target)
+	}
+	b, err := h.boundary()
+	if err != nil {
+		return nil, false, err
+	}
+	target = resolveExisting(target)
+	if b.Contains(target) {
+		return nil, false, nil
+	}
+	r := b.refusal(target)
+	subject := h.in.SessionID
+	switch {
+	case h.b.Item != nil:
+		subject = h.b.Item.ID
+	case h.b.Leased != "":
+		subject = h.b.Leased
+	}
+	evidence := map[string]any{
+		"checks": []string{RuleOutsideFactory}, "harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule,
+		"reason": r.Reason, "instead": r.Instead, "boundary": b.Roots(), "mode": "every", "sees": "file path, not bytes"}
+	if rev, err := h.Applied(); err == nil && rev != "" {
+		evidence["policy"] = rev
+	}
+	if h.b.Item != nil {
+		evidence["epoch"] = h.b.Item.Lease.Epoch
+	}
+	if _, err := h.f.Observe(factory.OpRefused, subject, evidence, false); err != nil {
+		fmt.Fprintf(os.Stderr, "satelle: the refusal could not be recorded: %v\n", err)
+	}
+	return Deny(r.Text()), true, nil
 }
 
 // mode is the mode a refusal on subject runs in: the applied policy's claude
