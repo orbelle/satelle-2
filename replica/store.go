@@ -475,6 +475,11 @@ func (s *Store) Return(actor, id, to, why string) error {
 	return err
 }
 
+func (s *Store) Resume(actor, id string, r factory.Resume) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpResume, Item: id, To: r.To, Evidence: r.Why, Revision: r.Tip, Main: r.Main})
+	return err
+}
+
 func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
 	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
 	return r.ID, err

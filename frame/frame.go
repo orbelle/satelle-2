@@ -723,7 +723,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	case it.Hold != nil:
 		st.State, st.Obligation = "held", it.Hold.Obligation
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
-			Recovery: it.Hold.Recovery}
+			Recovery: factory.HoldRecovery(it)}
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 		st.State = "running"
 		c := claims[it.ID]
