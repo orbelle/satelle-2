@@ -536,6 +536,11 @@ func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, err
 	return r.Item, err
 }
 
+func (s *Store) ConfirmStory(actor, id string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryConfirm, Item: id})
+	return r.Result, err
+}
+
 func (s *Store) Unpark(actor, id, why string) error {
 	_, err := s.UnparkItem(actor, id, why)
 	return err

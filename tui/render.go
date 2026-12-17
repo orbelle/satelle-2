@@ -618,10 +618,17 @@ func wrap(s string, width int) []string {
 }
 
 func inboxCounts(in frame.Inbox) string {
-	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted)
+	unconfirmed := ""
+	if in.Unconfirmed > 0 {
+		unconfirmed = fmt.Sprintf(", %d unconfirmed", in.Unconfirmed)
+	}
+	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted%s)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted, unconfirmed)
 }
 
 func inboxLine(s frame.Story) string {
+	if u := s.Unconfirmed; u != nil {
+		return fmt.Sprintf("%s %s rev %d raised by %s at %s %s", s.ID, s.Inbox, s.Revision, u.RaisedBy, u.At, s.Title)
+	}
 	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
 }
 

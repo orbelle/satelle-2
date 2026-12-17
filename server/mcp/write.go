@@ -311,3 +311,43 @@ func ReviseStory() Tool {
 		},
 	}
 }
+
+var ConfirmStoryArgs = []string{"factory", "id"}
+
+func ConfirmStory() Tool {
+	return Tool{
+		Name:  "confirm_story",
+		Title: "Confirm story",
+		Description: "Confirm an unconfirmed story (story.confirm) as the principal your account is bound to there; needs scope satelle.write and role operator or orchestrator. " +
+			"A story raised by a principal whose only role is intake, or by an agent as an improvement, waits in the inbox unconfirmed and no driver claims it until it is confirmed; the ledger records who confirmed it and the kernel queues it. " +
+			"Its acceptance is frozen once it is placed. The answer names id, revision, state, inbox state, station and any findings.",
+		Write: true,
+		InputSchema: object(map[string]any{
+			"factory": factoryArg,
+			"id":      str("The id of an unconfirmed story in the inbox."),
+		}, "factory", "id"),
+		Run: func(ctx context.Context, c Call) (any, error) {
+			args, err := bindArgs("confirm_story", ConfirmStoryArgs, c.Arguments)
+			if err != nil {
+				return nil, err
+			}
+			place, s, err := c.state(args.Factory)
+			if err != nil {
+				return nil, err
+			}
+			id := strings.TrimSpace(args.ID)
+			it := s.Items[id]
+			if it == nil || it.Kind != factory.StoryKind {
+				return nil, errors.New("no story by that id in this factory's ledger")
+			}
+			if place.Apply == nil {
+				return nil, fmt.Errorf("factory %q takes no writes here", place.Factory)
+			}
+			result, err := place.Apply(ctx, c.caller(place), hub.Command{Op: factory.OpStoryConfirm, Item: id})
+			if err != nil {
+				return nil, fmt.Errorf("refused by the hub: %w", err)
+			}
+			return outcome(place, result.ID, it.Member, result.Warning), nil
+		},
+	}
+}

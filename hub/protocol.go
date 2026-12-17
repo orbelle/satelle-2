@@ -306,6 +306,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpStoryTag:
 		r.Item, err = f.TagStory(actor, id, c.Add, c.Remove)
+	case factory.OpStoryConfirm:
+		r.Result, err = f.ConfirmStory(actor, id)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:

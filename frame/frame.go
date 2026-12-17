@@ -241,13 +241,14 @@ type Counts struct {
 }
 
 type Inbox struct {
-	Submitted int `json:"submitted"`
-	Returned  int `json:"returned"`
-	Parked    int `json:"parked"`
-	Held      int `json:"held"`
+	Submitted   int `json:"submitted"`
+	Returned    int `json:"returned"`
+	Parked      int `json:"parked"`
+	Held        int `json:"held"`
+	Unconfirmed int `json:"unconfirmed,omitempty"`
 }
 
-func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held }
+func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held + i.Unconfirmed }
 
 type Hub struct {
 	OK    bool  `json:"ok"`
@@ -285,14 +286,15 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold      *Hold    `json:"hold,omitempty"`
-	Inbox     string   `json:"inbox,omitempty"`
-	Revision  int      `json:"revision,omitempty"`
-	Findings  []string `json:"findings,omitempty"`
-	Risk      []string `json:"risk,omitempty"`
-	Candidate string   `json:"candidate,omitempty"` // the unfinished candidate carrying it
-	Queue     string   `json:"queue,omitempty"`
-	Events    []Event  `json:"events,omitempty"`
+	Hold        *Hold                `json:"hold,omitempty"`
+	Inbox       string               `json:"inbox,omitempty"`
+	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
+	Revision    int                  `json:"revision,omitempty"`
+	Findings    []string             `json:"findings,omitempty"`
+	Risk        []string             `json:"risk,omitempty"`
+	Candidate   string               `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue       string               `json:"queue,omitempty"`
+	Events      []Event              `json:"events,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -561,6 +563,9 @@ func Count(stories []Story, approvals int) Counts {
 		case factory.InboxHeld:
 			inbox.Held++
 			continue
+		case factory.InboxUnconfirmed:
+			inbox.Unconfirmed++
+			continue
 		}
 		switch st.State {
 		case Unplaced:
@@ -799,6 +804,10 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 	}
 	if it.InInbox() {
 		st.Inbox, st.Revision = it.InboxState(), it.InboxRevision()
+	}
+	if it.AwaitsConfirmation() {
+		u := *it.Unconfirmed
+		st.Unconfirmed = &u
 	}
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)

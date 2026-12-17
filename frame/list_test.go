@@ -42,7 +42,7 @@ func listFactory(t *testing.T) (*factory.Factory, *clock) {
 		t.Fatal(err)
 	}
 	f.EventClock = c.now
-	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{factory.IntakeRole}}); err != nil {
+	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{factory.IntakeRole, factory.OperatorRole}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.AddPrincipal("bob", "dave", kernel.Principal{Person: true, Roles: []string{"operator", "developer"}}); err != nil {
@@ -193,7 +193,7 @@ func TestOneStateVocabularyAC3(t *testing.T) {
 	if built[l.chips] != Parked || built[l.claimed] != Running || built[l.login] != Queued {
 		t.Errorf("AC3: frame states %v", built)
 	}
-	if !slices.Equal(States, []string{"queued", "unplaced", "running", "gates", "waiting", "held", "parked", "done", "cancelled"}) {
+	if !slices.Equal(States, []string{"queued", "unconfirmed", "unplaced", "running", "gates", "waiting", "held", "parked", "done", "cancelled"}) {
 		t.Errorf("AC3: States %v", States)
 	}
 	for _, bad := range []string{"approval", "escaped", "inbox", "starved"} {

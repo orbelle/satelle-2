@@ -61,6 +61,9 @@ func TestRiskFollowupAC2AssessmentsAndRaiserReadAReducedHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	s, a, attempts := assessmentOf(t, f, r.ID, "normal")
 	if err := f.RecordAssessment(s, r.ID, a, attempts); err != nil {
 		t.Fatal(err)

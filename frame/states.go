@@ -11,18 +11,19 @@ import (
 )
 
 const (
-	Queued    = "queued"
-	Unplaced  = "unplaced"
-	Running   = "running"
-	Gates     = "gates"
-	Waiting   = "waiting"
-	Held      = "held"
-	Parked    = "parked"
-	Done      = "done"
-	Cancelled = "cancelled"
+	Queued      = "queued"
+	Unconfirmed = "unconfirmed"
+	Unplaced    = "unplaced"
+	Running     = "running"
+	Gates       = "gates"
+	Waiting     = "waiting"
+	Held        = "held"
+	Parked      = "parked"
+	Done        = "done"
+	Cancelled   = "cancelled"
 )
 
-var States = []string{Queued, Unplaced, Running, Gates, Waiting, Held, Parked, Done, Cancelled}
+var States = []string{Queued, Unconfirmed, Unplaced, Running, Gates, Waiting, Held, Parked, Done, Cancelled}
 
 func CheckState(state string) error {
 	if !slices.Contains(States, state) {
@@ -40,6 +41,8 @@ func StateOf(s *factory.State, it *factory.Item, now time.Time) string {
 		return Done
 	case it.Kind == "" && terminal(substrateFlow(s, it), it.Station):
 		return Done
+	case it.AwaitsConfirmation():
+		return Unconfirmed
 	case it.Hold != nil && it.Hold.Obligation == factory.Parked:
 		return Parked
 	case it.Hold != nil:

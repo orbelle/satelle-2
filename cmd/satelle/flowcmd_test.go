@@ -23,6 +23,15 @@ func TestAC4SatelleFlowGivesTheOrchestratorTheSameDataLive(t *testing.T) {
 	if err := storyNew(context.Background(), f.Dir, project, "coder", p, ""); err != nil {
 		t.Fatal(err)
 	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range s.Stories() {
+		if _, err := f.ConfirmStory("bob", it.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	g := globals{dir: filepath.Join(project, "runtime")}
 	out, err := stdout(t, func() error { return flowCommand([]string{"--json"}, g) })
 	if err != nil {

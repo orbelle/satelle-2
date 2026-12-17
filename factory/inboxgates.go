@@ -49,6 +49,8 @@ func (it *Item) InboxState() string {
 	switch {
 	case !it.InInbox():
 		return ""
+	case it.Unconfirmed != nil:
+		return InboxUnconfirmed
 	case it.ParkedInInbox():
 		return Parked
 	case it.HeldInInbox():
@@ -126,6 +128,9 @@ func checkMessage(err error) string {
 }
 
 func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
+	if it.Unconfirmed != nil {
+		return false
+	}
 	flow := s.Policy.Workflows[workflow]
 	findings, gated := s.startFindings(it, flow)
 	if !gated || len(findings) == 0 {
