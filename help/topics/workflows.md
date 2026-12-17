@@ -55,6 +55,15 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
       (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
       (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
+    [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
+      flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
+      default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
+      principals only: an agent's satelle story new at or above the limit raises nothing, exits 2 naming the limit
+      and the count, records flow.deferred (the file's path and content digest) and leaves the file unchanged. A
+      person, story new --superseding ID (an open story it replaces) and a story an open story names in its
+      dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
+      satelle status (and --json, flow) shows the open count against the limit and the deferred files still
+      waiting, oldest first; story new FILE raises one once the count is below the limit.
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's

@@ -58,6 +58,10 @@ type StoryFile struct {
 	// Source is where the file was read from: a repository-relative path,
 	// an absolute path outside the repository, or "-" for stdin.
 	Source string `toml:"-"`
+	// Superseding names the open story this one is raised to replace
+	// (story new --superseding ID): it is raised even at the factory's
+	// limit on open work. It is a flag of the command, never front matter.
+	Superseding string `toml:"-" json:",omitempty"`
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
@@ -574,8 +578,9 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		return Result{}, fmt.Errorf("story: %w", err)
 	}
 	var r Result
+	var deferral *DeferredError
 	err := f.update(func(s *State) error {
-		r = Result{} // a stale-head retry starts over (transact)
+		r, deferral = Result{}, nil // a stale-head retry starts over (transact)
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
@@ -615,10 +620,21 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		var err error
+		deferred, err := s.checkOpenLimit(actor, st)
+		if err != nil {
+			return err
+		}
+		if deferred != nil {
+			// Committed: the deferral is recorded, and nothing is raised.
+			deferral = deferred
+			return nil
+		}
 		r, err = s.raiseStory(actor, st, workflow)
 		return err
 	})
+	if err == nil && deferral != nil {
+		return Result{}, deferral
+	}
 	return r, err
 }
 
@@ -646,6 +662,9 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	if it.Category != "" {
 		raised["category"] = it.Category
+	}
+	if st.Superseding != "" {
+		raised["superseding"] = st.Superseding
 	}
 	if it.Risk != "" {
 		raised["risk"] = it.Risk

@@ -577,3 +577,34 @@ func TestObservationLogIsSpecified(t *testing.T) {
 		}
 	}
 }
+
+// sto_a1782106 AC6: docs/SPEC.md, satelle help workflows and docs/RUN.md
+// each state the [flow] open_limit key, what counts as open and who the
+// limit applies to; the kernel's own default is none (asserted in
+// policy/flow_test.go and factory/flow_test.go).
+func TestOpenLimitIsDocumented(t *testing.T) {
+	topic, ok := Lookup("workflows")
+	if !ok {
+		t.Fatal("no workflows topic")
+	}
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	for where, body := range map[string]string{
+		"docs/SPEC.md":   read("../docs/SPEC.md"),
+		"docs/RUN.md":    read("../docs/RUN.md"),
+		"help workflows": topic.Body,
+	} {
+		body = flat(body)
+		for _, want := range []string{"[flow]", "open_limit", "neither done nor cancelled", "parked", "agent principals", "flow.deferred", "no default"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+	}
+}

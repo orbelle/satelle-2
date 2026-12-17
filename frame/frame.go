@@ -45,6 +45,10 @@ type Frame struct {
 	// absent when no policy is applied or it is read from a hub.
 	Reload  string   `json:"reload,omitempty"`
 	Pending *Pending `json:"pending,omitempty"`
+	// Flow is the open work against the applied [flow] open_limit and the
+	// deferred story files still waiting, oldest first; absent when no limit
+	// is applied and nothing waits.
+	Flow *Flow `json:"flow,omitempty"`
 }
 
 type Pending struct {
@@ -97,6 +101,15 @@ func (p Pending) Lines(width int) []string {
 		line += next
 	}
 	return append(lines, line)
+}
+
+// Flow is the open count (every story neither done nor cancelled, parked
+// ones included) against the applied limit (0: none), and the story files
+// an agent's story new deferred that are still waiting, oldest first.
+type Flow struct {
+	Open     int                     `json:"open"`
+	Limit    int                     `json:"limit,omitempty"`
+	Deferred []factory.DeferredStory `json:"deferred"`
 }
 
 // Driver states (Driver.State).
@@ -375,6 +388,12 @@ func Build(s *factory.State, set Settings) Frame {
 	sort.Strings(legacy)
 	for _, id := range legacy {
 		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
+	}
+	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 {
+		f.Flow = &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred}
+		if f.Flow.Deferred == nil {
+			f.Flow.Deferred = []factory.DeferredStory{}
+		}
 	}
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
