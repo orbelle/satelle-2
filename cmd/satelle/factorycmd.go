@@ -19,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/hub"
@@ -64,6 +65,14 @@ type doctorReport struct {
 	Checks      []hostCheck            `json:"checks"`
 	Boundary    *hook.Boundary         `json:"boundary,omitempty"`
 	Containment *hook.ShellContainment `json:"shell_containment,omitempty"`
+	Invalid     *frame.InvalidPolicy   `json:"invalid,omitempty"`
+}
+
+func (h *factoryHost) invalid() *frame.InvalidPolicy {
+	if !h.applied || h.declErr != nil {
+		return nil
+	}
+	return frame.InvalidOf(h.rev, Version, h.diags)
 }
 
 // The stories whose checks this build does not have yet (AC6).
@@ -793,10 +802,11 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 	} else {
 		checks = append(checks, warn("containment", "claude", shell.Line(), shell.Remedy))
 	}
+	invalid := h.invalid()
 	if asJSON {
 		host, _ := os.Hostname()
 		b := buildInfo()
-		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: &shell}
+		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: &shell, Invalid: invalid}
 		if bndErr == nil {
 			report.Boundary = &bnd
 		}
@@ -804,10 +814,7 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 			return err
 		}
 	} else {
-		for _, c := range checks {
-			fmt.Println(checkLine(c))
-		}
-		fmt.Println(doctorSummary(checks))
+		printDoctor(os.Stdout, invalid, checks)
 	}
 	if failed(checks) {
 		return exitStatus(1)
@@ -1037,4 +1044,16 @@ func (h *factoryHost) setupHarness() bool {
 		}
 	}
 	return broke
+}
+
+func printDoctor(w io.Writer, invalid *frame.InvalidPolicy, checks []hostCheck) {
+	if invalid != nil {
+		for _, line := range invalid.Lines() {
+			fmt.Fprintln(w, line)
+		}
+	}
+	for _, c := range checks {
+		fmt.Fprintln(w, checkLine(c))
+	}
+	fmt.Fprintln(w, doctorSummary(checks))
 }
