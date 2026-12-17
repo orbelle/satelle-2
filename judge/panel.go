@@ -51,6 +51,10 @@ func (x *suite) resetOf(agent string) time.Time {
 func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, votes map[string]factory.ReviewAttempt) {
 	votes = map[string]factory.ReviewAttempt{}
 	for _, e := range x.state.ItemEvents(x.item.ID) {
+		if e.Operation == factory.OpResume {
+			previous, votes = factory.CheckResult{}, map[string]factory.ReviewAttempt{}
+			continue
+		}
 		if e.Subject != x.item.ID || e.Station != x.item.Station || e.Operation != factory.OpGateResult {
 			continue
 		}

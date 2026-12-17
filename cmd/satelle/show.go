@@ -245,7 +245,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 	}
 	if h := it.Hold; h != nil {
 		v.Hold = &showHold{Station: h.Station, Obligation: h.Obligation, Reason: frame.HoldReason(h), Role: h.Role,
-			Recovery: h.Recovery, Evidence: h.Evidence}
+			Recovery: factory.HoldRecovery(it), Evidence: h.Evidence}
 	}
 	v.State = showState(s, it, now)
 	if it.Station != "" && !it.Done && !it.Cancelled {

@@ -1,4 +1,5 @@
-// Package server assembles satelle-dev (SPEC 17.1, 17.3): the landing page,
+// Package server assembles satelle-dev (SPEC 17.1, 17.3, 17.4.2): the
+// signed-out page, sign-in and sign-out, the account's connections,
 // /healthz, the upstream OIDC sign-in, the CLI's OAuth authorization server
 // (metadata, /oauth/authorize, /oauth/token, /oauth/revoke, the device
 // authorization grant and its /device page) and the /v1 hub of one factory,
@@ -7,6 +8,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
+	"github.com/orbelle/satelle/v2/blobstore/s3store"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/intake"
@@ -47,7 +51,12 @@ type Config struct {
 	// once, at the first start with DatabaseURL.
 	ImportAuthFiles bool
 
+	BlobBucket   string
+	BlobEndpoint string
+	BlobClient   s3store.Client
+
 	BaseURL        string // SATELLE_DEV_BASE_URL, an origin
+	SiteURL        string // SATELLE_DEV_SITE_URL, an origin or ""
 	Issuer         string // SATELLE_DEV_OIDC_ISSUER
 	ClientID       string // SATELLE_DEV_OIDC_CLIENT_ID
 	ClientSecret   string // SATELLE_DEV_OIDC_CLIENT_SECRET, a secret
@@ -63,6 +72,7 @@ type Config struct {
 func FromEnv(getenv func(string) string) Config {
 	return Config{
 		BaseURL:        strings.TrimSpace(getenv("SATELLE_DEV_BASE_URL")),
+		SiteURL:        strings.TrimSpace(getenv("SATELLE_DEV_SITE_URL")),
 		Issuer:         strings.TrimSpace(getenv("SATELLE_DEV_OIDC_ISSUER")),
 		ClientID:       strings.TrimSpace(getenv("SATELLE_DEV_OIDC_CLIENT_ID")),
 		ClientSecret:   getenv("SATELLE_DEV_OIDC_CLIENT_SECRET"),
@@ -70,26 +80,37 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
 		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
+		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
+		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
 	}
 }
 
 // Base checks that raw is an origin (scheme, host, optional port; no path,
 // query, fragment or userinfo), HTTPS unless the host is loopback, and
 // returns it without a trailing slash.
-func Base(raw string) (string, error) {
+func Base(raw string) (string, error) { return origin("SATELLE_DEV_BASE_URL", raw) }
+
+func Site(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	return origin("SATELLE_DEV_SITE_URL", raw)
+}
+
+func origin(setting, raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must be an origin (scheme, host, optional port; no path)", raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("%s %q must be an origin (scheme, host, optional port; no path)", setting, raw)
 	}
 	switch u.Scheme {
 	case "https":
 	case "http":
 		ip := net.ParseIP(u.Hostname())
 		if ip == nil || !ip.IsLoopback() {
-			return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must use HTTPS", raw)
+			return "", fmt.Errorf("%s %q must use HTTPS", setting, raw)
 		}
 	default:
-		return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must use HTTPS", raw)
+		return "", fmt.Errorf("%s %q must use HTTPS", setting, raw)
 	}
 	return u.Scheme + "://" + u.Host, nil
 }
@@ -196,6 +217,10 @@ func New(cfg Config) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	site, err := Site(cfg.SiteURL)
+	if err != nil {
+		return nil, err
+	}
 	for name, v := range map[string]string{
 		"SATELLE_DEV_OIDC_ISSUER":        cfg.Issuer,
 		"SATELLE_DEV_OIDC_CLIENT_ID":     cfg.ClientID,
@@ -208,6 +233,9 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
+	}
+	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
+		return nil, errors.New("SATELLE_DEV_BLOB_BUCKET needs SATELLE_DEV_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
 	}
 	held, err := holdsLedger(cfg.Data)
 	if err != nil {
@@ -248,6 +276,14 @@ func New(cfg Config) (_ *Server, err error) {
 		listener = ledgerDB.Listen()
 		srv.closers = append(srv.closers, listener.Close)
 		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
+		if cfg.BlobBucket != "" {
+			bucket, err := openBucket(cfg, filepath.Join(f.Dir, "spool"))
+			if err != nil {
+				return nil, err
+			}
+			f.Blobs = blobstore.Indexed{Store: bucket, Index: ledgerDB.Blobs(), Factory: pgStore.ID}
+			logger.Printf("blobs in bucket %s by content address, indexed per factory in hub_blobs", cfg.BlobBucket)
+		}
 		if id != "" {
 			if held {
 				logger.Printf("the volume's ledger under %s is not read: factory %s's ledger is in Postgres", cfg.Data, id)
@@ -263,6 +299,9 @@ func New(cfg Config) (_ *Server, err error) {
 	case held:
 		if f, err = OpenFactory(cfg.Data); err != nil {
 			return nil, err
+		}
+		if cfg.BlobBucket != "" {
+			logger.Printf("SATELLE_DEV_BLOB_BUCKET is set but the ledger is on the volume: blobs stay under %s until the ledger is imported", filepath.Join(f.Dir, "blobs"))
 		}
 	default:
 		if err := hub.Empty(cfg.Data); err != nil {
@@ -295,10 +334,11 @@ func New(cfg Config) (_ *Server, err error) {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
 	}
 	h := hub.Server{
-		Factory: f,
-		Auth:    authn,
-		Grants:  store,
-		Members: auth.Members{Store: store, Page: base + auth.InvitePath},
+		Factory:    f,
+		Auth:       authn,
+		Grants:     store,
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
+		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
 		},
@@ -357,6 +397,7 @@ func New(cfg Config) (_ *Server, err error) {
 		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
 		Store:          store,
 		Base:           base,
+		Site:           site,
 		Namespace:      cfg.Namespace,
 		OwnerEmail:     cfg.OwnerEmail,
 		OwnerPrincipal: cfg.OwnerPrincipal,
@@ -389,7 +430,10 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.Handle("/{$}", web.Landing(auth.LoginPath, signIn.Principal))
+	mux.HandleFunc("/{$}", signIn.Home)
+	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
+	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
+	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
 	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
@@ -405,6 +449,22 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil
+}
+
+const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
+
+func openBucket(cfg Config, spool string) (blobstore.Store, error) {
+	if cfg.BlobClient != nil {
+		return &s3store.Store{Client: cfg.BlobClient, Bucket: cfg.BlobBucket, Spool: spool}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	endpoint := cmp.Or(cfg.BlobEndpoint, DefaultBlobEndpoint)
+	store, err := s3store.New(ctx, s3store.Config{Bucket: cfg.BlobBucket, Endpoint: endpoint, Spool: spool})
+	if err != nil {
+		return nil, fmt.Errorf("SATELLE_DEV_BLOB_BUCKET: %w", err)
+	}
+	return store, nil
 }
 
 // openLedger opens the ledger database of cfg.DatabaseURL, migrating its

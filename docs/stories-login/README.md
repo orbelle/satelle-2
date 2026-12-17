@@ -21,7 +21,10 @@ login-08 (step C10) before a second factory moves to the hosted server (cutover 
 owner works in it. CLI sign-ins and device grants survive the server's move to app.satelle.dev through the hub moved
 notice (cutover 07).
 
-**Workspaces are retired** (SPEC 17.4.1, owner decision 16): read "workspace" in stories 08 and 09 as below. Story
+**Workspaces** (SPEC 24.2, decision 25): the hosted face of one factory is now called a workspace, and 08 is edited
+before it is raised as SPEC 24.3 and 24.14 say (title "Serve many workspaces", /w/<workspace>/v1). 1.x's workspace,
+a grouping above the factory, stays retired (SPEC 17.4.1, owner decision 16): read 1.x's "workspace" in stories 08
+and 09 as below. Story
 08 serves many factories with no workspace above them; the server operator creates a factory and names its owner
 email. Story 09's import of 1.x workspaces and memberships is superseded: 1.x workspaces the owner keeps become
 factories by hand, people are invited to them (story 03), and 1.x stories are imported by docs/stories-web/10.

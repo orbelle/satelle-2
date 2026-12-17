@@ -16,7 +16,9 @@ import (
 )
 
 // storyStates are the states a frame gives a story (SPEC 16).
-var storyStates = []string{"queued", "running", "gates", "waiting", "approval", "held", "escaped", "done", "cancelled"}
+var storyStates = []string{"queued", "running", "gates", "waiting", "approval", "held", "escaped", "done", "cancelled", inboxState}
+
+const inboxState = "inbox"
 
 // readLedger opens the ledger for a read: no principal is needed.
 func readLedger(dir string) (*factory.State, string, error) {
@@ -102,6 +104,13 @@ func storyList(args []string, g globals) error {
 		return printJSON(rows)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	if *state == inboxState {
+		fmt.Fprintln(w, "ID\tINBOX\tREVISION\tCATEGORY\tTAGS\tTITLE")
+		for _, r := range rows {
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n", r.ID, r.Inbox, r.Revision, dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Title)
+		}
+		return w.Flush()
+	}
 	fmt.Fprintln(w, "ID\tSTATE\tSTATION\tCATEGORY\tTAGS\tACS\tTITLE")
 	for _, r := range rows {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", r.ID, r.State, dash(r.Station), dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Criteria, r.Title)
@@ -121,7 +130,7 @@ func dash(s string) string {
 func filterStories(rows []frame.Story, tags []string, category, state string) []frame.Story {
 	out := []frame.Story{}
 	for _, r := range rows {
-		if category != "" && r.Category != category || state != "" && r.State != state {
+		if category != "" && r.Category != category || state == inboxState && r.Inbox == "" || state != "" && state != inboxState && r.State != state {
 			continue
 		}
 		if slices.ContainsFunc(tags, func(t string) bool { return !slices.Contains(r.Tags, t) }) {
