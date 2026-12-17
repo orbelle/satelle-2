@@ -9,14 +9,55 @@ on:
         default: ""
 
 permissions:
-  contents: write # create the tag and the release
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    env:
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Find a passing regression run on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu -o pipefail
+          go run ./cmd/regression passed -commit "$COMMIT" | tee -a "$GITHUB_OUTPUT"
+
+  regression:
+    needs: verify
+    if: needs.verify.outputs.passed != 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    uses: ./.github/workflows/regression.yml
+    with:
+      commit: ${{ inputs.commit || github.sha }}
+
   release:
+    needs: [verify, regression]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.passed == 'true' || needs.regression.result == 'success') }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
