@@ -123,6 +123,7 @@ type summary struct {
 	Groups   map[string][]row
 	Order    []string
 	Refusals map[string]int
+	IDs      []string
 	Sessions []string
 	Chain    int
 	Log      int
@@ -151,6 +152,7 @@ func summarise(t *testing.T, s *factory.State) summary {
 	fr := frame.Build(s, frame.Settings{})
 	for _, st := range fr.Stories {
 		out.Refusals[st.ID] = st.WouldRefuse
+		out.IDs = append(out.IDs, st.ID)
 	}
 	out.Sessions = fr.Sessions
 	for _, o := range obs {
@@ -166,12 +168,6 @@ func summarise(t *testing.T, s *factory.State) summary {
 	return out
 }
 
-// sto_dc54c163 AC6: hook observations split between chain events recorded
-// before the observation log and log lines read the same as a fixture
-// holding all of them in the chain: satelle status --observe's report
-// (runs, would-refuse events, classifications), State.Evidence (runs,
-// items, would-refuse, unclassified, false positives: promotion at policy
-// apply), and the frame's per-story would-refuse count and session list.
 func TestSplitObservationsReadAsAllInTheChain(t *testing.T) {
 	chain := summarise(t, fixture(t, len(steps)))
 	if chain.Log != 0 || chain.Chain != len(steps) {
@@ -185,7 +181,19 @@ func TestSplitObservationsReadAsAllInTheChain(t *testing.T) {
 		if got.Chain != split || got.Log != len(steps)-split {
 			t.Fatalf("split %d: %d in the chain, %d in the log", split, got.Chain, got.Log)
 		}
-		got.Chain, got.Log = chain.Chain, chain.Log
+		want := map[string]int{}
+		for id := range chain.Refusals {
+			want[id] = 0
+		}
+		for _, st := range steps[:split] {
+			if st.op == factory.OpWouldRefuse && st.item >= 0 {
+				want[chain.IDs[st.item]]++
+			}
+		}
+		if !reflect.DeepEqual(got.Refusals, want) {
+			t.Fatalf("AC5: split %d: the frame's would-refuse counts %v, the chain holds %v", split, got.Refusals, want)
+		}
+		got.Chain, got.Log, got.Refusals = chain.Chain, chain.Log, chain.Refusals
 		if !reflect.DeepEqual(got, chain) {
 			t.Fatalf("split %d reads differently:\n got  %+v\n want %+v", split, got, chain)
 		}

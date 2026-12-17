@@ -25,9 +25,10 @@ import (
 
 // Situations.
 const (
-	Fresh  = "fresh"
-	Rework = "rework"
-	Resume = "resume"
+	Fresh   = "fresh"
+	Rework  = "rework"
+	Resume  = "resume"
+	Reprint = "printed again by satelle context"
 )
 
 // maxPrompt bounds the prompt (it is passed as one argument).
@@ -48,7 +49,8 @@ type Brief struct {
 	// Findings are the failed obligations of the last return (rework).
 	Findings []Failure
 	// LogTail is the end of the previous session's log (resume).
-	LogTail string
+	LogTail     string
+	Interactive bool
 }
 
 // Failure is one failed obligation of a return: the gate, its findings and
@@ -63,8 +65,9 @@ type Failure struct {
 // lastReturn is the failures of the item's last return to its current
 // station, if the item has been at no other station since.
 func lastReturn(s *factory.State, f *factory.Factory, id string) []Failure {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id {
 			continue
 		}
@@ -217,7 +220,11 @@ func (b Brief) Prompt() string {
 	line("# Satelle: story %s at station %s", it.ID, b.Station)
 	line("")
 	line("You are an agent working one story in factory %s, under applied policy %s. Situation: %s.", b.Factory, short(b.Policy.Revision), b.Situation)
-	line("Satelle launched this session: no person is driving it and none will answer questions here. Do the station's work, then present it.")
+	if b.Interactive {
+		line("A person opened this session with satelle open and steers it. Do the station's work, then present it.")
+	} else {
+		line("Satelle launched this session: no person is driving it and none will answer questions here. Do the station's work, then present it.")
+	}
 	// The factory's constitution, then the item's member's, from the applied
 	// policy (SPEC 22.2 decision 4): the same section every judge and
 	// approver prompt carries.
@@ -289,7 +296,14 @@ func (b Brief) Prompt() string {
 				if len(fd.Criteria) > 0 {
 					where += " [" + strings.Join(fd.Criteria, ",") + "]"
 				}
-				line("- %s: %s%s: %s", f.Gate, fd.ID, where, fd.Text)
+				first, rest, lines := strings.Cut(fd.Text, "\n")
+				line("- %s: %s%s: %s", f.Gate, fd.ID, where, first)
+				if lines {
+					line("")
+					line("```")
+					line("%s", rest)
+					line("```")
+				}
 			}
 			if len(f.Findings) == 0 {
 				line("- %s failed", f.Gate)

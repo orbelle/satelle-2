@@ -39,7 +39,9 @@ applied is inert. A session receives the factory's, then its member's (the item'
 the checkout's for an interactive one). Every driven prompt carries it in one Constitution section, before the
 principles and the skill: the performer's, and the cold prompt of every judge and reviewer-approver, recorded with
 the verdict, so a reviewer judges against what the author worked under. A story never receives another member's
-constitution. satelle constitution [--member M] prints exactly that composed text, each
+constitution. Interactive sessions get the same section from the SessionStart hook, after Satelle's own lines,
+and again after compaction (satelle help hooks); satelle context in a story worktree prints the station context
+with it, as the driven prompt carries it. satelle constitution [--member M] prints exactly that composed text, each
 part under a heading naming its file; with no --member, the factory's only. A joined checkout uploads the
 constitution files with the TOML declarations at policy apply, so the hub checks them as a local validate does.
 

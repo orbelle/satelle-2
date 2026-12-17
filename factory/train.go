@@ -97,8 +97,9 @@ type Train struct {
 	Refs map[string]string `json:",omitempty"`
 	// Failed is the revision whose enforced gates rejected at the current
 	// station: isolation runs before anything else.
-	Failed string `json:",omitempty"`
-	Landed string `json:",omitempty"`
+	Failed  string `json:",omitempty"`
+	Landed  string `json:",omitempty"`
+	Cleaned bool   `json:",omitempty"`
 	// Extracted lists the stories that left this candidate, in order.
 	Extracted []string `json:",omitempty"`
 	// Upgrade is set while the candidate awaits the upgrade its install
@@ -292,8 +293,9 @@ func (s *State) TrainCarrying() map[string]string {
 // and its max_wait clock.
 func (s *State) Arrived(id string) (uint64, time.Time) {
 	it := s.Items[id]
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id {
 			continue
 		}
@@ -904,8 +906,9 @@ func (s *State) trainFailures(it *Item, step TrainStep) []map[string]any {
 	var failed []map[string]any
 	seen := map[string]bool{}
 	if rev := it.Train.Revision; rev != "" {
-		for i := len(s.Events) - 1; i >= 0; i-- {
-			e := s.Events[i]
+		events := s.ItemEvents(it.ID)
+		for i := len(events) - 1; i >= 0; i-- {
+			e := events[i]
 			if e.Subject != it.ID || e.Operation != OpGateResult {
 				continue
 			}

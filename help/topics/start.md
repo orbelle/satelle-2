@@ -32,6 +32,28 @@ and SATELLE_INSTALL_DIR. For example:
 
   curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | SATELLE_VERSION=2.2.0 sh
 
+VERSIONS AND UPDATES
+
+Every landing of main is a version: .version holds MAJOR.MINOR (2.1) and the patch is the number of first-parent
+commits on main since tag vMAJOR.MINOR.0, computed when the binary is built, so no commit ever changes a version. A
+build of a commit that is not on main reports MAJOR.MINOR.N-dev. A person raises the major or minor by editing .version
+and tagging the line's first commit. A release is published for every landed train: the release train's publish
+station dispatches the release workflow for the landed commit, tagged with its version (satelle help release).
+
+An installed release build updates itself; a build from source never does:
+
+  satelle update --check          installed, latest and how many versions behind (exit 1 when behind); changes nothing
+  satelle update                  download the latest release, verify SHA256SUMS, self-test it, replace the file
+                                  keeping the old one as NAME.prev, and print both versions
+  satelle update --to 2.1.90      pin: install that published version
+  satelle update --rollback       restore NAME.prev
+
+satelle status, satelle doctor and the session-start context say when the installed release is behind, naming both
+versions and satelle update; the latest version is cached for an hour and a refresh waits at most 2 seconds. With
+[driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
+satelle serve updates itself between sweeps by the same steps, records driver.updated with the old and new version
+and re-executes in place without stopping a running session; without the key it never updates itself.
+
 MECHANISM
 
 1. satelle init (done once by a person) writes .satelle/satelle.toml, .satelle/.gitignore and this machine's
@@ -190,7 +212,7 @@ workflows) and the release train it drives (stations with action = "select", "me
 satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
 its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
-satelle work (kernel loop), resume, cancel, escape, and the agent commands context, run and attach.
+satelle work (kernel loop), resume, cancel, escape, and the agent commands run and attach.
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).

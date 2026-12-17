@@ -22,15 +22,21 @@ func main() {
 	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
 	out := flag.String("out", "dist-release", "output directory of -release")
 	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
+	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on main, MAJOR.MINOR.N-dev off it")
+	mainRef := flag.String("main", "", "the ref of main the version counts on (default refs/remotes/origin/main, else refs/heads/main)")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 	var err error
+	if *ver {
+		fmt.Println(buildVersion(".", *mainRef))
+		return
+	}
 	if *rel {
 		var tag string
-		tag, err = buildRelease(releaseOptions{Root: ".", Out: *out, Only: *only})
+		tag, err = buildRelease(releaseOptions{Root: ".", Out: *out, Only: *only, Main: *mainRef})
 		if err == nil {
 			fmt.Println(tag)
 		}

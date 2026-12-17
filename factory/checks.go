@@ -61,6 +61,8 @@ type Finding struct {
 	Criteria     []string `json:"criteria,omitempty"`
 	Scope        string   `json:"scope,omitempty"`
 	Unclassified bool     `json:"unclassified,omitempty"`
+	Test         string   `json:"test,omitempty"`
+	Flake        bool     `json:"flake,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later
@@ -267,6 +269,9 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 				enforced = append(enforced, observation)
 				continue
 			}
+			if it.observedAtSubmission(round) {
+				continue
+			}
 			s.record("satelle", OpWouldRefuse, id, it.Station, mustJSON(observation))
 		}
 		if pending {
@@ -454,8 +459,8 @@ func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rej
 	}
 	evidence := mustJSON(map[string]any{"cause": cause, "round": round, "rounds": st.Rounds,
 		"revision": revision, "policy": policy, "failed": failed})
-	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role,
-		Recovery: "fix the cause, then resume the story (satelle resume is not built yet)"}
+	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role}
+	it.Hold.Recovery = resumeRecovery(it.ID, holdCause(it.Hold))
 	s.record("satelle", OpHold, it.ID, from, evidence)
 	return nil
 }
