@@ -106,6 +106,7 @@ type Train struct {
 	mu      sync.Mutex
 	waited  map[string]time.Time
 	cleaned map[string]bool
+	next    time.Time
 }
 
 func (t *Train) logf(format string, a ...any) {
@@ -127,22 +128,31 @@ func (t *Train) now() time.Time {
 	return time.Now()
 }
 
-// refresher is a joined replica: pull before deciding.
-type refresher interface {
-	Refresh(budget time.Duration, force bool) error
+func (t *Train) snapshot() (*factory.State, error) {
+	return t.Ledger.Snapshot()
 }
 
-func (t *Train) snapshot() (*factory.State, error) {
-	if r, ok := t.Ledger.(refresher); ok {
-		_ = r.Refresh(5*time.Second, true)
+func (t *Train) due(at time.Time) {
+	t.mu.Lock()
+	if t.next.IsZero() || at.Before(t.next) {
+		t.next = at
 	}
-	return t.Ledger.Snapshot()
+	t.mu.Unlock()
+}
+
+func (t *Train) Next() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.next
 }
 
 // Sweep opens the candidates whose selection is due and works every
 // unfinished, unheld candidate whose lease is free or this train's, each
 // as far as it can go now.
 func (t *Train) Sweep(ctx context.Context) error {
+	t.mu.Lock()
+	t.next = time.Time{}
+	t.mu.Unlock()
 	s, err := t.snapshot()
 	if err != nil || s.Policy == nil {
 		return err
@@ -199,12 +209,14 @@ func (t *Train) Sweep(ctx context.Context) error {
 			continue
 		}
 		if l := it.Lease; l != nil && l.Until > t.now().UnixMilli() {
+			t.due(time.UnixMilli(l.Until))
 			continue // a live lease is its holder's, whoever asks (same actor name included)
 		}
 		t.mu.Lock()
 		last := t.waited[it.ID]
 		t.mu.Unlock()
-		if !last.IsZero() && time.Since(last) < cmp.Or(t.RetryWait, time.Minute) {
+		if retry := cmp.Or(t.RetryWait, time.Minute); !last.IsZero() && time.Since(last) < retry {
+			t.due(last.Add(retry))
 			continue
 		}
 		flow := s.Policy.Workflows[it.Workflow]
@@ -306,8 +318,11 @@ func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]s
 	}
 	due := replacement || len(ready) >= max(sel.Min, 1)
 	if !due && sel.MaxWait != "" {
-		if d, err := time.ParseDuration(sel.MaxWait); err == nil && !ready[0].at.IsZero() && t.now().Sub(ready[0].at) >= d {
-			due = true
+		if d, err := time.ParseDuration(sel.MaxWait); err == nil && !ready[0].at.IsZero() {
+			due = t.now().Sub(ready[0].at) >= d
+			if !due {
+				t.due(ready[0].at.Add(d))
+			}
 		}
 	}
 	if !due {
@@ -1160,6 +1175,7 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 	timeout := factory.GatesTimeout(x.pol.Gates, x.st.Gates)
 	waited := x.t.now().Sub(since)
 	if waited < timeout {
+		x.t.due(since.Add(timeout))
 		return false, nil
 	}
 	holder := "nobody (the slot was free when looked at)"
@@ -1374,7 +1390,11 @@ func (x *step) settleUpgrade(ran factory.TrainStep) (bool, error) {
 // digest; the ledger checks the bound again on its own clock.
 func (t *Train) overdue(it *factory.Item) {
 	u := it.Train.Upgrade
-	if it.Hold != nil || it.Done || t.now().Sub(time.UnixMilli(u.Since)) < factory.WaitBound {
+	if it.Hold != nil || it.Done {
+		return
+	}
+	if bound := time.UnixMilli(u.Since).Add(factory.WaitBound); t.now().Before(bound) {
+		t.due(bound)
 		return
 	}
 	held, err := t.Ledger.HoldOverdueUpgrade(t.Actor, it.ID)

@@ -68,6 +68,29 @@ other files, and a rewrite with a recomputed integrity digest is accepted. satel
 user that owns runtime/ (today, the user satelle serve runs as), and "transitions enforced" only with the hub
 elsewhere and sessions run as a separate OS user.
 
+COST
+
+A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
+hub (GET /v1/events?after=HEAD&wait=25&fold=1) and apply its reply, the new events and the hub's fold, without a
+second request. A joined serve sweeps its trains when that reply holds new events or when a deadline it holds falls
+due (a lease it waits on lapsing, a retry, a select's max_wait, a gate's time limit, an overdue upgrade); it pulls on
+no timer, and --interval is the hub host's own sweep. When the hub does not answer, the poll is retried after 1s,
+doubling to 30s, and the serve prints the replica's age; commands are still refused until the hub takes them. Reads
+pull on demand when the replica is older than 2s.
+
+A pull appends the new events to runtime/replica/events.jsonl, then replaces snapshot.json, hub.json and head; a crash
+between any two of those loads at the old head or the new one, and events past the recorded head are dropped.
+
+Cost per factory, measured on a ledger the size of this factory's (6,400 events, 5.7 MB of events, a 603 KB fold;
+replica/testdata/ledger.json.gz, TestAC5CostPerCommitOfASizedFactory and TestAC4IdleHubsCostThreeLongPollsAMinuteAndNoWrites):
+
+    requests per idle minute   2.4 per long poll (one every 25s), at most 3; a serve and a tui: 4.8. No replica file written.
+    bytes per commit           received: the new events and one fold (one ~590-byte event: 604 KB);
+                               written: the new events appended plus the fold, hub.json and head (604 KB),
+                               never the 5.7 MB history
+    CPU per pull               about 115 ms on one core at the replica, of which about 50 ms loads and verifies every
+                               event held (verifying from a checkpoint is a later story); none while the head stands still
+
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive
 the replica and outbox, never merge them. See docs/HOSTING.md for setup and recovery.
