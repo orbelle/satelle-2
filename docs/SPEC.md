@@ -280,8 +280,9 @@ refusal (refused) on a bound item (the input to 9.5's hold), would_refuse from g
 every classification (a classify event names a chain sequence, or an observation ID with its line hash).
 Observations recorded in the chain before the log stay there (the chain is immutable), and every reader folds both.
 **Replicas and agent sessions do not pull the log**: it is not on /v1/events, a replica's reads see the chain's
-observations only, and satelle status --observe reads the log on the hub host. A store other than the file store
-keeps hook observations in the chain until it builds the same log.
+observations only, and satelle status --observe, validate's promotion check and classify off the hub host ask the hub
+(GET /v1/observations, 7.1 decision 6). The SQLite store keeps the same log as an append-only table and Postgres as
+hub_observations (22.4).
 
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,

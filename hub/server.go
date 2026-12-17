@@ -167,6 +167,17 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(status, message)
 			return
 		}
+	case r.URL.Path == ObservationsPath && r.Method == "GET":
+		if proto < 2 {
+			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ObservationsPath, proto))
+			return
+		}
+		report, err := ReportObservations(s, r.URL.Query().Get("item"))
+		if err != nil {
+			respond(503, fmt.Sprintf("the observation log could not be read: %v", err))
+			return
+		}
+		rep.Observations = report
 	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
 		rep.Identity = identity(s, actor, credential)
 	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):

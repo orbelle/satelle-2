@@ -211,6 +211,9 @@ func (v *LedgerView) currentStore() (*State, error) {
 }
 
 func (v *LedgerView) install(s *State, head Head, at stamp) *State {
+	if s.obs == nil {
+		s.obs = ObservationLogOf(v.store)
+	}
 	v.state, v.head, v.at, v.fault = s, head, at, nil
 	close(v.moved)
 	v.moved = make(chan struct{})
@@ -289,7 +292,7 @@ func wrote(key any, expected Head, events []Event, sealed *State, info os.FileIn
 	s := *sealed
 	s.Events = append(slices.Clip(v.state.Events), events...)
 	s.origin, s.clock, s.entropy, s.upgraded, s.reduced = Origin{}, nil, nil, false, nil
-	s.obsDir = filepath.Join(filepath.Dir(v.file), "observations")
+	s.obs = fileLog{filepath.Join(filepath.Dir(v.file), "observations")}
 	head := HeadOf(s.Events)
 	if s.Sequence != head.Seq {
 		return

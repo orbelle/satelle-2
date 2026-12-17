@@ -670,9 +670,7 @@ func (h *handler) context(full bool) string {
 		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), hookMode(pol.p), strings.Join(wf, ", "))
 	}
 	if state != nil {
-		// The chain's session.seen events and the hub's observation log's
-		// (a replica has the chain's alone).
-		seen, _ := state.CountObserved(factory.OpSessionSeen)
+		seen, _ := state.SessionsRecorded()
 		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
 		switch b := h.b; {
 		case b.Item != nil:

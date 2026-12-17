@@ -97,11 +97,17 @@ last 10 would-refuse events. The error names each shortfall with its count. sate
 evidence. A harness already enforcing under the applied policy is not asked again; demotion is also a process story.
 
 OBSERVATION LOG. What the hooks record (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the
-hub's observation log, .satelle/runtime/observations/log.jsonl, one JSON line each chained by the hash of the line
-before; it never rewrites the ledger. An enforce refusal on a bound item is still a ledger event on that item. The
-hub's next command anchors the log in the ledger (observe.anchor) once the last anchor is 15 minutes old or 500 lines
-behind; satelle doctor reports a line changed after its anchor as tampered and exits non-zero. satelle status
---observe and promotion read the ledger and the log alike; replicas do not pull the log, so read it on the hub host.
+hub's observation log, one line each chained by the hash of the line before; it never rewrites the ledger. The file
+store keeps it in .satelle/runtime/observations/log.jsonl, the SQLite store in ledger.db's observations table and
+satelle-server's Postgres in hub_observations, both append-only (satelle ledger migrate --to sqlite moves the file's
+lines into the table). An enforce refusal on a bound item, or one a replica sends late under a lease, is a ledger
+event on that item. The hub's next command anchors the log in the ledger (observe.anchor: the last line, its hash, the
+count per operation since the anchor before and the running total) once the last anchor is 15 minutes old or 500
+lines behind; satelle doctor reports a line changed after its anchor as tampered and exits non-zero. satelle status
+--observe and promotion read the ledger and the log alike. Replicas never hold the log: on a joined machine satelle
+status --observe prints the report the hub computes (GET /v1/observations), satelle validate checks promotion with the
+hub's evidence and says when it is unavailable offline, satelle classify OBSERVATION is recorded at the hub, and the
+SessionStart count of sessions recorded is the one at the hub's latest anchor.
 
 ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes enforce behave as observe until its
 window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.

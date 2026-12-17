@@ -2,6 +2,7 @@ package factory
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +16,30 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-// appliedLedger is an owned ledger with an applied policy and one story.
+var logStores = []string{"file", "sqlite"}
+
+func eachLogStore(t *testing.T, fn func(t *testing.T, store string)) {
+	for _, store := range logStores {
+		t.Run(store, func(t *testing.T) { fn(t, store) })
+	}
+}
+
 func appliedLedger(t *testing.T) (*Factory, string) {
 	t.Helper()
+	return appliedLedgerIn(t, "file")
+}
+
+func appliedLedgerIn(t *testing.T, store string) (*Factory, string) {
+	t.Helper()
 	f := ownedLedger(t)
+	if store == "sqlite" {
+		if _, err := MigrateToSQLite(f.Dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := f.ledger().(*SQLiteStore); !ok {
+			t.Fatalf("the ledger is in %T", f.ledger())
+		}
+	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +48,22 @@ func appliedLedger(t *testing.T) (*Factory, string) {
 		t.Fatal(err)
 	}
 	return f, r.ID
+}
+
+func sealedNow(t *testing.T, f *Factory) string {
+	t.Helper()
+	head, s, err := f.ledger().LoadHead()
+	check(t, err)
+	b, err := json.Marshal(s)
+	check(t, err)
+	return fmt.Sprintf("%d %s %s", head.Seq, head.Hash, b)
+}
+
+func logRows(t *testing.T, f *Factory) [][]byte {
+	t.Helper()
+	raws, _, err := rawLinesOf(f.observationLog())
+	check(t, err)
+	return raws
 }
 
 func logLines(t *testing.T, f *Factory) []ObsLine {
@@ -53,9 +90,13 @@ func chainOps(s *State, op string) []Event {
 // operation, subject, epoch, evidence and the previous line's hash; the
 // ledger head and state.json's bytes do not change.
 func TestHookObservationsGoToTheLogNotTheChain(t *testing.T) {
-	f, id := appliedLedger(t)
+	eachLogStore(t, testHookObservationsGoToTheLogNotTheChain)
+}
+
+func testHookObservationsGoToTheLogNotTheChain(t *testing.T, store string) {
+	f, id := appliedLedgerIn(t, store)
 	f.Origin = Origin{Host: "nuc", Session: "sess-1"}
-	before := ledgerBytes(t, f)
+	before := sealedNow(t, f)
 	head := HeadOf(mustState(t, f).Events)
 	cases := []struct {
 		op, subject string
@@ -72,16 +113,12 @@ func TestHookObservationsGoToTheLogNotTheChain(t *testing.T) {
 			t.Fatalf("%s: %v %v", c.op, ok, err)
 		}
 	}
-	if ledgerBytes(t, f) != before || HeadOf(mustState(t, f).Events) != head {
-		t.Fatal("a hook observation changed state.json or the ledger head")
+	if sealedNow(t, f) != before || HeadOf(mustState(t, f).Events) != head {
+		t.Fatal("a hook observation changed the sealed state or the ledger head")
 	}
-	raw, err := os.ReadFile(filepath.Join(f.Dir, "observations", "log.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	rows := logRows(t, f)
 	if len(rows) != len(cases) {
-		t.Fatalf("%d lines, want %d:\n%s", len(rows), len(cases), raw)
+		t.Fatalf("%d lines, want %d:\n%s", len(rows), len(cases), bytes.Join(rows, []byte("\n")))
 	}
 	prev := ""
 	for i, row := range rows {
@@ -124,7 +161,11 @@ func check(t *testing.T, err error) {
 // satelle commit or a gate (no harness in its evidence) is appended to the
 // chain as before.
 func TestRefusedOnAnItemAndCommitRefusalsStayInTheChain(t *testing.T) {
-	f, id := appliedLedger(t)
+	eachLogStore(t, testRefusedOnAnItemAndCommitRefusalsStayInTheChain)
+}
+
+func testRefusedOnAnItemAndCommitRefusalsStayInTheChain(t *testing.T, store string) {
+	f, id := appliedLedgerIn(t, store)
 	if _, err := f.Observe(OpRefused, id, map[string]any{"harness": "claude", "rule": "outside-scope"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -159,9 +200,13 @@ func TestRefusedOnAnItemAndCommitRefusalsStayInTheChain(t *testing.T) {
 // a retry of the same observation ID is recorded once. One that is not a
 // hook observation (satelle commit's would_refuse) stays in the chain.
 func TestLateObservationsGoToTheLogOnce(t *testing.T) {
-	f, id := appliedLedger(t)
+	eachLogStore(t, testLateObservationsGoToTheLogOnce)
+}
+
+func testLateObservationsGoToTheLogOnce(t *testing.T, store string) {
+	f, id := appliedLedgerIn(t, store)
 	f.Origin = Origin{Host: "laptop", Session: "remote-1"}
-	before := ledgerBytes(t, f)
+	before := sealedNow(t, f)
 	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	o := Observation{ID: "OBSA", Op: OpTripwire, Item: id, Epoch: 3, At: at, Evidence: json.RawMessage(`{"harness":"claude","path":"x"}`)}
 	for range 2 {
@@ -171,8 +216,8 @@ func TestLateObservationsGoToTheLogOnce(t *testing.T) {
 	check(t, f.RecordLate("bob", seen))
 	seen.ID = "OBSC" // the same session's end reported again
 	check(t, f.RecordLate("bob", seen))
-	if ledgerBytes(t, f) != before {
-		t.Fatal("a late hook observation rewrote state.json")
+	if sealedNow(t, f) != before {
+		t.Fatal("a late hook observation rewrote the ledger")
 	}
 	lines := logLines(t, f)
 	if len(lines) != 2 {
@@ -233,7 +278,11 @@ func anchors(t *testing.T, s *State) []Anchor {
 // the count per operation since the anchor before. Nothing unanchored, no
 // anchor.
 func TestCommandsAnchorTheObservationLog(t *testing.T) {
-	f, id := appliedLedger(t)
+	eachLogStore(t, testCommandsAnchorTheObservationLog)
+}
+
+func testCommandsAnchorTheObservationLog(t *testing.T, store string) {
+	f, id := appliedLedgerIn(t, store)
 	clock := &stepClock{now: time.Now().UTC()}
 	f.EventClock = clock.Now
 	stories := 0
@@ -305,9 +354,9 @@ func TestCommandsAnchorTheObservationLog(t *testing.T) {
 }
 
 // anchoredLog is a factory with six log lines, all anchored.
-func anchoredLog(t *testing.T) (*Factory, string) {
+func anchoredLog(t *testing.T, store string) (*Factory, string) {
 	t.Helper()
-	f, id := appliedLedger(t)
+	f, id := appliedLedgerIn(t, store)
 	for i := range 6 {
 		if _, err := f.Observe(OpHookRun, id, map[string]any{"harness": "claude", "i": i}, false); err != nil {
 			t.Fatal(err)
@@ -335,6 +384,30 @@ func rewriteLines(t *testing.T, path string, edit func([][]byte) [][]byte) {
 // longer hashes to the anchored chain, and verification names the first
 // such line.
 func TestVerifyNamesTheFirstTamperedLine(t *testing.T) {
+	eachLogStore(t, testVerifyNamesTheFirstTamperedLine)
+}
+
+var sqliteTampers = map[string][]string{
+	"changed":      {`UPDATE observations SET evidence = replace(evidence, '"i":2', '"i":9') WHERE line = 3`},
+	"removed":      {`DELETE FROM observations WHERE line = 4`},
+	"reordered":    {`UPDATE observations SET evidence = CASE line WHEN 2 THEN (SELECT evidence FROM observations WHERE line = 5) ELSE (SELECT evidence FROM observations WHERE line = 2) END WHERE line IN (2, 5)`},
+	"last changed": {`UPDATE observations SET evidence = replace(evidence, '"i":5', '"i":7') WHERE line = 6`},
+	"truncated":    {`DELETE FROM observations WHERE line > 4`},
+}
+
+func tamperSQLiteLog(t *testing.T, f *Factory, stmts []string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.Dir, LedgerDB))
+	check(t, err)
+	defer db.Close()
+	for _, stmt := range append([]string{"DROP TRIGGER observations_no_update", "DROP TRIGGER observations_no_delete"}, stmts...) {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+}
+
+func testVerifyNamesTheFirstTamperedLine(t *testing.T, store string) {
 	cases := []struct {
 		name string
 		edit func([][]byte) [][]byte
@@ -354,11 +427,15 @@ func TestVerifyNamesTheFirstTamperedLine(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f, path := anchoredLog(t)
+			f, path := anchoredLog(t, store)
 			if _, err := mustState(t, f).VerifyObservations(); err != nil {
 				t.Fatalf("untouched: %v", err)
 			}
-			rewriteLines(t, path, c.edit)
+			if store == "sqlite" {
+				tamperSQLiteLog(t, f, sqliteTampers[c.name])
+			} else {
+				rewriteLines(t, path, c.edit)
+			}
 			_, err := mustState(t, f).VerifyObservations()
 			var bad *ObsTampered
 			if !errors.As(err, &bad) || bad.Line != c.line || !bad.Anchored || !strings.Contains(err.Error(), "tampered") {
@@ -372,7 +449,11 @@ func TestVerifyNamesTheFirstTamperedLine(t *testing.T) {
 // classify event names the ID and the line's hash. A chain would_refuse is
 // classified by its sequence as before. Only a person or screener classifies.
 func TestClassifyAnObservationByID(t *testing.T) {
-	f, id := appliedLedger(t)
+	eachLogStore(t, testClassifyAnObservationByID)
+}
+
+func testClassifyAnObservationByID(t *testing.T, store string) {
+	f, id := appliedLedgerIn(t, store)
 	if _, err := f.Observe(OpWouldRefuse, id, map[string]any{"harness": "claude", "rule": "protected-path"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +496,11 @@ func TestClassifyAnObservationByID(t *testing.T) {
 // AC8: session.seen is deduplicated from the log, and the sessions count
 // folds the chain's (recorded before the log) with the log's.
 func TestSessionsCountBothSources(t *testing.T) {
-	f, _ := appliedLedger(t)
+	eachLogStore(t, testSessionsCountBothSources)
+}
+
+func testSessionsCountBothSources(t *testing.T, store string) {
+	f, _ := appliedLedgerIn(t, store)
 	check(t, f.update(func(s *State) error { // recorded in the chain before the log existed
 		s.record("satelle", OpSessionSeen, "old-1", "", `{"harness":"claude"}`)
 		return nil
