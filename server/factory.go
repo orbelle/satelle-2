@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
@@ -107,6 +108,23 @@ func (p *factoryPages) personFactories(account string) ([]string, error) {
 		return nil, err
 	}
 	return []string{slug}, nil
+}
+
+func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
+	served, s, cause, err := p.resolve()
+	switch {
+	case err != nil:
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %w", slug, err)
+	case cause != "":
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %s", slug, cause)
+	case served != slug:
+		return mcp.Place{}, fmt.Errorf("factory %q is not served here", slug)
+	}
+	pr, ok := s.Authority[principal]
+	if !ok || !pr.Person {
+		return mcp.Place{}, fmt.Errorf("your account is not bound to a person in factory %q", slug)
+	}
+	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles)}, nil
 }
 
 func getOnly(w http.ResponseWriter, r *http.Request) bool {

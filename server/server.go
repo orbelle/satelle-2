@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
@@ -31,6 +32,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
+	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -65,6 +67,8 @@ type Config struct {
 	OwnerEmail     string // SATELLE_DEV_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
 	Factory        string
+	MCPOrigins     []string // SATELLE_DEV_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	Version        string
 	LongPoll       time.Duration
 	Clients        *auth.ClientFetcher
 
@@ -84,11 +88,14 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
+		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
 	}
 }
+
+const MCPOriginsSetting = "SATELLE_DEV_MCP_ORIGINS"
 
 // Base checks that raw is an origin (scheme, host, optional port; no path,
 // query, fragment or userinfo), HTTPS unless the host is loopback, and
@@ -235,6 +242,14 @@ func New(cfg Config) (_ *Server, err error) {
 		if v == "" {
 			return nil, fmt.Errorf("%s is not set", name)
 		}
+	}
+	var mcpOrigins []string
+	for _, raw := range cfg.MCPOrigins {
+		o, err := origin(MCPOriginsSetting, raw)
+		if err != nil {
+			return nil, err
+		}
+		mcpOrigins = append(mcpOrigins, o)
 	}
 	if cfg.Factory != "" {
 		if err := CheckSlug(cfg.Factory); err != nil {
@@ -486,6 +501,8 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: cmp.Or(cfg.Version, "dev"),
+		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil
