@@ -99,6 +99,7 @@ func hookCommand(args []string) (err error) {
 		// read by the handler; nothing here can turn a failure into a refusal.
 		Launch:     launchIdentity(),
 		Probe:      os.Getenv(agentcheck.ProbeEnv),
+		Principal:  os.Getenv(principalEnv),
 		Member:     member,
 		Item:       item,
 		Update:     func() string { return updateNotice(true) },

@@ -28,6 +28,7 @@ func setupPolicy() *policy.Policy {
 }
 
 func TestAC4SetupRecordsTheAgentSessionThatRanIt(t *testing.T) {
+	t.Setenv(principalEnv, "")
 	t.Setenv("SATELLE_AGENT", "")
 	t.Setenv("CLAUDECODE", "")
 	if name, kind := setupRunner(setupPolicy(), "ada"); name != "ada" || kind != kernel.KindPerson {
@@ -48,6 +49,10 @@ func TestAC4SetupRecordsTheAgentSessionThatRanIt(t *testing.T) {
 	t.Setenv("SATELLE_AGENT", "gemini")
 	if name, kind := setupRunner(setupPolicy(), "ada"); name != "gemini" || kind != kernel.KindAgent {
 		t.Errorf("a driver session: %s %s", name, kind)
+	}
+	t.Setenv(principalEnv, "orchestrator-claude")
+	if name, kind := setupRunner(setupPolicy(), "ada"); name != "orchestrator-claude" || kind != kernel.KindAgent {
+		t.Errorf("a session declaring its principal: %s %s", name, kind)
 	}
 }
 

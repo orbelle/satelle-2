@@ -72,7 +72,7 @@ func TestAC1KnownRolesAreTheBuiltinsAndWhatThePolicyRequires(t *testing.T) {
 		Mode, Role string
 		Version    int
 	}{"budget": {Mode: "decision", Role: "treasurer", Version: 1}}
-	want := []string{"developer", "driver", "intake", "operator", "owner", "probe", "reviewer", "treasurer"}
+	want := []string{"developer", "driver", "intake", "operator", "orchestrator", "owner", "probe", "reviewer", "treasurer"}
 	if got := p.Roles(); !slices.Equal(got, want) {
 		t.Fatalf("roles: %v, want %v", got, want)
 	}

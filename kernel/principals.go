@@ -20,7 +20,7 @@ const (
 
 const OwnerRole = "owner"
 
-var BuiltinRoles = []string{OwnerRole, "operator", "intake", "driver", "probe"}
+var BuiltinRoles = []string{OwnerRole, "operator", "intake", "driver", "probe", "orchestrator"}
 
 var declaredName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 

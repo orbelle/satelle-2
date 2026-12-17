@@ -233,7 +233,7 @@ func (r *setupRun) firstLedger(s *settings) bool {
 var harnessSessions = []struct{ env, harness string }{{"CLAUDECODE", "claude"}}
 
 func setupRunner(p *policy.Policy, fallback string) (name, kind string) {
-	if agent := os.Getenv("SATELLE_AGENT"); agent != "" {
+	if agent := cmp.Or(os.Getenv(principalEnv), os.Getenv("SATELLE_AGENT")); agent != "" {
 		return agent, kernel.KindAgent
 	}
 	for _, s := range harnessSessions {
