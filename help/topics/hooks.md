@@ -66,26 +66,25 @@ work the factory governs before it may stop that work, and a write outside the f
 another factory or the host, where nothing Satelle records can undo it. An escape does not lift it. Inside the
 boundary every rule above (outside-checkout, protected-path, no-lease, unbound-session, outside-scope) keeps its mode.
 
-Shell writes are confined by the harness and the OS, never by reading the command text. satelle install --harness
-claude, under an applied policy, adds to .claude/settings.json a Satelle-owned sandbox block (sandbox.enabled true,
-sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, relative to the
-project root) and Read denies of the same two paths; it is listed in the manifest, checked for drift and removed by
-uninstall. Harness files committed before this block, still matching their policy, are not drift: they validate, and
-shell containment is reported not enforced until a process story reinstalls and commits them. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
-the runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, each an absolute
-path written //path, the form Claude Code reads as absolute in both sandbox paths and permission rules. Satelle sets
-no network rule: egress is outside the boundary's concern, and the harness's own network settings apply. So git
-clone, git -C, a build or a redirect writing outside the boundary fails in the sandbox, while ls, git log or git show
-on a path outside it still reads. Shell containment is reported enforced only when the sandbox can start (bubblewrap
-and socat on Linux) and the settings the session reads (.claude/settings.json, then .claude/settings.local.json, then
-the launch settings Satelle names in SATELLE_SETTINGS) leave sandbox.enabled true and allowUnsandboxedCommands false.
-Otherwise, or for a harness with no sandbox Satelle can configure (grok, pi, cursor), satelle doctor and the
-session-start context say that shell containment is not enforced and name what would enforce it. The after-action
-tripwire lists the entries beside the boundary's checkouts before and after each shell call (Bash, REPL; reads,
-searches and file tools are not watched) and skips the parent of the scratch directory and the host's temporary
-directories, where other processes create entries all the time; a new entry outside the boundary is recorded (rule
-outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle unpark once a
-person has undone the write), in every mode.
+Containment is the factory boundary: a session works only inside its factory's repositories, and everything inside it,
+pushing to the factory's own remotes included, works as it would without Satelle. Shell writes are watched by the
+tripwire, never by reading the command text. Satelle configures no OS sandbox: satelle install --harness claude
+and the launch settings Satelle passes with --settings (named in SATELLE_SETTINGS) hold no sandbox key, and satelle
+doctor, satelle install and the session-start context state the boundary's roots and that shell writes are watched by
+the tripwire. A sandbox key a person sets is left as it is; install and uninstall remove only the sandbox entries an
+earlier Satelle wrote, as its manifest lists them. Under an applied policy the generated settings deny the Read tool the
+runtime's hub.token and tokens/ (relative to the project root in .claude/settings.json; in the launch settings as
+absolute //paths, with hub.local.toml's token_file). Harness files without a sandbox key that match their policy are
+not drift. The after-action tripwire lists the entries beside the boundary's checkouts before and after each shell call
+(Bash, REPL; reads, searches and file tools are not watched) and skips the parent of the scratch directory and the
+host's temporary directories, where other processes create entries all the time; a new entry outside the boundary is
+recorded (rule outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle
+unpark once a person has undone the write), in every mode.
+
+A later story that configures an OS sandbox must first show, under the real sandbox and with no stub, that a session
+can still finish its story: satelle push reaches the factory's own remotes (network and Git key), the placeholder
+entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not make satelle done refuse it,
+and the member's test command can write its build caches (the Go build cache and the like).
 
 A session started outside every factory (no factory checkout or worktree above its directory) is not governed: its
 hooks find no factory, refuse nothing and record nothing. Host setup and work across factories are done from such a

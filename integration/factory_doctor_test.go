@@ -228,11 +228,10 @@ type doctorJSON struct {
 		Control, Runtime, Scratch string
 		Members                   []struct{ Name, Checkout, Worktrees string }
 	}
-	ShellContainment *struct {
-		Harness  string
-		Enforced bool
-		Remedy   string
-	} `json:"shell_containment"`
+	Containment *struct {
+		Roots []string
+		Shell string
+	} `json:"containment"`
 }
 
 func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
@@ -277,11 +276,11 @@ func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
 			t.Errorf("member %s: %v", name, got)
 		}
 	}
-	if c := report.ShellContainment; c == nil || c.Harness != "claude" || !c.Enforced && c.Remedy == "" {
-		t.Errorf("shell containment: %+v", c)
+	if c := report.Containment; c == nil || c.Shell != "tripwire" || !slices.Contains(c.Roots, checkout) || !slices.Contains(c.Roots, scratch) {
+		t.Errorf("containment: %+v", c)
 	}
-	if c := report.find("containment", "claude"); len(c) != 1 || c[0].Status == statusFailText {
-		t.Errorf("containment check: %+v", c)
+	if c := report.find("containment", "factory"); len(c) != 1 || c[0].Status != "pass" || strings.Contains(c[0].Detail, "not enforced") || c[0].Fix != "" {
+		t.Errorf("AC4 containment check: %+v", c)
 	}
 	_, text := f.satelle(checkout, "factory", "doctor")
 	if !strings.Contains(text, "the only paths a factory session may write: ") || !strings.Contains(text, scratch) {
