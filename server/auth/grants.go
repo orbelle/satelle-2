@@ -191,19 +191,26 @@ func (s *Store) Refresh(secret string) (TokenPair, error) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
 	now := s.now().UTC()
-	r, ok, err := s.b.rotateRefresh(digest(secret), now)
+	held, ok, err := s.b.refresh(digest(secret))
 	if err != nil {
 		return TokenPair{}, err
 	}
 	if !ok {
 		return TokenPair{}, ErrUnknownRefresh
 	}
-	g, err := s.readGrant(r.Grant)
+	g, err := s.readGrant(held.Grant)
 	if errors.Is(err, ErrUnknownGrant) {
 		return TokenPair{}, ErrUnknownRefresh
 	}
 	if err != nil {
 		return TokenPair{}, err
+	}
+	r, ok, err := s.b.rotateRefresh(digest(secret), now)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	if !ok || r.Grant != g.ID {
+		return TokenPair{}, ErrUnknownRefresh
 	}
 	if !r.Rotated.IsZero() {
 		if _, err := s.b.revokeSignIn(g.ID); err != nil {
