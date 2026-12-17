@@ -192,6 +192,15 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{else}}<p>No gate results yet.</p>
 {{end}}</section>
 {{else}}<p>Not presented.</p>
+{{end}}{{if .Unpresented}}<h3>Gate results outside a presentation</h3>
+<table class="unpresented">
+<thead><tr><th>Result</th><th>Station</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th>Revision</th><th>Cause</th><th>Queued ms</th><th>Run ms</th><th>Evidence</th></tr></thead>
+<tbody>
+{{range .Unpresented}}<tr><td>#{{.Seq}}</td><td>{{or .Station "-"}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td>{{if .Revision}}<code>{{.Revision}}</code>{{else}}-{{end}}{{if .Base}} on <code>{{.Base}}</code>{{end}}</td><td>{{or .Cause "-"}}{{if .Reset}} until {{.Reset}}{{end}}</td><td>{{.QueuedMS}}</td><td>{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}-{{end}}</td></tr>
+{{range .Judges}}<tr class="judge"><td></td><td colspan="10">judge {{or .Agent "-"}}: prompt <code>{{or .Prompt "-"}}</code> context <code>{{or .Context "-"}}</code>{{if .Output}} output <code>{{.Output}}</code>{{end}}</td></tr>
+{{end}}{{range .Findings}}<tr class="finding"><td></td><td colspan="10">finding <strong>{{.ID}}</strong> [{{or .Scope "-"}}] {{.Text}}</td></tr>
+{{end}}{{end}}</tbody>
+</table>
 {{end}}<h2>Requests</h2>
 {{if .Requests}}<table>
 <thead><tr><th>Request</th><th>Kind</th><th>Question</th><th>Options</th><th>Screening</th><th>Status</th><th>Answer</th><th>Answered by</th></tr></thead>
@@ -240,6 +249,7 @@ type Chain struct {
 	Verify    string
 	Result    string
 	Broken    uint64
+	Failed    string
 	Stale     string
 }
 
@@ -261,7 +271,8 @@ var eventsPage = assets.Page("events", `{{template "head" .Layout}}
 {{with .Chain}}<section class="chain">
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
 {{end}}<p>chain verified from 1 to {{.Seq}}, head <code>{{.Head}}</code></p>
-<p>Last full check {{or .Checked "not yet run"}}{{if .Checked}} (from 1 to {{.CheckedTo}}){{end}}. <a href="{{.Verify}}">Verify now</a></p>
+{{if .Failed}}<p role="alert" class="failed">The last full check failed at {{.Failed}}</p>
+{{end}}<p>Last full check that passed {{or .Checked "not yet run"}}{{if .Checked}} (from 1 to {{.CheckedTo}}){{end}}. <a href="{{.Verify}}">Verify now</a></p>
 {{if .Result}}<p role="status" class="verify">{{.Result}}</p>
 {{end}}</section>
 {{end}}<form method="get" action="{{.Action}}" class="filters">

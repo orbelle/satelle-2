@@ -33,6 +33,7 @@ type itemFixture struct {
 	data                         string
 	story, self, evil, plain     string
 	present, check, judge, wait  uint64
+	shape                        uint64
 	output, prompt, context, out string
 }
 
@@ -79,21 +80,24 @@ func itemVolume(t *testing.T, touches int) itemFixture {
 		it.Git = &factory.StoryGit{Branch: "story/" + id, Pushed: itemRevision, Base: itemBase}
 	}
 	it := s.Items[x.story]
-	it.Fields["intent"] = "As a reviewer I want the item page so that I trust the web."
+	it.Fields["description"] = "As a reviewer I want the item page so that I trust the web."
 	it.Criteria = []factory.Criterion{{ID: "AC1", Text: "the page shows the item"}, {ID: "AC2", Text: "the page lists presentations"}}
 	it.Lease = &factory.Lease{Owner: "claude", Epoch: 2, Until: at.Add(time.Hour).UnixMilli(), Session: "sess-1"}
 	s.Items[x.self].Hold = &factory.Hold{Station: "backlog", Obligation: "gate-failed", Role: "developer", Recovery: "rework it",
 		Evidence: `{"cause":"gates","why":"unit rejected twice"}`}
 	it.CheckWait = &factory.CheckWait{Gate: "review", Cause: "quota", Reset: "2026-12-18T20:00:00Z", Since: at}
+	x.shape = add("satelle", ledger.KindSatelle, factory.OpGateResult, x.story, "intake", 1, factory.CheckResult{
+		Gate: "story-shape", Kind: "check", Mode: kernel.Enforce, Result: "pass", Revision: itemBase, QueuedMS: 5, MS: 700,
+		Findings: []factory.Finding{{ID: "S1", Text: "criteria are testable", Scope: "in-scope"}}})
 	x.present = add("claude", ledger.KindAgent, factory.OpPresent, x.story, "backlog", 2,
 		map[string]any{"epoch": 2, "revision": itemRevision, "base": itemBase, "policy": policyRev, "branch": "story/" + x.story})
 	x.check = add("satelle", ledger.KindSatelle, factory.OpGateResult, x.story, "backlog", 2, factory.CheckResult{
 		Gate: "unit", Kind: "check", Mode: kernel.Enforce, Result: "reject", Revision: itemRevision, Base: itemBase, Output: x.output,
-		QueuedMS: 1500, MS: 42000, Presented: x.present, Round: 1, Cause: "tests failed",
+		QueuedMS: 1500, MS: 42000, Cause: "tests failed",
 		Findings: []factory.Finding{{ID: "F1", Text: "TestItemPage fails", Scope: "in-scope"}}})
-	x.judge = add("satelle", ledger.KindSatelle, factory.OpGateResult, x.story, "backlog", 2, factory.CheckResult{
+	x.judge = add("satelle", ledger.KindSatelle, factory.OpGateResult, x.story, "review", 2, factory.CheckResult{
 		Gate: "review", Kind: "judge", Mode: kernel.Observe, Result: "pass", Revision: itemRevision, Base: itemBase,
-		QueuedMS: 10, MS: 90000, Presented: x.present, Round: 1,
+		QueuedMS: 10, MS: 90000, Presented: x.present, Round: 3,
 		Reviews: []factory.ReviewAttempt{{Agent: "gemini", Prompt: x.prompt, Context: x.context, Output: x.out, Result: "pass"}}})
 	x.wait = add("satelle", ledger.KindSatelle, factory.OpGateResult, x.story, "backlog", 2, factory.CheckResult{
 		Gate: "review", Kind: "judge", Mode: kernel.Enforce, Result: "wait", Revision: itemRevision, Base: itemBase,
@@ -143,7 +147,7 @@ func TestItemPageShowsTheFrameItemAC1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if it.Version != 1 || it.Intent == "" || len(it.Criteria) != 2 || it.Lease == nil || len(it.Waits) == 0 {
+	if it.Version != 1 || it.Intent != s.Items[x.story].Fields["description"] || it.Intent == "" || len(it.Criteria) != 2 || it.Lease == nil || len(it.Waits) == 0 {
 		t.Fatalf("AC1: frame.Item lacks the fixture's detail: %+v", it)
 	}
 	resp, body := e.get(itemPath(x.story), nil, bobS)
@@ -195,6 +199,14 @@ func TestItemPageListsPresentationsAndGatesAC2(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("AC2: the item page lacks %q", want)
 		}
+	}
+	unpresented := fmt.Sprintf("<td>#%d</td><td>intake</td><td>story-shape</td><td>check</td><td>enforce</td><td>pass</td><td><code>%s</code></td><td>-</td><td>5</td><td>700</td><td>-</td>", x.shape, itemBase)
+	if i := strings.Index(page, "<h3>Gate results outside a presentation</h3>"); i < 0 || !strings.Contains(page[i:], unpresented) ||
+		!strings.Contains(page[i:], "finding <strong>S1</strong> [in-scope] criteria are testable") {
+		t.Errorf("AC2: the check gate recorded with no presentation is not on the item page:\n%s", page)
+	}
+	if strings.Contains(page, "round 3") {
+		t.Errorf("AC2: a judge gate of another station overwrote the presentation's round")
 	}
 	if i, j := strings.Index(page, fmt.Sprintf("<td>#%d</td>", x.check)), strings.Index(page, fmt.Sprintf("<td>#%d</td>", x.judge)); i < 0 || j < i {
 		t.Errorf("AC2: gate results are not in ledger order")
@@ -346,7 +358,7 @@ func TestChainCheckedAtStartAndVerifyNowAC6(t *testing.T) {
 	bobS := e.session(bob)
 	_, body := e.get(ledgerPath, nil, bobS)
 	line := fmt.Sprintf("chain verified from 1 to %d, head <code>%s</code>", seq, head)
-	if !strings.Contains(body, line) || !regexp.MustCompile(`Last full check \d{4}-\d\d-\d\dT[^ ]+ \(from 1 to `+fmt.Sprint(seq)+`\)`).MatchString(body) ||
+	if !strings.Contains(body, line) || !regexp.MustCompile(`Last full check that passed \d{4}-\d\d-\d\dT[^ ]+ \(from 1 to `+fmt.Sprint(seq)+`\)`).MatchString(body) ||
 		!strings.Contains(body, `<a href="`+ledgerPath+`/verify">Verify now</a>`) {
 		t.Fatalf("AC6: the ledger page lacks the chain line, the last full check or Verify now:\n%s", body)
 	}
@@ -405,6 +417,13 @@ func TestVerifyNowNamesTheAlteredSequenceAC7(t *testing.T) {
 	}
 	if !strings.Contains(body, "Stale: the ledger on disk did not verify") {
 		t.Errorf("AC7: the ledger page does not mark the snapshot stale")
+	}
+	_, body = e.get(ledgerPath, nil, bobS)
+	if !strings.Contains(body, `<p role="alert" class="failed">The last full check failed at `) || !strings.Contains(body, want) {
+		t.Errorf("AC7: after a failing Verify now the ledger page does not surface the failure:\n%s", body)
+	}
+	if !regexp.MustCompile(`Last full check that passed \d{4}-\d\d-\d\dT[^ ]+ \(from 1 to \d+\)`).MatchString(body) {
+		t.Errorf("AC7: the ledger page does not keep the last passing check apart from the failing one:\n%s", body)
 	}
 }
 

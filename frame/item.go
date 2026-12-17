@@ -41,6 +41,7 @@ type Item struct {
 	Hold          *ItemHold            `json:"hold"`
 	Gates         []ItemGate           `json:"gates"`
 	Presentations []Presentation       `json:"presentations"`
+	Unpresented   []ItemGate           `json:"unpresented"`
 	Requests      []ItemRequest        `json:"requests"`
 	Evidence      []ItemEvidence       `json:"evidence"`
 	CarriedBy     string               `json:"carried_by,omitempty"`
@@ -200,8 +201,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	if it.Stubbed() {
 		st := it.Stub()
 		return Item{ID: st.ID, Kind: st.Kind, Title: st.Title, State: st.Finished, Station: st.Station, Route: []string{},
-			Gates: []ItemGate{}, Presentations: []Presentation{}, Requests: []ItemRequest{}, Evidence: []ItemEvidence{},
-			Held: "stub", Digest: it.HeldDigest()}, nil
+			Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
+			Evidence: []ItemEvidence{}, Held: "stub", Digest: it.HeldDigest()}, nil
 	}
 	if blob == nil {
 		blob = func(string) ([]byte, error) { return nil, errors.New("no blobs") }
@@ -212,8 +213,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	}
 	v := Item{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Intent: it.Fields["intent"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
-		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Requests: []ItemRequest{},
+		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
+		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
@@ -272,9 +273,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 				}
 				if p := presentationOf(v.Presentations, g); p != nil {
 					p.Gates = append(p.Gates, g)
-					if g.Round > 0 {
-						p.Round = g.Round
-					}
+				} else {
+					v.Unpresented = append(v.Unpresented, g)
 				}
 			}
 		}

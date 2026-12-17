@@ -42,9 +42,12 @@ func (c ChainCheck) Line() string {
 	return fmt.Sprintf("All %d hashes match: chain verified from 1 to %d, head %s.", c.Seq, c.Seq, c.Head)
 }
 
+func (c ChainCheck) Failed() bool { return c.Err != nil || c.Broken != 0 }
+
 type chainChecks struct {
 	mu       sync.Mutex
 	last     ChainCheck
+	passed   ChainCheck
 	sessions map[string]time.Time
 }
 
@@ -52,12 +55,15 @@ func (c *chainChecks) record(check ChainCheck) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.last = check
+	if !check.Failed() {
+		c.passed = check
+	}
 }
 
-func (c *chainChecks) latest() ChainCheck {
+func (c *chainChecks) latest() (last, passed ChainCheck) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.last
+	return c.last, c.passed
 }
 
 func (c *chainChecks) admit(session string, now time.Time) bool {
@@ -103,8 +109,12 @@ func (p *factoryPages) ledgerPath(slug string) string { return web.FactoryPath(s
 func (p *factoryPages) chainView(slug string, s *factory.State, stale error) *web.Chain {
 	seq, head := ledger.Head(s.Events)
 	c := &web.Chain{Seq: seq, Head: head, Verify: p.ledgerPath(slug) + "/verify"}
-	if last := p.chain.latest(); !last.At.IsZero() {
-		c.Checked, c.CheckedTo = last.At.UTC().Format(time.RFC3339), last.Seq
+	last, passed := p.chain.latest()
+	if !passed.At.IsZero() {
+		c.Checked, c.CheckedTo = passed.At.UTC().Format(time.RFC3339), passed.Seq
+	}
+	if last.Failed() {
+		c.Failed, c.Broken = last.At.UTC().Format(time.RFC3339)+": "+last.Line(), last.Broken
 	}
 	if stale != nil {
 		c.Stale = stale.Error()
