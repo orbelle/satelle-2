@@ -72,6 +72,7 @@ type Reply struct {
 	Invitation *Invitation    `json:"invitation,omitempty"`
 	Members    []Member       `json:"members,omitempty"`
 	Error      string         `json:"error,omitempty"`
+	Now        int64          `json:"now,omitempty"`
 }
 
 type Result struct {

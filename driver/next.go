@@ -29,12 +29,14 @@ func (d *Driver) Next() time.Time {
 		return next
 	}
 	now := d.Factory.Now()
-	retry := now.Add(cmp.Or(d.RetryWait, time.Minute))
+	local := time.Now()
+	retry := local.Add(cmp.Or(d.RetryWait, time.Minute))
+	hubDue := func(at time.Time) { due(at.Add(local.Sub(now))) }
 	for _, it := range items(s) {
 		switch {
 		case it.Done || it.Cancelled || it.Station == "":
 		case it.Lease != nil && !it.Lease.Train && !d.supervising(it.ID):
-			due(time.UnixMilli(it.Lease.Until).Add(time.Second))
+			hubDue(time.UnixMilli(it.Lease.Until).Add(time.Second))
 		case d.supersededHere(it):
 			due(retry)
 		case it.Lease == nil && it.Hold == nil && (it.CheckWait != nil || it.Run.Unresolved()):
@@ -43,7 +45,7 @@ func (d *Driver) Next() time.Time {
 	}
 	for _, u := range s.Cooling(d.host(), now) {
 		if until, err := time.Parse(time.RFC3339, u.Until); err == nil {
-			due(until.Add(time.Second))
+			hubDue(until.Add(time.Second))
 		}
 	}
 	return next

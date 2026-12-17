@@ -70,6 +70,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
 
     # hub.local.toml (machine-local)
     token_file = "~/.config/satelle/tokens/satelle-2-factory"
+    host = "build-box"                       # optional: the host a joined serve records at the hub (default: hostname)
 
     # factory.toml in a member (tracked)
     factory = "git@github.com:orbelle/satelle-2-factory.git"

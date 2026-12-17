@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -263,6 +264,10 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		return err
 	}
 	store.Origin = localOrigin()
+	if strings.Contains(settings.Host, ":") {
+		return fmt.Errorf("hub.local.toml: host %q names no host (no colon)", settings.Host)
+	}
+	store.Origin.Host = cmp.Or(settings.Host, store.Origin.Host)
 	if store.Local != nil {
 		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
 	}

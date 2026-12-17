@@ -22,6 +22,9 @@ func (s *Store) Now() time.Time {
 	if s.Clock != nil {
 		return s.Clock()
 	}
+	if s.remote != nil {
+		return time.Now().Add(time.Duration(s.remote.skew.Load()))
+	}
 	return time.Now()
 }
 

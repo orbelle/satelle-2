@@ -31,7 +31,10 @@ type Client struct {
 	// refresh, for a sign-in credential, rotates the hubs.toml entry whose
 	// access token failed and returns the bearer to retry with (SPEC 17.3).
 	refresh func(ctx context.Context, failed string) (string, error)
+	skew    func(time.Duration)
 }
+
+func (c *Client) ObserveClock(skew func(time.Duration)) { c.skew = skew }
 
 func NewClient(endpoint, token string) (*Client, error) {
 	return NewClientCA(endpoint, token, "")
@@ -194,6 +197,9 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	}
 	if rep.Protocol != Protocol {
 		return rep, fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, rep.Protocol)
+	}
+	if rep.Now != 0 && c.skew != nil {
+		c.skew(time.UnixMilli(rep.Now).Sub(time.Now()))
 	}
 	if resp.StatusCode != 200 || rep.Error != "" {
 		if rep.Error == ErrDiverged.Error() {

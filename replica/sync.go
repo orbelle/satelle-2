@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/pool"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -23,6 +25,14 @@ import (
 // (signIn; it refreshes itself once on HTTP 401), then hub.local.toml's
 // token file.
 func (r *remote) client() (*hub.Client, error) {
+	c, err := r.credentialed()
+	if err == nil {
+		c.ObserveClock(func(skew time.Duration) { r.skew.Store(int64(skew)) })
+	}
+	return c, err
+}
+
+func (r *remote) credentialed() (*hub.Client, error) {
 	readFile := func(path string) (*hub.Client, error) {
 		token, err := os.ReadFile(path)
 		if err != nil {
@@ -45,6 +55,11 @@ func (r *remote) client() (*hub.Client, error) {
 	}
 	url := hub.HubURL(r.url)
 	return nil, fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+}
+
+func (r *remote) leaseEnded(err error) bool {
+	var refused pool.RemoteError
+	return r.leaseFile != "" && errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized
 }
 
 // signIn is the sign-in client of hubs.toml: the entry of the principal
@@ -332,6 +347,9 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		res = *rep.Result
 		if err := r.pull(ctx, c, &v, &rep.Position); err != nil {
+			if r.leaseEnded(err) {
+				return nil
+			}
 			return fmt.Errorf("hub accepted %s at %d; local refresh failed, run satelle sync: %w", cmd.Op, rep.Head.Seq, err)
 		}
 		return nil

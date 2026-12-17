@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,8 +25,10 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const sweepInterval = 300 * time.Millisecond
@@ -141,10 +145,64 @@ type front struct {
 
 type machine struct {
 	name, principal, dir, token string
+	bin                         string
+	env                         []string
 	front                       *front
 	store                       *replica.Store
 	d                           *driver.Driver
 	log                         *syncBuffer
+}
+
+func replyJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (j *joinedHub) exchangeAt(m *machine, w http.ResponseWriter, r *http.Request) bool {
+	base := m.front.srv.URL
+	switch r.URL.Path {
+	case "/.well-known/oauth-protected-resource/v1":
+		replyJSON(w, 200, map[string]any{"resource": base + "/v1", "authorization_servers": []string{base}, "satelle_client_id": "satelle"})
+	case "/.well-known/oauth-authorization-server":
+		replyJSON(w, 200, map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
+			"code_challenge_methods_supported": []string{"S256"}})
+	case "/token":
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != hub.TokenExchangeGrantType || r.PostForm.Get("subject_token") != m.token {
+			replyJSON(w, 400, map[string]string{"error": "invalid_grant"})
+			return true
+		}
+		principal := r.PostForm.Get("principal")
+		epoch, _ := strconv.ParseUint(r.PostForm.Get("epoch"), 10, 64)
+		token, err := exchange{l: j.leases, driver: m.principal}.LeaseCredential(r.Context(), principal, r.PostForm.Get("item"), epoch)
+		if err != nil {
+			replyJSON(w, 403, map[string]string{"error": "access_denied", "error_description": err.Error()})
+			return true
+		}
+		replyJSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "principal": principal, "kind": hub.KindLease})
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *machine) serve(t *testing.T, args ...string) *serveProc {
+	t.Helper()
+	cmd := exec.Command(m.bin, append([]string{"serve", "--tick", "1s"}, args...)...)
+	cmd.Dir, cmd.Env = m.dir, cleanEnv(m.env...)
+	p := &serveProc{cmd: cmd, out: &syncBuffer{}, done: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = p.out, p.out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { p.err = cmd.Wait(); close(p.done) }()
+	t.Cleanup(func() {
+		if !ended(p.done) {
+			_ = cmd.Process.Kill()
+			<-p.done
+		}
+	})
+	return p
 }
 
 func (j *joinedHub) machine(t *testing.T, name string) *machine {
@@ -163,19 +221,46 @@ func (j *joinedHub) machine(t *testing.T, name string) *machine {
 	m.token = token
 	m.front = &front{}
 	m.front.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if m.front.down.Load() {
+		cut := func() {
 			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 				_ = conn.Close()
 			}
+		}
+		if m.front.down.Load() {
+			cut()
 			return
 		}
-		j.h.ServeHTTP(w, r)
+		rec := httptest.NewRecorder()
+		if !j.exchangeAt(m, rec, r) {
+			j.h.ServeHTTP(rec, r)
+		}
+		if m.front.down.Load() {
+			cut()
+			return
+		}
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
 	}))
 	t.Cleanup(m.front.srv.Close)
 	runtime := filepath.Join(m.dir, ".satelle", "runtime")
 	if err := replica.Join(t.Context(), runtime, m.front.srv.URL, token); err != nil {
 		t.Fatal(err)
 	}
+	settings := filepath.Join(m.dir, ".satelle", "hub.local.toml")
+	b, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(b)+fmt.Sprintf("host = %q\n", name))
+	config := testutil.TempDir(t)
+	grant, err := toml.Marshal(map[string]any{"hub": []hub.Credential{{Resource: hub.ResourceOf(m.front.srv.URL), Principal: m.principal,
+		Kind: hub.KindDevice, Host: name, AccessToken: token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(config, "satelle", "hubs.toml"), string(grant))
+	m.bin, m.env = j.x.c.bin, append(slices.Clone(j.x.c.env), "XDG_CONFIG_HOME="+config)
 	m.store, err = replica.Open(runtime)
 	if err != nil {
 		t.Fatal(err)
@@ -259,6 +344,9 @@ func TestAC1AC3AC4AJoinedServeDispatchesAStoryWithItsLeaseHeldAtTheHub(t *testin
 	id := j.x.story(t, "joined dispatch", "work")
 	s := j.sweepUntil(t, m, id+" presented", presentedAt(id, 1))
 	waitFor(t, "the session's end", m.log.String, func() bool { return strings.Contains(m.log.String(), "session "+id+"-1 ended") })
+	if logs := m.sessionLogs(); !strings.Contains(logs, "presented "+id+" at") || strings.Contains(logs, "holds no lease") {
+		t.Fatalf("AC4: satelle done with the lease credential did not present and exit cleanly:\n%s", logs)
+	}
 
 	if len(hubEvents(s, id, factory.OpSelected)) != 1 || len(hubEvents(s, id, factory.OpLaunch)) != 1 {
 		t.Fatalf("AC1: the hub recorded %d agent.selected and %d session.launch", len(hubEvents(s, id, factory.OpSelected)), len(hubEvents(s, id, factory.OpLaunch)))
@@ -430,62 +518,76 @@ func TestAC5ARestartedJoinedServeAdoptsItsLiveSessionRenewingItsLeaseAtTheHub(t 
 type fencedRun struct {
 	j       *joinedHub
 	a, b    *machine
+	serveA  *serveProc
+	serveB  *serveProc
 	id      string
 	pid     int
 	unpushd string
 }
 
-func (j *joinedHub) supersededByB(t *testing.T, ctxA context.Context) *fencedRun {
+func (r *fencedRun) logs() string {
+	out := "--- machine A\n" + r.serveA.out.String()
+	if r.serveB != nil {
+		out += "--- machine B\n" + r.serveB.out.String()
+	}
+	return out + r.a.sessionLogs() + r.b.sessionLogs()
+}
+
+func (j *joinedHub) launchedOnA(t *testing.T, args ...string) *fencedRun {
 	t.Helper()
 	r := &fencedRun{j: j, a: j.machine(t, "machine-a"), b: j.machine(t, "machine-b")}
 	r.id = j.x.story(t, "fenced", "unpushed-hang")
+	r.serveA = r.a.serve(t, args...)
 	pidFile := filepath.Join(j.x.agentDir, "pid-"+r.id+"-1")
-	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(sweepInterval) {
-		r.a.sweep(t, ctxA)
-		if _, err := os.Stat(pidFile); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("machine A's session never started\n%s", r.a.log.String())
-		}
-	}
+	within(t, 90*time.Second, "machine A's session", r.logs, func() bool { _, err := os.Stat(pidFile); return err == nil })
 	r.pid = pidOf(t, pidFile)
-	tree := filepath.Join(r.a.dir+"-wt", r.id)
-	head, err := gitx.Commit(tree, "HEAD")
+	head, err := gitx.Commit(filepath.Join(r.a.dir+"-wt", r.id), "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.unpushd = head
-	r.a.front.down.Store(true)
-	j.lapseEveryLease()
-	s := j.sweepUntil(t, r.b, "machine B's claim at epoch 2", func(s *factory.State) bool {
-		it := s.Items[r.id]
-		return it.Lease != nil && it.Lease.Epoch == 2 || len(hubEvents(s, r.id, factory.OpClaim)) == 2
+	return r
+}
+
+func (r *fencedRun) supersededByB(t *testing.T) {
+	t.Helper()
+	r.j.lapseEveryLease()
+	r.serveB = r.b.serve(t)
+	var s *factory.State
+	within(t, 90*time.Second, "machine B's claim at epoch 2", r.logs, func() bool {
+		s = r.j.state(t)
+		return len(hubEvents(s, r.id, factory.OpClaim)) == 2
 	})
 	lapses := hubEvents(s, r.id, factory.OpLapse)
 	if len(lapses) != 1 || lapses[0].Epoch != 1 || lapses[0].Host != r.b.name {
-		t.Fatalf("AC6: lapses %+v, want epoch 1's recorded from machine B", lapses)
+		t.Fatalf("AC6: lapses %+v, want epoch 1's recorded from machine B\n%s", lapses, r.logs())
 	}
 	superseded := hubEvents(s, r.id, factory.OpSuperseded)
 	if len(superseded) != 1 || superseded[0].Epoch != 1 || evidenceMap(t, superseded[0])["host"] != r.a.name {
 		t.Fatalf("AC6: session.superseded %+v", superseded)
 	}
 	claims := hubEvents(s, r.id, factory.OpClaim)
-	if c := evidenceMap(t, claims[len(claims)-1]); claims[len(claims)-1].Actor != r.b.principal || c["epoch"] != float64(2) || c["host"] != r.b.name {
+	if c := evidenceMap(t, claims[1]); claims[1].Actor != r.b.principal || c["epoch"] != float64(2) || c["host"] != r.b.name {
 		t.Fatalf("AC6: the second claim is not machine B's at epoch 2: %+v", claims)
 	}
 	if !running(r.pid) {
-		t.Fatal("AC6: machine A's session ended before machine A returned")
+		t.Fatalf("AC6: machine A's session ended before machine A returned\n%s", r.logs())
 	}
-	j.sweepUntil(t, r.b, "machine B's session to present at epoch 2", presentedAt(r.id, 2))
-	return r
+	within(t, 90*time.Second, "machine B's session to present at epoch 2", r.logs, func() bool { return presentedAt(r.id, 2)(r.j.state(t)) })
+	if err := r.serveB.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.serveB.exit(t, 60*time.Second); err != nil {
+		t.Fatalf("machine B's serve: %v\n%s", err, r.logs())
+	}
 }
 
-func (r *fencedRun) settledOnA(t *testing.T) {
+func (r *fencedRun) settledOnA(t *testing.T, serve *serveProc) {
 	t.Helper()
-	within(t, 30*time.Second, "machine A to stop its superseded session", r.a.log.String, func() bool { return !running(r.pid) })
-	within(t, 30*time.Second, "machine A to confirm the superseded run stopped", r.a.log.String, func() bool {
-		return len(r.j.state(t).Items[r.id].Superseded) == 0 && strings.Contains(r.a.log.String(), "never reuses it")
+	log := serve.out.String
+	within(t, 60*time.Second, "machine A to stop its superseded session", r.logs, func() bool { return !running(r.pid) })
+	within(t, 60*time.Second, "machine A to confirm the superseded run stopped", r.logs, func() bool {
+		return len(r.j.state(t).Items[r.id].Superseded) == 0 && strings.Contains(log(), "never reuses it")
 	})
 	s := r.j.state(t)
 	stopped := false
@@ -495,11 +597,11 @@ func (r *fencedRun) settledOnA(t *testing.T) {
 		}
 	}
 	if !stopped {
-		t.Fatalf("AC6: no stop of the superseded run of epoch 1 recorded\n%s", r.a.log.String())
+		t.Fatalf("AC6: no stop of the superseded run of epoch 1 recorded\n%s", r.logs())
 	}
 	orphans := hubEvents(s, r.id, "lease.orphan")
 	if len(orphans) != 1 || orphans[0].Epoch != 1 || orphans[0].Actor != r.a.principal {
-		t.Fatalf("AC6: lease.orphan %+v\n%s", orphans, r.a.log.String())
+		t.Fatalf("AC6: lease.orphan %+v\n%s", orphans, r.logs())
 	}
 	branch := fmt.Sprintf("orphan/%s-1", r.id)
 	if ev := evidenceMap(t, orphans[0]); ev["branch"] != branch || ev["revision"] != r.unpushd {
@@ -514,35 +616,63 @@ func (r *fencedRun) settledOnA(t *testing.T) {
 	if gitx.HasCommit(r.a.dir, "refs/heads/"+gitx.StoryBranch(r.id)) {
 		t.Fatal("AC6: machine A kept the story branch holding the unpushed commit")
 	}
+	for _, e := range hubEvents(s, r.id, factory.OpLaunch) {
+		if wt, _ := evidenceMap(t, e)["worktree"].(string); e.Epoch > 1 && strings.HasPrefix(wt, r.a.dir+"-wt") {
+			t.Fatalf("AC6: machine A reused its tree for epoch %d", e.Epoch)
+		}
+	}
 }
 
 func TestAC6AMachineThatReturnsAfterAnotherClaimedItsStoryStopsItsSessionAndKeepsItsCommits(t *testing.T) {
 	t.Parallel()
 	j := newJoinedHub(t)
-	r := j.supersededByB(t, t.Context())
+	r := j.launchedOnA(t)
+	r.a.front.down.Store(true)
+	r.supersededByB(t)
 	r.a.front.down.Store(false)
-	within(t, 30*time.Second, "machine A's renewal to be refused as fenced", r.a.log.String, func() bool {
-		return strings.Contains(r.a.log.String(), "was settled elsewhere")
+	within(t, 60*time.Second, "machine A's renewal to be refused as fenced", r.logs, func() bool {
+		return strings.Contains(r.serveA.out.String(), "was settled elsewhere")
 	})
-	r.settledOnA(t)
+	r.settledOnA(t, r.serveA)
+}
+
+func TestAC6ASupersededSessionThatEndsOnItsOwnAfterItsMachineReturnsIsKeptAsAnOrphan(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	r := j.launchedOnA(t, "--tick", "140s")
+	r.a.front.down.Store(true)
+	r.supersededByB(t)
+	r.a.front.down.Store(false)
+	within(t, 60*time.Second, "machine A to learn its run was superseded", r.logs, func() bool {
+		s, err := r.a.store.Snapshot()
+		return err == nil && len(s.Items[r.id].Superseded) == 1
+	})
+	if err := syscall.Kill(-r.pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	r.settledOnA(t, r.serveA)
+	if strings.Contains(r.serveA.out.String(), "was settled elsewhere") {
+		t.Fatalf("AC6: machine A's renewal ran before its session ended on its own\n%s", r.logs())
+	}
 }
 
 func TestAC6AMachineThatCrashedPastTheLeaseConfirmsItsSupersededRunBeforeItClaimsAgain(t *testing.T) {
 	t.Parallel()
 	j := newJoinedHub(t)
-	crashed, crash := context.WithCancel(t.Context())
-	r := j.supersededByB(t, crashed)
-	crash()
-	r.a.d.Stop(10 * time.Second)
-	r.a.front.down.Store(false)
+	r := j.launchedOnA(t)
+	if err := r.serveA.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-r.serveA.done
+	r.supersededByB(t)
 	_, err := r.a.store.Claim("claude", factory.Claim{Item: r.id, Selection: `{"chosen":"claude"}`})
 	if err == nil || !strings.Contains(err.Error(), "superseded") || !strings.Contains(err.Error(), r.a.name) {
-		t.Fatalf("AC6: machine A claimed while its own superseded run is unconfirmed: %v", err)
+		t.Fatalf("AC6: machine A claimed while its own superseded run is unconfirmed: %v\n%s", err, r.logs())
 	}
 	if !running(r.pid) {
 		t.Fatal("AC6: the crashed machine's session ended on its own")
 	}
-	r.a.d = j.driverOn(r.a)
-	r.a.sweep(t, t.Context())
-	r.settledOnA(t)
+	restarted := r.a.serve(t)
+	r.serveA = restarted
+	r.settledOnA(t, restarted)
 }

@@ -76,6 +76,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rep := Reply{Protocol: Protocol, Commands: CommandSet}
 	respond := func(status int, message string) {
 		rep.Error = message
+		if h.Factory != nil {
+			rep.Now = h.Factory.Now().UnixMilli()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		enc := json.NewEncoder(w)

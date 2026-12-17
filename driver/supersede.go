@@ -35,6 +35,19 @@ func (d *Driver) supersededHere(it *factory.Item) bool {
 	return false
 }
 
+func (d *Driver) supersededRun(id string, epoch uint64) bool {
+	s, err := d.Factory.Snapshot()
+	if err != nil || s.Items[id] == nil {
+		return false
+	}
+	for _, r := range s.Items[id].Superseded {
+		if r.Epoch == epoch && r.Host() == d.host() {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Driver) settleSuperseded(ctx context.Context, s *factory.State) {
 	for _, it := range items(s) {
 		for _, r := range it.Superseded {

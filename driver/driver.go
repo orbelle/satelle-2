@@ -1448,15 +1448,25 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 	// settles a lease the session left without satelle done.
 	stopped := func(st state, why string, exit error) {
 		k.stop()
+		fate := d.fate(id, epoch)
+		superseded := fate == fateTaken && d.supersededRun(id, epoch)
+		recorded := false
 		switch st {
 		case absent:
-			d.setRun(id, epoch, factory.RunStopped, 0, why)
+			recorded = d.setRun(id, epoch, factory.RunStopped, 0, why)
 		case live:
 			d.setRun(id, epoch, factory.RunLive, 0, "could not be stopped")
 		default:
 			d.setRun(id, epoch, factory.RunUnknown, 0, why)
 		}
-		if d.fate(id, epoch) != fateExpired {
+		if superseded {
+			d.logf("%s: superseded session %s ended (%s)", id, name, st)
+			if recorded {
+				d.orphan(id, epoch)
+			}
+			return
+		}
+		if fate != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
 			d.dropCredential(id, epoch)
 			d.logf("%s: session %s ended (%s)", id, name, st)
@@ -1502,11 +1512,11 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 				}
 				abandon(factory.LapseExpired, "the lease expired while the session ran", map[string]any{"session": st.String()})
 			case fateTaken:
+				superseded := d.supersededRun(id, epoch)
 				d.setRun(id, epoch, factory.RunStopping, 0, "its lease was settled elsewhere")
 				st := proc.terminate(ctx)
 				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, st)
-				if st == absent {
-					d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled")
+				if st == absent && d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled") && superseded {
 					d.orphan(id, epoch)
 				}
 			}
