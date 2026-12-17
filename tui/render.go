@@ -113,6 +113,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
 	}
+	if f.Flow != nil {
+		lines = append(lines, flowLines(*f.Flow)...)
+	}
 	lines = append(lines, tabs, counts(c))
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
@@ -222,6 +225,28 @@ func driverLine(d frame.Driver) string {
 // backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
 // with the item it serves, the agent it stands in for and, when its use is
 // paid, that it is.
+// flowLines are the open work against the factory's limit and the deferred
+// story files still waiting, oldest first.
+func flowLines(fl frame.Flow) []string {
+	line := fmt.Sprintf("open work: %d (no limit)", fl.Open)
+	if fl.Limit > 0 {
+		state := "below the limit"
+		if fl.Open >= fl.Limit {
+			state = "at the limit: story new by an agent is deferred"
+		}
+		line = fmt.Sprintf("open work: %d of %d ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	}
+	out := []string{line}
+	for _, d := range fl.Deferred {
+		what := cmp.Or(d.Source, "-")
+		if d.Title != "" {
+			what += " \"" + d.Title + "\""
+		}
+		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	return out
+}
+
 func backupsLine(bs []frame.Backup) string {
 	var parts []string
 	for _, b := range bs {
