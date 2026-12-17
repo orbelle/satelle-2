@@ -139,3 +139,36 @@ func TestMCPSetPriorityNeedsTheRoleAndTheScopeAC5(t *testing.T) {
 		t.Errorf("AC5: the guide does not name set_priority:\n%s", guide)
 	}
 }
+
+func TestMCPSetPriorityOnAStoryReplacesEveryOtherPriorityTagAtTheHubAC5(t *testing.T) {
+	e, data := priorityEnv(t)
+	raiser := e.writeToken(bob.Subject)
+	urgent := e.raiseTagged(raiser, "Urgent already", factory.PriorityUrgent)
+	high := e.raiseTagged(raiser, "High already", factory.PriorityHigh)
+	token := e.writeToken(olive.Subject)
+
+	out := e.ok(token, "set_priority", map[string]any{"factory": readFactory, "story": urgent, "level": "high"})
+	if out["priority"] != "high" {
+		t.Fatalf("AC5: set_priority answered %v", out)
+	}
+	s := snapshot(t, data)
+	if tags := s.Items[urgent].Tags; slices.Contains(tags, factory.PriorityUrgent) || !slices.Contains(tags, factory.PriorityHigh) {
+		t.Fatalf("AC5: the story carries %v", tags)
+	}
+	if last := s.Events[len(s.Events)-1]; !strings.Contains(last.Evidence, `"removed":["priority:urgent"]`) {
+		t.Fatalf("AC5: recorded %+v", last)
+	}
+
+	before := snapshot(t, data).Sequence
+	v, isError := e.tool(e.writeToken(carol.Subject), "set_priority", map[string]any{"factory": readFactory, "story": high, "level": "high"})
+	if !isError || !strings.Contains(v["error"].(string), "lacks role orchestrator or operator") {
+		t.Errorf("AC5: carol setting an unchanged priority: %v", v)
+	}
+	v, isError = e.tool(token, "set_priority", map[string]any{"factory": readFactory, "story": high, "level": "high"})
+	if !isError || !strings.Contains(v["error"].(string), "nothing changes") {
+		t.Errorf("AC5: an unchanged priority: %v", v)
+	}
+	if snapshot(t, data).Sequence != before {
+		t.Error("AC5: a refused set_priority wrote to the ledger")
+	}
+}

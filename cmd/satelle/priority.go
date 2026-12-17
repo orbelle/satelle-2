@@ -96,23 +96,11 @@ func priorityCommand(args []string, g globals) error {
 }
 
 type tagger interface {
-	Snapshot() (*factory.State, error)
 	TagStory(actor, id string, add, rm []string) (*factory.Item, error)
 }
 
 func prioritiseStory(f tagger, actor string, p priorityTarget) error {
-	s, err := f.Snapshot()
-	if err != nil {
-		return err
-	}
-	it := s.Items[p.story]
-	if it == nil || it.Kind != factory.StoryKind {
-		return refused(fmt.Errorf("no story %s", p.story))
-	}
-	add, rm := factory.StoryPriorityChange(it, p.level)
-	if len(add) == 0 && len(rm) == 0 {
-		return refused(fmt.Errorf("story %s already has priority %s: nothing changes", p.story, factory.PriorityName(factory.PriorityRank(it.Tags))))
-	}
+	add, rm := factory.PriorityTagChange(p.level)
 	tagged, err := f.TagStory(actor, p.story, add, rm)
 	if err != nil {
 		return refused(err)
@@ -129,15 +117,7 @@ func priorityList(args []string, g globals) error {
 		}
 		asJSON = true
 	}
-	dir, _, err := ledgerPaths(g.dir)
-	if err != nil {
-		return err
-	}
-	f, _, err := openLedger(dir, g.actor)
-	if err != nil {
-		return err
-	}
-	s, err := f.Snapshot()
+	s, _, err := readLedger(g.dir)
 	if err != nil {
 		return err
 	}

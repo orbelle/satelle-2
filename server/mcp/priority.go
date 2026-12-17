@@ -30,7 +30,7 @@ type PrioritySet struct {
 
 var priorityChoices = append(slices.Clone(factory.PriorityLevels), factory.NoPriority)
 
-func PriorityCommand(s *factory.State, args PriorityArgs) (hub.Command, string, error) {
+func PriorityCommand(args PriorityArgs) (hub.Command, string, error) {
 	tag, story := strings.TrimSpace(args.Tag), strings.TrimSpace(args.Story)
 	if (tag == "") == (story == "") {
 		return hub.Command{}, "", errors.New("name a tag or a story, not both")
@@ -49,18 +49,11 @@ func PriorityCommand(s *factory.State, args PriorityArgs) (hub.Command, string, 
 		}
 		return hub.Command{Op: factory.OpPrioritySet, Tag: tag, Level: level}, level, nil
 	}
-	it := s.Items[story]
-	if it == nil || it.Kind != factory.StoryKind {
-		return hub.Command{}, "", fmt.Errorf("no story %s", story)
-	}
 	own := level
 	if own == factory.NoPriority {
 		own = ""
 	}
-	add, rm := factory.StoryPriorityChange(it, own)
-	if len(add) == 0 && len(rm) == 0 {
-		return hub.Command{}, "", fmt.Errorf("story %s already has priority %s: nothing changes", story, level)
-	}
+	add, rm := factory.PriorityTagChange(own)
 	return hub.Command{Op: factory.OpStoryTag, Item: story, Add: add, Remove: rm}, level, nil
 }
 
@@ -84,11 +77,11 @@ func SetPriority() Tool {
 			if err := c.Bind(&args); err != nil {
 				return nil, err
 			}
-			place, s, err := c.state(args.Factory)
+			cmd, level, err := PriorityCommand(args)
 			if err != nil {
 				return nil, err
 			}
-			cmd, level, err := PriorityCommand(s, args)
+			place, _, err := c.state(args.Factory)
 			if err != nil {
 				return nil, err
 			}

@@ -60,13 +60,13 @@ func (s *State) PriorityOf(it *Item) int {
 	return PriorityRank(tags)
 }
 
-func StoryPriorityChange(it *Item, level string) (add, rm []string) {
-	for _, tag := range it.Tags {
-		if _, ok := priorityRanks[tag]; ok && tag != priorityPrefix+level {
-			rm = append(rm, tag)
+func PriorityTagChange(level string) (add, rm []string) {
+	for _, l := range PriorityLevels {
+		if l != level {
+			rm = append(rm, priorityPrefix+l)
 		}
 	}
-	if level != "" && !slices.Contains(it.Tags, priorityPrefix+level) {
+	if level != "" {
 		add = []string{priorityPrefix + level}
 	}
 	return add, rm

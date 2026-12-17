@@ -185,14 +185,13 @@ func TestAC4PriorityRowsCountOpenStoriesAndClearFallsBack(t *testing.T) {
 	}
 }
 
-func TestAC5StoryPriorityChangeReplacesItsOwnPriorityTag(t *testing.T) {
-	it := &Item{Tags: []string{"epic:ledger", PriorityLow, PriorityUrgent}}
-	add, rm := StoryPriorityChange(it, "high")
-	if !slices.Equal(add, []string{PriorityHigh}) || !slices.Equal(rm, []string{PriorityLow, PriorityUrgent}) {
+func TestAC5PriorityTagChangeRemovesEveryOtherPriorityTag(t *testing.T) {
+	add, rm := PriorityTagChange("high")
+	if !slices.Equal(add, []string{PriorityHigh}) || !slices.Equal(rm, []string{PriorityUrgent, PriorityLow}) {
 		t.Fatalf("AC5: add %v rm %v", add, rm)
 	}
-	add, rm = StoryPriorityChange(it, "")
-	if len(add) != 0 || !slices.Equal(rm, []string{PriorityLow, PriorityUrgent}) {
+	add, rm = PriorityTagChange("")
+	if len(add) != 0 || !slices.Equal(rm, []string{PriorityUrgent, PriorityHigh, PriorityLow}) {
 		t.Fatalf("AC5: clearing: add %v rm %v", add, rm)
 	}
 }

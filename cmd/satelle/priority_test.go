@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/replica/replicadb"
 )
 
 func priorityRun(t *testing.T, f *factory.Factory, actor string, args ...string) (string, error) {
@@ -263,5 +265,126 @@ func TestPriorityAC6TwoJoinedDriversFollowTheSameOrderAndNeitherIsNamed(t *testi
 		if (e.Operation == factory.OpPrioritySet || e.Operation == factory.OpPriorityClear) && (e.Actor != "op" || strings.Contains(e.Evidence, "driver")) {
 			t.Errorf("AC6: a priority names a driver: %+v", e)
 		}
+	}
+}
+
+func joinedRuntime(t *testing.T, x *followedHub, principal string) string {
+	t.Helper()
+	token, err := hub.AddToken(x.f, "bob", principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), ".satelle", "runtime")
+	if err := replica.Join(t.Context(), dir, x.url, token); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func ageReplica(t *testing.T, runtime string) {
+	t.Helper()
+	db, err := replicadb.Open(filepath.Join(runtime, "replica", replicadb.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m, _, err := db.Position()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Checked = time.Now().Add(-time.Minute)
+	if err := db.Touch(m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPriorityAC4LsReadsWithoutAnActor(t *testing.T) {
+	f, _ := taggingRepo(t)
+	if _, err := priorityRun(t, f, "op", "set", "--tag", "sprint:1", "urgent"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USER", "nobody-mapped")
+	t.Setenv("LOGNAME", "nobody-mapped")
+	out, err := stdout(t, func() error { return priorityCommand([]string{"ls"}, globals{dir: f.Dir}) })
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if err != nil || len(lines) != 2 || strings.Join(strings.Fields(lines[1]), " ") != "sprint:1 urgent op 2" {
+		t.Fatalf("AC4: priority ls without --actor: %v\n%s", err, out)
+	}
+}
+
+func TestPriorityAC4LsOnAJoinedReplicaRefreshesFromTheHub(t *testing.T) {
+	x := newFollowedHub(t)
+	if err := x.f.AddPrincipal("bob", "op", kernel.Principal{Roles: []string{"operator"}, Person: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.NewStory("bob", factory.StoryFile{Title: "In the epic", Tags: []string{"epic:ledger"}}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := joinedRuntime(t, x, "op")
+	ls := func() string {
+		out, err := stdout(t, func() error { return priorityCommand([]string{"ls"}, globals{dir: runtime}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	if out := ls(); out != "no tag has a priority" {
+		t.Fatalf("AC4: before any priority: %q", out)
+	}
+	if _, err := x.f.SetTagPriority("op", "epic:ledger", "urgent"); err != nil {
+		t.Fatal(err)
+	}
+	ageReplica(t, runtime)
+	lines := strings.Split(ls(), "\n")
+	if len(lines) != 2 || strings.Join(strings.Fields(lines[1]), " ") != "epic:ledger urgent op 1" {
+		t.Fatalf("AC4: a joined replica's priority ls shows a stale cache:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestPriorityAC2StoryPriorityOnAStaleReplicaReplacesTheHubsPriorityTag(t *testing.T) {
+	x := newFollowedHub(t)
+	if err := x.f.AddPrincipal("bob", "op", kernel.Principal{Roles: []string{"operator"}, Person: true}); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := x.f.NewStory("bob", factory.StoryFile{Title: "Cached", Tags: []string{"epic:ledger"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := joinedRuntime(t, x, "op")
+	t.Setenv("SATELLE_ITEM", "")
+	fresh, err := x.f.NewStory("bob", factory.StoryFile{Title: "Raised after the cache", Tags: []string{factory.PriorityUrgent}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.TagStory("op", cached.ID, []string{factory.PriorityUrgent}, nil); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) error {
+		_, err := stdout(t, func() error { return priorityCommand(args, globals{dir: runtime, actor: "op"}) })
+		return err
+	}
+	tags := func(id string) []string {
+		s, err := x.f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Items[id].Tags
+	}
+	for _, id := range []string{fresh.ID, cached.ID} {
+		if err := run("set", "--story", id, "high"); err != nil {
+			t.Fatalf("AC2: priority set --story %s over a stale cache: %v", id, err)
+		}
+		if got := tags(id); slices.Contains(got, factory.PriorityUrgent) || !slices.Contains(got, factory.PriorityHigh) {
+			t.Fatalf("AC2: %s carries %v after set high", id, got)
+		}
+	}
+	if err := run("clear", "--story", fresh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := tags(fresh.ID); factory.PriorityRank(got) != factory.PriorityRank(nil) {
+		t.Fatalf("AC2: %s carries %v after clear", fresh.ID, got)
+	}
+	if err := run("clear", "--story", fresh.ID); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "nothing changes") {
+		t.Fatalf("AC2: clearing twice: %v", err)
 	}
 }
