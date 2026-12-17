@@ -12,6 +12,10 @@ import (
 )
 
 const Protocol = 1
+
+// OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
+// settled within the infrastructure bound (factory.HoldOverdueUpgrade).
+const OpUpgradeOverdue = "train.upgrade-overdue"
 const MaxBlob = 16 << 20
 const PageSize = 1000
 
@@ -237,6 +241,18 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing train step")
 		}
 		err = f.RecordTrain(actor, id, n, *c.Train)
+	case factory.OpDriverUpgraded, factory.OpDriverRolledBack:
+		var u factory.Upgrade
+		if err := json.Unmarshal([]byte(c.Evidence), &u); err != nil {
+			return r, fmt.Errorf("%s: %w", c.Op, err)
+		}
+		if c.Op == factory.OpDriverUpgraded {
+			err = f.Upgraded(actor, u)
+		} else {
+			err = f.RolledBack(actor, u)
+		}
+	case OpUpgradeOverdue:
+		_, err = f.HoldOverdueUpgrade(actor, id)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

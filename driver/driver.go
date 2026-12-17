@@ -80,6 +80,20 @@ type Driver struct {
 	Reload *Reloader
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
+	// Hub reports whether the hub can be reached (default: the local
+	// ledger can be read, this host being the hub). A health window counts
+	// only sweeps that reach it, and a re-execution waits for it.
+	Hub func() error
+	// Notify sends a state to the service manager (default sd_notify on
+	// NOTIFY_SOCKET): WATCHDOG=1 once per completed sweep.
+	Notify func(state string) error
+	// Exit ends the process (default os.Exit): ExitUnhealthy when a new
+	// build's health window ends unproven.
+	Exit func(code int)
+	// Clock is the health window's clock (default time.Now), and
+	// HealthTick how often its deadline is checked (default 1s).
+	Clock      func() time.Time
+	HealthTick time.Duration
 	// SlotDir, when set, holds this driver's check and review slots
 	// (gate.WithSlotDir) instead of the process's scope, so an embedded
 	// driver (a test's) shares them with no other driver in the process.
@@ -112,6 +126,11 @@ type Driver struct {
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
 	wake     chan struct{}
+	// health is a new build's health window in progress (upgrade.go);
+	// unrecorded marks a rollback not yet recorded at the hub.
+	health     *health
+	unrecorded bool
+	deferred   string // why the last due re-execution waited, logged once
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -158,17 +177,24 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		d.logf("reload: %v", err)
 	}
 	d.recordRuntime(adopted)
+	d.settleAttempt()
+	if d.window() != nil {
+		d.wg.Add(1)
+		go func() { defer d.wg.Done(); d.guardHealth(base) }()
+	}
 	for {
-		if err := d.Sweep(run); err != nil && run.Err() == nil {
+		err := d.Sweep(run)
+		if err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
 		}
+		d.afterSweep(err)
 		if ctx.Err() == nil && d.drained() {
 			d.logf("drained: no session, check, review or train pass is left running")
 			return nil
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
-				if rl := d.Reload.due(settings, d.logf); rl != nil {
+				if rl := d.Reload.due(settings, d.logf); rl != nil && d.mayReexec() {
 					sessions, procs, err := d.reexec(ctx, rl, stop)
 					if err == nil {
 						return nil // replaced (only a test's Exec returns)
