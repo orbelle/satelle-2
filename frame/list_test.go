@@ -54,6 +54,11 @@ func listFactory(t *testing.T) (*factory.Factory, *clock) {
 		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
 		p.Name, p.Mode = "app", kernel.Observe
 		p.Members = map[string]kernel.Member{"self": {}, "app": {}}
+		p.Policies = map[string]struct {
+			Mode, Role string
+			Version    int
+		}{"paid-service": {Mode: "decision", Role: "operator", Version: 1}}
+		p.Screening.OpenCap = 3
 		return p, strings.Repeat("c0", 20), nil
 	}); err != nil {
 		t.Fatal(err)
@@ -134,6 +139,8 @@ func TestListFiltersCombineAndLiveInTheQueryStringAC2(t *testing.T) {
 		{"kind=bug", "", []string{}},
 		{"tag=web", "", sorted(l.login, l.chips)},
 		{"tag=web&tag=cli", "", []string{l.login}},
+		{"tag=", "", sorted(l.login, l.ledger, l.chips, l.claimed)},
+		{"tag=&tag=web&tag=", "", sorted(l.login, l.chips)},
 		{"category=fix", "", sorted(l.ledger, l.claimed)},
 		{"raised_by=carol", "", []string{l.ledger}},
 		{"mine=1", "dave", []string{l.claimed}},
@@ -376,10 +383,37 @@ func TestIndexUpdatesFromAppendedEventsAC10(t *testing.T) {
 	if state[a] != Parked || state[c] != Queued || len(p.Rows) != 3 {
 		t.Fatalf("AC10: the list does not reflect the appended events: %v", state)
 	}
+	agrees := func(step string) {
+		t.Helper()
+		s := snapshot(t, f)
+		x.Sync(s, time.Now())
+		got, err := x.List(Query{Sort: SortID}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := List(s, Query{Sort: SortID}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Rows, want.Rows) {
+			t.Fatalf("AC10 AC1: after %s the index serves %+v, frame.List %+v", step, got.Rows, want.Rows)
+		}
+	}
+	ask, err := f.Ask("bob", factory.AskFile{Kind: "decision", Policy: "paid-service", Question: "Pay?", Item: c,
+		Options: []factory.AndonOption{{ID: "pay"}, {ID: "stop"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agrees("request.new linking " + c)
+	if err := f.Answer("dave", ask.ID, "pay", ""); err != nil {
+		t.Fatal(err)
+	}
+	agrees("request.answered linking " + c)
+	builds := x.Builds()
 	other, _ := listFactory(t)
 	raiseStory(t, other, "bob", factory.StoryFile{Title: "another ledger"})
 	x.Sync(snapshot(t, other), time.Now())
-	if x.Builds() != 2 {
+	if x.Builds() != builds+1 {
 		t.Fatalf("AC10: another ledger was not indexed whole: builds %d", x.Builds())
 	}
 }

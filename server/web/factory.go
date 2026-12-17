@@ -333,8 +333,9 @@ var stories = assets.Page("stories", `{{template "head" .Layout}}
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
 {{end}}<form method="get" action="{{.Action}}" class="filters">
 {{range .Filters}}<label>{{.Label}} <input name="{{.Name}}" value="{{.Value}}"></label>
-{{end}}{{range .Tags}}<input type="hidden" name="tag" value="{{.}}">
-{{end}}<label><input type="checkbox" name="mine" value="1"{{if .Mine}} checked{{end}}> mine</label>
+{{end}}{{range .Tags}}<label>Tag <input name="tag" value="{{.}}"></label>
+{{end}}<label>Tag <input name="tag" value=""></label>
+<label><input type="checkbox" name="mine" value="1"{{if .Mine}} checked{{end}}> mine</label>
 <input type="hidden" name="sort" value="{{.Sort}}">{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
 <button type="submit">Filter</button> <a href="{{.Action}}">Clear</a>
 </form>
@@ -397,7 +398,7 @@ func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesVi
 	for _, s := range frame.Sorts {
 		sorted := q
 		sorted.Sort = s
-		v.Sorts = append(v.Sorts, SortLink{Sort: s, Href: link(sorted.Values()), Active: q.Sort == s})
+		v.Sorts = append(v.Sorts, SortLink{Sort: s, Href: link(sorted.Values()), Active: p.Sort == s})
 	}
 	for _, r := range p.Rows {
 		v.Rows = append(v.Rows, ListRow{ID: r.ID, Href: base + "/" + url.PathEscape(r.ID), Title: r.Title, Member: r.Member,

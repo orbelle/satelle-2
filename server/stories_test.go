@@ -123,7 +123,7 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 		t.Errorf("AC2: tag=web&category=feature does not show only its stories:\n%s", body)
 	}
 	page := html.UnescapeString(body)
-	for _, want := range []string{`name="category" value="feature"`, `name="tag" value="web"`} {
+	for _, want := range []string{`name="category" value="feature"`, `<label>Tag <input name="tag" value="web"></label>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("AC2: the filter form does not keep %q:\n%s", want, body)
 		}
@@ -150,6 +150,17 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 	p := e.listJSON("q=login", bobS)
 	if len(p.Rows) != 1 || p.Rows[0].Activity == "" || !strings.Contains(body, p.Rows[0].Activity) {
 		t.Errorf("AC7: the row lacks its last activity: %+v\n%s", p.Rows, body)
+	}
+	_, body = e.get(storiesPath+"?category=feature&tag=", nil, bobS)
+	if !strings.Contains(body, ids[0]) || !strings.Contains(body, ids[2]) {
+		t.Errorf("AC2: an empty tag field from the form filtered the list:\n%s", body)
+	}
+	if !strings.Contains(body, `<label>Tag <input name="tag" value=""></label>`) {
+		t.Errorf("AC2: the filter form has no tag field to set:\n%s", body)
+	}
+	_, body = e.get(storiesPath, nil, bobS)
+	if !strings.Contains(html.UnescapeString(body), storiesPath+`" aria-current="true">activity</a>`) {
+		t.Errorf("AC5: the default sort is not marked as the current sort:\n%s", body)
 	}
 	resp, body = e.get(storiesPath+"?state=approval", nil, bobS)
 	if resp.StatusCode != 400 || !strings.Contains(body, strings.Join(frame.States, ", ")) {

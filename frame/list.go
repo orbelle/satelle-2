@@ -53,7 +53,7 @@ type Query struct {
 
 func ParseQuery(v url.Values, me string) (Query, error) {
 	q := Query{State: v.Get("state"), Station: v.Get("station"), Member: v.Get("member"), Kind: v.Get("kind"),
-		Tags: v["tag"], Category: v.Get("category"), RaisedBy: v.Get("raised_by"), Q: v.Get("q"), ID: v.Get("id"),
+		Tags: given(v["tag"]), Category: v.Get("category"), RaisedBy: v.Get("raised_by"), Q: v.Get("q"), ID: v.Get("id"),
 		Sort: v.Get("sort"), Limit: DefaultLimit, Cursor: v.Get("cursor")}
 	if mine := v.Get("mine"); mine != "" && mine != "0" {
 		q.Mine = me
@@ -66,6 +66,16 @@ func ParseQuery(v url.Values, me string) (Query, error) {
 		q.Limit = n
 	}
 	return q, q.check()
+}
+
+func given(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (q Query) Values() url.Values {
@@ -200,8 +210,11 @@ func (x *Index) sync(s *factory.State, now time.Time) {
 	every := false
 	for _, r := range s.IndexSince(x.seq) {
 		x.note(r)
-		if _, ok := s.Items[r.Item]; ok {
+		if it, ok := s.Items[r.Item]; ok {
 			touched[r.Item] = true
+			if it.Andon != nil && it.Andon.Item != "" {
+				touched[it.Andon.Item] = true
+			}
 		} else {
 			every = true
 		}
