@@ -316,7 +316,7 @@ func TestCLICallbackRefusals(t *testing.T) {
 
 // AC4: a code redeems once, within 60 seconds, with its verifier and the
 // redirect_uri, client_id and resource of its request; the access token is
-// opaque, lasts 12h, is stored only as its SHA-256, never logged, and comes
+// opaque, lasts 1h, is stored only as its SHA-256, never logged, and comes
 // with the bound principal.
 func TestTokenEndpoint(t *testing.T) {
 	data := volume(t)
@@ -340,8 +340,8 @@ func TestTokenEndpoint(t *testing.T) {
 	}
 	t.Run("after 60 seconds", func(t *testing.T) {
 		code := e.code(bob)
-		e.srv.Store.Now = func() time.Time { return time.Now().Add(61 * time.Second) }
-		defer func() { e.srv.Store.Now = nil }()
+		e.at(61 * time.Second)
+		defer e.at(0)
 		if status, out := e.redeem(e.tokenForm(code)); status != 400 || out["error"] != "invalid_grant" {
 			t.Errorf("AC4: a code after 60s: %d %v", status, out)
 		}
@@ -366,9 +366,9 @@ func TestTokenEndpoint(t *testing.T) {
 	})
 	t.Run("valid within 60 seconds", func(t *testing.T) {
 		code := e.code(bob)
-		e.srv.Store.Now = func() time.Time { return time.Now().Add(50 * time.Second) }
+		e.at(50 * time.Second)
 		status, out := e.redeem(e.tokenForm(code))
-		e.srv.Store.Now = nil
+		e.at(0)
 		if status != 200 {
 			t.Fatalf("AC4: valid redemption: %d %v", status, out)
 		}
@@ -376,8 +376,9 @@ func TestTokenEndpoint(t *testing.T) {
 		if !strings.HasPrefix(token, auth.AccessPrefix) || len(token) != len(auth.AccessPrefix)+64 || out["token_type"] != "Bearer" {
 			t.Errorf("AC4: token reply %v", out)
 		}
-		if out["expires_in"] != float64(12*60*60) {
-			t.Errorf("AC4: expires_in %v, want 12h", out["expires_in"])
+		// Story 02 AC1: the access token lasts 1h.
+		if out["expires_in"] != float64(60*60) {
+			t.Errorf("AC4: expires_in %v, want 1h", out["expires_in"])
 		}
 		if out["principal"] != "bob" {
 			t.Errorf("AC4: principal %v, want bob", out["principal"])
@@ -385,14 +386,14 @@ func TestTokenEndpoint(t *testing.T) {
 		if code, rep := e.bearer("/v1/snapshot", token); code != 200 || rep.Principal != "bob" {
 			t.Errorf("AC4: the access token at /v1: %d %q", code, rep.Principal)
 		}
-		// Stored only as its SHA-256 digest, with a 12h expiry.
+		// Stored only as its SHA-256 digest, with a 1h expiry (story 02 AC1).
 		sum := sha256.Sum256([]byte(token))
 		var g auth.Grant
 		raw, err := os.ReadFile(filepath.Join(data, "auth", "tokens", hexDigest(sum[:])+".json"))
 		if err != nil || json.Unmarshal(raw, &g) != nil {
 			t.Fatalf("AC4: no token record under its digest: %v", err)
 		}
-		if d := g.Expires.Sub(g.Created); d != 12*time.Hour {
+		if d := g.Expires.Sub(g.Created); d != time.Hour {
 			t.Errorf("AC4: token lasts %s", d)
 		}
 		err = filepath.WalkDir(filepath.Join(data, "auth"), func(path string, d os.DirEntry, err error) error {

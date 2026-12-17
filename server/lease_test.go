@@ -151,7 +151,7 @@ func (l *leaseEnv) mint(principal, item string, epoch uint64) string {
 
 func (l *leaseEnv) leaseGrants() int {
 	l.t.Helper()
-	all, err := l.srv.Store.Grants()
+	all, err := l.srv.Store.Tokens()
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestLeaseCredentialExchange(t *testing.T) {
 	if err != nil || rep.Principal != "claude" {
 		t.Fatalf("AC1: /v1 with the lease credential: %v %q", err, rep.Principal)
 	}
-	all, err := l.srv.Store.Grants()
+	all, err := l.srv.Store.Tokens()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,8 +363,8 @@ func TestLeaseCredentialFollowsTheLease(t *testing.T) {
 	}
 	for _, g := range grants {
 		if g.Kind == auth.KindDevice && g.Principal == "driver" {
-			if ok, err := l.srv.Store.Revoke(g.ID); err != nil || !ok {
-				t.Fatalf("revoke: %v %v", ok, err)
+			if err := l.srv.Store.RevokeGrant(g.ID); err != nil {
+				t.Fatalf("revoke: %v", err)
 			}
 		}
 	}

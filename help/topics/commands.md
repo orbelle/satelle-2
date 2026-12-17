@@ -105,7 +105,10 @@ Hub (satelle help sync)
                                                    (not a hub awaiting its owner: seed or init it)
     satelle login [URL] --device [--as PRINCIPAL]  sign in a machine whose browser is elsewhere: prints a code and
                                                    <base>/device; a person approves it in any browser (RFC 8628)
-    satelle logout [URL] [--as PRINCIPAL]          delete that sign-in entry from hubs.toml
+    satelle logout [URL] [--as PRINCIPAL] [--ca FILE]  revoke that sign-in's grant at the hub (RFC 7009) and
+                                                   delete its hubs.toml entry (deleted even if the hub is unreachable)
+    satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
+    satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
