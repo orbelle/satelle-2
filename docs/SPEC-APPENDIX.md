@@ -864,7 +864,7 @@ a freeze.
     replica/           replica, outbox, quarantine
     policy/            TOML at a Git revision; packs/<name>/ embedded
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
-    gitx/ gate/ hook/ driver/ tui/          satelle only
+    gitx/ gate/ hook/ driver/ tui/ migrate/  satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
     server/integrations/          satelle-dev only: the integration mechanism (tables, deliveries, outbox, processor; SPEC 24)
     server/integrations/github/   satelle-dev only: the GitHub App (JWT, installation tokens, webhook, install and link)

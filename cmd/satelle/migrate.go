@@ -1,0 +1,126 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/orbelle/satelle/v2/migrate"
+)
+
+const migrateUsage = `usage: satelle migrate host [--plan] [--json] [--v1-bin PATH]
+       satelle migrate repo [--plan] [--json] [--v1-bin PATH] [DIR]`
+
+func migrateCommand(args []string, _ globals) error {
+	if len(args) == 0 || args[0] != "host" && args[0] != "repo" {
+		return errors.New(migrateUsage)
+	}
+	flags := flag.NewFlagSet("migrate "+args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	plan := flags.Bool("plan", false, "print what would change and change nothing")
+	asJSON := flags.Bool("json", false, "with --plan, print the plan as one JSON object")
+	v1 := flags.String("v1-bin", "", "the Satelle 1.x binary to read 1.x state with")
+	if flags.Parse(args[1:]) != nil {
+		return errors.New(migrateUsage)
+	}
+	if *asJSON && !*plan {
+		return errors.New("--json is only for --plan")
+	}
+	if !*plan {
+		if item := os.Getenv("SATELLE_ITEM"); item != "" {
+			return refused(fmt.Errorf("satelle migrate %s changes a host for a person; SATELLE_ITEM=%s says this runs under an item's lease (--plan only reads)", args[0], item))
+		}
+	}
+	if args[0] == "host" {
+		if flags.NArg() != 0 {
+			return errors.New(migrateUsage)
+		}
+		return migrateHost(*plan, *asJSON, *v1)
+	}
+	if flags.NArg() > 1 {
+		return errors.New(migrateUsage)
+	}
+	return migrateRepo(*plan, *asJSON, *v1, flags.Arg(0))
+}
+
+func migrateHost(plan, asJSON bool, v1 string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	h, err := migrate.HostFromEnv(self)
+	if err != nil {
+		return err
+	}
+	h.V1 = v1
+	p, err := h.Plan()
+	if err != nil {
+		return err
+	}
+	if plan {
+		if asJSON {
+			return printJSON(p)
+		}
+		p.Print(os.Stdout)
+		if !p.Empty() {
+			fmt.Println("Nothing was changed (--plan). Apply it with: satelle migrate host")
+		}
+		return nil
+	}
+	_, err = h.Apply(p, os.Stdout)
+	var refusal *migrate.Refusal
+	if errors.As(err, &refusal) {
+		return refused(err)
+	}
+	return err
+}
+
+func migrateRepo(plan, asJSON bool, v1, dir string) error {
+	if dir == "" {
+		dir = "."
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if top, err := gitQuiet(root, "rev-parse", "--show-toplevel"); err == nil && top != "" {
+		root = top
+	}
+	r := migrate.Repo{Root: root, Ignores: projectIgnores}
+	r.V1, r.V1Home = findV1(v1)
+	p, err := r.Plan()
+	var refusal *migrate.Refusal
+	if errors.As(err, &refusal) {
+		return refused(err)
+	}
+	if err != nil {
+		return err
+	}
+	if plan {
+		if asJSON {
+			return printJSON(p)
+		}
+		p.Print(os.Stdout)
+		fmt.Println("Nothing was changed (--plan). Apply it with: satelle migrate repo")
+		return nil
+	}
+	_, err = r.Apply(p, os.Stdout)
+	return err
+}
+
+func findV1(flagged string) (string, string) {
+	if flagged != "" {
+		return flagged, ""
+	}
+	h, err := migrate.HostFromEnv("")
+	if err != nil {
+		return "", ""
+	}
+	if bin := migrate.V1OnPath(h.PathDirs); bin != "" {
+		return bin, ""
+	}
+	return migrate.ArchivedV1(h.DataDir)
+}
