@@ -38,24 +38,38 @@ var SQLite = Harness{
 		})
 	},
 	TamperState: func(t *testing.T, store factory.LedgerStore) {
-		rawSQL(t, store, func(db *sql.DB) {
-			var b []byte
-			if err := db.QueryRow("SELECT state FROM head").Scan(&b); err != nil {
-				t.Fatal(err)
-			}
-			var s map[string]any
-			if err := json.Unmarshal(b, &s); err != nil {
-				t.Fatal(err)
-			}
+		editHead(t, store, func(s map[string]any) {
 			auth := s["Authority"].(map[string]any)
 			auth["mallory"] = auth["bob"]
-			if b, err := json.Marshal(s); err != nil {
-				t.Fatal(err)
-			} else if _, err := db.Exec("UPDATE head SET state = ?", b); err != nil {
-				t.Fatal(err)
-			}
 		})
 	},
+	TamperManifest: func(t *testing.T, store factory.LedgerStore, id string) {
+		editHead(t, store, func(s map[string]any) {
+			s["Manifest"].(map[string]any)[id].(map[string]any)["Item"] = OtherDigest
+		})
+	},
+}
+
+func editHead(t *testing.T, store factory.LedgerStore, edit func(map[string]any)) {
+	t.Helper()
+	rawSQL(t, store, func(db *sql.DB) {
+		var b []byte
+		if err := db.QueryRow("SELECT state FROM head").Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		var s map[string]any
+		if err := json.Unmarshal(b, &s); err != nil {
+			t.Fatal(err)
+		}
+		edit(s)
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE head SET state = ?", b); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func rawSQL(t *testing.T, store factory.LedgerStore, edit func(*sql.DB)) {

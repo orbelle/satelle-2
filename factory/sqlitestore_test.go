@@ -501,6 +501,7 @@ func bigLedger(t *testing.T, dir string) (Head, []byte) {
 			At: at.Format(time.RFC3339Nano), Operation: ops[i%len(ops)], Subject: ids[i%len(ids)], Station: "code",
 			Epoch: uint64(i % 5), Evidence: fmt.Sprintf(`{"revision":"%040x","detail":"%s"}`, i, strings.Repeat("e", 520))})
 	}
+	s.Manifest = ManifestOf(s.Items)
 	s.Integrity = integrityOf(s)
 	if err := validateState(s); err != nil {
 		t.Fatal(err)
