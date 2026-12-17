@@ -304,7 +304,7 @@ walk:
 			continue
 		}
 		switch e.Operation {
-		case OpBind, OpLapse, OpPresent, OpAdvance, OpReturn, OpHold, OpUnpark:
+		case OpBind, OpLapse, OpPresent, OpAdvance, OpReturn, OpHold, OpUnpark, OpResume:
 			break walk // an agent was available to the item here
 		}
 	}

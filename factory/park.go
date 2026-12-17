@@ -101,7 +101,7 @@ func (f *Factory) Unpark(actor, id, why string) error {
 			}
 		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure:
 		default:
-			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(it.Hold.Recovery, "its own recovery releases it"))
+			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
 		it.Hold, it.CheckWait = nil, nil
 		s.record(actor, OpUnpark, id, it.Station, mustJSON(map[string]string{"why": strings.TrimSpace(why)}))
