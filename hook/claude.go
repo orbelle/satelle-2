@@ -172,9 +172,6 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	if e.Probe != "" {
 		return nil, recordProbe(e, event, in)
 	}
-	if e.Member != "" && event == "PreToolUse" {
-		return nil, nil
-	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
@@ -797,6 +794,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 	}
 	if out, refused, err := h.outsideBoundary(firstNonEmpty(ti.FilePath, ti.NotebookPath)); refused || err != nil {
 		return out, err
+	}
+	if h.Member != "" {
+		return nil, nil
 	}
 	pol := h.policy()
 	if pol.p == nil {

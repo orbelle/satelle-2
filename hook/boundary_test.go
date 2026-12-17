@@ -107,6 +107,43 @@ func TestAC2OutsideFactoryRefusedInEveryMode(t *testing.T) {
 			t.Fatalf("refused on the bound item: %+v", ev)
 		}
 	})
+	t.Run("observe in a member checkout", func(t *testing.T) {
+		r := newRepo(t)
+		r.apply()
+		member, _ := r.declareMembers("")
+		if err := os.MkdirAll(member, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env := r.env
+		env.Root, env.Control, env.Member = member, r.root, "other"
+		runMember := func(extra map[string]any) []byte {
+			m := map[string]any{"session_id": "s1", "cwd": member, "hook_event_name": "PreToolUse", "tool_use_id": "t1"}
+			for k, v := range extra {
+				m[k] = v
+			}
+			in, _ := json.Marshal(m)
+			out, err := Handle(env, "PreToolUse", in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		target := outsideOf(r)
+		check(t, r, runMember(r.writeTool(target)), target)
+		if out := runMember(r.writeTool(filepath.Join(member, "a.go"))); len(out) != 0 {
+			t.Fatalf("a write inside the member checkout is not refused: %s", out)
+		}
+		if ev := r.events(factory.OpRefused); len(ev) != 1 || !strings.Contains(ev[0].Evidence, `"rule":"outside-factory"`) {
+			t.Fatalf("refused: %+v", ev)
+		}
+		if n := len(r.events(factory.OpWouldRefuse)); n != 0 {
+			t.Fatalf("a member checkout judges no scope rule inside the boundary: %d would_refuse", n)
+		}
+		runMember(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "true"}})
+		if entries, _ := os.ReadDir(filepath.Join(r.project, "runtime", "hook", "listings")); len(entries) != 1 {
+			t.Fatalf("a shell call in a member checkout records the listing the tripwire compares: %d", len(entries))
+		}
+	})
 	t.Run("enforce", func(t *testing.T) {
 		r := newRepo(t)
 		r.apply()

@@ -156,7 +156,7 @@ type Manifest struct {
 	Sandbox *ManifestSandbox `json:"sandbox,omitempty"`
 	Entries int              `json:"entries"`
 	Bytes   int              `json:"bytes"`
-	Created bool             `json:"created"` // settings.json did not exist before install
+	Created bool             `json:"created"`
 }
 
 type ManifestHook struct {

@@ -22,7 +22,8 @@ SessionStart delivered context to that session. If the control checkout cannot b
 policy is not read within the hook's budget (3 seconds), the context says so in one line, the hook gives no
 decision and the gap is recorded (hook.gap). A member checkout is found through the factory pointer that satelle
 member add, and every story worktree made from it, leave in its Git directory (satelle-factory.json): its hooks
-give context and record the session, and judge no write.
+give context, record the session and refuse a write outside the factory boundary in every mode (BOUNDARY), and
+judge no scope or lease rule on a write inside it.
 
 CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-start context a harness keeps (a
 number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
