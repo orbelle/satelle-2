@@ -131,7 +131,7 @@ func (c *seedCheck) results() []precondition {
 	out := c.hubPreconditions()
 	out = append(out, c.quiet()...)
 	out = append(out, c.integrity(), c.ownerPrincipal(), c.driverPrincipal(), c.agentPrincipals(),
-		c.appliedOnOrigin(), c.blobTotal(), c.backupIgnored(), c.hostPaths())
+		c.appliedOnOrigin(), c.seedArchive(), c.backupIgnored(), c.hostPaths())
 	return out
 }
 
@@ -405,27 +405,35 @@ func (c *seedCheck) appliedOnOrigin() precondition {
 	return p
 }
 
-const seedLimit = 1 << 30
-
-func (c *seedCheck) blobTotal() precondition {
-	var total int64
-	for _, name := range []string{"state.json"} {
-		if info, err := os.Stat(filepath.Join(c.runtime, name)); err == nil {
-			total += info.Size()
-		}
+func (c *seedCheck) seedArchive() precondition {
+	p := precondition{Name: "seed size"}
+	r, err := hub.CheckSeed(c.factory, c.owner, c.tokenFile)
+	if err != nil {
+		p.Detail, p.Repair = "the archive does not render: "+err.Error(), "satelle doctor, and repair what it reports before seeding"
+		return p
 	}
-	entries, _ := os.ReadDir(filepath.Join(c.runtime, "blobs"))
-	for _, e := range entries {
-		if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
-			total += info.Size()
-		}
-	}
-	p := precondition{Name: "seed size", Met: total <= seedLimit,
-		Detail: fmt.Sprintf("%d bytes of ledger and blobs, limit %d (1 GiB)", total, int64(seedLimit))}
+	p.Met = r.Bytes <= hub.MaxSeed
+	p.Detail = seedArchiveDetail(r)
 	if !p.Met {
 		p.Repair = "the seed cannot exceed 1 GiB; archive finished work's blobs before seeding"
 	}
 	return p
+}
+
+func seedArchiveDetail(r hub.SeedReport) string {
+	parts := make([]string, 0, len(r.Parts))
+	for _, part := range r.Parts {
+		size := fmt.Sprintf("%s %d bytes", part.Name, part.Bytes)
+		if part.Files > 1 {
+			size = fmt.Sprintf("%s %d files, %d bytes", part.Name, part.Files, part.Bytes)
+		}
+		if part.Name == "state.json" {
+			size += fmt.Sprintf(" (limit %d)", int64(hub.MaxState))
+		}
+		parts = append(parts, size)
+	}
+	return fmt.Sprintf("format %d at head %d %s; %s; %d bytes in all, limit %d (1 GiB)",
+		r.Format, r.Head.Seq, r.Head.Hash, strings.Join(parts, ", "), r.Bytes, int64(hub.MaxSeed))
 }
 
 func (c *seedCheck) backupIgnored() precondition {
