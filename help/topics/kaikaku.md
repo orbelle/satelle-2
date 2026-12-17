@@ -60,8 +60,14 @@ changes nothing live: hooks and gates read the applied revision with git show.
   differ from what the tree's policy generates), naming each file and "run satelle install --harness claude and
   commit". policy apply writes neither file in the control checkout, so git pull and git merge --ff-only keep
   working there; at a drifted revision it refuses before the ledger or any file changes, names the files and
-  says a process story must commit them. A blank install's manifest is not checked: the first apply generates
-  the rules in place and the owner commits them with the bootstrap.
+  says a process story must commit them. Stale tracked files, such as a blank install's manifest at a new
+  factory's first apply, are not rewritten either: apply reports them stale and names this route, so nothing is
+  left that only a push to main could commit. Review accepts the process story: a .claude/settings.json that
+  differs from the applied revision's passes the review wiring check when both files are exactly what the
+  candidate's own policy generates and its other settings are unchanged; otherwise the wait names the file and
+  the first differing rule. The reviewer still runs under the applied revision's rules, never the candidate's.
+  The files carry no host path and no checkout remote (rules are chosen with members.self's declared origin), so
+  every host generates the same bytes; host paths live only in ignored files such as the runtime hook-binary pin.
 
 FORMAT: a substrate workflow (from the kaikaku pack)
 
@@ -149,6 +155,19 @@ next = "done"
 [stations.done]
 terminal = true
 ~~~
+
+COMPATIBILITY
+
+A kernel release must not stop a factory's process route. A new validation rule that rejects a policy the
+previous release accepted is a tightening: it is reported as an advisory naming the release in which it becomes an
+error ("ambiguous-selection: ...; an error from release 2.4.0"), so validate, the validate gate and policy apply
+still pass and the owner migrates the policy through a process story in time. The kernel's tests hold every
+tightening to a later release than the current one, and validate the reference packs and the policy fixtures of
+the previous release (policy/testdata/compat/RELEASE) with no error that release did not report. Two checks guard
+the factory as well: a kernel candidate's integration gate runs satelle validate --candidate on the applied policy
+(satelle help release, A KERNEL CANDIDATE), and satelle serve does not reload onto a build that rejects it (satelle
+help workflows, DRIVER SELF-RELOAD). When the applied policy has an error under the running build, satelle status
+and satelle factory doctor say so on their first lines (POLICY INVALID) with each diagnostic and its repair.
 
 EXAMPLE
 

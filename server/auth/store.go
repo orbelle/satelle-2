@@ -483,3 +483,11 @@ func validKey(k string) bool {
 	_, err := hex.DecodeString(k)
 	return err == nil
 }
+
+func (s *Store) EndSession(secret string) error {
+	if !validSecret(secret, SessionPrefix) {
+		return nil
+	}
+	_, err := s.b.deleteGrant(bucketSessions, digest(secret))
+	return err
+}

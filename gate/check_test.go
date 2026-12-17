@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,11 +52,12 @@ func TestTimeoutAndQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer slot.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Millisecond)
-	defer cancel()
+	prev := QueueWait
+	QueueWait = 75 * time.Millisecond
+	t.Cleanup(func() { QueueWait = prev })
 	c := check{timeout: 10 * time.Millisecond, definition: kernel.Gate{Builtin: "fields"}}
 	f := &factory.Factory{Dir: home}
-	results, err := executeSuite(ctx, f, "", &factory.Item{}, []check{{name: "one"}, c, {name: "two"}}, factory.CheckResult{Result: "pass"})
+	results, err := executeSuite(t.Context(), f, "", &factory.Item{}, []check{{name: "one"}, c, {name: "two"}}, factory.CheckResult{Result: "pass"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestTimeoutAndQueue(t *testing.T) {
 	c.command = "echo starting; sleep 10; echo too-late"
 	c.timeout = 200 * time.Millisecond
 	r := factory.CheckResult{Gate: "slow"}
-	out := c.runCommand(t.Context(), home, nil, &r)
+	out := c.runCommand(t.Context(), home, nil, &r, nil)
 	if r.Result != "reject" || r.Cause != "timeout" || strings.Contains(string(out), "too-late") {
 		t.Fatalf("timeout: %+v %q", r, out)
 	}

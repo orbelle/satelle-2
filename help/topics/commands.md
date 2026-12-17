@@ -12,7 +12,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort
+                                                   effort; and, per harness, the session-start context: the
+                                                   declared context limit, the composed constitution's size and
+                                                   the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -87,13 +89,18 @@ Setup
                                                    policy apply; then the doctor's summary. Exits 1 when a clone or
                                                    install failed, 2 when the doctor still fails, 0 when it passes;
                                                    a second run changes nothing
-    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
+    satelle validate [--rev REV] [--plan | --json] check policy files (working tree, or a commit) and print posture;
+                                                   --json prints the diagnostics as JSON (exit 2 on an error);
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
                                                    refuse the apply, against the ledger's items in flight, and the
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
+    satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]
+                                                   fail (exit 2) when the satelle at PATH reports an error on the
+                                                   applied policy that this build does not, naming the diagnostic and
+                                                   the merged story (satelle help release, A KERNEL CANDIDATE)
     satelle policy apply REV [--branch B] [--when-clear]
                                                    a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
@@ -116,6 +123,15 @@ Setup
                                                    naming its file, read at the applied policy revision (git show,
                                                    never the working tree); --member self or none: the factory's only
     satelle version                                "satelle 2.x" (install checks this once; the hook shim does not: it runs hook-v2)
+    satelle version --self-test                    the version line, then a check that the embedded help and packs load (satelle
+                                                   update runs it on a downloaded build before installing it)
+    satelle update --check                         installed version, latest published version and how many versions behind;
+                                                   exit 0 when current, 1 when behind; changes nothing
+    satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
+                                                   host, verify it against SHA256SUMS, run its self-test, replace the installed
+                                                   file keeping the old one as NAME.prev, print both versions; any failure
+                                                   changes nothing and exits non-zero naming the cause
+    satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
@@ -263,6 +279,17 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    round 0 (no rework round spent). Refused (exit 2): a non-owner, an
                                                    agent or SATELLE_ITEM set, a live lease, an empty --why, or a station
                                                    not earlier on the route
+    satelle resume ITEM --why REASON [--to STATION]
+                                                   a person with role owner releases a story held for rounds, a rebase
+                                                   conflict, abandonment or a check wait past its bound, once the cause
+                                                   is fixed: it is queued at the held station (or an earlier one with
+                                                   --to), that station's rounds reset, and item.resume records the
+                                                   hold, station, person and reason. A rebase hold is first checked:
+                                                   the story branch on origin must merge cleanly with main (else the
+                                                   conflicting files are named and the hold stays) and its tip becomes
+                                                   the recorded tip. Refused (exit 2): a non-owner, SATELLE_ITEM set,
+                                                   an unheld or parked story, a live lease, an empty --why, or a
+                                                   station later than the hold or off the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
     satelle land ITEM                              a person with role owner runs the applied land command and
@@ -274,6 +301,9 @@ Work
                                                    claude; a claude command gets the applied hooks and autoMode as
                                                    --settings); the session's hooks bind to the lease and renew it
 Agent commands (run in a story worktree; they act on its lease)
+    satelle context                                print the station context again, as the driven prompt carries it:
+                                                   the constitution (the factory's, then the story's member's), the
+                                                   principles, the skill, the story, the station and how to finish
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -318,8 +348,10 @@ Read
                                                    member, main, ahead, state current|behind|unknown, why)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle story list [--tag T]... [--category C] [--state S] [--json]
-                                                   the stories, filtered; every --tag must be carried
+    satelle story list [--tag T]... [--category C] [--state S] [--all] [--json]
+                                                   the stories, filtered; every --tag must be carried;
+                                                   on a replica --tag and --category match active
+                                                   stories, and --all lists from the hub's full fold
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
@@ -333,7 +365,7 @@ Read
                                                    forwarded requests; answer them with satelle answer.
 
 Later stages: install for grok, pi and cursor, pack, work, resume, escape,
-and the agent commands context, run and attach.
+and the agent commands run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,
 configure, example, commission-example, do, report, work, preview, stage, rollback.

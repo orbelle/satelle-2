@@ -62,25 +62,30 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 	if !regexp.MustCompile(`schedule:\n\s+- cron: '\d+ \d+ \* \* \*'`).MatchString(on) {
 		t.Errorf("AC1: no nightly schedule in:\n%s", on)
 	}
-	requireAll(t, "AC1", "regression.yml triggers", on, "workflow_dispatch:", "workflow_call:")
+	requireAll(t, "AC1", "regression.yml triggers", on, "workflow_dispatch:", "workflow_call:", "commit:", "type: string")
 	for _, banned := range []string{"push:", "pull_request"} {
 		if strings.Contains(on, banned) {
 			t.Errorf("AC1: regression.yml runs on %q, on the story path", banned)
 		}
 	}
 	requireAll(t, "AC1", "regression.yml", wf,
-		`git merge-base --is-ancestor "$GITHUB_SHA" origin/main`,
+		`git merge-base --is-ancestor "$COMMIT" origin/main`,
+		"COMMIT: ${{ inputs.commit || github.sha }}",
+		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
 		"go test -race -count=1 -timeout 55m -json ./...",
 		"image: postgres:17-alpine",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
-		"run-name: Regression on ${{ github.sha }}",
+		"run-name: Regression on ${{ inputs.commit || github.sha }}",
 		`git rev-parse HEAD > "$RUNNER_TEMP/tested-commit"`,
 		`>> "$GITHUB_STEP_SUMMARY"`,
-		"name: regression-${{ github.sha }}",
+		"name: regression-${{ inputs.commit || github.sha }}",
 		"${{ runner.temp }}/tested-commit",
 	)
+	if strings.Contains(wf, "$GITHUB_SHA") {
+		t.Error("AC1: regression.yml tests the head of the ref instead of the commit it was given")
+	}
 	if strings.Contains(wf, "-short") {
 		t.Error("AC1: regression.yml shortens the suite")
 	}
@@ -94,7 +99,7 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
 		"VET: ${{ steps.vet.outcome }}",
 		"TEST: ${{ steps.test.outcome }}",
-		`go run ./cmd/regression report -commit "$GITHUB_SHA" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
+		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
 		"fetch-depth: 0",
 		"if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'",
 	)
@@ -113,7 +118,8 @@ func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing
 		"actions: read",
 		"passed: ${{ steps.find.outputs.passed }}",
 		"set -eu -o pipefail",
-		`go run ./cmd/regression passed -commit "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"`,
+		"COMMIT: ${{ inputs.commit || github.sha }}",
+		`go run ./cmd/regression passed -commit "$COMMIT" | tee -a "$GITHUB_OUTPUT"`,
 	)
 	regression := section(t, wf, "  regression:")
 	requireAll(t, "AC3", "the regression job", regression,
@@ -121,13 +127,14 @@ func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing
 		"if: needs.verify.outputs.passed != 'true'",
 		"uses: ./.github/workflows/regression.yml",
 		"issues: write",
+		"commit: ${{ inputs.commit || github.sha }}",
 	)
 	release := section(t, wf, "  release:")
 	requireAll(t, "AC3", "the release job", release,
 		"needs: [verify, regression]",
 		"if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.passed == 'true' || needs.regression.result == 'success') }}",
 		"contents: write",
-		`gh release create "$TAG" --target "$GITHUB_SHA"`,
+		`gh release create "$TAG" --target "$COMMIT"`,
 	)
 	if strings.Contains(verify+regression, "contents: write") || strings.Contains(section(t, wf, "permissions:"), "write") {
 		t.Error("AC3: only the release job may write contents")
@@ -154,7 +161,7 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	requireAll(t, "AC4", "docs/RUN.md", text,
 		"`Regression` workflow (`.github/workflows/regression.yml`)",
 		"`go vet ./...` and `go test -race -count=1 ./...` with Postgres",
-		"Story gates and the release train do not run it",
+		"Story gates and the release train's gates do not run it",
 		"once a night",
 		"before a release publishes",
 		"Regression: the full suite fails on main",

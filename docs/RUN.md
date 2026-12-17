@@ -44,26 +44,57 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 installed. `SATELLE_RELEASE_BASE` points the script at a mirror of the
 releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
 
+## Version numbering
+
+Every landing of main is a version. `.version` holds only the major and minor
+(`satelle-hub.version: 2.1`), and a person raises them by editing `.version`
+and tagging the first commit of the new line on main `vMAJOR.MINOR.0`. The
+patch is never written down: it is computed when the binary is built, as the
+number of first-parent commits on main since that tag (each first-parent
+commit of main is one landing of the release train).
+
+- A build of a commit of main reports `MAJOR.MINOR.N` and its commit: `make
+  build` stamps it (`go run ./cmd/dist -version` prints it), and so does the
+  release build.
+- A build of a commit that is not on main's first-parent history (a story
+  branch, an unlanded change) reports `MAJOR.MINOR.N-dev`, where N counts the
+  landings of main it builds on.
+- No commit is made to change a version, and nothing rewrites `.version`.
+  Main is read from `refs/remotes/origin/main`, else `refs/heads/main`; a
+  checkout without the tag (a shallow clone) builds as `MAJOR.MINOR.0-dev`
+  and says why (`git fetch --tags`).
+
 ## Publish a release
 
-Releases are published only on request: a person or the release station
-dispatches the `Release` workflow (`.github/workflows/release.yml`) on a
-commit of main, for example `gh workflow run release.yml --ref main`. A push
-to main publishes nothing. A release publishes only a commit the full
-regression suite passed on (see [Where the full suite runs](#where-the-full-suite-runs)).
+A release is published for every landed train: the release-train pack's
+`publish` station runs after the land station (`publish = { action = "run",
+command = "publish", rounds = 2, next = "done" }`) and the member's `publish`
+command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
+workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
+and waits for its run. A person can dispatch it too, for example `gh workflow
+run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
+A release publishes only a commit the full regression suite passed on (see
+[Where the full suite runs](#where-the-full-suite-runs)).
 
-1. Raise `satelle-hub.version` in `.version` to the new plain `X.Y.Z` on main.
-2. Dispatch the workflow. It first looks for a passing `Regression` run on
-   that exact commit (`go run ./cmd/regression passed`). With none, it runs
-   the regression workflow on the commit first; if that run fails, the
-   release publishes nothing.
-3. It runs `go run ./cmd/dist -release`, which fails
-   before building when `.version` is not `X.Y.Z` or tag `vX.Y.Z` already
-   exists (the version must be raised), then builds `satelle` for linux and
-   darwin, amd64 and arm64, with the version, commit and `release` stamped,
-   adds `install.sh` and writes `SHA256SUMS` over every asset.
-4. The workflow tags the commit `vX.Y.Z` and publishes the release, marked
-   latest, with those assets.
+1. The workflow first looks for a passing `Regression` run on that exact
+   commit (`go run ./cmd/regression passed`). With none, it runs the
+   regression workflow on the commit first, which can take an hour; if that
+   run fails, the release publishes nothing and the run fails.
+2. It checks out the commit, refuses one that is not a commit of
+   main, and runs `go run ./cmd/dist -release`, which computes the commit's
+   version (see Version numbering), refuses a commit that is not on main's
+   first-parent history and a tag of that version on another commit, then
+   builds `satelle` for linux and darwin, amd64 and arm64, with the version,
+   commit and `release` stamped, adds `install.sh` and writes `SHA256SUMS`
+   over every asset.
+3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
+   assets, marked latest unless a later version is already published.
+4. A failed dispatch or run fails the `publish` station: the failure and its
+   output are recorded on the candidate, retried on a later sweep and, past
+   its rounds, the candidate holds at `publish`. The landing stands: its
+   stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
+   publishes again). The host that drives the train needs `gh` signed in with
+   the right to dispatch workflows on the member's repository.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
@@ -74,12 +105,14 @@ publishes.
 The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
 Postgres, the internal, integration and acceptance tests included) runs in
 the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
-the story path. Story gates and the release train do not run it: they run
-fast checks of the changed packages, and a regression is caught here instead.
+the story path. Story gates and the release train's gates do not run it:
+they run fast checks of the changed packages, and a regression is caught here
+instead.
 
 - It runs on main once a night, when dispatched
   (`gh workflow run regression.yml --ref main`) and before a release
-  publishes (the `Release` workflow runs it on the commit it releases when no
+  publishes (the `Release` workflow, which the train's `publish` station
+  dispatches after a landing, runs it on the commit it releases when no
   passing run of that commit exists).
 - Postgres is a `postgres:17-alpine` service container, named to the tests
   by `SATELLE_TEST_POSTGRES_URL`.
@@ -96,6 +129,53 @@ fast checks of the changed packages, and a regression is caught here instead.
 
 `make check` runs the same suite locally (see
 [Checking a revision with make check](#checking-a-revision-with-make-check)).
+
+## Update an installed release
+
+An installed release build updates itself from the published releases (a
+build from source never does: update the checkout and `make build`).
+
+```bash
+satelle update --check        # installed and latest version, how many versions behind; exit 0 current, 1 behind; changes nothing
+satelle update                # install the latest release
+satelle update --to 2.1.90    # pin: install that published version, newer or older
+satelle update --rollback     # restore the build kept as <name>.prev
+```
+
+`satelle update` and `--to` download `satelle-<os>-<arch>` of the release,
+verify it against the release's `SHA256SUMS`, run the new binary's self-test
+(`version --self-test`, which must report that release), then replace the
+installed file, keeping the old one as `<name>.prev` beside it, and print
+both versions. A failed download, a checksum mismatch or a failed self-test
+changes nothing and exits non-zero naming the cause. `--rollback` swaps
+`<name>.prev` back in and keeps the build it replaced as `<name>.prev`.
+`SATELLE_RELEASE_BASE` points it at a mirror, as for `install.sh`.
+
+`satelle status`, `satelle doctor` and the session-start context print a line
+when the installed release is behind the latest one: the installed version,
+the latest version and `satelle update`. The latest version is cached in
+`$XDG_CACHE_HOME/satelle/latest-release.json` for an hour, and a refresh
+waits at most 2 seconds, so no command waits longer on the network.
+
+To let `satelle serve` update itself, set in the host's
+`.satelle/host.local.toml` (machine-local, never committed):
+
+```toml
+[driver]
+update = "release"
+update_every = "15m"   # optional; how often serve looks for a newer release
+```
+
+Between sweeps serve then looks for a newer release, installs it by the same
+steps as `satelle update`, records `driver.updated` (host, old and new
+version, path) on the ledger and re-executes into the new build in place,
+handing its live sessions over so none is stopped. With the key absent serve
+never updates itself, and a serve built from source ignores it. Pin a host by
+leaving the key out and running `satelle update --to VERSION`; undo an update
+with `satelle update --rollback`. A serve whose `[driver] reload` lists
+`binary` (the default) re-executes into the file either command installs;
+while `update = "release"` is set it installs the latest release again at its
+next look, so remove the key to stay on a pinned or rolled-back build.
 
 ## Finish the greeting example
 
@@ -623,6 +703,29 @@ Restore them as a set with the same paths and compatible binaries. Do not
 point this example at an existing installation.
 
 ## Checking a revision with make check
+
+### Prerequisites
+
+- Go at the version `go.mod` names, `make` and `git`.
+- Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
+  server whose user may create schemas, or Docker, which `cmd/with-postgres`
+  (and a plain `go test`, once per package) uses to start a throwaway
+  `postgres:17-alpine` container.
+- Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
+  three things from it: the `docker` CLI on PATH talking to a running daemon
+  (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
+  image, or the network to pull it; and a container port published on
+  `127.0.0.1` reachable from the host. It publishes on a free port it picks
+  below the host's ephemeral range (the first number in
+  `/proc/sys/net/ipv4/ip_local_port_range` on Linux, 32768 elsewhere),
+  because rootlesskit's implicit port driver with the pasta network
+  forwards only ports outside that range, and it tries another port when
+  Docker reports one already allocated. It changes no Docker or sysctl
+  setting. If Postgres in the container logs it is ready but the published
+  port still refuses connections 10 seconds later, `with-postgres` removes
+  the container and exits 1 with a message naming the port, the Docker
+  context and "published port not reachable from the host": the host's
+  port forwarding is the thing to fix.
 
 `make check` runs gofmt, `go vet`, the whole test suite under the race
 detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1

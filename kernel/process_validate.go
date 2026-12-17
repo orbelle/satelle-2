@@ -427,7 +427,7 @@ func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnos
 		return nil
 	}
 	if !extract && len(supplying) > 1 {
-		return Diagnostics{diagnostic(file, loc+".select.workflow", fmt.Sprintf("ambiguous selection: workflows %s of kind %q all declare station %q", strings.Join(supplying, ", "), kind, sel.Station), "items of an unrelated workflow that shares the station name enter the train", "set select.workflow to the workflow the train selects from")}
+		return Diagnostics{AmbiguousSelection.diagnostic(file, loc+".select.workflow", fmt.Sprintf("workflows %s of kind %q all declare station %q", strings.Join(supplying, ", "), kind, sel.Station), "items of an unrelated workflow that shares the station name enter the train", "set select.workflow to the workflow the train selects from")}
 	}
 	candidates := supplying
 	if len(candidates) == 0 {
