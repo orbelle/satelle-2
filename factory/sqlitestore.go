@@ -131,7 +131,11 @@ func (s *SQLiteStore) init() error {
 		return nil
 	case 0:
 	default:
-		return fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)
+		err := fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)
+		if layout > sqliteLayout {
+			return &NewerLedgerError{Err: err}
+		}
+		return err
 	}
 	return s.immediate(func(c *sql.Conn) error { return createTables(c) })
 }
@@ -198,6 +202,9 @@ func headRow(q querier) (head Head, state []byte, ok bool, err error) {
 }
 
 func decodeState(b []byte, head Head) (*State, error) {
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema, File: LedgerDB}
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var st State
@@ -252,7 +259,7 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 	dec.DisallowUnknownFields()
 	var env ledger.Envelope
 	if err := dec.Decode(&env); err != nil {
-		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, err)
+		return Event{}, fmt.Errorf("ledger.db: event %d: %w", col.Sequence, newerField(err))
 	}
 	e := env.Event(col.Hash)
 	if !bytes.Equal(canonical, e.Canonical()) {
@@ -420,6 +427,9 @@ func (s *SQLiteStore) verifyOpen() error {
 		var verified uint64
 		if err := tx.QueryRow("SELECT hub, schema, verified FROM meta WHERE id = 1").Scan(&hub, &schema, &verified); err != nil {
 			return fmt.Errorf("ledger.db: meta: %w", err)
+		}
+		if schema > Schema {
+			return &NewerSchemaError{Ledger: schema, Build: Schema, File: LedgerDB}
 		}
 		if verified > h.Seq {
 			return fmt.Errorf("ledger.db: verified to %d beyond the head %d: changed outside Satelle", verified, h.Seq)

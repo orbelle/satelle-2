@@ -672,6 +672,9 @@ func (h *factoryHost) hubChecks(ctx context.Context) []hostCheck {
 	if h.hubErr != nil {
 		return []hostCheck{fail(c, ".satelle/hub.local.toml", h.hubErr.Error(), "correct it, or move it aside and join again: satelle login "+url)}
 	}
+	if h.stateErr != nil && factory.IsNewerLedger(h.stateErr) {
+		return []hostCheck{fail(c, h.runtime, newerLedger()+": "+h.stateErr.Error(), "satelle update")}
+	}
 	if h.stateErr != nil {
 		return []hostCheck{fail(c, h.runtime, "the ledger cannot be read: "+h.stateErr.Error(),
 			"a person inspects it; a quarantined replica is reset with satelle pull --reset")}
