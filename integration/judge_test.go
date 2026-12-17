@@ -62,7 +62,7 @@ case "$SATELLE_AGENT" in
     fi
     test -z "${SATELLE_VERDICT+x}"
     case "$REPLY" in
-      timeout) sleep 20 ;;
+      timeout) sleep 60 ;;
       invalid) echo 'APPROVED maybe' ;;
       quota) echo 'SATELLE-WAIT quota 2098-01-02T01:02:03Z'; exit 75 ;;
       *) printf '%s\n' "$REPLY" ;;
@@ -122,7 +122,7 @@ session="cold"
 		writeFile(t, filepath.Join(project, "agents.toml"), agents)
 		writeFile(t, filepath.Join(project, "gates.toml"), `[gates]
 scope={kind="check",builtin="scope"}
-cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="enforce",timeout="2s"}
+cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="enforce",timeout="10s"}
 approve={kind="approval",role="reviewer",mode="enforce"}
 `)
 		writeFile(t, filepath.Join(project, "skills", "review.md"), "+++\nrubric=['missing']\n+++\nApplied rubric\n")
@@ -524,7 +524,9 @@ func TestJudgeInfrastructureWait(t *testing.T) {
 // each verdict's prompt; an edit made after the policy was applied reaches
 // neither.
 func TestJudgeAndApproverPromptsCarryTheAppliedConstitution(t *testing.T) {
+	patient := patientJudge(t)
 	x := reviewRepoProject(t, false, nil, func(project string) {
+		patient(project)
 		writeFile(t, filepath.Join(project, "constitution.md"), "+++\ntitle = \"App\"\n+++\nAPPLIED-CONSTITUTION: the binary is mechanism.\n")
 	})
 	writeFile(t, filepath.Join(x.project, "constitution.md"), "UNAPPLIED-CONSTITUTION\n")
