@@ -24,7 +24,7 @@ var sandboxScalars = []struct {
 	value bool
 }{{"enabled", true}, {"allowUnsandboxedCommands", false}}
 
-var committedDenyRead = []string{"./.satelle/runtime/hub.token", "./.satelle/runtime/tokens"}
+var committedDenyRead = []string{"/.satelle/runtime/hub.token", "/.satelle/runtime/tokens"}
 
 var committedReadDeny = []string{"Read(/.satelle/runtime/hub.token)", "Read(/.satelle/runtime/tokens/**)"}
 

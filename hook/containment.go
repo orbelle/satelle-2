@@ -17,9 +17,6 @@ import (
 func (b Boundary) Watched() []string {
 	roots := b.Roots()
 	shared := tempDirs()
-	if b.Scratch != "" {
-		shared = append(shared, filepath.Dir(b.Scratch))
-	}
 	var out []string
 	for _, r := range roots {
 		parent := filepath.Dir(r)

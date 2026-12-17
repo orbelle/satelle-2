@@ -33,6 +33,11 @@ func TestAC3InstallConfinesShellWritesAndDeniesCredentialReads(t *testing.T) {
 	if got := strs(fs["denyRead"]); !slices.Equal(got, committedDenyRead) || fs["allowWrite"] != nil {
 		t.Fatalf("committed filesystem (portable, no host paths): %v", fs)
 	}
+	for _, p := range committedDenyRead {
+		if !strings.HasPrefix(p, "/.satelle/runtime/") {
+			t.Errorf("committed denyRead %s is not relative to the project root, so a session started in a subdirectory could read it", p)
+		}
+	}
 	if sb["network"] != nil {
 		t.Fatalf("network egress is out of scope; Satelle sets no network rule: %v", sb["network"])
 	}

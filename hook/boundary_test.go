@@ -252,6 +252,38 @@ func TestAC4TripwireIgnoresReadOnlyToolsAndTheScratchDirectorysParent(t *testing
 	}
 }
 
+func TestAC4TripwireWatchesTheCheckoutsParentWhenScratchSitsBesideThem(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	scratch := filepath.Join(filepath.Dir(r.root), "scratch")
+	r.declareMembers(scratch)
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBoundary(r.root, filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parent := resolveExisting(filepath.Dir(r.root)); !slices.Contains(b.Watched(), parent) {
+		t.Fatalf("the checkouts' parent %s is not watched: %v", parent, b.Watched())
+	}
+	w := r.lease()
+	r.runIn(w.Worktree, "SessionStart", "s1", nil)
+	bash := map[string]any{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": map[string]any{"command": "true"}}
+	r.runIn(w.Worktree, "PreToolUse", "s1", bash)
+	if err := os.Mkdir(filepath.Join(scratch, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(filepath.Dir(r.root), "cloned-factory")
+	if err := os.Mkdir(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.runIn(w.Worktree, "PostToolUse", "s1", bash)
+	if it := r.state().Items[w.Item]; it.Hold == nil || !strings.Contains(it.Hold.Evidence, "cloned-factory") || strings.Contains(it.Hold.Evidence, "inside") {
+		t.Fatalf("a clone beside the checkouts, with scratch beside them too, is not held: %+v", it.Hold)
+	}
+}
+
 func TestAC4TripwireDoesNotHoldForAnUnboundSession(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
