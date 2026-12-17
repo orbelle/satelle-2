@@ -536,7 +536,7 @@ func TestNewStoryChecksLikeAFile(t *testing.T) {
 	if ledgerBytes(t, f) != before {
 		t.Fatal("a refused story changed the ledger")
 	}
-	if _, err := ParseStory([]byte("+++\nid = \"\"\ntitle = \"x\"\n+++\n")); err == nil || !strings.Contains(err.Error(), "id is empty") {
+	if _, err := ParseStory([]byte("+++\nid = \"\"\ntitle = \"x\"\n+++\n")); err == nil || !errors.Is(err, ErrIDNotMinted) {
 		t.Fatalf("empty id: %v", err)
 	}
 }
@@ -584,9 +584,9 @@ func TestStoryFileRaisedOnce(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A fresh ledger raises the tracked file under the ID it carries.
+	// A ledger that lacks the ID the file carries refuses it: ids are minted.
 	other := ownedLedger(t)
-	if r2, err := other.NewStory("bob", again); err != nil || r2.ID != r.ID {
+	if r2, err := other.NewStory("bob", again); !errors.Is(err, ErrIDNotMinted) {
 		t.Fatalf("id carried to a new ledger: %+v %v", r2, err)
 	}
 	if _, err := WithID([]byte("no front matter"), r.ID); err == nil {
