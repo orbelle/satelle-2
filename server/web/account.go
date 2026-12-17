@@ -10,6 +10,7 @@ const (
 	SignInPath      = "/sign-in"
 	SignOutPath     = "/sign-out"
 	ConnectionsPath = "/account/connections"
+	FactoriesPath   = "/f"
 )
 
 func Nav(signedIn bool, active string) []assets.Link {
@@ -17,6 +18,7 @@ func Nav(signedIn bool, active string) []assets.Link {
 		return []assets.Link{{Href: SignInPath, Label: "Sign in", Active: active == SignInPath}}
 	}
 	return []assets.Link{
+		{Href: FactoriesPath, Label: "Factories", Active: active == FactoriesPath},
 		{Href: ConnectionsPath, Label: "Connections", Active: active == ConnectionsPath},
 		{Href: SignOutPath, Label: "Sign out", Active: active == SignOutPath},
 	}
@@ -27,12 +29,8 @@ func layout(title string, signedIn bool, active string) assets.Layout {
 }
 
 type HomeView struct {
-	SignedIn  bool
-	Principal string
-	Site      string
-	SignIn    string
-	SignOut   string
-	CSRF      string
+	Site   string
+	SignIn string
 }
 
 var home = assets.Page("home", `{{template "head" .Layout}}
@@ -40,16 +38,10 @@ var home = assets.Page("home", `{{template "head" .Layout}}
 {{template "header" .Layout}}
 <main class="prose">
 <h1>Satelle</h1>
-{{if not .SignedIn}}<p>This server is the hub of a Satelle factory: people sign in here to see and act on its work.</p>
+<p>This server is the hub of a Satelle factory: people sign in here to see and act on its work.</p>
 {{if .Site}}<p><a href="{{.Site}}">About Satelle</a></p>
 {{end}}<p><a href="{{.SignIn}}">Sign in</a></p>
-{{else if .Principal}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
-{{else}}<p>Signed in, but this account is bound to no principal of this factory. Ask its owner for an invitation.</p>
-<form method="post" action="{{.SignOut}}">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<button type="submit">Sign out</button>
-</form>
-{{end}}</main>
+</main>
 {{template "footer" .Layout}}
 </body>
 </html>
@@ -61,7 +53,7 @@ func Home(w http.ResponseWriter, status int, v HomeView) {
 	_ = home.Execute(w, struct {
 		Layout assets.Layout
 		HomeView
-	}{layout("Satelle", v.SignedIn, ""), v})
+	}{layout("Satelle", false, ""), v})
 }
 
 type SignOutView struct {

@@ -15,7 +15,8 @@
 <link rel="stylesheet" href="{{asset "css/header.css"}}">
 <link rel="stylesheet" href="{{asset "css/footer.css"}}">
 <script src="{{asset "js/site.js"}}"></script>
-</head>{{end}}
+{{range .Scripts}}<script src="{{asset .}}" defer></script>
+{{end}}</head>{{end}}
 
 {{define "header"}}<header class="site-header"><div class="site-header-inner">
 <a class="brand" href="{{.Home}}"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>

@@ -156,7 +156,8 @@ Setup
                                                    Refuses while stories wait on their gates, naming them and
                                                    --when-clear: with --when-clear (or at the apply station) it
                                                    records a pending apply the driver makes at the first sweep
-                                                   none waits, pausing new gate runs until then
+                                                   none waits, pausing gate runs of presentations
+                                                   made after it until then
     satelle policy apply --cancel [--why REASON]   least role owner (a person) withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    least role owner (a person): grants roles at the hub (replaces an earlier grant;
@@ -186,7 +187,8 @@ Hub (satelle help sync)
                                                    with satelle login's credential
                                                    (no token files), retire the local writer, join with auth = "login";
                                                    first copies runtime/ to .satelle/runtime.local.bak and prints its head
-    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair;
+    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair, and
+                                                   the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then

@@ -20,11 +20,6 @@ func TestHomeViewsAC1AC6(t *testing.T) {
 			absent:   []string{"Signed in", ">Connections<", ">Sign out<"}},
 		{name: "signed out without a site", view: HomeView{SignIn: SignInPath},
 			contains: []string{`<a href="/sign-in">Sign in</a>`}, absent: []string{`href=""`, "About Satelle"}},
-		{name: "signed in and bound", view: HomeView{SignedIn: true, Principal: "<b>bob</b>", SignOut: SignOutPath, CSRF: "tok"},
-			contains: []string{"Signed in as <strong>&lt;b&gt;bob&lt;/b&gt;</strong>", `href="/account/connections"`, `href="/sign-out"`},
-			absent:   []string{"<b>bob</b>", `href="/sign-in"`}},
-		{name: "signed in and unbound", view: HomeView{SignedIn: true, SignOut: SignOutPath, CSRF: "tok"},
-			contains: []string{"bound to no principal", `method="post" action="/sign-out"`, `name="csrf" value="tok"`, `href="/account/connections"`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

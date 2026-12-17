@@ -394,7 +394,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 
@@ -509,6 +509,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
+				c.Waits = s.ApplyBlockers()
 				rep.Pending = &c
 				return errUnchanged
 			}
@@ -526,22 +527,30 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return err
 		}
 		if fromPending {
-			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
 				waits = true
 				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
 			}
-		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
-			if !req.WhenClear && via == "" {
+		} else if !req.WhenClear && via == "" {
+			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-			c := *s.recordPending(actor, rev, control, via, tree, blockers, f.now())
+		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
+			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
 			rep.Pending = &c
 			return nil
 		}
 		members := map[string]string{}
+		var origins map[string]string
 		var routes map[string]map[string]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if o := StripUserinfo(m.Origin); o != "" {
+				if origins == nil {
+					origins = map[string]string{}
+				}
+				origins[name] = o
+			}
 			if len(m.Workflows) != 0 {
 				if routes == nil {
 					routes = map[string]map[string]string{}
@@ -561,7 +570,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
@@ -624,7 +633,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil && it.Assessing == nil {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {
@@ -637,7 +646,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
 			case workflow == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
-			case !s.submitInbox(actor, it, workflow):
+			case !s.submitInbox(actor, it, workflow) && it.Assessing != nil:
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox for its risk assessment"})
+			case it.Station == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "returned to the inbox: its start gates failed"})
 			default:
 				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})

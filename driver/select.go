@@ -254,8 +254,12 @@ func Reworks(flow kernel.Flow, it *factory.Item, station string) int {
 // own, by every matching [[selection.risk]] rule and, with [selection]
 // escalate_on_rework, by the rejected rounds that returned it there.
 func RiskFor(p *kernel.Process, flow kernel.Flow, it *factory.Item, st kernel.Station) kernel.EffectiveRisk {
-	return p.EffectiveRisk(st, kernel.RiskSubject{Member: it.Member, Category: it.Category, Kind: it.Kind,
-		Tags: it.Tags, Risk: it.Risk, Reworks: Reworks(flow, it, it.Station)})
+	sub := kernel.RiskSubject{Member: it.Member, Category: it.Category, Kind: it.Kind,
+		Tags: it.Tags, Risk: it.Risk, Reworks: Reworks(flow, it, it.Station)}
+	if it.Assessed != nil {
+		sub.Assessed = it.Assessed.Selection
+	}
+	return p.EffectiveRisk(st, sub)
 }
 
 // backup walks the backup list of primary, a cooling agent, and chooses

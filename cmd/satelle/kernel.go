@@ -393,8 +393,12 @@ func policyCommand(args []string, g globals) error {
 		return refused(err)
 	}
 	if p := rep.Pending; p != nil {
-		fmt.Printf("policy apply of %s is pending (recorded by %s%s): %s waits for its gates; new gate runs pause, and the driver applies it at the first sweep none waits. Nothing is applied yet; satelle status shows it, and satelle policy apply --cancel withdraws it\n",
-			p.Revision, p.By, viaNote(p.Via), strings.Join(p.Waits, ", "))
+		waits := "nothing waits for its gates any more, so the driver applies it at its next sweep"
+		if len(p.Waits) != 0 {
+			waits = strings.Join(p.Waits, ", ") + " waits for its gates; presentations made after it pause their gate runs, and the driver applies it at the first sweep none waits"
+		}
+		fmt.Printf("policy apply of %s is pending (recorded by %s%s): %s. Nothing is applied yet; satelle status shows it, and satelle policy apply --cancel withdraws it\n",
+			p.Revision, p.By, viaNote(p.Via), waits)
 		return nil
 	}
 	previous := rep.Previous

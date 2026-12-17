@@ -8,6 +8,18 @@ station presents when its work is done; its gates decide: pass follows next, a r
 findings, and after rounds rejections the item faults and holds (Jidoka). A hold is a state of the item, not a
 station. Any process can be a workflow: code delivery, a docs review, a deployment promotion.
 
+Review findings and follow-ups: from round two a review finding in code the rework left unchanged (scope
+unchanged) is deferred, not blocking. A review that rejects returns the story with every finding, deferred ones
+included, so the story fixes them in its own rework and no follow-up is raised. A hold names only the gates that
+failed. When a review station's gates pass and the story moves on, Satelle records what that pass deferred
+(review.deferred, empty when nothing was), with each finding's gates and reviewers, a reused verdict's
+included. Only a station's latest such record counts: a story that passes the station again after a return, a
+re-presentation or a resume replaces it. When the story lands (a release train's landing or a land station)
+Satelle raises one follow-up story per distinct finding (rubric ID and FILE:LINE) across those records, on the
+parent's workflow and member, from the landed revision and naming every gate and reviewer that reported it
+(review.follow-up). A story cancelled before it lands, or on a workflow that never lands, raises none; its
+review.deferred records stay on its record.
+
 FORMAT
 
     name, kind, prefix, version, start     identity: file name = name; prefix is 3 lowercase letters (IDs prefix_<8 hex>)
