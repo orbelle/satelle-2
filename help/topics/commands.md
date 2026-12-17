@@ -184,7 +184,13 @@ Hub (satelle help sync)
                                                    empty volume
     satelle hub seed URL [--ca FILE]               least role owner (a person) of a sign-in hub awaiting its owner: seed
                                                    with satelle login's credential
-                                                   (no token files), retire the local writer, join with auth = "login"
+                                                   (no token files), retire the local writer, join with auth = "login";
+                                                   first copies runtime/ to .satelle/runtime.local.bak and prints its head
+    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair;
+                                                   changes nothing; exits 0 only when all are met
+    satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
+                                                   runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
                                                    ledger owned by the pending owner and join with auth = "login"
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub

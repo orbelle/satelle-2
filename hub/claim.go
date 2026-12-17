@@ -109,8 +109,14 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	seedPost = seedPost && r.Method == "POST"
 	seedGet := r.Method == "GET" && r.URL.Path == "/v1/seed"
 	doInit := r.Method == "POST" && r.URL.Path == InitPath
-	if !seedPost && !seedGet && !doInit {
+	doInfo := r.Method == "GET" && r.URL.Path == InfoPath
+	if !seedPost && !seedGet && !doInit && !doInfo {
 		send(http.StatusServiceUnavailable, ErrAwaitingOwner.Error())
+		return
+	}
+	if doInfo && len(r.Header.Values("Authorization")) == 0 {
+		reply.Info = c.info("")
+		send(http.StatusOK, "")
 		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -148,6 +154,11 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	reply.Principal = actor
 	switch {
+	case doInfo:
+		reply.Info = c.info(owner)
+		_, reply.Info.Credential, _, _ = authenticate(c.auth, token)
+		send(http.StatusOK, "")
+		return
 	case c.create != nil && (seedGet || seedPost):
 		send(http.StatusConflict, ErrSeedIntoStore.Error())
 		return
@@ -225,4 +236,12 @@ func initVolume(dir, name, principal string) (Position, error) {
 		return zero, err
 	}
 	return At(s), nil
+}
+
+func (c *Claim) info(owner string) *HubInfo {
+	in := c.next.info(nil, owner)
+	if c.create == nil {
+		in.Features = append(in.Features, FeatureSeed)
+	}
+	return in
 }

@@ -69,3 +69,19 @@ func (s FS) Has(_ context.Context, digest string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+func (s FS) HoldsAny(_ context.Context) (bool, error) {
+	entries, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if Valid("sha256:" + e.Name()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
