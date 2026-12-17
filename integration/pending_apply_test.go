@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -37,9 +38,26 @@ launch = ["claude", "-p", "{prompt}"]
 suited_to = ["code"]
 `
 
+const checkedWorkflow = `name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "code"
+
+[stations]
+code = { role = "developer", task = "code", worktree = true, gates = ["scope"], return = "code", rounds = 3, next = "unit" }
+unit = { gates = ["unit"], return = "code", rounds = 3, next = "done" }
+done = { terminal = true }
+`
+
 func pendingRepo(t *testing.T) *rebaseFixture {
 	t.Helper()
-	x := rebaseRepoWith(t, pendingWorkflow, map[string]string{
+	return pendingRepoWith(t, pendingWorkflow)
+}
+
+func pendingRepoWith(t *testing.T, workflow string) *rebaseFixture {
+	t.Helper()
+	x := rebaseRepoWith(t, workflow, map[string]string{
 		"check.sh":             "#!/bin/sh\nsleep 1\n",
 		".satelle/agents.toml": pendingAgents,
 		".satelle/gates.toml":  pendingGates,
@@ -356,4 +374,101 @@ func opsOfEvents(events []factory.Event, op string) []factory.Event {
 		}
 	}
 	return out
+}
+
+var storyIDs = regexp.MustCompile(`sto_[0-9a-f]{8}`)
+
+func (x *rebaseFixture) sweepToFixedPoint() {
+	x.t.Helper()
+	last := uint64(0)
+	for range 12 {
+		x.sweep()
+		if seq := x.state().Sequence; seq == last {
+			return
+		}
+		last = x.state().Sequence
+	}
+	x.t.Fatalf("no fixed point after 12 sweeps\n%s", x.log)
+}
+
+func gatePolicies(t *testing.T, s *factory.State, id string) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
+	for _, e := range events(s, id, factory.OpGateResult) {
+		var ev struct{ Gate, Policy, Result string }
+		if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+			t.Fatal(err)
+		}
+		out[ev.Gate] = append(out[ev.Gate], ev.Policy+":"+ev.Result)
+	}
+	return out
+}
+
+func TestAC5ThreeStoriesPresentedBeforeAPendingApplyRunTheirGatesThenItAppliesThenTheFourthRunsUnderIt(t *testing.T) {
+	x := pendingRepoWith(t, checkedWorkflow)
+	c := newCLI(t)
+	waiting := []string{x.presentOnly("one"), x.presentOnly("two"), x.presentOnly("three")}
+	slices.Sort(waiting)
+	v1 := x.state().Policy.Revision
+	v2 := x.commitPolicy("policy v2", map[string]string{".satelle/gates.toml": strings.Replace(pendingGates, "5m", "6m", 1)})
+	out := c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	if s := x.state(); s.Pending == nil || !slices.Equal(s.Pending.Waits, waiting) || !containsAll(out, waiting) {
+		t.Fatalf("AC5: when-clear:\n%s\npending %+v", out, s.Pending)
+	}
+	fourth := x.presentOnly("fourth")
+
+	x.sweep()
+	s := x.state()
+	for _, id := range waiting {
+		if it := s.Items[id]; it.Station != "unit" || it.CheckWait != nil {
+			t.Fatalf("AC1: %s at %s waits %+v after its scope gate\n%s", id, it.Station, it.CheckWait, x.log)
+		}
+	}
+	if !slices.Equal(s.ApplyBlockers(), waiting) {
+		t.Fatalf("AC1: blockers %v at unit, want %v", s.ApplyBlockers(), waiting)
+	}
+	status := c.expect(0, x.repo, "status")
+	again := c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	named := func(text, mark string) []string {
+		for line := range strings.Lines(text) {
+			if strings.Contains(line, mark) {
+				return slices.Sorted(slices.Values(storyIDs.FindAllString(line, -1)))
+			}
+		}
+		return nil
+	}
+	if fromStatus, fromApply := named(status, "  waits for "), named(again, "is pending"); !slices.Equal(fromStatus, waiting) || !slices.Equal(fromApply, waiting) {
+		t.Fatalf("AC3: status names %v and policy apply names %v, want %v:\nstatus:\n%s\npolicy apply:\n%s", fromStatus, fromApply, waiting, status, again)
+	}
+
+	x.sweepToFixedPoint()
+	s = x.state()
+	if s.Policy.Revision != v2 || s.Pending != nil {
+		t.Fatalf("AC5: policy %s pending %+v at the fixed point\n%s", s.Policy.Revision, s.Pending, x.log)
+	}
+	applied := events(s, "", "policy.apply")
+	at := applied[len(applied)-1].Sequence
+	for _, id := range waiting {
+		got := gatePolicies(t, s, id)
+		if it := s.Items[id]; it.Station != "done" || !slices.Equal(got["scope"], []string{v1 + ":pass"}) || !slices.Equal(got["unit"], []string{v1 + ":pass"}) {
+			t.Fatalf("AC5: %s at %s with gates %v, want scope and unit under %s\n%s", id, it.Station, got, v1[:12], x.log)
+		}
+		for _, e := range events(s, id, factory.OpGateResult) {
+			if e.Sequence > at {
+				t.Fatalf("AC5: %s ran a gate after the apply: %+v", id, e)
+			}
+		}
+	}
+	got := gatePolicies(t, s, fourth)
+	if it := s.Items[fourth]; it.Station != "done" || !slices.Equal(got["scope"], []string{v2 + ":pass"}) || !slices.Equal(got["unit"], []string{v2 + ":pass"}) {
+		t.Fatalf("AC5: %s at %s with gates %v, want scope and unit under %s\n%s", fourth, it.Station, got, v2[:12], x.log)
+	}
+	if paused := driver.PausedCause(&factory.PendingApply{Revision: v2}); !strings.Contains(x.log.String(), fourth+": waits at code: "+paused) {
+		t.Fatalf("AC1: the presentation made after the apply was not paused\n%s", x.log)
+	}
+	for _, id := range waiting {
+		if strings.Contains(x.log.String(), id+": waits at") {
+			t.Fatalf("AC1: %s was paused\n%s", id, x.log)
+		}
+	}
 }

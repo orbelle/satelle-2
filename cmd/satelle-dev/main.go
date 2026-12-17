@@ -24,7 +24,7 @@ var Version = "dev"
 const usage = "usage: satelle-dev serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-dev version\n" +
 	"configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_CLIENT_SECRET,\n" +
 	"SATELLE_DEV_OIDC_NAMESPACE, SATELLE_DEV_OWNER_EMAIL, SATELLE_DEV_OWNER_PRINCIPAL, SATELLE_DEV_DATABASE_URL (optional: sign-in records in Postgres),\n" +
-	"SATELLE_DEV_SITE_URL (optional: the public site the signed-out page links)"
+	"SATELLE_DEV_SITE_URL (optional: the public site the signed-out page links), SATELLE_DEV_FACTORY (optional: the factory's slug in /f/<slug>)"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

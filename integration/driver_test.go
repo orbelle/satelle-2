@@ -49,7 +49,8 @@ if [ -f "$prev" ]; then
 		st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null || true)
 		if [ -n "$st" ] && [ "$st" != Z ]; then alive=alive; fi
 	done
-	echo $alive > "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $alive > "$dir/.watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.watched-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
@@ -79,10 +80,12 @@ bind-quota-once)
 die) exit 3 ;;
 slow) sleep 2 ;;
 hang)
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
 await)
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	i=0
 	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
 		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
@@ -90,7 +93,8 @@ await)
 	done ;;
 worker)
 	(trap '' TERM; while :; do sleep 0.2; done) &
-	echo "$$ $!" > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo "$$ $!" > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
 linger-broken)
 	if [ "$SATELLE_EPOCH" -eq 1 ]; then echo x > broken; git add broken; else git rm -q broken; fi ;;
@@ -116,7 +120,8 @@ git add "work-$SATELLE_ITEM.txt"
 lingers=
 if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SATELLE_EPOCH" -eq 1 ]; then
 	lingers=1
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 "$SATELLE_BIN" done
 if [ -n "$lingers" ]; then

@@ -766,6 +766,22 @@ permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook al
 doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
 whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
 
+**Only the required harnesses** (amended 2026-12-17, sto_f73d337c). Satelle generates configuration only for the
+harnesses the applied policy requires: the harness of every agent in agents.toml (roster entries are agents) and
+[orchestrator] harness when satelle.toml sets it. Orchestrator settings are among that configuration. satelle install
+with no --harness configures each required harness this build supports, lists each it cannot configure yet with the
+story that adds it, writes nothing for a harness outside the set, and refuses --harness outside it. Configuration
+written for a harness a later revision no longer requires is removed by manifest, as uninstall does, by install and by
+policy apply. Satelle checks that each required harness's CLI runs on this host (doctor --agents' check) and names the
+vendor's install route; it never installs a CLI. For Claude the orchestrator settings are
+runtime/harness/<policy>/claude-orchestrator.json: the worker's hooks, an autoMode block whose environment says the
+session is the factory's orchestrator (it raises and routes work, launches and supervises agent sessions and the
+driver, and never performs a station's work), allow prose naming the exact commands an orchestrator runs outside a
+lease, soft_deny keeping satelle serve out of terminals, then [orchestrator] allow and soft_deny in order; its
+hard_deny and permissions.deny are the worker's, one kernel never-list. satelle orchestrate starts it with
+claude --settings FILE --permission-mode auto in the control checkout, with SATELLE_ROLE=orchestrator; it gives the
+orchestrator no approval, answer or escape power.
+
 ## 10. Modes, promotion and escape
 
 ### 10.1 Observe and enforce
@@ -2403,6 +2419,35 @@ present risk (owner, 2026-12-16), so Gemini reviews must keep running through an
    session running on a backup is never interrupted: it finishes its station and the next station or round selects
    again. satelle status and tui show each agent as available, cooling until T (cause) or in use as a backup for X.
 
+6. **Assessed risk, after raise and at approval.** Owner (2026-12-17): "The risk (not just riskelle) is based upon
+   the workflow (followed or not) and the actual change, if the change is high risk, however the process shows deep
+   testing and validation then the risk is 'normal' and the pr is assessed by the reviewer/approver and passed." and
+   "if the story is rated high, then redo, break down and complete." A workflow may declare, at its start station
+   beside its shape gate, a gate of kind assess (skill, roster, panel 1). Once the shape gate passes, the story is not
+   placed: it waits in the inbox (state assessing) until the driver runs a cold, read-only judge from the gate's roster,
+   of a family other than every performer family the workflow can dispatch and other than the raising agent's (a
+   roster with no such entry is a validate error naming the gate and the roster). The judge gets the skill, the story
+   and its criteria, the member's composed constitution and the likely-touched paths from the section the skill's
+   front matter names (paths), and reads a clean checkout of the member's main at a recorded base; prompt and context
+   are recorded by digest as for every judge. The skill's front matter declares levels (ascending) and factors; the
+   judge returns RISK LEVEL, one line FACTOR LEVEL REASON per factor and any FINDING lines, and the kernel records
+   risk.assessed (moment raise, level, factors, findings, judge, family, policy, base). A verdict with no RISK line,
+   an undeclared level or factor, a missing factor or text that does not parse is the highest declared level, and the
+   event names the defect as a workflow failure; a judge unavailable on quota or launch is a wait on the roster, never
+   a level. The workflow's [risk.levels.LEVEL] table says what each level does: at_raise = "return" keeps the story
+   unplaced, returned to the inbox with the assessment's findings (what makes it that level and how to split it),
+   within the start station's rounds; satelle story revise records a revision that is assessed again; no Andon request
+   is opened. at_raise = "proceed" places it, the level becomes the item's risk, and selection = RISK raises the
+   effective risk (decision 1) with source assessment, never lowering it. At approval, an approval gate whose skill
+   declares the same levels takes a first line RISK LEVEL REASON from its reviewer; the kernel records risk.assessed
+   (moment approval, revision, approver), and that level decides over the one at raise (a missing or garbled line is
+   the highest level). at_approval = "proceed" advances on the agent's approval; at_approval = "andon" with request
+   naming a requests policy of mode approval opens an Andon approval request scoped to the item and the exact
+   revision, and the item waits until a person answers approved (it advances) or otherwise (it returns along the
+   station's return with the answer as its finding). The kernel ships no level, rubric or action: a policy without an
+   assess gate or [risk.levels] runs as before, and one with its own levels takes only the actions it declares. Only the
+   driver records risk.assessed; no command a performer or a story's author can run records or changes it.
+
 **What the owner configures** in agents.toml (satelle-2-factory, illustrative; doctor --agents --live checks every
 launch and probe):
 
@@ -2479,6 +2524,8 @@ is the most precise detector; output patterns are for harnesses run unwrapped.
 - *A paid backup by default.* Spend is the owner's decision; no pack declares a backup.
 - *Following a backup's own backups.* The reachable set would be a graph across entries, harder to read and needing
   a cycle rule; one ordered list per primary already chains as many backups as the owner wants.
+- *Assessing again after placement.* Acceptance is frozen once placed; a story that turns out riskier is returned at
+  approval or raises a new story, never reassessed mid-work.
 - *Learning the rule from outcomes now.* Recorded selections, rounds and outcomes make a proposal possible later, as a
   process item; the rule stays declared and visible.
 

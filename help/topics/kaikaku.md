@@ -39,18 +39,21 @@ changes nothing live: hooks and gates read the applied revision with git show.
   prefix of a kind with items stays refused.
 - Applying when clear: a story presented and waiting on its gates under the applied policy would be stranded by
   a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
-  or the apply station meeting such stories, records policy.pending naming the revision and the stories it waits
-  for, returns at once and applies nothing. While it stands the driver starts no gate run or review for anything
-  else and opens no candidate; the gate runs of the stories it waits for finish beside the sweep and advance
-  them, and the driver applies the revision (by satelle, with waited_ms and requested_by) in the first sweep in
-  which none remains and none of its gate runs or reviews is still running; the last to finish wakes it. A
-  presentation made while it waits is held, then re-presented under the new policy. A parked or held story never
-  blocks the apply; it is re-presented under the applied policy when unparked or recovered. satelle status and
-  satelle show print the pending revision and the stories in the way. Past [driver] apply_wait (default 30m) the
-  driver records one andon.apply_overdue naming them and keeps waiting; an owner withdraws the pending apply with
-  satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A source that cannot
-  be read, or a story still in the way when the driver tries, leaves it pending for the next sweep; only a
-  revision the apply refuses (or one already applied) drops it, with the reason.
+  or the apply station meeting stories waiting on gates, records policy.pending naming the revision and the
+  stories it waits for, returns at once and applies nothing. A story waits on its gates while its presentation,
+  made before the pending apply, stands at the station it was presented at or has moved on to a station whose
+  check gates or rebase the driver runs; a review station does not count. Those gate runs start and finish under
+  the policy they were presented under, and the driver applies the revision (by satelle, with waited_ms and
+  requested_by) in the first sweep in which none remains and none of its gate runs is still running, whether or
+  not reviews are in flight; the last gate run to finish wakes it. Gate runs and reviews of anything presented
+  after it are paused and no candidate opens; a presentation made while it waits is re-presented under the new
+  policy. A parked or held story never blocks the apply; it is re-presented under the applied policy when
+  unparked or recovered. satelle status, satelle show and a repeated satelle policy apply print the pending
+  revision and the same stories in the way. Past [driver] apply_wait (default 10m) the driver records one
+  andon.apply_overdue naming them, status shows the apply overdue, and it keeps waiting; an owner withdraws the
+  pending apply with satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A
+  source that cannot be read, or a story still in the way when the driver tries, leaves it pending for the next
+  sweep; only a revision the apply refuses (or one already applied) drops it, with the reason.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:

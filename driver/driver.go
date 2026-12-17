@@ -557,6 +557,15 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
 		}
+		if it.AwaitsAssessment() {
+			if !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
+				d.assess(ctx, pol, it)
+			}
+			continue
+		}
+		if w := it.CheckWait; w != nil && w.Gate == "andon" {
+			continue
+		}
 		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
@@ -801,10 +810,7 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
-	summary := ""
-	for _, r := range results {
-		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
-	}
+	summary := gatesSummary(results)
 	after, _ := d.Factory.Snapshot()
 	where := ""
 	if after != nil {
@@ -823,6 +829,20 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		}
 	}
 	d.logf("%s: gates at %s:%s%s", it.ID, it.Station, summary, where)
+}
+
+// gatesSummary is the serve log's account of a suite: each gate and its
+// result, and for a queue wait the resource and how many of its slots are
+// busy.
+func gatesSummary(results []factory.CheckResult) string {
+	summary := ""
+	for _, r := range results {
+		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
+		if r.Slots != nil {
+			summary += fmt.Sprintf(" (%s on %s)", r.Cause, r.Slots)
+		}
+	}
+	return summary
 }
 
 // judge asks the Judge about a judge or approval station. Through this

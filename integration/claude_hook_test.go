@@ -253,7 +253,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 	t.Parallel()
 	c := newClaudeRepo(t)
-	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
@@ -321,7 +321,7 @@ func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
 	if out := c.shim("SessionStart", "session_start.json"); !strings.Contains(out, "no workflow") {
 		t.Fatalf("blank context: %s", out)
 	}
-	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
@@ -441,7 +441,7 @@ func (c *claudeRepo) commitPolicy(toml string) {
 // crashing or stalled binary still allows and leaves a gap line.
 func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 	c := newClaudeRepo(t)
-	const base = "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	const base = "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	c.commitPolicy(base)
 	c.satelle(nil, "policy", "apply", "main")
 	c.satelle(nil, "install", "--harness", "claude")

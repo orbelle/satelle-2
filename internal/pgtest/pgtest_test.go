@@ -231,3 +231,20 @@ esac
 	}
 	return dir
 }
+
+func TestConnectGivesUpAfterItsAttemptsOnARefusedServer(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	start := time.Now()
+	_, err = connect(context.Background(), "postgres://postgres:x@"+addr+"/postgres?sslmode=disable&connect_timeout=1")
+	if err == nil {
+		t.Fatal("connect to a closed port succeeded")
+	}
+	if time.Since(start) < time.Second {
+		t.Fatalf("connect returned after %s, before retrying", time.Since(start))
+	}
+}

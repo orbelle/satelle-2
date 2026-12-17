@@ -1,4 +1,4 @@
-Gates are the obligations a station presents to: check, judge, approval, word.
+Gates are the obligations a station presents to: check, judge, assess, approval, word.
 
 MECHANISM
 
@@ -7,6 +7,7 @@ policy and gate digest; an agent's own report of a pass is never evidence.
 
     check      a named command (exit 0 passes) or a builtin, run on a clean detached checkout of the revision
     judge      a read-only panel from a roster, of a family other than every performer's (satelle help judges)
+    assess     at the start station only: a cold judge rates the story's risk before it is placed (satelle help judges)
     approval   a principal holding role, distinct from every performer; by default a reviewer agent
     word       a person principal holding role; never an agent
 
@@ -21,7 +22,7 @@ private directory, read from the control repository's Git objects and removed af
 
 FORMAT (.satelle/gates.toml)
 
-    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, rerun
+    kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, capacity, rerun
 
 EXAMPLE: a story-shape check at intake, a unit check, and an approval by a reviewer agent.
 
@@ -42,7 +43,7 @@ test-rerun = 'go test -race -count=1 -run "$SATELLE_TEST_RUN" "$SATELLE_TEST_PAC
 [gates]
 story-shape = { kind = "check", builtin = "fields", shape = true, fields = [
   { field = "title", op = "matches", value = "^.{1,80}$" } ] }
-unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce", resource = "go-test", rerun = "test-rerun" }
+unit = { kind = "check", command = "test", timeout = "15m", mode = "enforce", resource = "go-test", capacity = 4, rerun = "test-rerun" }
 approve = { kind = "approval", role = "reviewer" }
 ~~~
 
@@ -51,10 +52,16 @@ DIAGNOSTICS
 Errors: an unknown kind or builtin; a check with neither or both of command and builtin; fields on anything but
 the fields builtin; an empty fields list without shape = true, a bad regular expression or an in list with no
 values; shape = true on a station whose kind declares no shape in .satelle/kinds/; a command no member declares;
-a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an approval or
+a station command rejected by the harness-rule generator; a judge with no skill or an empty roster; an assess gate
+with no skill, an empty roster, a panel above 1, away from the start station, or whose roster has no entry of a
+family other than every performer family the workflow can dispatch (naming the gate and the roster); a
+[risk.levels.LEVEL] with an unknown at_raise or at_approval, an andon level whose request is not a requests policy of
+mode approval, or an unknown selection risk; an approval or
 word with no role; an invalid timeout or mode; resource on a builtin check, judge, approval or word, or a
-resource name that is blank or contains a path separator (at gates.<name>.resource); rerun on anything but a
-command check, or naming a command no member declares (at gates.<name>.rerun).
+resource name that is blank or contains a path separator (at gates.<name>.resource); capacity on a gate that is
+not a command check, capacity without resource, a capacity outside 1 to 16, or two gates naming one resource
+with different capacities, naming both gates (at gates.<name>.capacity); rerun on anything but a command check,
+or naming a command no member declares (at gates.<name>.rerun).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
 agent in the roster (error, cannot be accepted away).
 Advisory no-stop-at-source: a tree-writing station's output reaches a judge or approval before any named-command
@@ -73,12 +80,18 @@ SLOTS
 
 Only command checks queue for a host slot. A command check with resource = "NAME" queues on that resource's
 slot (gate-NAME.lock); one without resource shares the default host check slot (gate.lock). Checks sharing a
-resource serialise; checks on distinct resources (say go-test and pr) run side by side. Builtin checks (fields,
+resource serialise; checks on distinct resources (say go-test and pr) run side by side. A resource admits one
+run at a time unless its gates declare capacity = N (1 to 16, beside resource): then the first N waiters run at
+once, each on one of the resource's N slot files (gate-NAME.lock, gate-NAME.lock.1 ...), and the next waits until
+one ends. Every gate naming a resource declares the same capacity (none counts as 1). A slot is a lock held by the
+running process, so a run that ends or whose process dies frees its slot for the next sweep. Builtin checks (fields,
 fields with shape = true, scope) are quick and read-only and take no slot. Judge and approval runs take no check
 slot either: each holds one of [driver] max_reviewers review slots (satelle help workflows). Slot files live in
 os.UserCacheDir()/satelle, or SATELLE_GATE_LOCK when set. Waiters for a check slot are served in arrival order,
 a release train's gates ahead of queued story checks; a cancelled or exited waiter's place is skipped. A slot
-still busy after a minute records a queue wait (no round spent); the suite keeps its place for the next sweep
+still busy after a minute records a queue wait (no round spent), naming the resource and how many of its slots
+are busy (satelle status and satelle show print it, as unit: queue on go-test, 4 of 4 slots busy, and the serve
+log as unit=wait (queue on go-test, 4 of 4 slots busy)); the suite keeps its place for the next sweep
 (five minutes), and an unchanged wait is recorded once. A kept place is skipped by waiters of its own class, but
 a story check waits behind a train's kept place, so story checks cannot starve a release train between sweeps.
 

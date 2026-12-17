@@ -25,6 +25,7 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		out = append(out, diagnoseMode(file, "mode", f.Mode)...)
 		out = append(out, p.diagnoseWork(file, f, auth)...)
 		out = append(out, p.diagnoseShapeGates(file, f)...)
+		out = append(out, p.diagnoseAssess(file, f)...)
 		out = append(out, p.diagnoseApply(file, f)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}

@@ -33,7 +33,8 @@ type Repository struct {
 		Window, Correction string
 	}
 	// Driver bounds what satelle serve starts on this host (SPEC 8.1).
-	Driver Driver
+	Driver       Driver
+	Orchestrator Orchestrator `json:",omitzero"`
 	// Flow is the [flow] table: the factory's limit on open work. Nil (no
 	// table) sets no limit; the kernel holds no default for it.
 	Flow    *FlowSettings  `json:",omitempty"`
@@ -192,7 +193,7 @@ func (d Driver) ReviewLimit() int {
 	return DefaultMaxReviewers
 }
 
-const DefaultApplyWait = 30 * time.Minute
+const DefaultApplyWait = 10 * time.Minute
 
 func (d Driver) ApplyLimit() time.Duration {
 	if limit, err := ParseWindow(d.ApplyWait); err == nil && limit > 0 {
@@ -204,8 +205,8 @@ func (d Driver) ApplyLimit() time.Duration {
 func (d Driver) diagnoseApplyWait() Diagnostics {
 	if _, err := ParseWindow(d.ApplyWait); err != nil {
 		return Diagnostics{diagnostic(repoFile, "driver.apply_wait", fmt.Sprintf("malformed apply_wait %q", d.ApplyWait),
-			"a pending policy apply raises its andon only after the default 30m",
-			"set apply_wait to a positive count and a unit d, h or m (for example apply_wait = \"30m\")")}
+			fmt.Sprintf("a pending policy apply raises its andon only after the default %s", DefaultApplyWait),
+			"set apply_wait to a positive count and a unit d, h or m (for example apply_wait = \"10m\")")}
 	}
 	return nil
 }
@@ -351,6 +352,28 @@ type Gate struct {
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
 	Rerun    string `json:",omitempty"`
+	// Capacity is how many runs of the gates sharing Resource proceed at once
+	// on one host (1 to MaxCapacity). Nil is one, as for a resource that
+	// declares none; a declared value outside the range fails validation.
+	Capacity *int `json:",omitempty"`
+}
+
+// MaxCapacity bounds a check resource's declared capacity.
+const MaxCapacity = 16
+
+// Slots is how many runs g's resource admits at once: its capacity, one
+// when it declares none.
+func (g Gate) Slots() int {
+	if g.Capacity == nil {
+		return 1
+	}
+	return SlotsFor(*g.Capacity)
+}
+
+// SlotsFor bounds a capacity to the slots a resource may admit: 1 to
+// MaxCapacity.
+func SlotsFor(capacity int) int {
+	return min(max(capacity, 1), MaxCapacity)
 }
 
 type RequestDeclarations struct {
