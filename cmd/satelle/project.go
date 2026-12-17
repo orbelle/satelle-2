@@ -161,7 +161,7 @@ Either path, by which is true:
 	case stateErr == nil:
 		ledger = fmt.Sprintf(" runtime/ holds a schema %d ledger; it stays readable with satelle -dir %s status.", state.Schema, filepath.Join(project, "runtime"))
 	case !errors.Is(stateErr, os.ErrNotExist):
-		ledger = fmt.Sprintf(" runtime/state.json is unreadable: %v.", stateErr)
+		ledger = fmt.Sprintf(" runtime/'s ledger is unreadable: %v.", stateErr)
 	}
 	if !settings {
 		ledger += " There is no satelle.toml, so this is not a schema 3 install."
