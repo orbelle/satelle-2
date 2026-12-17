@@ -426,7 +426,11 @@ func (d *Driver) dropFinishedStoryFiles(s *factory.State) {
 			d.logf("%s: story file: %v", h.Item.ID, err)
 			continue
 		}
-		if err := d.Factory.RecordStoryFileRemoved(h.Item.ID, h.Path); err != nil {
+		err := d.primaryLedger().RecordStoryFileRemoved(h.Item.ID, h.Path)
+		if d.fencedOut(err) {
+			return
+		}
+		if err != nil {
 			d.logf("%s: removed %s but did not record it: %v", h.Item.ID, h.Path, err)
 			continue
 		}
@@ -569,7 +573,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		// replaced once its tree is safe. A session still running after
 		// satelle done blocks only the tree's reuse, not the gates.
 		if it.Hold != nil && it.Hold.Obligation == factory.LaunchFailed {
-			d.releaseLaunchHold(pol, it)
+			if primary {
+				d.releaseLaunchHold(pol, it)
+			}
 			continue // worked from the next sweep, once released
 		}
 		if it.AwaitsAssessment() {
@@ -667,6 +673,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			sel, st := SelectSized(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()), d.fitter(pol, set, it, sp))
 			sp.record(&sel)
 			if sel.Chosen == "" {
+				if !primary {
+					continue
+				}
 				if d.holdOverLimit(pol, it, st, sel, sp) {
 					continue
 				}
@@ -710,7 +719,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 // train starts a pass of the trains unless one still runs, the driver
 // drains or its context has ended.
 func (d *Driver) train(ctx context.Context) {
-	if d.Train == nil {
+	if d.Train == nil || !d.Primary() {
 		return
 	}
 	d.mu.Lock()
@@ -750,8 +759,12 @@ func judgeStation(p *kernel.Process, st kernel.Station) bool {
 // unpark once the build or the workflow changes, instead of a wait the
 // sweep repeats forever.
 func (d *Driver) hold(it *factory.Item, cause string) {
+	if !d.Primary() {
+		return
+	}
 	wrote, err := d.primaryLedger().DriverHold(it.ID, it.Station, cause)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 	case wrote:
@@ -760,8 +773,12 @@ func (d *Driver) hold(it *factory.Item, cause string) {
 }
 
 func (d *Driver) wait(it *factory.Item, cause string) {
-	wrote, err := d.acting().DriverWait(it.ID, it.Station, cause)
+	if !d.Primary() {
+		return
+	}
+	wrote, err := d.primaryLedger().DriverWait(it.ID, it.Station, cause)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: wait at %s: %v", it.ID, it.Station, err)
 	case wrote:

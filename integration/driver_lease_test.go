@@ -66,7 +66,7 @@ func TestAC1AC2AC9OnePrimaryRunsTheGatesAndTheStandbyDispatchesAgentStationsOnly
 	if !strings.Contains(a.log.String(), "driver lease: primary at epoch 1") {
 		t.Fatalf("AC1: machine A does not log primary:\n%s", a.log.String())
 	}
-	if !strings.Contains(b.log.String(), "driver lease: standby: "+a.principal+" on host machine-a holds the driver lease at epoch 1") {
+	if !strings.Contains(b.log.String(), "driver lease: standby: the driver lease is held by "+a.principal+" on host machine-a at epoch 1;") {
 		t.Fatalf("AC1: machine B does not log standby:\n%s", b.log.String())
 	}
 	if !a.d.Primary() || b.d.Primary() {
@@ -163,7 +163,7 @@ func TestAC3AC4AC5AStoppedPrimaryIsFencedAndTheNewPrimaryRunsTheGateAgainOnTheSa
 	}
 
 	a.sweep(t, t.Context())
-	if !strings.Contains(a.log.String(), "driver lease: standby: "+b.principal+" on host machine-b holds the driver lease at epoch 2") {
+	if !strings.Contains(a.log.String(), "driver lease: standby: the driver lease is held by "+b.principal+" on host machine-b at epoch 2;") {
 		t.Fatalf("AC4: the old primary does not stay a standby:\n%s", a.log.String())
 	}
 	if a.d.Primary() {
@@ -325,5 +325,101 @@ func TestAC8ASingleMachinesServeHoldsTheDriverLease(t *testing.T) {
 	}
 	if l := snapshotOf(t, x.project).DriverLease; !l.Released {
 		t.Fatalf("AC6: the local serve left the driver lease %+v", l)
+	}
+}
+
+func TestAC1AC2AStandbyRecordsNoWaitAndReleasesNoLaunchHoldOfThePrimarys(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
+	a.d.Installed = func([]string) bool { return false }
+	b.d.Installed = func([]string) bool { return false }
+	id := j.x.story(t, "standby records nothing", "work")
+	j.sweepUntil(t, a, id+" at code", func(s *factory.State) bool { return s.Items[id].Station == "code" })
+	fence := j.state(t).Sequence
+	for range 3 {
+		b.sweep(t, t.Context())
+	}
+	if got := eventsFromHost(j.state(t), fence, b.name); len(got) != 0 {
+		t.Fatalf("AC1: the standby that cannot launch an agent recorded %+v\n%s", got, b.log.String())
+	}
+
+	if _, err := j.f.LaunchHold(id, "code", "reviewer grok cannot be launched", map[string]any{
+		"agents": []string{"grok"}, "depends": "policy an-earlier-revision"}); err != nil {
+		t.Fatal(err)
+	}
+	fence = j.state(t).Sequence
+	for range 3 {
+		b.sweep(t, t.Context())
+	}
+	s := j.state(t)
+	if h := s.Items[id].Hold; h == nil || h.Obligation != factory.LaunchFailed || len(eventsFromHost(s, fence, b.name)) != 0 {
+		t.Fatalf("AC2: the standby touched the primary's launch hold: %+v, %+v\n%s", h, eventsFromHost(s, fence, b.name), b.log.String())
+	}
+	a.sweep(t, t.Context())
+	s = j.state(t)
+	released := hubEvents(s, id, factory.OpHoldReleased)
+	if s.Items[id].Hold != nil || len(released) != 1 || released[0].Host != a.name {
+		t.Fatalf("AC2: the primary did not release the launch hold: %+v %+v\n%s", s.Items[id].Hold, released, a.log.String())
+	}
+}
+
+const firstReviewHolds = `#!/bin/sh
+dir=%[1]s
+item=${SATELLE_SESSION%%%%-*}
+case "$SATELLE_SESSION" in
+*-kaizen-*) echo '{"change": false}'; exit 0 ;;
+esac
+echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
+if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
+	while [ ! -e "$dir/release-$item" ]; do sleep 0.05; done
+fi
+echo APPROVED
+`
+
+func TestAC2AC4AC5TheStandbyReviewsNothingAndAFencedVerdictAfterTheStoryMovedOnIsRefused(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	writeFile(t, filepath.Join(j.x.agentDir, "reviewer.sh"), fmt.Sprintf(firstReviewHolds, j.x.agentDir))
+	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
+	b.d.Installed = func([]string) bool { return false }
+	id := j.x.story(t, "fenced verdict", "work")
+	logs := func() string { return a.log.String() + "\n--- machine B\n" + b.log.String() }
+	j.sweepUntil(t, a, id+" at approval", func(s *factory.State) bool { return s.Items[id].Station == "approval" })
+	for range 3 {
+		b.sweep(t, t.Context())
+		time.Sleep(sweepInterval)
+	}
+	if strings.Contains(b.log.String(), "reviewing at") {
+		t.Fatalf("AC2: the standby reviewed:\n%s", b.log.String())
+	}
+
+	reviews := filepath.Join(j.x.agentDir, "reviews-"+id)
+	within(t, 60*time.Second, "machine A's review", logs, func() bool {
+		a.sweep(t, t.Context())
+		_, err := os.Stat(reviews)
+		return err == nil
+	})
+	j.lapseEveryLease()
+	s := j.sweepUntil(t, b, id+" past approval on machine B", func(s *factory.State) bool { return s.Items[id].Station != "approval" })
+	if l := s.DriverLease; l.Epoch != 2 || l.Host != b.name {
+		t.Fatalf("AC3: the driver lease is %+v", l)
+	}
+	fence := s.Sequence
+
+	writeFile(t, filepath.Join(j.x.agentDir, "release-"+id), "")
+	within(t, 60*time.Second, "machine A's refused verdict", logs, func() bool {
+		return strings.Contains(a.log.String(), id+": review at approval discarded: refused as fenced")
+	})
+	if !strings.Contains(a.log.String(), "driver lease: epoch 1 is fenced") || !strings.Contains(a.log.String(), "now a standby") || a.d.Primary() {
+		t.Fatalf("AC4: machine A does not log that it is now a standby:\n%s", a.log.String())
+	}
+	s = j.state(t)
+	if got := eventsFromHost(s, fence, a.name); len(got) != 0 {
+		t.Fatalf("AC4: the fenced primary recorded %+v", got)
+	}
+	results := gateResults(t, s, id, "review")
+	if len(results) != 1 || results[0].Host != b.name {
+		t.Fatalf("AC5: review results %+v, want one recorded by the new primary", results)
 	}
 }

@@ -285,6 +285,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if c.DriverEpoch != 0 {
+			if err := s.DriverFence(c.DriverEpoch); err != nil {
+				respond(409, err.Error())
+				return
+			}
+		}
 		if c.DriverCommand() {
 			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
 				respond(status, message)

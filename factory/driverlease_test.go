@@ -3,6 +3,7 @@ package factory
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +103,23 @@ func TestAC4AWriteAtAStaleDriverEpochIsRefusedAsFencedAndRecordsNothing(t *testi
 	}
 	if err := f.AtDriverEpoch(2).AddPrincipal("bob", "p2", kernel.Principal{Roles: []string{"developer"}}); err != nil {
 		t.Fatalf("AC4: a write at the new primary's epoch: %v", err)
+	}
+}
+
+func TestAC4AStaleDriverEpochIsRefusedAsDriverFencedBeforeAnyStaleItemEpoch(t *testing.T) {
+	f, now := trainLedger(t)
+	if _, err := f.ClaimDriver("m1", DriverClaim{Host: "machine-a"}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(LeaseSeconds*time.Second + time.Second)
+	if _, err := f.ClaimDriver("m2", DriverClaim{Host: "machine-b"}); err != nil {
+		t.Fatal(err)
+	}
+	stale := f.AtDriverEpoch(1)
+	stale.Guard = func(*State) error { return fmt.Errorf("%w: the item is at epoch 3, not 1", ErrFenced) }
+	err := stale.AddPrincipal("bob", "p3", kernel.Principal{Roles: []string{"developer"}})
+	if !DriverFenced(err) || !strings.Contains(err.Error(), "epoch 2") {
+		t.Fatalf("AC4: a write at a stale driver epoch and a stale item epoch: %v", err)
 	}
 }
 

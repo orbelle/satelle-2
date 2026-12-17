@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -31,21 +32,16 @@ func (d *Driver) Primary() bool {
 	return d.leading != nil
 }
 
-func (d *Driver) acting() Ledger {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.leading != nil {
-		return d.leading
-	}
-	return d.Factory
-}
-
 func (d *Driver) primaryLedger() Ledger {
 	if d.AtEpoch == nil {
 		return d.Factory
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.primaryLocked()
+}
+
+func (d *Driver) primaryLocked() Ledger {
 	if d.leading != nil {
 		return d.leading
 	}
@@ -79,26 +75,28 @@ func (d *Driver) lead(s *factory.State) bool {
 			return true
 		}
 		switch {
-		case d.fencedOut(err):
+		case factory.DriverFenced(err):
+			d.drop(held, err)
 		case time.Since(renewed) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
 			return true
 		default:
-			d.drop(fmt.Errorf("its renewals failed for a whole lease: %w", err))
+			d.drop(held, fmt.Errorf("its renewals failed for a whole lease: %w", err))
 		}
 	}
 	l, err := d.Factory.ClaimDriver(driverActor, d.leaseClaim(0))
 	if err != nil {
-		d.standby(s, err)
+		d.standby(err)
 		return false
 	}
+	leading := d.AtEpoch(l.Epoch)
 	d.mu.Lock()
-	d.lease, d.renewed, d.leading, d.lastEpoch = &l, time.Now(), d.AtEpoch(l.Epoch), l.Epoch
+	d.lease, d.renewed, d.leading, d.lastEpoch = &l, time.Now(), leading, l.Epoch
 	d.standing = ""
-	d.mu.Unlock()
 	if d.Train != nil {
-		d.Train.actAs(d.leading)
+		d.Train.actAs(leading)
 	}
+	d.mu.Unlock()
 	d.logf("driver lease: %s at epoch %d on host %s (build %s %.12s): this serve runs the gates, judges, sweeps and trains, and dispatches agent stations",
 		RolePrimary, l.Epoch, l.Host, l.Version, l.Commit)
 	return true
@@ -106,7 +104,7 @@ func (d *Driver) lead(s *factory.State) bool {
 
 func (d *Driver) leadOnce(s *factory.State) bool {
 	if l := s.DriverLease; l.Live(d.Factory.Now().UnixMilli()) && l.Host != d.host() {
-		d.standby(s, factory.ErrDriverHeld)
+		d.standby(fmt.Errorf("%w by %s on host %s at epoch %d", factory.ErrDriverHeld, l.Holder, l.Host, l.Epoch))
 		return false
 	}
 	d.mu.Lock()
@@ -115,10 +113,11 @@ func (d *Driver) leadOnce(s *factory.State) bool {
 	return true
 }
 
-func (d *Driver) standby(s *factory.State, err error) {
+func (d *Driver) standby(err error) {
 	why := err.Error()
-	if factory.DriverHeld(err) && s != nil && s.DriverLease != nil {
-		why = fmt.Sprintf("%s on host %s holds the driver lease at epoch %d", s.DriverLease.Holder, s.DriverLease.Host, s.DriverLease.Epoch)
+	if factory.DriverHeld(err) {
+		why = why[strings.Index(why, factory.ErrDriverHeld.Error()):]
+		why, _, _ = strings.Cut(why, " until ")
 	}
 	d.mu.Lock()
 	same := d.standing == why
@@ -138,21 +137,38 @@ func (d *Driver) fencedOut(err error) bool {
 	if d.AtEpoch == nil || !factory.DriverFenced(err) {
 		return false
 	}
-	d.drop(err)
+	d.mu.Lock()
+	held := d.lease
+	d.mu.Unlock()
+	if held != nil {
+		if l, rerr := d.Factory.RenewDriver(driverActor, d.leaseClaim(held.Epoch)); rerr == nil {
+			d.mu.Lock()
+			if d.lease == held {
+				d.lease, d.renewed = &l, time.Now()
+			}
+			d.mu.Unlock()
+			d.logf("driver lease: an act of an earlier driver epoch was refused as fenced (%v); epoch %d is still this serve's", err, held.Epoch)
+			return false
+		}
+	}
+	d.drop(held, err)
 	return true
 }
 
-func (d *Driver) drop(err error) {
+func (d *Driver) drop(held *factory.DriverLease, err error) {
 	d.mu.Lock()
-	was := d.lease
-	d.lease, d.leading = nil, nil
-	d.mu.Unlock()
-	if d.Train != nil {
-		d.Train.actAs(d.primaryLedger())
+	if d.lease != held {
+		d.mu.Unlock()
+		return
 	}
-	if was != nil {
+	d.lease, d.leading = nil, nil
+	if d.Train != nil {
+		d.Train.actAs(d.primaryLocked())
+	}
+	d.mu.Unlock()
+	if held != nil {
 		d.logf("driver lease: epoch %d is fenced (%v): this serve is now a %s; it records nothing more as primary and keeps supervising and renewing the sessions it launched",
-			was.Epoch, err, RoleStandby)
+			held.Epoch, err, RoleStandby)
 	}
 }
 
@@ -160,12 +176,12 @@ func (d *Driver) ReleaseLease() {
 	d.mu.Lock()
 	l := d.lease
 	d.lease, d.leading = nil, nil
+	if l != nil && d.Train != nil {
+		d.Train.actAs(d.primaryLocked())
+	}
 	d.mu.Unlock()
 	if l == nil {
 		return
-	}
-	if d.Train != nil {
-		d.Train.actAs(d.primaryLedger())
 	}
 	if err := d.Factory.ReleaseDriver(driverActor, d.leaseClaim(l.Epoch)); err != nil {
 		d.logf("driver lease: release of epoch %d: %v; a standby takes it once it lapses", l.Epoch, err)

@@ -269,7 +269,13 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 		if pinned := flow.Stations[e.Station].Agent; pinned != "" {
 			families[x.p.Agents[pinned].Family] = true
 		}
-		if e.ActorKind == ledger.KindAgent {
+		var claim struct {
+			For string `json:"for"`
+		}
+		switch {
+		case json.Unmarshal([]byte(e.Evidence), &claim) == nil && claim.For != "":
+			families[x.p.Agents[strings.TrimPrefix(claim.For, "agent:")].Family] = true
+		case e.ActorKind == ledger.KindAgent:
 			families[x.p.Agents[strings.TrimPrefix(e.Actor, "agent:")].Family] = true
 		}
 	}

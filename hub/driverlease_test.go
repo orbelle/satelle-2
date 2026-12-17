@@ -58,3 +58,23 @@ func TestAC1AC3AC4TheHubHoldsOneDriverLeaseAndRefusesAStaleDriverEpochAsFenced(t
 		t.Fatalf("AC4: the new primary's act: %d %v", code, err)
 	}
 }
+
+func TestAC4AnOldPrimarysActAtAStaleItemEpochIsRefusedAsDriverFenced(t *testing.T) {
+	x := newDriverHub(t)
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "machine-a"}}); code != 200 {
+		t.Fatalf("the first claim: %d %v", code, err)
+	}
+	x.now.Add(factory.LeaseSeconds*1000 + 1000)
+	if code, _, err := x.send("d2", Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "machine-b"}}); code != 200 {
+		t.Fatalf("the standby's claim after 300s: %d %v", code, err)
+	}
+	from := head(t, x.f)
+	stale := Command{Op: OpDriverWait, Item: x.id, Epoch: x.item().Epoch + 3, Act: &Act{Station: "code", Cause: "stale act"}, DriverEpoch: 1}
+	code, _, err := x.send("d", stale)
+	if code != 409 || !factory.DriverFenced(err) || !strings.Contains(err.Error(), "machine-b") {
+		t.Fatalf("AC4: an act at the old driver epoch on an item that moved on: %d %v", code, err)
+	}
+	if head(t, x.f) != from {
+		t.Fatal("AC4: a fenced act recorded an event")
+	}
+}

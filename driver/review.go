@@ -132,6 +132,7 @@ func (d *Driver) holdUnlaunchable(pol *policy.Policy, it *factory.Item, res judg
 		wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, map[string]any{
 			"gate": r.Gate, "agents": agents, "depends": d.launchDepends(pol, agents)})
 		switch {
+		case d.fencedOut(err):
 		case err != nil:
 			d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 		case wrote:
@@ -186,8 +187,9 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 	if now == ev.Depends {
 		return
 	}
-	wrote, err := d.Factory.ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
+	wrote, err := d.primaryLedger().ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: release at %s: %v", it.ID, it.Hold.Station, err)
 	case wrote:
