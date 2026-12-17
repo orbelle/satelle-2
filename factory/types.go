@@ -139,6 +139,8 @@ type State struct {
 	// keeps no log): readers fold its lines with the chain (Observations).
 	obsDir  string
 	reduced *reduction
+
+	unknown unknownMembers
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -200,6 +202,8 @@ type Item struct {
 
 	stub   *Stub
 	digest string
+
+	unknown unknownMembers
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded
