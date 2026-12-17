@@ -135,17 +135,15 @@ type factoryHost struct {
 }
 
 func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
-	cwd, err := os.Getwd()
+	cwd, err := factoryStart()
 	if err != nil {
 		return nil, err
 	}
-	project, err := findProject(cwd)
+	gov, err := resolveFactory(cwd)
 	if err != nil {
 		return nil, err
 	}
-	if project == "" {
-		return nil, errors.New("satelle factory runs in a factory's control checkout (the repository whose .satelle/ holds satelle.toml): clone the control repository first")
-	}
+	project := gov.project
 	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
 		return nil, fmt.Errorf("%s has no satelle.toml, so this is not a factory's control checkout", project)
 	}

@@ -104,7 +104,11 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")
-	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", clip(f.Factory, 30), policy, f.Mode, hub, f.View)
+	factory := clip(f.Factory, 30)
+	if f.Member != "" {
+		factory += "  member " + clip(f.Member, 30)
+	}
+	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
 	tabs := "[Activity] Approvals"
 	if v.Approvals {
 		tabs = "Activity [Approvals]"

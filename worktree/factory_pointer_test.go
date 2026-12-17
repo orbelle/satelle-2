@@ -43,3 +43,24 @@ func sameDir(a, b string) bool {
 	ib, errB := os.Stat(b)
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
+
+func TestAC4AFactoryPointerKeepsEveryControlProjectThatListedTheCheckout(t *testing.T) {
+	root := testutil.TempDir(t)
+	checkout := filepath.Join(root, "member")
+	if out, err := exec.Command("git", "init", "-q", "-b", "main", checkout).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	first, second := filepath.Join(root, "one", ".satelle"), filepath.Join(root, "two", ".satelle")
+	for _, project := range []string{first, second, first} {
+		if err := WriteFactoryPointer(checkout, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _, ok := ReadFactoryPointer(checkout)
+	if !ok || p.Project != first {
+		t.Fatalf("the latest project: %+v %t", p, ok)
+	}
+	if all := p.All(); len(all) != 2 || all[0] != first || all[1] != second {
+		t.Fatalf("every project once: %v", all)
+	}
+}
