@@ -59,7 +59,7 @@ func holdCause(h *Hold) string {
 }
 
 func resumeRecovery(id, cause string) string {
-	then := "then satelle resume " + id + " --why REASON (a person with role owner; --to STATION queues it at an earlier station)"
+	then := "then satelle resume " + id + " --why REASON (role orchestrator, or a person with role owner; --to STATION queues it at an earlier station)"
 	switch cause {
 	case ResumeRebase:
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
@@ -91,7 +91,7 @@ func (f *Factory) Resume(actor, id string, r Resume) error {
 			}
 			return s.resumeInbox(actor, it, why)
 		}
-		if err := requirePerson(s.Authority, actor, "owner", "resume"); err != nil {
+		if err := s.orchestrates(actor, "resume", id, false); err != nil {
 			return fmt.Errorf("%w: %w", ErrResume, err)
 		}
 		if why == "" {

@@ -79,7 +79,7 @@ fields-only start gates, and it is not parked.
     satelle story new --park FILE                 # submit and keep it in the inbox for revision
     satelle story revise FILE --why REASON        # FILE carries the story's id; records the next revision
     satelle unpark ID                             # submit the current revision again
-    satelle resume ID --why REASON                # release a story held in the inbox (operator or owner)
+    satelle resume ID --why REASON                # release a story held in the inbox (orchestrator, operator or owner)
 
 story revise is a person's act (role intake or operator; the driver and a lease credential are refused). It
 records the actor, the reason, the revision number, the previous and new content digests and the new fields
@@ -93,8 +93,8 @@ A submission (story new, story revise or unpark) whose revision fails its start 
 the story stays in the inbox, unplaced, with the findings (story.return), and the submission counts one round of
 the start station's rounds. Each finding names the gate, the revision's content digest and, for a criterion, its
 ordinal (criterion 2), never a criterion ID, since IDs exist only from placement. When a failing submission
-spends the start station's rounds the story is held in the inbox: story revise is refused until a person with
-role operator or owner runs satelle resume ID --why REASON, which clears the hold and grants one more set of
+spends the start station's rounds the story is held in the inbox: story revise is refused until role orchestrator
+or a person with role operator or owner runs satelle resume ID --why REASON, which clears the hold and grants one more set of
 rounds, or the owner cancels it. In observe the failure is recorded as would_refuse (and a spent round as
 would_hold), the story is placed and frozen as it is, and the findings stay on the item (satelle status shows
 them); the author's route is then a superseding story.
@@ -228,7 +228,7 @@ DIAGNOSTICS
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "returned to the inbox": the revision failed its start gates; fix what each finding names and run satelle story
 revise FILE --why REASON.
-"held in the inbox": the start station's rounds are spent; an operator or owner runs satelle resume ID --why
+"held in the inbox": the start station's rounds are spent; an orchestrator, operator or owner runs satelle resume ID --why
 REASON, then revise it.
 "acceptance is frozen once placed": the story was placed; raise a new story and cancel this one as superseded.
 "already raised": the file, its path or its content is in the ledger; write a new file for new work. A path

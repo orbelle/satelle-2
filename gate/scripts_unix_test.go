@@ -94,6 +94,24 @@ func TestCheckCommandRunsTheAppliedScripts(t *testing.T) {
 	}
 }
 
+func TestAC1CheckCommandIsToldTheControlCheckoutAppliedPolicyBaseAndDriverBinary(t *testing.T) {
+	tmp := testutil.TempDir(t)
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("SATELLE_POLICY", "inherited")
+	control, policyRev := fixtureRepo(t, map[string]string{".satelle/satelle.toml": "name = \"x\"\n"})
+	member, rev := fixtureRepo(t, map[string]string{"main.go": "package main\n"})
+	c := check{name: "integration", command: `echo "$SATELLE_CONTROL|$SATELLE_POLICY|$SATELLE_BASE|$SATELLE_DRIVER_BIN"`, timeout: time.Minute}
+	r := factory.CheckResult{Gate: "integration", Result: "pass", Policy: policyRev, Revision: rev, Base: rev}
+	out := c.detached(t.Context(), control, member, &r)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := control + "|" + policyRev + "|" + rev + "|" + exe + "\n"; r.Result != "pass" || string(out) != want {
+		t.Fatalf("%+v: got %q, want %q", r, out, want)
+	}
+}
+
 func TestAC1ARerunCommandNamingScriptsRunsTheAppliedScripts(t *testing.T) {
 	t.Setenv("TMPDIR", testutil.TempDir(t))
 	control, policyRev := fixtureRepo(t, map[string]string{".satelle/scripts/rerun.sh": "#!/bin/sh\necho applied rerun of \"$SATELLE_TEST_PACKAGE\" \"$SATELLE_TEST_RUN\"\n"})

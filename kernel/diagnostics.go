@@ -21,6 +21,7 @@ type Diagnostic struct {
 	Message     string
 	Consequence string
 	Suggestion  string
+	ErrorIn     string `json:",omitempty"`
 }
 
 // Code is the advisory's short name: the word before the first ": " of its
@@ -61,6 +62,9 @@ func (d Diagnostic) String() string {
 	}
 	if d.Suggestion != "" {
 		fmt.Fprintf(&b, "; repair: %s", d.Suggestion)
+	}
+	if d.ErrorIn != "" {
+		fmt.Fprintf(&b, "; an error from release %s", d.ErrorIn)
 	}
 	return b.String()
 }
