@@ -242,7 +242,7 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 		rep := parseTests(output.data.String())
 		testFindings(r, rep, declared)
 		if c.rerunCommand != "" && declared == 0 && rep.rerunnable() {
-			c.rerun(parent, dir, scripts, r, rep, declared, &output)
+			c.rerun(parent, dir, scratch, scripts, r, rep, declared, &output)
 			r.Truncated = output.truncated
 		}
 	}

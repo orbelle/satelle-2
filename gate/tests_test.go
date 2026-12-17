@@ -79,7 +79,7 @@ func unitCheck(command, rerun string) check {
 func TestAC1AFailedTestThatPassesAloneIsAFlakeAndPasses(t *testing.T) {
 	dir := goModule(t)
 	r := factory.CheckResult{Gate: "unit"}
-	out := unitCheck("go test -count=1 ./flaky/...", rerunCommand).runCommand(t.Context(), dir, nil, &r)
+	out := unitCheck("go test -count=1 ./flaky/...", rerunCommand).runCommand(t.Context(), dir, "", nil, &r)
 	if r.Result != "pass" || r.Exit != 0 || len(r.Findings) != 1 {
 		t.Fatalf("AC1: %+v\n%s", r, out)
 	}
@@ -96,7 +96,7 @@ func TestAC1AFailedTestThatPassesAloneIsAFlakeAndPasses(t *testing.T) {
 func TestAC2ATestFailingAgainAloneRejectsWithItsName(t *testing.T) {
 	dir := goModule(t)
 	r := factory.CheckResult{Gate: "unit"}
-	out := unitCheck("go test -count=1 ./...", rerunCommand).runCommand(t.Context(), dir, nil, &r)
+	out := unitCheck("go test -count=1 ./...", rerunCommand).runCommand(t.Context(), dir, "", nil, &r)
 	if r.Result != "reject" || r.Exit != 1 {
 		t.Fatalf("AC2: %+v\n%s", r, out)
 	}
@@ -114,7 +114,7 @@ func TestAC2ATestFailingAgainAloneRejectsWithItsName(t *testing.T) {
 func TestAC3ARejectedCheckNamesEachFailedTestWithItsLastLines(t *testing.T) {
 	dir := goModule(t)
 	r := factory.CheckResult{Gate: "unit"}
-	out := unitCheck("go test -count=1 ./broken/...", "").runCommand(t.Context(), dir, nil, &r)
+	out := unitCheck("go test -count=1 ./broken/...", "").runCommand(t.Context(), dir, "", nil, &r)
 	if r.Result != "reject" || len(r.Findings) != 1 {
 		t.Fatalf("AC3: %+v\n%s", r, out)
 	}
@@ -248,7 +248,7 @@ func TestAC3VerboseOutputKeepsTheLinesBeforeTheFailHeader(t *testing.T) {
 func TestAC2DeclaredFindingsAreNotRerunAway(t *testing.T) {
 	dir := goModule(t)
 	r := factory.CheckResult{Gate: "unit"}
-	out := unitCheck("echo 'SATELLE-FINDING lint unused import'; go test -count=1 ./flaky/...", rerunCommand).runCommand(t.Context(), dir, nil, &r)
+	out := unitCheck("echo 'SATELLE-FINDING lint unused import'; go test -count=1 ./flaky/...", rerunCommand).runCommand(t.Context(), dir, "", nil, &r)
 	if r.Result != "reject" || len(r.Findings) != 2 || r.Findings[0].ID != "lint" || r.Findings[1].Test != "TestOnce/postgres/refresh_concurrent" {
 		t.Fatalf("AC2: %+v\n%s", r, out)
 	}
