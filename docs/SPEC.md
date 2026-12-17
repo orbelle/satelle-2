@@ -31,6 +31,7 @@ process item approved the same way (section 19). Formats, protocol, hook detail,
 23. [Cut-over from Satelle 1.x](#23-cut-over-from-satelle-1x)
 24. [Workspaces and integrations](#24-workspaces-and-integrations)
 25. [Landing through the forge's pull request](#25-landing-through-the-forges-pull-request)
+26. [After a landing: proof before done](#26-after-a-landing-proof-before-done)
 
 ## 1. Purpose and non-goals
 
@@ -111,6 +112,7 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 | Hold / fault | A stop on one item with station, obligation, evidence, role and recovery / the abnormality causing it. |
 | Escape | A person's recorded act switching a scope to observe because Satelle is wrong. Raises a correction. |
 | Request | A decision, approval or person action for the operator: the Andon cord, screened before a person sees it. |
+| Post-land station | A station after a landing: a command the driver runs, or a request for a person's act followed by a verify command. A story is done only when the last passes; a failure moves the candidate to a recovery station (26). |
 | Pack | A directory of substrate files (workflows, gates, skills, principles, agents) with a manifest and questions. |
 | Policy revision | The control repo commit whose .satelle/ governs. Changes only by applying a process item. |
 
@@ -1071,9 +1073,11 @@ integration-tests → release, composing the kernel actions:
   operator). The land command opens the release pull request candidate/<id> → main, the driver posts the reviewer's
   approval to it, and the land command merges it under branch protection as the landing identity, closing the story
   pull requests it carries. The kernel verifies that main contains the tested sha with its tree; if main moved, the
-  candidate is rebuilt. Items move to done. A member whose landing is forge-pr (25) runs no land command: its
-  candidates carry one story each, and the land action completes that story's pull request once the forge's policies
-  pass, recording the forge's merge commit as the landed revision (25.5).
+  candidate is rebuilt. Items move to done; when the train declares post-land stations they move to landed instead,
+  and to done only when the last post-land station passes (26). The lock passes at the landing (26.5). A member
+  whose landing is forge-pr (25) runs no land command: its candidates carry one story each, and the land action
+  completes that story's pull request once the forge's policies pass, recording the forge's merge commit as the landed
+  revision (25.5).
 
 A goal (release-train's goal workflow) holds objective text, required behaviours and coverage by item IDs. It closes
 only when each behaviour has a currently approved, landed, uncancelled covering item and an objective gate passed on a
@@ -2172,6 +2176,12 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     station completes the pull request with the forge's merge, one story per candidate. Satelle never pushes to a
     protected branch in this mode and never uses a bypass permission; a refused land holds the item with the forge's
     reason (25).
+27. **Proof before done** (2026-12-18, story sto_4fff65d5: "an owner whose stories are only finished when a deploy
+    proves them"): the stations after a landing are commands or requests for a person's act with a verify command; a
+    story waits at landed and is done only when the last passes; a failure routes the candidate to a recovery station
+    the workflow names (a person's decision, a follow-up story or a revert candidate), never to a silent done; the
+    train lock passes at the landing, at most unproven landed candidates are unfinished, and one candidate is in an
+    environment at a time (26).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
@@ -4985,3 +4995,287 @@ satelle-2, except the spike, which is a scratch repository's evidence.
 7. docs/stories-forge/07-votes.md: a reviewer's verdict cast as a forge vote by its review identity.
 8. docs/stories-forge/08-complete.md: landing by completing the pull request, the landed revision, the push guard and
    refusals held with the forge's reason.
+
+## 26. After a landing: proof before done
+
+Owner (story sto_4fff65d5, 2026-12-18): "an owner whose stories are only finished when a deploy proves them". The
+gap map for the first business factory (2026-12-18) found three things Satelle 2 cannot route that 1.x expresses: a
+story is recorded done before its post-land run; a failed post-land run holds the candidate and cannot return the
+story; and a person's act after landing (running a break-glass script with a one-time code) followed by a verify
+step has no form.
+
+This section defines the stations after a landing (26.2), what a failed one does (26.3), a person's act after the
+landing and its verify (26.4), and what the release train may start meanwhile, with the limit that keeps one
+environment from receiving two candidates at once (26.5). 26.6 lists the events and validate rules, and the stories
+that build it are in docs/stories-postland/, in build order at the end. It amends 14 and A.6, and leaves 22.1
+decision 5's settle = "upgrade" as written: an upgrade that rolls back becomes a failure of its station (26.3).
+
+**Today.** The land step records the landing and, in the same transaction, moves each selected story from its
+selection station (approved) to that station's next, done (factory/train.go, StepLanded); the candidate then moves to
+its own next station, the terminal or a post-land command station. A post-land station (action = "run") stands only
+on a train, only after land on the normal path, and takes no gates, return or extract (kernel/process_validate.go
+diagnoseRun); the driver runs the member's named command in the member checkout and records ran (the candidate moves
+on) or failed (factory.StepFailed counts a round; past its rounds the candidate is held, with the recovery "the
+candidate landed and its stories stay done; fix the cause, then satelle unpark to run the post-land command again",
+factory/train.go trainHold). So a deploy that fails leaves done stories behind it and a held candidate with no route.
+The train lock refuses a new candidate while an unfinished, unheld candidate of the member exists (factory.OpenTrain):
+the lock therefore covers the post-land stations, and a candidate held at one releases it, so the next candidate may
+land and run the same deploy over an environment whose last deploy failed. A request links to an item in flight and is
+raised by its lease holder or a person (factory/andon.go); no station raises one, the driver never does, and a person
+action needs a receipt to be answered. The release-train pack's release workflow ends in a publish run station;
+satelle-2-factory's release workflows end at land, and satelle-2-infra's deploy command is declared for people and run
+by no station, so a person runs it from the landed main (the factory constitution says so).
+
+**1.x.** id4me's delivery workflow holds a story at merged until main's CI run and its dev deploy pass (push-check),
+and only then moves it to done. Its infrastructure-breakglass workflow lands, then waits at apply for "the operator's
+break-glass run of the story's OTP script from main, recorded with executed on its Approvals card", then an executor
+verifies at verify, and a reviewer passes applied-review before done.
+
+### 26.1 Starting position, confirmed or corrected
+
+1. *A story is finished only when the steps after its landing pass.* **Confirmed, as a declaration:** a workflow says
+   which stations prove a landing; a story on a workflow that declares none is done at its landing, as today.
+2. *A failed deploy un-lands nothing.* **Confirmed:** the landed revision stays on main. What changes is that the
+   candidate moves to a recovery station the workflow names, and its stories are not done.
+3. *A person's act after landing is a request.* **Confirmed, with one precision:** the workflow raises it, not an
+   agent, so it is not screened (15.2 screens an agent's judgement that a person is needed; a station that names a
+   person-only act has already decided that), and the station passes only when a verify command confirms the act's
+   effect. The person's word is the receipt, never the proof.
+
+### 26.2 Post-land stations, and done only when the last passes
+
+**Where they stand.** A post-land station stands after a landing on the normal path: after the land station of a
+train (as today), or after the land or apply station of a story workflow that lands its own change (the substrate
+workflow: land, then apply). Each post-land station is one of two kinds, and nothing else may follow a landing:
+
+- **A command** (action = "run", built): the driver runs the member's declared command named by command, with the
+  land command's placeholders ({sha} is the landed revision) and environment, in the member checkout, as today.
+  Exit 0 passes; any other exit fails (26.3); a launch failure, a busy service or an unreachable hub is a wait, never
+  a failure (12.2).
+- **A request to a person** (action = "request", new): the driver raises a person-action request for an act only a
+  person can do, waits for its answer with a receipt, then runs the station's verify command; the station passes
+  only when verify exits 0 (26.4).
+
+Each post-land station names its recovery station (recover, 26.3) and may name an environment (26.5). It still takes
+no gates, return or extract, and no agent, task, skill or worktree: the landed revision is fixed and the driver acts.
+
+**The story's side: landed.** A story workflow selected by a train declares a station after its selection station,
+landed = { wait = "landed", return = "code", next = "done" }. At the landing the kernel moves each selected story
+from approved to landed, not to done. The story stays there, in flight and leased to no one, while its candidate runs
+its post-land stations. **A story is recorded done only when the last post-land station of its candidate passes:** in
+the transaction that records that pass, the kernel moves the candidate to its terminal and each of its stories from
+landed to done (the advance names the candidate, the station that passed last, the landed revision and the evidence
+of every post-land station), and only then records improvement.due (12.5); the follow-ups a review raised (12.1)
+are still raised at the landing. On a story workflow that lands its own change, the story itself stands at the post-land stations and is done when it
+reaches the terminal after the last. A candidate with no post-land station moves its stories through landed to done
+in the landing transaction, so a factory may declare landed before it declares any post-land station.
+
+A landed story or candidate is not cancelled: its revision is on main, and it ends only through its post-land
+stations or its recovery (26.3). status, tui and satelle
+show list a story at landed as "landed at REV, not proven: CANDIDATE at STATION", so a landing is never read as done.
+
+### 26.3 A failed post-land station: recovery
+
+**Rounds, then recovery.** A failed command or verify counts a round at its station, as today, and the next attempt
+runs at a later sweep. At its rounds-th failure (as today; rounds of 0 or 1: the first), or when an install
+declared settle = "upgrade" records driver.rolled-back (22.1 decision 5), or when a request expires (26.4), the kernel records
+postland.failed (station, landed revision, the command, its exit and the output blob of the last attempt, or the
+expiry) and moves the candidate to the station named by recover, a recovery station on the same workflow. **The landed
+revision stays landed** and nothing reverts it on its own. **The stories stay at landed, not done.** The candidate is
+never held for this: a hold is for a fault (12.3), and a failed deploy is a routed outcome. A recovery station names
+its route, and validate requires one; there is no default.
+
+    deploy-failed = { action = "recover", route = "decide", policy = "post-land-failure", next = "done" }
+
+- **route = "decide": a person's decision.** The kernel raises a decision request under the named policy (mode
+  decision), linked to the candidate, with the failure's output as evidence and options, each with its consequence:
+  retry (the candidate returns to the failed station and its rounds reset), follow-up and revert (the two routes
+  below, taken for this candidate). On a story workflow that lands its own change the options are retry and
+  follow-up; for a revert candidate's own failure they are retry and hold (below). It is forwarded without screening
+  (26.1). Until it is answered the candidate keeps its environments and its unproven place (26.5).
+- **route = "follow-up": a story to fix it.** The kernel raises one story, origin post-land, on the workflow the
+  station names (workflow, else the member's default_workflow), through the inbox: its text cites the candidate, the
+  station, the landed revision and the output's digest, and asks that the station pass. One follow-up is open per
+  member and station: a later failure at the same station while one is open links to it (postland.linked) and raises
+  none. The candidate then waits at the recovery station for proof by a later landing. **Proof is a later candidate's
+  finish, never one station:** when a later candidate of the same member passes its last post-land station (it
+  reaches its terminal through every post-land station, not through a recovery) and its landed revision contains
+  this one's (git merge-base --is-ancestor, the result recorded), the kernel moves this candidate to its next, which
+  validate requires to be the terminal, and its stories from landed to done in the same transaction as the later
+  candidate's own, each advance naming proved_by that candidate. Every candidate waiting at a follow-up recovery whose
+  landed revision the proving candidate contains is proved together, whichever station it failed. So a story is done
+  only once a revision containing it has passed every post-land station after the landing, the last included. On a
+  story workflow that lands its own change, the proof is a later story of the same member reaching its terminal
+  through every post-land station on a revision that contains this one's. While it waits the candidate holds no
+  environment and takes no unproven place (26.5), so the follow-up can land.
+- **route = "revert": a revert candidate.** The kernel opens a revert candidate on the same train workflow, carrying
+  no story: its one commit reverts the candidate's landed range (base..landed revision) on current main. It is
+  integration-tested, approved by a reviewer of another family and landed like any candidate. **Nothing lands before
+  it.** It opens even while a fresh candidate of the member is open and unlanded (the train lock passed at the
+  landing, 26.5): that candidate stops where it stands (driver.wait cause revert, naming the revert candidate, no
+  round) until the revert candidate has landed, and then, main having moved, rebuilds at its merge station on the new
+  main and is tested again (14). While a candidate of the member is at a revert recovery, no candidate of the member
+  lands but its revert candidate, whatever unproven allows; the reverted candidate keeps its unproven place and its
+  revert candidate lands in it (the two count as one). **Its environments pass to the revert.** In the transaction
+  that opens the revert candidate, each environment the reverted candidate holds passes to it (environment.left on
+  the one, environment.entered on the other), so no other candidate enters between the failed deploy and its revert,
+  and one candidate is in an environment at a time; an environment the revert candidate reaches that no candidate
+  holds it enters before any waiting candidate. When the revert candidate has passed its own last post-land station,
+  the kernel moves the reverted candidate to its next and returns its stories from landed to the landed station's
+  return station (code), each with the post-land output as its findings, approval revoked, and no round counted (the
+  failure is not attributed to one story). A revert candidate that fails a post-land station goes to that station's
+  recovery station but always takes the decide route there, under the policy the revert recovery station names (mode
+  decision), with the options retry and hold: hold holds the revert candidate as a fault with cause post-land (12.3),
+  keeping the environments, its unproven place and the bar on landings, so nothing lands until a person resolves it;
+  a failed revert is never another revert or a follow-up waiting on a landing that cannot happen. Revert is only for
+  a train: on a story workflow that lands its own change validate refuses it.
+
+Under no route is a story done unless every post-land station after its landing, the last included, passed on its
+landed revision or on a later revision that contains it, and every route is a recorded station move with the
+evidence. A recovery station counts rounds of its
+own only for decide (a decision answered retry and failing again comes back here; past rounds the candidate is held as
+a fault with cause post-land, 12.3, and its signature counts toward a correction, 12.4).
+
+### 26.4 A person's act after landing, and its verify
+
+    break-glass = { action = "request", policy = "break-glass", environment = "azure-prd",
+                    act = "Run scripts/breakglass/{candidate}.sh from main at {sha} with your one-time code.",
+                    receipt = "the run's id from the break-glass log", verify = "breakglass-verify",
+                    expires = "24h", rounds = 2, recover = "break-glass-failed", next = "done" }
+
+**The request.** When the candidate reaches a request station (and holds its environment, 26.5), the driver raises
+one request under the station's policy, whose mode must be person: linked to the candidate, its question the act text
+with the placeholders filled, the receipt it expects, the landed revision, the stories the candidate carries and the
+expiry. It is not screened (26.1) and counts toward no agent's open cap. The candidate waits at the station (wait
+cause andon, naming the request) and holds no lease. satelle status, tui and the web show it with its age and expiry.
+
+**The answer.** A person holding the policy's role answers it as any person request (15.4): done with a receipt, or
+decline with a reason. A receipt is evidence and never a secret: it names the run (an id, a log line, a URL), and the
+one-time code stays with the person; the act text says so. An agent cannot answer it (15.4). A decline routes the
+candidate to its recovery station at once, with the reason as evidence.
+
+**The verify.** After a done answer the driver runs the station's verify, a member's declared command, as a
+post-land command (26.2), with SATELLE_REQUEST, SATELLE_RECEIPT and SATELLE_ANSWERED_BY in its environment. It checks
+the act's effect, not the person's word: the break-glass verify reads the environment the script changed. Exit 0
+records postland.verified (request, receipt, output) and moves the candidate to its next. A failure counts a round and
+raises a new request citing the verify output ("the act did not take: ..."); past rounds the candidate goes to its
+recovery station (26.3).
+
+**Unanswered.** A request station requires expires. While the request is open the candidate keeps its environment
+and its unproven place (26.5), and its stories stay at landed. The stories behind it are not stopped: those not yet
+selected are selected, merged and integration-tested into the next candidate, which then waits at its land station
+while the unproven limit is full (driver.wait cause unproven, naming the candidate and the request, no round). At
+expiry the kernel records request.expired on the request (it can no longer be answered) and routes the candidate to
+its recovery station with the expiry as evidence. A decide recovery raises its decision as a new request, so an
+unanswered act becomes a person's decision, never a silent done.
+
+### 26.5 What the train starts meanwhile, and one candidate per environment
+
+**The train lock passes at the landing.** One candidate per member main (14) holds from select to land: main is what
+the lock protects, and once a candidate has landed main contains it. In the landing transaction the candidate leaves
+the lock, so the next candidate may be selected, merged on the new main and integration-tested while the landed one
+runs its post-land stations.
+
+**At most unproven landed candidates are unfinished.** The land station declares unproven (default 1): a candidate
+lands only while fewer than that many landed candidates of the member are unfinished; otherwise it waits at its land
+station (driver.wait cause unproven, no round), keeping its test evidence and its approval while main is unchanged.
+With the default, a landed candidate's post-land stations finish (or reach recovery) before the next lands. A
+candidate waiting at a follow-up recovery is not counted (it waits for a later landing, 26.3); one at a post-land
+station, a decide recovery or a request station, or held as a fault, is. A candidate at a revert recovery is counted,
+with its revert candidate in the same place, and while it is there no other candidate of the member lands (26.3).
+
+**One candidate in an environment at a time.** A post-land station may name an environment, a name the factory
+chooses (fly-satelle-dev, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
+member and environment, recorded as environment.entered and environment.left on the candidate: a candidate takes it
+when it reaches the first station naming the environment and keeps it until it leaves the last station naming it on
+its path, or reaches a follow-up recovery; at a revert recovery its environments pass to its revert candidate in one
+transaction (26.3). A candidate that reaches a station whose environment another
+candidate holds waits there (driver.wait cause environment, naming the holder, no round). Candidates enter an
+environment in landing order, so an older landing never deploys over a newer one, except that a revert candidate
+enters before any other (26.3). A held candidate, or one at a decide recovery or a request station, keeps its
+environment, and one at a revert recovery hands it to the revert, so an environment whose deploy failed receives no
+fresh candidate until the failure is decided or reverted. A station with no environment (a
+notification, a publish) takes no lock.
+
+The two limits are independent: unproven bounds how much landed work is unproven, and environments order deploys
+when unproven is raised above 1. Both are substrate; the kernel only enforces what the workflow declares.
+
+### 26.6 Events and validate
+
+Events: postland.failed, postland.verified, postland.linked and postland.proved (on the later candidate, naming the
+candidates it proved), environment.entered and environment.left, request.expired, and the advances from landed to done
+or to the return station, each naming the candidate and the evidence. Each is the hub's (22.5): agents record none.
+
+Validate (errors unless marked):
+- a post-land station (run or request) not after a landing on the normal path; nothing but a post-land station or the
+  terminal after a land or apply station (as today, extended to request and to story workflows);
+- a post-land station without recover, or whose recover names no recovery station of the workflow;
+- a recovery station without a route, whose next is not the terminal, with route revert on a workflow that is not a
+  train, or with route decide or revert without a policy of mode decision;
+- a request station without a policy of mode person, act, receipt, verify or expires, or whose verify is not a
+  command the member declares;
+- a train with post-land stations whose selected workflow's selection station is followed by anything but a
+  wait = "landed" station (the stories would be done before their proof); a landed station without a return station
+  that has a worktree, or whose next is not terminal;
+- advisory: a landed station on a workflow no train with post-land stations selects (it passes at the landing).
+
+The release-train pack's publish station and any factory's run station gain recover; until a factory adds it,
+validate reports the error and the policy is not applied (13), so no factory runs a post-land station with nowhere to
+go.
+
+### 26.7 Rejected
+
+- *Gates on a post-land station* (a check that passes or returns). There is nothing to return to: the revision has
+  landed. A command, a verify and a recovery route say the same without pretending the landing can be undone.
+- *Done at landing with a separate "deployed" flag.* Done is what flow, Kaizen and goals read (12.5, 14); a flag
+  beside it would leave every reader counting an unproven landing as finished.
+- *Reverting automatically on any failure.* A failed deploy is often the environment's, not the change's; the
+  workflow chooses revert, and decide lets a person weigh it.
+- *Holding the candidate as a fault* (today). A hold is for abnormal work and has one recovery, rerun; a failed
+  deploy is a normal outcome with three, and a hold released the train lock onto a broken environment.
+- *A post-land act as an agent's request.* The screener would rightly settle many of them, and the act is the
+  workflow's decision, made once in the station, not each time by an agent.
+- *Trusting the receipt.* A person can answer done by mistake; verify checks the effect.
+- *A one-time code in the receipt or the ledger.* The ledger is replicated and served to every bound principal.
+- *Holding the train lock until the post-land stations finish.* The next candidate's tests could not start, and a
+  long deploy or an unanswered act would stop all selection; unproven and environments bound what matters.
+- *Promotion between environments and schedules* (dev, then staging, then production on a timetable). Out of scope;
+  a later design builds on environments (26.8).
+
+### 26.8 Open questions, with recommendations
+
+1. **Which stories does a revert return to code?** Recommendation: all of the candidate's, with no round counted, as
+   26.3 says; the post-land stations do not isolate a culprit. Revisit if candidates grow beyond a handful.
+2. **A follow-up that never lands.** Recommendation: the follow-up is a story like any other and shows in flow's
+   stale list (12.5); the waiting candidate is listed with it. No timer moves either.
+3. **Promotion between environments.** Recommendation: a later design story; environments here are the lock it
+   needs, and a promotion is a post-land station of a later workflow naming the next environment.
+4. **Should decide offer retry when the failure was an expiry?** Recommendation: yes; retry raises the request again
+   with a new expiry.
+5. **unproven above 1 for satelle-2-infra.** Recommendation: keep 1 until environments are built and used.
+
+### 26.9 Stories, in build order
+
+docs/stories-postland/README.md gives the reasons and the preconditions. Each is one coding session in satelle-2 and
+one behaviour.
+
+1. docs/stories-postland/01-landed-before-done.md: stories wait at landed; done only when the candidate's last
+   post-land station passes; validate refuses a train whose stories would be done before their proof.
+2. docs/stories-postland/02-lock-passes-at-landing.md: the train lock passes at the landing; unproven bounds the
+   landed candidates that are unfinished, held ones included.
+3. docs/stories-postland/03-recovery-and-follow-up.md: a failure past rounds moves the candidate to its recovery
+   station with the output; route follow-up raises one follow-up story; a later candidate reaching its terminal
+   through every post-land station proves the earlier one.
+4. docs/stories-postland/04-revert-candidate.md: route revert opens a revert candidate that lands before any other;
+   once it has passed, the stories return to code.
+5. docs/stories-postland/05-recovery-decide.md: route decide raises the decision (retry, follow-up, revert; for a
+   failed revert, retry or hold), and the fault past the recovery's rounds.
+6. docs/stories-postland/06-environments.md: one candidate per member and environment, in landing order; a revert
+   takes over the failed candidate's environments.
+7. docs/stories-postland/07-post-land-request.md: action request raises a person-action request, the answer with a
+   receipt, a decline routes to recovery.
+8. docs/stories-postland/08-verify-after-answer.md: verify runs after the answer; a failure asks again within
+   rounds, then recovery.
+9. docs/stories-postland/09-unanswered-request.md: expires; an expired request routes to recovery.
+10. docs/stories-postland/10-story-workflow-post-land.md: post-land stations after a story workflow's own land or
+    apply act on the story.
