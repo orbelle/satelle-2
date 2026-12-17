@@ -185,8 +185,7 @@ func validSecret(secret, prefix string) bool {
 // new access and refresh token of the same grant. A token already rotated
 // revokes the whole grant (ErrRefreshReused); one unused for RefreshIdle is
 // refused and its grant revoked (ErrRefreshLapsed). Of concurrent
-// redemptions of one token, at most one rotates it, and within one Store
-// that one completes before a reuse can revoke its grant.
+// redemptions of one token, at most one rotates it.
 func (s *Store) Refresh(secret string) (TokenPair, error) {
 	if !validSecret(secret, RefreshPrefix) {
 		return TokenPair{}, ErrUnknownRefresh
