@@ -444,7 +444,7 @@ func TestServiceDoctor(t *testing.T) {
 	h := newServiceHost(t)
 	doctor := func() string {
 		var out bytes.Buffer
-		serviceDoctor(&out, h.control, "acme")
+		serviceDoctor(&out, h.control, "acme", false)
 		return out.String()
 	}
 	mustContain(t, "absent", doctor(), "service: "+acmeUnit+" absent (advisory")

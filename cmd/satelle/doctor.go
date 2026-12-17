@@ -78,7 +78,7 @@ func doctorCommand(args []string, g globals) error {
 	fmt.Println(ledgerEnforcement(dir, hubSettings.Hub, sessionsAccount()))
 	reportUpgrade(os.Stdout, repo, opts.Policy)
 	if cfg, err := readSettings(project); err == nil && cfg != nil {
-		serviceDoctor(os.Stdout, repo, cfg.Name)
+		serviceDoctor(os.Stdout, repo, cfg.Name, opts.Policy != nil && opts.Policy.Driver.ReloadsOn(kernel.ReloadBinary))
 	}
 	if opts.Policy != nil {
 		doctorHarnesses(context.Background(), os.Stdout, repo, opts.Policy, nil)

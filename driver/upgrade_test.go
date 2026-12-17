@@ -232,7 +232,7 @@ func TestAnUnprovenBuildExits75AndPingsTheWatchdogPerSweep_AC7(t *testing.T) {
 // NOTIFY_SOCKET (a no-op without one).
 func TestNotifySendsTheWatchdogPing_AC7(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "")
-	if err := notify("WATCHDOG=1"); err != nil {
+	if err := SdNotify("WATCHDOG=1"); err != nil {
 		t.Fatalf("without a socket: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "notify")
@@ -242,7 +242,7 @@ func TestNotifySendsTheWatchdogPing_AC7(t *testing.T) {
 	}
 	defer conn.Close()
 	t.Setenv("NOTIFY_SOCKET", path)
-	if err := notify("WATCHDOG=1"); err != nil {
+	if err := SdNotify("WATCHDOG=1"); err != nil {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 64)
