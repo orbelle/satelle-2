@@ -245,12 +245,16 @@ func (l obsLog) read(ops ...string) ([]ObsLine, error) {
 // needleOp is the bytes every line of operation op contains.
 func needleOp(op string) []byte { return []byte(`"op":` + strconv.Quote(op)) }
 
-// obsDir is the observation log's directory: under the file store's
-// directory. A store that is not the file store keeps hook observations in
-// the chain, as before the log (its own log is a later story).
 func (f *Factory) obsDir() string {
-	if fs, ok := f.ledger().(*FileStore); ok && fs.Dir != "" {
-		return filepath.Join(fs.Dir, "observations")
+	switch store := f.ledger().(type) {
+	case *FileStore:
+		if store.Dir != "" {
+			return filepath.Join(store.Dir, "observations")
+		}
+	case *SQLiteStore:
+		if store.Dir != "" {
+			return filepath.Join(store.Dir, "observations")
+		}
 	}
 	return ""
 }
@@ -288,16 +292,24 @@ func logged(op string, evidence []byte, item bool) bool {
 // ledger there, a retired local writer, or a joined replica (the same
 // checks the file store makes before a transaction).
 func (f *Factory) logReady() error {
-	fs, _ := f.ledger().(*FileStore)
-	if _, err := os.Stat(fs.path()); err != nil {
+	var dir, path string
+	switch store := f.ledger().(type) {
+	case *FileStore:
+		dir, path = store.Dir, store.path()
+	case *SQLiteStore:
+		dir, path = store.Dir, store.path()
+	default:
+		return errors.New("no observation log for this store")
+	}
+	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("no ledger to observe into: %w", err)
 	}
-	if target, err := (&Factory{Dir: fs.Dir}).RetiredTo(); err != nil {
+	if target, err := (&Factory{Dir: dir}).RetiredTo(); err != nil {
 		return err
 	} else if target != "" {
 		return fmt.Errorf("local writer retired to %s; join the hub", target)
 	}
-	if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("joined replica: submit the command to the hub")
 	}
 	return nil

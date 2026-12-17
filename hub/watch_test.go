@@ -53,7 +53,7 @@ type testHub struct {
 	server *httptest.Server
 }
 
-var stores = []string{"file", "mem"}
+var stores = []string{"file", "sqlite", "mem"}
 
 func newTestHub(t *testing.T, store string) *testHub {
 	t.Helper()
@@ -64,6 +64,19 @@ func newTestHub(t *testing.T, store string) *testHub {
 		if h.f, err = factory.InitOwned(h.dir, "test", factory.Owner{Name: "owner"}); err != nil {
 			t.Fatal(err)
 		}
+		h.other = func(t *testing.T, title string) { commitFromAnotherProcess(t, h.dir, title) }
+	case "sqlite":
+		created, err := factory.OpenSQLite(h.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = factory.InitOwnedIn(created, "test", factory.Owner{Name: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := created.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h.f = &factory.Factory{Dir: h.dir}
 		h.other = func(t *testing.T, title string) { commitFromAnotherProcess(t, h.dir, title) }
 	case "mem":
 		h.mem = storetest.NewMemStore()

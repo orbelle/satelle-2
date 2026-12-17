@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -166,26 +167,32 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		t.Fatalf("story fields: %+v", s.Items[first].Fields)
 	}
 
-	// Tampering with the recorded history stops every reader.
-	path := filepath.Join(project, "runtime", "state.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeLocked(path, bytes.Replace(data, []byte("Report lease"), []byte("Rewrote lease"), 1), 0600); err != nil {
-		t.Fatal(err)
-	}
+	runtime := filepath.Join(project, "runtime")
+	restore := tamperLedgerDB(t, runtime, func(db *sql.DB) error {
+		var state []byte
+		if err := db.QueryRow("SELECT state FROM head").Scan(&state); err != nil {
+			return err
+		}
+		_, err := db.Exec("UPDATE head SET state = ?", bytes.Replace(state, []byte("Report lease"), []byte("Rewrote lease"), 1))
+		return err
+	})
 	// Item fields are bound to the chain by store integrity (stage 4, SPEC
 	// 9.4): rewriting a title in the snapshot is refused like a rewritten event.
 	c.run(repo, false, "", "status", "--json")
 	c.run(repo, false, "+++\ntitle = \"After tampering\"\n+++\n", "story", "new", "-")
-	if err := writeLocked(path, bytes.Replace(data, []byte(`"Operation":"story.new"`), []byte(`"Operation":"story.gone"`), 1), 0600); err != nil {
-		t.Fatal(err)
-	}
+	restore()
+	restore = tamperLedgerDB(t, runtime, func(db *sql.DB) error {
+		var seq uint64
+		var canonical []byte
+		if err := db.QueryRow("SELECT seq, canonical FROM events WHERE op = 'story.new' ORDER BY seq LIMIT 1").Scan(&seq, &canonical); err != nil {
+			return err
+		}
+		_, err := db.Exec("UPDATE events SET op = 'story.gone', canonical = ? WHERE seq = ?",
+			bytes.Replace(canonical, []byte(`"op":"story.new"`), []byte(`"op":"story.gone"`), 1), seq)
+		return err
+	})
 	c.run(repo, false, "", "status", "--json")
-	if err := writeLocked(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	c.run(repo, true, "", "status", "--json")
 }
 

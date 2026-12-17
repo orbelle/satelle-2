@@ -233,6 +233,9 @@ func treeState(t *testing.T, times bool, roots ...string) map[string]string {
 			if err != nil {
 				return err
 			}
+			if strings.HasSuffix(p, "-shm") {
+				return nil
+			}
 			info, err := d.Info()
 			if err != nil {
 				return err

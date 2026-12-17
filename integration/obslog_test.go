@@ -33,7 +33,6 @@ func (c *claudeRepo) satelleCode(args ...string) (int, string) {
 }
 
 // sto_dc54c163 AC1, AC5, AC7: under an applied policy the claude hooks'
-// would_refuse go to the hub's observation log, not state.json; satelle
 // status --observe lists them by observation ID, satelle classify ID tp|fp
 // classifies one, and satelle doctor verifies the log against its anchors,
 // reporting a line changed after an anchor as tampered and exiting non-zero.
@@ -54,19 +53,19 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	c.satelle(nil, "policy", "apply", "main")
 	c.satelle(nil, "install", "--harness", "claude")
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
-	before, err := os.ReadFile(filepath.Join(runtime, "state.json"))
+	before, err := factory.ReadSnapshot(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"pre_write.json", "pre_edit_satelle.json"} {
 		c.shim("PreToolUse", f)
 	}
-	if after, _ := os.ReadFile(filepath.Join(runtime, "state.json")); !bytes.Equal(before, after) {
-		t.Fatal("hook observations rewrote state.json")
-	}
 	s, err := factory.ReadSnapshot(runtime)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.Sequence != before.Sequence || s.Events[s.Sequence-1].Hash != before.Events[before.Sequence-1].Hash {
+		t.Fatal("hook observations moved the ledger head")
 	}
 	lines, err := s.ObservationLines()
 	if err != nil || len(lines) != 2 || lines[0].Op != factory.OpWouldRefuse || lines[1].Op != factory.OpWouldRefuse {

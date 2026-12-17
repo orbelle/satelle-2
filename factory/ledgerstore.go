@@ -274,13 +274,26 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	return result, nil
 }
 
-// ledger is the store this factory writes through: Store, or the file
-// store at Dir.
 func (f *Factory) ledger() LedgerStore {
 	if f.Store != nil {
 		return f.Store
 	}
+	if hasSQLite(f.Dir) {
+		return openShared(f.Dir)
+	}
 	return &FileStore{Dir: f.Dir}
+}
+
+func openShared(dir string) LedgerStore {
+	s, err := sharedSQLite(dir)
+	if err != nil {
+		return failedStore{err}
+	}
+	return s
+}
+
+func moved(dir string) bool {
+	return hasSQLite(dir)
 }
 
 // read runs fn on the verified State at the head, under the file store's
@@ -300,7 +313,12 @@ func (f *Factory) read(fn func(*State) error) error {
 		return fn(s)
 	}
 	if fs, ok := f.ledger().(*FileStore); ok {
-		return lockDir(fs.Dir, false, func() error { return run(&heldFile{fs: fs}) })
+		return lockDir(fs.Dir, false, func() error {
+			if moved(fs.Dir) {
+				return run(openShared(fs.Dir))
+			}
+			return run(&heldFile{fs: fs})
+		})
 	}
 	return run(f.ledger())
 }
@@ -318,7 +336,7 @@ func (fs *FileStore) path() string { return filepath.Join(fs.Dir, "state.json") 
 // read returns the whole file; a schema 2 ledger is upgraded in memory
 // (sealed into a chain), which the next commit writes.
 func (fs *FileStore) read() (*State, error) {
-	s, err := ReadSnapshot(fs.Dir)
+	s, err := ReadStateFile(fs.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -391,16 +409,11 @@ func (fs *FileStore) Commit(expected Head, events []Event, state *State) error {
 // always done, and refuses a retired writer or a joined replica first.
 func (fs *FileStore) exclusive(fn func(LedgerStore) error) error {
 	return lockDir(fs.Dir, false, func() error {
-		f := &Factory{Dir: fs.Dir}
-		if target, err := f.RetiredTo(); err != nil {
+		if err := writable(fs.Dir); err != nil {
 			return err
-		} else if target != "" {
-			return fmt.Errorf("local writer retired to %s; join the hub", target)
 		}
-		// Joining never converts an old local ledger into another authority.
-		// Legacy callers must not write a shadow history beside a replica.
-		if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("joined replica: submit the command to the hub")
+		if moved(fs.Dir) {
+			return fn(openShared(fs.Dir))
 		}
 		return fn(&heldFile{fs: fs})
 	})

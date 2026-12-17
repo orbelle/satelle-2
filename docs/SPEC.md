@@ -245,7 +245,8 @@ drives the stories it takes to their terminal station; the hub is also the facto
 story can be revised until it is placed (22.6).
 
 **One hub writes.** Every factory has exactly one hub: satelle serve on the factory host (pool.NewHandler over
-factory.Factory, the store's flock and atomic rename as the transaction), or satelle.dev for a hosted factory
+factory.Factory; the runtime's ledger is runtime/ledger.db, SQLite, and each command is a compare-and-append on its
+head row under the store's flock, 22.4 decision 6), or satelle.dev for a hosted factory
 (the same /v1 protocol; there the ledger is in Postgres and each command is a compare-and-append on the factory
 head, 22.4). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
@@ -2476,9 +2477,10 @@ machine reach every machine's subscribers (internal/ledger/subscribe.go). Bodies
 table indexes (project, item, name, sha256, size), and the bytes are in a content-addressed store, a filesystem for
 development or S3-compatible Tigris when SATELLE_SERVER_BLOB_BUCKET is set, keyed <sha[:2]>/<sha> (internal/blob).
 
-**What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
-(the factory-wide hash chain and the state at its head, rewritten by atomic rename under the flock on /data/authority/lock),
-blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/ (docs/HOSTING.md). That pins the server to
+**What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve did until 2026-12-16:
+/data/authority/state.json (the factory-wide hash chain and the state at its head, rewritten by atomic rename under the
+flock on /data/authority/lock), blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/
+(docs/HOSTING.md). satelle serve's runtime now keeps its ledger in SQLite (decision 6). That pins the server to
 one machine and one volume, and the volume is the only copy between snapshots. sto_55ac0cc2 moves the sign-in records to
 Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volume.
 
@@ -2559,8 +2561,39 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    the volume, and the server is stateless: it can run more than one machine and be replaced without a volume. The
    volume keeps only what an import read (/data/authority/ and /data/auth/), read-only, as evidence until the owner
    removes it (a Level 0 act, after 30 days), and may hold a disposable read cache of blobs (/data/cache/). Without those
-   settings satelle-dev keeps today's volume layout, unchanged, for self-hosting; satelle serve's local hub stays a file
-   store.
+   settings satelle-dev keeps today's volume layout, unchanged, for self-hosting (/data/authority/state.json; no
+   import runs there, stories self-18 and self-20 own that move).
+
+   **Amended 2026-12-16: satelle serve's local hub keeps its ledger in SQLite.** Every write to state.json read,
+   verified and rewrote the whole history (this factory's ledger was 5.4 MB and 6,402 events after a day and a half,
+   growing about 4 MB a day, against hub seed's 32 MiB limit), so the cost of a command grew with the factory's age. A
+   factory runtime (.satelle/runtime, satelle.toml beside it) keeps runtime/ledger.db, opened through modernc.org/sqlite
+   (pure Go, so satelle still builds with CGO_ENABLED=0 for every platform it ships) in WAL mode with synchronous FULL
+   and a busy timeout, behind the store interface of decision 2 (factory/sqlitestore.go). It holds the same three
+   things as hub_events, hub_heads and hub_factories, for one factory:
+   - events: seq primary key, hash UNIQUE, prev UNIQUE, at, actor, actor kind, session, host, op, item, station, epoch
+     and the canonical event bytes (the record the hash covers; the other columns are an index checked against them).
+   - head: one row, the head's sequence and hash and the sealed state without its events.
+   - meta: the hub ID, the ledger schema and the last sequence verified.
+
+   A command is a compare-and-append in one transaction: BEGIN IMMEDIATE, the new events inserted after the loaded
+   head, and the head row moved by an UPDATE that names the expected sequence and hash and must touch one row;
+   otherwise the transaction rolls back with the stale-head error and the command runs again on the new head (decision
+   2). The flock on runtime/lock is still taken for a whole transaction, as before; the head compare is the guarantee.
+   Triggers keep the record append-only as decision 4 asks: no UPDATE or DELETE of an event, no event that does not
+   continue the chain, no change of the head but a move to a higher sequence whose event exists. An open verifies the
+   events from meta's last verified sequence to the head and the head row's seal and head binding, and refuses the
+   ledger naming the first bad sequence; every transaction still loads and verifies the whole chain, as on the file
+   store, until ledger-04 narrows what a reader decodes. satelle init creates ledger.db; the first satelle command on a
+   runtime holding only state.json imports it under the store lock, every event and the sealed state in one transaction
+   into a database that becomes ledger.db only once committed, checks that the imported head equals the file's, renames
+   state.json to state.json.migrated and prints one line naming the head it moved. A runtime holding both refuses to
+   start, naming both heads, unless state.json's chain is a prefix of ledger.db's (same hub ID, same hash at
+   state.json's head sequence); then ledger.db is used and state.json is reported stale. satelle hub seed renders
+   state.json from ledger.db for the seed archive, which the seed import accepts unchanged, and satelle doctor reports
+   the store kind, the database size, the head and the last verified sequence. Rejected: mattn/go-sqlite3 (needs cgo);
+   an append-only events file beside state.json (appendix D's first plan: no transaction across the events and the
+   state, and no SQL to check them).
 7. **One move per store, each verified.** Started with the database and bucket settings and a volume holding a ledger,
    satelle-dev refuses to start unless given --import-ledger. The import first uploads every blob to the bucket
    (verified as in decision 5), then in one Postgres transaction inserts the factory row, the events in order, the blob
