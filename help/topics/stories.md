@@ -115,6 +115,20 @@ story's labels stay at the hub, so on a replica --tag and --category match activ
 builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline, --all says
 the hub is unreachable and exits 1.
 
+TAGS AND PRIORITY: tags group, search and order work (epic:NAME, sprint:NAME, depends:ID, priority:high). They
+are set at raise and change after it, outside a lease, by role orchestrator or operator (or the owner):
+
+    satelle story tag ITEM --add epic:ledger priority:high --rm sprint:1
+
+The ledger records one story.tag event naming the tags added and removed, the resulting set and who ran it; the
+title, description and acceptance criteria do not change. A tag that is not a plain name, or that the kind's
+shape does not list, is refused and nothing is recorded; so is a story that is done or cancelled, a change that
+changes nothing, and any run inside an agent session's lease (SATELLE_ITEM set, a lease credential, or an agent
+principal holding a live lease): a session does not reorder the queue. satelle serve claims queued stories by
+priority, then age: priority:urgent, priority:high, no priority tag, priority:low, and the oldest raised first
+within each. satelle story list --tag epic:NAME lists exactly the stories carrying that tag; --json rows carry
+every tag.
+
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
     +++
