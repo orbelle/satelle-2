@@ -515,6 +515,11 @@ Read
                                                    --tag must be carried; the same rows the web's story
                                                    list shows; on a replica --tag and --category match
                                                    active stories, and --all lists from the hub's full fold
+    satelle story tag ITEM [--add TAG...] [--rm TAG...]
+                                                   role orchestrator or operator, outside a lease: changes an
+                                                   open story's tags (one story.tag event naming what was added
+                                                   and removed); a tag the story shape refuses, a done or
+                                                   cancelled story, or an agent session's lease is refused
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
