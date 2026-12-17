@@ -571,7 +571,7 @@ func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
 	t.Parallel()
 	c := newClaudeRepo(t)
-	c.commitPolicy("name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:me/demo.git\"\n[members.self.commands]\ntest = \"go test ./...\"\n")
+	c.commitPolicy("name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:me/demo.git\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n")
 	c.satelle(nil, "policy", "apply", "main")
 	installed := c.satelle(nil, "install", "--harness", "claude")
 	if !strings.Contains(installed, "claude --settings ") {

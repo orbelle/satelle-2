@@ -61,9 +61,12 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
 func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
-	out := map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents), "sandbox": host.block()}
-	out["permissions"] = map[string]any{"deny": toAny(append(slices.Clone(rules.Deny), host.readDeny()...))}
-	return marshal(out)
+	return marshal(map[string]any{
+		"autoMode":    rules.AutoMode,
+		"hooks":       handlers(AppliedEvents),
+		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, host.readDeny()))},
+		"sandbox":     host.block(),
+	})
 }
 
 func hostSandbox(root string) (SandboxRules, error) {

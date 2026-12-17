@@ -48,7 +48,7 @@ var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "s
 	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", factory.OpLaunch, factory.OpRunState,
 	"lease.orphan", "replica.diverged", "request.ask", "request.answer", "fault.record", "item.land",
 	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
-	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
+	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpContainment, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
 	"policy.apply"}
 
 var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", factory.OpSelected,

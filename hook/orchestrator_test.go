@@ -181,8 +181,13 @@ func TestAC11OrchestratorAndWorkerShareOneNeverList(t *testing.T) {
 	if !slices.Equal(orch.AutoMode.HardDeny, worker.AutoMode.HardDeny) {
 		t.Fatalf("hard_deny differs:\n%q\n%q", orch.AutoMode.HardDeny, worker.AutoMode.HardDeny)
 	}
-	if !slices.Equal(orch.Permissions.Deny, worker.Permissions.Deny) || !slices.Equal(orch.Permissions.Deny, kernel.NeverDeny) {
+	if !slices.Equal(orch.Permissions.Deny, worker.Permissions.Deny) || !slices.Equal(orch.Permissions.Deny[:len(kernel.NeverDeny)], kernel.NeverDeny) {
 		t.Fatalf("permissions deny differs:\n%q\n%q", orch.Permissions.Deny, worker.Permissions.Deny)
+	}
+	for _, rule := range orch.Permissions.Deny[len(kernel.NeverDeny):] {
+		if !strings.HasPrefix(rule, "Read(//") || !strings.Contains(rule, "/.satelle/runtime/") {
+			t.Fatalf("beyond the never-list, permissions deny holds only the runtime's credentials: %q", rule)
+		}
 	}
 	if !slices.Equal(orch.AutoMode.HardDeny, append([]string{"$defaults"}, kernel.NeverProse...)) {
 		t.Fatalf("hard_deny is not the kernel's never-list: %q", orch.AutoMode.HardDeny)
