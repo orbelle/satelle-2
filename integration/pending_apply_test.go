@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -234,5 +235,55 @@ func TestAC4AnOverduePendingApplyRaisesOneAndonAndAnOwnerCancelsIt(t *testing.T)
 	}
 	if out := c.expect(0, x.repo, "status"); strings.Contains(out, "policy apply pending") {
 		t.Fatalf("status after cancel:\n%s", out)
+	}
+}
+
+func TestAC4APendingApplyThatClearsPastItsLimitAppliesWithNoAndon(t *testing.T) {
+	x := pendingRepo(t)
+	c := newCLI(t)
+	stuck := x.presentOnly("stuck")
+	v2 := x.commitPolicy("policy v2", map[string]string{".satelle/gates.toml": strings.Replace(pendingGates, "5m", "6m", 1)})
+	c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	if err := x.f.Park("bob", stuck, "later"); err != nil {
+		t.Fatal(err)
+	}
+	x.f.Clock = func() time.Time { return time.Now().Add(31 * time.Minute) }
+	x.sweep()
+	s := x.state()
+	if s.Policy.Revision != v2 || s.Pending != nil {
+		t.Fatalf("policy %s pending %+v\n%s", s.Policy.Revision, s.Pending, x.log)
+	}
+	for _, e := range s.Events {
+		if strings.HasPrefix(e.Operation, "andon.") {
+			t.Fatalf("an andon for a pending apply with nothing in its way: %+v\n%s", e, x.log)
+		}
+	}
+}
+
+func TestAC2APendingApplyWhoseSourceFailsKeepsWaiting(t *testing.T) {
+	x := pendingRepo(t)
+	c := newCLI(t)
+	stuck := x.presentOnly("stuck")
+	v1 := x.state().Policy.Revision
+	v2 := x.commitPolicy("policy v2", map[string]string{".satelle/gates.toml": strings.Replace(pendingGates, "5m", "6m", 1)})
+	c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	if err := x.f.Park("bob", stuck, "later"); err != nil {
+		t.Fatal(err)
+	}
+	working := x.d.ApplySource
+	x.d.ApplySource = func(string) factory.PolicySource {
+		return func(kernel.Authority, string) (kernel.Process, string, error) {
+			return kernel.Process{}, "", errors.New("fetch failed")
+		}
+	}
+	x.sweep()
+	s := x.state()
+	if s.Pending == nil || s.Pending.Revision != v2 || s.Policy.Revision != v1 || !strings.Contains(x.log.String(), "keeps waiting: fetch failed") {
+		t.Fatalf("a failed source dropped the pending apply: pending %+v policy %s\n%s", s.Pending, s.Policy.Revision, x.log)
+	}
+	x.d.ApplySource = working
+	x.sweep()
+	if s = x.state(); s.Policy.Revision != v2 || s.Pending != nil {
+		t.Fatalf("policy %s pending %+v once the source reads\n%s", s.Policy.Revision, s.Pending, x.log)
 	}
 }

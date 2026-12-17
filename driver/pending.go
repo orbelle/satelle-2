@@ -19,13 +19,13 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	}
 	p := s.Pending
 	blockers := s.ApplyBlockers()
-	if wrote, err := f.RecordApplyOverdue(p.Seq, pol.Driver.ApplyLimit()); err != nil {
-		d.logf("policy %s: pending apply andon: %v", short(p.Revision), err)
-	} else if wrote {
-		d.logf("policy %s: andon: the pending apply has waited %s, past its limit of %s, for %s; it keeps waiting (an owner may cancel it: satelle policy apply --cancel)",
-			short(p.Revision), p.Waited(f.Now()), pol.Driver.ApplyLimit(), cmpOrList(blockers, "the driver's reviews"))
-	}
 	if len(blockers) != 0 || d.reviews() != 0 {
+		if wrote, err := f.RecordApplyOverdue(p.Seq, pol.Driver.ApplyLimit()); err != nil {
+			d.logf("policy %s: pending apply andon: %v", short(p.Revision), err)
+		} else if wrote {
+			d.logf("policy %s: andon: the pending apply has waited %s, past its limit of %s, for %s; it keeps waiting (an owner may cancel it: satelle policy apply --cancel)",
+				short(p.Revision), p.Waited(f.Now()), pol.Driver.ApplyLimit(), cmpOrList(blockers, "the driver's reviews"))
+		}
 		return false
 	}
 	if d.ApplySource == nil {
@@ -33,6 +33,10 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		return false
 	}
 	rep, err := f.ApplyPending(d.ApplySource(p.Revision))
+	if err != nil && !errors.Is(err, factory.ErrPendingRefused) {
+		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
+		return false
+	}
 	if err != nil {
 		why := "refused: " + err.Error()
 		if errors.Is(err, factory.ErrPolicyUnchanged) {

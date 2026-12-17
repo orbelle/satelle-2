@@ -405,7 +405,8 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 
 func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource, fromPending bool) (ApplyReport, error) {
 	var rep ApplyReport
-	err := f.update(func(s *State) error {
+	waits := false
+	apply := func(s *State) error {
 		rep = ApplyReport{}
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
@@ -487,6 +488,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		proc, rev, err := load(auth, control)
 		if err != nil {
+			waits = true
 			return err
 		}
 		if !commitShape.MatchString(rev) {
@@ -528,6 +530,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		if fromPending {
 			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+				waits = true
 				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
 			}
 		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
@@ -636,6 +639,14 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		return nil
+	}
+	err := f.update(func(s *State) error {
+		waits = false
+		err := apply(s)
+		if err != nil && fromPending && !waits && !errors.Is(err, ErrNoPendingApply) {
+			return pendingRefusedError{err}
+		}
+		return err
 	})
 	if errors.Is(err, errUnchanged) {
 		err = nil

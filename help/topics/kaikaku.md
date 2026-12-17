@@ -42,7 +42,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
   blocks the apply; it is re-presented under the applied policy when unparked or recovered. satelle status and
   satelle show print the pending revision and the stories in the way. Past [driver] apply_wait (default 30m) the
   driver records one andon.apply_overdue naming them and keeps waiting; an owner withdraws the pending apply with
-  satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume.
+  satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A source that cannot
+  be read, or a story still in the way when the driver tries, leaves it pending for the next sweep; only a
+  revision the apply refuses (or one already applied) drops it, with the reason.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:

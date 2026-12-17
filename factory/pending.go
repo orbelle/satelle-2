@@ -19,6 +19,16 @@ var ErrNoPendingApply = errors.New("no policy apply is pending")
 
 var ErrApplyPending = errors.New("a policy apply is pending")
 
+var ErrPendingRefused = errors.New("the pending policy apply is refused")
+
+type pendingRefusedError struct{ err error }
+
+func (e pendingRefusedError) Error() string { return e.err.Error() }
+
+func (e pendingRefusedError) Unwrap() error { return e.err }
+
+func (pendingRefusedError) Is(target error) bool { return target == ErrPendingRefused }
+
 type PendingApply struct {
 	Revision string
 	Branch   string

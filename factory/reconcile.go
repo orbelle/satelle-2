@@ -334,8 +334,9 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 			return nil
 		}
 		it.CheckWait = nil
+		here := it.Git.Presented != nil && it.Git.Presented.Station == it.Station
 		np := s.represent(it, p)
-		if flow.Stations[it.Station].Worktree {
+		if flow.Stations[it.Station].Worktree || here {
 			it.Git.Presented = &np
 		}
 		return nil

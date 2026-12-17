@@ -68,9 +68,14 @@ func (x *pendingFixture) state() *State {
 }
 
 func (x *pendingFixture) present(title string) string {
+	x.t.Helper()
+	return x.presentOn(title, "delivery")
+}
+
+func (x *pendingFixture) presentOn(title, workflow string) string {
 	t := x.t
 	t.Helper()
-	r, err := x.f.NewStory("bob", StoryFile{Title: title, Workflow: "delivery"})
+	r, err := x.f.NewStory("bob", StoryFile{Title: title, Workflow: workflow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +309,81 @@ func TestAC5AParkedPresentationDoesNotBlockTheApplyAndIsRepresentedWhenUnparked(
 	x.pass(parked, tipC)
 	if it := x.state().Items[parked]; it.Station != "done" {
 		t.Fatalf("%s at %s", parked, it.Station)
+	}
+}
+
+func TestAC5AParkedPresentationAtAGatedRebaseStationIsRepresentedForItsGates(t *testing.T) {
+	rebased := kernel.Flow{Name: "rebased", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{
+			"code":   {Role: "developer", Agent: "claude", Worktree: true, Gates: []string{"inside"}, Failure: "code", Rounds: 3, Next: "update"},
+			"update": {Action: "rebase", Gates: []string{"inside"}, Next: "done"},
+			"done":   {Terminal: true},
+		}}
+	x := newPendingFixture(t, rebased)
+	id := x.presentOn("rebased", "rebased")
+	x.pass(id, polA)
+	before := x.state()
+	if it := before.Items[id]; it.Station != "update" {
+		t.Fatalf("%s at %s", id, it.Station)
+	}
+	if err := x.f.RecordRebase(before, id, Rebase{Station: "update", From: tipB, Main: polA, Revision: tipB, Base: polA}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.Park("bob", id, "later"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.apply(tipC, false); err != nil {
+		t.Fatalf("a parked presentation blocked the apply: %v", err)
+	}
+	if err := x.f.Unpark("bob", id, "now"); err != nil {
+		t.Fatal(err)
+	}
+	s := x.state()
+	prior := func(string) (PolicyDefs, error) { return PolicyDefs{}, errors.New("not read") }
+	r, ok, err := PlanReconcile(s, id, s.Policy.Defs(), prior)
+	if err != nil || !ok || r.To != "" || r.Station != "update" || r.Policy != tipC {
+		t.Fatalf("plan: %+v %v %v", r, ok, err)
+	}
+	if err := x.f.RecordReconcile(s, r); err != nil {
+		t.Fatal(err)
+	}
+	s = x.state()
+	if p, ok := s.PresentedRevision(id); !ok || p.Policy != tipC || p.Station != "update" {
+		t.Fatalf("re-presented: %+v %v", p, ok)
+	}
+	if g := s.Items[id].Git.Presented; g == nil || g.Policy != tipC || g.Station != "update" {
+		t.Fatalf("the presentation its gates check: %+v", g)
+	}
+	if _, ok, err := PlanReconcile(s, id, s.Policy.Defs(), prior); ok || err != nil {
+		t.Fatalf("reconciled twice: %v %v", ok, err)
+	}
+	x.pass(id, tipC)
+	if it := x.state().Items[id]; it.Station != "done" {
+		t.Fatalf("%s at %s after its gates under %s", id, it.Station, tipC)
+	}
+}
+
+func TestAC2APendingApplyStillInTheWayOrUnreadableIsNotRefused(t *testing.T) {
+	x := newPendingFixture(t)
+	id := x.present("waiting")
+	if _, err := x.apply(tipC, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.ApplyPending(source(x.proc, tipC, nil)); err == nil || errors.Is(err, ErrPendingRefused) || !strings.Contains(err.Error(), id) {
+		t.Fatalf("a pending apply still in the way: %v", err)
+	}
+	x.pass(id, polA)
+	unreadable := func(kernel.Authority, string) (kernel.Process, string, error) {
+		return kernel.Process{}, "", errors.New("fetch failed")
+	}
+	if _, err := x.f.ApplyPending(unreadable); err == nil || errors.Is(err, ErrPendingRefused) {
+		t.Fatalf("an unreadable source: %v", err)
+	}
+	if _, err := x.f.ApplyPending(source(x.proc, tipB, nil)); !errors.Is(err, ErrPendingRefused) {
+		t.Fatalf("a source resolving another revision: %v", err)
+	}
+	if s := x.state(); s.Pending == nil || s.Policy.Revision != polA {
+		t.Fatalf("pending %+v policy %s", s.Pending, s.Policy.Revision)
 	}
 }
 
