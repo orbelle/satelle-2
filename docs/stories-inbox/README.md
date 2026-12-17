@@ -47,6 +47,10 @@ the design story, sto_9a4e48e7). The design supersedes sto_0e79cc49 (inbox-01), 
 The cut-over from 1.x (SPEC 23.5) adds v1.origin and v1.hooks to the checks a host must pass before it takes work
 (02 carries them, from docs/stories-cutover/01), and 10's owner's run shows nuc-agents passing every v1 check.
 
+Integrations (SPEC 24, docs/stories-integrations/) submit stories into this inbox as a non-person integration
+principal, parked by default, and record source notes; before 03 and 09 are raised, edit hub-03b AC 5 and hub-09
+AC 1 and 3 as SPEC 24.14 says.
+
 ## Open questions
 
 SPEC 22.6 lists them with recommendations: what "factory" names in the owner's sentence, one registration per factory
