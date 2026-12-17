@@ -56,6 +56,7 @@ type Reply struct {
 	Protocol int `json:"protocol"`
 	Position
 	Principal string         `json:"principal"`
+	Integrity string         `json:"integrity,omitempty"`
 	State     *factory.State `json:"state,omitempty"`
 	Events    []Event        `json:"events,omitempty"`
 	Prev      string         `json:"prev,omitempty"`

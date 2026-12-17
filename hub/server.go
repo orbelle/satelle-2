@@ -101,7 +101,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rep.Position, rep.Principal = At(s), actor
+	rep.Position, rep.Integrity, rep.Principal = At(s), s.Integrity, actor
 	w.Header().Set("Satelle-Hub", s.HubID)
 	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
 		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
@@ -140,7 +140,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return
 				}
-				rep.Position = At(s)
+				rep.Position, rep.Integrity = At(s), s.Integrity
 			}
 		}
 		if after > s.Sequence {
@@ -254,7 +254,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, err.Error())
 			return
 		}
-		rep.Position, rep.Result = At(s), &result
+		rep.Position, rep.Integrity, rep.Result = At(s), s.Integrity, &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
 		switch r.Method {

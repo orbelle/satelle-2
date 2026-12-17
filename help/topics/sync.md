@@ -46,6 +46,18 @@ in at that page in any browser, enters the code and approves. A person approves 
 --as); only an owner approves an agent principal; nobody approves another person. The device grant is the
 hubs.toml entry of kind device for that principal, beside any other entry on the machine.
 
+Only the hub writes. A joined checkout sends every write to the hub over /v1, and the local store refuses a
+write beside a replica, or where hub.local.toml names a hub ("joined replica"). The replica is a verified copy:
+rewriting its events or snapshot, even with recomputed hashes, changes nothing at the hub, and the next pull
+finds the chain, or the hub's integrity digest at the same head, differs and quarantines the replica; commands
+are refused until a person runs satelle pull --reset. satelle-dev keeps the ledger in Postgres: only satelle-dev
+holds the database role, it reads SATELLE_DEV_DATABASE_URL from its environment alone, and no /v1 reply, log
+line or error carries it. A local file hub is honoured, not enforced: state.json is as writable as the OS user's
+other files, and a rewrite with a recomputed integrity digest is accepted. satelle doctor says which applies:
+"transitions attributable, not enforced: the ledger is writable by the agents' OS user" while sessions run as the
+user that owns runtime/ (today, the user satelle serve runs as), and "transitions enforced" only with the hub
+elsewhere and sessions run as a separate OS user.
+
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive
 the replica and outbox, never merge them. See docs/HOSTING.md for setup and recovery.

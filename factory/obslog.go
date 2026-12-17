@@ -297,10 +297,7 @@ func (f *Factory) logReady() error {
 	} else if target != "" {
 		return fmt.Errorf("local writer retired to %s; join the hub", target)
 	}
-	if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("joined replica: submit the command to the hub")
-	}
-	return nil
+	return refuseJoined(fs.Dir)
 }
 
 // obsLine attributes an observation to actor and this factory's origin.
