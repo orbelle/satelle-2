@@ -116,6 +116,7 @@ type Driver struct {
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
 	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
+	revision      string
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
@@ -197,6 +198,10 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
+				d.Reload.revision = d.appliedRevision()
+				if d.Reload.OnHold == nil {
+					d.Reload.OnHold = d.recordReloadHold
+				}
 				if d.window() == nil {
 					d.selfUpdate(run)
 				}
@@ -446,6 +451,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.setAppliedRevision(s.Policy.Revision)
 	d.dropFinishedStoryFiles(s)
 	// A drain or a stop may arrive at any point of the sweep: every place
 	// that starts work (the item loop, a dispatch, a review, the train
