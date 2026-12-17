@@ -123,11 +123,12 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe  string
-	Member string
-	Item   string
-	Budget time.Duration
-	Update func() string
+	Probe     string
+	Principal string
+	Member    string
+	Item      string
+	Budget    time.Duration
+	Update    func() string
 }
 
 // Launch is a launched session's identity.
@@ -249,6 +250,7 @@ type session struct {
 	Files                       []string
 	ContextSent                 bool
 	LastStory                   string
+	Principal                   string `json:",omitempty"`
 	Recorded                    bool
 	Gap                         string `json:",omitempty"`
 }
@@ -314,7 +316,7 @@ func (h *handler) open() (*session, error) {
 		return s, err
 	}
 	s = &session{Harness: "claude", Session: h.in.SessionID, Host: h.Host, Cwd: h.in.Cwd, Source: h.in.Source,
-		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp()}
+		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp(), Principal: h.Principal}
 	return s, nil
 }
 
@@ -651,6 +653,7 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+			line("%s", h.principalLine(state))
 		}
 	}
 	if full {
@@ -663,6 +666,17 @@ func (h *handler) context(full bool) string {
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
 	return b.String()
+}
+
+func (h *handler) principalLine(state *factory.State) string {
+	p, declared := state.Authority[h.Principal]
+	switch {
+	case h.Principal == "":
+		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role."
+	case !declared || p.Person:
+		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until the owner declares it.", h.Principal)
+	}
+	return fmt.Sprintf("Outside a lease this session acts as agent principal %s (roles %s): the ledger records its commands as %s.", h.Principal, strings.Join(p.Roles, ", "), h.Principal)
 }
 
 const constitutionBudget = 3 * time.Second

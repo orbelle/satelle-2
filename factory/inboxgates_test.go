@@ -181,3 +181,28 @@ func TestInboxReturnAC4ApplyGivingTheKindAWorkflowRunsTheStartGates(t *testing.T
 		t.Fatalf("apply placed or ignored a story failing its start gates: %+v", it)
 	}
 }
+
+func TestAC1OrchestratorResumesAStoryHeldInTheInboxRecordedAsItself(t *testing.T) {
+	f := gatedInbox(t, kernel.Enforce, 1)
+	grantPrincipal(t, f, "orc", kernel.Principal{Roles: []string{OrchestratorRole}})
+	grantPrincipal(t, f, "dev", kernel.Principal{Roles: []string{IntakeRole}})
+	r, err := f.NewStory("bob", inboxStory(t, badCriterion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := mustState(t, f).Items[r.ID]; !it.HeldInInbox() {
+		t.Fatalf("spent rounds did not hold the story in the inbox: %+v", it)
+	}
+	err = f.Resume("dev", r.ID, Resume{Why: "fixed"})
+	if !errors.Is(err, ErrResume) || !strings.Contains(err.Error(), "role orchestrator") {
+		t.Fatalf("resume by an agent without role orchestrator: %v", err)
+	}
+	if err := f.Resume("orc", r.ID, Resume{Why: "the author has the fix"}); err != nil {
+		t.Fatal(err)
+	}
+	s := mustState(t, f)
+	resumes := subjectEvents(s, OpResume, r.ID)
+	if it := s.Items[r.ID]; it.Hold != nil || len(resumes) != 1 || resumes[0].Actor != "orc" || resumes[0].ActorKind != "agent" {
+		t.Fatalf("resume by the orchestrator: %+v %+v", it, resumes)
+	}
+}

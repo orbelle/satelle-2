@@ -17,6 +17,9 @@ func TestMain(m *testing.M) { os.Exit(runGuarded(m)) }
 func runGuarded(m *testing.M) int {
 	os.Unsetenv("XDG_RUNTIME_DIR")
 	os.Unsetenv("DBUS_SESSION_BUS_ADDRESS")
+	for _, marker := range agentSessionMarkers {
+		os.Unsetenv(marker)
+	}
 	dir, err := os.MkdirTemp("", "satelle-guard-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -620,5 +621,38 @@ func TestParallelStopAndSessionEndKeepOneRecord(t *testing.T) {
 	var s session
 	if err := json.Unmarshal([]byte(mustRead(t, (&handler{Env: r.env}).sessionPath("s1"))), &s); err != nil || !s.Recorded {
 		t.Fatalf("Recorded flag lost: %+v %v", s, err)
+	}
+}
+
+func TestAC3SessionRecordNamesItsAgentPrincipal(t *testing.T) {
+	r := newRepo(t)
+	f, err := factory.Open(filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ principal, session, want string }{
+		{"", "s-none", "No agent principal is declared for this session (SATELLE_PRINCIPAL)"},
+		{"bob", "s-person", "SATELLE_PRINCIPAL names \"bob\", which is not a declared agent principal"},
+		{"orc", "s-orc", "acts as agent principal orc (roles orchestrator)"},
+	} {
+		r.env.Principal = c.principal
+		text := context(t, r.run("SessionStart", c.session, map[string]any{"source": "startup"}), "SessionStart")
+		if !strings.Contains(text, c.want) {
+			t.Errorf("%s: context lacks %q:\n%s", c.session, c.want, text)
+		}
+		if n := strings.Count(text, "\n"); n > 20 {
+			t.Errorf("%s: context is %d lines", c.session, n)
+		}
+		b, err := os.ReadFile(filepath.Join(r.project, "runtime", "hook", "sessions", c.session+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec struct{ Principal string }
+		if err := json.Unmarshal(b, &rec); err != nil || rec.Principal != c.principal {
+			t.Errorf("%s: session record principal %q (%v)", c.session, rec.Principal, err)
+		}
 	}
 }

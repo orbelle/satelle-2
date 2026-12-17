@@ -24,13 +24,10 @@ const (
 	OpHoldReleased = "hold.released"
 )
 
-// Park holds an active item so that satelle serve (agents, checks, judges,
-// trains) leaves it alone until a person unparks it. Only a person parks,
-// and not under a live lease: the holder ends its session first.
 func (f *Factory) Park(actor, id, why string) error {
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
-		if err := s.person(actor, "park"); err != nil {
+		if err := s.orchestrates(actor, "park", "", true); err != nil {
 			return err
 		}
 		it := s.Items[id]
@@ -65,10 +62,6 @@ func (s *State) parkItem(actor string, it *Item, why string) {
 	s.record(actor, OpPark, it.ID, it.Station, mustJSON(map[string]string{"why": why}))
 }
 
-// Unpark releases a parked item, a not-built hold (once the build performs
-// the station) or a held train item; a train resumes from its merge
-// station with its rounds reset and rebuilds its candidate. Other holds
-// have their own recovery. Only a person unparks.
 func (f *Factory) Unpark(actor, id, why string) error {
 	_, err := f.UnparkItem(actor, id, why)
 	return err
@@ -78,7 +71,7 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 	var r Result
 	err := f.update(func(s *State) error {
 		r = Result{}
-		if err := s.person(actor, "unpark"); err != nil {
+		if err := s.orchestrates(actor, "unpark", id, true); err != nil {
 			return err
 		}
 		it := s.Items[id]
@@ -132,14 +125,6 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
-}
-
-func (s *State) person(actor, act string) error {
-	p, ok := s.Authority[actor]
-	if !ok || !p.Person {
-		return fmt.Errorf("only a person may %s an item", act)
-	}
-	return nil
 }
 
 // DriverHold records that the driver cannot perform the item's station in

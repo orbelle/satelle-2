@@ -97,11 +97,12 @@ func hookCommand(args []string) (err error) {
 		Applied: func() (string, error) { return appliedRevision(control) },
 		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
 		// read by the handler; nothing here can turn a failure into a refusal.
-		Launch: launchIdentity(),
-		Probe:  os.Getenv(agentcheck.ProbeEnv),
-		Member: member,
-		Item:   item,
-		Update: func() string { return updateNotice(true) },
+		Launch:    launchIdentity(),
+		Probe:     os.Getenv(agentcheck.ProbeEnv),
+		Principal: os.Getenv(principalEnv),
+		Member:    member,
+		Item:      item,
+		Update:    func() string { return updateNotice(true) },
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
