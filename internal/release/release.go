@@ -5,7 +5,6 @@
 package release
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,37 +45,16 @@ func LDFlags(version, commit string) string {
 }
 
 var versionLine = regexp.MustCompile(`(?m)^satelle-hub\.version:[ \t]*(\S*)[ \t]*$`)
-var semver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
-// Version reads the release version from the content of .version (its
-// satelle-hub.version line). A release version is plain X.Y.Z: a suffix such
-// as -dev marks a build that is not a release.
-func Version(dotVersion []byte) (string, error) {
-	m := versionLine.FindAllSubmatch(dotVersion, -1)
-	if len(m) != 1 {
-		return "", errors.New(".version must hold exactly one satelle-hub.version line")
-	}
-	v := string(m[0][1])
-	if !semver.MatchString(v) {
-		return "", fmt.Errorf("satelle-hub.version %q in .version is not a release version X.Y.Z: raise it to the next release (for example 2.2.0) before dispatching the release", v)
-	}
-	return v, nil
-}
-
-// Tag is the Git tag of version v.
 func Tag(v string) string { return "v" + v }
 
-// CheckTag fails when tag already exists in the Git repository at dir: a
-// release never moves or reuses a tag, so the version must be raised.
-func CheckTag(dir, tag string) error {
-	cmd := exec.Command("git", "-C", dir, "tag", "--list", tag)
+func CheckTag(dir, tag, commit string) error {
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", "refs/tags/"+tag+"^{commit}")
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("listing tags: %w", err)
+	tagged := strings.TrimSpace(string(out))
+	if err != nil || tagged == "" || tagged == commit {
+		return nil
 	}
-	if strings.TrimSpace(string(out)) != "" {
-		return fmt.Errorf("tag %s already exists: the version in .version must be raised before a release is published", tag)
-	}
-	return nil
+	return fmt.Errorf("tag %s already exists on %.12s: version %s is already published from another commit, so %.12s cannot take it", tag, tagged, strings.TrimPrefix(tag, "v"), commit)
 }

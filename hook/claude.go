@@ -133,6 +133,7 @@ type Env struct {
 	Member string
 	Item   string
 	Budget time.Duration
+	Update func() string
 }
 
 // Launch is a launched session's identity.
@@ -658,6 +659,11 @@ func (h *handler) context(full bool) string {
 		}
 	}
 	if full {
+		if h.Update != nil {
+			if notice := h.Update(); notice != "" {
+				line("%s", notice)
+			}
+		}
 		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
