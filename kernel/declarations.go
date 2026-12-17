@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -131,6 +132,7 @@ func (p Process) declarations() Diagnostics {
 	for _, name := range names(p.Gates) {
 		out = append(out, p.diagnoseGate("gates."+name, p.Gates[name])...)
 	}
+	out = append(out, p.diagnoseNeeds()...)
 	out = append(out, p.diagnoseCapacities()...)
 	if len(p.Policies) == 0 {
 		out = append(out, warning(requestFile, "policies", "no-andon: no request policy", "agents cannot ask for a decision and may guess", "declare a request policy in requests.toml"))
@@ -443,4 +445,37 @@ func gitIdentityPart(s string) bool {
 		return false
 	}
 	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+func (p Process) diagnoseNeeds() Diagnostics {
+	var out Diagnostics
+	for _, gate := range names(p.Needs) {
+		loc := "needs." + gate
+		if _, ok := p.Gates[gate]; !ok {
+			out = append(out, diagnostic(gateFile, loc, fmt.Sprintf("needs names undeclared gate %q", gate),
+				"no host check can say which gate the programs serve", "declare the gate in [gates] or correct its name in [needs]"))
+		}
+		if len(p.Needs[gate]) == 0 {
+			out = append(out, diagnostic(gateFile, loc, "empty needs list", "the declaration names no program to check", "list the programs the gate calls, or remove the entry"))
+		}
+		for i, program := range p.Needs[gate] {
+			if strings.TrimSpace(program) == "" || strings.ContainsFunc(program, unicode.IsSpace) {
+				out = append(out, diagnostic(gateFile, fmt.Sprintf("%s[%d]", loc, i), fmt.Sprintf("invalid program %q", program),
+					"a host cannot look the program up on its PATH", "name one program, such as shellcheck, or its absolute path"))
+			}
+		}
+	}
+	return out
+}
+
+func (p Process) ProgramsNeeded() map[string][]string {
+	out := map[string][]string{}
+	for _, gate := range names(p.Needs) {
+		for _, program := range p.Needs[gate] {
+			if !slices.Contains(out[program], gate) {
+				out[program] = append(out[program], gate)
+			}
+		}
+	}
+	return out
 }

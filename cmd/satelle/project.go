@@ -285,31 +285,33 @@ func readSettings(project string) (*settings, error) {
 }
 
 func projectPaths(op string) (string, string, error) {
-	root, err := os.Getwd()
+	dir, declaration, _, err := governedPaths(op)
+	return dir, declaration, err
+}
+
+func governedPaths(op string) (string, string, governed, error) {
+	start, err := factoryStart()
 	if err != nil {
-		return "", "", err
+		return "", "", governed{}, err
 	}
-	project, err := findProject(root)
+	g, err := resolveFactory(start)
 	if err != nil {
-		return "", "", err
+		return "", "", governed{}, err
 	}
-	if project == "" {
-		return "", "", errors.New("no .satelle project found; use init, -dir or -server")
-	}
-	dir := filepath.Join(project, "runtime")
+	dir := filepath.Join(g.project, "runtime")
 	if op != "diagnose" {
 		info, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("no local authority at %s; use -server or specify -dir explicitly", dir)
+			return "", "", governed{}, fmt.Errorf("no local authority at %s; use -server or specify -dir explicitly", dir)
 		}
 		if err != nil {
-			return "", "", err
+			return "", "", governed{}, err
 		}
 		if !info.IsDir() {
-			return "", "", fmt.Errorf("%s must be a real directory", dir)
+			return "", "", governed{}, fmt.Errorf("%s must be a real directory", dir)
 		}
 	}
-	return dir, filepath.Join(project, "factory.json"), nil
+	return dir, filepath.Join(g.project, "factory.json"), g, nil
 }
 
 // tracked reports whether Git tracks path in the repository at root.

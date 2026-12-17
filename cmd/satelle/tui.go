@@ -26,7 +26,7 @@ func parseTUI(args []string, opts *tui.Options, server, actor, token *string) bo
 
 func tuiCommand(ctx context.Context, a interface {
 	Snapshot() (*factory.State, error)
-}, project, actor string, opts tui.Options) error {
+}, project, member, actor string, opts tui.Options) error {
 	if j, ok := a.(*joinedReader); ok && j.Local == nil && !opts.Once {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -42,6 +42,7 @@ func tuiCommand(ctx context.Context, a interface {
 		}
 		build := func(name string) (frame.Frame, error) {
 			fr, err := monitorFrame(s, project, name)
+			fr.Member = member
 			if j, ok := a.(*joinedReader); ok {
 				fr.Hub = j.health()
 			}

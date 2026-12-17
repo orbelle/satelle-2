@@ -180,7 +180,8 @@ line per step; a finished step is reported as already done. What only a person c
 grant, Git credentials, the service, lingering) is printed as exact commands. Every session start and satelle serve
 start checks the host and names a failure setup can repair; serve refuses to drive while one would make it dispatch
 into a broken host (no ledger, a member checkout unmapped or gone). satelle factory doctor checks the host
-read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
+read-only (control checkout, substrate at the applied revision, members, agent CLIs, the programs gates.toml [needs]
+declares for its gates, hub), each warn or fail with the
 command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
 
 ### 4.2 Satelle for agents
