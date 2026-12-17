@@ -163,6 +163,29 @@ token per principal per machine). The reviewer agent principal (here grok, famil
 approves claude's work; its forge token, used only by the driver to post its approvals, and the landing identity's
 forge token live on the serve host and are placed by a person (credentials, SPEC 21).
 
+    # gates.toml and a workflow: risk assessed after raise and at approval (SPEC 22.3 decision 6)
+    [gates]
+    risk = { kind = "assess", skill = "riskelle", roster = "assessors", panel = 1 }
+
+    # workflows/delivery.toml
+    [stations]
+    backlog = { gates = ["story-shape", "risk"], return = "backlog", rounds = 2, next = "code" }
+    [risk.levels.normal]
+    at_raise = "proceed"                     # place the story
+    at_approval = "proceed"                  # advance on the agent's approval
+    [risk.levels.high]
+    at_raise = "return"                      # back to the inbox with the findings: redo or split
+    at_approval = "andon"                    # an Andon approval request for the exact revision
+    request = "risky-approval"               # a requests.toml policy of mode approval
+    selection = "high"                       # raises the effective risk (source assessment)
+
+    # skills/riskelle.md front matter: levels ascending, the factors each verdict rates, the story section of paths
+    +++
+    levels = ["normal", "high"]
+    factors = ["blast-radius", "validation"]
+    paths = "Files likely touched"
+    +++
+
 ### A.2 Story file
 
     +++
@@ -301,6 +324,19 @@ launcher and session name): {"prompt":"sha256:…","context":"sha256:…"}. A fi
 introduced or unchanged; from round two an unchanged finding raises a follow-up story and cannot reject.
 
 result is pass, reject or wait. A wait names its cause (quota, launch, busy, queue) and, when known, the reset time.
+
+An assess judge's verdict is lines, never JSON: RISK LEVEL [REASON], one FACTOR LEVEL REASON per declared factor, and
+any FINDING TEXT. An approval whose skill declares levels starts its verdict with RISK LEVEL REASON. Each is recorded as
+
+    {"op":"risk.assessed","item":"sto_1a2b3c4d","actor":"gemini","actor_kind":"agent",
+     "evidence":{"moment":"raise","gate":"risk","workflow":"delivery","level":"high","reason":"rewrites the ledger chain",
+      "factors":[{"name":"blast-radius","level":"high","reason":"every factory's ledger"}],
+      "findings":["split the chain migration from the reader change"],"judge":"gemini","family":"google",
+      "prompt":"sha256:…","context":"sha256:…","output":"sha256:…","policy":"c03e…","base":"41ab…",
+      "inbox_revision":1,"sha256":"…","mode":"enforce","action":"return"}}
+
+At approval the moment is approval and the event adds the revision and the station; defect and failure = "workflow"
+name a verdict that did not parse; action is proceed, return, andon or rejected.
 
 ### A.6 The release-train candidate workflow (section 14)
 
@@ -717,7 +753,8 @@ precondition no longer holds, and the local store runs the same check (factory.P
 The driver epoch joins the precondition with docs/stories-self-hosting/11. renew, worktree and release accept the
 lease's dispatcher as well as its owner, lease.orphan is the claimant's (the dispatcher of a dispatched lease), and
 each refuses a driver that did not dispatch the lease. A pending policy
-apply is applied by the hub host's driver; a joined driver leaves it to the hub.
+apply is applied by the hub host's driver, and risk.assessed is recorded only by the hub host's driver (no hub command
+records it); a joined driver leaves both to the hub.
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is

@@ -114,7 +114,7 @@ const (
 	SignInPath      = web.SignInPath
 	SignOutPath     = web.SignOutPath
 	ConnectionsPath = web.ConnectionsPath
-	DefaultReturn   = "/"
+	DefaultReturn   = web.FactoriesPath
 )
 
 func ReturnPath(raw string) string {

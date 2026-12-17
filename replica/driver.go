@@ -13,7 +13,10 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-var ErrApplyAtHub = errors.New("a pending policy apply is applied by the hub host's driver; a joined driver leaves it to the hub")
+var (
+	ErrApplyAtHub  = errors.New("a pending policy apply is applied by the hub host's driver; a joined driver leaves it to the hub")
+	ErrAssessAtHub = errors.New("a risk assessment is recorded by the hub host's driver; no hub command records it, so a joined driver leaves it to the hub")
+)
 
 func (s *Store) Now() time.Time {
 	if s.Clock != nil {
@@ -145,6 +148,13 @@ func (s *Store) RecordReviews(before *factory.State, id string, results []factor
 		hub.Declare(results, declared)
 	}
 	return err
+}
+
+func (s *Store) RecordAssessment(before *factory.State, id string, a factory.Assessment, attempts []factory.ReviewAttempt) error {
+	if s.Local != nil {
+		return s.local().RecordAssessment(before, id, a, attempts)
+	}
+	return ErrAssessAtHub
 }
 
 func (s *Store) AdvanceUngated(before *factory.State, id string) error {

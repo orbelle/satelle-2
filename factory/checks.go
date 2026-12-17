@@ -48,7 +48,6 @@ type CheckResult struct {
 	Excluded   map[string]string `json:"excluded,omitempty"`
 	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
 	Deferred   []Finding         `json:"deferred,omitempty"`
-	FollowUp   string            `json:"follow_up,omitempty"`
 	// Members are the item revisions a release candidate's revision merged
 	// (story -> approved revision): its evidence binds both.
 	Members map[string]string `json:"members,omitempty"`
@@ -169,9 +168,6 @@ func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 }
 
 func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, reviews bool) error {
-	// recordReview writes the follow-up story into a result: each attempt
-	// starts from the results given (a stale-head retry, transact), and the
-	// caller gets them as the last attempt left them.
 	var results []CheckResult
 	defer func() { copy(given, results) }()
 	err := f.update(func(s *State) error {
@@ -205,16 +201,18 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if len(st.Outputs) > 0 {
 			return errors.New("a station with declared outputs needs attachments, which are not built")
 		}
+		var reviewed uint64
 		if reviews {
 			p, ok := s.ReviewPresentation(id)
 			if !ok || p.Base != first.Base || p.Revision != first.Revision {
 				return errChanged
 			}
+			reviewed = p.Seq
 		}
 		var wait *CheckWait
 		rejected := false
 		for i, r := range results {
-			validKind := r.Kind == "check" || reviews && (r.Kind == "judge" || r.Kind == "approval")
+			validKind := r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval")
 			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
@@ -265,6 +263,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		// Every failed obligation whose mode is enforce, check or review, in
 		// station order: the station settles once, with all their findings.
 		var enforced []map[string]any
+		resultEvents := make([]uint64, len(results))
 		for i := range results {
 			r := &results[i]
 			// The event that carries this obligation's verdict: recorded
@@ -272,13 +271,14 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
 				var err error
-				if resultEvent, err = s.recordReview(it, r, !pending, f.now()); err != nil {
+				if resultEvent, err = s.recordReview(it, r, f.now()); err != nil {
 					return err
 				}
 			} else {
 				s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
 				resultEvent = s.Sequence
 			}
+			resultEvents[i] = resultEvent
 			if pending {
 				// Use the first wait event's clock so a replica can fold the same bound.
 				if r.Result == "wait" && wait.Since.IsZero() {
@@ -332,12 +332,21 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
+		action := ""
+		if reviews {
+			action = s.recordApprovalRisk(it, flow, results, len(enforced) > 0)
+		}
 		if len(enforced) > 0 {
+			enforced = withDeferred(enforced, results, resultEvents, returns(st, rejected && !exhausted, round))
 			return s.settleFailure(it, flow, st, rejected && !exhausted, round, first.Revision, first.Policy, enforced)
 		}
-		if approver := approvedBy(results); approver != "" {
+		approver := approvedBy(results)
+		if approver != "" {
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
+		}
+		if action == ActionAndon && approver != "" {
+			return s.openRiskAndon(it, flow, first.Revision, first.Policy, approver)
 		}
 		// A check station downstream of the tree checked the recorded tip
 		// under the applied policy. When the last presentation was made
@@ -349,6 +358,10 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 				s.represent(it, stale)
 			}
 		}
+		if reviews {
+			s.record("satelle", OpReviewDeferred, id, it.Station, mustJSON(map[string]any{
+				"presented": reviewed, "revision": first.Revision, "follow_ups": deferredFollowUps(results)}))
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
@@ -356,6 +369,30 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		return nil
 	}
 	return err
+}
+
+func withDeferred(failed []map[string]any, results []CheckResult, resultEvents []uint64, passingGates bool) []map[string]any {
+	for i, r := range results {
+		if len(r.Deferred) == 0 {
+			continue
+		}
+		listed := false
+		for _, f := range failed {
+			if f["gate"] == r.Gate {
+				findings, _ := f["findings"].([]Finding)
+				f["findings"] = append(slices.Clone(findings), r.Deferred...)
+				listed = true
+			}
+		}
+		if !listed && passingGates {
+			failed = append(failed, map[string]any{
+				"gate": r.Gate, "obligation": r.Gate, "kind": r.Kind, "result": r.Result, "result_event": resultEvents[i],
+				"output": r.Output, "policy": r.Policy, "revision": r.Revision, "mode": r.Mode,
+				"findings": slices.Clone(r.Deferred), "deferred": true,
+			})
+		}
+	}
+	return failed
 }
 
 // Unchanged reports whether w and o are the same wait with the same start:
@@ -441,13 +478,17 @@ func (s *State) advance(it *Item, flow kernel.Flow, revision, policy string) err
 // route with the findings (item.return); a rejection past its rounds, or an
 // infrastructure wait past its bound, holds it (SPEC 12.3). failed lists the
 // failed obligations with their findings and evidence.
+func returns(st kernel.Station, rejected bool, round int) bool {
+	return rejected && st.Failure != "" && round < st.Rounds
+}
+
 func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rejected bool, round int, revision, policy string, failed []map[string]any) error {
 	from := it.Station
 	it.CheckWait = nil
 	if it.Git != nil {
 		it.Git.Presented = nil
 	}
-	if rejected && st.Failure != "" && round < st.Rounds {
+	if returns(st, rejected, round) {
 		target, err := kernel.NextStation(it.Workflow, flow, from, kernel.RouteFailure)
 		if err != nil {
 			return err

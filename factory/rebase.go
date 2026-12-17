@@ -89,6 +89,7 @@ func (f *Factory) RecordRebaseAt(pre Precondition, id string, r Rebase) error {
 			ev["output"] = r.Output
 		}
 		s.record("satelle", OpRebase, id, it.Station, mustJSON(ev))
+		s.keepOrigin(it)
 		p := Presentation{Station: it.Station, Revision: r.Revision, Base: r.Base, Policy: s.Policy.Revision, By: "satelle", Epoch: it.Epoch}
 		s.recordEpoch("satelle", OpPresent, id, it.Station, it.Epoch, mustJSON(map[string]any{
 			"epoch": it.Epoch, "revision": p.Revision, "base": p.Base, "policy": p.Policy, "branch": g.Branch, "rebase": true}))

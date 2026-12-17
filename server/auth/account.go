@@ -27,6 +27,15 @@ func (s *SignIn) session(r *http.Request) (browserSession, bool) {
 	return browserSession{secret: c.Value, account: account}, true
 }
 
+func (s *SignIn) Account(r *http.Request) (string, bool) {
+	sess, ok := s.session(r)
+	return sess.account, ok
+}
+
+func SignInFor(next string) string {
+	return SignInPath + "?" + url.Values{"next": {next}}.Encode()
+}
+
 func clearSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
@@ -64,19 +73,11 @@ func (s *SignIn) Home(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	view := web.HomeView{Site: s.Site, SignIn: SignInPath, SignOut: SignOutPath}
-	if sess, ok := s.session(r); ok {
-		b, bound, err := s.Store.Binding(sess.account)
-		if err != nil {
-			s.logf("home page: read binding: %v", err)
-			http.Error(w, "server error", http.StatusInternalServerError)
-			return
-		}
-		view.SignedIn, view.CSRF = true, csrfToken(sess.secret)
-		if bound {
-			view.Principal = b.Principal
-		}
+	if _, ok := s.session(r); ok {
+		http.Redirect(w, r, web.FactoriesPath, http.StatusFound)
+		return
 	}
+	view := web.HomeView{Site: s.Site, SignIn: SignInPath}
 	web.Home(w, http.StatusOK, view)
 }
 

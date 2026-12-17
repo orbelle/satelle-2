@@ -359,6 +359,7 @@ func (f *Factory) RecordReconcileAt(pre Precondition, r Reconcile) error {
 // check station re-presenting, or one before it) still routes the item
 // back there (LastPresentation, changedOnTheWay).
 func (s *State) represent(it *Item, stale Presentation) Presentation {
+	s.keepOrigin(it)
 	np := Presentation{Station: it.Station, Revision: it.Git.Pushed, Base: it.Git.Base, Policy: s.Policy.Revision, By: "satelle", Epoch: it.Epoch}
 	ev := map[string]any{
 		"epoch": it.Epoch, "revision": np.Revision, "base": np.Base, "policy": np.Policy, "branch": it.Git.Branch,

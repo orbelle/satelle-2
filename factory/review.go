@@ -31,8 +31,9 @@ type ReviewAttempt struct {
 	Start    *kernel.Start `json:"start,omitempty"`
 	// Fallback is set when the agent judged as a declared backup in place
 	// of InsteadOf, the roster entry it follows (SPEC 22.3 decision 3).
-	Fallback  bool   `json:"fallback,omitempty"`
-	InsteadOf string `json:"instead_of,omitempty"`
+	Fallback  bool         `json:"fallback,omitempty"`
+	InsteadOf string       `json:"instead_of,omitempty"`
+	Risk      *RiskVerdict `json:"risk,omitempty"`
 	// Unavailable is the agent's declaration, carried in memory to the
 	// runner's transaction for an unavailable attempt's cooldown; it is
 	// not recorded.
@@ -148,7 +149,7 @@ func (f *Factory) RecordReviewsAt(pre Precondition, id string, results []CheckRe
 // recordReview records one review gate's result and returns the sequence of
 // the gate.result event that carries its verdict: the event it records, or,
 // for a reused verdict, the earlier event that recorded it.
-func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time) (uint64, error) {
+func (s *State) recordReview(it *Item, r *CheckResult, now time.Time) (uint64, error) {
 	p, ok := s.ReviewPresentation(it.ID)
 	if !ok || r.Presented != p.Seq {
 		return 0, errChanged
@@ -206,14 +207,6 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 			return 0, fmt.Errorf("gate %s: the weakening report has findings, so the approval needs a second reviewer; %d approved", r.Gate, len(approvers))
 		}
 	}
-	if final && len(r.Deferred) > 0 {
-		st := reviewFollowUp(s.Policy.Shapes[it.Kind], it, r)
-		child, err := s.raiseStory("satelle", st, it.Workflow)
-		if err != nil {
-			return 0, err
-		}
-		r.FollowUp = child.ID
-	}
 	reused := judge != nil
 	for _, a := range r.Reviews {
 		if (a.Result == "pass" || a.Result == "reject") && !a.Reused {
@@ -263,9 +256,102 @@ func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (ui
 	return 0, false
 }
 
+type FollowUp struct {
+	Finding   Finding  `json:"finding"`
+	Round     int      `json:"round"`
+	Gates     []string `json:"gates"`
+	Reviewers []string `json:"reviewers"`
+}
+
+const OpReviewDeferred = "review.deferred"
+
+func deferredFollowUps(results []CheckResult) []FollowUp {
+	out := []FollowUp{}
+	for _, r := range results {
+		if (r.Kind != "judge" && r.Kind != "approval") || r.Result != "pass" {
+			continue
+		}
+		for _, a := range r.Reviews {
+			if a.Result != "pass" && a.Result != "reject" {
+				continue
+			}
+			for _, f := range a.Findings {
+				if Deferred(r.Round, f) {
+					out = mergeFollowUp(out, FollowUp{Finding: f, Round: r.Round, Gates: []string{r.Gate}, Reviewers: []string{a.Agent}})
+				}
+			}
+		}
+	}
+	return out
+}
+
+func mergeFollowUp(list []FollowUp, fu FollowUp) []FollowUp {
+	n := slices.IndexFunc(list, func(x FollowUp) bool {
+		return x.Finding.ID == fu.Finding.ID && x.Finding.Location == fu.Finding.Location
+	})
+	if n < 0 {
+		list = append(list, FollowUp{Finding: fu.Finding, Round: fu.Round})
+		n = len(list) - 1
+	}
+	for _, g := range fu.Gates {
+		if g != "" && !slices.Contains(list[n].Gates, g) {
+			list[n].Gates = append(list[n].Gates, g)
+		}
+	}
+	for _, r := range fu.Reviewers {
+		if r != "" && !slices.Contains(list[n].Reviewers, r) {
+			list[n].Reviewers = append(list[n].Reviewers, r)
+		}
+	}
+	return list
+}
+
+func (s *State) PendingFollowUps(id string) []FollowUp {
+	var stations []string
+	latest := map[string][]FollowUp{}
+	for _, e := range s.ItemEvents(id) {
+		if e.Subject != id || e.Operation != OpReviewDeferred {
+			continue
+		}
+		var ev struct {
+			FollowUps []FollowUp `json:"follow_ups"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+			continue
+		}
+		if _, seen := latest[e.Station]; !seen {
+			stations = append(stations, e.Station)
+		}
+		latest[e.Station] = ev.FollowUps
+	}
+	var out []FollowUp
+	for _, station := range stations {
+		for _, fu := range latest[station] {
+			out = mergeFollowUp(out, fu)
+		}
+	}
+	return out
+}
+
+const OpFollowUp = "review.follow-up"
+
+func (s *State) raiseFollowUps(it *Item, revision string) error {
+	for _, fu := range s.PendingFollowUps(it.ID) {
+		child, err := s.raiseStory("satelle", reviewFollowUp(s.Policy.Shapes[it.Kind], it, revision, fu), it.Workflow)
+		if err != nil {
+			return err
+		}
+		s.record("satelle", OpFollowUp, it.ID, it.Station, mustJSON(map[string]any{
+			"story": child.ID, "revision": revision, "finding": fu.Finding, "round": fu.Round,
+			"gates": fu.Gates, "reviewers": fu.Reviewers}))
+	}
+	return nil
+}
+
 // Use the applied headings and the same section parser and placement as
 // ordinary intake. Parent AC references are text; the child gets its own IDs.
-func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
+func reviewFollowUp(shape kernel.Shape, it *Item, revision string, fu FollowUp) StoryFile {
+	f := fu.Finding
 	var body strings.Builder
 	for _, section := range shape.Sections {
 		if section.Required && kernel.SectionField(section.Heading) != kernel.SectionField(shape.Criteria) {
@@ -273,17 +359,15 @@ func reviewFollowUp(shape kernel.Shape, it *Item, r *CheckResult) StoryFile {
 			break
 		}
 	}
-	fmt.Fprintf(&body, "As a maintainer, I want to address unchanged findings from %s at %s (round %d), so that they are resolved independently.\n",
-		it.ID, r.Revision, r.Round)
+	fmt.Fprintf(&body, "As a maintainer, I want the finding %s at %s resolved, which %s reported in review of %s (round %d, gate %s), so that what %s landed at %s carries no deferred finding.\n",
+		f.ID, f.Location, strings.Join(fu.Reviewers, " and "), it.ID, fu.Round, strings.Join(fu.Gates, ", "), it.ID, revision)
 	if shape.Criteria != "" {
 		fmt.Fprintf(&body, "\n## %s\n", shape.Criteria)
 	}
-	for i, f := range r.Deferred {
-		fmt.Fprintf(&body, "%d. Given %s (%s, %s), when checked, then resolve %s: %s\n",
-			i+1, f.Location, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
-	}
+	fmt.Fprintf(&body, "1. Given %s at %s (%s, %s), when checked, then resolve %s: %s\n",
+		f.Location, revision, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
 	text := strings.TrimSpace(body.String())
-	return StoryFile{Title: "Follow up " + it.ID + " review: " + r.Gate, Origin: "review",
+	return StoryFile{Title: "Follow up " + it.ID + " review: " + f.ID + " at " + f.Location, Origin: "review",
 		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags,
 		Body: text, Sections: parseSections(text)}
 }

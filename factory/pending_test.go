@@ -43,7 +43,7 @@ func newPendingFixture(t *testing.T, flows ...kernel.Flow) *pendingFixture {
 	x.f.Clock = func() time.Time { return x.clock }
 	x.proc = process(append([]kernel.Flow{pendingCode()}, flows...)...)
 	x.proc.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true"}}
-	x.proc.Gates = map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope"}}
+	x.proc.Gates = map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope"}, "look": {Kind: "judge"}}
 	if _, err := x.f.ApplyPolicy("bob", "", source(x.proc, polA, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -239,10 +239,10 @@ func TestAC4AnOverduePendingApplyRaisesOneAndonAndAnOwnerCancelsIt(t *testing.T)
 	}
 	seq := x.state().Pending.Seq
 	limit := kernel.Driver{}.ApplyLimit()
-	if limit != 30*time.Minute {
-		t.Fatalf("default limit %s", limit)
+	if limit != 10*time.Minute {
+		t.Fatalf("AC4: default limit %s", limit)
 	}
-	x.clock = x.clock.Add(29 * time.Minute)
+	x.clock = x.clock.Add(9 * time.Minute)
 	if wrote, err := x.f.RecordApplyOverdue(seq, limit, ""); wrote || err != nil {
 		t.Fatalf("an andon before the limit: %v %v", wrote, err)
 	}
