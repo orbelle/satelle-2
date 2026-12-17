@@ -208,6 +208,20 @@ func TestPromptUsesTheShapeAndFindings(t *testing.T) {
 	}
 }
 
+func TestAC3PromptCarriesEachFailedTestAndItsLastLines(t *testing.T) {
+	pol := &policy.Policy{}
+	pol.Workflows = map[string]kernel.Flow{"delivery": {Stations: map[string]kernel.Station{"code": {Worktree: true, Gates: []string{"unit"}}}}}
+	it := &factory.Item{ID: "sto_12345678", Kind: "story", Workflow: "delivery", Member: "self", Station: "code", Fields: map[string]string{"title": "Holder"}}
+	b := Brief{Factory: "demo", Policy: pol, Control: t.TempDir(), Item: it, Station: "code", Worktree: "/wt/sto_12345678", Situation: Rework,
+		Findings: []Failure{{Gate: "unit", Findings: []factory.Finding{{ID: "unit:test", Location: "example.org/m/gate", Test: "TestTimeoutAndQueue",
+			Text: "TestTimeoutAndQueue failed; the last lines of its failure:\n--- FAIL: TestTimeoutAndQueue (0.41s)\n    check_test.go:66: queue"}}}}}
+	out := b.Prompt()
+	want := "- unit: unit:test (example.org/m/gate): TestTimeoutAndQueue failed; the last lines of its failure:\n\n```\n--- FAIL: TestTimeoutAndQueue (0.41s)\n    check_test.go:66: queue\n```"
+	if !strings.Contains(out, want) {
+		t.Fatalf("AC3: the prompt lacks the failed test and its lines:\n%s", out)
+	}
+}
+
 // AC1, AC2: the prompt names the risk the station is dispatched at: the
 // effective risk SelectItem returns, not the station's own.
 func TestPromptRendersTheEffectiveRisk(t *testing.T) {
