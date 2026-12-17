@@ -83,7 +83,7 @@ type Assessing struct {
 
 func (s *State) Assessments(id string) []Assessment {
 	var out []Assessment
-	for _, e := range s.Events {
+	for _, e := range s.ItemEvents(id) {
 		if e.Subject != id || e.Operation != OpRiskAssessed {
 			continue
 		}
@@ -173,7 +173,7 @@ func (it *Item) AwaitsAssessment() bool {
 }
 
 func (s *State) Raiser(id string) string {
-	for _, e := range s.Events {
+	for _, e := range s.ItemEvents(id) {
 		if e.Subject == id && e.Operation == "story.new" {
 			if e.ActorKind == ledger.KindAgent {
 				return strings.TrimPrefix(e.Actor, "agent:")
