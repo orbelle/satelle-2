@@ -2,6 +2,7 @@ package factory
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,8 +99,27 @@ func CheckCommit(expected Head, events []Event, state *State) error {
 	if state.Sequence != head.Seq {
 		return fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
 	}
-	if state.Integrity == "" || state.Integrity != integrityAt(state, head.Hash) {
-		return fmt.Errorf("commit: the state is not sealed to head %d", head.Seq)
+	if err := checkCommitSeal(state, head.Hash); err != nil {
+		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
+	}
+	return nil
+}
+
+// checkCommitSeal checks a committed state's seal at head: under seal 2,
+// its manifest is exactly its items' and the seal is over its header and
+// that manifest; under seal 1, the digest of the whole state.
+func checkCommitSeal(state *State, head string) error {
+	switch {
+	case state.Integrity == "":
+		return errors.New("no integrity digest")
+	case state.Seal == SealVersion:
+		return checkSeal2(state, head, true)
+	case state.Seal != 0:
+		return fmt.Errorf("unknown seal %d", state.Seal)
+	case state.Manifest != nil:
+		return errors.New("a seal 1 state carries a manifest")
+	case state.Integrity != integrityAt(state, head):
+		return errors.New("the integrity digest does not match")
 	}
 	return nil
 }
@@ -110,16 +130,18 @@ func CheckCommit(expected Head, events []Event, state *State) error {
 func VerifyOnto(head Head, events []Event) error { return verifyOnto(head, events) }
 
 // CheckSealed checks that a stored state is bound to head: it carries no
-// events, the head's sequence and an integrity digest of its content bound
-// to the head's hash (SPEC 22.4 decision 4).
+// events, the head's sequence and a seal bound to the head's hash, checked
+// as a commit checks it: under seal 2 its stored manifest against its items
+// and the seal over its header and that manifest (SPEC 22.4 decision 4).
 func CheckSealed(head Head, s *State) error {
 	switch {
 	case s == nil || len(s.Events) != 0:
 		return errors.New("the sealed state is stored with its events")
 	case s.Sequence != head.Seq:
 		return fmt.Errorf("the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
-	case s.Integrity == "" || s.Integrity != integrityAt(s, head.Hash):
-		return fmt.Errorf("the state's integrity digest does not match its content bound to head %d", head.Seq)
+	}
+	if err := checkCommitSeal(s, head.Hash); err != nil {
+		return fmt.Errorf("the state's seal does not match its content bound to head %d: %w", head.Seq, err)
 	}
 	return nil
 }
@@ -186,12 +208,25 @@ func verifyLoaded(s *State, head Head) error {
 }
 
 // sealedState is s as a store keeps it beside the events: without them,
-// sealed with its integrity digest. It shares s's maps.
+// sealed with its integrity digest under s.Seal (with its manifest under
+// seal 2). It shares s's maps.
 func sealedState(s *State) *State {
 	c := *s
 	c.Events = nil
-	c.Integrity = integrityOf(s)
+	sealInPlace(&c, HeadOf(s.Events).Hash)
 	return &c
+}
+
+// sealInPlace sets s's manifest (seal 2; none under seal 1) and integrity
+// digest at head.
+func sealInPlace(s *State, head string) {
+	s.Manifest, s.Integrity = nil, ""
+	if s.Seal == SealVersion {
+		s.Manifest = ManifestOf(s.Items)
+		s.Integrity = seal2(head, headerJSON(s), s.Manifest)
+		return
+	}
+	s.Integrity = integrityAt(s, head)
 }
 
 func sealedBytes(s *State) []byte {
@@ -250,7 +285,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		s.record("satelle", "ledger.upgrade", s.HubID, "", mustJSON(map[string]any{
 			"from": LegacySchema, "to": Schema, "hub": s.HubID}))
 	}
-	seal(s)
+	sealWith(s, cmp.Or(f.sealAt, SealVersion))
 	result := fn(s)
 	var stop refusal
 	if result != nil && !errors.As(result, &stop) {

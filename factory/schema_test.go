@@ -114,6 +114,8 @@ func writeLegacy(t *testing.T, dir string) []byte {
 	raw["Schema"] = 2
 	delete(raw, "HubID")
 	delete(raw, "Integrity")
+	delete(raw, "Seal")
+	delete(raw, "Manifest")
 	var events []any
 	for _, e := range raw["Events"].([]any) {
 		if e.(map[string]any)["Operation"] == OpSeal {

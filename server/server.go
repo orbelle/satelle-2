@@ -7,6 +7,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
+	"github.com/orbelle/satelle/v2/blobstore/s3store"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/intake"
@@ -47,6 +50,10 @@ type Config struct {
 	// once, at the first start with DatabaseURL.
 	ImportAuthFiles bool
 
+	BlobBucket   string
+	BlobEndpoint string
+	BlobClient   s3store.Client
+
 	BaseURL        string // SATELLE_DEV_BASE_URL, an origin
 	Issuer         string // SATELLE_DEV_OIDC_ISSUER
 	ClientID       string // SATELLE_DEV_OIDC_CLIENT_ID
@@ -70,6 +77,8 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
 		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
+		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
+		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
 	}
 }
 
@@ -209,6 +218,9 @@ func New(cfg Config) (_ *Server, err error) {
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
 	}
+	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
+		return nil, errors.New("SATELLE_DEV_BLOB_BUCKET needs SATELLE_DEV_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
+	}
 	held, err := holdsLedger(cfg.Data)
 	if err != nil {
 		return nil, err
@@ -248,6 +260,14 @@ func New(cfg Config) (_ *Server, err error) {
 		listener = ledgerDB.Listen()
 		srv.closers = append(srv.closers, listener.Close)
 		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
+		if cfg.BlobBucket != "" {
+			bucket, err := openBucket(cfg, filepath.Join(f.Dir, "spool"))
+			if err != nil {
+				return nil, err
+			}
+			f.Blobs = blobstore.Indexed{Store: bucket, Index: ledgerDB.Blobs(), Factory: pgStore.ID}
+			logger.Printf("blobs in bucket %s by content address, indexed per factory in hub_blobs", cfg.BlobBucket)
+		}
 		if id != "" {
 			if held {
 				logger.Printf("the volume's ledger under %s is not read: factory %s's ledger is in Postgres", cfg.Data, id)
@@ -263,6 +283,9 @@ func New(cfg Config) (_ *Server, err error) {
 	case held:
 		if f, err = OpenFactory(cfg.Data); err != nil {
 			return nil, err
+		}
+		if cfg.BlobBucket != "" {
+			logger.Printf("SATELLE_DEV_BLOB_BUCKET is set but the ledger is on the volume: blobs stay under %s until the ledger is imported", filepath.Join(f.Dir, "blobs"))
 		}
 	default:
 		if err := hub.Empty(cfg.Data); err != nil {
@@ -295,9 +318,11 @@ func New(cfg Config) (_ *Server, err error) {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
 	}
 	h := hub.Server{
-		Factory: f,
-		Auth:    authn,
-		Grants:  store,
+		Factory:    f,
+		Auth:       authn,
+		Grants:     store,
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
+		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
 		},
@@ -399,9 +424,27 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
+	mux.HandleFunc(auth.InvitePath, signIn.Invite)
+	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil
+}
+
+const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
+
+func openBucket(cfg Config, spool string) (blobstore.Store, error) {
+	if cfg.BlobClient != nil {
+		return &s3store.Store{Client: cfg.BlobClient, Bucket: cfg.BlobBucket, Spool: spool}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	endpoint := cmp.Or(cfg.BlobEndpoint, DefaultBlobEndpoint)
+	store, err := s3store.New(ctx, s3store.Config{Bucket: cfg.BlobBucket, Endpoint: endpoint, Spool: spool})
+	if err != nil {
+		return nil, fmt.Errorf("SATELLE_DEV_BLOB_BUCKET: %w", err)
+	}
+	return store, nil
 }
 
 // openLedger opens the ledger database of cfg.DatabaseURL, migrating its
