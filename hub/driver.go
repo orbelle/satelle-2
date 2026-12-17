@@ -258,6 +258,9 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 		return fmt.Errorf("%w: no item %s", factory.ErrFenced, c.Item)
 	}
 	if c.Epoch != it.Epoch {
+		if c.Op == OpDispatchedRunState && s.SupersededDispatchedBy(actor, c.Item, c.Epoch) == nil {
+			return nil
+		}
 		return fmt.Errorf("%w: %s is at epoch %d, not %d", factory.ErrFenced, c.Item, it.Epoch, c.Epoch)
 	}
 	switch c.Op {

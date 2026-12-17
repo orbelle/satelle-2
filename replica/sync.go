@@ -219,7 +219,7 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
 			return bad(hub.ErrDiverged)
 		}
-		if rep.Principal != v.Principal {
+		if rep.Principal != r.as(*v) {
 			return errors.New("hub token belongs to another principal")
 		}
 		advertised = append(advertised, rep.Position)
@@ -272,12 +272,12 @@ func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.
 
 func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Command) (hub.Reply, error) {
 	cmd.Base = &v.Position
-	cmd.Expected = v.Principal
+	cmd.Expected = r.as(v)
 	rep, err := c.Command(ctx, cmd)
 	if errors.Is(err, hub.ErrDiverged) {
 		return rep, r.quarantine(v, rep.Position, err)
 	}
-	if err == nil && (rep.Hub != v.Hub || rep.Principal != v.Principal || rep.Result == nil) {
+	if err == nil && (rep.Hub != v.Hub || rep.Principal != r.as(v) || rep.Result == nil) {
 		return rep, r.quarantine(v, rep.Position, hub.ErrDiverged)
 	}
 	return rep, err
@@ -301,12 +301,12 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		// Pull before replay, then pin every command to the verified prefix too:
 		// the hub may have been replaced between the GET and POST.
-		if cmd == nil || r.hasOutbox() {
+		if cmd == nil || r.flushes() {
 			if err := r.pull(ctx, c, &v, nil); err != nil {
 				return err
 			}
 		}
-		if r.hasOutbox() {
+		if r.flushes() {
 			if err := r.flush(ctx, c, &v); err != nil {
 				return err
 			}
@@ -314,7 +314,7 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		if cmd == nil {
 			return r.preserve(ctx, c, &v)
 		}
-		if cmd.Expected != "" && cmd.Expected != v.Principal {
+		if cmd.Expected != "" && cmd.Expected != r.as(v) {
 			return errors.New("actor does not match hub token")
 		}
 		if cmd.Upload != nil {

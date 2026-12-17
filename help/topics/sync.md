@@ -91,9 +91,10 @@ COST
 
 A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
 hub (GET /v1/events?after=HEAD&wait=25&fold=1) and apply its reply, the new events and the hub's fold, without a
-second request. A joined serve sweeps its trains when that reply holds new events or when a deadline it holds falls
-due (a lease it waits on lapsing, a retry, a select's max_wait, a gate's time limit, an overdue upgrade); it pulls on
-no timer, and --interval is the hub host's own sweep. When the hub does not answer, the poll is retried after 1s,
+second request. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
+holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's cooling ending, a select's max_wait, a
+gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is the hub host's own sweep. Its claims,
+lease renewals and driver acts are hub commands, and the sessions it launches act with lease credentials. When the hub does not answer, the poll is retried after 1s,
 doubling to 30s, and the serve prints the replica's age; commands are still refused until the hub takes them. Reads
 pull on demand when the replica is older than 2s.
 

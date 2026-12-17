@@ -247,11 +247,6 @@ func (d *Driver) running() string {
 	return ""
 }
 
-func (d *Driver) host() string {
-	h, _ := os.Hostname()
-	return h
-}
-
 // settleAttempt reads the upgrade attempt at start (or again after a
 // failed record): a pending attempt to the build this process runs opens
 // its health window; one the guard rolled back, or a pending one to

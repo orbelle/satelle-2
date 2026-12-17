@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
@@ -102,7 +103,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, *once, *tick)
+		return serveJoined(ctx, dir, control, local.HubSettings, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -247,12 +248,14 @@ func removeOwnPidFile(pidfile string) {
 	}
 }
 
-// serveJoined is satelle serve on a machine joined to another host's hub:
-// it drives the trains (SPEC 14) as its token's principal, which
-// needs role driver; every lock, claim and step is a hub command, so one
-// machine holds a member's candidate at a time. Agent stations are
-// dispatched by the hub host's serve.
-func serveJoined(ctx context.Context, dir, control string, once bool, tick time.Duration) error {
+// serveJoined is satelle serve on a machine joined to another host's hub
+// (SPEC 22.1 decisions 1 and 2): the driver works through the joined
+// replica, so every act it records, every claim and every lease renewal is
+// a hub command, and the hub's lock gives each story to one machine. It
+// claims as the driver principal of its credential for each agent it
+// selects, and each session it launches holds only that lease's
+// credential, minted from the driver principal's device grant.
+func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -261,13 +264,41 @@ func serveJoined(ctx context.Context, dir, control string, once bool, tick time.
 	if store.Local != nil {
 		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
 	}
+	minter, err := leaseMinter(settings, store.Principal)
+	if err != nil {
+		return err
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
+	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
+		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) }}
+	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
-	return followHub(ctx, store, t, control, once, os.Stdout)
+	err = followHub(ctx, store, d, control, once, os.Stdout)
+	if once {
+		d.Wait()
+		return err
+	}
+	if ctx.Err() != nil {
+		fmt.Println("satelle serve: stopping: no new work; live sessions keep running, handed over to the next satelle serve")
+	}
+	d.Stop(stopGrace)
+	return err
+}
+
+func leaseMinter(settings policy.HubSettings, principal string) (driver.LeaseMinter, error) {
+	cred, err := hub.SignedIn(settings.Hub, principal)
+	switch {
+	case errors.Is(err, hub.ErrNotSignedIn) && settings.Auth != policy.AuthLogin:
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("satelle serve drives with the driver principal's device grant: %w (satelle login %s --device --as %s)", err, hub.HubURL(settings.Hub), principal)
+	case cred.Kind != hub.KindDevice:
+		return nil, refused(fmt.Errorf("satelle serve drives with the driver principal's device grant, but hubs.toml holds a %s sign-in for %s; its sessions would act with it. Run satelle login %s --device --as %s", cred.Kind, principal, hub.HubURL(settings.Hub), principal))
+	}
+	return hub.LeaseExchange{Hub: settings.Hub, CA: settings.CA, Driver: principal}, nil
 }
 
 type sweeper interface {
@@ -283,7 +314,7 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 	if once {
 		return t.Sweep(ctx)
 	}
-	fmt.Fprintf(log, "satelle serve: joined as %s; driving trains of %s as it follows the hub's head: one long poll on the hub, a sweep when it returns new events or a deadline falls due, no timed pull (agent stations are the hub host's)\n", store.Principal, control)
+	fmt.Fprintf(log, "satelle serve: joined as %s; driving %s as it follows the hub's head: one long poll on the hub, a sweep when it returns new events or a deadline falls due, no timed pull; items are claimed at the hub\n", store.Principal, control)
 	moved := make(chan struct{}, 1)
 	follow, stop := context.WithCancel(ctx)
 	defer stop()
@@ -300,7 +331,7 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 	})
 	for {
 		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
-			fmt.Fprintf(log, "train: %v\n", err)
+			fmt.Fprintf(log, "sweep: %v\n", err)
 		}
 		timer := deadline(t.Next())
 		select {

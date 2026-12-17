@@ -329,11 +329,12 @@ func TestRestartedDriverSettlesTheDeadAndLeavesAloneWhatItCannotAdopt(t *testing
 		}
 	}
 	// This host's expired session is reconciled (stopped); another host's
-	// is unknown here and is never stopped.
+	// is left as recorded, for its own host to settle once this host's
+	// claim supersedes it (SPEC 22.1 decision 2), and is never stopped.
 	if !endedWithin(e4, 10*time.Second) || s.Items[expired].Run.State != factory.RunStopped {
 		t.Fatalf("the expired session on this host was not reconciled: %+v\n%s", s.Items[expired].Run, p.log.String())
 	}
-	if it := s.Items[foreignExpired]; it.Run.State != factory.RunUnknown {
+	if it := s.Items[foreignExpired]; it.Run.State != factory.RunLive || len(it.Superseded) != 0 {
 		t.Fatalf("another host's session: %+v\n%s", it.Run, p.log.String())
 	}
 	for name, e := range map[string]<-chan struct{}{"foreign": e1, "driver alive": e2, "foreign expired": e5} {

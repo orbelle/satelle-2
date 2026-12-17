@@ -274,8 +274,8 @@ EXAMPLE
 
 Across machines: join each machine to the hub (satelle hub join URL --token-file FILE) as a principal with role
 driver and run
-satelle serve there; a joined serve drives only trains, as that principal, and the hub's lock gives each member's
-candidate to one machine while its lease is renewed. A live lease is refused to every other claim, the same
+satelle serve there; a joined serve drives stories and trains, as that principal, and the hub's lock gives each
+member's candidate to one machine while its lease is renewed. A live lease is refused to every other claim, the same
 principal name included; a machine that cannot renew stops its work when the lease lapses and loses the candidate
 to another. The driver role is checked on every step and renewal, so revoking it stops a machine at once.
 

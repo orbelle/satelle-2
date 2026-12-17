@@ -196,7 +196,8 @@ type Item struct {
 	Git *StoryGit `json:",omitempty"`
 	// Run is the last session the driver launched for the item and what is
 	// known of its process: the tree is reused only once it is stopped.
-	Run *Run `json:",omitempty"`
+	Run        *Run  `json:",omitempty"`
+	Superseded []Run `json:",omitempty"`
 	// Andon is set on a request item (kind request): the question, its
 	// policy and, once a person answers, the answer.
 	Andon *Andon `json:",omitempty"`

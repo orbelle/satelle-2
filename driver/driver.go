@@ -111,6 +111,8 @@ type Driver struct {
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
 	ProbeTimeout time.Duration
+	Host         string
+	Pull         func(context.Context) error
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -428,8 +430,7 @@ func (d *Driver) id() string {
 	if d.token == "" {
 		d.token = rand.Text()[:8]
 	}
-	host, _ := os.Hostname()
-	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), d.token)
+	return fmt.Sprintf("%s:%d:%s", d.host(), os.Getpid(), d.token)
 }
 
 // Sweep is one pass (SPEC 8.1): lapsed leases, then each placed item by
@@ -464,6 +465,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	// lease are adopted (or settled at once when gone) before anything is
 	// counted or lapsed.
 	d.adoptLeft(ctx, s, pol, now)
+	d.settleSuperseded(ctx, s)
 	for _, it := range items(s) {
 		l := it.Lease
 		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
@@ -541,7 +543,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
-	host, _ := os.Hostname()
+	host := d.host()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -923,7 +925,7 @@ func (d *Driver) setRun(id string, epoch uint64, state string, group int, why st
 // exited unstarted, and a launcher's start is probed only after its start
 // command could no longer be running.
 func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
-	if foreign(r.Driver) {
+	if d.foreign(r.Driver) {
 		// Another host's process group, pid or launcher is not this host's
 		// to probe or stop.
 		return unknown
@@ -972,10 +974,9 @@ func pidState(pid int) state {
 
 // foreign reports whether a recorded driver (host:pid:token) names another
 // host. A record without one is taken as this host's.
-func foreign(driver string) bool {
+func (d *Driver) foreign(driver string) bool {
 	host, _, _ := strings.Cut(driver, ":")
-	me, _ := os.Hostname()
-	return host != "" && host != me
+	return host != "" && host != d.host()
 }
 
 // starter is whether the process that recorded a session's start still
@@ -989,7 +990,7 @@ func (d *Driver) starter(id string) state {
 	host, rest, _ := strings.Cut(id, ":")
 	pidText, _, _ := strings.Cut(rest, ":")
 	pid, err := strconv.Atoi(pidText)
-	if me, _ := os.Hostname(); host != me || err != nil || pid <= 0 {
+	if host != d.host() || err != nil || pid <= 0 {
 		return unknown
 	}
 	return pidState(pid)
@@ -1005,6 +1006,10 @@ func (d *Driver) starter(id string) state {
 func (d *Driver) reconcile(ctx context.Context, it *factory.Item) (bool, string) {
 	r := it.Run
 	if !r.Unresolved() {
+		return true, ""
+	}
+	if d.supersedes(it) {
+		d.logf("%s: session %s (epoch %d) of host %s is left to its host; this host's claim supersedes it", it.ID, r.Session, r.Epoch, r.Host())
 		return true, ""
 	}
 	var st state
@@ -1081,6 +1086,10 @@ func (d *Driver) treeSafe(pol *policy.Policy, it *factory.Item) (bool, string) {
 func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, s *factory.State, it *factory.Item, st kernel.Station, sel Selection) bool {
 	evidence, _ := json.Marshal(sel)
 	claimed, err := d.Factory.Claim(sel.Principal, factory.Claim{Item: it.ID, Selection: string(evidence)})
+	if errors.Is(err, factory.ErrLeased) {
+		d.logf("%s: %s selected, but the story is leased elsewhere; no session is started: %v", it.ID, sel.Chosen, err)
+		return false
+	}
 	if err != nil {
 		d.logf("%s: claim for %s: %v", it.ID, sel.Chosen, err)
 		return false
@@ -1204,6 +1213,14 @@ const (
 )
 
 func (d *Driver) fate(id string, epoch uint64) fate {
+	if d.Pull != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := d.Pull(ctx)
+		cancel()
+		if err != nil {
+			d.logf("%s: the hub's record of epoch %d cannot be read: %v", id, epoch, err)
+		}
+	}
 	s, err := d.Factory.Snapshot()
 	if err != nil {
 		return fateExpired
@@ -1490,6 +1507,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, st)
 				if st == absent {
 					d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled")
+					d.orphan(id, epoch)
 				}
 			}
 			return

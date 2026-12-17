@@ -182,6 +182,11 @@ func (s *Store) AdoptRun(id string, epoch uint64, driver, why string) error {
 	return err
 }
 
+func (s *Store) RecordOrphan(actor, id string, epoch uint64, rev, branch string) error {
+	_, err := s.run(s.asDispatcher(actor), hub.Command{Op: "lease.orphan", Item: id, Epoch: epoch, Revision: rev, Branch: branch})
+	return err
+}
+
 func (s *Store) RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error {
 	b, err := json.Marshal(evidence)
 	if err != nil {
@@ -226,6 +231,16 @@ func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, er
 	}
 	return factory.ApplyReport{}, ErrApplyAtHub
 }
+
+func (s *Store) ActAs(principal string) {
+	if s.remote != nil && principal != "" {
+		s.remote.acting, s.Principal = principal, principal
+	}
+}
+
+func (r *remote) as(v view) string { return cmp.Or(r.acting, v.Principal) }
+
+func (r *remote) flushes() bool { return r.acting == "" && r.hasOutbox() }
 
 func hostname() string {
 	host, _ := os.Hostname()
