@@ -105,8 +105,7 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 // check may present: unperformed, without a worktree, action, wait or
 // outputs, and with gates.
 func FieldsOnly(flow kernel.Flow, at string) bool {
-	st := flow.Stations[at]
-	return at == flow.Start && !st.Performed() && !st.Worktree && st.Action == "" && st.Wait == "" && len(st.Outputs) == 0 && len(st.Gates) > 0
+	return factory.FieldsOnlyStart(flow, at)
 }
 
 // Digest is a check's gate digest: what the gate resolves to, not just the

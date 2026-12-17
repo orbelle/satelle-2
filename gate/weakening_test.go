@@ -498,3 +498,44 @@ func TestWeakeningBuiltinReportsAChangedConstitution(t *testing.T) {
 		})
 	}
 }
+
+func TestAC1ARerunAddedOrChangedIsAWeakening(t *testing.T) {
+	withRerun := func(p *policy.Policy) {
+		g := p.Gates["test"]
+		g.Rerun = "test-rerun"
+		p.Gates["test"] = g
+		p.Members["self"].Commands["test-rerun"] = `go test -run "$SATELLE_TEST_RUN" "$SATELLE_TEST_PACKAGE"`
+	}
+	for _, tt := range []struct {
+		name    string
+		applied func(*policy.Policy)
+		change  func(*policy.Policy)
+		text    string
+	}{
+		{"rerun added", func(*policy.Policy) {}, withRerun, `rerun "" -> "test-rerun"`},
+		{"rerun command changed", withRerun, func(p *policy.Policy) {
+			p.Members["self"].Commands["test-rerun"] = "true"
+		}, `member self command test-rerun "go test -run \"$SATELLE_TEST_RUN\" \"$SATELLE_TEST_PACKAGE\"" -> "true"`},
+		{"rerun renamed", withRerun, func(p *policy.Policy) {
+			g := p.Gates["test"]
+			g.Rerun = "validate"
+			p.Gates["test"] = g
+		}, `rerun "test-rerun" -> "validate"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			applied := weakeningPolicy()
+			tt.applied(applied)
+			candidate := clonePolicy(applied)
+			tt.change(candidate)
+			findings := Weakenings(applied, candidate)
+			if len(findings) != 1 || findings[0].ID+" "+findings[0].Location != "gate-weakened delivery/test/test" || !strings.Contains(findings[0].Text, tt.text) {
+				t.Fatalf("got %+v, want one weakening naming %s", findings, tt.text)
+			}
+		})
+	}
+	applied := weakeningPolicy()
+	withRerun(applied)
+	if got := Weakenings(applied, clonePolicy(applied)); len(got) != 0 {
+		t.Fatalf("an unchanged rerun reported %+v", got)
+	}
+}
