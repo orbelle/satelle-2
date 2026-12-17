@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -56,11 +58,11 @@ func (p *PendingApply) Waited(now time.Time) time.Duration {
 	return max(now.Sub(time.UnixMilli(p.Since)), 0).Truncate(time.Second)
 }
 
-func (s *State) inTheWay(rev string, before uint64) []string {
+func (s *State) inTheWay(rev string) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		p, ok := s.PresentedRevision(id)
-		if !ok || p.Policy == rev || s.Items[id].Hold != nil || before != 0 && p.Seq > before {
+		if !ok || p.Policy == rev || s.Items[id].Hold != nil {
 			continue
 		}
 		out = append(out, id)
@@ -68,11 +70,74 @@ func (s *State) inTheWay(rev string, before uint64) []string {
 	return out
 }
 
+func (s *State) waitingOnGates(rev string, before uint64) []string {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		if s.waitsOnGate(s.Items[id], rev, before) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *State) waitsOnGate(it *Item, rev string, before uint64) bool {
+	if it.Kind == "" || !active(it) || it.Hold != nil || it.Git == nil || s.Policy == nil {
+		return false
+	}
+	p := it.Git.Presented
+	origin := it.Git.Origin
+	if origin == 0 && p != nil {
+		origin = p.Seq
+	}
+	if before != 0 && origin > before {
+		return false
+	}
+	if p != nil && p.Station == it.Station {
+		return p.Policy != rev
+	}
+	if it.Git.Pushed == "" {
+		return false
+	}
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	if !ok {
+		return false
+	}
+	st, ok := flow.Stations[it.Station]
+	return ok && s.driverChecks(st)
+}
+
+func (s *State) keepOrigin(it *Item) {
+	if it.Git == nil || it.Git.Origin != 0 {
+		return
+	}
+	if last, ok := s.LastPresentation(it.ID); ok {
+		it.Git.Origin = last.Seq
+	}
+}
+
+func (s *State) driverChecks(st kernel.Station) bool {
+	if st.Terminal || st.Performed() || st.Wait != "" || st.Command != "" || len(st.Outputs) != 0 {
+		return false
+	}
+	if st.Action != "" {
+		return st.Action == "rebase"
+	}
+	if len(st.Gates) == 0 {
+		return false
+	}
+	for _, g := range st.Gates {
+		if k := s.Policy.Gates[g].Kind; k == "judge" || k == "approval" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *State) ApplyBlockers() []string {
 	if s.Pending == nil {
 		return nil
 	}
-	return s.inTheWay(s.Pending.Revision, s.Pending.Seq)
+	return s.waitingOnGates(s.Pending.Revision, s.Pending.Seq)
 }
 
 func (s *State) GateRunAllowed(id string) bool {
@@ -82,8 +147,23 @@ func (s *State) GateRunAllowed(id string) bool {
 func (s *State) describeWaiting(ids []string) string {
 	var waiting []string
 	for _, id := range ids {
-		p, _ := s.PresentedRevision(id)
-		waiting = append(waiting, fmt.Sprintf("%s (presented %s at %s under policy %s)", id, short(p.Revision), p.Station, short(p.Policy)))
+		it := s.Items[id]
+		var p Presentation
+		ok := it.Git != nil && it.Git.Presented != nil
+		if ok {
+			p = *it.Git.Presented
+		} else {
+			p, ok = s.LastPresentation(id)
+		}
+		if !ok {
+			waiting = append(waiting, fmt.Sprintf("%s at %s", id, it.Station))
+			continue
+		}
+		at := ""
+		if p.Station != it.Station {
+			at = " at " + it.Station
+		}
+		waiting = append(waiting, fmt.Sprintf("%s%s (presented %s at %s under policy %s)", id, at, short(p.Revision), p.Station, short(p.Policy)))
 	}
 	return strings.Join(waiting, ", ")
 }

@@ -109,7 +109,7 @@ func TestSignInBindsOwnerAndStartsSession(t *testing.T) {
 		t.Fatalf("authorize request: %v", auth)
 	}
 	rec := r.callback(q, flow)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/f" {
 		t.Fatalf("callback: %d %s", rec.Code, rec.Body)
 	}
 	sess := sessionOf(rec)

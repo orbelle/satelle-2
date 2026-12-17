@@ -56,15 +56,10 @@ func TestSignedOutPageAC1(t *testing.T) {
 		t.Errorf("AC1: signed-out page says signed in:\n%s", body)
 	}
 
-	bobS := e.session(bob)
-	_, body = e.get("/", nil, bobS)
-	if !strings.Contains(body, "Signed in as <strong>bob</strong>") {
-		t.Errorf("AC1: bound account:\n%s", body)
-	}
-	aliceS := e.session(alice)
-	_, body = e.get("/", nil, aliceS)
-	if !strings.Contains(body, "bound to no principal") || !strings.Contains(body, `method="post" action="/sign-out"`) || strings.Contains(body, `href="/sign-in">Sign in`) {
-		t.Errorf("AC1: unbound account is not offered Sign out:\n%s", body)
+	for _, id := range []oidctest.Identity{bob, alice} {
+		if resp, _ := e.get("/", nil, e.session(id)); resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/f" {
+			t.Errorf("AC1: a signed-in browser at / = %s %q, want a redirect to /f", resp.Status, resp.Header.Get("Location"))
+		}
 	}
 
 	sited := newEnv(t, volume(t), func(c *server.Config) { c.SiteURL = "https://satelle.dev/" })
@@ -288,7 +283,7 @@ func TestConnectionsNeedSignInAC5(t *testing.T) {
 func TestHeaderOnEveryPageAC6(t *testing.T) {
 	e := newDeviceEnv(t)
 	bobS := e.session(bob)
-	for _, path := range []string{"/", auth.SignOutPath, auth.ConnectionsPath, auth.DevicePath, auth.InvitePath} {
+	for _, path := range []string{"/f", auth.SignOutPath, auth.ConnectionsPath, auth.DevicePath, auth.InvitePath} {
 		resp, body := e.get(path, nil, bobS)
 		for _, want := range []string{`<a href="/account/connections"`, `<a href="/sign-out"`, `class="site-header"`, "/static/css/tokens."} {
 			if resp.StatusCode != 200 || !strings.Contains(body, want) {
