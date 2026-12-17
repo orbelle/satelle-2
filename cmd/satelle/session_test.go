@@ -218,6 +218,14 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 		"open":     func() error { return openCommand([]string{id, "--no-launch"}, g) },
 		"answer":   func() error { return answerCommand([]string{"req_1", "yes"}, g) },
 		"hub seed": func() error { return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir) },
+		"hub seed --token-file": func() error {
+			return hubCommand(context.Background(), "hub", []string{"seed", "https://hub.invalid", "--token-file", ask}, g)
+		},
+		"hub init": func() error {
+			return hubCommand(context.Background(), "hub", []string{"init", "https://hub.invalid"}, g)
+		},
+		"hub grants":   func() error { return grantsCommand(context.Background(), []string{"ls"}, g) },
+		"pull --reset": func() error { return hubCommand(context.Background(), "pull", []string{"--reset"}, g) },
 	} {
 		if err := run(); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "CLAUDECODE is set") {
 			t.Errorf("%s in an unleased agent session: %v", name, err)
@@ -243,6 +251,10 @@ func TestAC3ALeasedAgentSessionActsAsItsLeaseHolder(t *testing.T) {
 		}}
 	if got, err := sessionPrincipal(s, "CLAUDECODE", "sto_a", "2", "orc", now); err != nil || got != "claude" {
 		t.Fatalf("leased agent: %q %v", got, err)
+	}
+	s.Authority["orc"] = kernel.Principal{Roles: []string{factory.OrchestratorRole}}
+	if got, err := sessionPrincipal(s, "CLAUDECODE", "sto_a", "", "orc", now); err != nil || got != "orc" {
+		t.Fatalf("an item with no epoch names an item, not a lease: %q %v", got, err)
 	}
 	for name, c := range map[string]struct{ item, epoch, want string }{
 		"a person's lease": {"sto_p", "1", "never as person \"bob\""},
@@ -270,5 +282,25 @@ func TestAC3PolicyApplyCancelInAnAgentSessionIsNeverTheHostsPerson(t *testing.T)
 	}
 	if after := sequence(t, f); after != before {
 		t.Fatalf("refusals wrote %d events", after-before)
+	}
+}
+
+func TestAC3AGrokSessionIsAnAgentSession(t *testing.T) {
+	f, repo, g := orchestratedRepo(t)
+	p, _ := writeStory(t, repo, "stories/a.md", "a")
+	if err := storyNew(context.Background(), f.Dir, "", "bob", p, ""); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	id := s.Stories()[0].ID
+	t.Setenv("GROK_SESSION_ID", "grok-1")
+	t.Setenv(principalEnv, "")
+	before := sequence(t, f)
+	err := parkCommand("park", []string{id, "--why", "hold"}, g)
+	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "GROK_SESSION_ID is set") || !strings.Contains(err.Error(), principalEnv+"=NAME") {
+		t.Fatalf("an unleased grok session with no principal: %v", err)
+	}
+	if after := sequence(t, f); after != before {
+		t.Fatalf("the refusal wrote %d events", after-before)
 	}
 }

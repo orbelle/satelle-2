@@ -5,11 +5,12 @@ Every command, grouped; global flags go before the command.
     your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
     satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
-    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI or AI_AGENT set) runs a guarded command, ask, fault, classify or
+    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI, GROK_SESSION_ID or AI_AGENT set) runs a guarded command, ask, fault, classify or
     open as its own agent principal, never as the OS user's person: the holder of the live lease that
     SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
     person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
-    orchestrator). answer and hub seed are a person's acts, refused in an agent session.
+    orchestrator). SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
+    hub init, hub grants and pull --reset are a person's acts, refused in an agent session.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -117,7 +118,7 @@ Setup
                                                    --when-clear: with --when-clear (or at the apply station) it
                                                    records a pending apply the driver makes at the first sweep
                                                    none waits, pausing new gate runs until then
-    satelle policy apply --cancel [--why REASON]   the owner withdraws a pending apply; gate runs resume
+    satelle policy apply --cancel [--why REASON]   least role owner (a person) withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    least role owner (a person): grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
@@ -131,8 +132,10 @@ Setup
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
     satelle hub token add PRINCIPAL | rm ID | ls  least role owner (a person), local or joined; add prints the bearer once
-    satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
-    satelle hub seed URL [--ca FILE]               sign-in hub awaiting its owner: seed with satelle login's credential
+    satelle hub seed URL --token-file FILE [--ca FILE]  least role owner (a person): retire local writer and import to an
+                                                   empty volume
+    satelle hub seed URL [--ca FILE]               least role owner (a person) of a sign-in hub awaiting its owner: seed
+                                                   with satelle login's credential
                                                    (no token files), retire the local writer, join with auth = "login"
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
                                                    ledger owned by the pending owner and join with auth = "login"

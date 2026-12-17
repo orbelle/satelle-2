@@ -121,7 +121,7 @@ func TestAC1RemotePolicyApplyAdmitsAnOrchestratorOnlyThroughAnItemsGates(t *test
 	}
 	station := apply
 	station.Item = "sto_12345678"
-	if _, err := orc.Command(ctx, station); err == nil || strings.Contains(err.Error(), "role owner") || !strings.Contains(err.Error(), "sto_12345678") {
-		t.Fatalf("an orchestrator's apply through an item was judged on ownership, not on the item: %v", err)
+	if _, err := orc.Command(ctx, station); err == nil || !strings.Contains(err.Error(), "sto_12345678 is not an active item at a station whose action is apply") || !strings.Contains(err.Error(), "role owner") {
+		t.Fatalf("an orchestrator's apply through an item off its apply station did not name role owner: %v", err)
 	}
 }

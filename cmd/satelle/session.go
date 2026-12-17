@@ -12,7 +12,7 @@ import (
 
 const principalEnv = "SATELLE_PRINCIPAL"
 
-var agentSessionMarkers = []string{principalEnv, "SATELLE_AGENT", "CLAUDECODE", "GEMINI_CLI", "AI_AGENT"}
+var agentSessionMarkers = []string{principalEnv, "SATELLE_AGENT", "CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"}
 
 func agentSession() string {
 	for _, marker := range agentSessionMarkers {
@@ -60,7 +60,7 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 
 func sessionPrincipal(s *factory.State, marker, item, epoch, declared string, now int64) (string, error) {
 	name, source := declared, principalEnv
-	if item != "" || epoch != "" {
+	if epoch != "" {
 		it := s.Items[item]
 		n, err := strconv.ParseUint(epoch, 10, 64)
 		if err != nil || it == nil || it.Lease == nil || it.Lease.Epoch != n || it.Lease.Until <= now {

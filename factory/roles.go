@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -31,7 +33,9 @@ var Guards = []Guard{
 	{Command: "story done", Role: OwnerRole},
 	{Command: "principal add", Role: OwnerRole},
 	{Command: "advisory accept", Role: OwnerRole},
+	{Command: "policy apply --cancel", Role: OwnerRole},
 	{Command: "hub token", Role: OwnerRole},
+	{Command: "hub seed", Role: OwnerRole},
 }
 
 func (s *State) orchestrates(actor, act, subject string, anyPerson bool) error {
@@ -76,20 +80,36 @@ func (s *State) MayApply(actor, item string) error {
 	if s.ownerPerson(actor) {
 		return nil
 	}
-	if item == "" {
-		return fmt.Errorf("principal %q: policy apply without an item at its apply station needs a person with role %s", actor, OwnerRole)
+	it, err := s.atApplyStation(item)
+	if err != nil {
+		return fmt.Errorf("principal %q: %w", actor, err)
 	}
 	if err := s.orchestrates(actor, "policy apply", item, false); err != nil {
 		return err
-	}
-	it := s.Items[item]
-	if it == nil {
-		return fmt.Errorf("no item %s", item)
 	}
 	if err := s.passedGates(it); err != nil {
 		return fmt.Errorf("policy apply needs an item that passed every gate of its workflow: %w", err)
 	}
 	return nil
+}
+
+func (s *State) atApplyStation(item string) (*Item, error) {
+	if item == "" {
+		return nil, fmt.Errorf("policy apply without an item at its apply station needs a person with role %s", OwnerRole)
+	}
+	it := s.Items[item]
+	ok := false
+	var st kernel.Station
+	if it != nil && s.Policy != nil {
+		var flow kernel.Flow
+		if flow, ok = s.Policy.Workflow(it.Workflow); ok {
+			st = flow.Stations[it.Station]
+		}
+	}
+	if it == nil || !active(it) || !ok || st.Action != "apply" {
+		return nil, fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", item, OwnerRole)
+	}
+	return it, nil
 }
 
 func principalName(name string) string {
@@ -159,10 +179,18 @@ func (s *State) passedGates(it *Item) error {
 		return fmt.Errorf("%s is at %s, which the route of workflow %s does not reach", it.ID, it.Station, it.Workflow)
 	}
 	latest := map[[2]string]CheckResult{}
+	rebased := map[string]rebaseRecord{}
 	for _, e := range s.Events {
+		if e.Subject != it.ID {
+			continue
+		}
 		var r CheckResult
-		if e.Subject == it.ID && e.Operation == OpGateResult && json.Unmarshal([]byte(e.Evidence), &r) == nil {
+		var rb rebaseRecord
+		switch {
+		case e.Operation == OpGateResult && json.Unmarshal([]byte(e.Evidence), &r) == nil:
 			latest[[2]string{e.Station, r.Gate}] = r
+		case e.Operation == OpRebase && json.Unmarshal([]byte(e.Evidence), &rb) == nil:
+			rebased[e.Station] = rb
 		}
 	}
 	reviewed := ""
@@ -178,17 +206,34 @@ func (s *State) passedGates(it *Item) error {
 			switch {
 			case !ok || r.Result != "pass":
 				return fmt.Errorf("%s has not passed gate %s at %s", it.ID, g, station)
+			case r.Revision == "":
 			case reviewed == "":
 				reviewed = r.Revision
 			case r.Revision != reviewed:
 				return fmt.Errorf("%s passed gate %s at %s on revision %s, not the reviewed revision %s", it.ID, g, station, r.Revision, reviewed)
 			}
 		}
+		if flow.Stations[station].Action != "rebase" {
+			continue
+		}
+		rb, ok := rebased[station]
+		switch {
+		case !ok:
+			return fmt.Errorf("%s has no rebase recorded at %s", it.ID, station)
+		case reviewed != "" && rb.Revision != reviewed:
+			return fmt.Errorf("%s was rebased at %s to revision %s, not the reviewed revision %s", it.ID, station, rb.Revision, reviewed)
+		}
+		reviewed = rb.From
 	}
 	if gates == 0 {
 		return fmt.Errorf("workflow %s declares no gate before %s, so nothing judged %s", it.Workflow, it.Station, it.ID)
 	}
 	return nil
+}
+
+type rebaseRecord struct {
+	From     string `json:"from"`
+	Revision string `json:"revision"`
 }
 
 func (s *State) ownerPerson(actor string) bool {

@@ -347,9 +347,6 @@ func policyCommand(args []string, g globals) error {
 	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }, &harnessCommitted)
 	var rep factory.ApplyReport
 	if via != "" {
-		// An empty epoch is the owner's path (no lease). A driver lease still
-		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
-		// factory, and so is an agent.
 		var epoch uint64
 		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
 			var nerr error

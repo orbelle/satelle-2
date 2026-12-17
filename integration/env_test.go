@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 			os.Unsetenv(k)
 		}
 	}
-	for _, marker := range []string{"CLAUDECODE", "GEMINI_CLI", "AI_AGENT"} {
+	for _, marker := range []string{"CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"} {
 		os.Unsetenv(marker)
 	}
 	lockDir, err := os.MkdirTemp("", "satelle-integration-lock-")

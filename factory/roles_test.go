@@ -357,3 +357,57 @@ func TestAC4EveryPerformerAndReviewerIsJudgedByTheLedger(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1PassedGatesFollowsTheRevisionAcrossARebaseAndAnIntakeGate(t *testing.T) {
+	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
+		"backlog":  {Gates: []string{"story-shape"}, Next: "code"},
+		"code":     {Role: "developer", Worktree: true, Gates: []string{"scope"}, Next: "unit"},
+		"unit":     {Gates: []string{"unit"}, Next: "update"},
+		"update":   {Action: "rebase", Gates: []string{"unit"}, Next: "approval"},
+		"approval": {Gates: []string{"review"}, Next: "land"},
+		"land":     {Command: "land", Next: "done"},
+		"done":     {Terminal: true}}}
+	gate := func(station, g, rev string) Event {
+		return Event{Operation: OpGateResult, Subject: "sto_x", Station: station, Evidence: mustJSON(CheckResult{Gate: g, Result: "pass", Revision: rev})}
+	}
+	rebase := Event{Operation: OpRebase, Subject: "sto_x", Station: "update", Evidence: mustJSON(map[string]any{"from": revC, "revision": revD})}
+	build := func(events ...Event) *State {
+		return &State{
+			Policy: &AppliedPolicy{Workflows: map[string]kernel.Flow{"delivery": flow}},
+			Items:  map[string]*Item{"sto_x": {ID: "sto_x", Workflow: "delivery", Station: "land", Git: &StoryGit{Pushed: revD}}},
+			Events: events}
+	}
+	passed := []Event{gate("backlog", "story-shape", ""), gate("code", "scope", revC), gate("unit", "unit", revC),
+		rebase, gate("update", "unit", revD), gate("approval", "review", revD)}
+	if s := build(passed...); s.passedGates(s.Items["sto_x"]) != nil {
+		t.Fatalf("a rebased item with an intake gate did not pass: %v", s.passedGates(s.Items["sto_x"]))
+	}
+	for name, c := range map[string]struct {
+		events []Event
+		want   string
+	}{
+		"no rebase recorded": {append(append([]Event{}, passed[:3]...), passed[4:]...), "no rebase recorded at update"},
+		"code judged on another revision": {[]Event{passed[0], gate("code", "scope", revB), passed[2], rebase, passed[4], passed[5]},
+			"passed gate scope at code on revision " + revB},
+		"rebased to another revision": {[]Event{passed[0], passed[1], passed[2],
+			{Operation: OpRebase, Subject: "sto_x", Station: "update", Evidence: mustJSON(map[string]any{"from": revC, "revision": revB})},
+			passed[4], passed[5]}, "rebased at update to revision " + revB},
+	} {
+		s := build(c.events...)
+		if err := s.passedGates(s.Items["sto_x"]); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestAC2MayApplyNamesRoleOwnerForAnItemOffItsApplyStation(t *testing.T) {
+	x := newOrchestration(t)
+	story := x.raise("bob", "a story", "delivery")
+	change := x.raise("bob", "a change", "substrate")
+	for name, item := range map[string]string{"no item": "", "a missing item": "sto_00000000", "a delivery story": story, "a change at code": change} {
+		err := x.state().MayApply("orc", item)
+		if err == nil || !strings.Contains(err.Error(), "role owner") || !strings.Contains(err.Error(), `"orc"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
