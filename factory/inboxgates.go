@@ -178,6 +178,9 @@ func (s *State) returnInbox(actor string, it *Item, workflow string, findings []
 		}
 		return s.placeAssessed(actor, it, workflow)
 	}
+	if it.Assessing != nil {
+		it.Assessing, it.CheckWait = nil, nil
+	}
 	s.record("satelle", OpInboxReturn, it.ID, "", mustJSON(evidence))
 	if spent {
 		held := map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds, "revision": it.InboxRevision(),
