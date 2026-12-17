@@ -50,7 +50,8 @@ Serving a partial state (04). Hashing only the items a transaction changed (an o
 
 `TestSealCostOnThisFactory` (factory/seal_test.go) copies the ledger named by `SATELLE_LEDGER_FIXTURE` (a factory's
 `.satelle/runtime/state.json`; the copy is written, never the original), rewrites the copy as seal 1 wrote it, and
-commits renewals of one live lease under seal 1 and under seal 2. It skips without the variable. Run on this factory's
+commits renewals of one live lease under seal 1 and under seal 2. Without the variable it builds a ledger of the same
+shape (148 stories, one leased) and measures that, so the release check never sees it skip. Run on this factory's
 ledger on 2026-12-17 (148 items, 9,321 events):
 
 | | seal 1 | seal 2 |

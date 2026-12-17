@@ -329,12 +329,14 @@ func cloneMap[K comparable, V any](m map[K]V) map[K]V {
 // under seal 1 and under seal 2, the times reported in the test log, and
 // the stored state grown only by the manifest (and the seal version).
 // SATELLE_LEDGER_FIXTURE names the ledger (a factory's
-// .satelle/runtime/state.json); it is copied, never written.
+// .satelle/runtime/state.json); it is copied, never written. Without it the
+// fixture is a ledger of the same shape built here.
 func TestSealCostOnThisFactory(t *testing.T) {
 	src := os.Getenv("SATELLE_LEDGER_FIXTURE")
 	if src == "" {
-		t.Skip("set SATELLE_LEDGER_FIXTURE to a factory's .satelle/runtime/state.json to measure seal 2 against seal 1")
+		src = factoryShapedLedger(t, 148)
 	}
+	t.Logf("fixture %s", src)
 	dirs := map[int]string{1: t.TempDir(), 2: t.TempDir()}
 	for _, dir := range dirs {
 		copyFile(t, src, filepath.Join(dir, "state.json"))
@@ -358,7 +360,7 @@ func TestSealCostOnThisFactory(t *testing.T) {
 		}
 	}
 	if lease == nil {
-		t.Skip("the fixture holds no lease to renew")
+		t.Fatal("the fixture holds no lease to renew")
 	}
 	at := time.UnixMilli(lease.Until - 1000).UTC()
 	clock := func() time.Time { return at }
@@ -409,6 +411,22 @@ func TestSealCostOnThisFactory(t *testing.T) {
 		d2 += time.Since(start)
 	}
 	t.Logf("the seal over the state: seal 1 %v, seal 2 %v (mean of %d)", d1/n, d2/n, n)
+}
+
+func factoryShapedLedger(t *testing.T, stories int) string {
+	t.Helper()
+	x := newLeaseFixture(t)
+	for i := len(x.ids); i < stories; i++ {
+		r, err := x.f.NewStory("bob", StoryFile{Title: fmt.Sprintf("Story %03d of a factory-shaped ledger", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.ids = append(x.ids, r.ID)
+	}
+	if _, err := x.f.Claim("claude", Claim{Item: x.ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(x.f.Dir, "state.json")
 }
 
 func copyFile(t *testing.T, from, to string) {
