@@ -10,4 +10,5 @@ AGENTS.md
 /bin/
 /dist/
 /dist-server/
+/dist-release/
 /check-goals

@@ -10,6 +10,28 @@ Satelle is a kernel for running coding agents in Git under two ideas:
 The binary ships no process. Everything that names one (workflows, stations, gates, skills, agents, rosters,
 request policies) is substrate you write under .satelle/ and own.
 
+INSTALL
+
+A host needs no source checkout or toolchain. On Linux or macOS (amd64 or arm64), with curl or wget:
+
+  curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
+
+It downloads the binary for this OS and architecture from the latest release, verifies it against the release's
+SHA256SUMS (a mismatch, an unsupported platform or a failed download exits non-zero and installs nothing), installs
+it and prints the installed version, commit and path. satelle version on a release build ends in "release"; a
+make build ends in "dev".
+
+Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leaves that file untouched and installs
+Satelle 2 as satelle-2 in the same directory; use it as satelle-2 (for example satelle-2 help start). With no satelle
+on PATH, or one that reports 2.x, it installs or replaces satelle and keeps the replaced file as satelle.prev.
+satelle-2 install --harness claude pins that file for the hooks, and satelle-2 serve gives its sessions that file as
+SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle.
+
+Pin a version, name or directory by setting, in front of sh: SATELLE_VERSION=2.2.0 (a release), SATELLE_INSTALL_NAME
+and SATELLE_INSTALL_DIR. For example:
+
+  curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | SATELLE_VERSION=2.2.0 sh
+
 MECHANISM
 
 1. satelle init (done once by a person) writes .satelle/satelle.toml, .satelle/.gitignore and this machine's
