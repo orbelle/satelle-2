@@ -258,7 +258,14 @@ train step. The executable is the file serve was started from, compared by its c
 repository, member, station or build command. Before re-executing, serve verifies the replacement: a regular,
 executable, non-empty file whose "satelle version" answers as Satelle 2. A missing, non-executable, truncated or
 failing replacement is logged once, serve keeps running its current build, and that same file content is not tried
-again until the file on disk changes. A verified replacement: serve stops sweeping, waits for the in-flight train
+again until the file on disk changes. A verified replacement whose content differs from the running build must
+also accept the applied policy: serve runs it as "satelle validate --rev APPLIED --json" in the control checkout
+(plain validate and its exit status for a build without --json) and compares its errors with its own. One the
+running build does not report holds the reload: serve keeps running its current build, logs "reload: held" with
+the diagnostic, records the hold in .satelle/runtime/driver.json (reload_hold), and satelle status shows RELOAD
+HELD under the driver line with the build, the applied revision and the diagnostic. The same build is not tried
+again until the file on disk or the applied policy changes; a policy migrated so the build accepts it, or a build
+that accepts it, clears the hold. A verified and accepted replacement: serve stops sweeping, waits for the in-flight train
 pass, local reviews and session starts to settle (live performer sessions keep running, none is stopped), renews
 the leases of the sessions it supervises, writes them to .satelle/runtime/driver-handover.json, logs the reload and
 calls exec with its original argv and environment. The process ID stays the same, so the sessions remain its

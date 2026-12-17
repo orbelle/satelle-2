@@ -53,7 +53,48 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow *Flow `json:"flow,omitempty"`
+	Flow    *Flow          `json:"flow,omitempty"`
+	Invalid *InvalidPolicy `json:"invalid,omitempty"`
+}
+
+type InvalidPolicy struct {
+	Revision    string             `json:"revision"`
+	Build       string             `json:"build"`
+	Diagnostics []PolicyDiagnostic `json:"diagnostics"`
+}
+
+type PolicyDiagnostic struct {
+	Where   string `json:"where"`
+	Message string `json:"message"`
+	Repair  string `json:"repair,omitempty"`
+}
+
+func InvalidOf(revision, build string, ds kernel.Diagnostics) *InvalidPolicy {
+	errs := ds.Errors()
+	if len(errs) == 0 {
+		return nil
+	}
+	out := &InvalidPolicy{Revision: revision, Build: build}
+	for _, d := range errs {
+		where := d.File + ":" + d.Location
+		if d.Location == "" {
+			where = d.File
+		}
+		out.Diagnostics = append(out.Diagnostics, PolicyDiagnostic{Where: where, Message: d.Message, Repair: d.Suggestion})
+	}
+	return out
+}
+
+func (p *InvalidPolicy) Lines() []string {
+	lines := []string{fmt.Sprintf("POLICY INVALID: the applied policy %.12s has %d error(s) under this build (%s); a validate gate on it fails until it is repaired",
+		p.Revision, len(p.Diagnostics), p.Build)}
+	for _, d := range p.Diagnostics {
+		lines = append(lines, "  error: "+d.Where+": "+d.Message)
+		if d.Repair != "" {
+			lines = append(lines, "  repair: "+d.Repair+" (in a process story, then satelle policy apply)")
+		}
+	}
+	return lines
 }
 
 type Pending struct {
@@ -132,17 +173,18 @@ const (
 // Ahead counts the commits on that main the build does not contain: landed
 // changes the running driver does not run yet.
 type Driver struct {
-	Version  string `json:"version"`
-	Commit   string `json:"commit,omitempty"`
-	Modified bool   `json:"modified,omitempty"`
-	Running  bool   `json:"running"`
-	PID      int    `json:"pid,omitempty"`
-	Started  string `json:"started,omitempty"`
-	Member   string `json:"member,omitempty"`
-	Main     string `json:"main,omitempty"` // the main tip compared
-	Ahead    int    `json:"ahead"`
-	State    string `json:"state"`
-	Why      string `json:"why,omitempty"`
+	Version    string `json:"version"`
+	Commit     string `json:"commit,omitempty"`
+	Modified   bool   `json:"modified,omitempty"`
+	Running    bool   `json:"running"`
+	PID        int    `json:"pid,omitempty"`
+	Started    string `json:"started,omitempty"`
+	Member     string `json:"member,omitempty"`
+	Main       string `json:"main,omitempty"` // the main tip compared
+	Ahead      int    `json:"ahead"`
+	State      string `json:"state"`
+	Why        string `json:"why,omitempty"`
+	ReloadHold string `json:"reload_hold,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor

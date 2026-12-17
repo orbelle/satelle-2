@@ -40,6 +40,9 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 	}
 	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: r.Alive(), PID: r.PID,
 		Started: r.Started, State: frame.DriverUnknown}
+	if r.ReloadHold != nil {
+		d.ReloadHold = r.ReloadHold.Describe()
+	}
 	if s == nil || s.Policy == nil {
 		d.Why = "no policy is applied"
 		return d

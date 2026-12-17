@@ -145,7 +145,7 @@ func (c check) detached(ctx context.Context, control, repo string, r *factory.Ch
 		defer scripts.Remove()
 	}
 	err := Detached(ctx, repo, r.Revision, func(dir string) error {
-		out = c.runCommand(ctx, dir, scripts, r)
+		out = c.runCommand(ctx, dir, scripts, r, CheckEnv(control, r))
 		return nil
 	})
 	if err != nil {
@@ -206,10 +206,28 @@ func (b *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c check) runCommand(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult) []byte {
+func CheckEnv(control string, r *factory.CheckResult) []string {
+	var env []string
+	if control != "" {
+		env = append(env, "SATELLE_CONTROL="+control)
+	}
+	if r.Policy != "" {
+		env = append(env, "SATELLE_POLICY="+r.Policy)
+	}
+	if r.Base != "" {
+		env = append(env, "SATELLE_BASE="+r.Base)
+	}
+	if exe, err := os.Executable(); err == nil {
+		env = append(env, "SATELLE_DRIVER_BIN="+strings.TrimSuffix(exe, " (deleted)"))
+	}
+	return env
+}
+
+func (c check) runCommand(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult, env []string) []byte {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.command))
+	cmd.Env = append(cmd.Env, env...)
 	if scripts != nil {
 		cmd.Env = append(cmd.Env, scripts.Env())
 	}
