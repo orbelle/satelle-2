@@ -114,3 +114,26 @@ func TestPrefixedIDs(t *testing.T) {
 }
 
 func hubShaped(hub string) bool { return strings.HasPrefix(hub, "hub_") && len(hub) == 20 }
+
+func TestMismatchNamesTheFirstSequenceThatDoesNotMatchAC7(t *testing.T) {
+	events := chain(6)
+	if seq, why := Mismatch(events); seq != 0 || why != "" {
+		t.Fatalf("AC7: an intact chain mismatches at %d: %s", seq, why)
+	}
+	altered := append([]Event{}, events...)
+	altered[3].Evidence = "altered"
+	if seq, why := Mismatch(altered); seq != 4 || why != "hash does not match its content" {
+		t.Fatalf("AC7: altered evidence at 4 reported at %d: %s", seq, why)
+	}
+	relinked := append([]Event{}, events...)
+	relinked[2].Prev = "sha256:0"
+	if seq, why := Mismatch(relinked); seq != 3 || why != "previous hash does not link" {
+		t.Fatalf("AC7: a broken link at 3 reported at %d: %s", seq, why)
+	}
+	if seq, _ := Mismatch(append(append([]Event{}, events[:2]...), events[3:]...)); seq != 3 {
+		t.Fatalf("AC7: a missing event reported at %d", seq)
+	}
+	if events[0].EvidenceDigest() != "sha256:"+"3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea" {
+		t.Fatalf("AC5: evidence digest %s", events[0].EvidenceDigest())
+	}
+}
