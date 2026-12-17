@@ -67,7 +67,8 @@ func startSamples(ctx context.Context, repo string, f *factory.Factory, pol *pol
 		if it.Done || it.Cancelled || !ok || !declared {
 			continue
 		}
-		if judge.ReviewStation(st, pol) {
+		_, presented := s.ReviewPresentation(id)
+		if judge.ReviewStation(st, pol) && (presented || !st.Performed()) {
 			reviews, _ := judge.Starts(ctx, f, repo, pol, s, id)
 			for _, agent := range slices.Sorted(maps.Keys(reviews)) {
 				note(agent, id, it.Station+" gate "+reviews[agent].Gate, reviews[agent].Start)
