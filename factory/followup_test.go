@@ -23,6 +23,13 @@ func followUpLedger(t *testing.T) *Factory {
 		"land":   {Command: "land", Next: "apply"},
 		"apply":  {Action: "apply", Next: "done"},
 		"done":   {Terminal: true}}}
+	p.Workflows["twostage"] = kernel.Flow{Name: "twostage", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
+		"code":     {Role: "developer", Task: "code", Worktree: true, Next: "tests"},
+		"tests":    {Gates: []string{"it"}, Next: "review"},
+		"review":   {Gates: []string{"cold"}, Failure: "code", Rounds: 3, Next: "approval"},
+		"approval": {Gates: []string{"approve"}, Failure: "code", Rounds: 1, Next: "approved"},
+		"approved": {Wait: "candidate", Next: "done"},
+		"done":     {Terminal: true}}}
 	p.Gates["cold"] = kernel.Gate{Kind: "judge", Role: "reviewer"}
 	p.Gates["approve"] = kernel.Gate{Kind: "approval", Role: "reviewer"}
 	f, _ := trainLedgerOf(t, p)
@@ -350,62 +357,122 @@ func TestFollowUpAC1HoldNamesOnlyTheGatesThatFailed(t *testing.T) {
 	}
 }
 
-func TestFollowUpAC2OnlyTheLatestPresentationOfAStationRaisesFollowUps(t *testing.T) {
-	s := &State{Items: map[string]*Item{}}
-	const id = "sto_superseded"
-	gate := func(name string, presented uint64, a ReviewAttempt) {
-		r := review(name, 2, Presentation{Seq: presented, Revision: revB, Base: revA}, a)
-		if a.Result == "wait" {
-			r.Result = "wait"
-		}
-		s.record("satelle", OpGateResult, id, "review", mustJSON(r))
+const revE = "5555555555555555555555555555555555555555"
+
+func reworked(t *testing.T, f *Factory, workflow string) (string, Presentation) {
+	t.Helper()
+	id, pres := atReview(t, f, "", workflow, revB)
+	recordReviews(t, f, id, review("cold", 1, pres, vote("gemini", "reject", introducedBug)), review("approve", 1, pres, vote("grok", "pass")))
+	if s, _ := f.Snapshot(); s.Items[id].Station != "code" {
+		t.Fatalf("round one did not return the story: %s", s.Items[id].Station)
 	}
-	gate("cold", 1, vote("gemini", "reject", unchangedDoc))
-	gate("approve", 1, vote("grok", "wait"))
-	if got := s.PendingFollowUps(id); len(got) != 1 || got[0].Finding.ID != "docs" {
-		t.Fatalf("AC2: before re-presentation: %+v", got)
+	return atReview(t, f, id, workflow, revC)
+}
+
+func tested(t *testing.T, f *Factory, id string, pres Presentation) {
+	t.Helper()
+	s, _ := f.Snapshot()
+	if err := f.RecordChecks(s, id, []CheckResult{passing("it", pres.Revision, pres.Base)}); err != nil {
+		t.Fatal(err)
 	}
-	s.record("satelle", OpPresent, id, "review", mustJSON(map[string]any{"reconcile": true}))
-	presented := s.Sequence
-	gate("cold", presented, vote("gemini", "pass"))
-	gate("approve", presented, vote("grok", "reject", unchangedStyle))
-	got := s.PendingFollowUps(id)
-	if len(got) != 1 || got[0].Finding.ID != "style" {
-		t.Fatalf("AC2: a superseded presentation's findings are still pending: %+v", got)
+}
+
+func TestFollowUpAC2AResumeToAnEarlierStationRaisesOnlyFromItsLatestPass(t *testing.T) {
+	for _, to := range []string{"code", "tests"} {
+		t.Run("to "+to, func(t *testing.T) {
+			f := followUpLedger(t)
+			id, pres := atReview(t, f, "", "twostage", revB)
+			tested(t, f, id, pres)
+			recordReviews(t, f, id, review("cold", 1, pres, vote("gemini", "reject", introducedBug)))
+			id, pres = atReview(t, f, id, "twostage", revC)
+			tested(t, f, id, pres)
+			recordReviews(t, f, id, review("cold", 2, pres, vote("gemini", "reject", unchangedDoc)))
+			if s, _ := f.Snapshot(); len(s.PendingFollowUps(id)) != 1 || s.Items[id].Station != "approval" {
+				t.Fatalf("AC2: the deferred finding is not pending at %s", s.Items[id].Station)
+			}
+			recordReviews(t, f, id, review("approve", 1, pres, vote("grok", "reject", introducedBug)))
+			s, _ := f.Snapshot()
+			if it := s.Items[id]; it.Hold == nil {
+				t.Fatalf("the approval's rejection did not hold the story at %s", it.Station)
+			}
+			if err := f.Resume("bob", id, Resume{To: to, Why: "review again"}); err != nil {
+				t.Fatal(err)
+			}
+			if to == "code" {
+				id, pres = atReview(t, f, id, "twostage", revD)
+			}
+			tested(t, f, id, pres)
+			recordReviews(t, f, id, review("cold", 2, pres, vote("gemini", "pass")))
+			recordReviews(t, f, id, review("approve", 1, pres, vote("grok", "pass")))
+			land(t, f, id, revE)
+			s, _ = f.Snapshot()
+			if !s.Items[id].Done {
+				t.Fatalf("the story did not land: %+v", s.Items[id])
+			}
+			if got := followUps(s); len(got) != 0 {
+				t.Fatalf("AC2: a clean review after a resume to %s raised the earlier pass's findings: %+v", to, got[0].Fields["title"])
+			}
+		})
 	}
 }
 
 func TestFollowUpAC2AResumedStationRaisesOnlyFromItsReviewAfterTheResume(t *testing.T) {
-	s := &State{Items: map[string]*Item{}}
-	const id = "sto_resumed"
-	pres := Presentation{Seq: 1, Revision: revB, Base: revA}
-	gate := func(station, name string, a ReviewAttempt) {
-		s.record("satelle", OpGateResult, id, station, mustJSON(review(name, 2, pres, a)))
+	f := followUpLedger(t)
+	id, pres := reworked(t, f, "delivery")
+	recordReviews(t, f, id,
+		review("cold", 2, pres, vote("gemini", "pass", unchangedDoc)),
+		review("approve", 2, pres, vote("grok", "reject", introducedBug)))
+	id, pres = atReview(t, f, id, "delivery", revD)
+	recordReviews(t, f, id,
+		review("cold", 3, pres, vote("gemini", "pass", unchangedDoc)),
+		review("approve", 3, pres, vote("grok", "reject", introducedBug)))
+	s, _ := f.Snapshot()
+	if s.Items[id].Hold == nil {
+		t.Fatalf("rounds exhausted, yet the story is at %s with no hold", s.Items[id].Station)
 	}
-	gate("review", "cold", vote("gemini", "pass", unchangedDoc))
-	gate("review", "approve", vote("grok", "reject", introducedBug))
-	s.record("satelle", OpHold, id, "review", mustJSON(map[string]any{"cause": "rounds"}))
-	if got := s.PendingFollowUps(id); len(got) != 0 {
-		t.Fatalf("AC2: a held station's deferred findings are pending: %+v", got)
+	if err := f.Resume("bob", id, Resume{Why: "review again"}); err != nil {
+		t.Fatal(err)
 	}
-	s.record("bob", OpResume, id, "review", mustJSON(map[string]any{"to": "review"}))
-	gate("review", "cold", vote("gemini", "pass"))
-	gate("review", "approve", vote("grok", "pass"))
-	if got := s.PendingFollowUps(id); len(got) != 0 {
-		t.Fatalf("AC2: a clean review after the resume still raises the earlier review's findings: %+v", got)
+	s, _ = f.Snapshot()
+	if s.Items[id].Station != "review" || len(s.PendingFollowUps(id)) != 0 {
+		t.Fatalf("AC2: after the resume: %+v at %s", s.PendingFollowUps(id), s.Items[id].Station)
+	}
+	recordReviews(t, f, id, review("cold", 1, pres, vote("gemini", "pass")), review("approve", 1, pres, vote("grok", "pass")))
+	land(t, f, id, revE)
+	s, _ = f.Snapshot()
+	if !s.Items[id].Done {
+		t.Fatalf("the story did not land: %+v", s.Items[id])
+	}
+	if got := followUps(s); len(got) != 0 {
+		t.Fatalf("AC2: a clean review after the resume raised the held review's findings: %+v", got[0].Fields["title"])
 	}
 }
 
-func TestFollowUpAC2AHoldAtALaterStationKeepsAnEarlierStationsFindings(t *testing.T) {
-	s := &State{Items: map[string]*Item{}}
-	const id = "sto_later_hold"
-	pres := Presentation{Seq: 1, Revision: revB, Base: revA}
-	s.record("satelle", OpGateResult, id, "review", mustJSON(review("cold", 2, pres, vote("gemini", "pass", unchangedDoc))))
-	s.record("satelle", OpAdvance, id, "approved", mustJSON(map[string]any{"to": "approved"}))
-	s.record("satelle", OpHold, id, "", mustJSON(map[string]any{"cause": "infrastructure"}))
-	s.record("bob", OpResume, id, "approved", mustJSON(map[string]any{"to": "approved"}))
-	if got := s.PendingFollowUps(id); len(got) != 1 || got[0].Finding.ID != "docs" {
-		t.Fatalf("AC2: a hold after the review station passed dropped its findings: %+v", got)
+func TestFollowUpAC2AReusedVerdictAfterALaunchHoldKeepsItsFindings(t *testing.T) {
+	f := followUpLedger(t)
+	id, pres := reworked(t, f, "delivery")
+	cold := review("cold", 2, pres, vote("gemini", "reject", unchangedDoc))
+	unlaunched := review("approve", 2, pres, vote("grok", "wait"))
+	unlaunched.Result, unlaunched.Cause = "wait", "exec"
+	unlaunched.Reviews[0].Cause = "exec"
+	recordReviews(t, f, id, cold, unlaunched)
+	if wrote, err := f.LaunchHold(id, "review", "grok cannot be launched", nil); err != nil || !wrote {
+		t.Fatalf("launch hold: %v %v", wrote, err)
+	}
+	if wrote, err := f.ReleaseLaunchHold(id, "grok installed"); err != nil || !wrote {
+		t.Fatalf("release: %v %v", wrote, err)
+	}
+	cold.Reviews[0].Reused = true
+	recordReviews(t, f, id, cold, review("approve", 2, pres, vote("grok", "pass")))
+	s, _ := f.Snapshot()
+	if s.Items[id].Station != "approved" {
+		t.Fatalf("the reviewed story is at %s", s.Items[id].Station)
+	}
+	land(t, f, id, revE)
+	s, _ = f.Snapshot()
+	got := followUps(s)
+	if len(got) != 1 || !strings.Contains(got[0].Fields["title"], "docs at docs/SPEC.md:9") || !strings.Contains(got[0].Fields["body"], "gemini") {
+		t.Fatalf("AC2: the reused verdict's deferred finding was not raised on landing: %d follow-ups", len(got))
 	}
 }
 

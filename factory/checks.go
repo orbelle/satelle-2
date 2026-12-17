@@ -301,6 +301,10 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 				s.represent(it, stale)
 			}
 		}
+		if reviews {
+			s.record("satelle", OpReviewDeferred, id, it.Station, mustJSON(map[string]any{
+				"presented": first.Presented, "revision": first.Revision, "follow_ups": deferredFollowUps(results)}))
+		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})

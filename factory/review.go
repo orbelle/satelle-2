@@ -246,43 +246,18 @@ func (s *State) verdictEvent(it *Item, r *CheckResult, judge *ReviewAttempt) (ui
 }
 
 type FollowUp struct {
-	Finding   Finding
-	Round     int
-	Gates     []string
-	Reviewers []string
+	Finding   Finding  `json:"finding"`
+	Round     int      `json:"round"`
+	Gates     []string `json:"gates"`
+	Reviewers []string `json:"reviewers"`
 }
 
-func (s *State) PendingFollowUps(id string) []FollowUp {
-	type stationResult struct {
-		station string
-		CheckResult
-	}
-	var passed []stationResult
-	station := ""
-	for _, e := range s.ItemEvents(id) {
-		switch e.Operation {
-		case OpReturn:
-			passed = nil
-		case OpHold, OpResume:
-			passed = slices.DeleteFunc(passed, func(r stationResult) bool { return r.station == station || r.station == e.Station })
-		case OpGateResult:
-			var r CheckResult
-			if json.Unmarshal([]byte(e.Evidence), &r) == nil && (r.Kind == "judge" || r.Kind == "approval") && r.Result == "pass" {
-				passed = append(passed, stationResult{e.Station, r})
-			}
-		}
-		if e.Station != "" {
-			station = e.Station
-		}
-	}
-	latest := map[string]uint64{}
-	for _, r := range passed {
-		latest[r.station] = max(latest[r.station], r.Presented)
-	}
-	var out []FollowUp
-	index := map[string]int{}
-	for _, r := range passed {
-		if r.Presented != latest[r.station] {
+const OpReviewDeferred = "review.deferred"
+
+func deferredFollowUps(results []CheckResult) []FollowUp {
+	out := []FollowUp{}
+	for _, r := range results {
+		if (r.Kind != "judge" && r.Kind != "approval") || r.Result != "pass" {
 			continue
 		}
 		for _, a := range r.Reviews {
@@ -290,23 +265,58 @@ func (s *State) PendingFollowUps(id string) []FollowUp {
 				continue
 			}
 			for _, f := range a.Findings {
-				if !Deferred(r.Round, f) {
-					continue
-				}
-				key := f.ID + "\x00" + f.Location
-				n, ok := index[key]
-				if !ok {
-					n = len(out)
-					index[key] = n
-					out = append(out, FollowUp{Finding: f, Round: r.Round})
-				}
-				if !slices.Contains(out[n].Gates, r.Gate) {
-					out[n].Gates = append(out[n].Gates, r.Gate)
-				}
-				if a.Agent != "" && !slices.Contains(out[n].Reviewers, a.Agent) {
-					out[n].Reviewers = append(out[n].Reviewers, a.Agent)
+				if Deferred(r.Round, f) {
+					out = mergeFollowUp(out, FollowUp{Finding: f, Round: r.Round, Gates: []string{r.Gate}, Reviewers: []string{a.Agent}})
 				}
 			}
+		}
+	}
+	return out
+}
+
+func mergeFollowUp(list []FollowUp, fu FollowUp) []FollowUp {
+	n := slices.IndexFunc(list, func(x FollowUp) bool {
+		return x.Finding.ID == fu.Finding.ID && x.Finding.Location == fu.Finding.Location
+	})
+	if n < 0 {
+		list = append(list, FollowUp{Finding: fu.Finding, Round: fu.Round})
+		n = len(list) - 1
+	}
+	for _, g := range fu.Gates {
+		if g != "" && !slices.Contains(list[n].Gates, g) {
+			list[n].Gates = append(list[n].Gates, g)
+		}
+	}
+	for _, r := range fu.Reviewers {
+		if r != "" && !slices.Contains(list[n].Reviewers, r) {
+			list[n].Reviewers = append(list[n].Reviewers, r)
+		}
+	}
+	return list
+}
+
+func (s *State) PendingFollowUps(id string) []FollowUp {
+	var stations []string
+	latest := map[string][]FollowUp{}
+	for _, e := range s.ItemEvents(id) {
+		if e.Subject != id || e.Operation != OpReviewDeferred {
+			continue
+		}
+		var ev struct {
+			FollowUps []FollowUp `json:"follow_ups"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+			continue
+		}
+		if _, seen := latest[e.Station]; !seen {
+			stations = append(stations, e.Station)
+		}
+		latest[e.Station] = ev.FollowUps
+	}
+	var out []FollowUp
+	for _, station := range stations {
+		for _, fu := range latest[station] {
+			out = mergeFollowUp(out, fu)
 		}
 	}
 	return out

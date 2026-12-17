@@ -10,14 +10,15 @@ station. Any process can be a workflow: code delivery, a docs review, a deployme
 
 Review findings and follow-ups: from round two a review finding in code the rework left unchanged (scope
 unchanged) is deferred, not blocking. A review that rejects returns the story with every finding, deferred ones
-included, so the story fixes them in its own rework and no follow-up is raised; a return discards what earlier
-reviews deferred, and the rework is reviewed again. A hold or resume at a station discards what that station's
-reviews deferred, since a resumed station is reviewed afresh. A hold names only the gates that failed. A review that passes
-keeps its deferred findings on its gate result until the story lands, and only the review of a station's latest
-presentation counts (a release train's landing or a land station): then Satelle raises one follow-up
-story per distinct finding (rubric ID and FILE:LINE), on the parent's workflow and member, from the landed
-revision and naming every gate and reviewer that reported it (review.follow-up). A story cancelled before it
-lands, or on a workflow that never lands, raises none; its findings stay on its record.
+included, so the story fixes them in its own rework and no follow-up is raised. A hold names only the gates that
+failed. When a review station's gates pass and the story moves on, Satelle records what that pass deferred
+(review.deferred, empty when nothing was), with each finding's gates and reviewers, a reused verdict's
+included. Only a station's latest such record counts: a story that passes the station again after a return, a
+re-presentation or a resume replaces it. When the story lands (a release train's landing or a land station)
+Satelle raises one follow-up story per distinct finding (rubric ID and FILE:LINE) across those records, on the
+parent's workflow and member, from the landed revision and naming every gate and reviewer that reported it
+(review.follow-up). A story cancelled before it lands, or on a workflow that never lands, raises none; its
+review.deferred records stay on its record.
 
 FORMAT
 
