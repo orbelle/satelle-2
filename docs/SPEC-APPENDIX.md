@@ -672,6 +672,44 @@ claim gains the binding: a claim of an unbound placed story binds it to the clai
 to another host is refused with 409. Gate results, verdicts, rebase records and train steps carry the host stamp
 {host, label, os, arch, build, record digest}.
 
+**Driver commands (SPEC 22.1 decision 1, 22.5 decision 3; docs/stories-self-hosting/09).** The driver records
+every act through one driver-ledger interface (driver.Ledger): factory.Factory serves it on the hub host and a
+joined replica (replica.Store) serves it with these /v1 commands, each applied at the hub by the same factory
+method. Every one needs an actor with role driver (403 otherwise; a lease credential is refused with 403 before
+that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue and policy.apply-drop
+name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
+in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
+first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
+refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
+
+| Command | act | Factory method |
+|---|---|---|
+| claim {item, for, selection} | | Claim: agent.selected, then the lease with owner for, dispatcher the driver principal and its host (the command's origin host); a claim carrying for or a selection needs role driver (403 otherwise), and is refused unless for is declared and holds the station's role; a driver dispatching to itself names itself as for |
+| session.launch {dispatched: true} | run, launch (evidence) | RecordLaunch; the run records its dispatcher |
+| session.state {dispatched: true} | state, group, cause | SetRunState, only for a run the driver principal dispatched |
+| session.adopt | driver, cause | AdoptRun, only for a run the driver principal dispatched |
+| lease.lapse | cause, redispatch, detail | Lapse |
+| lease.lapse-unavailable | unavailable, declared, detail | LapseUnavailable |
+| agent.unavailable | station, unavailable, declared | RecordProbeUnavailable |
+| agent.recovered | station, recovered | RecordRecovered |
+| launch.hold, launch.release | station, cause, detail | LaunchHold, ReleaseLaunchHold |
+| driver.wait, driver.wait-quota | station, cause, reset | DriverWait, DriverWaitQuota |
+| driver.hold, driver.hold-infrastructure | station, cause, agents | DriverHold, InfrastructureHold |
+| judge.verdict | station, verdict | RecordVerdict |
+| gate.results, gate.reviews, gate.advance | pre, results, declarations (gate.reviews: each unavailable reviewer's declared unavailability, by agent, which sets its cooldown and is not recorded) | RecordChecksAt, RecordReviewsAt, AdvanceUngatedAt |
+| driver.rebase, driver.rebase-conflict | pre, rebase or conflict | RecordRebaseAt, RecordRebaseConflictAt |
+| item.reconcile | pre, reconcile | RecordReconcileAt |
+| policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |
+| story.file.removed | path | RecordStoryFileRemoved |
+
+pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
+digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose
+precondition no longer holds, and the local store runs the same check (factory.Precondition), so both paths share it.
+The driver epoch joins the precondition with docs/stories-self-hosting/11. renew, worktree and release accept the
+lease's dispatcher as well as its owner, lease.orphan is the claimant's (the dispatcher of a dispatched lease), and
+each refuses a driver that did not dispatch the lease. A pending policy
+apply is applied by the hub host's driver; a joined driver leaves it to the hub.
+
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
 a refused event in the chain on that item (SPEC 7.1 decision 6). A late tripwire hit under the current epoch has its

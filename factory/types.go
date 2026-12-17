@@ -250,6 +250,7 @@ type Lease struct {
 	// lease credential (SPEC 17.3, 22.5 decision 3). "" when the owner
 	// claimed for itself.
 	Dispatcher string `json:",omitempty"`
+	Host       string `json:",omitempty"`
 	// Train marks a release train's lease (ClaimTrain): the driver holding
 	// it works the candidate, and an expired one is simply claimed again.
 	Train bool `json:",omitempty"`

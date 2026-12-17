@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -198,7 +199,15 @@ func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, er
 }
 
 func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
-	r, err := s.run(actor, hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+	if s.Local == nil && c.For == "" && actor != "" && (actor != s.Principal || c.Selection != "") {
+		actor, c.For = s.Principal, actor
+	}
+	cmd := hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For, Selection: c.Selection}
+	d := *s
+	if c.For != "" || c.Selection != "" {
+		d.Origin.Host = cmp.Or(s.Origin.Host, hostname())
+	}
+	r, err := d.run(actor, cmd)
 	return r.Item, err
 }
 
@@ -275,20 +284,19 @@ func (s *Store) LaunchInteractive(actor, id string, n uint64, run factory.Run) e
 	return err
 }
 
-// SetRunState moves actor's interactive session (factory.SetOwnRunState).
-func (s *Store) SetRunState(actor, id string, n uint64, state string, pid int, why string) error {
+func (s *Store) SetOwnRunState(actor, id string, n uint64, state string, pid int, why string) error {
 	b, _ := json.Marshal(map[string]any{"state": state, "pid": pid, "why": why})
 	_, err := s.run(actor, hub.Command{Op: factory.OpRunState, Item: id, Epoch: n, Evidence: string(b)})
 	return err
 }
 
 func (s *Store) Renew(actor, id string, n uint64) (*factory.Item, error) {
-	r, err := s.run(actor, hub.Command{Op: "renew", Item: id, Epoch: n})
+	r, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "renew", Item: id, Epoch: n})
 	return r.Item, err
 }
 
 func (s *Store) Release(actor, id string, n uint64) error {
-	_, err := s.run(actor, hub.Command{Op: "release", Item: id, Epoch: n})
+	_, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "release", Item: id, Epoch: n})
 	return err
 }
 
@@ -298,7 +306,7 @@ func (s *Store) CheckLease(actor, id string, n uint64) (*factory.Item, error) {
 }
 
 func (s *Store) RecordWorktree(actor, id string, n uint64, branch, base string) error {
-	_, err := s.run(actor, hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
+	_, err := s.run(s.dispatcherFor(actor, id), hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
 	return err
 }
 

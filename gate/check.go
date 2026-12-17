@@ -67,7 +67,14 @@ func ExpectOf(s *factory.State, id string) Expect {
 var ErrStale = errors.New("the item changed since its checks were chosen")
 
 // RunExpect is Run bound to e (see Expect).
-func RunExpect(ctx context.Context, f *factory.Factory, control, id string, e Expect) ([]factory.CheckResult, error) {
+type Ledger interface {
+	Blobs
+	Snapshot() (*factory.State, error)
+	AdvanceUngated(before *factory.State, id string) error
+	RecordChecks(before *factory.State, id string, results []factory.CheckResult) error
+}
+
+func RunExpect(ctx context.Context, f Ledger, control, id string, e Expect) ([]factory.CheckResult, error) {
 	return run(ctx, f, control, id, e.Base, e.Revision, false, &e)
 }
 
@@ -87,7 +94,7 @@ func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 
 var commitID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
-func run(ctx context.Context, f *factory.Factory, control, id, base, revision string, intake bool, expect *Expect) ([]factory.CheckResult, error) {
+func run(ctx context.Context, f Ledger, control, id, base, revision string, intake bool, expect *Expect) ([]factory.CheckResult, error) {
 	s, err := f.Snapshot()
 	if err != nil {
 		return nil, err

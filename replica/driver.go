@@ -1,0 +1,230 @@
+package replica
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+var ErrApplyAtHub = errors.New("a pending policy apply is applied by the hub host's driver; a joined driver leaves it to the hub")
+
+func (s *Store) Now() time.Time {
+	if s.Clock != nil {
+		return s.Clock()
+	}
+	return time.Now()
+}
+
+func (s *Store) Blob(sum string) ([]byte, error) {
+	if s.Local != nil {
+		return s.Local.Blob(sum)
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+	defer cancel()
+	return c.Blob(ctx, sum)
+}
+
+func (s *Store) itemEpoch(id string) uint64 {
+	if st, err := s.Snapshot(); err == nil {
+		if it := st.Items[id]; it != nil {
+			return it.Epoch
+		}
+	}
+	return 0
+}
+
+func (s *Store) drive(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
+	return s.send(hub.Command{Op: op, Item: id, Epoch: epoch, Act: &a})
+}
+
+func (s *Store) send(c hub.Command) (hub.Result, error) {
+	d := *s
+	d.Origin.Host = cmp.Or(d.Origin.Host, hostname())
+	return d.run("", c)
+}
+
+func (s *Store) driveItem(op, id string, a hub.Act) (hub.Result, error) {
+	return s.drive(op, id, s.itemEpoch(id), a)
+}
+
+func (s *Store) drivePre(op string, before *factory.State, id string, a hub.Act) (hub.Result, error) {
+	pre := factory.PreconditionOf(before, id)
+	a.Pre = &pre
+	return s.drive(op, id, pre.Epoch, a)
+}
+
+func (s *Store) dispatcherFor(actor, id string) string {
+	if s.Local != nil || actor == "" || actor == s.Principal {
+		return actor
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return actor
+	}
+	if it := st.Items[id]; it != nil && it.Lease != nil && it.Lease.Owner == actor && it.Lease.Dispatcher == s.Principal {
+		return s.Principal
+	}
+	return actor
+}
+
+func (s *Store) DriverHold(id, station, cause string) (bool, error) {
+	r, err := s.driveItem(hub.OpDriverHold, id, hub.Act{Station: station, Cause: cause})
+	return r.Wrote, err
+}
+
+func (s *Store) InfrastructureHold(id, station, why string, agents []string) (bool, error) {
+	r, err := s.driveItem(hub.OpInfrastructureHold, id, hub.Act{Station: station, Cause: why, Agents: agents})
+	return r.Wrote, err
+}
+
+func (s *Store) DriverWait(id, station, cause string) (bool, error) {
+	r, err := s.driveItem(hub.OpDriverWait, id, hub.Act{Station: station, Cause: cause})
+	return r.Wrote, err
+}
+
+func (s *Store) DriverWaitQuota(id, station, why, reset string) (bool, error) {
+	r, err := s.driveItem(hub.OpDriverWaitQuota, id, hub.Act{Station: station, Cause: why, Reset: reset})
+	return r.Wrote, err
+}
+
+func (s *Store) Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error) {
+	r, err := s.drive(hub.OpLapse, id, epoch, hub.Act{Cause: cause, Redispatch: redispatch, Detail: evidence})
+	return r.Wrote, err
+}
+
+func (s *Store) LapseUnavailable(id string, epoch uint64, u factory.Unavailable, decl kernel.Unavailability, evidence map[string]any) (factory.Unavailable, error) {
+	r, err := s.drive(hub.OpLapseUnavailable, id, epoch, hub.Act{Unavailable: &u, Declared: &decl, Detail: evidence})
+	if r.Unavailable != nil {
+		u = *r.Unavailable
+	}
+	return u, err
+}
+
+func (s *Store) RecordProbeUnavailable(subject, station string, u factory.Unavailable, decl kernel.Unavailability) (factory.Unavailable, bool, error) {
+	r, err := s.driveItem(hub.OpProbeUnavailable, subject, hub.Act{Station: station, Unavailable: &u, Declared: &decl})
+	if r.Unavailable != nil {
+		u = *r.Unavailable
+	}
+	return u, r.Wrote, err
+}
+
+func (s *Store) RecordRecovered(subject, station string, rec factory.Recovered) (bool, error) {
+	r, err := s.driveItem(hub.OpRecovered, subject, hub.Act{Station: station, Recovered: &rec})
+	return r.Wrote, err
+}
+
+func (s *Store) LaunchHold(id, station, why string, detail map[string]any) (bool, error) {
+	r, err := s.driveItem(hub.OpLaunchHold, id, hub.Act{Station: station, Cause: why, Detail: detail})
+	return r.Wrote, err
+}
+
+func (s *Store) ReleaseLaunchHold(id, why string) (bool, error) {
+	r, err := s.driveItem(hub.OpLaunchRelease, id, hub.Act{Cause: why})
+	return r.Wrote, err
+}
+
+func (s *Store) RecordVerdict(id, station string, v factory.Verdict) (bool, error) {
+	r, err := s.driveItem(hub.OpVerdict, id, hub.Act{Station: station, Verdict: &v})
+	return r.Wrote, err
+}
+
+func (s *Store) RecordChecks(before *factory.State, id string, results []factory.CheckResult) error {
+	_, err := s.drivePre(hub.OpGateResults, before, id, hub.Act{Results: results})
+	return err
+}
+
+func (s *Store) RecordReviews(before *factory.State, id string, results []factory.CheckResult) error {
+	declared := hub.Declarations(results)
+	r, err := s.drivePre(hub.OpGateReviews, before, id, hub.Act{Results: results, Declarations: declared})
+	if len(r.Results) == len(results) {
+		copy(results, r.Results)
+		hub.Declare(results, declared)
+	}
+	return err
+}
+
+func (s *Store) AdvanceUngated(before *factory.State, id string) error {
+	_, err := s.drivePre(hub.OpGateAdvance, before, id, hub.Act{})
+	return err
+}
+
+func (s *Store) RecordRebase(before *factory.State, id string, rb factory.Rebase) error {
+	_, err := s.drivePre(hub.OpRebase, before, id, hub.Act{Rebase: &rb})
+	return err
+}
+
+func (s *Store) RecordRebaseConflict(before *factory.State, id string, c factory.RebaseConflict) error {
+	_, err := s.drivePre(hub.OpRebaseConflict, before, id, hub.Act{Conflict: &c})
+	return err
+}
+
+func (s *Store) RecordReconcile(before *factory.State, rc factory.Reconcile) error {
+	_, err := s.drivePre(hub.OpReconcile, before, rc.Item, hub.Act{Reconcile: &rc})
+	return err
+}
+
+func (s *Store) AdoptRun(id string, epoch uint64, driver, why string) error {
+	_, err := s.drive(hub.OpAdopt, id, epoch, hub.Act{Driver: driver, Cause: why})
+	return err
+}
+
+func (s *Store) RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error {
+	b, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	_, err = s.dispatched(hub.OpDispatchedLaunch, id, epoch, hub.Act{Run: &run, Launch: b})
+	return err
+}
+
+func (s *Store) SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error) {
+	r, err := s.dispatched(hub.OpDispatchedRunState, id, epoch, hub.Act{State: state, Group: group, Cause: why})
+	return r.Wrote, err
+}
+
+func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
+	return s.send(hub.Command{Op: op, Item: id, Epoch: epoch, Dispatched: true, Act: &a})
+}
+
+func (s *Store) RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error) {
+	r, err := s.drive(hub.OpApplyOverdue, "", 0, hub.Act{Seq: seq, Limit: limit, Cause: stalled})
+	return r.Wrote, err
+}
+
+func (s *Store) DropPendingApply(seq uint64, why string) error {
+	_, err := s.drive(hub.OpApplyDrop, "", 0, hub.Act{Seq: seq, Cause: why})
+	return err
+}
+
+func (s *Store) RecordStoryFileRemoved(id, path string) error {
+	_, err := s.driveItem(hub.OpStoryFileRemoved, id, hub.Act{Path: path})
+	return err
+}
+
+func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
+	_, err := s.drive(hub.OpDriverUpdated, "", 0, hub.Act{Updated: &u})
+	return err
+}
+
+func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().ApplyPending(load)
+	}
+	return factory.ApplyReport{}, ErrApplyAtHub
+}
+
+func hostname() string {
+	host, _ := os.Hostname()
+	return host
+}
