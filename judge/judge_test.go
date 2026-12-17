@@ -195,6 +195,38 @@ func TestVotesSurviveSiblingWaitButNotNewPresentation(t *testing.T) {
 	}
 }
 
+func TestResumeAC1ReviewsAfreshWithoutReusingEarlierVotes(t *testing.T) {
+	x := suite{state: &factory.State{}, item: &factory.Item{ID: "story", Station: "review"}}
+	r := factory.CheckResult{Gate: "judge", Round: 1, Presented: 5, GateDigest: "abc", Revision: "r1", Reviews: []factory.ReviewAttempt{
+		{Agent: "first", Result: "reject"},
+	}}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.state.Events = []factory.Event{
+		{Operation: factory.OpGateResult, Subject: "story", Station: "review", Evidence: string(data)},
+		{Operation: factory.OpResume, Subject: "other", Station: "review"},
+	}
+	if _, votes := x.history(&r); len(votes) != 1 {
+		t.Fatalf("another item's resume discarded this item's votes: %v", votes)
+	}
+	x.state.Events = append(x.state.Events, factory.Event{Operation: factory.OpResume, Subject: "story", Station: "review"})
+	if previous, votes := x.history(&r); len(votes) != 0 || previous.Revision != "" {
+		t.Fatalf("AC1: a resumed story reused votes from before its resume: %v %+v", votes, previous)
+	}
+	again := r
+	again.Reviews = []factory.ReviewAttempt{{Agent: "second", Result: "pass"}}
+	data, err = json.Marshal(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.state.Events = append(x.state.Events, factory.Event{Operation: factory.OpGateResult, Subject: "story", Station: "review", Evidence: string(data)})
+	if _, votes := x.history(&r); len(votes) != 1 || votes["second"].Result != "pass" {
+		t.Fatalf("AC1: a vote after the resume is not reused: %v", votes)
+	}
+}
+
 // x01 D8: the approval gate's input is its own (the approver's framing)
 // and every review carries the station's check output, not only its digest.
 func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
