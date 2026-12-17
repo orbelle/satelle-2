@@ -16,6 +16,11 @@ leaves the factory working; token-file mode keeps working throughout.
 
 No story changes the live satelle-server (version 1) or the kernel.
 
+The cut-over from 1.x (SPEC 23, docs/stories-cutover/) needs 08, which has no factory story yet: it is raised as
+login-08 (step C10) before a second factory moves to the hosted server (cutover 09), and 03 before anyone but the
+owner works in it. CLI sign-ins and device grants survive the server's move to app.satelle.dev through the hub moved
+notice (cutover 07).
+
 **Workspaces are retired** (SPEC 17.4.1, owner decision 16): read "workspace" in stories 08 and 09 as below. Story
 08 serves many factories with no workspace above them; the server operator creates a factory and names its owner
 email. Story 09's import of 1.x workspaces and memberships is superseded: 1.x workspaces the owner keeps become
