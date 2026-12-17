@@ -49,55 +49,62 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 		if it == nil || it.Kind == "" || !active(it) {
 			return fmt.Errorf("%s is not in flight", id)
 		}
-		ids := classifiedFindings(in.Findings)
-		sig, counted := faultSignature(it.Workflow, it.Station, in.Gate, ids)
-		window := time.Duration(0)
-		if s.Policy != nil {
-			if d, err := kernel.ParseWindow(s.Policy.Jidoka.Window); err == nil {
-				window = d
-			}
-		}
-		now := s.wallNow().UTC()
-		n := 0
-		if counted && window > 0 {
-			n = 1 + countSignature(s.Events, sig, now, window)
-		}
-		repeat := 0
-		if s.Policy != nil {
-			repeat = s.Policy.Jidoka.Repeat
-		}
-		unopened := ""
-		launch := false
-		if counted && repeat > 0 && n >= repeat {
-			switch name, err := correctionReady(s, it); {
-			case openCorrection(s, sig) != nil:
-				// One open correction per signature.
-			case err != nil:
-				unopened = err.Error()
-			default:
-				launch = true
-				_ = name
-			}
-		}
-		ev := map[string]any{
-			"gate": in.Gate, "findings": in.Findings, "cause": in.Cause,
-			"evidence": in.Evidence, "mode": string(s.itemMode(it)),
-		}
-		if counted {
-			ev["signature"] = sig
-		}
-		if unopened != "" {
-			ev["unopened"] = unopened
-		}
-		s.record(actor, OpFault, it.ID, it.Station, mustJSON(ev))
-		if !launch {
-			return nil
-		}
 		var err error
-		opened, err = raiseCorrection(s, it, in.Gate, ids, sig, now, window)
+		opened, err = s.fault(actor, it, in)
 		return err
 	})
 	return opened, err
+}
+
+// fault records a classified fault on the in-flight item it, in the
+// caller's transaction, and opens the correction its repeat calls for (the
+// returned id, or "" when none opened).
+func (s *State) fault(actor string, it *Item, in FaultReport) (string, error) {
+	ids := classifiedFindings(in.Findings)
+	sig, counted := faultSignature(it.Workflow, it.Station, in.Gate, ids)
+	window := time.Duration(0)
+	if s.Policy != nil {
+		if d, err := kernel.ParseWindow(s.Policy.Jidoka.Window); err == nil {
+			window = d
+		}
+	}
+	now := s.wallNow().UTC()
+	n := 0
+	if counted && window > 0 {
+		n = 1 + countSignature(s.Events, sig, now, window)
+	}
+	repeat := 0
+	if s.Policy != nil {
+		repeat = s.Policy.Jidoka.Repeat
+	}
+	unopened := ""
+	launch := false
+	if counted && repeat > 0 && n >= repeat {
+		switch name, err := correctionReady(s, it); {
+		case openCorrection(s, sig) != nil:
+			// One open correction per signature.
+		case err != nil:
+			unopened = err.Error()
+		default:
+			launch = true
+			_ = name
+		}
+	}
+	ev := map[string]any{
+		"gate": in.Gate, "findings": in.Findings, "cause": in.Cause,
+		"evidence": in.Evidence, "mode": string(s.itemMode(it)),
+	}
+	if counted {
+		ev["signature"] = sig
+	}
+	if unopened != "" {
+		ev["unopened"] = unopened
+	}
+	s.record(actor, OpFault, it.ID, it.Station, mustJSON(ev))
+	if !launch {
+		return "", nil
+	}
+	return raiseCorrection(s, it, in.Gate, ids, sig, now, window)
 }
 
 func classifiedFindings(findings []string) []string {
