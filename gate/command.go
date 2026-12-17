@@ -119,7 +119,7 @@ func pruneChecks(ctx context.Context, repo, tempRoot string) error {
 		line, _, _ := strings.Cut(entry, "\x00")
 		dir := filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
 		parent := filepath.Dir(dir)
-		if filepath.Dir(parent) != tempRoot || !strings.HasPrefix(filepath.Base(parent), "satelle-check-") || filepath.Base(dir) != "tree" {
+		if filepath.Dir(parent) != tempRoot || !strings.HasPrefix(filepath.Base(parent), ScratchPrefix) || filepath.Base(dir) != "tree" {
 			continue
 		}
 		if _, err := os.Lstat(dir); os.IsNotExist(err) {
@@ -145,7 +145,7 @@ func (c check) detached(ctx context.Context, control, repo string, r *factory.Ch
 		defer scripts.Remove()
 	}
 	err := Detached(ctx, repo, r.Revision, func(dir string) error {
-		out = c.runCommand(ctx, dir, scripts, r)
+		out = c.runCommand(ctx, dir, filepath.Dir(dir), scripts, r)
 		return nil
 	})
 	if err != nil {
@@ -159,11 +159,16 @@ func Detached(ctx context.Context, repo, revision string, run func(string) error
 	if !commitID.MatchString(revision) {
 		return errors.New("expected full revision ID")
 	}
-	tmp, err := os.MkdirTemp("", "satelle-check-")
+	tmp, err := os.MkdirTemp(ScratchRoot(), ScratchPrefix)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer RemoveScratch(tmp)
+	lock, err := holdScratch(tmp)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	dir := filepath.Join(tmp, "tree")
 	if err := worktreeAdmin(repo, func() error {
 		if err := pruneChecks(ctx, repo, filepath.Dir(tmp)); err != nil {
@@ -206,10 +211,13 @@ func (b *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c check) runCommand(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult) []byte {
+func (c check) runCommand(parent context.Context, dir, scratch string, scripts *policy.Scripts, r *factory.CheckResult) []byte {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.command))
+	if scratch != "" {
+		cmd.Env = append(cmd.Env, "TMPDIR="+scratch)
+	}
 	if scripts != nil {
 		cmd.Env = append(cmd.Env, scripts.Env())
 	}
