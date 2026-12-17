@@ -38,6 +38,9 @@ type TrainLedger interface {
 	Renew(actor, id string, epoch uint64) (*factory.Item, error)
 	Release(actor, id string, epoch uint64) error
 	PutBlob(data []byte) (string, error)
+	// HoldOverdueUpgrade holds a candidate whose upgrade was not settled
+	// within the infrastructure bound (factory.HoldOverdueUpgrade).
+	HoldOverdueUpgrade(actor, id string) (bool, error)
 }
 
 // Train drives trains (SPEC 14, appendix A.6): every workflow
@@ -91,6 +94,13 @@ type Train struct {
 	Lease time.Duration
 	// Now is the clock for max_wait (default time.Now).
 	Now func() time.Time
+	// Bin is the executable satelle serve runs from, and Running the digest
+	// of the build it runs (Reloader.Running): a settle = "upgrade"
+	// station's passing install command records Bin's digest as installed,
+	// which settles at once when it equals Running and otherwise awaits
+	// driver.upgraded for it (SPEC 22.1 decision 5).
+	Bin     string
+	Running func() string
 
 	mu      sync.Mutex
 	waited  map[string]time.Time
@@ -180,6 +190,10 @@ func (t *Train) Sweep(ctx context.Context) error {
 			t.cleanup(s, pol, it)
 			continue
 		}
+		if it.Train != nil && it.Train.Upgrade != nil {
+			t.overdue(it) // awaits its upgrade: never claimed, its install never rerun
+			continue
+		}
 		if !trainActive(s, it) {
 			continue
 		}
@@ -222,7 +236,7 @@ func trainItems(s *factory.State) []*factory.Item {
 }
 
 func trainActive(s *factory.State, it *factory.Item) bool {
-	if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil {
+	if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || it.Train != nil && it.Train.Upgrade != nil {
 		return false
 	}
 	flow := s.Policy.Workflows[it.Workflow]
@@ -240,12 +254,13 @@ func (t *Train) candidate(s *factory.State, workflow, member string) *factory.It
 	return nil
 }
 
-// waitingMembers are the members with an item at flow's select station.
+// waitingMembers are the members with an item at flow's select station
+// (on the selected workflow, when the rule names one).
 func (t *Train) waitingMembers(s *factory.State, flow kernel.Flow) []string {
 	sel := factory.TrainSelection(flow)
 	seen := map[string]bool{}
 	for _, it := range s.Items {
-		if it.Station == sel.Station && (sel.Kind == "" || it.Kind == sel.Kind) && it.Station != "" && !it.Done && !it.Cancelled {
+		if factory.Selects(sel, it) && !it.Done && !it.Cancelled {
 			seen[it.Member] = true
 		}
 	}
@@ -266,7 +281,7 @@ func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]s
 	}
 	var ready []waiting
 	for _, it := range s.Items {
-		if it.Station != sel.Station || it.Member != member || sel.Kind != "" && it.Kind != sel.Kind ||
+		if !factory.Selects(sel, it) || it.Member != member ||
 			it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || it.Git == nil || it.Git.Pushed == "" || carried[it.ID] != "" {
 			continue
 		}
@@ -1312,14 +1327,61 @@ func (x *step) postLand() (bool, error) {
 		return x.wait("evidence", fmt.Sprintf("the output of the post-land command %s cannot be stored: %v", x.st.Command, err))
 	}
 	if runErr == nil {
-		return true, x.record(factory.TrainStep{Step: factory.StepRan, Revision: t.Landed, Evidence: blob,
-			Why: fmt.Sprintf("post-land command %s exited 0 on the landed %s", x.st.Command, short(t.Landed))})
+		ran := factory.TrainStep{Step: factory.StepRan, Revision: t.Landed, Evidence: blob,
+			Why: fmt.Sprintf("post-land command %s exited 0 on the landed %s", x.st.Command, short(t.Landed))}
+		if factory.SettlesOnUpgrade(x.st) {
+			return x.settleUpgrade(ran)
+		}
+		return true, x.record(ran)
 	}
 	// The next attempt waits for a later sweep (RetryWait), not this loop.
 	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "post-land", Evidence: blob,
 		Why: fmt.Sprintf("post-land command %s failed on the landed %s: %v (the landing and its stories stand)", x.st.Command, short(t.Landed), runErr)})
 	x.space()
 	return false, err
+}
+
+// settleUpgrade records the passing install step of a settle = "upgrade"
+// station with the digest of the executable it installed (Bin) and the one
+// the driver runs: equal, nothing new was installed and the candidate moves
+// on now; otherwise it awaits driver.upgraded (or driver.rolled-back) for
+// that digest at this station, and this pass ends.
+func (x *step) settleUpgrade(ran factory.TrainStep) (bool, error) {
+	if x.t.Bin == "" || x.t.Running == nil || x.t.Running() == "" {
+		return x.hold("upgrade", fmt.Sprintf("station %s settles on the upgrade its command installs, but this driver does not know the executable it runs (no self-reload)", x.it.Station), nil)
+	}
+	installed, err := Digest(x.t.Bin)
+	if err != nil {
+		return x.wait("upgrade", fmt.Sprintf("the executable %s the install command %s installs cannot be read: %v", x.t.Bin, x.st.Command, err))
+	}
+	ran.Installed, ran.Running = installed, x.t.Running()
+	if installed == ran.Running {
+		ran.Why += fmt.Sprintf(" and installed nothing new (%.12s is the build the driver runs)", installed)
+		return true, x.record(ran)
+	}
+	ran.Why += fmt.Sprintf(" and installed %.12s; awaiting driver.upgraded for it (the driver runs %.12s)", installed, ran.Running)
+	if err := x.record(ran); err != nil {
+		return false, err
+	}
+	x.t.logf("%s: awaits the upgrade to %.12s at %s; satelle serve re-executes into it between sweeps", x.it.ID, installed, x.it.Station)
+	return false, nil
+}
+
+// overdue holds a candidate whose upgrade is still awaited past the
+// infrastructure bound (factory.WaitBound) as infrastructure naming the
+// digest; the ledger checks the bound again on its own clock.
+func (t *Train) overdue(it *factory.Item) {
+	u := it.Train.Upgrade
+	if it.Hold != nil || it.Done || t.now().Sub(time.UnixMilli(u.Since)) < factory.WaitBound {
+		return
+	}
+	held, err := t.Ledger.HoldOverdueUpgrade(t.Actor, it.ID)
+	switch {
+	case err != nil:
+		t.logf("%s: the overdue upgrade to %.12s: %v", it.ID, u.Digest, err)
+	case held:
+		t.logf("%s: held as infrastructure: the upgrade to %s was not settled within %s", it.ID, u.Digest, factory.WaitBound)
+	}
 }
 
 // LandVars are the placeholders a land command may use. {scripts} is
@@ -1377,6 +1439,14 @@ func (x *step) runCommand(command, what string) (string, error) {
 	cmd.Env = append(env, "SATELLE_ITEM="+x.it.ID, "SATELLE_SHA="+vars["{sha}"], "SATELLE_MAIN="+x.main,
 		"SATELLE_REMOTE="+x.t.remote(), "SATELLE_BASE="+vars["{base}"], "SATELLE_BRANCH="+vars["{branch}"])
 	cmd.Env = append(cmd.Env, scriptsEnv...)
+	// The install contract (satelle help release) finds the driver's
+	// runtime (an unsettled driver-upgrade.json) and executable here.
+	if x.t.Control != "" {
+		cmd.Env = append(cmd.Env, "SATELLE_CONTROL="+x.t.Control)
+	}
+	if x.t.Bin != "" {
+		cmd.Env = append(cmd.Env, "SATELLE_DRIVER_BIN="+x.t.Bin)
+	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -1401,10 +1471,15 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	}
 	t.cleaned[it.ID] = true
 	t.mu.Unlock()
+	mark := t.cleanedMark(it.ID)
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
 	checkout, root, err := trainPlace(t.Control, it.Member)
 	if err != nil {
 		return
 	}
+	defer t.markCleaned(it.ID, mark)
 	landed := it.Train.Landed
 	remove := func(dir string) {
 		if _, err := os.Stat(dir); err != nil {
@@ -1462,6 +1537,20 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	}
 	_, _ = gitx.Run(checkout, "worktree", "prune")
 	t.logf("%s: cleaned the landed stories' worktrees and branches", it.ID)
+}
+
+func (t *Train) cleanedMark(id string) string {
+	return filepath.Join(t.Control, ".satelle", "runtime", "trains", "cleaned", id)
+}
+
+func (t *Train) markCleaned(id, mark string) {
+	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
+		t.logf("%s: the cleaned mark cannot be kept: %v", id, err)
+		return
+	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.logf("%s: the cleaned mark cannot be kept: %v", id, err)
+	}
 }
 
 // itemBranch is the branch the hub recorded for a carried item.

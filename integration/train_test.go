@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,12 +69,13 @@ func (x *trainFixture) logged() string {
 // and a ledger with the policy applied. min is the selection's min.
 func trainRepo(t *testing.T, min int, land string) *trainFixture {
 	t.Helper()
-	return trainRepoWith(t, min, land, "", nil)
+	return trainRepoWith(t, min, land, "", nil, nil)
 }
 
 // trainRepoWith is trainRepo with extra lines for the member's commands
-// table and an edit of the pack's release workflow (nil: as shipped).
-func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string) *trainFixture {
+// table, an edit of the pack's release workflow (nil: as shipped) and
+// extra files in the control repository.
+func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string, extra map[string]string) *trainFixture {
 	t.Helper()
 	// The fixture identity is the process's (TestMain); the train runs in
 	// process under the test's own gate slots, so the test may run in parallel.
@@ -103,6 +105,9 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 	}
 	if edit != nil {
 		files[".satelle/workflows/release.toml"] = edit(files[".satelle/workflows/release.toml"])
+	}
+	for name, body := range extra {
+		files[name] = body
 	}
 	for name, body := range files {
 		writeFile(t, filepath.Join(x.repo, name), body)
@@ -147,9 +152,15 @@ func (x *trainFixture) ledger(dir string) *factory.Factory {
 // claim, worktree, commit files, push, present; the code station has no
 // gates, so its check run advances it.
 func (x *trainFixture) approve(f *factory.Factory, title string, files map[string]string) string {
+	x.t.Helper()
+	return x.approveOn(f, "", title, files)
+}
+
+// approveOn is approve on workflow (the default when empty).
+func (x *trainFixture) approveOn(f *factory.Factory, workflow, title string, files map[string]string) string {
 	t := x.t
 	t.Helper()
-	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Body: "## Intent\n" + title + "\n", Member: x.member})
+	r, err := f.NewStory("bob", factory.StoryFile{Title: title, Workflow: workflow, Body: "## Intent\n" + title + "\n", Member: x.member})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +313,41 @@ func TestTrainLandsThreeStoriesAsOneCandidate(t *testing.T) {
 	x.sweep(tr)
 	if len(candidates(x.state(x.f))) != 1 {
 		t.Fatal("a second candidate opened with nothing waiting")
+	}
+}
+
+// AC1 (sto_b609940b, defect x02-b5): the pack's select rule names workflow
+// delivery, so a story waiting at approved on another story workflow that
+// declares approved too is never selected by Sweep: the train lands the
+// delivery stories alone and the other story stays where it waits.
+func TestTrainSweepSelectsOnlyTheNamedWorkflow(t *testing.T) {
+	x := trainRepoWith(t, 2, "sh .satelle/scripts/land.sh {sha} {main} {remote}", "", nil, map[string]string{
+		".satelle/workflows/driven.toml": "name = \"driven\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
+	})
+	tr := x.train(x.f, "satelle", x.repo)
+	o := x.approveOn(x.f, "driven", "Add o", map[string]string{"o.txt": "o\n"})
+	a := x.approveOn(x.f, "delivery", "Add a", map[string]string{"a.txt": "a\n"})
+	x.sweep(tr)
+	if c := candidates(x.state(x.f)); len(c) != 0 {
+		t.Fatalf("a driven story counted toward min: %+v", c[0].Train)
+	}
+	b := x.approveOn(x.f, "delivery", "Add b", map[string]string{"b.txt": "b\n"})
+	x.sweep(tr)
+	s := x.state(x.f)
+	cs := candidates(s)
+	if len(cs) != 1 {
+		t.Fatalf("%d candidates\n%s", len(cs), x.logged())
+	}
+	if got := cs[0].Train.Stories; len(got) != 2 || slices.Contains(got, o) {
+		t.Fatalf("the candidate carries %v", got)
+	}
+	x.landedOnce(s, cs[0], a, b)
+	if other := s.Items[o]; other.Station != "approved" || other.Done || s.TrainCarrying()[o] != "" {
+		t.Fatalf("the driven story left approved: %+v", other)
+	}
+	x.sweep(tr)
+	if len(candidates(x.state(x.f))) != 1 {
+		t.Fatal("a candidate opened for the driven story")
 	}
 }
 
