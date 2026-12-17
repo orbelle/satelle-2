@@ -78,7 +78,7 @@ func doctorCommand(args []string, g globals) error {
 	fmt.Println(ledgerEnforcement(dir, hubSettings.Hub, sessionsAccount()))
 	reportUpgrade(os.Stdout, repo, opts.Policy)
 	if cfg, err := readSettings(project); err == nil && cfg != nil {
-		serviceDoctor(os.Stdout, repo, cfg.Name)
+		serviceDoctor(os.Stdout, repo, cfg.Name, opts.Policy != nil && opts.Policy.Driver.ReloadsOn(kernel.ReloadBinary))
 	}
 	if opts.Policy != nil {
 		doctorHarnesses(context.Background(), os.Stdout, repo, opts.Policy, nil)
@@ -106,14 +106,18 @@ func doctorHarnesses(ctx context.Context, w io.Writer, repo string, p *policy.Po
 		}
 		config := "not built yet (" + h.Orchestrator.Pending + " adds it)"
 		if h.Built() {
-			state, path := hook.OrchestratorState(repo, p)
+			state, path := hook.OrchestratorStateFor(repo, p, name)
 			config = fmt.Sprintf("orchestrator settings %s for %s (%s)", state, short(p.Revision), path)
 			if state != hook.SettingsCurrent {
 				config += "; run satelle install"
 			}
 		}
 		fmt.Fprintf(w, "harness %s: configuration: %s\n", name, config)
-		fmt.Fprintf(w, "harness %s: %s\n", name, agentcheck.CheckCLI(ctx, name, p.HarnessProgram(name), lookPath).Line())
+		cli := agentcheck.CheckCLI(ctx, name, p.HarnessProgram(name), lookPath)
+		fmt.Fprintf(w, "harness %s: %s\n", name, cli.Line())
+		if h.Built() && !h.Hooks {
+			reportOrchestratorHost(w, repo, name, cli.Version)
+		}
 	}
 	configured, err := configuredHarnesses(repo)
 	if err != nil {

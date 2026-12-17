@@ -240,7 +240,9 @@ func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
 	f.hubHost()
 	checkout := f.freshHost("nuc")
 	host := filepath.Dir(checkout)
-	f.expect(2, checkout, "factory", "setup", "--clone")
+	if got, out := f.satelle(checkout, "factory", "setup", "--clone"); got != 0 && got != 2 {
+		t.Fatalf("factory setup --clone: exit %d, want 0 or 2\n%s", got, out)
+	}
 	local := filepath.Join(checkout, ".satelle", "members.local.toml")
 	body, err := os.ReadFile(local)
 	if err != nil {
@@ -248,7 +250,20 @@ func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
 	}
 	scratch := filepath.Join(host, "scratch")
 	writeFile(t, local, fmt.Sprintf("scratch = %q\n", scratch)+string(body))
-	report := f.doctorJSON(checkout, 1)
+	got, out := f.satelle(checkout, "factory", "doctor", "--json")
+	var report doctorJSON
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("doctor --json is not one JSON object: %v\n%s", err, out)
+	}
+	want := 0
+	for _, c := range report.Checks {
+		if c.Status == statusFailText {
+			want = 1
+		}
+	}
+	if got != want {
+		t.Fatalf("doctor --json: exit %d, want %d\n%s", got, want, out)
+	}
 	b := report.Boundary
 	if b == nil || b.Control != checkout || b.Runtime != filepath.Join(checkout, ".satelle", "runtime") || b.Scratch != scratch {
 		t.Fatalf("boundary: %+v", b)

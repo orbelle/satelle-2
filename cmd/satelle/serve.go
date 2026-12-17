@@ -158,6 +158,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		d.Train.Running = digestNow(bin)
 	}
 	if *once {
+		serviceReady(os.Stdout)
 		err := d.Sweep(ctx)
 		d.Wait()
 		return err
@@ -180,6 +181,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return fmt.Errorf("serve pid file: %w", err)
 	}
 	defer removeOwnPidFile(pidfile)
+	serviceReady(os.Stdout)
 	fmt.Printf("satelle serve: driving %s every %s (adopts the live sessions an earlier serve left; interrupt to stop and hand live sessions over to the next serve; satelle serve --drain to finish running work first)\n", control, *every)
 	err = d.Serve(ctx, *every)
 	if ctx.Err() != nil {
@@ -276,6 +278,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) }}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
+	serviceReady(os.Stdout)
 	err = followHub(ctx, store, d, control, once, os.Stdout)
 	if once {
 		d.Wait()
@@ -299,6 +302,27 @@ func leaseMinter(settings policy.HubSettings, principal string) (driver.LeaseMin
 		return nil, refused(fmt.Errorf("satelle serve drives with the driver principal's device grant, but hubs.toml holds a %s sign-in for %s; its sessions would act with it. Run satelle login %s --device --as %s", cred.Kind, principal, hub.HubURL(settings.Hub), principal))
 	}
 	return hub.LeaseExchange{Hub: settings.Hub, CA: settings.CA, Driver: principal}, nil
+}
+
+func serviceReady(log io.Writer) {
+	if err := driver.SdNotify("READY=1"); err != nil {
+		fmt.Fprintf(log, "satelle serve: READY=1 to the service manager: %v\n", err)
+	}
+}
+
+func watchdogTicker(getenv func(string) string) (<-chan time.Time, func()) {
+	usec, err := strconv.ParseInt(getenv("WATCHDOG_USEC"), 10, 64)
+	if err != nil || usec <= 0 || getenv("NOTIFY_SOCKET") == "" {
+		return nil, func() {}
+	}
+	t := time.NewTicker(time.Duration(usec) * time.Microsecond / 2)
+	return t.C, t.Stop
+}
+
+func watchdogPing(log io.Writer) {
+	if err := driver.SdNotify("WATCHDOG=1"); err != nil {
+		fmt.Fprintf(log, "watchdog: %v\n", err)
+	}
 }
 
 type sweeper interface {
@@ -329,17 +353,28 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 			}
 		}
 	})
+	alive, stopAlive := watchdogTicker(os.Getenv)
+	defer stopAlive()
 	for {
 		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(log, "sweep: %v\n", err)
 		}
+		if alive != nil {
+			watchdogPing(log)
+		}
 		timer := deadline(t.Next())
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil
-		case <-moved:
-		case <-timer.C:
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-moved:
+				waiting = false
+			case <-timer.C:
+				waiting = false
+			case <-alive:
+				watchdogPing(log)
+			}
 		}
 		timer.Stop()
 	}

@@ -9,7 +9,11 @@ import (
 const orchestratorRole = "This session is the factory's orchestrator: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself."
 
 func (p Process) OrchestratorEnvironment(control string) []string {
-	env := []string{"$defaults", orchestratorRole, fmt.Sprintf("Factory %q.", p.Name)}
+	return append([]string{"$defaults", orchestratorRole}, p.OrchestratorFacts(control)...)
+}
+
+func (p Process) OrchestratorFacts(control string) []string {
+	env := []string{fmt.Sprintf("Factory %q.", p.Name)}
 	self := p.Members["self"]
 	ctl := "Control repository: the checkout at " + control
 	if self.Origin != "" {
@@ -68,6 +72,25 @@ func (p Process) OrchestratorAllow() []string {
 
 func (p Process) OrchestratorSoftDeny() []string {
 	return append(append([]string{"$defaults"}, p.orchestratorGeneratedSoftDeny()...), p.Orchestrator.SoftDeny...)
+}
+
+func (p Process) OrchestratorAllowProse() []string {
+	return append(p.orchestratorGeneratedAllow(), p.Orchestrator.Allow...)
+}
+
+func (p Process) OrchestratorSoftDenyProse() []string {
+	return append(p.orchestratorGeneratedSoftDeny(), p.Orchestrator.SoftDeny...)
+}
+
+func (p Process) OrchestratorAllowRules(harness string) []string {
+	h, _ := LookupHarness(harness)
+	var out []string
+	for _, e := range p.orchestratorGeneratedAllow() {
+		for _, cmd := range ProseCommands(e) {
+			out = append(out, h.Orchestrator.Syntax.Render("Bash("+cmd+")"))
+		}
+	}
+	return append(out, p.Orchestrator.RulesFor(harness).Allow...)
 }
 
 var proseCommand = regexp.MustCompile("`([^`]+)`")
@@ -136,5 +159,19 @@ func (p Process) OrchestratorDiagnostics() Diagnostics {
 	}
 	check("allow", o.Allow)
 	check("soft_deny", o.SoftDeny)
+	for _, harness := range []string{"agy", "grok"} {
+		h, _ := LookupHarness(harness)
+		syntax := h.Orchestrator.Syntax
+		for i, rule := range o.RulesFor(harness).Allow {
+			loc := fmt.Sprintf("orchestrator.%s.allow[%d]", harness, i)
+			if err := syntax.checkRule(rule); err != nil {
+				out = append(out, diagnostic(repoFile, loc, err.Error(), "satelle orchestrate --harness "+harness+" would pass "+harness+" a rule it cannot hold", "write the rule in "+harness+"'s own syntax"))
+				continue
+			}
+			if deny := syntax.NeverMatch(rule); deny != "" {
+				out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("orchestrator %s allow rule %q matches the never-list rule %s", harness, rule, deny), "the orchestrator would be allowed what the never-list forbids", "remove or narrow the rule"))
+			}
+		}
+	}
 	return out
 }

@@ -85,8 +85,9 @@ func (a noKind) Authenticate(string) (string, error) { return a.principal, nil }
 
 type staticGrants struct{ all []GrantInfo }
 
-func (g staticGrants) ListGrants() ([]GrantInfo, error) { return g.all, nil }
-func (g staticGrants) RevokeGrant(string) error         { return nil }
+func (g staticGrants) ListGrants() ([]GrantInfo, error)      { return g.all, nil }
+func (g staticGrants) RevokeGrant(string) error              { return nil }
+func (g staticGrants) ReleaseGrant(string) ([]string, error) { return nil, nil }
 
 // AC6, AC7: the credential kind of whoami and the /v1/grants lease check
 // come from authentication itself, so a lease credential acting for a

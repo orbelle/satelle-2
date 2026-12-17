@@ -433,6 +433,7 @@ func harnessApplied(repo, rev string, committed bool, w io.Writer) {
 	case !staleHarness(repo, rev, w):
 		regenerateHarness(repo, w)
 	}
+	regenerateOrchestrators(repo, rev, w)
 }
 
 func viaNote(via string) string {

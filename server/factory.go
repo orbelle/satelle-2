@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
@@ -87,6 +88,43 @@ func (p *factoryPages) member(account string, s *factory.State) (string, bool, e
 		return "", false, nil
 	}
 	return b.Principal, true, nil
+}
+
+func (p *factoryPages) factory() (string, error) {
+	slug, _, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return "", err
+	}
+	return slug, nil
+}
+
+func (p *factoryPages) personFactories(account string) ([]string, error) {
+	slug, s, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return nil, err
+	}
+	principal, ok, err := p.member(account, s)
+	if err != nil || !ok || !s.Authority[principal].Person {
+		return nil, err
+	}
+	return []string{slug}, nil
+}
+
+func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
+	served, s, cause, err := p.resolve()
+	switch {
+	case err != nil:
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %w", slug, err)
+	case cause != "":
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %s", slug, cause)
+	case served != slug:
+		return mcp.Place{}, fmt.Errorf("factory %q is not served here", slug)
+	}
+	pr, ok := s.Authority[principal]
+	if !ok || !pr.Person {
+		return mcp.Place{}, fmt.Errorf("your account is not bound to a person in factory %q", slug)
+	}
+	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles)}, nil
 }
 
 func getOnly(w http.ResponseWriter, r *http.Request) bool {

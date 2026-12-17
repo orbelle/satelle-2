@@ -5,8 +5,8 @@ MECHANISM
 satelle install writes Satelle's configuration only for the harnesses the applied policy requires: the harness of
 every agent in agents.toml (roster entries are agents) and [orchestrator] harness when satelle.toml sets it. It writes
 repository files only (.claude/settings.json and the like), merging into existing settings. It lists each required
-harness this build cannot configure yet with the story that adds it (agy and grok: harness-03-orchestrator-agy-grok.md;
-pi and cursor: harness-04-orchestrator-pi-cursor.md), writes nothing for a harness outside the set, and refuses
+harness this build cannot configure yet with the story that adds it (pi and cursor:
+harness-04-orchestrator-pi-cursor.md), writes nothing for a harness outside the set, and refuses
 --harness NAME outside it. What it wrote for a harness the policy no longer requires is removed by manifest, as
 uninstall does, by install and by policy apply; hand-written entries stay. For a required harness whose CLI is missing,
 or is not that CLI, it prints the doctor --agents check's line with the vendor's install route and carries on:
@@ -147,6 +147,32 @@ harness whose rendering is not built yet (naming its story). satelle doctor repo
 orchestrator file (current, stale or missing; not built yet) and the CLI's state, and configuration Satelle left for
 a harness outside the set.
 
+AGY AND GROK. With agy or grok required, install (or install --harness agy|grok) and policy apply write only runtime
+files, never repository configuration. For agy: .satelle/runtime/harness/REV/agy-orchestrator.json, a settings object
+holding only permissions.allow and permissions.deny in agy's action-rule syntax (deny is the kernel never-list as
+command(...) and read_file(...) rules; allow is the orchestrator's commands above as command(...) rules), with no
+hooks key and no unsandboxed(...) rule, and agy-orchestrator.unenforced.json beside it. satelle orchestrate --harness
+agy runs agy --settings FILE --mode auto --prompt-interactive CONTEXT ARGS, never --dangerously-skip-permissions;
+CONTEXT is the orchestrator context, the facts of its environment, its allow and soft_deny prose and the whole
+never-list. For grok: .satelle/runtime/harness/REV/grok-orchestrator.json, listing deny (the never-list rules, the
+same strings as Claude's), allow (the orchestrator's commands as Bash(...) rules), the rules text (as CONTEXT above)
+and the unenforced entries. satelle orchestrate --harness grok runs grok --permission-mode auto with one --deny per
+deny rule, one --allow per allow rule and --rules TEXT, then ARGS, never --always-approve or bypassPermissions.
+[orchestrator.agy] allow and [orchestrator.grok] allow, in that CLI's own syntax, are appended after the generated
+allow rules.
+
+Neither CLI has a pre-action hook in this build, so a never-list entry no rule expresses (bypassing branch protection
+other than by gh pr merge --admin, production targets and unnamed deploys, deleting projects or cloud resources other
+than by the commands the rules name, secrets beyond .env files, approving as a person) is named as unenforced for that
+CLI by install, orchestrate and doctor, and holds there only by the context text. Orchestrate and doctor also report,
+by path and key, settings that can widen the orchestrator: for agy a workspace .antigravity/settings.json setting
+permissions.allow, toolPermission, agentMode or hooks, or an .agents/hooks.json, in the checkout or above it; for grok
+the checkout's .grok/config.toml [permission] allow or .claude/settings.local.json permissions.allow. For grok they
+warn when the user-level ~/.grok/config.toml (or $GROK_HOME/config.toml) sets [ui] permission_mode to always-approve or
+bypassPermissions, or [ui] yolo, which may override --permission-mode auto; the warning stays until
+.satelle/runtime/harness/grok-mode.json lists the installed grok's version line under flag_wins, which doctor --live
+is to record. Satelle reads these files and never edits them.
+
 FORMAT (.satelle/satelle.toml)
 
 ~~~toml
@@ -162,6 +188,12 @@ context_limit_bytes = 10000
 harness = "claude"
 allow = ["Run `make report` in the control checkout."]
 soft_deny = ["Never edit the release notes by hand."]
+
+[orchestrator.agy]
+allow = ["command(make report)"]
+
+[orchestrator.grok]
+allow = ["Bash(make report)"]
 ~~~
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
@@ -169,13 +201,17 @@ DIAGNOSTICS: a negative hooks.<harness>.context_limit_bytes is an error.
 DIAGNOSTICS: an [orchestrator] harness not in the registry is an error listing the registered names; an
 [orchestrator] allow or soft_deny entry that takes the orchestrator's prose over 8 KB is an error naming the entry
 (orchestrator.allow[N]), as is an allow entry whose backquoted command is on the never-list.
+DIAGNOSTICS: an [orchestrator.agy] or [orchestrator.grok] allow entry that is not a rule in that CLI's syntax, that
+matches a never-list rule, or (for agy) that is an unsandboxed(...) rule, is an error naming the entry
+(orchestrator.agy.allow[N]) and, for a match, the never-list rule.
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
 STATUS IN THIS BUILD: install, uninstall, orchestrate and the Claude hook protocol are built, in observe or enforce
-as the applied policy says; enforce refuses file-tool writes for claude only. Configuration and orchestrator renderings
-for agy and grok arrive with harness-03-orchestrator-agy-grok.md, for pi and cursor with
-harness-04-orchestrator-pi-cursor.md. satelle
+as the applied policy says; enforce refuses file-tool writes for claude only. Orchestrator renderings for agy and
+grok are built; agy and grok have no hooks in this build. Configuration and orchestrator renderings for pi and cursor
+arrive with harness-04-orchestrator-pi-cursor.md. doctor --live does not yet record whether grok's
+--permission-mode flag wins over a user-level always-approve, so that warning stays. satelle
 escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
 hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
 that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story
