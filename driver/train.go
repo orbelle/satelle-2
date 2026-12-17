@@ -1552,6 +1552,9 @@ func (t *Train) recordCleaned(id string) {
 	}
 	if err := t.Ledger.TrainCleaned(t.Actor, id); err != nil {
 		t.logf("%s: train.cleaned not recorded: %v", id, err)
+		t.mu.Lock()
+		delete(t.cleaned, id)
+		t.mu.Unlock()
 	}
 }
 

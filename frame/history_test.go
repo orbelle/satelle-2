@@ -108,3 +108,22 @@ func TestAC5TheWouldRefuseCountReadsTheChainOnlyAtTheHubAndOnTheActiveSet(t *tes
 		t.Fatalf("AC5: a finished story's chain would-refuse: hub %d, reduced %d", hub[x.Cancelled].WouldRefuse, replica[x.Cancelled].WouldRefuse)
 	}
 }
+
+func TestAC4CandidatesAndApprovalsOnTheActiveSetAreAsOnTheFullChain(t *testing.T) {
+	x := historytest.Build(t, testutil.TempDir(t))
+	historytest.Extend(t, &x)
+	full, reduced := historytest.Snapshot(t, x)
+	a, b := candidates(full, x.Now), candidates(reduced, x.Now)
+	if len(a) != 1 || a[0].ID != x.Candidate || !reflect.DeepEqual(a[0].Stories, x.Carried) || !reflect.DeepEqual(a, b) {
+		t.Fatalf("AC4: candidates:\nfull    %+v\nreduced %+v", a, b)
+	}
+	p, q := approvals(full), approvals(reduced)
+	if len(p) != 1 || p[0].ID != x.Request || len(p[0].Options) != 2 || !reflect.DeepEqual(p, q) {
+		t.Fatalf("AC4: approvals:\nfull    %+v\nreduced %+v", p, q)
+	}
+	set := Settings{Now: x.Now, Host: "nuc"}
+	if f, r := Build(full, set), Build(reduced, set); !reflect.DeepEqual(f.Candidates, r.Candidates) || !reflect.DeepEqual(f.Approvals, r.Approvals) ||
+		len(f.Candidates) != 1 || len(f.Approvals) != 1 {
+		t.Fatalf("AC4: the frame's candidates and approvals:\nfull    %+v %+v\nreduced %+v %+v", f.Candidates, f.Approvals, r.Candidates, r.Approvals)
+	}
+}

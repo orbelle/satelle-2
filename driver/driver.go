@@ -1172,6 +1172,10 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if err != nil {
 		return fateExpired
 	}
+	return fateOf(s, id, epoch)
+}
+
+func fateOf(s *factory.State, id string, epoch uint64) fate {
 	it := s.Items[id]
 	if it == nil {
 		return fateTaken

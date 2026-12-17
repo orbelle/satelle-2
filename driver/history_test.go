@@ -2,10 +2,13 @@ package driver
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -134,5 +137,95 @@ func TestAC3ACandidateLandedBeforeTrainCleanedIsCleanedOnceByTheFirstSweep(t *te
 	sweep.cleanup(s, &policy.Policy{}, s.Items[y.Landed])
 	if strings.Count(fresh.String(), "cleaned the landed stories") != 1 || cleanedRows(t, y.Factory, y.Landed) != 1 {
 		t.Fatalf("AC3: an uncleaned landed candidate is cleaned once and recorded:\n%s", fresh.String())
+	}
+}
+
+type flakyCleaned struct {
+	*factory.Factory
+	fails int
+}
+
+func (l *flakyCleaned) TrainCleaned(actor, id string) error {
+	if l.fails > 0 {
+		l.fails--
+		return errors.New("hub unreachable")
+	}
+	return l.Factory.TrainCleaned(actor, id)
+}
+
+func TestAC3ATrainCleanedTheLedgerRefusedIsRecordedByTheNextSweepWithoutCleaningAgain(t *testing.T) {
+	x := historytest.Build(t, testutil.TempDir(t))
+	control := cleanupControl(t)
+	s, err := x.Factory.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	sweep := &Train{Ledger: &flakyCleaned{Factory: x.Factory, fails: 1}, Actor: "m1", Control: control, Log: &log}
+	sweep.cleanup(s, &policy.Policy{}, s.Items[x.Landed])
+	if !strings.Contains(log.String(), "train.cleaned not recorded: hub unreachable") || cleanedRows(t, x.Factory, x.Landed) != 0 {
+		t.Fatalf("AC3: the refused record:\n%s", log.String())
+	}
+	sweep.cleanup(s, &policy.Policy{}, s.Items[x.Landed])
+	if strings.Count(log.String(), "cleaned the landed stories") != 1 || cleanedRows(t, x.Factory, x.Landed) != 1 {
+		t.Fatalf("AC3: the next sweep cleaned again or did not record train.cleaned:\n%s", log.String())
+	}
+	s, _ = x.Factory.Snapshot()
+	if !s.Items[x.Landed].Train.Cleaned {
+		t.Fatal("AC3: the candidate is not marked cleaned")
+	}
+}
+
+func TestAC4DriverItemReadersAnswerOnTheActiveSetAsOnTheFullChain(t *testing.T) {
+	x := historytest.Build(t, testutil.TempDir(t))
+	historytest.Extend(t, &x)
+	full, reduced := historytest.Snapshot(t, x)
+	ids := func(list []*factory.Item) []string {
+		var out []string
+		for _, it := range list {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	if a, b := ids(items(full)), ids(items(reduced)); !reflect.DeepEqual(a, b) || !slices.Contains(a, x.Done) || !slices.Contains(a, x.Candidate) {
+		t.Fatalf("AC4: items: full %v reduced %v", a, b)
+	}
+	a, aerr := DrySweep(full, &policy.Policy{}, x.Now)
+	b, berr := DrySweep(reduced, &policy.Policy{}, x.Now)
+	if aerr != nil || berr != nil || !reflect.DeepEqual(a, b) || len(a) == 0 {
+		t.Fatalf("AC4: DrySweep: full %q %v\nreduced %q %v", a, aerr, b, berr)
+	}
+	if got := fateOf(full, x.Returned, x.ReturnedEpoch); got != fateTaken {
+		t.Fatalf("AC4: the lapsed session's fate on the full chain: %v", got)
+	}
+	if got := launchedAgent(full, x.Returned, x.ReturnedEpoch, "dev"); got != "gemini" {
+		t.Fatalf("AC4: the launched agent on the full chain: %q", got)
+	}
+	if got := lastReturn(full, x.Factory, x.Returned); len(got) != 1 || got[0].Gate != "unit" {
+		t.Fatalf("AC4: the last return on the full chain: %+v", got)
+	}
+	failure := func(s *factory.State) failing { return (&step{s: s, it: s.Items[x.Candidate]}).failure() }
+	if got := failure(full); !slices.Equal(got.Gates, []string{"unit"}) {
+		t.Fatalf("AC4: the candidate's failure on the full chain: %+v", got)
+	}
+	if a, b := failure(full), failure(reduced); !reflect.DeepEqual(a, b) {
+		t.Fatalf("AC4: step.failure: full %+v reduced %+v", a, b)
+	}
+	for _, id := range slices.Sorted(maps.Keys(full.Items)) {
+		it := full.Items[id]
+		if it.Done || it.Cancelled {
+			continue
+		}
+		for epoch := uint64(0); epoch <= it.Epoch+1; epoch++ {
+			if a, b := fateOf(full, id, epoch), fateOf(reduced, id, epoch); a != b {
+				t.Fatalf("AC4: fate of %s epoch %d: full %v reduced %v", id, epoch, a, b)
+			}
+			if a, b := launchedAgent(full, id, epoch, "agent:claude"), launchedAgent(reduced, id, epoch, "agent:claude"); a != b {
+				t.Fatalf("AC4: launched agent of %s epoch %d: full %q reduced %q", id, epoch, a, b)
+			}
+		}
+		if a, b := lastReturn(full, x.Factory, id), lastReturn(reduced, x.Factory, id); !reflect.DeepEqual(a, b) {
+			t.Fatalf("AC4: last return of %s: full %+v reduced %+v", id, a, b)
+		}
 	}
 }

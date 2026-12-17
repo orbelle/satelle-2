@@ -190,7 +190,7 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 			c.Station = to
 			it = &c
 		}
-		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy}
+		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy, reduced: s.reduced}
 		r, ok, err := PlanReconcile(view, id, now, prior)
 		if err != nil {
 			return nil, err

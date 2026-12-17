@@ -113,8 +113,8 @@ func (f *Factory) RecordStoryFileRemoved(id, path string) error {
 
 func (s *State) RaisedStory(it *Item, shape kernel.Shape) StoryFile {
 	st := StoryFromItem(it, shape)
-	for _, e := range s.Events {
-		if e.Operation != "story.new" || e.Subject != it.ID {
+	for _, e := range s.ItemEvents(it.ID) {
+		if e.Operation != "story.new" {
 			continue
 		}
 		var raised struct {

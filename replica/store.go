@@ -438,14 +438,14 @@ func (s *Store) RolledBack(actor string, u factory.Upgrade) error {
 	return err
 }
 
-// HoldOverdueUpgrade asks the hub to hold a candidate whose upgrade is
-// overdue (factory.HoldOverdueUpgrade). It reports whether the candidate
-// is held now.
 func (s *Store) TrainCleaned(actor, id string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpTrainCleaned, Item: id})
 	return err
 }
 
+// HoldOverdueUpgrade asks the hub to hold a candidate whose upgrade is
+// overdue (factory.HoldOverdueUpgrade). It reports whether the candidate
+// is held now.
 func (s *Store) HoldOverdueUpgrade(actor, id string) (bool, error) {
 	if _, err := s.run(actor, hub.Command{Op: hub.OpUpgradeOverdue, Item: id}); err != nil {
 		return false, err

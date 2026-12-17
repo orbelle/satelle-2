@@ -199,6 +199,7 @@ func Pinned(s *State) []uint64 {
 			if escapeOpen(e, at) {
 				pin[e.Sequence] = true
 			}
+			continue
 		case OpSelected:
 			var ev struct{ Chosen string }
 			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Chosen != "" {

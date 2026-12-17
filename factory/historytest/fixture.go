@@ -25,6 +25,10 @@ type Fixture struct {
 	Done, Cancelled, Leased, Active string
 	Cleaned, Landed                 string
 	CleanedStories, LandedStories   []string
+
+	Request, Presented, Returned, Candidate string
+	Carried                                 []string
+	ReturnedEpoch                           uint64
 }
 
 func Process() kernel.Process {
@@ -37,8 +41,28 @@ func Process() kernel.Process {
 		"merge":  {Action: "merge", Extract: "code", Next: "land"},
 		"land":   {Action: "land", Command: "land", Failure: "merge", Rounds: 1, Next: "done"},
 		"done":   {Terminal: true}}}
-	p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": story, "ship": train}}
-	p.Members = map[string]kernel.Member{"self": {Commands: map[string]string{"land": "true"}}}
+	checked := kernel.Flow{Name: "checked", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
+		"code":     {Role: "developer", Task: "code", Worktree: true, Next: "unit"},
+		"unit":     {Gates: []string{"unit"}, Failure: "code", Rounds: 3, Next: "approved"},
+		"approved": {Wait: "candidate", Next: "done"},
+		"done":     {Terminal: true}}}
+	probe := kernel.Flow{Name: "probe", Kind: "candidate", Prefix: "cnd", Version: 1, Start: "gather", Stations: map[string]kernel.Station{
+		"gather": {Action: "select", Select: kernel.Selection{Kind: "story", Station: "approved", Max: 2}, Next: "merge"},
+		"merge":  {Action: "merge", Extract: "code", Next: "check"},
+		"check":  {Gates: []string{"unit"}, Failure: "merge", Rounds: 3, Next: "land"},
+		"land":   {Action: "land", Command: "land", Failure: "merge", Rounds: 1, Next: "done"},
+		"done":   {Terminal: true}}}
+	p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": story, "ship": train, "checked": checked, "probe": probe}}
+	p.Gates = map[string]kernel.Gate{"unit": {Kind: "check", Command: "test", Mode: kernel.Enforce}}
+	p.Members = map[string]kernel.Member{"self": {DefaultWorkflow: "delivery", Commands: map[string]string{"land": "true", "test": "true"}}}
+	p.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{"paid-service": {Mode: "decision", Role: "operator", Version: 1}}
+	p.Screening.OpenCap = 2
+	p.Screening.Rounds = 2
+	p.Screening.Roster = "screener"
+	p.Screening.Forward = []string{"price", "authority", "person"}
 	return p
 }
 
@@ -154,4 +178,69 @@ func Snapshot(t testing.TB, x Fixture) (full, reduced *factory.State) {
 		t.Fatal(err)
 	}
 	return s, factory.Reduce(s)
+}
+
+const gateDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+func Extend(t testing.TB, x *Fixture) {
+	t.Helper()
+	f := x.Factory
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func() *factory.State {
+		t.Helper()
+		s, err := f.Snapshot()
+		must(err)
+		return s
+	}
+	check := func(id, result, rev, base string) {
+		t.Helper()
+		s := snap()
+		must(f.RecordChecks(s, id, []factory.CheckResult{{Gate: "unit", Kind: "check", Mode: kernel.Enforce, Result: result,
+			Revision: rev, Base: base, Policy: s.Policy.Revision, GateDigest: gateDigest, Command: "test", Output: gateDigest}}))
+	}
+	r, err := f.Ask("bob", factory.AskFile{Kind: "decision", Policy: "paid-service", Question: "Pay for the lookup?", Why: "spend",
+		Options: []factory.AndonOption{{ID: "pay", Label: "Pay", Consequence: "USD 40"}, {ID: "stop", Label: "Stop", Consequence: "unmet"}}})
+	must(err)
+	x.Request = r.ID
+
+	present := func(title string) (string, uint64) {
+		t.Helper()
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title, Workflow: "checked", Category: "feature", Tags: []string{"checked"}, Body: "## Intent\nc\n"})
+		must(err)
+		it, err := f.Claim("dev", factory.Claim{Item: r.ID})
+		must(err)
+		n := it.Lease.Epoch
+		must(f.RecordWorktree("dev", r.ID, n, "story/"+r.ID, revA))
+		must(f.Push("dev", r.ID, n, "", revD))
+		must(f.PushConfirmed("dev", r.ID, n, revD))
+		_, err = f.Present("dev", r.ID, n, revD)
+		must(err)
+		must(f.AdvanceUngated(snap(), r.ID))
+		return r.ID, n
+	}
+	x.Presented, _ = present("presented")
+	x.Returned, _ = present("returned")
+	check(x.Returned, "reject", revD, revA)
+	it, err := f.Claim("dev", factory.Claim{Item: x.Returned})
+	must(err)
+	x.ReturnedEpoch = it.Lease.Epoch
+	must(f.RecordLaunch(x.Returned, x.ReturnedEpoch, factory.Run{Session: "s-returned", Launcher: "process"},
+		map[string]string{"agent": "gemini", "session": "s-returned"}))
+	_, err = f.Lapse(x.Returned, x.ReturnedEpoch, factory.LapseEnded, 3, nil)
+	must(err)
+
+	carried, _ := present("carried")
+	check(carried, "pass", revD, revA)
+	x.Carried = []string{carried}
+	c, err := f.OpenTrain("m1", "probe", "self", factory.TrainStep{Step: factory.StepSelect, Stories: x.Carried})
+	must(err)
+	x.Candidate = c.ID
+	must(f.RecordTrain("m1", c.ID, c.Lease.Epoch, factory.TrainStep{Step: factory.StepMerged, Base: revA, Revision: revE, Stories: x.Carried}))
+	must(f.Release("m1", c.ID, c.Lease.Epoch))
+	check(c.ID, "reject", revE, revA)
 }

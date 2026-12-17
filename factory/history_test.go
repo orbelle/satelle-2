@@ -3,6 +3,7 @@ package factory_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -129,10 +130,9 @@ func TestAC2PinnedHoldsWhatTheRulesAcrossItemsRead(t *testing.T) {
 	if latest, ok := full.LatestAnchor(); !ok || latest.Sequence != anchors[len(anchors)-1].Sequence {
 		t.Fatalf("AC2: the full latest anchor %+v", latest)
 	}
-	if open := has(func(e factory.Event) bool {
-		return e.Operation == factory.OpEscape && strings.Contains(e.Evidence, `"open"`)
-	}); len(open) != 1 {
-		t.Fatalf("AC2: the open escape is not pinned: %+v", open)
+	if escapes := has(func(e factory.Event) bool { return e.Operation == factory.OpEscape }); len(escapes) != 1 ||
+		!strings.Contains(escapes[0].Evidence, `"open"`) || escapes[0].Subject != "item:"+x.Active {
+		t.Fatalf("AC2: only the open escape is pinned: %+v", escapes)
 	}
 	selected := has(func(e factory.Event) bool { return e.Operation == factory.OpSelected })
 	if len(selected) != 2 || selected[0].Subject != x.Cancelled || selected[1].Subject != x.Leased {
@@ -277,5 +277,38 @@ func TestAC4StoryDoneReturnsTheClosedItemForTheWriteBack(t *testing.T) {
 	it, err := f.RecordDone("bob", r.ID, "abc1234")
 	if err != nil || it == nil || !it.Done || it.Source != "stories/boot.md" || it.SourceDigest == "" || it.Revision != "abc1234" {
 		t.Fatalf("AC4: story done returned %+v, %v", it, err)
+	}
+}
+
+func TestAC4ItemReadersOfTheDriverAndLandAnswerAsOnTheFullChain(t *testing.T) {
+	x := historytest.Build(t, testutil.TempDir(t))
+	historytest.Extend(t, &x)
+	full, reduced := historytest.Snapshot(t, x)
+	if p, ok := full.ReviewPresentation(x.Presented); !ok || p.Seq == 0 {
+		t.Fatalf("AC4: no presentation to review on the full chain: %+v", p)
+	}
+	if !full.Interrupted(x.Returned) || full.Items[x.Returned].Station != "code" {
+		t.Fatalf("AC4: the returned story is not interrupted at code: %+v", full.Items[x.Returned])
+	}
+	if seq, _ := full.Arrived(x.Carried[0]); seq == 0 {
+		t.Fatal("AC4: the carried story has no arrival")
+	}
+	for _, id := range slices.Sorted(maps.Keys(full.Items)) {
+		if full.Items[id].Done || full.Items[id].Cancelled {
+			continue
+		}
+		a, aok := full.ReviewPresentation(id)
+		b, bok := reduced.ReviewPresentation(id)
+		if aok != bok || a != b {
+			t.Fatalf("AC4: ReviewPresentation(%s): full %+v %v, reduced %+v %v", id, a, aok, b, bok)
+		}
+		if full.Interrupted(id) != reduced.Interrupted(id) {
+			t.Fatalf("AC4: Interrupted(%s) differs", id)
+		}
+		as, at := full.Arrived(id)
+		bs, bt := reduced.Arrived(id)
+		if as != bs || !at.Equal(bt) {
+			t.Fatalf("AC4: Arrived(%s): full %d %s, reduced %d %s", id, as, at, bs, bt)
+		}
 	}
 }
