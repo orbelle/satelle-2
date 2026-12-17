@@ -361,6 +361,9 @@ func run(ctx context.Context) error {
 			return printObserve(s, statusID, statusJSON)
 		}
 		if statusRaw {
+			if note := rawNote(s); note != "" {
+				fmt.Fprintln(os.Stderr, note)
+			}
 			return printJSON(s)
 		}
 		f, err := monitorFrame(s, project, "")

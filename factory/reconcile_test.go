@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -684,5 +685,19 @@ func TestReconcileRepresentedAtACheckStationStillSeesAnEarlierStationChange(t *t
 	again, ok, err := PlanReconcile(s, x.id, s.Policy.Defs(), prior)
 	if err != nil || !ok || again.To != "lint" || !strings.Contains(again.Reason, "definition of gate lint") {
 		t.Fatalf("AC1: v3 changed lint before the re-presenting unit; plan %+v %v %v", again, ok, err)
+	}
+}
+
+func TestAC1PreviewReconcileOnAReducedHistoryPlansAsOnTheFullChain(t *testing.T) {
+	x := newReconcileFixture(t)
+	s := x.state()
+	defs := DefsOf(polV2, reconcileProc(insertUpdate))
+	full, err := PreviewReconcile(s, defs, nil, x.prior)
+	if err != nil || len(full) != 1 {
+		t.Fatalf("AC1: full preview %+v %v", full, err)
+	}
+	reduced, err := PreviewReconcile(Reduce(s), defs, nil, x.prior)
+	if err != nil || !reflect.DeepEqual(reduced, full) {
+		t.Fatalf("AC1: reduced preview %+v %v, full %+v", reduced, err, full)
 	}
 }

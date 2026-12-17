@@ -123,7 +123,8 @@ moves to the run station keeping its lease, so the same pass runs the command: s
 land command's placeholders ({sha} is the landed revision, {main}, {remote}, {base}, {item}, {branch}, {scripts} from
 the applied policy's Git objects) and its SATELLE_* environment (see LAND CONTRACT). The output is stored as an
 evidence blob. Exit 0 records a ran step and moves the candidate to next; at the terminal station the landed stories'
-worktrees and branches are cleaned up. A non-zero exit records a failed step (cause post-land) with the output as
+worktrees and branches are cleaned up, once: the driver then records train.cleaned on the candidate, which keeps it
+in the active set until then, and no later driver cleans it again. A non-zero exit records a failed step (cause post-land) with the output as
 evidence and is retried on a later sweep; once rounds failures are counted (at the first with no rounds) the
 candidate holds. A held post-land candidate keeps its landing: its stories stay done, main is never rolled back, and
 satelle unpark ITEM runs the command again at the same station (it never rebuilds). After the landing the ledger

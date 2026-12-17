@@ -138,7 +138,8 @@ type State struct {
 	// obsDir is the hub's observation log directory when the state was read
 	// from the file store on the hub host ("" on a replica or a store that
 	// keeps no log): readers fold its lines with the chain (Observations).
-	obsDir string
+	obsDir  string
+	reduced *reduction
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -197,6 +198,9 @@ type Item struct {
 	Andon *Andon `json:",omitempty"`
 	// Train is set on a release train's candidate item (train.go).
 	Train *Train `json:",omitempty"`
+
+	stub   *Stub
+	digest string
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded

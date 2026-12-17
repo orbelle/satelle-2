@@ -99,12 +99,15 @@ rounds, or the owner cancels it. In observe the failure is recorded as would_ref
 would_hold), the story is placed and frozen as it is, and the findings stay on the item (satelle status shows
 them); the author's route is then a superseding story.
 
-satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
-from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
-escaped, done, cancelled, and inbox. --state inbox lists each inbox story with its revision and its inbox state:
-submitted, returned, parked or held. satelle status counts the inbox (returned, parked, held), and satelle tui
-shows it in the schedule with each returned or held story's findings. The frame (status --json) carries each
-story's tags, category, criteria count and, for an inbox story, its state, revision and findings.
+satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] lists the stories the monitor frame
+shows, from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval,
+held, escaped, done, cancelled, and inbox. --state inbox lists each inbox story with its revision and its inbox
+state: submitted, returned, parked or held. satelle status counts the inbox (returned, parked, held), and satelle
+tui shows it in the schedule with each returned or held story's findings. The frame (status --json) carries each
+story's tags, category, criteria count and, for an inbox story, its state, revision and findings. A finished
+story's labels stay at the hub, so on a replica --tag and --category match active stories only and say so; --all
+builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline, --all says
+the hub is unreachable and exits 1.
 
 FORMAT: TOML front matter between +++ lines, then Markdown.
 

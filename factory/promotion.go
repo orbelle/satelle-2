@@ -212,8 +212,8 @@ type Escape struct {
 // an --all escape, or one naming the item. An escape recorded by anyone who
 // is not a person is ignored: escape is a person's act.
 func (s *State) Escaped(subject string, now time.Time) bool {
-	for _, e := range s.Events {
-		if e.Operation != OpEscape || !s.Authority[e.Actor].Person {
+	for _, e := range s.PinnedEvents(OpEscape) {
+		if !s.Authority[e.Actor].Person {
 			continue
 		}
 		var x Escape
