@@ -253,29 +253,31 @@ type FollowUp struct {
 }
 
 func (s *State) PendingFollowUps(id string) []FollowUp {
-	from := 0
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		if e := s.Events[i]; e.Subject == id && e.Operation == OpReturn {
-			from = i + 1
-			break
-		}
-	}
 	type stationResult struct {
 		station string
 		CheckResult
 	}
 	var passed []stationResult
+	station := ""
+	for _, e := range s.ItemEvents(id) {
+		switch e.Operation {
+		case OpReturn:
+			passed = nil
+		case OpHold, OpResume:
+			passed = slices.DeleteFunc(passed, func(r stationResult) bool { return r.station == station || r.station == e.Station })
+		case OpGateResult:
+			var r CheckResult
+			if json.Unmarshal([]byte(e.Evidence), &r) == nil && (r.Kind == "judge" || r.Kind == "approval") && r.Result == "pass" {
+				passed = append(passed, stationResult{e.Station, r})
+			}
+		}
+		if e.Station != "" {
+			station = e.Station
+		}
+	}
 	latest := map[string]uint64{}
-	for _, e := range s.Events[from:] {
-		if e.Subject != id || e.Operation != OpGateResult {
-			continue
-		}
-		var r CheckResult
-		if json.Unmarshal([]byte(e.Evidence), &r) != nil || (r.Kind != "judge" && r.Kind != "approval") || r.Result != "pass" {
-			continue
-		}
-		passed = append(passed, stationResult{e.Station, r})
-		latest[e.Station] = max(latest[e.Station], r.Presented)
+	for _, r := range passed {
+		latest[r.station] = max(latest[r.station], r.Presented)
 	}
 	var out []FollowUp
 	index := map[string]int{}

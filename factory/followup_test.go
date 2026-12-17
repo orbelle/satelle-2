@@ -374,3 +374,54 @@ func TestFollowUpAC2OnlyTheLatestPresentationOfAStationRaisesFollowUps(t *testin
 		t.Fatalf("AC2: a superseded presentation's findings are still pending: %+v", got)
 	}
 }
+
+func TestFollowUpAC2AResumedStationRaisesOnlyFromItsReviewAfterTheResume(t *testing.T) {
+	s := &State{Items: map[string]*Item{}}
+	const id = "sto_resumed"
+	pres := Presentation{Seq: 1, Revision: revB, Base: revA}
+	gate := func(station, name string, a ReviewAttempt) {
+		s.record("satelle", OpGateResult, id, station, mustJSON(review(name, 2, pres, a)))
+	}
+	gate("review", "cold", vote("gemini", "pass", unchangedDoc))
+	gate("review", "approve", vote("grok", "reject", introducedBug))
+	s.record("satelle", OpHold, id, "review", mustJSON(map[string]any{"cause": "rounds"}))
+	if got := s.PendingFollowUps(id); len(got) != 0 {
+		t.Fatalf("AC2: a held station's deferred findings are pending: %+v", got)
+	}
+	s.record("bob", OpResume, id, "review", mustJSON(map[string]any{"to": "review"}))
+	gate("review", "cold", vote("gemini", "pass"))
+	gate("review", "approve", vote("grok", "pass"))
+	if got := s.PendingFollowUps(id); len(got) != 0 {
+		t.Fatalf("AC2: a clean review after the resume still raises the earlier review's findings: %+v", got)
+	}
+}
+
+func TestFollowUpAC2AHoldAtALaterStationKeepsAnEarlierStationsFindings(t *testing.T) {
+	s := &State{Items: map[string]*Item{}}
+	const id = "sto_later_hold"
+	pres := Presentation{Seq: 1, Revision: revB, Base: revA}
+	s.record("satelle", OpGateResult, id, "review", mustJSON(review("cold", 2, pres, vote("gemini", "pass", unchangedDoc))))
+	s.record("satelle", OpAdvance, id, "approved", mustJSON(map[string]any{"to": "approved"}))
+	s.record("satelle", OpHold, id, "", mustJSON(map[string]any{"cause": "infrastructure"}))
+	s.record("bob", OpResume, id, "approved", mustJSON(map[string]any{"to": "approved"}))
+	if got := s.PendingFollowUps(id); len(got) != 1 || got[0].Finding.ID != "docs" {
+		t.Fatalf("AC2: a hold after the review station passed dropped its findings: %+v", got)
+	}
+}
+
+func TestFollowUpAC2AReducedStateKeepsAnActiveItemsPendingFollowUps(t *testing.T) {
+	f := followUpLedger(t)
+	id, pres := atReview(t, f, "", "delivery", revB)
+	recordReviews(t, f, id,
+		review("cold", 2, pres, vote("gemini", "pass", unchangedDoc)),
+		review("approve", 2, pres, vote("grok", "pass")))
+	s, _ := f.Snapshot()
+	full := s.PendingFollowUps(id)
+	if len(full) != 1 || full[0].Finding.ID != "docs" {
+		t.Fatalf("AC2: pending follow-ups %+v", full)
+	}
+	got := Reduce(s).PendingFollowUps(id)
+	if len(got) != 1 || got[0].Finding.ID != "docs" || !slices.Equal(got[0].Reviewers, full[0].Reviewers) {
+		t.Fatalf("AC2: a reduced state's pending follow-ups %+v, want %+v", got, full)
+	}
+}

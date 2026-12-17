@@ -11,7 +11,8 @@ station. Any process can be a workflow: code delivery, a docs review, a deployme
 Review findings and follow-ups: from round two a review finding in code the rework left unchanged (scope
 unchanged) is deferred, not blocking. A review that rejects returns the story with every finding, deferred ones
 included, so the story fixes them in its own rework and no follow-up is raised; a return discards what earlier
-reviews deferred, and the rework is reviewed again. A hold names only the gates that failed. A review that passes
+reviews deferred, and the rework is reviewed again. A hold or resume at a station discards what that station's
+reviews deferred, since a resumed station is reviewed afresh. A hold names only the gates that failed. A review that passes
 keeps its deferred findings on its gate result until the story lands, and only the review of a station's latest
 presentation counts (a release train's landing or a land station): then Satelle raises one follow-up
 story per distinct finding (rubric ID and FILE:LINE), on the parent's workflow and member, from the landed
