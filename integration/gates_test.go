@@ -293,7 +293,10 @@ end={terminal=true}
 		t.Fatalf("queued gate.Run: %+v %v", results, err)
 	}
 	r := results[0]
-	if r.Result != "wait" || r.Cause != "queue" || elapsed > 2*time.Second {
+	// The bound is on the queue wait itself (QueuedMS); the wall-clock limit
+	// only catches a hang, since the rest of gate.Run (git, worktree) can take
+	// seconds under -race on a loaded host.
+	if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS > time.Second.Milliseconds() || elapsed > 30*time.Second {
 		t.Fatalf("expected bounded queue wait: %+v (elapsed %s)", r, elapsed)
 	}
 	out, err := f.Blob(r.Output)

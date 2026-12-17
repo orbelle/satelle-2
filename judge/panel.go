@@ -17,7 +17,6 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 func (x *suite) wait(r *factory.CheckResult, cause string, reason error) error {
@@ -111,12 +110,9 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
-	// The constitution in force: the applied policy's, read at its
-	// revision, never the one the diff carries (SPEC 22.2 decisions 4
-	// and 5), so a process item is judged against the text it would
-	// change, not against its own proposal.
-	if cs := x.p.Composed(item.Member); len(cs) > 0 {
-		fmt.Fprintf(&b, "Constitution in force (applied policy %s; a change to it in the diff is not in force):\n%s", x.p.Revision, policy.Format(cs))
+	if c := x.p.ConstitutionPrompt(item.Member); c != "" {
+		fmt.Fprintf(&b, "Constitution in force (applied policy %s; a change to it in the diff is not in force):\n", x.p.Revision)
+		b.WriteString(c)
 	}
 	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
