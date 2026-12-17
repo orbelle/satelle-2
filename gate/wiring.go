@@ -1,11 +1,14 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 // VerifyReviewWiring checks immutable trees, independently of the scope
@@ -21,14 +24,81 @@ func VerifyReviewWiring(ctx context.Context, control, policy, repo, revision str
 		return err
 	}
 	for path, entry := range candidate {
-		if applied[path] != entry {
+		if applied[path] == entry {
+			continue
+		}
+		if path != hook.SettingsFile || repo != control {
 			return fmt.Errorf("review wiring %q differs from applied policy %s", path, policy)
 		}
+		if err := generatedWiring(ctx, control, policy, repo, revision); err != nil {
+			return fmt.Errorf("review wiring %q differs from applied policy %s and is not the candidate's generated harness: %w", path, policy, err)
+		}
 	}
-	if repo == control && !maps.Equal(applied, candidate) {
-		return errors.New("review wiring removed relative to the applied policy")
+	if repo == control {
+		for path := range applied {
+			if _, ok := candidate[path]; !ok {
+				return errors.New("review wiring removed relative to the applied policy")
+			}
+		}
 	}
 	return nil
+}
+
+func generatedWiring(ctx context.Context, control, applied, repo, revision string) error {
+	p, err := policy.Load(repo, revision)
+	if err != nil {
+		return fmt.Errorf("the candidate's policy: %w", err)
+	}
+	settings, err := blobAt(ctx, repo, revision, hook.SettingsFile)
+	if err != nil {
+		return err
+	}
+	manifest, err := blobAt(ctx, repo, revision, hook.ManifestFile)
+	if err != nil {
+		return err
+	}
+	if err := hook.Verify(settings, manifest, p); err != nil {
+		return err
+	}
+	baseSettings, err := blobAt(ctx, control, applied, hook.SettingsFile)
+	if err != nil {
+		return err
+	}
+	baseManifest, err := blobAt(ctx, control, applied, hook.ManifestFile)
+	if err != nil {
+		return err
+	}
+	have, err := hook.Unmanaged(settings, manifest)
+	if err != nil {
+		return err
+	}
+	want, err := hook.Unmanaged(baseSettings, baseManifest)
+	if err != nil {
+		return fmt.Errorf("the applied revision's harness: %w", err)
+	}
+	if !bytes.Equal(have, want) {
+		return fmt.Errorf("%s changes what Satelle does not generate: %s", hook.SettingsFile, hook.FirstDifference(have, want))
+	}
+	return nil
+}
+
+func blobAt(ctx context.Context, repo, rev, path string) ([]byte, error) {
+	listed, err := git(ctx, repo, "ls-tree", "--full-tree", "-z", rev, "--", path)
+	if err != nil {
+		return nil, err
+	}
+	meta, _, ok := strings.Cut(strings.TrimSuffix(string(listed), "\x00"), "\t")
+	if !ok {
+		return nil, nil
+	}
+	if !strings.HasPrefix(meta, "100") {
+		return nil, fmt.Errorf("non-regular review wiring: %q", path)
+	}
+	b, err := git(ctx, repo, "cat-file", "blob", rev+":"+path)
+	if b == nil && err == nil {
+		b = []byte{}
+	}
+	return b, err
 }
 
 func reviewWiring(ctx context.Context, repo, rev string) (map[string]string, error) {

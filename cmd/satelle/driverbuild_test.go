@@ -113,7 +113,7 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 		t.Fatalf("current: %+v", d)
 	}
 	// The last landing (on another ref here) counts as main's tip.
-	s.Items["cnd_00000001"] = &factory.Item{ID: "cnd_00000001", Member: "app"}
+	s.Items["cnd_00000001"] = &factory.Item{ID: "cnd_00000001", Member: "app", Done: true, Train: &factory.Train{Landed: b.side}}
 	s.Events = append(s.Events, factory.Event{Sequence: 9, Subject: "cnd_00000001", Operation: factory.OpTrainStep,
 		Evidence: fmt.Sprintf(`{"step":"landed","revision":%q}`, b.side)})
 	if d := driverBuild(s, b.project()); d.State != frame.DriverBehind || d.Ahead != 1 || d.Main != b.side {

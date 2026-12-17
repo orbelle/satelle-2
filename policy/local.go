@@ -2,15 +2,54 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Local paths and credentials are never part of a policy revision.
 type Local struct {
 	MemberPaths
 	HubSettings
+}
+
+type HostSettings struct {
+	Driver HostDriver `toml:"driver"`
+}
+
+type HostDriver struct {
+	Update      string `toml:"update,omitempty"`
+	UpdateEvery string `toml:"update_every,omitempty"`
+}
+
+func (d HostDriver) Every(fallback time.Duration) time.Duration {
+	if v, err := time.ParseDuration(d.UpdateEvery); err == nil && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+const (
+	HostFile      = "host.local.toml"
+	UpdateRelease = "release"
+)
+
+func LoadHostSettings(repo string) (HostSettings, error) {
+	var settings HostSettings
+	if err := loadOptional(repo, HostFile, &settings); err != nil {
+		return HostSettings{}, err
+	}
+	if u := settings.Driver.Update; u != "" && u != UpdateRelease {
+		return HostSettings{}, invalid(HostFile, "driver.update", fmt.Sprintf("update = %q: the only value is %q (absent: the driver never updates itself)", u, UpdateRelease))
+	}
+	if e := settings.Driver.UpdateEvery; e != "" {
+		if v, err := time.ParseDuration(e); err != nil || v <= 0 {
+			return HostSettings{}, invalid(HostFile, "driver.update_every", fmt.Sprintf("update_every = %q is not a positive duration (for example \"15m\")", e))
+		}
+	}
+	return settings, nil
 }
 
 type MemberPaths struct {

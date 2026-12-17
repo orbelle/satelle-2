@@ -7,5 +7,6 @@ start = "approved-prs"
 approved-prs = { action = "select", select = { kind = "story", workflow = "delivery", station = "approved", min = 1, max = 5, max_wait = "2h" }, lock = "member", next = "merge-candidate" }
 merge-candidate = { action = "merge", extract = "code", next = "integration-tests" }
 integration-tests = { gates = ["integration"], action = "isolate", extract = "code", return = "merge-candidate", rounds = 3, next = "release" }
-release = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "done" }
+release = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "publish" }
+publish = { action = "run", command = "publish", rounds = 2, next = "done" }
 done = { terminal = true }

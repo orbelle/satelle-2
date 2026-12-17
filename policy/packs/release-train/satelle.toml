@@ -15,3 +15,4 @@ main = "main"
 [members.self.commands]
 integration = "go test -race -count=1 -tags integration ./..."
 land = "sh {scripts}/land.sh {sha} {main} {remote}"   # the driver fills the applied policy's scripts, the tested sha, the member main and its remote
+publish = "sh {scripts}/publish.sh {sha} {main}"

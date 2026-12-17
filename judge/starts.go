@@ -79,7 +79,7 @@ func Starts(ctx context.Context, f *factory.Factory, control string, p *policy.P
 
 func recordedChecks(s *factory.State, p *policy.Policy, st kernel.Station, id string, pres factory.Presentation) []factory.CheckResult {
 	latest := map[string]factory.CheckResult{}
-	for _, e := range s.Events {
+	for _, e := range s.ItemEvents(id) {
 		if e.Subject != id || e.Operation != factory.OpGateResult {
 			continue
 		}

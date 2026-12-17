@@ -177,6 +177,21 @@ type DeferredStory struct {
 // first. One file deferred again is listed once, at its first deferral, with
 // the content digest of its latest deferral.
 func (s *State) DeferredStories() []DeferredStory {
+	waiting := s.waitingDeferrals(s.PinnedEvents(OpFlowDeferred))
+	out := make([]DeferredStory, len(waiting))
+	for i, x := range waiting {
+		out[i] = x.d
+	}
+	return out
+}
+
+type deferral struct {
+	d    DeferredStory
+	seq  uint64
+	seqs []uint64
+}
+
+func (s *State) waitingDeferrals(events []Event) []deferral {
 	raisedSource, raisedDigest := map[string]bool{}, map[string]bool{}
 	for _, it := range s.Items {
 		if it.Kind != StoryKind {
@@ -189,12 +204,8 @@ func (s *State) DeferredStories() []DeferredStory {
 			raisedDigest[it.SourceDigest] = true
 		}
 	}
-	type entry struct {
-		d   DeferredStory
-		seq uint64
-	}
-	byKey := map[string]*entry{}
-	for _, e := range s.Events {
+	byKey := map[string]*deferral{}
+	for _, e := range events {
 		if e.Operation != OpFlowDeferred {
 			continue
 		}
@@ -211,11 +222,13 @@ func (s *State) DeferredStories() []DeferredStory {
 		if x, ok := byKey[key]; ok {
 			x.d.SHA256, x.d.Title = ev.SHA256, ev.Title
 			x.d.Times++
+			x.seqs = append(x.seqs, e.Sequence)
 			continue
 		}
-		byKey[key] = &entry{d: DeferredStory{Source: ev.Source, SHA256: ev.SHA256, Title: ev.Title, At: e.At, Actor: e.Actor, Times: 1}, seq: e.Sequence}
+		byKey[key] = &deferral{d: DeferredStory{Source: ev.Source, SHA256: ev.SHA256, Title: ev.Title, At: e.At, Actor: e.Actor, Times: 1},
+			seq: e.Sequence, seqs: []uint64{e.Sequence}}
 	}
-	var waiting []entry
+	var waiting []deferral
 	for _, x := range byKey {
 		if (x.d.Source != "" && x.d.Source != "-" && raisedSource[x.d.Source]) || raisedDigest[x.d.SHA256] {
 			continue
@@ -223,9 +236,5 @@ func (s *State) DeferredStories() []DeferredStory {
 		waiting = append(waiting, *x)
 	}
 	sort.Slice(waiting, func(i, j int) bool { return waiting[i].seq < waiting[j].seq })
-	out := make([]DeferredStory, len(waiting))
-	for i, x := range waiting {
-		out[i] = x.d
-	}
-	return out
+	return waiting
 }

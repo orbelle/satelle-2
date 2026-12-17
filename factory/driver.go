@@ -74,7 +74,7 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 		hold := mustJSON(map[string]any{"cause": "abandoned", "lapses": count, "last": cause, "epoch": epoch})
 		s.record("satelle", OpFault, id, it.Station, hold)
 		it.Hold = &Hold{Station: it.Station, Obligation: "abandoned", Evidence: hold, Role: st.Role,
-			Recovery: "find why the sessions ended without satelle done (runtime/logs), then resume the story (satelle resume is not built yet)"}
+			Recovery: resumeRecovery(id, ResumeAbandoned)}
 		s.record("satelle", OpHold, id, it.Station, hold)
 		held = true
 		return nil
@@ -94,13 +94,14 @@ func (g *StoryGit) pending(to string) {
 // the infrastructure's, not the work's.
 func (s *State) lapses(it *Item) int {
 	n := 0
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(it.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != it.ID {
 			continue
 		}
 		switch e.Operation {
-		case OpPresent, OpAdvance, OpReturn, OpHold:
+		case OpPresent, OpAdvance, OpReturn, OpHold, OpResume:
 			return n
 		case OpLapse:
 			if _, _, unavailable := unavailableLapse(e); e.Station == it.Station && !unavailable {
