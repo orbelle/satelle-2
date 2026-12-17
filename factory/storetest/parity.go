@@ -107,6 +107,20 @@ func newRun(t *testing.T, a, b Harness) *run {
 
 func (r *run) clock() time.Time { return r.now }
 
+// manifestMatches reports whether s's manifest is exactly its items'.
+func manifestMatches(s *factory.State) bool {
+	want := factory.ManifestOf(s.Items)
+	if len(s.Manifest) != len(want) {
+		return false
+	}
+	for id, d := range want {
+		if s.Manifest[id] != d {
+			return false
+		}
+	}
+	return true
+}
+
 // compare checks that every side holds the same head, byte-identical
 // sealed state and the same chain.
 func (r *run) compare(step string) {
@@ -130,6 +144,11 @@ func (r *run) compare(step string) {
 		c, err := json.Marshal(events)
 		if err != nil {
 			r.t.Fatal(err)
+		}
+		// Seal 2 and the manifest (SPEC 7.1 decision 4), byte-identical
+		// across the sides with the rest of the sealed state below.
+		if s.Seal != factory.SealVersion || !manifestMatches(s) {
+			r.t.Fatalf("%s: %s: seal %d, manifest %v for %d items", step, sd.name, s.Seal, s.Manifest, len(s.Items))
 		}
 		if i == 0 {
 			head, state, chain = h, b, c

@@ -16,12 +16,12 @@ import (
 
 // ImportCounts is how many records of each kind an import copied.
 type ImportCounts struct {
-	Accounts, Bindings, Tokens, Sessions, Codes, Grants, Refresh int
+	Accounts, Bindings, Tokens, Sessions, Codes, Grants, Refresh, Invitations int
 }
 
 func (c ImportCounts) String() string {
-	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes, %d grants, %d refresh tokens",
-		c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes, c.Grants, c.Refresh)
+	return fmt.Sprintf("%d accounts, %d bindings, %d tokens, %d sessions, %d codes, %d grants, %d refresh tokens, %d invitations",
+		c.Accounts, c.Bindings, c.Tokens, c.Sessions, c.Codes, c.Grants, c.Refresh, c.Invitations)
 }
 
 // Import errors: the database already took an import, or already holds
@@ -109,6 +109,10 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 	if err != nil {
 		return n, err
 	}
+	invitationIDs, invitations, err := readAll[Invitation](dir, "invitations")
+	if err != nil {
+		return n, err
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -129,7 +133,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_accounts) OR EXISTS (SELECT 1 FROM auth_bindings)
 		OR EXISTS (SELECT 1 FROM auth_grants) OR EXISTS (SELECT 1 FROM auth_codes)
-		OR EXISTS (SELECT 1 FROM auth_signin_grants) OR EXISTS (SELECT 1 FROM auth_refresh)`).Scan(&held); err != nil {
+		OR EXISTS (SELECT 1 FROM auth_signin_grants) OR EXISTS (SELECT 1 FROM auth_refresh)
+		OR EXISTS (SELECT 1 FROM auth_invitations)`).Scan(&held); err != nil {
 		return n, err
 	}
 	if held {
@@ -180,7 +185,13 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 			return n, fmt.Errorf("import refresh token: %w", err)
 		}
 	}
-	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes), Grants: len(signIns), Refresh: len(refreshes)}
+	for i, inv := range invitations {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_invitations (digest, principal, invited_by, created, expires, accepted, account) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			invitationIDs[i], inv.Principal, inv.InvitedBy, ts(inv.Created), ts(inv.Expires), nullTS(inv.Accepted), inv.Account); err != nil {
+			return n, fmt.Errorf("import invitation: %w", err)
+		}
+	}
+	n = ImportCounts{Accounts: len(accounts), Bindings: len(bindings), Tokens: len(tokens), Sessions: len(sessions), Codes: len(codes), Grants: len(signIns), Refresh: len(refreshes), Invitations: len(invitations)}
 	if _, err := tx.Exec(ctx, `INSERT INTO auth_imports (id, imported, accounts, bindings, tokens, sessions, codes) VALUES (1, $1, $2, $3, $4, $5, $6)`,
 		ts(s.now()), n.Accounts, n.Bindings, n.Tokens, n.Sessions, n.Codes); err != nil {
 		return ImportCounts{}, err
