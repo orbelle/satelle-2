@@ -129,7 +129,7 @@ fi
 // that status after starting it); the session lives while its pid does.
 //
 // While manager-block exists it has not started the session yet (a start
-// in flight); manager-delay holds its acknowledgement that many seconds
+// in flight); while manager-hold exists it holds its acknowledgement
 // after the session started. The session marks itself with .running-NAME
 // in its directory, which the probe reads relative to where it runs.
 const fakeManager = `#!/bin/sh
@@ -140,7 +140,6 @@ while [ -f %[1]s/manager-block ]; do sleep 0.05; done
 touch ".running-$name"
 "$@" > %[1]s/$name.out 2>&1 &
 echo $! > %[1]s/$name.pid
-if [ -f %[1]s/manager-delay ]; then sleep "$(cat %[1]s/manager-delay)"; fi
 while [ -f %[1]s/manager-hold ]; do sleep 0.05; done
 if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 `
