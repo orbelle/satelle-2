@@ -304,8 +304,10 @@ Read
                                                    member, main, ahead, state current|behind|unknown, why)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle story list [--tag T]... [--category C] [--state S] [--json]
-                                                   the stories, filtered; every --tag must be carried
+    satelle story list [--tag T]... [--category C] [--state S] [--all] [--json]
+                                                   the stories, filtered; every --tag must be carried;
+                                                   on a replica --tag and --category match active
+                                                   stories, and --all lists from the hub's full fold
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,

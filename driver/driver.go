@@ -1133,8 +1133,9 @@ func (d *Driver) fate(id string, epoch uint64) fate {
 	if it.Lease != nil {
 		return fateTaken
 	}
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		if e := s.Events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		if e := events[i]; e.Subject == id && e.Operation == factory.OpLapse && e.Epoch == epoch {
 			return fateTaken
 		}
 	}

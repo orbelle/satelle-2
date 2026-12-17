@@ -70,8 +70,9 @@ type Reconcile struct {
 // hides that check station, or one before it, from a later policy's
 // reconciliation (changedOnTheWay).
 func (s *State) LastPresentation(id string) (Presentation, bool) {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpPresent {
 			continue
 		}
@@ -199,8 +200,9 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 // reconciled reports whether the ledger records a reconciliation
 // route-back of the presentation seq under policy.
 func (s *State) reconciled(id string, seq uint64, policy string) bool {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpReturn {
 			continue
 		}

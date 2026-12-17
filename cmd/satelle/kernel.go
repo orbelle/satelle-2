@@ -201,7 +201,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] | satelle story archive [--dry-run] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -268,11 +268,12 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		if err := f.RecordDone(actor, args[1], *revision); err != nil {
+		it, err := f.RecordDone(actor, args[1], *revision)
+		if err != nil {
 			return refused(err)
 		}
 		fmt.Printf("%s done at %s (recorded by %s)\n", args[1], *revision, actor)
-		if err := storyDoneWriteBack(f, project, args[1], *revision); err != nil {
+		if err := storyDoneWriteBack(it, project, *revision); err != nil {
 			fmt.Printf("warning: the ledger holds the story as done, but its file was not updated: %v; set state = \"done\" and revision = %q in its front matter by hand\n", err, *revision)
 		}
 		return nil

@@ -118,8 +118,9 @@ func (d *Driver) take(ctx context.Context, s *factory.State, pol *policy.Policy,
 // launchedAgent is the agent the session of epoch was launched for (its
 // session.launch evidence); else the lease holder's name.
 func launchedAgent(s *factory.State, id string, epoch uint64, holder string) string {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != factory.OpLaunch || e.Epoch != epoch {
 			continue
 		}

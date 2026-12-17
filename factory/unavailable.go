@@ -140,7 +140,7 @@ func UnavailableOf(e Event) (Unavailable, bool) {
 // scope factory cools it everywhere, one of scope host only on its host.
 func (s *State) Cooling(host string, now time.Time) map[string]Unavailable {
 	out := map[string]Unavailable{}
-	for _, e := range s.Events {
+	for _, e := range s.PinnedEvents(OpUnavailable, OpJudgeUnavailable) {
 		u, ok := UnavailableOf(e)
 		if !ok || !Cools(u.Cause) {
 			continue
@@ -298,9 +298,10 @@ func (s *State) UnavailableLapses(id string, now time.Time) []time.Time {
 // it presented, advanced, returned, held or was unparked.
 func (s *State) UnavailableStreak(id string) []time.Time {
 	var out []time.Time
+	events := s.ItemEvents(id)
 walk:
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id {
 			continue
 		}
@@ -338,8 +339,9 @@ func (s *State) UnavailableBoundReached(id string) (time.Time, bool) {
 // ended without presenting since the item last progressed: a lapse of any
 // cause, an unavailable one included. The next session resumes.
 func (s *State) Interrupted(id string) bool {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id {
 			continue
 		}

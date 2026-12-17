@@ -52,9 +52,12 @@ new, superseding story. In this build a story is placed when it is raised; once 
 raised story waits in the inbox, satelle story revise FILE --why REASON records a new revision there, and the
 kernel places it, minting the criteria IDs, when its revision passes the start gates and no person has parked it.
 
-satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
-from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
-escaped, done, cancelled. The frame (status --json) carries each story's tags, category and criteria count.
+satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] lists the stories the monitor frame
+shows, from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval,
+held, escaped, done, cancelled. The frame (status --json) carries each story's tags, category and criteria count.
+A finished story's labels stay at the hub, so on a replica --tag and --category match active stories only and say
+so; --all builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline,
+--all says the hub is unreachable and exits 1.
 
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
