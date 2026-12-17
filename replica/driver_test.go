@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"slices"
@@ -361,5 +362,29 @@ func TestAC2JoinedDriverLeavesAPendingApplyToTheHub(t *testing.T) {
 	}
 	if d.Now().IsZero() {
 		t.Fatal("no clock")
+	}
+}
+
+func TestAC2JoinedDriverRecordsItsSelfUpdateAtTheHub(t *testing.T) {
+	x := newDrivenLedger(t)
+	d := join(t, x.f, x.serve(t), "driver")
+	s, err := x.f.Snapshot()
+	check(t, err)
+	after := uint64(len(s.Events))
+	check(t, d.RecordDriverUpdated(factory.DriverUpdated{From: "v2.1.0", To: "v2.1.1", Path: "/usr/local/bin/satelle"}))
+	if ops := x.ops(t, after); !slices.Equal(ops, []string{factory.OpDriverUpdated}) {
+		t.Fatalf("driver.updated from a joined driver: %v", ops)
+	}
+	s, err = x.f.Snapshot()
+	check(t, err)
+	e := s.Events[len(s.Events)-1]
+	var u factory.DriverUpdated
+	check(t, json.Unmarshal([]byte(e.Evidence), &u))
+	if u.From != "v2.1.0" || u.To != "v2.1.1" || u.Host == "" {
+		t.Fatalf("driver.updated evidence at the hub: %+v", u)
+	}
+	lazy := join(t, x.f, x.serve(t), "lazy")
+	if err := lazy.RecordDriverUpdated(factory.DriverUpdated{From: "v2.1.0", To: "v2.1.1"}); err == nil || !strings.Contains(err.Error(), "driver") {
+		t.Fatalf("driver.updated without role driver: %v", err)
 	}
 }

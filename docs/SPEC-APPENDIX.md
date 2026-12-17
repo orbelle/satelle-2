@@ -676,8 +676,8 @@ to another host is refused with 409. Gate results, verdicts, rebase records and 
 every act through one driver-ledger interface (driver.Ledger): factory.Factory serves it on the hub host and a
 joined replica (replica.Store) serves it with these /v1 commands, each applied at the hub by the same factory
 method. Every one needs an actor with role driver (403 otherwise; a lease credential is refused with 403 before
-that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue and policy.apply-drop
-name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
+that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue, policy.apply-drop and
+driver.updated name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
 in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
 first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
 refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
@@ -701,6 +701,7 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 | item.reconcile | pre, reconcile | RecordReconcileAt |
 | policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |
 | story.file.removed | path | RecordStoryFileRemoved |
+| driver.updated | updated (from, to, path; the hub records the command's origin host) | RecordDriverUpdated |
 
 pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
 digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose
