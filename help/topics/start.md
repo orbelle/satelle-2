@@ -49,6 +49,11 @@ An installed release build updates itself; a build from source never does:
   satelle update --to 2.1.90      pin: install that published version
   satelle update --rollback       restore NAME.prev
 
+satelle update, satelle version and satelle help never open the ledger, so they work in a factory whose ledger a
+newer satelle wrote. Every other command refuses that ledger, changes nothing and exits 2: its first line says a newer
+satelle wrote the ledger, names this build's version and gives the repair, satelle update; the store's own error
+follows on the next line.
+
 satelle status, satelle doctor and the session-start context say when the installed release is behind, naming both
 versions and satelle update; the latest version is cached for an hour and a refresh waits at most 2 seconds. With
 [driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
