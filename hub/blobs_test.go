@@ -44,6 +44,20 @@ func (m *memIndex) Recorded(_ context.Context, f, digest string) (bool, error) {
 	return ok, nil
 }
 
+func (m *memIndex) Holds(_ context.Context, f string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail != nil {
+		return false, m.fail
+	}
+	for row := range m.rows {
+		if strings.HasPrefix(row, f+" ") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *memIndex) broken(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

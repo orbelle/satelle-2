@@ -33,18 +33,21 @@ func TestAC6HubSeedCheckPrintsFormatPartSizesAndHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	if err := seedCheck(&out, runtime, false); err != nil {
+	c, err := loadSeedCheck(runtime)
+	if err != nil {
 		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if failed := printPreconditions(&out, []precondition{c.seedArchive()}); failed != 0 {
+		t.Fatalf("AC6: the archive check failed:\n%s", out.String())
 	}
 	seq, hash := s.Head()
 	for _, want := range []string{
-		fmt.Sprintf("seed format 2 at head %d %s\n", seq, hash),
-		"  seed.json ", "  state.json ", "  events.jsonl ", "limit 33554432", "  total ", "limit 1073741824",
-		"nothing was changed",
+		fmt.Sprintf("met      seed size: format 2 at head %d %s; ", seq, hash),
+		"seed.json ", "state.json ", "events.jsonl ", "(limit 33554432)", " bytes in all, limit 1073741824",
 	} {
 		if !strings.Contains(out.String(), want) {
-			t.Fatalf("--check printed %q, want %q in it", out.String(), want)
+			t.Fatalf("AC6: --check printed %q, want %q in it", out.String(), want)
 		}
 	}
 	if target, err := f.RetiredTo(); err != nil || target != "" {

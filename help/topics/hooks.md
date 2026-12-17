@@ -2,8 +2,15 @@ Hooks: per-repository harness wiring that gives context, records sessions and ne
 
 MECHANISM
 
-satelle install --harness claude (grok, pi and cursor at stage 15) writes repository files only (.claude/settings.json and
-the like), merging into existing settings. The registrations are shims that run satelle hook <harness> <event>;
+satelle install writes Satelle's configuration only for the harnesses the applied policy requires: the harness of
+every agent in agents.toml (roster entries are agents) and [orchestrator] harness when satelle.toml sets it. It writes
+repository files only (.claude/settings.json and the like), merging into existing settings. It lists each required
+harness this build cannot configure yet with the story that adds it (agy and grok: harness-03-orchestrator-agy-grok.md;
+pi and cursor: harness-04-orchestrator-pi-cursor.md), writes nothing for a harness outside the set, and refuses
+--harness NAME outside it. What it wrote for a harness the policy no longer requires is removed by manifest, as
+uninstall does, by install and by policy apply; hand-written entries stay. For a required harness whose CLI is missing,
+or is not that CLI, it prints the doctor --agents check's line with the vendor's install route and carries on:
+Satelle never downloads or installs a CLI. The registrations are shims that run satelle hook <harness> <event>;
 every decision is made by the binary from the applied policy revision, never from files in the worktree.
 
 With no applied policy the hooks do three things: context at session start (Satelle is here, no workflow yet,
@@ -27,10 +34,10 @@ CONTEXT LIMIT. [hooks.<harness>] context_limit_bytes declares how much session-s
 number measured for that harness; Satelle 1.x found Claude Code keeps only a short preview of hook context above
 about 10 KB). When Satelle's lines and the constitution together would exceed it, the hook gives a short index
 instead, naming the constitution files and satelle constitution [--member M], and records the fact (hook.gap).
-Unset means no limit: none is assumed without a measurement. satelle doctor lists, for each harness, whether its
-hooks deliver session-start context, the declared limit, the composed constitution's size for the factory and each
-member, and the headroom left for Satelle's own lines; grok, pi and cursor have no session-start hook in this
-build, and doctor says so.
+Unset means no limit: none is assumed without a measurement. satelle doctor lists, for each required harness,
+whether its hooks deliver session-start context, the declared limit, the composed constitution's size for the
+factory and each member, and the headroom left for Satelle's own lines; for a required harness with no
+session-start hook in this build (agy, grok, pi, cursor), doctor says so. It lists no harness outside the set.
 
 MODES. The claude hooks run in the applied policy's mode: [hooks.claude] mode, else the top-level mode (the most
 specific wins; observe when neither is set). In observe a write a check would refuse is recorded as would_refuse and
@@ -81,6 +88,27 @@ install also warns when a file it wrote is ignored by Git, such as .claude/ in a
 generated file that differs from what the tree's policy would generate is drift: satelle validate and satelle policy
 apply refuse it until a process story runs satelle install --harness claude and commits the files.
 
+ORCHESTRATOR. With claude required, install and policy apply also write
+.satelle/runtime/harness/REV/claude-orchestrator.json: the hooks of claude-settings.json, permissions.deny and an
+autoMode block for the factory's orchestrator. Its environment names the factory, the control repository and each
+member with its origin, and says the session raises and routes work, launches and supervises agent sessions and the
+driver, and never performs a station's work itself. Its allow entries name exact commands: the satelle commands an
+operator runs outside a lease (status, show, story list, story new, sync, validate, park, unpark); the driver only
+through satelle service status, satelle service restart and satelle serve --drain; hc run, read, wait, kill and rm of
+its own child terminals and the sessions it launched, never anyone else's; branches and pushes (never main); and
+opening and merging pull requests on the control repository and the members' origins. Its soft_deny says never to
+start satelle serve in a terminal or to kill or signal serve's processes. [orchestrator] allow and soft_deny are
+appended after these, in order. Its hard_deny and permissions.deny are the worker's, one kernel never-list.
+
+satelle orchestrate [--harness NAME] [-- ARGS...] starts it in the control checkout: claude --settings FILE
+--permission-mode auto ARGS, with SATELLE_ROLE=orchestrator, so its SessionStart context says it is the factory's
+orchestrator and names the harness and the revision of its settings. NAME is --harness, else [orchestrator] harness,
+else claude when claude is required. It refuses, before launching anything, a harness outside the required set, a
+missing or wrong CLI, no applied policy, a missing or stale orchestrator file (run satelle install), and a required
+harness whose rendering is not built yet (naming its story). satelle doctor reports, per required harness, the
+orchestrator file (current, stale or missing; not built yet) and the CLI's state, and configuration Satelle left for
+a harness outside the set.
+
 FORMAT (.satelle/satelle.toml)
 
 ~~~toml
@@ -91,15 +119,25 @@ mode = "observe"
 [hooks.claude]
 mode = "observe"
 context_limit_bytes = 10000
+
+[orchestrator]
+harness = "claude"
+allow = ["Run `make report` in the control checkout."]
+soft_deny = ["Never edit the release notes by hand."]
 ~~~
 
 DIAGNOSTICS: an unknown hooks.<harness>.mode is an error.
 DIAGNOSTICS: a negative hooks.<harness>.context_limit_bytes is an error.
+DIAGNOSTICS: an [orchestrator] harness not in the registry is an error listing the registered names; an
+[orchestrator] allow or soft_deny entry that takes the orchestrator's prose over 8 KB is an error naming the entry
+(orchestrator.allow[N]), as is an allow entry whose backquoted command is on the never-list.
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
-STATUS IN THIS BUILD: install, uninstall and the Claude hook protocol are built, in observe or enforce as the applied
-policy says; enforce refuses file-tool writes for claude only (grok, pi and cursor arrive at stage 15). satelle
+STATUS IN THIS BUILD: install, uninstall, orchestrate and the Claude hook protocol are built, in observe or enforce
+as the applied policy says; enforce refuses file-tool writes for claude only. Configuration and orchestrator renderings
+for agy and grok arrive with harness-03-orchestrator-agy-grok.md, for pi and cursor with
+harness-04-orchestrator-pi-cursor.md. satelle
 escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
 hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
 that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story

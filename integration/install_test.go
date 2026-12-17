@@ -567,6 +567,11 @@ func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 		}
 	}
 
+	settings := filepath.Join(x.project, "satelle.toml")
+	writeFile(t, settings, mustRead(t, settings)+"\n[orchestrator]\nharness = \"claude\"\n")
+	commit(t, x.repo, "orchestrator on claude")
+	x.c.expect(0, x.repo, "policy", "apply", "main")
+	git(t, x.repo, "push", "-q", "origin", "main")
 	out := x.c.expect(0, x.repo, "install", "--harness", "claude")
 	if pin := strings.TrimSpace(mustRead(t, hook.PinFile(x.repo))); pin != sat2 {
 		t.Fatalf("AC6: the hook pin names %q, want %s\n%s", pin, sat2, out)

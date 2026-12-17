@@ -202,7 +202,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	checks := make([]check, 0, len(names))
 	for _, name := range names {
 		g := p.Gates[name]
-		if intake && g.Builtin != "fields" {
+		if intake && g.Builtin != "fields" && g.Kind != kernel.AssessKind {
 			return nil, nil
 		}
 		c := check{name: name, definition: g, timeout: factory.DefaultGateTimeout, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
@@ -212,6 +212,10 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 				return nil, fmt.Errorf("%s: kind %s declares no shape", name, it.Kind)
 			}
 			c.shape = &shape
+		}
+		if g.Kind == kernel.AssessKind {
+			checks = append(checks, c)
+			continue
 		}
 		if g.Kind != "check" {
 			return nil, fmt.Errorf("%s is not a check", name)
@@ -282,7 +286,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
 		var queueErr error
-		if c.definition.Builtin == "" {
+		if c.definition.Builtin == "" && c.definition.Kind != kernel.AssessKind {
 			resource := c.definition.Resource
 			if a, ok := failed[resource]; ok {
 				queueErr, r.QueuedMS = a.err, a.queuedMS
@@ -295,7 +299,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 				}
 				queued := time.Now()
 				key := cmp.Or(QueueKeyOf(ctx), queueKey(it, seed.Revision))
-				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
+				slot, queueErr = AcquireSlot(ctx, resource, c.definition.Slots(), Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
 				r.QueuedMS = time.Since(queued).Milliseconds()
 				if queueErr != nil {
 					slot = nil
@@ -312,6 +316,10 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		}
 		var output []byte
 		if queueErr != nil {
+			if w := (*QueueWaitError)(nil); errors.As(queueErr, &w) {
+				slots := w.Slots()
+				r.Slots = &slots
+			}
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)
@@ -382,6 +390,9 @@ func (c check) digest() string {
 func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
+	if c.definition.Kind == kernel.AssessKind {
+		return assessed(r, it)
+	}
 	if c.definition.Builtin == "fields" {
 		return fields(r, c.definition, c.shape, it)
 	}
@@ -456,6 +467,7 @@ func unavailable(r *factory.CheckResult, cause string, err error) []byte {
 // The fields check and its helpers are shared with satelle-dev (package intake).
 var (
 	fields     = intake.Fields
+	assessed   = intake.Assessed
 	fieldsOnly = intake.FieldsOnly
 	reject     = intake.Reject
 	citedOnly  = intake.CitedOnly

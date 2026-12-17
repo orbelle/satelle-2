@@ -454,7 +454,7 @@ func TestJudgeRefusesReviewedHarnessWiringBeforeLaunch(t *testing.T) {
 	}
 }
 
-func TestJudgeFollowUpAndRoundCap(t *testing.T) {
+func TestJudgeDeferredFindingsRaiseNoFollowUpBeforeLandingAC1AC4(t *testing.T) {
 	for _, remaining := range []bool{false, true} {
 		t.Run(fmt.Sprint("remaining=", remaining), func(t *testing.T) {
 			x := reviewRepo(t, false)
@@ -468,15 +468,18 @@ func TestJudgeFollowUpAndRoundCap(t *testing.T) {
 			}
 			r := x.run(t, reply, want).Gates[0]
 			s := snapshotOf(t, x.project)
-			it, child := s.Items[x.id], s.Items[r.FollowUp]
-			if child == nil || child.Member != it.Member || child.Station != "code" || child.Category != it.Category ||
-				len(child.Tags) != 2 || !strings.Contains(child.Fields["request"], x.id) ||
-				len(child.Criteria) != 1 || child.Criteria[0].ID != "AC1" || !strings.Contains(child.Criteria[0].Text, "another issue") ||
-				!strings.Contains(child.Fields["expected-behaviour"], "AC2") {
-				t.Fatalf("missing follow-up: %+v %+v", r, child)
+			it := s.Items[x.id]
+			for _, e := range s.Events {
+				if e.Operation == "story.new" && e.Actor == "satelle" {
+					t.Fatalf("a follow-up was raised before the story landed: %+v", e)
+				}
+			}
+			if len(r.Deferred) != 1 || r.Deferred[0].Text != "another issue" {
+				t.Fatalf("the deferred finding is not on the gate result: %+v", r)
 			}
 			if remaining {
-				if it.Hold == nil || it.Hold.Obligation != "cold" || it.Rejections["review"] != 2 || len(r.Findings) != 1 {
+				if it.Hold == nil || it.Hold.Obligation != "cold" || it.Rejections["review"] != 2 || len(r.Findings) != 1 ||
+					!strings.Contains(it.Hold.Evidence, "another issue") {
 					t.Fatal(it, r)
 				}
 			} else if !it.Done || it.Rejections["review"] != 1 || len(r.Findings) != 0 {

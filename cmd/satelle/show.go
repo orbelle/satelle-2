@@ -25,32 +25,33 @@ const showUsage = "usage: satelle show ITEM [--json]"
 // route, any hold, its gate results, the evidence blobs its events cite
 // and, for a release candidate or a request, what only they carry.
 type showItem struct {
-	ID        string              `json:"id"`
-	Kind      string              `json:"kind"`
-	Title     string              `json:"title"`
-	Member    string              `json:"member"`
-	Workflow  string              `json:"workflow"`
-	State     string              `json:"state"`
-	Station   string              `json:"station"`
-	Route     []string            `json:"route"`
-	Category  string              `json:"category,omitempty"`
-	Tags      []string            `json:"tags,omitempty"`
-	Risk      string              `json:"risk,omitempty"`
-	Criteria  []factory.Criterion `json:"criteria,omitempty"`
-	Revision  string              `json:"revision,omitempty"`
-	Branch    string              `json:"branch,omitempty"`
-	Pushed    string              `json:"pushed,omitempty"`
-	Lease     *showLease          `json:"lease,omitempty"`
-	Waiting   string              `json:"waiting,omitempty"`
-	Pending   *frame.Pending      `json:"pending_apply,omitempty"`
-	Hold      *showHold           `json:"hold"`
-	Gates     []showGate          `json:"gates"`
-	Evidence  []showEvidence      `json:"evidence"`
-	CarriedBy string              `json:"carried_by,omitempty"`
-	Candidate *showCandidate      `json:"candidate,omitempty"`
-	Request   *showRequest        `json:"request,omitempty"`
-	Held      string              `json:"held,omitempty"`
-	Digest    string              `json:"digest,omitempty"`
+	ID        string               `json:"id"`
+	Kind      string               `json:"kind"`
+	Title     string               `json:"title"`
+	Member    string               `json:"member"`
+	Workflow  string               `json:"workflow"`
+	State     string               `json:"state"`
+	Station   string               `json:"station"`
+	Route     []string             `json:"route"`
+	Category  string               `json:"category,omitempty"`
+	Tags      []string             `json:"tags,omitempty"`
+	Risk      string               `json:"risk,omitempty"`
+	Criteria  []factory.Criterion  `json:"criteria,omitempty"`
+	Revision  string               `json:"revision,omitempty"`
+	Branch    string               `json:"branch,omitempty"`
+	Pushed    string               `json:"pushed,omitempty"`
+	Lease     *showLease           `json:"lease,omitempty"`
+	Waiting   string               `json:"waiting,omitempty"`
+	Pending   *frame.Pending       `json:"pending_apply,omitempty"`
+	Hold      *showHold            `json:"hold"`
+	Gates     []showGate           `json:"gates"`
+	Evidence  []showEvidence       `json:"evidence"`
+	CarriedBy string               `json:"carried_by,omitempty"`
+	Candidate *showCandidate       `json:"candidate,omitempty"`
+	Request   *showRequest         `json:"request,omitempty"`
+	Assessed  []factory.Assessment `json:"assessments,omitempty"`
+	Held      string               `json:"held,omitempty"`
+	Digest    string               `json:"digest,omitempty"`
 }
 
 type showLease struct {
@@ -235,13 +236,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 			Session: l.Session, Live: l.Until > now.UnixMilli()}
 	}
 	if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-		v.Waiting = w.Cause
-		if w.Gate != "" {
-			v.Waiting = w.Gate + ": " + w.Cause
-		}
-		if w.Reset != "" {
-			v.Waiting += " until " + w.Reset
-		}
+		v.Waiting = w.Reason()
 	}
 	if h := it.Hold; h != nil {
 		v.Hold = &showHold{Station: h.Station, Obligation: h.Obligation, Reason: frame.HoldReason(h), Role: h.Role,
@@ -271,6 +266,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 			}
 		}
 	}
+	v.Assessed = s.Assessments(it.ID)
 	if it.Train != nil {
 		v.Candidate = showTrain(s, it, now, blob)
 	}
@@ -413,6 +409,9 @@ func writeShow(w io.Writer, v showItem) {
 	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
+	}
+	for _, line := range factory.AssessmentLines(v.Assessed) {
+		p("%s\n", line)
 	}
 	for _, c := range v.Criteria {
 		p("  %s %s\n", c.ID, c.Text)

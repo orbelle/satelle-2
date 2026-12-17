@@ -586,6 +586,13 @@ func lockDir(dir string, create bool, fn func() error) error {
 	if err := hostfs.Lock(lock); err != nil {
 		return err
 	}
+	held, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	if named, err := os.Stat(filepath.Join(dir, "lock")); err != nil || !os.SameFile(held, named) {
+		return errors.New("the ledger was moved while this command waited for its lock; run it again")
+	}
 	return fn()
 }
 

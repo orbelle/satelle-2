@@ -252,6 +252,7 @@ type Story struct {
 	Inbox     string   `json:"inbox,omitempty"`
 	Revision  int      `json:"revision,omitempty"`
 	Findings  []string `json:"findings,omitempty"`
+	Risk      []string `json:"risk,omitempty"`
 	Candidate string   `json:"candidate,omitempty"` // the unfinished candidate carrying it
 	Queue     string   `json:"queue,omitempty"`
 	Events    []Event  `json:"events,omitempty"`
@@ -454,13 +455,7 @@ func Build(s *factory.State, set Settings) Frame {
 			row.Rejections += n
 		}
 		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-			reason := w.Cause
-			if w.Gate != "" { // a gate's wait; a driver wait names no gate
-				reason = w.Gate + ": " + w.Cause
-			}
-			if w.Reset != "" {
-				reason += " until " + w.Reset
-			}
+			reason := w.Reason()
 			row.State, row.Waiting = "waiting", &reason
 		}
 		f.Stories = append(f.Stories, row)
@@ -533,7 +528,7 @@ func Count(stories []Story, approvals int) Counts {
 	var inbox Inbox
 	for _, st := range stories {
 		switch st.Inbox {
-		case factory.InboxSubmitted:
+		case factory.InboxSubmitted, factory.InboxAssessing:
 			inbox.Submitted++
 			continue
 		case factory.InboxReturned:
@@ -670,10 +665,7 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
-			c.State, c.Waiting = "waiting", it.CheckWait.Cause
-			if it.CheckWait.Gate != "" {
-				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
-			}
+			c.State, c.Waiting = "waiting", it.CheckWait.Reason()
 			if c.Probing != "" {
 				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
 			}
@@ -790,6 +782,9 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	}
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
+	}
+	if it.Assessed != nil {
+		st.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo

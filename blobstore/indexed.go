@@ -10,6 +10,7 @@ import (
 type Index interface {
 	Record(ctx context.Context, factory string, b Blob) error
 	Recorded(ctx context.Context, factory, digest string) (bool, error)
+	Holds(ctx context.Context, factory string) (bool, error)
 }
 
 var ErrNoFactory = errors.New("blob store: no factory to index blobs under yet")
@@ -64,6 +65,18 @@ func (s Indexed) Has(ctx context.Context, digest string) (bool, error) {
 	ok, err := s.Index.Recorded(ctx, id, digest)
 	if err != nil {
 		return false, fmt.Errorf("look up blob %s: %w: %w", digest, ErrUnavailable, err)
+	}
+	return ok, nil
+}
+
+func (s Indexed) HoldsAny(ctx context.Context) (bool, error) {
+	id := s.Factory()
+	if id == "" {
+		return false, nil
+	}
+	ok, err := s.Index.Holds(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("look up blobs of factory %s: %w: %w", id, ErrUnavailable, err)
 	}
 	return ok, nil
 }

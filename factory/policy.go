@@ -394,7 +394,7 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 
@@ -619,7 +619,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil && it.Assessing == nil {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {
@@ -632,7 +632,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
 			case workflow == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
-			case !s.submitInbox(actor, it, workflow):
+			case !s.submitInbox(actor, it, workflow) && it.Assessing != nil:
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox for its risk assessment"})
+			case it.Station == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "returned to the inbox: its start gates failed"})
 			default:
 				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})
