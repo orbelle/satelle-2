@@ -45,14 +45,16 @@ test-postgres:
 release-check:
 	go run ./cmd/check-goals
 
-# check runs what the forge runs (gofmt, vet, JSON test run, check-goals) and
-# exits non-zero on the first failure. The test run gets Postgres as
-# test-postgres does.
+# check runs what the forge runs (gofmt, vet, JSON test run under the race
+# detector, check-goals) and exits non-zero on the first failure. The test run
+# gets Postgres as test-postgres does. The suite runs in a few minutes under
+# -race on a 16-thread host (docs/RUN.md); the 15 minute timeout leaves room
+# for a host shared with other stories.
 check:
 	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }
 	go vet ./...
 	@out=$$(mktemp); trap 'rm -f "$$out"' EXIT; \
-	go run ./cmd/with-postgres go test -count=1 -timeout 25m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; \
+	go run ./cmd/with-postgres go test -race -count=1 -timeout 15m -json ./... > "$$out" || { echo "CHECK FAILED: go test" >&2; \
 		echo "failed tests and packages:" >&2; \
 		grep -E '"Action":"fail"' "$$out" | cut -c1-300 | head -40 >&2; \
 		echo "failure output:" >&2; \
