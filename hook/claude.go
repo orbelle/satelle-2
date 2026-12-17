@@ -709,9 +709,9 @@ func (h *handler) principalLine(state *factory.State) string {
 	p, declared := state.Authority[h.Principal]
 	switch {
 	case h.Principal == "":
-		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role."
+		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role. A person grants one from their own terminal (satelle principal add NAME --kind agent --roles orchestrator; an agent session cannot) and the session runs with SATELLE_PRINCIPAL=NAME."
 	case !declared || p.Person:
-		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until the owner declares it.", h.Principal)
+		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until a person declares it from their own terminal (satelle principal add %s --kind agent --roles orchestrator; an agent session cannot).", h.Principal, h.Principal)
 	}
 	return fmt.Sprintf("Outside a lease this session acts as agent principal %s (roles %s): the ledger records its commands as %s.", h.Principal, strings.Join(p.Roles, ", "), h.Principal)
 }
