@@ -34,6 +34,7 @@ case "$1" in
 version) echo "satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z)" ;;
 ledger) echo '[{"item":"sto_1","local":3,"store":3,"state":"in sync"}]' ;;
 story) echo '[{"id":"sto_v1open","kind":"story","title":"Serve a health page","body":"As an operator, I want a health page, so that probes pass.","criteria":["Given the app, when GET /health, then 200"],"status":"backlog","category":"feature","repo":"app"}]' ;;
+init) [ "$2" = "--print" ] && [ "$3" = ".satelle/workflows/default.toml" ] && printf 'name = "default"\n' && exit 0; exit 1 ;;
 *) exit 1 ;;
 esac
 `)
@@ -106,6 +107,40 @@ func TestMigrateHostPlanThroughTheCLIChangesNothingAC1(t *testing.T) {
 	}
 }
 
+func TestMigrateRepoRefusesAFactorysOwnProcessWithExit2AC1(t *testing.T) {
+	h := newV1Host(t)
+	writeFile(t, filepath.Join(h.control, ".satelle", "skills", "release", "SKILL.md"), "release the factory\n")
+	writeFile(t, filepath.Join(h.control, ".satelle", "queues", "release.toml"), "name = \"release\"\n")
+	h.git(h.control, "add", "-A")
+	h.git(h.control, "commit", "-q", "-m", "Own process")
+	h.git(h.control, "push", "-q", "origin", "HEAD:main")
+	before := treeState(t, false, h.home, filepath.Join(h.root, "host"))
+	out := h.expect(2, h.control, "migrate", "repo")
+	for _, want := range []string{"changed nothing, pushed nothing and opened no pull request", "self: 0 workflows, 1 queue, 1 skill, 0 scripts, 0 tests",
+		"list them with: satelle migrate repo --plan " + h.control, "--accept-loss queues,skills"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if d := diffStates(before, treeState(t, false, h.home, filepath.Join(h.root, "host"))); len(d) != 0 {
+		t.Fatalf("a refused migrate repo changed the host: %v", d)
+	}
+	if _, err := os.Stat(h.ghLog); err == nil {
+		t.Fatal("a refused migrate repo opened a pull request")
+	}
+	if branches := h.git(h.root, "-C", filepath.Join(h.remotes, "github.com", "acme", "acme.git"), "branch", "--list", "satelle-2-migration-*"); branches != "" {
+		t.Fatalf("a refused migrate repo pushed %s", branches)
+	}
+	plan := h.expect(0, h.control, "migrate", "repo", "--plan")
+	if !strings.Contains(plan, "Applying is refused until --accept-loss names queues, skills.") {
+		t.Errorf("plan:\n%s", plan)
+	}
+	h.expect(0, h.control, "migrate", "repo", "--accept-loss", "queues,skills")
+	if gh, _ := os.ReadFile(h.ghLog); !strings.Contains(string(gh), "Removed with no Satelle 2 counterpart") || !strings.Contains(string(gh), ".satelle/skills/release/SKILL.md") {
+		t.Fatalf("the pull request does not list the accepted loss:\n%s", gh)
+	}
+}
+
 func TestMigratedHostAndRepositoryPassSetupAndDoctorAC6AC7(t *testing.T) {
 	h := newV1Host(t)
 	out := h.expect(0, h.control, "migrate", "host")
@@ -146,6 +181,13 @@ func TestMigratedHostAndRepositoryPassSetupAndDoctorAC6AC7(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.control, ".satelle", "stories", "inbox", "sto_v1open.md")); err != nil {
 		t.Fatalf("no story draft in the inbox: %v", err)
 	}
+	settingsPath := filepath.Join(h.control, ".satelle", "satelle.toml")
+	settings, err := os.ReadFile(settingsPath)
+	if err != nil || strings.Contains(string(settings), "go test") {
+		t.Fatalf("satelle.toml carries a command inferred from go.mod: %v\n%s", err, settings)
+	}
+	writeFile(t, settingsPath, strings.Replace(string(settings), "[members.app.commands]\n", "[members.app.commands]\ntest = \"go test ./...\"\n", 1))
+	h.git(h.control, "commit", "-q", "-am", "Declare app's test command")
 
 	h.expect(0, h.control, "init", "--first-ledger")
 	h.expect(0, h.control, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")

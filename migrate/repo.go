@@ -22,6 +22,7 @@ type Repo struct {
 	V1      string
 	V1Home  string
 	Ignores string
+	Accept  []string
 	Now     func() time.Time
 }
 
@@ -32,7 +33,8 @@ type Member struct {
 	Workflow string            `json:"default_workflow,omitempty"`
 	Checkout string            `json:"checkout,omitempty"`
 	Commands map[string]string `json:"commands,omitempty"`
-	Source   string            `json:"commands_from,omitempty"`
+	Suggest  map[string]string `json:"suggested_commands,omitempty"`
+	Source   string            `json:"suggested_from,omitempty"`
 	code     bool
 }
 
@@ -72,6 +74,11 @@ type RepoPlan struct {
 	MemberRepos []MemberChange `json:"member_repositories,omitempty"`
 	Unconverted []Unconverted  `json:"cannot_convert,omitempty"`
 	Stubbed     []string       `json:"stubbed,omitempty"`
+	Loss        []LostFile     `json:"removed_without_counterpart,omitempty"`
+	Losses      []MemberLoss   `json:"own_process,omitempty"`
+	Accepted    []string       `json:"accepted_loss,omitempty"`
+	Refused     []string       `json:"refused_loss,omitempty"`
+	NoV1        bool           `json:"no_v1_binary,omitempty"`
 }
 
 type RepoResult struct {
@@ -127,24 +134,24 @@ func (r Repo) now() time.Time {
 	return r.Now().UTC()
 }
 
-func (r Repo) Plan() (*RepoPlan, error) {
+func (r Repo) begin() (*RepoPlan, *v1Settings, []string, error) {
 	root, err := filepath.Abs(r.Root)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if !IsLegacyRepo(root) {
 		if Awaiting(root) {
-			return nil, &Refusal{Reason: fmt.Sprintf("%s has no Satelle 1.x .satelle/satelle.toml but still carries 1.x hook files (%s); remove them in a commit", root, strings.Join(HookFiles(root), ", "))}
+			return nil, nil, nil, &Refusal{Reason: fmt.Sprintf("%s has no Satelle 1.x .satelle/satelle.toml but still carries 1.x hook files (%s); remove them in a commit", root, strings.Join(HookFiles(root), ", "))}
 		}
-		return nil, &Refusal{Reason: fmt.Sprintf("%s is not governed by Satelle 1.x: its .satelle/satelle.toml is absent or a Satelle 2 one, so there is nothing to migrate", root)}
+		return nil, nil, nil, &Refusal{Reason: fmt.Sprintf("%s is not governed by Satelle 1.x: its .satelle/satelle.toml is absent or a Satelle 2 one, so there is nothing to migrate", root)}
 	}
 	if _, err := git(root, "rev-parse", "--show-toplevel"); err != nil {
-		return nil, fmt.Errorf("%s is not a Git checkout: %w", root, err)
+		return nil, nil, nil, fmt.Errorf("%s is not a Git checkout: %w", root, err)
 	}
 	p := &RepoPlan{Root: root, Name: filepath.Base(root), Branch: "satelle-2-migration-" + r.now().Format("20060102T150405Z")}
 	p.Main, p.Base = defaultBranch(root)
 	if data, err := showAt(root, p.Base, ".satelle/satelle.toml"); err != nil || !IsLegacySettings(data) {
-		return nil, &Refusal{Reason: fmt.Sprintf("%s at %s (%s) has no Satelle 1.x .satelle/satelle.toml: it was migrated there already, or the 1.x substrate is not committed", root, p.Main, p.Base)}
+		return nil, nil, nil, &Refusal{Reason: fmt.Sprintf("%s at %s (%s) has no Satelle 1.x .satelle/satelle.toml: it was migrated there already, or the 1.x substrate is not committed", root, p.Main, p.Base)}
 	}
 	var settings v1Settings
 	_ = readTOML(filepath.Join(root, ".satelle", "satelle.toml"), &settings)
@@ -172,13 +179,32 @@ func (r Repo) Plan() (*RepoPlan, error) {
 			m.Checkout = sibling
 		}
 		if m.Checkout != "" && !isDir(m.Checkout) {
-			p.Unconverted = append(p.Unconverted, Unconverted{"member " + name, fmt.Sprintf("its checkout %s is not on this host, so its commands are not detected and its own 1.x files are not removed", m.Checkout)})
+			p.Unconverted = append(p.Unconverted, Unconverted{"member " + name, fmt.Sprintf("its checkout %s is not on this host, so no commands are suggested for it and its own 1.x files are not removed", m.Checkout)})
 			m.Checkout = ""
 		} else if m.Checkout == "" {
-			p.Unconverted = append(p.Unconverted, Unconverted{"member " + name, "no checkout on this host (repos.local.toml names none), so its commands are not detected and its own 1.x files are not removed"})
+			p.Unconverted = append(p.Unconverted, Unconverted{"member " + name, "no checkout on this host (repos.local.toml names none), so no commands are suggested for it and its own 1.x files are not removed"})
 		}
 		p.Members = append(p.Members, m)
 	}
+	return p, &settings, targets, nil
+}
+
+func (r Repo) OwnProcess() (*RepoPlan, error) {
+	p, _, _, err := r.begin()
+	if err != nil {
+		return nil, err
+	}
+	r.removals(p)
+	r.assess(p)
+	return p, nil
+}
+
+func (r Repo) Plan() (*RepoPlan, error) {
+	p, settings, targets, err := r.begin()
+	if err != nil {
+		return nil, err
+	}
+	root := p.Root
 	codeCommands := []string{"test"}
 	vetEverywhere, codeMembers := true, 0
 	for i := range p.Members {
@@ -190,13 +216,15 @@ func (r Repo) Plan() (*RepoPlan, error) {
 			m.Commands = map[string]string{}
 		}
 		if m.Checkout != "" {
-			found, source := detectCommands(m.Checkout)
-			maps.Copy(m.Commands, found)
-			m.Source = source
+			m.Suggest, m.Source = detectCommands(m.Checkout)
 		}
 		m.Commands["pr"] = "sh {scripts}/pr.sh"
 		if _, ok := m.Commands["test"]; !ok {
-			p.Unconverted = append(p.Unconverted, Unconverted{"members." + m.Name + ".commands.test", "no go.mod, Cargo.toml, package.json test script, Makefile test target or pyproject.toml in its checkout to take the test command from; add it on the migration branch before merging (satelle validate --rev HEAD reports it)"})
+			why := "the 1.x factory declared no test command for it, and none is inferred into satelle.toml"
+			if s, ok := m.Suggest["test"]; ok {
+				why += fmt.Sprintf(" (the plan suggests %q from its %s)", s, m.Source)
+			}
+			p.Unconverted = append(p.Unconverted, Unconverted{"members." + m.Name + ".commands.test", why + "; add it on the migration branch before merging (satelle validate --rev HEAD reports it)"})
 		}
 		codeMembers++
 		if _, ok := m.Commands["vet"]; !ok {
@@ -206,16 +234,23 @@ func (r Repo) Plan() (*RepoPlan, error) {
 	if codeMembers > 0 && vetEverywhere {
 		codeCommands = append(codeCommands, "vet")
 	}
-	if err := r.substrate(p, root, codeCommands, &settings, targets); err != nil {
+	if err := r.substrate(p, root, codeCommands, settings, targets); err != nil {
 		return nil, err
 	}
+	r.removals(p)
+	p.Stubbed = Stubbed(root)
+	r.unconverted(p, root, settings)
+	r.stories(p, root, targets)
+	r.assess(p)
+	return p, nil
+}
+
+func (r Repo) removals(p *RepoPlan) {
+	root := p.Root
 	p.Remove = trackedAt(root, p.Base, ".satelle")
 	remove, edit := hookChanges(root, p.Base, HookFiles(root))
 	p.Remove = append(p.Remove, remove...)
 	p.Edit = edit
-	p.Stubbed = Stubbed(root)
-	r.unconverted(p, root, &settings)
-	r.stories(p, root, targets)
 	for _, m := range p.Members[1:] {
 		if m.Checkout == "" {
 			continue
@@ -230,7 +265,6 @@ func (r Repo) Plan() (*RepoPlan, error) {
 			p.MemberRepos = append(p.MemberRepos, mc)
 		}
 	}
-	return p, nil
 }
 
 func cmpOr(a, b string) string {
@@ -564,6 +598,7 @@ func hookChanges(dir, base string, files []string) ([]string, []FileChange) {
 
 func (p *RepoPlan) Print(w io.Writer) {
 	fmt.Fprintf(w, "Satelle 1.x repository %s becomes the Satelle 2 factory %s.\n", p.Root, p.Name)
+	p.printLossSummary(w)
 	fmt.Fprintf(w, "The change is written on branch %s from %s (%s) and offered as a pull request; nothing is written to %s.\n", p.Branch, p.Main, p.Base, p.Main)
 	fmt.Fprintln(w, "members:")
 	for _, m := range p.Members {
@@ -573,11 +608,12 @@ func (p *RepoPlan) Print(w io.Writer) {
 		}
 		fmt.Fprintln(w, line)
 		for _, k := range sortedKeys(m.Commands) {
-			from := ""
-			if m.Source != "" && k != "pr" && k != "validate" && k != "land" {
-				from = "   (from " + m.Source + ")"
+			fmt.Fprintf(w, "    %s = %s\n", k, m.Commands[k])
+		}
+		for _, k := range sortedKeys(m.Suggest) {
+			if _, declared := m.Commands[k]; !declared {
+				fmt.Fprintf(w, "    # %s = %s   (suggested from %s; not written to satelle.toml: the 1.x factory did not declare it)\n", k, tomlQuote(m.Suggest[k]), m.Source)
 			}
-			fmt.Fprintf(w, "    %s = %s%s\n", k, m.Commands[k], from)
 		}
 	}
 	fmt.Fprintln(w, "Satelle 2 substrate it writes:")
@@ -606,6 +642,10 @@ func (p *RepoPlan) Print(w io.Writer) {
 			fmt.Fprintf(w, "  %s: %s\n", f.Path, f.Why)
 		}
 	}
+	if len(p.Loss) > 0 {
+		fmt.Fprintf(w, "%s (the factory's own 1.x process):\n", lossHeading)
+		printLossFiles(w, p.Loss, p.lossMembers(), "", "  ")
+	}
 	if len(p.Unconverted) > 0 {
 		fmt.Fprintln(w, "what it cannot convert:")
 		for _, u := range p.Unconverted {
@@ -633,6 +673,9 @@ func (p *RepoPlan) nextSteps() []string {
 }
 
 func (r Repo) Apply(p *RepoPlan, w io.Writer) (*RepoResult, error) {
+	if refusal := p.refusal(); refusal != nil {
+		return nil, refusal
+	}
 	res := &RepoResult{Branch: p.Branch}
 	var body strings.Builder
 	p.Print(&body)
@@ -652,7 +695,15 @@ func (r Repo) Apply(p *RepoPlan, w io.Writer) (*RepoResult, error) {
 		return res, err
 	}
 	for _, mc := range p.MemberRepos {
-		mbody := fmt.Sprintf("Removes member %s's own Satelle 1.x files; the factory %s governs it with Satelle 2 (%s).\n\nWritten by satelle migrate repo.\n", mc.Member, p.Name, strings.Join(res.PRs, " "))
+		var mb strings.Builder
+		fmt.Fprintf(&mb, "Removes member %s's own Satelle 1.x files; the factory %s governs it with Satelle 2 (%s).\n", mc.Member, p.Name, strings.Join(res.PRs, " "))
+		var lost bytes.Buffer
+		printLossFiles(&lost, p.Loss, p.lossMembers(), mc.Checkout, "  ")
+		if lost.Len() > 0 {
+			fmt.Fprintf(&mb, "\n%s (accepted with --accept-loss %s):\n%s", lossHeading, strings.Join(p.Accepted, ","), lost.String())
+		}
+		mb.WriteString("\nWritten by satelle migrate repo.\n")
+		mbody := mb.String()
 		url, err := branchAndPR(mc.Checkout, mc.Origin, mc.Main, mc.Base, p.Branch, mc.Remove, mc.Edit,
 			"Remove the Satelle 1.x files of "+mc.Member, mbody, w)
 		if url != "" {

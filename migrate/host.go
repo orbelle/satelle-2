@@ -85,6 +85,7 @@ type Project struct {
 	Unsynced []string `json:"unsynced,omitempty"`
 	Err      string   `json:"error,omitempty"`
 	Orphan   bool     `json:"orphan,omitempty"`
+	Own      string   `json:"not_convertible,omitempty"`
 }
 
 type Checkout struct {
@@ -161,6 +162,7 @@ func (h Host) Plan() (*HostPlan, error) {
 		} else {
 			pr.Unsynced = unsynced
 		}
+		pr.Own = notConvertible(path, p.V1)
 		p.Projects = append(p.Projects, pr)
 	}
 	p.Projects = append(p.Projects, orphans...)
@@ -218,6 +220,21 @@ type v1Config struct {
 	Projects struct {
 		Paths []string `toml:"paths"`
 	} `toml:"projects"`
+}
+
+func notConvertible(path, v1 string) string {
+	if !IsLegacyRepo(path) {
+		return ""
+	}
+	own, err := Repo{Root: path, V1: v1}.OwnProcess()
+	if err != nil || len(own.Refused) == 0 {
+		return ""
+	}
+	parts := make([]string, len(own.Losses))
+	for i, ml := range own.Losses {
+		parts[i] = ml.Member + ": " + countsLine(ml.Counts)
+	}
+	return fmt.Sprintf("its own 1.x process has no Satelle 2 counterpart (%s), so satelle migrate repo refuses it until --accept-loss names %s; cd %s && satelle migrate repo --plan lists it", strings.Join(parts, "; "), strings.Join(own.lostKinds(), ","), ShellQuote(path))
 }
 
 func (h Host) projects() ([]string, []Project) {
@@ -543,6 +560,9 @@ func (p *HostPlan) Print(w io.Writer) {
 				fmt.Fprintf(w, "  factory %s (%s): unsynced %s; sync it with: %s\n", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), syncCommand(p.V1, pr.Path))
 			default:
 				fmt.Fprintf(w, "  factory %s (%s): synced\n", pr.Name, pr.Path)
+			}
+			if pr.Own != "" {
+				fmt.Fprintf(w, "  factory %s (%s): not convertible by satelle migrate repo: %s\n", pr.Name, pr.Path, pr.Own)
 			}
 		}
 	}
