@@ -23,7 +23,7 @@ func agentSession() string {
 	return ""
 }
 
-const principalRepair = "repair: the owner declares the session's agent (satelle principal add NAME --kind agent --roles orchestrator) and the session runs with " + principalEnv + "=NAME"
+const principalRepair = "repair: a person runs satelle principal add NAME --kind agent --roles orchestrator from their own terminal (" + agentCannotGrant + "), and the session runs with " + principalEnv + "=NAME"
 
 const ownerPerson = "a person with role owner"
 
