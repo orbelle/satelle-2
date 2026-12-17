@@ -243,6 +243,9 @@ func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 	worked := filepath.Join(dir, "worked")
 	plan := Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "touch " + worked}}
 	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr, func(group int) error {
+		// A fixed window, not a poll: a slow registration gives a session
+		// that wrongly ran early the time to show it, which no condition can
+		// signal (the correct outcome is that nothing happens).
 		time.Sleep(200 * time.Millisecond)
 		if _, err := os.Stat(worked); err == nil {
 			t.Error("the session worked before its group was registered")
@@ -252,6 +255,8 @@ func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 	if out != notStarted || err == nil || p != nil {
 		t.Fatalf("an unregistered session started: %v %v", out, err)
 	}
+	// A fixed window, not a poll: the assertion is that the unstarted
+	// session never works, which no condition can signal.
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(worked); err == nil {
 		t.Fatal("an unregistered session worked")

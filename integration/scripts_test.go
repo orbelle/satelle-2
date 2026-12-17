@@ -19,10 +19,8 @@ import (
 // member's commands reach the scripts only through {scripts}.
 func factoryTrainRepo(t *testing.T) *trainFixture {
 	t.Helper()
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com", "XDG_CACHE_HOME": t.TempDir()} {
-		t.Setenv(k, v)
-	}
+	// The fixture identity is the process's (TestMain); the train runs in
+	// process under the suite's own gate slot, so the test may run in parallel.
 	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, member: "app"}
 	x.now.Store(time.Now().UnixMilli())
 	x.origin = filepath.Join(x.root, "app.git")

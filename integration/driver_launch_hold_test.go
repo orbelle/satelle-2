@@ -27,6 +27,7 @@ func countOps(s *factory.State, id, station, op string) int {
 }
 
 func TestAnUnlaunchableReviewerHoldsOnceWithItsReason(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	agy := filepath.Join(x.agentDir, "agy")
 	path := filepath.Join(x.project, "agents.toml")
@@ -85,7 +86,7 @@ func TestAnUnlaunchableReviewerHoldsOnceWithItsReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(agy, b, 0o755); err != nil {
+	if err := writeLocked(agy, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s, log = x.until(t, 4, func(s *factory.State) bool { return s.Items[id].Done })
@@ -95,6 +96,7 @@ func TestAnUnlaunchableReviewerHoldsOnceWithItsReason(t *testing.T) {
 }
 
 func TestABusyJudgeWaitIsRecordedOnce(t *testing.T) {
+	t.Parallel()
 	x := driverRepo(t, false)
 	id := x.story(t, "busy judge", "")
 	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "busy")

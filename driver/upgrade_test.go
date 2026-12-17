@@ -138,9 +138,11 @@ func TestReexecutionWaitsForAnUnreachableHub(t *testing.T) {
 	r.Exec = func(string, []string, []string) error { execs.Add(1); return nil }
 	var down atomic.Bool
 	down.Store(true)
+	var probes atomic.Int32
 	var log syncLog
 	d := &Driver{Factory: f, Control: t.TempDir(), Log: &log, Reload: r,
 		Hub: func() error {
+			probes.Add(1)
 			if down.Load() {
 				return errors.New("dial tcp: connection refused")
 			}
@@ -150,7 +152,11 @@ func TestReexecutionWaitsForAnUnreachableHub(t *testing.T) {
 	fakeSatelle(t, bin, "2.0.0-new")
 	served := make(chan error, 1)
 	go func() { served <- d.Serve(t.Context(), 5*time.Millisecond) }()
-	time.Sleep(100 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); probes.Load() < 10; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the hub was probed %d times\n%s", probes.Load(), log.String())
+		}
+	}
 	if execs.Load() != 0 {
 		t.Fatal("re-executed while the hub was unreachable")
 	}

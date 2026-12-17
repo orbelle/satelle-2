@@ -484,3 +484,73 @@ func TestReviewSlotsBoundedAndSeparate(t *testing.T) {
 		t.Fatalf("ReviewLockPaths(0) = %v, %v", paths, err)
 	}
 }
+
+// AC2 (sto_b1a7c304): a context scoped with WithSlotDir takes its check and
+// review slots in its own directory, so two embedded drivers in one process
+// (parallel tests) never wait on each other's slots, while the process
+// scope (SATELLE_GATE_LOCK) is left as it is.
+func TestWithSlotDirIsolatesSlotsWithinAProcess(t *testing.T) {
+	process := t.TempDir()
+	t.Setenv(LockDirEnv, process)
+	a, b := t.TempDir(), t.TempDir()
+	ctxA, ctxB := WithSlotDir(t.Context(), a), WithSlotDir(t.Context(), b)
+	if WithSlotDir(t.Context(), " ") != t.Context() {
+		t.Fatal("an empty slot dir changed the context")
+	}
+
+	// Every review slot of scope a is held: scope b and the process scope
+	// still admit a review at once, and a third review in a queues.
+	var held []*os.File
+	defer func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}()
+	for range 2 {
+		slot, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, slot)
+	}
+	if _, err := AcquireReviewWithin(ctxA, 2, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("third review in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	for name, ctx := range map[string]context.Context{"scope b": ctxB, "process scope": t.Context()} {
+		slot, err := AcquireReviewWithin(ctx, 1, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("%s waited on scope a's review slots: %v", name, err)
+		}
+		held = append(held, slot)
+	}
+
+	// The host check slot likewise: held in a, free in b.
+	host, err := AcquireWithin(ctxA, 50*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held = append(held, host)
+	if _, err := AcquireWithin(ctxA, 50*time.Millisecond); !errors.Is(err, ErrQueueWait) {
+		t.Fatalf("second check in scope a: %v, want %v", err, ErrQueueWait)
+	}
+	other, err := AcquireResourceWithin(ctxB, "", 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("scope b waited on scope a's check slot: %v", err)
+	}
+	held = append(held, other)
+
+	for dir, want := range map[string][]string{
+		a:       {"gate.lock", "review-0.lock", "review-1.lock"},
+		b:       {"gate.lock", "review-0.lock"},
+		process: {"review-0.lock"},
+	} {
+		for _, name := range want {
+			if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+				t.Errorf("%s not in its scope %s: %v", name, dir, err)
+			}
+		}
+	}
+	if path, err := LockPath(); err != nil || path != filepath.Join(process, "gate.lock") {
+		t.Fatalf("LockPath = %q, %v: the process scope moved", path, err)
+	}
+}
