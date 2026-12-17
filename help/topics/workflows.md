@@ -295,7 +295,7 @@ not a positive duration; a station settle other than "upgrade", settle on a stat
 station, or settle = "upgrade" while [driver] reload lacks "binary". With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
+no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
 [driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)
