@@ -3760,7 +3760,7 @@ From 21's "What needs a person" and 22.1 and 17.3: the owner, and nobody else, p
   docs/stories-self-hosting/README.md), creating a factory at the hosted server (C10, C11).
 - DNS: the apex, www, api and app records (C17) and v2.satelle.dev's removal after 90 days.
 - Clerk: the app.satelle.dev redirect URI (C17).
-- Secrets: SATELLE_DEV_OIDC_CLIENT_SECRET, the pre-rename name kept for rollback (C6), the 1.x read-only agent token (C13, C15), GitHub App secrets if
+- Secrets: SATELLE_SERVER_OIDC_CLIENT_SECRET (C6), the 1.x read-only agent token (C13, C15), GitHub App secrets if
   the App is reused (C14).
 - Device grants: approving the driver principal's on each host (C4, C8, C11).
 - Lingering: loginctl enable-linger on each host running the service (C4).

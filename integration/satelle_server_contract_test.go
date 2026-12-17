@@ -213,6 +213,13 @@ func TestAC5DocsNameSatelleServer(t *testing.T) {
 			}
 		}
 	}
+	owner, err := os.ReadFile(filepath.Join(root, "docs", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(owner), "- Secrets: SATELLE_SERVER_OIDC_CLIENT_SECRET (C6)") {
+		t.Error("AC5: docs/SPEC.md 23.13 does not name SATELLE_SERVER_OIDC_CLIENT_SECRET as the owner's secret act")
+	}
 	spec, err := os.ReadFile(filepath.Join(root, "docs", "SPEC-APPENDIX.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +245,9 @@ func docUnits(text string) []string {
 			units = append(units, strings.Split(para, "\n")...)
 			continue
 		}
-		units = append(units, para)
+		units = append(units, sentenceBreak.Split(para, -1)...)
 	}
 	return units
 }
+
+var sentenceBreak = regexp.MustCompile(`[.;]\s+`)
