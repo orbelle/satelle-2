@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -73,6 +74,7 @@ type Discovery struct {
 	// DeviceAuthorizationEndpoint is RFC 8628's, empty when the
 	// authorization server offers no device sign-in.
 	DeviceAuthorizationEndpoint string
+	InvitationEndpoint          string
 }
 
 func getJSON(ctx context.Context, c *http.Client, endpoint string, v any) error {
@@ -128,6 +130,7 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		TokenEndpoint         string   `json:"token_endpoint"`
 		RevocationEndpoint    string   `json:"revocation_endpoint"`
 		DeviceEndpoint        string   `json:"device_authorization_endpoint"`
+		InvitationEndpoint    string   `json:"satelle_invitation_endpoint"`
 		Methods               []string `json:"code_challenge_methods_supported"`
 	}
 	if err := getJSON(ctx, c, asURL, &as); err != nil {
@@ -155,6 +158,12 @@ func Discover(ctx context.Context, c *http.Client, hubURL string) (Discovery, er
 		}
 		d.DeviceAuthorizationEndpoint = as.DeviceEndpoint
 	}
+	if as.InvitationEndpoint != "" {
+		if _, err := CheckLoginURL(as.InvitationEndpoint); err != nil {
+			return d, fmt.Errorf("authorization server endpoint: %w", err)
+		}
+		d.InvitationEndpoint = as.InvitationEndpoint
+	}
 	return d, nil
 }
 
@@ -177,7 +186,8 @@ type Login struct {
 	// stderr is a terminal.
 	Remind bool
 	// Clock times the reminders; the real clock when nil.
-	Clock Clock
+	Clock  Clock
+	Invite string
 }
 
 // Clock is the time source of the sign-in wait's reminders.
@@ -330,6 +340,9 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	if l.Open == nil {
 		return Credential{}, errors.New("no way to show the sign-in URL")
 	}
+	if l.Invite != "" && d.InvitationEndpoint == "" {
+		return Credential{}, errors.New("this hub takes no invitations")
+	}
 	if err := l.Open(d.AuthorizationEndpoint + sep + q.Encode()); err != nil {
 		return Credential{}, err
 	}
@@ -348,7 +361,64 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 	if host == "" {
 		host, _ = os.Hostname()
 	}
-	return exchange(ctx, c, d, res.code, verifier, redirect, host)
+	tr, err := exchange(ctx, c, d, res.code, verifier, redirect, host)
+	if err != nil {
+		return Credential{}, err
+	}
+	if l.Invite != "" {
+		principal, err := redeemInvitation(ctx, c, d.InvitationEndpoint, tr.AccessToken, l.Invite)
+		if err != nil {
+			discard := Credential{Resource: d.Resource, AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken}
+			if rerr := RevokeCredential(ctx, discard, l.Hub, l.CA); rerr != nil {
+				return Credential{}, fmt.Errorf("%w (the new sign-in's grant was not revoked: %v)", err, rerr)
+			}
+			return Credential{}, err
+		}
+		tr.Principal = principal
+	}
+	return tr.credential(d.Resource, KindPerson)
+}
+
+var ErrInvitationNotValid = errors.New("the invitation is not valid")
+
+func redeemInvitation(ctx context.Context, c *http.Client, endpoint, bearer, code string) (string, error) {
+	body, err := json.Marshal(map[string]string{"code": code})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("signed in, but the invitation was not redeemed: hub unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Principal   string `json:"principal"`
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return "", fmt.Errorf("signed in, but the invitation was not redeemed: %s: invalid reply", resp.Status)
+	}
+	desc := strings.ToValidUTF8(out.Description, "?")
+	if len(desc) > 200 {
+		desc = desc[:200]
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK && out.Principal != "":
+		return out.Principal, nil
+	case resp.StatusCode == http.StatusBadRequest && out.Error == "invalid_invitation":
+		return "", fmt.Errorf("signed in, but %w (spent, expired or unknown); no binding was made: ask the owner for a new invitation", ErrInvitationNotValid)
+	case resp.StatusCode == http.StatusConflict:
+		return "", fmt.Errorf("signed in, but the invitation was refused (409): %s; the invitation is not spent", desc)
+	}
+	return "", fmt.Errorf("signed in, but the invitation was not redeemed: %s %s %s", resp.Status, out.Error, desc)
 }
 
 // wait waits for the loopback callback, at most timeout. It tells Progress
@@ -480,7 +550,7 @@ func tokenRequest(ctx context.Context, c *http.Client, endpoint string, form url
 	return tr, nil
 }
 
-func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect, host string) (Credential, error) {
+func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, redirect, host string) (tokenReply, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
@@ -492,11 +562,7 @@ func exchange(ctx context.Context, c *http.Client, d Discovery, code, verifier, 
 	if host != "" {
 		form.Set("host_label", host)
 	}
-	tr, err := tokenRequest(ctx, c, d.TokenEndpoint, form)
-	if err != nil {
-		return Credential{}, err
-	}
-	return tr.credential(d.Resource, KindPerson)
+	return tokenRequest(ctx, c, d.TokenEndpoint, form)
 }
 
 // credential is the hubs.toml entry of a successful reply for a grant of
