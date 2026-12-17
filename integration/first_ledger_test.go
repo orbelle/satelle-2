@@ -57,7 +57,7 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	// AC2: plain init names both paths and changes nothing.
 	before := treeState(t, true, host)
 	out := f.expect(1, checkout, "init")
-	for _, want := range []string{"Join the existing hub", "satelle login URL", "satelle factory setup", "First host", "satelle init --first-ledger"} {
+	for _, want := range []string{"Set this host up instead", "satelle login URL", "satelle factory setup", "creates the first ledger", "satelle init --first-ledger"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plain init lacks %q:\n%s", want, out)
 		}
@@ -78,7 +78,7 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	}
 	for _, want := range []string{`first ledger of factory "fac"`, "No tracked file changed", "owner ",
 		"satelle principal add claude --kind agent --roles developer", "satelle principal add grok --kind agent --roles reviewer",
-		"satelle policy apply main", "satelle factory setup --clone"} {
+		"satelle policy apply main", "satelle factory setup"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init --first-ledger lacks %q:\n%s", want, out)
 		}

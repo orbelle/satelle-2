@@ -137,11 +137,19 @@ then printing the principal grants the policy's stations and approval gates need
 factory setup. It refuses where the factory already has a ledger or hub (runtime/ in this checkout or the main worktree,
 hub.local.toml, hub = in satelle.toml). A Satelle 1.x .satelle/ (satelle.toml with [workflows], [hook], [board] or
 [repo] and no name) is recognised, not mistaken for a new host: init and factory setup refuse it (exit 2), factory
-doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove. satelle factory setup prepares the host
-and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
-(--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
-applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
-joining a hub, Git credentials, the service, lingering, policy apply). satelle factory doctor checks the host
+doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove.
+satelle factory setup takes a host from a clone to a running factory in one command, from what the repository
+declares, so an agent can run it: it joins the hub satelle.toml names with the host's sign-in (never a second
+ledger), or on the first host creates the first ledger from the substrate at the control branch, owned by the person
+the host's git identity names, its init event recording which principal ran it; it grants the principals
+satelle.toml's [principals] table declares (each with its kind and roles; validate refuses unknown roles and owner,
+and a change to the table is a reviewed process change), makes the first apply of the control branch, maps or clones
+each member at ROOT/NAME without ever prompting, installs the harness rules, names regenerated harness files with the
+branch-and-pull-request command that commits them (it never pushes to the control branch), and runs the doctor, one
+line per step; a finished step is reported as already done. What only a person can do (sign-in, the driver's device
+grant, Git credentials, the service, lingering) is printed as exact commands. Every session start and satelle serve
+start checks the host and names a failure setup can repair; serve refuses to drive while one would make it dispatch
+into a broken host (no ledger, a member checkout unmapped or gone). satelle factory doctor checks the host
 read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
 command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
 

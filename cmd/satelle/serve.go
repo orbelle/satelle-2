@@ -68,12 +68,20 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
 	}
+	if !*drain {
+		if err := serveBlockersWithoutLedger(g); err != nil {
+			return err
+		}
+	}
 	dir, _, control, err := controlRepo(g, "serve")
 	if err != nil {
 		return err
 	}
 	if *drain {
 		return drainServe(dir)
+	}
+	if err := serveBlockers(control, dir); err != nil {
+		return err
 	}
 	bin, err := os.Executable()
 	if err != nil {
