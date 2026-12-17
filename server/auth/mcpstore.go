@@ -1,0 +1,193 @@
+package auth
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/hub"
+)
+
+type MCPClient struct {
+	ID           string    `json:"client_id"`
+	Name         string    `json:"client_name,omitempty"`
+	RedirectURIs []string  `json:"redirect_uris"`
+	GrantTypes   []string  `json:"grant_types"`
+	Source       string    `json:"source,omitempty"`
+	Created      time.Time `json:"created"`
+	LastUsed     time.Time `json:"last_used"`
+}
+
+type RevokedGrant struct {
+	ID         string    `json:"id"`
+	Account    string    `json:"account"`
+	ClientID   string    `json:"client_id"`
+	ClientName string    `json:"client_name,omitempty"`
+	Factories  []string  `json:"factories"`
+	Scope      string    `json:"scope"`
+	Created    time.Time `json:"created"`
+	Revoked    time.Time `json:"revoked"`
+}
+
+const (
+	ClientPrefix = "sdmc_"
+	ClientIdle   = 30 * 24 * time.Hour
+	MaxClients   = 1000
+)
+
+var (
+	ErrUnknownClient = errors.New("unknown or lapsed client_id")
+	ErrClientCap     = errors.New("too many registered clients")
+	ErrNoFactory     = errors.New("an MCP grant names at least one factory")
+)
+
+func clientKey(id string) string { return digest("client\x00" + id) }
+
+func (s *Store) RegisterClient(c MCPClient) (MCPClient, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return MCPClient{}, err
+	}
+	now := s.now().UTC()
+	c.ID, c.Created, c.LastUsed = ClientPrefix+hex.EncodeToString(b[:]), now, now
+	ok, err := s.b.registerClient(c, MaxClients, now.Add(-ClientIdle))
+	if err != nil {
+		return MCPClient{}, err
+	}
+	if !ok {
+		return MCPClient{}, ErrClientCap
+	}
+	return c, nil
+}
+
+func (s *Store) Client(id string) (MCPClient, error) {
+	if !strings.HasPrefix(id, ClientPrefix) || len(id) != len(ClientPrefix)+32 {
+		return MCPClient{}, ErrUnknownClient
+	}
+	c, ok, err := s.b.client(id)
+	if err != nil {
+		return MCPClient{}, err
+	}
+	if !ok || !s.now().Before(c.LastUsed.Add(ClientIdle)) {
+		return MCPClient{}, ErrUnknownClient
+	}
+	return c, nil
+}
+
+func (s *Store) TouchClient(id string) error { return s.b.touchClient(id, s.now().UTC()) }
+
+func (s *Store) IssueMCPGrant(account, clientID, clientName string, factories []string, scope string) (TokenPair, error) {
+	if len(factories) == 0 {
+		return TokenPair{}, ErrNoFactory
+	}
+	if _, ok, err := s.Binding(account); err != nil {
+		return TokenPair{}, err
+	} else if !ok {
+		return TokenPair{}, hub.ErrNotMember
+	}
+	g, err := s.newGrant(account, KindMCP, "", "", 0)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	g.ClientID, g.ClientName, g.Factories, g.Scope = clientID, clientName, slices.Clone(factories), scope
+	pair, err := s.issuePair(g)
+	if err != nil {
+		return TokenPair{}, err
+	}
+	return pair, s.b.putSignIn(g)
+}
+
+func (s *Store) MCPAccess(bearer string) (GrantRecord, string, error) {
+	t, err := s.grant(bucketTokens, AccessPrefix, bearer)
+	if err != nil || t.Kind != KindMCP {
+		return GrantRecord{}, "", hub.ErrUnauthenticated
+	}
+	if err := s.live(t); err != nil {
+		return GrantRecord{}, "", err
+	}
+	g, err := s.readGrant(t.GrantID)
+	if err != nil {
+		return GrantRecord{}, "", hub.ErrUnauthenticated
+	}
+	principal, err := s.principal(t)
+	return g, principal, err
+}
+
+func (s *Store) revoke(id string) (bool, error) {
+	g, ok, err := s.b.signIn(id)
+	if err != nil {
+		return false, err
+	}
+	if ok && g.Kind == KindMCP {
+		if err := s.b.putRevoked(RevokedGrant{ID: g.ID, Account: g.Account, ClientID: g.ClientID, ClientName: g.ClientName,
+			Factories: g.Factories, Scope: g.Scope, Created: g.Created, Revoked: s.now().UTC()}); err != nil {
+			return false, err
+		}
+	}
+	return s.b.revokeSignIn(id)
+}
+
+func (s *Store) RevokedGrants() ([]RevokedGrant, error) {
+	all, err := s.b.revokedGrants()
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].Revoked.Equal(all[j].Revoked) {
+			return all[i].Revoked.Before(all[j].Revoked)
+		}
+		return all[i].ID < all[j].ID
+	})
+	return all, nil
+}
+
+func (s *Store) RemoveFactory(id, factory string) ([]string, error) {
+	g, err := s.readGrant(id)
+	if errors.Is(err, ErrUnknownGrant) {
+		return nil, hub.ErrNoGrant
+	}
+	if err != nil {
+		return nil, err
+	}
+	left := slices.DeleteFunc(slices.Clone(g.Factories), func(f string) bool { return f == factory })
+	if g.Kind != KindMCP || len(left) == 0 {
+		return nil, s.RevokeGrant(id)
+	}
+	g.Factories = left
+	return left, s.b.putSignIn(g)
+}
+
+type FactoryGrants struct {
+	Store   *Store
+	Factory func() (string, error)
+}
+
+func (f FactoryGrants) ListGrants() ([]hub.GrantInfo, error) {
+	slug, err := f.Factory()
+	if err != nil {
+		return nil, err
+	}
+	all, err := f.Store.ListGrants()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(g hub.GrantInfo) bool {
+		return g.Kind == KindMCP && (slug == "" || !slices.Contains(g.Factories, slug))
+	}), nil
+}
+
+func (f FactoryGrants) RevokeGrant(id string) error { return f.Store.RevokeGrant(id) }
+
+func (f FactoryGrants) ReleaseGrant(id string) ([]string, error) {
+	slug, err := f.Factory()
+	if err != nil {
+		return nil, err
+	}
+	return f.Store.RemoveFactory(id, slug)
+}
+
+var _ hub.Grants = FactoryGrants{}

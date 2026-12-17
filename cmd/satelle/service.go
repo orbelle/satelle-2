@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/driver"
 )
 
 // satelle service (SPEC 22.1 decision 5, amended): each factory's serve runs
@@ -38,6 +41,52 @@ type serviceSpec struct {
 	Checkout string // the control checkout: WorkingDirectory
 	Bin      string // the executable: ExecStart's first word, followed by serve
 	EnvFile  string // EnvironmentFile: PATH and the --env variables
+	Guard    string
+	Watchdog time.Duration
+}
+
+const defaultWatchdog = 5 * time.Minute
+
+func guardBeside(bin string) string {
+	p := filepath.Join(filepath.Dir(bin), driver.GuardName)
+	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+		return p
+	}
+	return ""
+}
+
+func (s serviceSpec) guardCommand(mode string) string {
+	return "-/bin/sh " + execWord(s.Guard) + " " + mode + " " + execWord(driver.UpgradeFile(s.Checkout))
+}
+
+func (s serviceSpec) watchdog() time.Duration {
+	if s.Watchdog > 0 {
+		return s.Watchdog
+	}
+	return defaultWatchdog
+}
+
+func systemdSpan(d time.Duration) string {
+	switch {
+	case d%time.Minute == 0:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + "min"
+	case d%time.Second == 0:
+		return strconv.FormatInt(int64(d/time.Second), 10) + "s"
+	}
+	return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
+}
+
+func parseSystemdSpan(v string) (time.Duration, bool) {
+	v = strings.ReplaceAll(strings.TrimSpace(v), " ", "")
+	if v == "" {
+		return 0, false
+	}
+	if _, err := strconv.ParseUint(v, 10, 63); err == nil {
+		v += "s"
+	}
+	v = strings.NewReplacer("min", "m", "sec", "s", "msec", "ms", "usec", "us", "hr", "h").Replace(v)
+	d, err := time.ParseDuration(v)
+	return d, err == nil
 }
 
 func (s serviceSpec) unit() string { return serviceUnitPrefix + s.Name + serviceUnitSuffix }
@@ -46,15 +95,26 @@ func (s serviceSpec) unit() string { return serviceUnitPrefix + s.Name + service
 // restart systemd signals only serve, which hands its live sessions over;
 // the sessions it launched share its cgroup and would otherwise be killed.
 func renderUnit(s serviceSpec) string {
+	kind := "Type=simple\n"
+	pre, post := "", ""
+	if s.Guard != "" {
+		kind = "Type=notify\n" +
+			"NotifyAccess=main\n" +
+			"WatchdogSec=" + systemdSpan(s.watchdog()) + "\n"
+		pre = "ExecStartPre=" + s.guardCommand("start") + "\n"
+		post = "ExecStopPost=" + s.guardCommand("stopped") + "\n"
+	}
 	return "# Written by satelle service install for factory " + s.Name + "; satelle service uninstall removes it.\n" +
 		"[Unit]\n" +
 		"Description=satelle serve for factory " + unitSpecifiers(s.Name) + "\n" +
 		"\n" +
 		"[Service]\n" +
-		"Type=simple\n" +
+		kind +
 		"WorkingDirectory=" + unitSpecifiers(s.Checkout) + "\n" +
 		"EnvironmentFile=" + unitSpecifiers(s.EnvFile) + "\n" +
+		pre +
 		"ExecStart=" + execWord(s.Bin) + " serve\n" +
+		post +
 		"Restart=always\n" +
 		"RestartSec=5\n" +
 		"# serve hands its live sessions over on SIGTERM and exits 0; signal only serve, never the sessions in its cgroup.\n" +
@@ -83,6 +143,35 @@ type installedUnit struct {
 	Path, Text       string
 	Checkout, Bin    string
 	EnvFile, ExecArg string
+	Type             string
+	NotifyAccess     string
+	Watchdog         time.Duration
+	GuardStart       []string
+}
+
+func (u installedUnit) guarded() bool {
+	return u.Type == "notify" && u.NotifyAccess == "main" && u.Watchdog > 0 &&
+		len(u.GuardStart) == 4 && filepath.Base(u.GuardStart[1]) == driver.GuardName && u.GuardStart[2] == "start"
+}
+
+func (u installedUnit) upgradeGuard() string {
+	if u.guarded() {
+		return fmt.Sprintf("upgrade guard and watchdog in the unit: ExecStartPre runs %s, Type=notify, WatchdogSec=%s", u.GuardStart[1], systemdSpan(u.Watchdog))
+	}
+	var missing []string
+	if len(u.GuardStart) == 0 {
+		missing = append(missing, "no ExecStartPre guard")
+	}
+	if u.Type != "notify" || u.NotifyAccess != "main" {
+		missing = append(missing, "not Type=notify with NotifyAccess=main")
+	}
+	if u.Watchdog <= 0 {
+		missing = append(missing, "no WatchdogSec")
+	}
+	if len(missing) == 0 {
+		missing = append(missing, "its ExecStartPre is not "+driver.GuardName+" start")
+	}
+	return "no upgrade guard or watchdog in the unit (" + strings.Join(missing, ", ") + "): rollback of a bad build is best effort"
 }
 
 // parseUnit reads WorkingDirectory, EnvironmentFile and ExecStart back from
@@ -104,9 +193,29 @@ func parseUnit(path, text string) installedUnit {
 			word, rest := firstExecWord(value)
 			u.Bin = strings.NewReplacer("%%", "%", "$$", "$").Replace(word)
 			u.ExecArg = strings.TrimSpace(rest)
+		case "ExecStartPre":
+			u.GuardStart = execWords(value)
+		case "Type":
+			u.Type = strings.TrimSpace(value)
+		case "NotifyAccess":
+			u.NotifyAccess = strings.TrimSpace(value)
+		case "WatchdogSec":
+			u.Watchdog, _ = parseSystemdSpan(value)
 		}
 	}
 	return u
+}
+
+func execWords(v string) []string {
+	v = strings.TrimLeft(strings.TrimSpace(v), "-@:+!")
+	unescape := strings.NewReplacer("%%", "%", "$$", "$")
+	var words []string
+	for strings.TrimSpace(v) != "" {
+		word, rest := firstExecWord(v)
+		words = append(words, unescape.Replace(word))
+		v = rest
+	}
+	return words
 }
 
 func firstExecWord(v string) (string, string) {
@@ -242,7 +351,7 @@ func unitState(unit string) (state string, pid int, err error) {
 }
 
 func serviceCommand(args []string, g globals) error {
-	const use = "usage: satelle service install [--bin PATH] [--env NAME]... | satelle service restart | satelle service status | satelle service uninstall"
+	const use = "usage: satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION] | satelle service restart | satelle service status | satelle service uninstall"
 	if len(args) == 0 {
 		return errors.New(use)
 	}
@@ -299,7 +408,7 @@ func serviceFactory(g globals, what, bin string) (serviceSpec, string, error) {
 	if err != nil {
 		return serviceSpec{}, "", err
 	}
-	spec := serviceSpec{Name: s.Name, Checkout: control, Bin: bin, EnvFile: env}
+	spec := serviceSpec{Name: s.Name, Checkout: control, Bin: bin, EnvFile: env, Guard: guardBeside(bin)}
 	return spec, filepath.Join(dir, spec.unit()), nil
 }
 
@@ -354,9 +463,15 @@ func serviceInstall(w io.Writer, args []string, g globals) error {
 	bin := fs.String("bin", "", "the satelle executable the unit runs (default: this one)")
 	var envs envFlags
 	fs.Var(&envs, "env", "also pass this variable's current value to serve (repeatable)")
+	watchdog := fs.Duration("watchdog", defaultWatchdog, "WatchdogSec of a unit with the upgrade guard: how long serve may go without completing a sweep")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return errors.New("usage: satelle service install [--bin PATH] [--env NAME]...")
+		return errors.New("usage: satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]")
 	}
+	if *watchdog < time.Second {
+		return refused(fmt.Errorf("--watchdog %s is below 1s: serve pings the watchdog once per completed sweep", *watchdog))
+	}
+	watchdogSet := false
+	fs.Visit(func(f *flag.Flag) { watchdogSet = watchdogSet || f.Name == "watchdog" })
 	if *bin != "" {
 		abs, err := filepath.Abs(*bin)
 		if err != nil {
@@ -372,6 +487,7 @@ func serviceInstall(w io.Writer, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	spec.Watchdog = *watchdog
 	names := []string{"PATH"}
 	for _, n := range envs {
 		if !containsString(names, n) {
@@ -421,6 +537,7 @@ func serviceInstall(w io.Writer, args []string, g globals) error {
 		}
 		fmt.Fprintf(w, "wrote %s (%s)\n", unitPath, reason)
 	}
+	fmt.Fprintln(w, installGuardLine(spec, watchdogSet))
 	unit := spec.unit()
 	steps := [][]string{{"daemon-reload"}, {"enable", unit}, {"start", unit}}
 	if old != nil && reason != "" {
@@ -437,6 +554,19 @@ func serviceInstall(w io.Writer, args []string, g globals) error {
 		fmt.Fprintf(w, "%s restarted (%s)\n", unit, reason)
 	}
 	return reportState(w, unit)
+}
+
+func installGuardLine(spec serviceSpec, watchdogSet bool) string {
+	if spec.Guard != "" {
+		return fmt.Sprintf("upgrade guard: %s runs as ExecStartPre and ExecStopPost; Type=notify, NotifyAccess=main, WatchdogSec=%s: the service manager restores %s%s after a build that dies or stops sweeping in its health window",
+			spec.Guard, systemdSpan(spec.watchdog()), filepath.Base(spec.Bin), driver.PrevSuffix)
+	}
+	line := fmt.Sprintf("rollback is best effort: no upgrade guard %s beside %s, so the unit stays Type=simple with no ExecStartPre guard or WatchdogSec; place the guard there (the install contract does) and install again",
+		filepath.Join(filepath.Dir(spec.Bin), driver.GuardName), spec.Bin)
+	if watchdogSet {
+		line += "; --watchdog is not used without the guard"
+	}
+	return line
 }
 
 func containsString(list []string, s string) bool {
@@ -581,6 +711,7 @@ func serviceStatus(w io.Writer) error {
 		unit := filepath.Base(path)
 		name := strings.TrimSuffix(strings.TrimPrefix(unit, serviceUnitPrefix), serviceUnitSuffix)
 		fmt.Fprintf(w, "%s\n  factory     %s\n  checkout    %s\n  executable  %s\n", unit, name, u.Checkout, u.Bin)
+		fmt.Fprintf(w, "  upgrade     %s\n", u.upgradeGuard())
 		if manager != nil {
 			fmt.Fprintf(w, "  state       unknown: %v\n", manager)
 			continue
@@ -641,7 +772,7 @@ func lingerStatus(w io.Writer) {
 // serviceDoctor is AC9: doctor's line for the factory's unit: active,
 // inactive, stale (ExecStart, WorkingDirectory or settings differ from what
 // install would write) or absent (an advisory).
-func serviceDoctor(w io.Writer, control, name string) {
+func serviceDoctor(w io.Writer, control, name string, reloadsBinary bool) {
 	if err := validServiceName(name); err != nil {
 		fmt.Fprintf(w, "service: advisory: %s\n", strings.TrimPrefix(err.Error(), errRefused.Error()+": "))
 		return
@@ -657,7 +788,7 @@ func serviceDoctor(w io.Writer, control, name string) {
 		return
 	}
 	env, _ := serviceEnvPath(name)
-	spec := serviceSpec{Name: name, Checkout: control, Bin: bin, EnvFile: env}
+	spec := serviceSpec{Name: name, Checkout: control, Bin: bin, EnvFile: env, Guard: guardBeside(bin)}
 	path := filepath.Join(dir, spec.unit())
 	u, err := readUnit(path)
 	if err != nil {
@@ -668,6 +799,14 @@ func serviceDoctor(w io.Writer, control, name string) {
 		fmt.Fprintf(w, "service: %s absent (advisory: serve runs only while a terminal holds it; satelle service install keeps it running)\n", spec.unit())
 		return
 	}
+	spec.Watchdog = u.Watchdog
+	defer func() {
+		fmt.Fprintf(w, "service: %s %s\n", spec.unit(), u.upgradeGuard())
+		if reloadsBinary && !u.guarded() {
+			fmt.Fprintf(w, "warning: [driver] reload lists binary but %s has no upgrade guard or watchdog: a build that dies or stops sweeping after an upgrade is not rolled back by the service manager; place %s beside %s and run satelle service install\n",
+				spec.unit(), driver.GuardName, u.Bin)
+		}
+	}()
 	if want := renderUnit(spec); u.Text != want {
 		var why []string
 		if u.Bin != spec.Bin || u.ExecArg != "serve" {
@@ -675,6 +814,9 @@ func serviceDoctor(w io.Writer, control, name string) {
 		}
 		if filepath.Clean(u.Checkout) != spec.Checkout {
 			why = append(why, fmt.Sprintf("WorkingDirectory is %s, install would write %s", u.Checkout, spec.Checkout))
+		}
+		if spec.Guard != "" && !u.guarded() {
+			why = append(why, "install would add the upgrade guard "+spec.Guard+" and the watchdog")
 		}
 		if len(why) == 0 {
 			why = append(why, "its settings differ from what install would write")

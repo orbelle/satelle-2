@@ -13,7 +13,7 @@ import (
 )
 
 // fileSubdirs are the directories of a file store, one per kind of record.
-var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh", "invitations"}
+var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh", "invitations", "clients", "revoked"}
 
 // files keeps the records as one JSON file each under dir (mode 0700
 // directories, files renamed into place), and device requests in memory.
@@ -490,4 +490,66 @@ func (f *files) unbind(principal string) (Binding, bool, error) {
 		return b, err == nil, err
 	}
 	return Binding{}, false, nil
+}
+
+func (f *files) clientPath(id string) string {
+	return filepath.Join(f.dir, "clients", clientKey(id)+".json")
+}
+
+func (f *files) registerClient(c MCPClient, max int, idle time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := os.MkdirAll(filepath.Join(f.dir, "clients"), 0o700); err != nil {
+		return false, err
+	}
+	names, all, err := readAll[MCPClient](f.dir, "clients")
+	if err != nil {
+		return false, err
+	}
+	live := 0
+	for i, o := range all {
+		if !o.LastUsed.After(idle) {
+			if err := os.Remove(filepath.Join(f.dir, "clients", names[i]+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+			continue
+		}
+		live++
+	}
+	if live >= max {
+		return false, nil
+	}
+	return true, f.write(f.clientPath(c.ID), c)
+}
+
+func (f *files) client(id string) (MCPClient, bool, error) {
+	var c MCPClient
+	err := read(f.clientPath(id), &c)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, false, nil
+	}
+	return c, err == nil && c.ID == id, err
+}
+
+func (f *files) touchClient(id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok, err := f.client(id)
+	if err != nil || !ok {
+		return err
+	}
+	c.LastUsed = at
+	return f.write(f.clientPath(id), c)
+}
+
+func (f *files) putRevoked(r RevokedGrant) error {
+	if err := os.MkdirAll(filepath.Join(f.dir, "revoked"), 0o700); err != nil {
+		return err
+	}
+	return f.write(filepath.Join(f.dir, "revoked", r.ID+".json"), r)
+}
+
+func (f *files) revokedGrants() ([]RevokedGrant, error) {
+	_, out, err := readAll[RevokedGrant](f.dir, "revoked")
+	return out, err
 }
