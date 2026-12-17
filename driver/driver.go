@@ -522,7 +522,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			sel := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			// The station at the item's effective risk (SPEC 22.3): the
+			// selection, a wait's performers and the prompt all use it.
+			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
 			if sel.Chosen == "" {
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
@@ -1090,7 +1092,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 
 	// The context, also the prompt (SPEC 8.2), recorded as a blob.
 	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station,
+	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
 		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
 	if brief.Situation == Resume {
 		brief.LogTail = logTail(d.previousLog(before, id, epoch))

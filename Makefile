@@ -1,4 +1,4 @@
-.PHONY: build build-server dist dist-server dist-release test test-postgres release-check check
+.PHONY: build build-server build-site dist dist-server dist-release test test-postgres release-check check
 .DEFAULT_GOAL := test
 
 VERSION := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -11,6 +11,14 @@ build:
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle
 
 build-server: build
+
+# build-site builds satelle-site, the public site (SPEC 17.4.2), stamped from
+# satelle-site.version. Its docs pages read the help package directly, so
+# there is nothing to generate first.
+SITE_VERSION := $(shell sed -n 's/^satelle-site\.version:[[:space:]]*//p' .version)
+build-site:
+	@test -n "$(SITE_VERSION)" || { echo "no satelle-site.version in .version" >&2; exit 1; }
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(SITE_VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-site
 
 dist:
 	go run ./cmd/dist
@@ -28,7 +36,7 @@ dist-release:
 test:
 	go test -count=1 ./...
 
-# test-postgres runs the Postgres tests (the sign-in store) against
+# test-postgres runs the Postgres tests (the sign-in store and the ledger) against
 # SATELLE_TEST_POSTGRES_URL, or else a throwaway postgres:17-alpine container
 # on a free port, removed afterwards (README, Local checks).
 test-postgres:

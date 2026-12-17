@@ -42,13 +42,18 @@ func TestHookPromotionNeedsObserveEvidence(t *testing.T) {
 		}
 		items = append(items, r.ID)
 	}
-	run := func(op, subject, harness string) uint64 {
+	// run returns the observation ID of the line the hook observation
+	// appended to the observation log, which classify names.
+	run := func(op, subject, harness string) string {
 		t.Helper()
 		if _, err := f.Observe(op, subject, map[string]any{"harness": harness, "checks": []string{"protected-path"}, "rule": "protected-path"}, false); err != nil {
 			t.Fatal(err)
 		}
-		s, _ := f.Snapshot()
-		return s.Sequence
+		lines, err := mustState(t, f).ObservationLines()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lines[len(lines)-1].ID
 	}
 	for range 20 {
 		run(OpHookRun, items[0], "grok") // another harness's evidence
@@ -58,7 +63,7 @@ func TestHookPromotionNeedsObserveEvidence(t *testing.T) {
 	}
 	wr := run(OpWouldRefuse, "session-x", "claude")
 	fp := run(OpWouldRefuse, "session-y", "claude")
-	if err := f.Classify("bob", fp, "fp"); err != nil {
+	if err := f.ClassifyObservation("bob", fp, "fp"); err != nil {
 		t.Fatal(err)
 	}
 	ev := mustState(t, f).Evidence("claude")
@@ -76,12 +81,12 @@ func TestHookPromotionNeedsObserveEvidence(t *testing.T) {
 	}
 	// The false positive leaves the last 10 would-refuse events, and the
 	// other is classified: the evidence now suffices.
-	if err := f.Classify("bob", wr, "tp"); err != nil {
+	if err := f.ClassifyObservation("bob", wr, "tp"); err != nil {
 		t.Fatal(err)
 	}
 	for range 10 {
-		seq := run(OpWouldRefuse, items[1], "claude")
-		if err := f.Classify("bob", seq, "tp"); err != nil {
+		id := run(OpWouldRefuse, items[1], "claude")
+		if err := f.ClassifyObservation("bob", id, "tp"); err != nil {
 			t.Fatal(err)
 		}
 	}

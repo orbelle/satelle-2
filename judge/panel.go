@@ -110,6 +110,12 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	var b strings.Builder
 	fmt.Fprintf(&b, "Story %s in %s: %s\nWorkflow %s station %s gate %s (%s) round %d\nPolicy %s\n",
 		item.ID, item.Member, item.Fields["title"], item.Workflow, item.Station, result.Gate, result.Kind, result.Round, result.Policy)
+	// The reviewer judges against the constitution the author worked under:
+	// the same section the performer's prompt carries (SPEC 22.2 decision
+	// 4), so the recorded prompt and context digests cover it.
+	if c := x.p.ConstitutionPrompt(item.Member); c != "" {
+		b.WriteString(c)
+	}
 	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
 		// whether the presentation may go on, on the station's evidence.

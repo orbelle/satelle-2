@@ -59,7 +59,10 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 ```
 
 `make build` and `make dist` produce only the CLI. The [self-hosted
-server](docs/SERVER.md) has independent build and packaging targets.
+server](docs/SERVER.md) has independent build and packaging targets, and
+`make build-site` builds `satelle-site`, the public site (landing, product and
+docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
+`satelle-site serve`).
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`) and deploys nothing: the hosted
 server image is built, pinned and deployed by `satelle-2-infra`.
