@@ -59,6 +59,7 @@ type AppliedPolicy struct {
 	Kinds map[string]string
 	// Members maps each declared member to its default workflow ("" none).
 	Members map[string]string
+	Origins map[string]string `json:",omitempty"`
 	// Routes maps member -> story category -> workflow, from the applied
 	// [members.<m>.workflows] tables: a story that names no workflow is
 	// placed by its category before the member's default workflow.
@@ -139,6 +140,8 @@ type State struct {
 	// keeps no log): readers fold its lines with the chain (Observations).
 	obsDir  string
 	reduced *reduction
+
+	unknown unknownMembers
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -202,6 +205,8 @@ type Item struct {
 
 	stub   *Stub
 	digest string
+
+	unknown unknownMembers
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded

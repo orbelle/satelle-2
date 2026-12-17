@@ -108,9 +108,18 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header}
+	var lines []string
+	if f.Invalid != nil {
+		for _, line := range f.Invalid.Lines() {
+			lines = append(lines, wrap(line, width)...)
+		}
+	}
+	lines = append(lines, header)
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
+		if f.Driver.ReloadHold != "" {
+			lines = append(lines, wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)
+		}
 	}
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
@@ -182,6 +191,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
+			}
+			if w := e.story.Waiting; w != nil && clip(*w, waitClip) != clean(*w) {
+				body = append(body, wrap("    waits: "+*w, width)...)
 			}
 			if q := e.story.Queue; q != "" {
 				body = append(body, wrapList("    queued: "+q, width, "      ")...)
@@ -417,13 +429,17 @@ func who(s frame.Story) string {
 	return name
 }
 
+// waitClip is the width of a story line's waiting reason; a longer one is
+// given whole on a waits line below it.
+const waitClip = 16
+
 func storyLine(s frame.Story) string {
 	info := clip(who(s), 12)
 	if s.Who != nil && s.Who.Session != "" {
 		info += fmt.Sprintf(" %.4s", s.Who.Session)
 	}
 	if s.Waiting != nil {
-		info += " " + clip(*s.Waiting, 16)
+		info += " " + clip(*s.Waiting, waitClip)
 	}
 	if s.Obligation != "" {
 		info += " " + clip(s.Obligation, 16)
@@ -435,6 +451,8 @@ func storyLine(s frame.Story) string {
 // candidateLines lists the unfinished release candidates below the
 // stories: each with its station, state, stories and revision, and a held
 // one's cause and reason, so an unattended train is never invisible.
+const candidateWaitClip = 24
+
 func candidateLines(cs []frame.Candidate, width int) []string {
 	if len(cs) == 0 {
 		return nil
@@ -450,9 +468,12 @@ func candidateLines(cs []frame.Candidate, width int) []string {
 		case c.Holder != "":
 			line += " " + clip(c.Holder, 12)
 		case c.Waiting != "":
-			line += " " + clip(c.Waiting, 24)
+			line += " " + clip(c.Waiting, candidateWaitClip)
 		}
 		lines = append(lines, line)
+		if c.Holder == "" && c.Waiting != "" && clip(c.Waiting, candidateWaitClip) != clean(c.Waiting) {
+			lines = append(lines, wrap("    waits: "+c.Waiting, width)...)
+		}
 		if len(c.Stories) > 0 {
 			lines = append(lines, wrap("    carries "+strings.Join(c.Stories, " "), width)...)
 		}

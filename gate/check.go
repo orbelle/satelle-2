@@ -299,7 +299,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 				}
 				queued := time.Now()
 				key := cmp.Or(QueueKeyOf(ctx), queueKey(it, seed.Revision))
-				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
+				slot, queueErr = AcquireSlot(ctx, resource, c.definition.Slots(), Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
 				r.QueuedMS = time.Since(queued).Milliseconds()
 				if queueErr != nil {
 					slot = nil
@@ -316,6 +316,10 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		}
 		var output []byte
 		if queueErr != nil {
+			if w := (*QueueWaitError)(nil); errors.As(queueErr, &w) {
+				slots := w.Slots()
+				r.Slots = &slots
+			}
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)

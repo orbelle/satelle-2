@@ -3,6 +3,7 @@ package kernel
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func requireDiagnostics(t *testing.T, ds Diagnostics, wants ...string) {
@@ -605,13 +606,21 @@ func TestValidateAcceptsTheRebaseAction(t *testing.T) {
 	}
 }
 
-// AC4 (sto_b609940b): with no select.workflow, two story workflows that
-// both declare approved make the rule ambiguous.
-func TestSelectWithoutWorkflowIsAmbiguousAcrossSources(t *testing.T) {
-	errs := selectionErrors(selectionProcess(""))
-	requireDiagnostics(t, errs, `stations["gather"].select.workflow`, "ambiguous selection", "delivery, other", "set select.workflow")
-	if len(errs) != 1 {
-		t.Fatalf("want one selection error, got %v", errs)
+func TestAC2SelectWithoutWorkflowAcrossSourcesIsAnAdvisoryUntilItsRelease(t *testing.T) {
+	ds := selectionProcess("").Diagnose(nil)
+	if errs := selectionErrors(selectionProcess("")); len(errs) != 0 {
+		t.Fatalf("an ambiguous selection is an error before its release: %v", errs)
+	}
+	var found Diagnostics
+	for _, d := range ds.Warnings() {
+		if d.Code() == AmbiguousSelection.Code {
+			found = append(found, d)
+		}
+	}
+	requireDiagnostics(t, found, `stations["gather"].select.workflow`, "ambiguous-selection", "delivery, other", "set select.workflow",
+		"an error from release "+AmbiguousSelection.ErrorIn)
+	if len(found) != 1 || found[0].ErrorIn != AmbiguousSelection.ErrorIn {
+		t.Fatalf("want one ambiguous-selection advisory naming its release, got %v", found)
 	}
 }
 
@@ -836,4 +845,12 @@ func slicesContains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+func TestAC4AMalformedApplyWaitNamesTheDefaultTenMinutes(t *testing.T) {
+	ds := Driver{ApplyWait: "soon"}.diagnoseApplyWait()
+	requireDiagnostics(t, ds, "driver.apply_wait", "malformed apply_wait", "after the default "+DefaultApplyWait.String())
+	if DefaultApplyWait != 10*time.Minute || strings.Contains(ds.Error(), "30m") {
+		t.Fatalf("AC4: the default is %s and the diagnostic reads %v", DefaultApplyWait, ds)
+	}
 }

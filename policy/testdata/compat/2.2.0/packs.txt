@@ -1,0 +1,3 @@
+jidoka-delivery advisory@.satelle/workflows/delivery.toml:flow.stations["plan"].outputs
+jidoka-delivery advisory@.satelle/workflows/delivery.toml:flow.stations["plan"].worktree
+jidoka-delivery advisory@.satelle/workflows/delivery.toml:flow.stations["pr"].command

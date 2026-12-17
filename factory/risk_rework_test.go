@@ -178,3 +178,26 @@ func TestRiskAC2RaiserIsTheAgentThatRaisedTheStory(t *testing.T) {
 		t.Fatalf("a person's story has raiser %q", got)
 	}
 }
+
+func TestRiskAC2AndAC11ARaiserAndAssessmentsReadFromAReducedState(t *testing.T) {
+	f := assessedInbox(t, kernel.Enforce, normalHigh)
+	grantPrincipal(t, f, "agent:claude", kernel.Principal{Roles: []string{"intake"}})
+	r, err := f.NewStory("agent:claude", inboxStory(t, "Given a, when b, then c."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, a, attempts := assessmentOf(t, f, r.ID, "high", "split it")
+	if err := f.RecordAssessment(s, r.ID, a, attempts); err != nil {
+		t.Fatal(err)
+	}
+	reduced := Reduce(mustState(t, f))
+	if !reduced.Reduced() || reduced.Events != nil {
+		t.Fatalf("the state was not reduced")
+	}
+	if got := reduced.Raiser(r.ID); got != "claude" {
+		t.Fatalf("raiser on a reduced state %q", got)
+	}
+	if as := reduced.Assessments(r.ID); len(as) != 1 || as[0].Level != "high" || as[0].Moment != kernel.MomentRaise {
+		t.Fatalf("assessments on a reduced state: %+v", as)
+	}
+}

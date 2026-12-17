@@ -14,6 +14,9 @@ FORMAT
     satelle hub token add PRINCIPAL | rm ID | ls   # person owner, one per machine
     satelle hub seed URL --token-file FILE [--ca FILE]  # deployment secret; retires the local writer
     satelle hub seed URL [--ca FILE]           # sign-in hub awaiting its owner: the login credential, no token files
+    satelle hub seed URL --check [--ca FILE]   # report every precondition of the seed, with the repair; changes nothing
+    satelle hub seed URL --replace-blank       # the bound owner seeds over a hub whose ledger holds only its init events
+    satelle hub unseed --restore               # the hub retires the factory (hub.retired), then the local writer returns
     satelle hub init URL [--ca FILE]           # sign-in hub awaiting its owner, no local ledger: start it blank
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
@@ -43,6 +46,22 @@ and init answers 503 awaiting owner, and login stores the credential without joi
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is
 no seed token.
 
+Before a seed, satelle hub seed URL --check reports each precondition (SPEC 22.1) as met, NOT MET or advisory,
+with its repair: the hub's protocol, commands and features; where it keeps the ledger and blobs; whether it awaits
+its owner, holds a blank ledger or holds work; serve stopped and drained; no live lease, no candidate between merge
+and land, no queued gate run and an empty outbox; chain and store integrity; the owner, driver and agent
+principals; the applied revision on origin; the seed size against 1 GiB; that .satelle/runtime.local.bak is
+Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. A hub claimed blank
+with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
+blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
+accepts the seed (with a blob bucket, its blobs go to the bucket, indexed under the seeded factory) and records
+hub.seeded naming the archived head. Any other event, or any blob already at the hub, refuses it with 409 naming it; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
+.satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
+hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
+later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined
+replica in runtime/unseeded-replica and removes hub.local.toml. Without an answer nothing local changes; run it
+again. Once the hub has retired the factory to one host, a restore on any other host is refused.
+
 A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
 satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs
 in at that page in any browser, enters the code and approves. A person approves only their own principal (no
@@ -55,6 +74,18 @@ the principal and roles on the ledger and prints a one-time code (valid 7 days, 
 entering the code at <base>/invite; the code never travels in a URL. One account binds to one principal per
 factory; a code for an account or principal already bound is refused (409) and stays unspent. satelle hub
 members rm PRINCIPAL removes a binding and revokes its grants at once; the principal stays on the ledger.
+
+Only the hub writes. A joined checkout sends every write to the hub over /v1, and the local store refuses a
+write beside a replica, or where hub.local.toml names a hub ("joined replica"). The replica is a verified copy:
+rewriting its events or snapshot, even with recomputed hashes, changes nothing at the hub, and the next pull
+finds the chain, or the hub's integrity digest at the same head, differs and quarantines the replica; commands
+are refused until a person runs satelle pull --reset. satelle-dev keeps the ledger in Postgres: only satelle-dev
+holds the database role, it reads SATELLE_DEV_DATABASE_URL from its environment alone, and no /v1 reply, log
+line or error carries it. A local file hub is honoured, not enforced: state.json is as writable as the OS user's
+other files, and a rewrite with a recomputed integrity digest is accepted. satelle doctor says which applies:
+"transitions attributable, not enforced: the ledger is writable by the agents' OS user" while sessions run as the
+user that owns runtime/ (today, the user satelle serve runs as), and "transitions enforced" only with the hub
+elsewhere and sessions run as a separate OS user.
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive

@@ -20,15 +20,23 @@ Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclas
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
 introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
-From round two the prompt includes the last findings and rework diff. Satelle
-moves unchanged findings into a new story; if nothing remains the gate passes.
+From round two the prompt includes the last findings and rework diff. Unchanged
+findings are deferred; if nothing else remains the gate passes. A rejected story returns with them; a passed one
+raises one follow-up per finding once it lands (satelle help workflows).
 
 Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {prompt_file},
 {session} (a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}.
-Size rule: a {prompt} argument over 96 KiB (Linux refuses one argument over 128 KiB, and the review prompt embeds
-the diff) is not passed inline: Satelle writes the full prompt to a private file (mode 0600, beside the read-only
-checkout, removed when the session ends) and {prompt} becomes a short pointer naming that absolute path, telling
-the reviewer to read it completely, follow it exactly and print only the verdict. {prompt_file} always expands to
+Size rule: a {prompt} argument over the reviewer's max_arg_bytes (unset: 98,304 bytes on Linux, which refuses one
+argument of 128 KiB, and 24,576 bytes where no value is verified; the review prompt embeds the diff), or an argv
+and environment over the host's ARG_MAX, is not passed inline: Satelle writes the full prompt to a private file
+(mode 0600, beside the read-only checkout, removed when the session ends) and {prompt} becomes a short pointer
+naming that absolute path, telling the reviewer to read it completely, follow it exactly and print only the
+verdict; the attempt's start records "prompt by file: N bytes over max_arg_bytes M". A launch over ARG_MAX even
+with the pointer, or a review prompt over the reviewer's max_prompt_bytes, is never launched and never cut: the
+reviewer is passed over (an attempt with cause size, naming the total, the limit and
+the three largest parts, cooling nothing) and the roster moves to its next legal entry. Every attempt records its
+start: the bytes of each part (constitution, skill, story, findings, diff, rest), the total and the bytes of the
+argv with the environment. {prompt_file} always expands to
 that file's path, for a harness that takes a file (with it and no {prompt}, nothing goes to stdin). The recorded
 prompt evidence is always the full prompt, never the pointer. A smaller {prompt} is passed inline, byte for byte. Return
 the verdict on stdout only. A verdict file beside the checkout is tampering and waits without a retry. A malformed
@@ -51,7 +59,7 @@ as does its agent.selected. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts. A wait that repeats
 unchanged (same gate, cause and reset, no new vote) is retried but recorded once, and serve's log line names the
 cause and reason. When every reviewer tried failed to exec for a reason a retry will not change (argument list too
-long, executable not found or not executable), serve records it once and holds the item with obligation launch and
+long, executable not found or not executable, or a start over max_prompt_bytes), serve records it once and holds the item with obligation launch and
 the reason (satelle status, satelle show, tui); it resumes when the applied policy, the satelle binary or the
 agent's executable changes, or when a person runs satelle unpark ITEM.
 

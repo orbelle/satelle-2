@@ -82,6 +82,8 @@ and the harness shims. Members carry no workflows, skills or ledger.
     max_risk = "medium"                      # highest effective risk this agent may take
     max_parallel = 4
     launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
+    max_arg_bytes = 98304                    # largest {prompt} argument; unset: the host's built-in value
+    max_prompt_bytes = 400000                # largest start this agent takes; unset: no limit
     [agents.gemini]
     harness = "agy"
     model = "pro"
@@ -128,6 +130,32 @@ station, task, the effective risk, risk_from (the source that set it: station, s
 never a silent fallback to another family. A pinned agent stands, with the effective risk recorded; one whose
 max_risk is below it is a wait with that reason. The session is named item-epoch so the operator can find it with hc.
 Backups, unavailability patterns, cooldowns and probes are in SPEC 22.3.
+
+Start limits. A start is every byte a launch delivers: the constitution, the principles the skill names, the
+skill, the story, a rework's findings, a resume's log tail and the rest (a reviewer's start counts the diff as
+its own part). max_arg_bytes and max_prompt_bytes are positive integers; validate errors at
+agents.NAME.max_arg_bytes or agents.NAME.max_prompt_bytes on zero, a negative or a non-integer value. Unset,
+max_arg_bytes is the host's built-in value: 98,304 bytes on Linux (three quarters of MAX_ARG_STRLEN 131,072,
+measured 2026-12-16) and 24,576 bytes on an OS with no verified value (macOS and Windows today: under Windows'
+32,767-character command line); unset, max_prompt_bytes sets no limit. The built-in table holds only verified
+values, each with its source: Linux MAX_ARG_STRLEN 131,072 (measured) and grok's --system-prompt-file 512 KiB
+(documented). A {prompt} argument over max_arg_bytes, or an argv and environment over the host's ARG_MAX (a
+quarter of RLIMIT_STACK on Linux; unverified elsewhere, so not checked), sends the full start to the prompt file
+and {prompt} becomes the pointer ("prompt by file: N bytes over max_arg_bytes M"); a launch that is over ARG_MAX
+even with the pointer is not launched. A start over an agent's max_prompt_bytes is never launched and never cut:
+a performer is dropped for the item ("start N bytes over max_prompt_bytes M" in agent.selected) and selection
+goes on; a reviewer is passed over (its attempt recorded with cause size, cooling nothing) and the roster moves
+on. With no agent left the item holds with obligation launch, naming each agent, the total, the limit and the
+three largest parts; satelle unpark or a change to the applied policy releases it. agent.selected, session.launch
+and every review attempt record start: parts, total, exec (the bytes of the expanded argv with the environment)
+and delivery. Validate errors, at the member's constitution, when an agent that would receive a member's
+constitutions (a performer of a station or an entry of a roster that member's workflows use) has a
+max_prompt_bytes below the factory's and the member's constitution plus the largest skill and its principles it
+takes there, and advises tight-start when that leaves under a quarter of max_prompt_bytes (satelle advisory
+accept). satelle doctor --agents lists each agent's limits (declared, built-in or unverified default), the
+largest start it would take now (a performer's at a station it performs, a reviewer's at a review station with a
+current presentation) with its parts and headroom, warns under 10% headroom and fails a start that
+would be refused.
 
 Principals are not in any tracked file. The hub holds them, and a person sets them with satelle principal add
 (person, OS user, roles; agent principals with roles such as developer, planner, intake, reviewer and screener; one
@@ -430,12 +458,20 @@ a hand-ordered file is reordered on install, content kept. Rule text names the e
 entries go in permissions.deny and hard_deny; "unless a station names it" entries go in soft_deny. Uninstall removes
 only manifest-matched entries. Per harness:
 
-| Harness | Generated | Where | Without equivalent |
-|---|---|---|---|
-| Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | interactive sessions outside Satelle do not see autoMode |
-| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | refuses hooks and unsandboxed(...) |
-| Cursor | allow/deny in .cursor/cli.json if verified | repo | none until verified |
-| Grok, pi | none | none | pre-action hook refuses the never-list |
+Generated only for a harness the applied policy requires (an agent's harness or [orchestrator] harness; amended
+2026-12-17, sto_f73d337c); what was generated for one no longer required is removed by manifest.
+
+| Harness | Generated | Where | Orchestrator | Without equivalent |
+|---|---|---|---|---|
+| Claude Code | permissions allow/deny; autoMode inline | repo .claude/settings.json; --settings | runtime/harness/<policy>/claude-orchestrator.json, started by satelle orchestrate with claude --settings FILE --permission-mode auto | interactive sessions outside Satelle do not see autoMode |
+| agy | permissions allow/deny, command(bin args) | workspace file if agy has one (unverified), else doctor reports user-level only | not built (harness-03) | refuses hooks and unsandboxed(...) |
+| Cursor | allow/deny in .cursor/cli.json if verified | repo | not built (harness-04) | none until verified |
+| Grok | none | none | not built (harness-03) | pre-action hook refuses the never-list |
+| pi | none | none | not built (harness-04) | pre-action hook refuses the never-list |
+
+The orchestrator file's autoMode environment, allow, soft_deny and hard_deny each start with "$defaults"; [orchestrator]
+allow and soft_deny in satelle.toml are appended after the generated entries, in order, within the 8 KB prose bound;
+its hard_deny and permissions.deny equal the worker file's (kernel.NeverDeny and kernel.NeverProse).
 
 doctor, per station command: render sample argv; verdict pass, would-prompt, blocked or unverified, with the
 deciding rule (deny wins; allowed and denied is an error); reach check (hash of rules visible to an outside session);
@@ -900,7 +936,7 @@ a freeze.
     replica/           replica, outbox, quarantine
     policy/            TOML at a Git revision; packs/<name>/ embedded
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
-    gitx/ gate/ hook/ driver/ tui/          satelle only
+    gitx/ gate/ hook/ driver/ tui/ migrate/  satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
     server/integrations/          satelle-dev only: the integration mechanism (tables, deliveries, outbox, processor; SPEC 24)
     server/integrations/github/   satelle-dev only: the GitHub App (JWT, installation tokens, webhook, install and link)

@@ -175,7 +175,7 @@ func TestUnparkAC2RunsTheStartGatesOnTheCurrentRevision(t *testing.T) {
 	if it := stationOf(t, f, id); !it.ParkedInInbox() {
 		t.Fatalf("a revision of a parked story placed it: %+v", it)
 	}
-	if _, err := stdout(t, func() error { return parkCommand(false, []string{id}, g) }); err != nil {
+	if _, err := stdout(t, func() error { return parkCommand("unpark", []string{id}, g) }); err != nil {
 		t.Fatal(err)
 	}
 	if it := stationOf(t, f, id); it.Station != "code" {

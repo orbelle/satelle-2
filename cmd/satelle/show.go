@@ -236,13 +236,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 			Session: l.Session, Live: l.Until > now.UnixMilli()}
 	}
 	if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-		v.Waiting = w.Cause
-		if w.Gate != "" {
-			v.Waiting = w.Gate + ": " + w.Cause
-		}
-		if w.Reset != "" {
-			v.Waiting += " until " + w.Reset
-		}
+		v.Waiting = w.Reason()
 	}
 	if h := it.Hold; h != nil {
 		v.Hold = &showHold{Station: h.Station, Obligation: h.Obligation, Reason: frame.HoldReason(h), Role: h.Role,

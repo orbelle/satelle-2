@@ -8,6 +8,18 @@ station presents when its work is done; its gates decide: pass follows next, a r
 findings, and after rounds rejections the item faults and holds (Jidoka). A hold is a state of the item, not a
 station. Any process can be a workflow: code delivery, a docs review, a deployment promotion.
 
+Review findings and follow-ups: from round two a review finding in code the rework left unchanged (scope
+unchanged) is deferred, not blocking. A review that rejects returns the story with every finding, deferred ones
+included, so the story fixes them in its own rework and no follow-up is raised. A hold names only the gates that
+failed. When a review station's gates pass and the story moves on, Satelle records what that pass deferred
+(review.deferred, empty when nothing was), with each finding's gates and reviewers, a reused verdict's
+included. Only a station's latest such record counts: a story that passes the station again after a return, a
+re-presentation or a resume replaces it. When the story lands (a release train's landing or a land station)
+Satelle raises one follow-up story per distinct finding (rubric ID and FILE:LINE) across those records, on the
+parent's workflow and member, from the landed revision and naming every gate and reviewer that reported it
+(review.follow-up). A story cancelled before it lands, or on a workflow that never lands, raises none; its
+review.deferred records stay on its record.
+
 FORMAT
 
     name, kind, prefix, version, start     identity: file name = name; prefix is 3 lowercase letters (IDs prefix_<8 hex>)
@@ -38,8 +50,21 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       performer placeholders: {prompt} {prompt_file} {settings} {session} {dir} {context} {log} {model} {item} {epoch}
       reviewer/judge placeholders: {prompt} {prompt_file} {session} {settings} only (validate rejects unexpanded placeholders)
       {prompt_file} is the path of a 0600 file holding the full prompt (a performer's is its {context} file); a
-      {prompt} argument over 96 KiB becomes a short pointer to that file (read it completely, follow it exactly)
+      {prompt} argument over max_arg_bytes, or an argv and environment over the host's ARG_MAX, becomes a short
+      pointer to that file (read it completely, follow it exactly), recorded as "prompt by file: N bytes over
+      max_arg_bytes M"; over ARG_MAX even with the pointer, nothing is launched
       cost (low|medium|high), suited_to = [task types], max_risk, max_parallel, read_only, launcher
+      max_arg_bytes = 98304 (positive integer; unset: the host's built-in value, 98,304 bytes on Linux and
+      24,576 bytes where no value is verified, macOS and Windows today), max_prompt_bytes = 400000 (positive
+      integer; unset: no limit). A start over max_prompt_bytes is never launched and never cut: the agent is
+      dropped for that item ("start N bytes over max_prompt_bytes M" in agent.selected) and selection goes on;
+      with no agent left the item holds with obligation launch, naming each agent, the total, the limit and the
+      three largest parts, until satelle unpark or a change to the applied policy. The whole start goes to the
+      context file, measured by part (constitution, principles, skill, story, findings, resume, rest), and
+      agent.selected and session.launch record the parts, the total and the bytes of the argv with the
+      environment. Validate errors when an agent's max_prompt_bytes is below the constitutions it receives
+      plus its largest skill and principles, and advises tight-start under a quarter left. satelle doctor
+      --agents lists the limits, the largest open start (performed or reviewed) and its headroom (warning under 10%)
     [launchers] default = "hc", fallback = "headless", hc = { start = [..., "{launch}"], alive = [probe argv] }
       a launcher's start command wraps the agent's launch ("{launch}"); with alive, start returns at once
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
@@ -258,7 +283,14 @@ train step. The executable is the file serve was started from, compared by its c
 repository, member, station or build command. Before re-executing, serve verifies the replacement: a regular,
 executable, non-empty file whose "satelle version" answers as Satelle 2. A missing, non-executable, truncated or
 failing replacement is logged once, serve keeps running its current build, and that same file content is not tried
-again until the file on disk changes. A verified replacement: serve stops sweeping, waits for the in-flight train
+again until the file on disk changes. A verified replacement whose content differs from the running build must
+also accept the applied policy: serve runs it as "satelle validate --rev APPLIED --json" in the control checkout
+(plain validate and its exit status for a build without --json) and compares its errors with its own. One the
+running build does not report holds the reload: serve keeps running its current build, logs "reload: held" with
+the diagnostic, records the hold in .satelle/runtime/driver.json (reload_hold), and satelle status shows RELOAD
+HELD under the driver line with the build, the applied revision and the diagnostic. The same build is not tried
+again until the file on disk or the applied policy changes; a policy migrated so the build accepts it, or a build
+that accepts it, clears the hold. A verified and accepted replacement: serve stops sweeping, waits for the in-flight train
 pass, local reviews and session starts to settle (live performer sessions keep running, none is stopped), renews
 the leases of the sessions it supervises, writes them to .satelle/runtime/driver-handover.json, logs the reload and
 calls exec with its original argv and environment. The process ID stays the same, so the sessions remain its

@@ -284,10 +284,10 @@ func trialSeal(s *State) bool {
 		Jidoka, Requests *struct{} `json:",omitempty"`
 	}
 	old := struct {
-		*State
+		*stateFields
 		Policy   trialPolicy
 		Accepted map[string]Acceptance `json:",omitempty"`
-	}{&c, trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
+	}{(*stateFields)(&c), trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
 	_, head := ledger.Head(s.Events)
 	return s.Integrity == snapshotDigest(head, old)
 }
@@ -423,14 +423,18 @@ func ReadSnapshot(dir string) (*State, error) {
 		return nil, err
 	}
 	defer file.Close()
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	var s State
-	if err := dec.Decode(&s); err != nil {
+	b, err := io.ReadAll(file)
+	if err != nil {
 		return nil, fmt.Errorf("state.json: %w", err)
 	}
-	if dec.Decode(new(any)) != io.EOF {
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema}
+	}
+	var s State
+	if err := s.decode(b); errors.Is(err, errTrailingData) {
 		return nil, errors.New("state.json: trailing data")
+	} else if err != nil {
+		return nil, fmt.Errorf("state.json: %w", err)
 	}
 	s.obsDir = filepath.Join(dir, "observations")
 	return &s, nil
@@ -563,6 +567,9 @@ func validateState(s *State) error {
 
 // Lock a stable inode, not the state file (which is atomically replaced).
 func (f *Factory) locked(create bool, fn func() error) error {
+	if err := refuseJoined(f.Dir); err != nil {
+		return err
+	}
 	return lockDir(f.Dir, create, fn)
 }
 
@@ -579,6 +586,13 @@ func lockDir(dir string, create bool, fn func() error) error {
 	if err := hostfs.Lock(lock); err != nil {
 		return err
 	}
+	held, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	if named, err := os.Stat(filepath.Join(dir, "lock")); err != nil || !os.SameFile(held, named) {
+		return errors.New("the ledger was moved while this command waited for its lock; run it again")
+	}
 	return fn()
 }
 
@@ -586,6 +600,11 @@ func lockDir(dir string, create bool, fn func() error) error {
 // (see transact). The file store holds its lock for the whole transaction.
 func (f *Factory) update(fn func(*State) error) error {
 	store := f.ledger()
+	if fs, ok := store.(*FileStore); ok {
+		if err := refuseJoined(fs.Dir); err != nil {
+			return err
+		}
+	}
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
 	}

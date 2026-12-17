@@ -59,6 +59,7 @@ type StoryGit struct {
 	// Presented is the revision satelle done presented at a station, until
 	// the gates of that station take it (stage 5).
 	Presented *Presentation `json:",omitempty"`
+	Origin    uint64        `json:",omitempty"`
 }
 
 // Presentation is a revision presented by satelle done: the revision, at
@@ -583,6 +584,7 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))
 		p.Seq = s.Sequence
 		it.Git.Presented = &p
+		it.Git.Origin = p.Seq
 		return nil
 	})
 	return p, err

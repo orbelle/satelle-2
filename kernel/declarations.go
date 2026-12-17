@@ -110,12 +110,14 @@ func (p Process) declarations() Diagnostics {
 		}
 	}
 	out = append(out, p.diagnosePool()...)
+	out = append(out, p.diagnoseByteLimits()...)
 	out = append(out, p.diagnoseRiskRules()...)
 	out = append(out, p.diagnoseUnavailable()...)
 	out = append(out, p.diagnoseBackups()...)
 	out = append(out, p.Driver.diagnoseGitIdentity()...)
 	out = append(out, p.Driver.diagnoseApplyWait()...)
 	out = append(out, p.diagnoseDriverReload()...)
+	out = append(out, p.OrchestratorDiagnostics()...)
 	for _, name := range names(p.Rosters) {
 		for i, agent := range p.Rosters[name] {
 			if _, ok := p.Agents[agent]; !ok {
@@ -126,6 +128,7 @@ func (p Process) declarations() Diagnostics {
 	for _, name := range names(p.Gates) {
 		out = append(out, p.diagnoseGate("gates."+name, p.Gates[name])...)
 	}
+	out = append(out, p.diagnoseCapacities()...)
 	if len(p.Policies) == 0 {
 		out = append(out, warning(requestFile, "policies", "no-andon: no request policy", "agents cannot ask for a decision and may guess", "declare a request policy in requests.toml"))
 	}
@@ -274,6 +277,16 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 			out = append(out, diagnostic(gateFile, loc+".resource", fmt.Sprintf("invalid resource %q", g.Resource), "the check cannot name its host slot", "use a non-blank name without path separators, such as go-test"))
 		}
 	}
+	if g.Capacity != nil {
+		switch {
+		case g.Kind != "check" || g.Builtin != "" || g.Command == "":
+			out = append(out, diagnostic(gateFile, loc+".capacity", "capacity on a gate that takes no slot", "only command checks queue on a check slot, so the capacity would admit nothing", "remove capacity, or set it on a command check that names a resource"))
+		case g.Resource == "":
+			out = append(out, diagnostic(gateFile, loc+".capacity", "capacity without a resource", "the default host check slot admits one run, so the capacity would be ignored", "name the slot with resource = \"NAME\" beside capacity, such as resource = \"go-test\""))
+		case *g.Capacity < 1 || *g.Capacity > MaxCapacity:
+			out = append(out, diagnostic(gateFile, loc+".capacity", fmt.Sprintf("capacity %d is out of range", *g.Capacity), "the resource cannot size its host slots", fmt.Sprintf("use a capacity from 1 to %d", MaxCapacity)))
+		}
+	}
 	if g.Kind != "check" && (g.Command != "" || g.Builtin != "") || g.Builtin != "fields" && (len(g.Fields) != 0 || g.Shape) {
 		out = append(out, diagnostic(gateFile, loc, "check fields conflict with the gate kind or builtin", "part of the declared obligation would be ignored", "use command or builtin only on checks, and fields only on the fields builtin"))
 	}
@@ -314,6 +327,31 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 		}
 	default:
 		out = append(out, diagnostic(gateFile, loc+".kind", fmt.Sprintf("unknown gate kind %q", g.Kind), "the gate cannot run", "use check, judge, assess, approval or word"))
+	}
+	return out
+}
+
+// diagnoseCapacities reports gates that name one resource with different
+// capacities (none declared counts as one): the resource's slots would be
+// sized by whichever gate ran first.
+func (p Process) diagnoseCapacities() Diagnostics {
+	first := map[string]string{}
+	var out Diagnostics
+	for _, name := range names(p.Gates) {
+		g := p.Gates[name]
+		if g.Resource == "" || g.Kind != "check" || g.Builtin != "" {
+			continue
+		}
+		other, ok := first[g.Resource]
+		if !ok {
+			first[g.Resource] = name
+			continue
+		}
+		if o := p.Gates[other]; o.Slots() != g.Slots() {
+			out = append(out, diagnostic(gateFile, "gates."+name+".capacity",
+				fmt.Sprintf("gates %s and %s name resource %q with different capacities (%d and %d)", other, name, g.Resource, o.Slots(), g.Slots()),
+				"the resource's slots would be sized by whichever gate ran first", "declare the same capacity on every gate that names the resource"))
+		}
 	}
 	return out
 }

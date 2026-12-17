@@ -17,7 +17,8 @@ func writePolicy(t *testing.T, c *claudeRepo, origin string) {
 	t.Helper()
 	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"" + origin + "\"\n[members.self.commands]\ntest = \"go test ./...\"\n" +
 		"[members.app]\norigin = \"git@example.com:me/app.git\"\n[members.app.commands]\ntest = \"npm test\"\n"
-	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": staleHarnessFlow} {
+	agents := "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n"
+	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": staleHarnessFlow, ".satelle/agents.toml": agents} {
 		writeFile(t, filepath.Join(c.root, p), body)
 	}
 }
@@ -33,7 +34,7 @@ func TestAC4FirstApplyWritesNoTrackedHarnessFileAndNamesTheProcessStoryRoute(t *
 		before[f] = []byte(readText(t, filepath.Join(c.root, f)))
 	}
 	writePolicy(t, c, "git@example.com:me/demo.git")
-	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+	c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows", ".satelle/agents.toml")
 	c.git("commit", "-q", "-m", "policy")
 	rev := c.git("rev-parse", "HEAD")
 	out := c.satelle(nil, "policy", "apply", "main")
@@ -59,6 +60,12 @@ func TestAC4FirstApplyWritesNoTrackedHarnessFileAndNamesTheProcessStoryRoute(t *
 	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "harness", rev, "claude-settings.json")); err != nil {
 		t.Fatalf("AC4: apply must still write the ignored launch settings: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "harness", rev, "claude-orchestrator.json")); err != nil {
+		t.Fatalf("AC4: apply must write the orchestrator settings of the applied revision: %v", err)
+	}
+	if !strings.Contains(out, "wrote the orchestrator settings") {
+		t.Fatalf("AC4: apply does not say it wrote the orchestrator settings: %s", out)
+	}
 }
 
 func TestAC5TrackedHarnessFilesAreByteIdenticalOnTwoHosts(t *testing.T) {
@@ -70,7 +77,7 @@ func TestAC5TrackedHarnessFilesAreByteIdenticalOnTwoHosts(t *testing.T) {
 		buildSatelle(t, pinned)
 		writePolicy(t, c, "git@example.com:me/demo.git")
 		c.git("remote", "add", "origin", remote)
-		c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows")
+		c.git("add", "-f", ".satelle/satelle.toml", ".satelle/workflows", ".satelle/agents.toml")
 		c.git("commit", "-q", "-m", "policy")
 		c.satelle(nil, "policy", "apply", "main")
 		c.satelle(nil, "install", "--harness", "claude", "--binary", pinned)

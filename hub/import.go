@@ -49,6 +49,12 @@ func EmptyVolume(dir, secret string, next Server) (http.Handler, error) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(reply)
 		}
+		if r.Method == "GET" && r.URL.Path == InfoPath {
+			reply.Info = next.info(nil, "")
+			reply.Info.Features = append(reply.Info.Features, FeatureSeed)
+			send(200, "")
+			return
+		}
 		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {
 			send(401, "invalid hub token")
 			return
@@ -95,7 +101,7 @@ func empty(dir string, signIn bool) error {
 		return err
 	}
 	for _, e := range entries {
-		if e.IsDir() && (e.Name() == "lost+found" || strings.HasPrefix(e.Name(), ".incoming-seed-") || signIn && e.Name() == AuthDir) {
+		if e.IsDir() && (e.Name() == "lost+found" || strings.HasPrefix(e.Name(), ".incoming-seed-") || strings.HasPrefix(e.Name(), ArchivedPrefix) || signIn && e.Name() == AuthDir) {
 			continue
 		}
 		return errors.New("seed requires an empty volume")
@@ -125,6 +131,17 @@ func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, err
 		return zero, err
 	}
 	defer os.RemoveAll(tmp)
+	state, err := unpackSeed(tmp, sum, body, rules)
+	if err != nil {
+		return zero, err
+	}
+	if err := publish(dir, tmp); err != nil {
+		return zero, err
+	}
+	return At(state), nil
+}
+
+func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.State, error) {
 	hash := sha256.New()
 	stream := io.TeeReader(body, hash)
 	tr := tar.NewReader(stream)
@@ -134,55 +151,55 @@ func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, err
 			break
 		}
 		if err != nil {
-			return zero, err
+			return nil, err
 		}
 		limit := seedLimit(h.Name)
 		if h.Typeflag != tar.TypeReg || limit == 0 || h.Size > limit {
-			return zero, errors.New("invalid seed entry")
+			return nil, errors.New("invalid seed entry")
 		}
 		if rules.signIn() && !rules.TokenFiles && strings.HasPrefix(h.Name, "tokens/") {
-			return zero, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-dev with --token-files to import them")
+			return nil, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-dev with --token-files to import them")
 		}
 		path := filepath.Join(tmp, h.Name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return zero, err
+			return nil, err
 		}
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
-			return zero, err
+			return nil, err
 		}
 		digest := sha256.New()
 		_, err = io.Copy(io.MultiWriter(file, digest), tr)
 		if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-			return zero, err
+			return nil, err
 		}
 		if strings.HasPrefix(h.Name, "blobs/") && fmt.Sprintf("%x", digest.Sum(nil)) != filepath.Base(path) {
-			return zero, errors.New("corrupt seed blob")
+			return nil, errors.New("corrupt seed blob")
 		}
 	}
 	if n, err := io.Copy(io.Discard, stream); err != nil || n != 0 || fmt.Sprintf("sha256:%x", hash.Sum(nil)) != sum {
-		return zero, errors.New("seed digest mismatch")
+		return nil, errors.New("seed digest mismatch")
 	}
 	state, err := factory.ReadSnapshot(tmp)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	if err := factory.VerifyReplica(state); err != nil {
-		return zero, err
+		return nil, err
 	}
 	if !state.Blank {
-		return zero, errors.New("not a kernel ledger")
+		return nil, errors.New("not a kernel ledger")
 	}
 	tokens, err := os.ReadDir(filepath.Join(tmp, "tokens"))
 	if err != nil && !(rules.signIn() && errors.Is(err, os.ErrNotExist)) {
-		return zero, err
+		return nil, err
 	}
 	owner := false
 	for _, t := range tokens {
 		b, err := os.ReadFile(filepath.Join(tmp, "tokens", t.Name()))
 		p, ok := state.Authority[string(b)]
 		if err != nil || !ok {
-			return zero, errors.New("invalid seed principal")
+			return nil, errors.New("invalid seed principal")
 		}
 		if p.Person && kernel.Require(state.Authority, string(b), "owner") == nil {
 			owner = true
@@ -190,15 +207,12 @@ func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, err
 	}
 	if rules.signIn() {
 		if !isOwner(state.Authority, rules.Owner) {
-			return zero, fmt.Errorf("the seeded ledger does not hold the pending owner %q as a person with role owner", rules.Owner)
+			return nil, fmt.Errorf("the seeded ledger does not hold the pending owner %q as a person with role owner", rules.Owner)
 		}
 	} else if !owner {
-		return zero, errors.New("no owner token in seed")
+		return nil, errors.New("no owner token in seed")
 	}
-	if err := publish(dir, tmp); err != nil {
-		return zero, err
-	}
-	return At(state), nil
+	return state, nil
 }
 
 // isOwner reports whether principal is a person with role owner.

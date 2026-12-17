@@ -41,6 +41,9 @@ type Server struct {
 	// watchInterval.
 	Changes    func() <-chan struct{}
 	CheckBlobs bool
+	Features   []string
+	Storage    Storage
+	Blank      *BlankSeed
 }
 
 var ErrBlobStore = blobstore.ErrUnavailable
@@ -78,6 +81,17 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		enc := json.NewEncoder(w)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(rep)
+	}
+	if r.URL.Path == InfoPath && r.Method == "GET" && len(r.Header.Values("Authorization")) == 0 {
+		s, err := watchOf(h.Factory, h.Changes).current()
+		if err != nil {
+			respond(503, err.Error())
+			return
+		}
+		rep.Info = h.info(s, "")
+		rep.Info.Detail = ""
+		respond(200, "")
+		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 {
@@ -119,13 +133,25 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rep.Position, rep.Principal = At(s), actor
+	rep.Position, rep.Integrity, rep.Principal = At(s), s.Integrity, actor
 	w.Header().Set("Satelle-Hub", s.HubID)
 	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
 		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
 		return
 	}
+	if retired, ok := factory.HostedRetired(s); ok && r.Method != "GET" {
+		respond(http.StatusGone, fmt.Sprintf("%v: it went back to host %s", factory.ErrHostedRetired, retired.Host))
+		return
+	}
 	switch {
+	case r.URL.Path == InfoPath && r.Method == "GET":
+		rep.Info = h.info(s, h.boundOwner())
+		rep.Info.Credential = credential
+	case strings.HasPrefix(r.URL.Path, ReplaceBlankPath) && r.Method == "POST":
+		if status, message := h.replaceBlank(w, r, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
 		rep.State = s
 	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
@@ -177,7 +203,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return
 				}
-				rep.Position = At(s)
+				rep.Position, rep.Integrity = At(s), s.Integrity
 			}
 		}
 		if after > s.Sequence {
@@ -218,6 +244,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, fmt.Sprintf("principal %q is not a person: story revise needs a person's sign-in with role intake or operator", actor))
 			return
 		}
+		if c.Op == OpHubRetire && credential != KindPerson && credential != CredentialTokenFile {
+			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
+			return
+		}
 		f := *h.Factory
 		f.Guard = func(current *factory.State) error {
 			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
@@ -242,9 +272,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return errors.New("unknown principal")
 			}
 			switch c.Op {
-			case "policy.apply", factory.OpApplyCancel:
+			case "policy.apply":
+				if err := current.MayApply(actor, c.Item); err != nil {
+					return fmt.Errorf("remote policy apply: %w", err)
+				}
+			case factory.OpApplyCancel:
 				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
-					return errors.New("remote policy apply requires a person with role owner")
+					return errors.New("remote policy apply --cancel requires a person with role owner")
 				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
@@ -307,7 +341,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, err.Error())
 			return
 		}
-		rep.Position, rep.Result = At(s), &result
+		rep.Position, rep.Integrity, rep.Result = At(s), s.Integrity, &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
 		store := h.Factory.BlobStore()

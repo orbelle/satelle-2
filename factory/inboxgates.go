@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -186,7 +187,7 @@ func (s *State) returnInbox(actor string, it *Item, workflow string, findings []
 		held := map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds, "revision": it.InboxRevision(),
 			"sha256": it.SourceDigest, "workflow": workflow, "station": flow.Start}
 		it.Hold = &Hold{Obligation: InboxRounds, Evidence: mustJSON(held),
-			Recovery: fmt.Sprintf("satelle resume %s --why REASON (a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
+			Recovery: fmt.Sprintf("satelle resume %s --why REASON (role orchestrator, or a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
 		s.record("satelle", OpHold, it.ID, "", it.Hold.Evidence)
 	}
 	return false
@@ -196,13 +197,18 @@ var resumeInboxRoles = []string{"operator", "owner"}
 
 func (s *State) resumeInbox(actor string, it *Item, why string) error {
 	p, ok := s.Authority[actor]
+	orchestrated := s.orchestrates(actor, "resume", it.ID, false)
 	switch {
+	case orchestrated == nil:
+	case ok && p.Person && hasAnyRole(p.Roles, resumeInboxRoles):
 	case actor == "" || !ok:
-		return fmt.Errorf("%w: principal %q is not declared; resuming a story held in the inbox needs a person with role operator or owner", ErrResume, actor)
+		return fmt.Errorf("%w: principal %q is not declared; resuming a story held in the inbox needs role orchestrator or a person with role operator or owner", ErrResume, actor)
+	case slices.Contains(p.Roles, OrchestratorRole):
+		return fmt.Errorf("%w: %w", ErrResume, orchestrated)
 	case !p.Person:
-		return fmt.Errorf("%w: principal %q is not a person; resume is a person's act (role operator or owner)", ErrResume, actor)
-	case !hasAnyRole(p.Roles, resumeInboxRoles):
-		return fmt.Errorf("%w: principal %q lacks role operator or owner, which resuming a story held in the inbox needs", ErrResume, actor)
+		return fmt.Errorf("%w: principal %q is not a person and lacks role orchestrator; resuming a story held in the inbox needs role orchestrator or a person with role operator or owner", ErrResume, actor)
+	default:
+		return fmt.Errorf("%w: principal %q lacks role orchestrator, operator or owner, which resuming a story held in the inbox needs", ErrResume, actor)
 	}
 	ev := map[string]any{"hold": it.Hold.Obligation, "cause": ResumeRounds, "person": actor, "why": why, "evidence": it.Hold.Evidence, "inbox": true}
 	if s.Policy != nil {

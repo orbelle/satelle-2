@@ -344,13 +344,6 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 	return f.applyPolicy(actor, ApplyRequest{Branch: branch}, load, false)
 }
 
-// ApplyFromStation applies the revision an item's land station recorded.
-// The item must be active at a station whose action is apply, and rev must
-// be the sha the land station recorded. Until the driver performs that
-// station, a person with role owner may apply with no lease (epoch 0).
-// Anyone else must hold the item's live lease at epoch. The apply and the
-// move off that station are one transaction, so the same item cannot apply
-// again.
 func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
@@ -358,12 +351,6 @@ func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch stri
 	return f.applyPolicy(actor, ApplyRequest{Via: item, Epoch: epoch, Branch: branch}, load, false)
 }
 
-// RecordLanding records the revision a land station merged and moves the
-// item onto the following apply station. A lease, when there is one, stays
-// at the same epoch. Until the driver performs this station, a person with
-// role owner may land with no lease. rev is the merge sha, a commit id.
-// The caller (cmd/) has already required that rev contain the reviewed
-// revision; the ledger stays Git-free and records the sha it is given.
 func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
 	if !commitShape.MatchString(rev) {
 		return fmt.Errorf("a landing records a commit ID, got %q", rev)
@@ -373,7 +360,10 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
 		}
 		var it *Item
-		if requirePerson(s.Authority, actor, "owner", "landing") == nil {
+		if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+			if err := s.orchestrates(actor, "landing", id, false); err != nil {
+				return err
+			}
 			it = s.Items[id]
 			if it == nil || it.Kind == "" {
 				return fmt.Errorf("no kernel item %s", id)
@@ -394,12 +384,17 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
 			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
 		}
+		if epoch == 0 {
+			if err := s.MayLand(actor, id); err != nil {
+				return err
+			}
+		}
 		landedAt := it.Station
 		s.record(actor, "item.land", it.ID, landedAt, mustJSON(map[string]any{"revision": rev}))
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 
@@ -433,12 +428,14 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				}
 			}
 			if it == nil || !active(it) || !ok || st.Action != "apply" {
-				return fmt.Errorf("%s is not an active item at a station whose action is apply", via)
+				return fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", via, OwnerRole)
 			}
-			// The owner performs an agent-less apply station until the driver
-			// does. A lease holder (the driver, later) still matches epoch.
-			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil && !fromPending {
-				if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+			if !fromPending {
+				if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+					if err := s.MayApply(actor, via); err != nil {
+						return err
+					}
+				} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
 					return err
 				}
 			}
@@ -512,6 +509,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
+				c.Waits = s.ApplyBlockers()
 				rep.Pending = &c
 				return errUnchanged
 			}
@@ -529,22 +527,30 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return err
 		}
 		if fromPending {
-			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
 				waits = true
 				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
 			}
-		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
-			if !req.WhenClear && via == "" {
+		} else if !req.WhenClear && via == "" {
+			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-			c := *s.recordPending(actor, rev, control, via, tree, blockers, f.now())
+		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
+			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
 			rep.Pending = &c
 			return nil
 		}
 		members := map[string]string{}
+		var origins map[string]string
 		var routes map[string]map[string]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if o := StripUserinfo(m.Origin); o != "" {
+				if origins == nil {
+					origins = map[string]string{}
+				}
+				origins[name] = o
+			}
 			if len(m.Workflows) != 0 {
 				if routes == nil {
 					routes = map[string]map[string]string{}
@@ -564,7 +570,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window

@@ -65,7 +65,21 @@ type Runtime struct {
 	Reexec bool `json:"reexec,omitempty"`
 	// Rollback, when set, says why a binary upgrade's rollback is best
 	// effort on this host (RollbackGuard); satelle doctor reports it.
-	Rollback string `json:"rollback,omitempty"`
+	Rollback   string      `json:"rollback,omitempty"`
+	ReloadHold *ReloadHold `json:"reload_hold,omitempty"`
+}
+
+type ReloadHold struct {
+	Path       string `json:"path"`
+	Digest     string `json:"digest"`
+	Revision   string `json:"revision"`
+	Diagnostic string `json:"diagnostic"`
+	Since      string `json:"since"`
+}
+
+func (h *ReloadHold) Describe() string {
+	return fmt.Sprintf("reload held since %s: the build %.12s at %s rejects the applied policy %.12s, so serve keeps running its current build: %s",
+		h.Since, h.Digest, h.Path, h.Revision, h.Diagnostic)
 }
 
 // RuntimeFile is the driver's runtime record in the control repository.
@@ -156,6 +170,22 @@ type Reloader struct {
 	// while the executable's content is that build (logged once).
 	refused       string
 	refusedLogged bool
+	Admit         func(path, revision string) error
+	OnHold        func(*ReloadHold)
+	revision      string
+	held          *ReloadHold
+}
+
+func (r *Reloader) Held() *ReloadHold { return r.held }
+
+func (r *Reloader) setHold(h *ReloadHold) {
+	if h == nil && r.held == nil {
+		return
+	}
+	r.held = h
+	if r.OnHold != nil {
+		r.OnHold(h)
+	}
 }
 
 // refuse keeps the build digest out of re-execution until the executable's
@@ -256,8 +286,12 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 		why = r.requested
 	}
 	if why == "" {
+		if err == nil && digest == r.digest {
+			r.setHold(nil)
+		}
 		return nil
 	}
+	key += " " + r.revision
 	if key == r.failed {
 		return nil // already logged; tried again once the file changes
 	}
@@ -268,6 +302,16 @@ func (r *Reloader) due(drv kernel.Driver, log func(string, ...any)) *reload {
 		r.failed = key
 		log("reload: not re-executing (%s): the replacement %s fails verification: %v; serve keeps running its current build %.12s", why, r.Path, err, r.digest)
 		return nil
+	}
+	if digest != r.digest && r.Admit != nil && r.revision != "" {
+		if err := r.Admit(r.Path, r.revision); err != nil {
+			r.failed = key
+			r.setHold(&ReloadHold{Path: r.Path, Digest: digest, Revision: r.revision, Diagnostic: err.Error(), Since: time.Now().UTC().Format(time.RFC3339)})
+			log("reload: held: not re-executing (%s): the replacement %s rejects the applied policy %.12s: %v; serve keeps running its current build %.12s until the build or the applied policy changes",
+				why, r.Path, r.revision, err, r.digest)
+			return nil
+		}
+		r.setHold(nil)
 	}
 	return &reload{why: why, digest: digest, key: key, health: drv.HealthWindow()}
 }
@@ -591,6 +635,32 @@ func (d *Driver) recordRuntime(reexec bool) {
 	}
 }
 
+func (d *Driver) recordReloadHold(h *ReloadHold) {
+	if d.Control == "" {
+		return
+	}
+	r, err := ReadRuntime(d.Control)
+	if err != nil || r.PID != os.Getpid() {
+		return
+	}
+	r.ReloadHold = h
+	if err := writeJSON(RuntimeFile(d.Control), r); err != nil {
+		d.logf("driver runtime record: %v", err)
+	}
+}
+
+func (d *Driver) appliedRevision() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.revision
+}
+
+func (d *Driver) setAppliedRevision(rev string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.revision = rev
+}
+
 // driverSettings is the [driver] table of the policy the last sweep applied.
 func (d *Driver) driverSettings() (kernel.Driver, bool) {
 	d.mu.Lock()
@@ -642,7 +712,7 @@ func (d *Driver) mayReexec() bool {
 	why := ""
 	if d.window() != nil {
 		why = "this build's health window is in progress"
-	} else if err := d.reach(); err != nil {
+	} else if err := d.reach(); err != nil && !errors.As(err, new(*factory.NewerSchemaError)) {
 		why = "the hub is unreachable (" + err.Error() + ")"
 	}
 	d.mu.Lock()
