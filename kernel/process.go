@@ -35,7 +35,8 @@ type Repository struct {
 	Driver Driver
 	// Flow is the [flow] table: the factory's limit on open work. Nil (no
 	// table) sets no limit; the kernel holds no default for it.
-	Flow *FlowSettings `json:",omitempty"`
+	Flow       *FlowSettings                `json:",omitempty"`
+	Principals map[string]DeclaredPrincipal `json:",omitempty"`
 }
 
 // FlowSettings is the [flow] table of satelle.toml.

@@ -128,7 +128,8 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe string
+	Probe      string
+	HostChecks func() []string
 }
 
 // Launch is a launched session's identity.
@@ -648,6 +649,11 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+		}
+	}
+	if full && h.HostChecks != nil {
+		for _, failed := range h.HostChecks() {
+			line("%s", failed)
 		}
 	}
 	if full {

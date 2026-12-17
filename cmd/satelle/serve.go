@@ -62,6 +62,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if *drain {
 		return drainServe(dir)
 	}
+	if err := serveBlockers(control, dir); err != nil {
+		return err
+	}
 	// One serve runs per factory per host: a second one (in a terminal, by
 	// an agent, beside a unit) stops here, before its first sweep.
 	claim, err := claimServe(dir)

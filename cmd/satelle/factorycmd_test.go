@@ -249,7 +249,7 @@ func TestInitInAFreshCloneOfAFactory(t *testing.T) {
 	}
 	msg := err.Error()
 	// sto_441fb15e AC2: both paths by name, joining the hub and the first host.
-	for _, want := range []string{"existing factory", "new host", "satelle login URL", "satelle hub join", "satelle factory setup", "Join the existing hub", "First host", "satelle init --first-ledger"} {
+	for _, want := range []string{"existing factory", "new host", "satelle login URL", "satelle hub join", "satelle factory setup", "Set this host up instead", "grants the declared [principals]", "satelle init --first-ledger"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message lacks %q: %s", want, msg)
 		}
@@ -302,7 +302,7 @@ func TestFactoryCommandsDocumented(t *testing.T) {
 	if !ok {
 		t.Fatal("no commands topic")
 	}
-	for _, want := range []string{"satelle factory doctor [--json] [--root DIR]", "satelle factory setup [--clone] [--root DIR]",
+	for _, want := range []string{"satelle factory doctor [--json] [--root DIR]", "satelle factory setup [--no-clone] [--root DIR]",
 		"host, os, arch, version, commit", "check, subject, status, detail, fix", "init creates a new factory"} {
 		if !strings.Contains(topic.Body, want) {
 			t.Errorf("satelle help commands lacks %q", want)
@@ -319,7 +319,7 @@ func TestFactoryCommandsDocumented(t *testing.T) {
 	}
 	section := doc[start:]
 	at := 0
-	for _, step := range []string{"git clone", "satelle login URL", "satelle factory setup --clone", "satelle login URL --device --as PRINCIPAL", "satelle service install", "satelle factory doctor"} {
+	for _, step := range []string{"git clone", "satelle login URL", "satelle factory setup", "satelle login URL --device --as PRINCIPAL", "satelle service install", "satelle factory doctor", "Host check failed", "repair: satelle factory\nsetup"} {
 		i := strings.Index(section[at:], step)
 		if i < 0 {
 			t.Fatalf("the runbook lacks %q after position %d", step, at)
