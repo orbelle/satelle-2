@@ -5,12 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"text/tabwriter"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -76,28 +78,26 @@ type directReader struct {
 }
 
 func directHub(ctx context.Context, url, path, actor string) (*directReader, string, error) {
-	var bearer string
+	var c *hub.Client
 	if path == "" {
-		cred, err := hub.SignedIn(url, actor)
-		if err != nil {
+		var err error
+		if c, _, err = hub.SignInClient(url, actor, ""); err != nil {
 			if errors.Is(err, hub.ErrNotSignedIn) {
 				return nil, "", fmt.Errorf("%w; sign in with satelle login %s or pass --token-file", err, hub.HubURL(url))
 			}
 			return nil, "", err
 		}
-		bearer = cred.AccessToken
 	} else {
 		token, err := os.ReadFile(path)
 		if err != nil {
 			return nil, "", err
 		}
-		bearer = strings.TrimSpace(string(token))
-	}
-	c, err := hub.NewClient(url, bearer)
-	if err != nil {
-		return nil, "", err
+		if c, err = hub.NewClient(url, strings.TrimSpace(string(token))); err != nil {
+			return nil, "", err
+		}
 	}
 	d := &directReader{ctx: ctx, client: c, principal: actor}
+	var err error
 	d.first, err = d.Snapshot()
 	return d, d.principal, err
 }
@@ -127,7 +127,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--token-file FILE] [--ca FILE] | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--token-file FILE] [--ca FILE] | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -310,11 +310,66 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 			fmt.Println(t.ID, t.Principal)
 		}
 		return nil
+	case "grants":
+		return grantsCommand(ctx, args[1:], g)
 	case "serve":
 		return serveHub(ctx, args[1:], g.dir)
 	default:
 		return errors.New(hubUsage)
 	}
+}
+
+// grantsCommand is hub grants ls and hub grants rm ID (SPEC 17.3): the
+// sign-in grants of this checkout's hub. The hub decides: an owner lists
+// and revokes any grant of the factory, another person only their own, and
+// an agent or lease credential gets 403.
+func grantsCommand(ctx context.Context, args []string, g globals) error {
+	if len(args) == 0 || args[0] == "ls" && len(args) != 1 || args[0] == "rm" && len(args) != 2 || args[0] != "ls" && args[0] != "rm" {
+		return errors.New("usage: satelle hub grants ls | satelle hub grants rm ID")
+	}
+	dir, err := runtimeDir(g)
+	if err != nil {
+		return err
+	}
+	c, _, err := replica.Client(dir)
+	if err != nil {
+		return refused(err)
+	}
+	if args[0] == "rm" {
+		gr, err := c.RevokeGrant(ctx, args[1])
+		if err != nil {
+			return refused(err)
+		}
+		fmt.Printf("revoked grant %s (%s, %s)\n", gr.ID, gr.Principal, gr.Kind)
+		return nil
+	}
+	grants, err := c.ListGrants(ctx)
+	if err != nil {
+		return refused(err)
+	}
+	printGrants(os.Stdout, grants)
+	return nil
+}
+
+func printGrants(w io.Writer, grants []hub.GrantInfo) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tPRINCIPAL\tKIND\tHOST\tCREATED\tLAST USED")
+	stamp := func(t time.Time) string {
+		if t.IsZero() {
+			return "-"
+		}
+		return t.UTC().Format(time.RFC3339)
+	}
+	dash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	for _, gr := range grants {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", gr.ID, dash(gr.Principal), gr.Kind, dash(gr.Host), stamp(gr.Created), stamp(gr.LastUsed))
+	}
+	tw.Flush()
 }
 
 // seedSignedIn is hub seed URL without --token-file (SPEC 17.3): it seeds a
@@ -341,20 +396,19 @@ func seedSignedIn(ctx context.Context, url, ca, dir string) error {
 	if err != nil {
 		return refused(err)
 	}
-	cred, err := hub.SignedIn(url, actor)
-	if err != nil {
+	client, cred, err := hub.SignInClient(url, actor, ca)
+	if errors.Is(err, hub.ErrNotSignedIn) {
 		return refused(fmt.Errorf("%w; sign in first: satelle login %s (or seed a token-file hub with --token-file)", err, hub.HubURL(url)))
 	}
-	client, err := hub.NewClientCA(url, cred.AccessToken, ca)
 	if err != nil {
-		return err
+		return refused(err)
 	}
 	pos, err := client.SeedSignedIn(ctx, f, actor)
 	if err != nil {
 		return refused(err)
 	}
 	fmt.Printf("seeded %s at %d %s; local writer retired\n", pos.Hub, pos.Head.Seq, pos.Head.Hash)
-	if err := replica.JoinLogin(ctx, runtime, url, cred.AccessToken, ca); err != nil {
+	if err := replica.JoinLogin(ctx, runtime, url, cred.Principal, ca); err != nil {
 		return fmt.Errorf("seeded, but joining this checkout failed (retry with satelle login %s): %w", hub.HubURL(url), err)
 	}
 	return printSync(runtime)
@@ -384,20 +438,19 @@ func hubInit(ctx context.Context, url, ca string) error {
 	if err := checkJoinPaths(runtime); err != nil {
 		return err
 	}
-	cred, err := hub.SignedIn(url, "")
-	if err != nil {
+	client, cred, err := hub.SignInClient(url, "", ca)
+	if errors.Is(err, hub.ErrNotSignedIn) {
 		return refused(fmt.Errorf("%w; sign in first: satelle login %s", err, hub.HubURL(url)))
 	}
-	client, err := hub.NewClientCA(url, cred.AccessToken, ca)
 	if err != nil {
-		return err
+		return refused(err)
 	}
 	rep, err := client.Init(ctx, filepath.Base(filepath.Dir(project)))
 	if err != nil {
 		return refused(err)
 	}
 	fmt.Printf("initialised %s at %d %s; owner %s\n", rep.Hub, rep.Head.Seq, rep.Head.Hash, rep.Principal)
-	if err := replica.JoinLogin(ctx, runtime, url, cred.AccessToken, ca); err != nil {
+	if err := replica.JoinLogin(ctx, runtime, url, cred.Principal, ca); err != nil {
 		return fmt.Errorf("initialised, but joining this checkout failed (retry with satelle login %s): %w", hub.HubURL(url), err)
 	}
 	return printSync(runtime)

@@ -95,3 +95,22 @@ func TestABackupMustLeaveAReviewerOfAnotherFamily(t *testing.T) {
 		t.Fatalf("a backup in place keeps a reviewer: %q", why)
 	}
 }
+
+// AC1 (story sto_3074b2b2): a declared probe must name its program first;
+// an agent with a probe, or without one, is otherwise valid.
+func TestAProbeMustNameItsProgram(t *testing.T) {
+	p := Process{}
+	p.Agents = map[string]Agent{
+		"gemini": {Probe: []string{"agy", "-p", "Answer ok."}},
+		"blank":  {Probe: []string{" ", "-p"}},
+		"none":   {},
+	}
+	var got []string
+	for _, d := range p.diagnoseBackups() {
+		got = append(got, d.String())
+	}
+	all := strings.Join(got, "\n")
+	if len(got) != 1 || !strings.Contains(all, ".satelle/agents.toml:agents.blank.probe") || !strings.Contains(all, `agent "blank": probe names no program`) {
+		t.Fatalf("diagnostics:\n%s", all)
+	}
+}

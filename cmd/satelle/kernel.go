@@ -80,6 +80,12 @@ var Version = "2.0.0-dev"
 // stands in (a go build inside the repository records it).
 var Commit = ""
 
+// Build says what kind of build this binary is: "release" when the release
+// workflow built it (go run ./cmd/dist -release stamps -X main.Build=release),
+// "dev" for make build, go build and go run. A release binary is an installed
+// file: satelle install --harness pins it (installPin).
+var Build = "dev"
+
 // buildInfo is the build this binary runs: its version and commit.
 func buildInfo() driver.Build {
 	b := driver.Build{Version: Version, Commit: Commit}
@@ -106,7 +112,7 @@ func versionCommand([]string, globals) error {
 			line += " (modified)"
 		}
 	}
-	fmt.Println(line)
+	fmt.Println(line + " " + Build)
 	return nil
 }
 
@@ -195,7 +201,30 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+}
+
+// storyNewArgs reads story new's FILE|- and an optional --superseding ID
+// (or --superseding=ID), in either order.
+func storyNewArgs(args []string) (file, superseding string, ok bool) {
+	seen := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case (a == "--superseding" || a == "-superseding") && i+1 < len(args) && !seen:
+			i++
+			superseding, seen = args[i], true
+		case strings.HasPrefix(a, "--superseding=") && !seen:
+			superseding, seen = strings.TrimPrefix(a, "--superseding="), true
+		case (a == "-" || !strings.HasPrefix(a, "-")) && file == "":
+			file = a
+		default:
+			return "", "", false
+		}
+	}
+	if seen && strings.TrimSpace(superseding) == "" {
+		return "", "", false
+	}
+	return file, strings.TrimSpace(superseding), file != ""
 }
 
 func storyCommand(ctx context.Context, args []string, g globals) error {
@@ -216,14 +245,15 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 	case "cancel":
 		return storyCancel(args[1:], g)
 	case "new":
-		if len(args) != 2 {
+		file, superseding, ok := storyNewArgs(args[1:])
+		if !ok {
 			return storyUsage()
 		}
 		dir, project, err := ledgerPaths(g.dir)
 		if err != nil {
 			return err
 		}
-		return storyNew(ctx, dir, project, g.actor, args[1])
+		return storyNew(ctx, dir, project, g.actor, file, superseding)
 	case "done":
 		flags := flag.NewFlagSet("story done", flag.ContinueOnError)
 		revision := flags.String("revision", "", "the landed commit")

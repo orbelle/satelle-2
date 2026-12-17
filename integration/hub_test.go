@@ -60,6 +60,7 @@ func TestHubCLI(t *testing.T) {
 		t.Fatal(code, msg)
 	}
 	id := strings.TrimSpace(c.run(a, true, "+++\ntitle='A to B'\n+++\n## Intent\nShare the story", "story", "new", "-"))
+	joinedStoryIDs(t, c, a, id)
 	c.expect(0, b, "sync")
 	if out := c.expect(0, b, "story", "list"); !strings.Contains(out, id) || !strings.Contains(out, "A to B") {
 		t.Fatal(out)
@@ -158,6 +159,48 @@ func TestHubCLI(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(b, ".satelle", "runtime", "outbox.jsonl"))
 	if err != nil || !strings.Contains(string(data), "session.seen") || strings.Contains(string(data), "story.new") {
 		t.Fatal(string(data), err)
+	}
+}
+
+// joinedStoryIDs checks story new's id rules on a joined replica, where the
+// hub answers over HTTP (sto_a87bea94): an id the ledger lacks or of
+// another kind exits 1 with the minted message, nothing recorded; the id of
+// a raised story exits 2 naming it.
+func joinedStoryIDs(t *testing.T, c *cli, dir, raised string) {
+	t.Helper()
+	absent := "sto_b1a7c301"
+	if raised == absent {
+		absent = "sto_b1a7c302"
+	}
+	// The list without the replica's age notice, which differs per run.
+	list := func() string {
+		var rows []string
+		for _, line := range strings.Split(c.expect(0, dir, "story", "list"), "\n") {
+			if !strings.HasPrefix(line, "satelle:") {
+				rows = append(rows, line)
+			}
+		}
+		return strings.Join(rows, "\n")
+	}
+	before := list()
+	for _, chosen := range []string{absent, "xyz_b1a7c301", "sto_B1A7C301"} {
+		text := "+++\nid = \"" + chosen + "\"\ntitle = \"Chosen " + chosen + "\"\n+++\n## Intent\nchosen\n"
+		path := writeTemp(t, text)
+		out := c.expect(1, dir, "story", "new", path)
+		if !strings.Contains(out, "ids are minted by Satelle") || !strings.Contains(out, "remove the id line") {
+			t.Fatalf("AC2/AC4 joined %q: %s", chosen, out)
+		}
+		if mustRead(t, path) != text {
+			t.Fatalf("AC2/AC4 joined %q: file edited", chosen)
+		}
+	}
+	again := writeTemp(t, "+++\nid = \""+raised+"\"\ntitle = \"Another\"\n+++\n## Intent\nanother\n")
+	if out := c.expect(2, dir, "story", "new", again); !strings.Contains(out, "already raised") || !strings.Contains(out, raised) {
+		t.Fatalf("AC3 joined: %s", out)
+	}
+	c.expect(0, dir, "sync")
+	if after := list(); after != before {
+		t.Fatalf("AC2/AC3/AC4 joined: a refused story was recorded:\n%s\n%s", before, after)
 	}
 }
 

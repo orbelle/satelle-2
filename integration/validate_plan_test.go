@@ -17,6 +17,7 @@ import (
 // without a map, a changed workflow without a higher version), and it
 // writes nothing.
 func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	repo := filepath.Join(testutil.TempDir(t), "app")
 	if err := os.Mkdir(repo, 0o700); err != nil {
