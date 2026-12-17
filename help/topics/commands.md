@@ -197,6 +197,9 @@ Setup
                                                    file keeping the old one as NAME.prev, print both versions; any failure
                                                    changes nothing and exits non-zero naming the cause
     satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
+                                                   update, version and help never open the ledger; every other
+                                                   command refuses a ledger a newer satelle wrote (exit 2), naming
+                                                   this build's version and the repair, satelle update
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy

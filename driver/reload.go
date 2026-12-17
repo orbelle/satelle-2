@@ -712,7 +712,7 @@ func (d *Driver) mayReexec() bool {
 	why := ""
 	if d.window() != nil {
 		why = "this build's health window is in progress"
-	} else if err := d.reach(); err != nil && !errors.As(err, new(*factory.NewerSchemaError)) {
+	} else if err := d.reach(); err != nil && !factory.IsNewerLedger(err) {
 		why = "the hub is unreachable (" + err.Error() + ")"
 	}
 	d.mu.Lock()

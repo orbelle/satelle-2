@@ -93,6 +93,10 @@ func run(ctx context.Context) error {
 		}
 		*server = *hubURL
 	}
+	if op == "update" || op == "version" || op == "help" {
+		_, err := kernelCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
+		return err
+	}
 	if op == "hub" || op == "sync" || op == "pull" {
 		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
 	}
@@ -427,6 +431,10 @@ func run(ctx context.Context) error {
 	}
 }
 
+func newerLedger() string {
+	return fmt.Sprintf("this factory's ledger was written by a newer satelle than this one (%s); update it with: satelle update", Version)
+}
+
 func main() {
 	factory.SQLiteRuntimes = true
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -435,6 +443,11 @@ func main() {
 		var status exitStatus
 		if errors.As(err, &status) { // the command printed its own report
 			os.Exit(int(status))
+		}
+		if factory.IsNewerLedger(err) {
+			fmt.Fprintln(os.Stderr, "satelle: refused:", newerLedger())
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
 		fmt.Fprintln(os.Stderr, "satelle:", err)
 		if errors.Is(err, errAgentStopped) || errors.Is(err, errRefused) {
