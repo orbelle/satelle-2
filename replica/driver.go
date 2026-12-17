@@ -205,6 +205,11 @@ func (s *Store) DropPendingApply(seq uint64, why string) error {
 	return err
 }
 
+func (s *Store) RecordStoryFileRemoved(id, path string) error {
+	_, err := s.driveItem(hub.OpStoryFileRemoved, id, hub.Act{Path: path})
+	return err
+}
+
 func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, error) {
 	if s.Local != nil {
 		return s.local().ApplyPending(load)

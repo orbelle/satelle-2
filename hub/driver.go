@@ -34,13 +34,14 @@ const (
 	OpReconcile          = "item.reconcile"
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
+	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpDispatchedLaunch   = factory.OpLaunch
 	OpDispatchedRunState = factory.OpRunState
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop}
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved}
 
 type Act struct {
 	Station     string                  `json:"station,omitempty"`
@@ -65,6 +66,7 @@ type Act struct {
 	Seq         uint64                  `json:"seq,omitempty"`
 	Limit       time.Duration           `json:"limit,omitempty"`
 	Pre         *factory.Precondition   `json:"pre,omitempty"`
+	Path        string                  `json:"path,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -184,6 +186,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		r.Wrote, err = f.RecordApplyOverdue(a.Seq, a.Limit, a.Cause)
 	case OpApplyDrop:
 		err = f.DropPendingApply(a.Seq, a.Cause)
+	case OpStoryFileRemoved:
+		err = f.RecordStoryFileRemoved(id, a.Path)
 	case OpDispatchedLaunch:
 		if a.Run == nil {
 			return r, fmt.Errorf("%s: missing run", c.Op)
@@ -225,7 +229,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	return nil
 }
 
-func (c Command) Blobs() []string {
+func (c Command) actBlobs() []string {
 	if c.Act == nil {
 		return nil
 	}

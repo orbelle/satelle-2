@@ -651,6 +651,7 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 | driver.rebase, driver.rebase-conflict | pre, rebase or conflict | RecordRebaseAt, RecordRebaseConflictAt |
 | item.reconcile | pre, reconcile | RecordReconcileAt |
 | policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |
+| story.file.removed | path | RecordStoryFileRemoved |
 
 pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
 digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose

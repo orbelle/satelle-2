@@ -18,7 +18,7 @@ func PreconditionOf(before *State, id string) Precondition {
 	if before == nil {
 		return Precondition{}
 	}
-	p := Precondition{Hub: before.HubID, Item: ItemDigest(before.Items[id]), Authority: digestJSON(before.Authority)}
+	p := Precondition{Hub: before.HubID, Item: PreconditionItemDigest(before.Items[id]), Authority: digestJSON(before.Authority)}
 	if before.Policy != nil {
 		p.Policy = before.Policy.Revision
 	}
@@ -31,7 +31,7 @@ func PreconditionOf(before *State, id string) Precondition {
 	return p
 }
 
-func ItemDigest(it *Item) string {
+func PreconditionItemDigest(it *Item) string {
 	if it == nil {
 		return ""
 	}

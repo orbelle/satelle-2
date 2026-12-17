@@ -11,7 +11,7 @@ func TestAC5PreconditionCarriesTheValuesTheCheckCompares(t *testing.T) {
 		"sto_1": {ID: "sto_1", Epoch: 3, Station: "code", Git: &StoryGit{Presented: &Presentation{Revision: "r1"}}},
 	}}
 	pre := PreconditionOf(s, "sto_1")
-	if pre.Hub != "hub" || pre.Policy != "p1" || pre.Epoch != 3 || pre.Presented != "r1" || pre.Item != ItemDigest(s.Items["sto_1"]) {
+	if pre.Hub != "hub" || pre.Policy != "p1" || pre.Epoch != 3 || pre.Presented != "r1" || pre.Item != PreconditionItemDigest(s.Items["sto_1"]) {
 		t.Fatalf("precondition: %+v", pre)
 	}
 	if err := pre.Check(s, "sto_1"); err != nil {

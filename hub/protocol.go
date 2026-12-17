@@ -141,6 +141,11 @@ func (c Command) Blobs() []string {
 			add(r.Output)
 		}
 	}
+	for _, sum := range c.actBlobs() {
+		if !slices.Contains(out, sum) {
+			out = append(out, sum)
+		}
+	}
 	return out
 }
 

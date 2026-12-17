@@ -38,4 +38,5 @@ type Ledger interface {
 	ApplyPending(load factory.PolicySource) (factory.ApplyReport, error)
 	DropPendingApply(seq uint64, why string) error
 	RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error)
+	RecordStoryFileRemoved(id, path string) error
 }
