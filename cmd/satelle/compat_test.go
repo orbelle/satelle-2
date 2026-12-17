@@ -58,6 +58,45 @@ func packControl(t *testing.T, pack string) (string, string) {
 	return control, gitIn(t, control, "rev-parse", "HEAD")
 }
 
+const unbuiltDelivery = `name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 1
+start = "backlog"
+
+[stations]
+backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "plan" }
+plan = { role = "developer", agent = "claude", skill = "coder", outputs = ["plan"], next = "code" }
+unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "pr" }
+pr = { action = "rebase", command = "pr", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
+approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
+approved = { wait = "candidate", next = "done" }
+done = { terminal = true }
+
+[stations.code]
+role = "developer"
+agent = "claude"
+skill = "coder"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**"]
+commands = ["test", "vet"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "unit"
+`
+
+func invalidControl(t *testing.T) (string, string) {
+	t.Helper()
+	control, _ := packControl(t, "jidoka-delivery")
+	if err := os.WriteFile(filepath.Join(control, ".satelle", "workflows", "delivery.toml"), []byte(unbuiltDelivery), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, control, "commit", "-q", "-am", "unbuilt stations")
+	return control, gitIn(t, control, "rev-parse", "HEAD")
+}
+
 func fakeCandidate(t *testing.T, script string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "satelle")
@@ -170,7 +209,7 @@ func TestAC3TheServeAdmissionRefusesABuildThatRejectsTheAppliedPolicy(t *testing
 }
 
 func TestAC4StatusSaysTheAppliedPolicyIsInvalidOnItsFirstLines(t *testing.T) {
-	control, rev := packControl(t, "jidoka-delivery")
+	control, rev := invalidControl(t)
 	s := &factory.State{Items: map[string]*factory.Item{}, Policy: &factory.AppliedPolicy{Revision: rev, Branch: "main"}}
 	fr, err := monitorFrame(s, filepath.Join(control, ".satelle"), "")
 	if err != nil {
@@ -203,7 +242,7 @@ func TestAC4StatusSaysTheAppliedPolicyIsInvalidOnItsFirstLines(t *testing.T) {
 }
 
 func TestAC4FactoryDoctorSaysTheAppliedPolicyIsInvalidOnItsFirstLines(t *testing.T) {
-	control, rev := packControl(t, "jidoka-delivery")
+	control, rev := invalidControl(t)
 	_, ds, err := validationChecks(control, rev, nil, nil)
 	if err != nil {
 		t.Fatal(err)

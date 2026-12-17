@@ -1,14 +1,13 @@
 name = "delivery"
 kind = "story"
 prefix = "sto"
-version = 1
+version = 2
 start = "backlog"
 
 [stations]
-backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "plan" }
-plan = { role = "planner", agent = "claude", skill = "plan", outputs = ["plan"], next = "code" }
-unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "pr" }
-pr = { action = "rebase", command = "pr", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
+backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "code" }
+unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "update" }
+update = { action = "rebase", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
 approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
 approved = { wait = "candidate", next = "done" }
 done = { terminal = true }
@@ -25,3 +24,6 @@ gates = ["scope"]
 return = "code"
 rounds = 3
 next = "unit"
+
+[migrate.from.1]
+stations = { plan = "backlog", pr = "update" }

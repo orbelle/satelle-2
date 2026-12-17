@@ -17,7 +17,6 @@ type packCopy struct{ pack, file, why string }
 var packCopies = []packCopy{
 	{"jidoka-delivery", "kinds/story.toml", "the story shape (jidoka-delivery pack)"},
 	{"jidoka-delivery", "gates.toml", "the gates (jidoka-delivery and kaikaku packs)"},
-	{"jidoka-delivery", "skills/plan.md", "skill (jidoka-delivery pack)"},
 	{"jidoka-delivery", "skills/coder.md", "skill (jidoka-delivery pack)"},
 	{"jidoka-delivery", "skills/code-review.md", "skill (jidoka-delivery pack)"},
 	{"jidoka-delivery", "principles/jidoka.md", "principle (jidoka-delivery pack)"},

@@ -382,7 +382,7 @@ STATUS IN THIS BUILD (station types not built yet)
 
 - Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
 - Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
-- action = "rebase" with command = "..." (e.g. jidoka-delivery's pr station): opening or updating a pull request
+- action = "rebase" with command = "..." (e.g. command = "pr"): opening or updating a pull request
   is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
   release train's select station takes the items waiting at the station it names.
