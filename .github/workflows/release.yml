@@ -1,27 +1,53 @@
 name: Release
-# Publishes a Satelle 2 release, only when asked: a person or the release
-# station dispatches it on a commit of main (docs/RUN.md, Publish a release).
-# A push to main publishes nothing. It runs no test suite: the tests ran
-# locally and in the factory's gates before the commit reached main.
-#
-# go run ./cmd/dist -release reads satelle-hub.version from .version (plain
-# X.Y.Z), fails before building when tag vX.Y.Z already exists (the version
-# must be raised), builds satelle for linux and darwin, amd64 and arm64, with
-# the version, commit and "release" stamped, adds scripts/install.sh and
-# writes SHA256SUMS over every asset. The last step tags that commit and
-# publishes the release with those assets.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write # create the tag and the release
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Find a passing regression run on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu -o pipefail
+          go run ./cmd/regression passed -commit "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
+  regression:
+    needs: verify
+    if: needs.verify.outputs.passed != 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    uses: ./.github/workflows/regression.yml
+
   release:
+    needs: [verify, regression]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.passed == 'true' || needs.regression.result == 'success') }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

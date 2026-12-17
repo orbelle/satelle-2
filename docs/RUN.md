@@ -49,21 +49,53 @@ releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
 Releases are published only on request: a person or the release station
 dispatches the `Release` workflow (`.github/workflows/release.yml`) on a
 commit of main, for example `gh workflow run release.yml --ref main`. A push
-to main publishes nothing, and the workflow runs no test suite (the tests run
-locally and in the factory's gates first).
+to main publishes nothing. A release publishes only a commit the full
+regression suite passed on (see [Where the full suite runs](#where-the-full-suite-runs)).
 
 1. Raise `satelle-hub.version` in `.version` to the new plain `X.Y.Z` on main.
-2. Dispatch the workflow. It runs `go run ./cmd/dist -release`, which fails
+2. Dispatch the workflow. It first looks for a passing `Regression` run on
+   that exact commit (`go run ./cmd/regression passed`). With none, it runs
+   the regression workflow on the commit first; if that run fails, the
+   release publishes nothing.
+3. It runs `go run ./cmd/dist -release`, which fails
    before building when `.version` is not `X.Y.Z` or tag `vX.Y.Z` already
    exists (the version must be raised), then builds `satelle` for linux and
    darwin, amd64 and arm64, with the version, commit and `release` stamped,
    adds `install.sh` and writes `SHA256SUMS` over every asset.
-3. The workflow tags the commit `vX.Y.Z` and publishes the release, marked
+4. The workflow tags the commit `vX.Y.Z` and publishes the release, marked
    latest, with those assets.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
 publishes.
+
+## Where the full suite runs
+
+The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
+Postgres, the internal, integration and acceptance tests included) runs in
+the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
+the story path. Story gates and the release train do not run it: they run
+fast checks of the changed packages, and a regression is caught here instead.
+
+- It runs on main once a night, when dispatched
+  (`gh workflow run regression.yml --ref main`) and before a release
+  publishes (the `Release` workflow runs it on the commit it releases when no
+  passing run of that commit exists).
+- Postgres is a `postgres:17-alpine` service container, named to the tests
+  by `SATELLE_TEST_POSTGRES_URL`.
+- Each run records the commit it tested: in its title, its summary and its
+  `regression-<commit>` artifact, which also holds the `go test -json`
+  output.
+- A failing run opens the issue titled
+  `Regression: the full suite fails on main`, or updates it when it is
+  already open, listing the failing tests, the last commit a regression run
+  passed on and the merge commits on main since. A passing run closes it.
+  Raising a factory story from that issue is still done by hand. A run the
+  `Release` workflow makes counts for that release only: the last passing
+  commit is taken from the nightly and dispatched runs.
+
+`make check` runs the same suite locally (see
+[Checking a revision with make check](#checking-a-revision-with-make-check)).
 
 ## Finish the greeting example
 
