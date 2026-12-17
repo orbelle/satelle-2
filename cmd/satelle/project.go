@@ -255,6 +255,13 @@ type settings struct {
 	Members map[string]struct {
 		Origin string `toml:"origin"`
 	} `toml:"members"`
+	Stories struct {
+		KeepFiles *bool `toml:"keep_files"`
+	} `toml:"stories"`
+}
+
+func (s *settings) keepStoryFiles() bool {
+	return s.Stories.KeepFiles == nil || *s.Stories.KeepFiles
 }
 
 // readSettings returns nil when the project has no satelle.toml.

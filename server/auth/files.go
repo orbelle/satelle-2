@@ -13,7 +13,7 @@ import (
 )
 
 // fileSubdirs are the directories of a file store, one per kind of record.
-var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh"}
+var fileSubdirs = []string{"accounts", "bindings", "tokens", "sessions", "codes", "grants", "refresh", "invitations"}
 
 // files keeps the records as one JSON file each under dir (mode 0700
 // directories, files renamed into place), and device requests in memory.
@@ -430,4 +430,64 @@ func (m *memDevices) failures(key string) (failures, bool, error) {
 func (m *memDevices) putFailures(key string, f failures) error {
 	m.failed[key] = f
 	return nil
+}
+
+func (f *files) invitationPath(id string) string {
+	return filepath.Join(f.dir, "invitations", id+".json")
+}
+
+func (f *files) putInvitation(id string, inv Invitation) error {
+	return f.write(f.invitationPath(id), inv)
+}
+
+func (f *files) redeemInvitation(id, account string, now time.Time) (Binding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var inv Invitation
+	if err := read(f.invitationPath(id), &inv); errors.Is(err, os.ErrNotExist) {
+		return Binding{}, ErrInvitationInvalid
+	} else if err != nil {
+		return Binding{}, err
+	}
+	if !inv.Accepted.IsZero() || !now.Before(inv.Expires) {
+		return Binding{}, ErrInvitationInvalid
+	}
+	all, err := f.bindings()
+	if err != nil {
+		return Binding{}, err
+	}
+	for _, o := range all {
+		switch {
+		case o.Account == account:
+			return Binding{}, ErrAccountBound
+		case o.Principal == inv.Principal:
+			return Binding{}, ErrPrincipalBound
+		}
+	}
+	b := Binding{Account: account, Principal: inv.Principal, Created: now}
+	if err := f.write(filepath.Join(f.dir, "bindings", account+".json"), b); err != nil {
+		return Binding{}, err
+	}
+	inv.Accepted, inv.Account = now, account
+	return b, f.write(f.invitationPath(id), inv)
+}
+
+func (f *files) unbind(principal string) (Binding, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	all, err := f.bindings()
+	if err != nil {
+		return Binding{}, false, err
+	}
+	for _, b := range all {
+		if b.Principal != principal {
+			continue
+		}
+		err := os.Remove(filepath.Join(f.dir, "bindings", b.Account+".json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return Binding{}, false, nil
+		}
+		return b, err == nil, err
+	}
+	return Binding{}, false, nil
 }

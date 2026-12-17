@@ -191,7 +191,7 @@ func buildAdoptionPlan(sourceDir, stageDir string, source *State) (*AdoptionPlan
 		FromSchema:   source.Schema,
 		ToSchema:     Schema,
 	}))
-	migrated.Integrity = integrityOf(migrated)
+	sealInPlace(migrated, HeadOf(migrated.Events).Hash)
 	if err := validateState(migrated); err != nil {
 		issues = append(issues, AdoptionIssue{
 			Severity: "error",
