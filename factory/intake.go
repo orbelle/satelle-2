@@ -746,7 +746,7 @@ func markDone(s *State, actor string, it *Item, revision string) {
 // Stories lists the kernel stories in the order they were raised.
 func (s *State) Stories() []*Item {
 	raised := map[string]uint64{}
-	for _, r := range s.IndexByOperation("story.new") {
+	for _, r := range s.IndexByOperation("story.new", OpStoryImport) {
 		raised[r.Item] = r.Sequence
 	}
 	var out []*Item

@@ -157,6 +157,8 @@ var (
 		"ClassifyObservation":    {"bob", "obs", "fp"},
 		"CloseStory":             {"bob", "sto_00000000", commit, "landed"},
 		"NewStory":               {"bob", StoryFile{Title: "forged"}},
+		"ImportStory":            {"bob", Import{V1ID: "PRJ-1", Title: "forged", Member: "self", History: "sha256:" + hex64}},
+		"ImportStories":          {"bob", []Import{{V1ID: "PRJ-1", Title: "forged", Member: "self", History: "sha256:" + hex64}}},
 		"Observe":                {OpWouldRefuse, "sto_00000000", map[string]string{"why": "x", "harness": "claude"}, false},
 		"RecordDone":             {"bob", "sto_00000000", commit},
 		"RecordEscape":           {"bob", Escape{Scope: "all", Reason: "x", Until: "2099-01-01T00:00:00Z"}},

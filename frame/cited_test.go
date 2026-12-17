@@ -30,7 +30,7 @@ func digests(cs []frame.Citation) []string {
 
 func TestCitedOnlyByNamedFieldsOfKnownOperationsAC2(t *testing.T) {
 	result := factory.CheckResult{Gate: "review", Output: sum("out"), Command: sum("command is not a blob field"),
-		Reviews: []factory.ReviewAttempt{{Prompt: sum("p"), Context: sum("c"), Output: sum("o"), Session: sum("session")}},
+		Reviews:  []factory.ReviewAttempt{{Prompt: sum("p"), Context: sum("c"), Output: sum("o"), Session: sum("session")}},
 		Findings: []factory.Finding{{ID: "F1", Text: sum("finding text")}}}
 	step := factory.TrainStep{Step: factory.StepLanded, Evidence: sum("land"), Output: sum("conflict"), Why: sum("why"),
 		Results: []factory.CheckResult{{Gate: "it", Output: sum("it out"), Reviews: []factory.ReviewAttempt{{Prompt: sum("ip"), Context: sum("ic"), Output: sum("io")}}}}}

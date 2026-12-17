@@ -106,6 +106,7 @@ type Result struct {
 	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
 	Results     []factory.CheckResult       `json:"results,omitempty"`
 	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
+	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
 }
 
 type Command struct {
@@ -120,6 +121,7 @@ type Command struct {
 	// Expected is a precondition, never the source of identity.
 	Expected    string             `json:"expected,omitempty"`
 	Story       *factory.StoryFile `json:"story,omitempty"`
+	Imports     []factory.Import   `json:"imports,omitempty"`
 	Member      string             `json:"member,omitempty"`
 	Station     string             `json:"station,omitempty"`
 	Interactive bool               `json:"interactive,omitempty"`
@@ -163,6 +165,12 @@ func (c Command) Blobs() []string {
 	}
 	add(c.Tree)
 	add(c.Evidence)
+	for _, in := range c.Imports {
+		add(in.History)
+		for _, a := range in.Attachments {
+			add(a.SHA256)
+		}
+	}
 	if c.Train != nil {
 		add(c.Train.Evidence)
 		add(c.Train.Output)
@@ -201,6 +209,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		st := *c.Story
 		r.Result, err = f.NewStory(actor, st)
+	case factory.OpStoryImport:
+		r.Imported, err = f.ImportStories(actor, c.Imports)
 	case factory.OpStoryRevise:
 		if c.Story == nil {
 			return r, errors.New("missing story")

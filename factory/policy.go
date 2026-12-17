@@ -164,11 +164,18 @@ func (p *AppliedPolicy) runnable(member, workflow string) error {
 // from its kind's shape (AC1, AC2, ...); the event names each with a digest
 // of its text, so a finding or a test can cite the exact criterion.
 func (s *State) place(actor string, it *Item, workflow string) {
+	named := it.Criteria == nil
+	if named {
+		it.Criteria = Criteria(s.Policy.Shapes[it.Kind], it.Fields)
+	}
+	s.placeNaming(actor, it, workflow, named)
+}
+
+func (s *State) placeNaming(actor string, it *Item, workflow string, name bool) {
 	flow := s.Policy.Workflows[workflow]
 	it.Workflow, it.Station = workflow, flow.Start
 	placed := map[string]any{"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}
-	if it.Criteria == nil {
-		it.Criteria = Criteria(s.Policy.Shapes[it.Kind], it.Fields)
+	if name {
 		var named []map[string]string
 		for _, c := range it.Criteria {
 			named = append(named, map[string]string{"id": c.ID, "sha256": digest(c.Text)})

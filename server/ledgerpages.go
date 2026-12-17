@@ -149,6 +149,11 @@ func (p *factoryPages) item(w http.ResponseWriter, slug string, s *factory.State
 		p.unavailable(w, err)
 		return
 	}
+	if it.V1 != nil {
+		if data, err := p.hub.Factory.Blob(it.V1.History); err == nil {
+			_ = it.V1.Load(data)
+		}
+	}
 	seq, head := ledger.Head(s.Events)
 	v := web.ItemOf(slug, it, seq, head)
 	v.Inbox = p.inbox(slug, s, id, principal, b)

@@ -204,6 +204,14 @@ func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, er
 	return r.Result, err
 }
 
+func (s *Store) ImportStories(actor string, ins []factory.Import) ([]factory.ImportOutcome, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryImport, Imports: ins})
+	if err == nil && len(r.Imported) != len(ins) {
+		return nil, fmt.Errorf("the hub answered %d of %d 1.x items", len(r.Imported), len(ins))
+	}
+	return r.Imported, err
+}
+
 func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
 	if s.Local == nil && c.For == "" && actor != "" && (actor != s.Principal || c.Selection != "") {
 		actor, c.For = s.Principal, actor

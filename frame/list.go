@@ -240,7 +240,7 @@ func (x *Index) note(r factory.IndexRow) {
 		e = &entry{raisedBy: r.Actor, raised: millis(r.At)}
 		x.entries[r.Item] = e
 	}
-	if (r.Operation == "story.new" || r.Operation == "submit") && !e.named {
+	if (r.Operation == "story.new" || r.Operation == "submit" || r.Operation == factory.OpStoryImport) && !e.named {
 		e.raisedBy, e.raised, e.named = r.Actor, millis(r.At), true
 	}
 	e.seqs = append(e.seqs, r.Sequence)

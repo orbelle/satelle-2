@@ -267,6 +267,10 @@ Intake
                                                    holds, or with --raised of every raised story (one line each;
                                                    writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
+    satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]
+                                                   least role owner (a person) imports a 1.x project's stories, with
+                                                   their history, from a JSON Lines export into member M once
+                                                   (help stories)
     satelle story done ID --revision SHA           least role owner (a person) records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON
                                                    least role owner (a person) closes a parked or waiting story whose work reached

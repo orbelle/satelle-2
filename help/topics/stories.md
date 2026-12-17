@@ -190,6 +190,27 @@ criteria as the ledger item, and its content has the digest recorded when the st
 story's id, so story new refuses it as already raised. A path is raised once, even after its file is archived: story new refuses a new
 file at an archived path, naming the archived story; give a new story a new file name.
 
+IMPORTING FROM 1.x: the owner moves a 1.x project's stories, with their history, into the factory's ledger once,
+in the control checkout:
+
+    satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]
+
+FILE is a JSON Lines export of one 1.x project, one line per item: {"summary": {...}, "events": [...],
+"attachments": [...]}, as 1.x get_item returns them, each attachment with its body ("body", or
+"content_base64"). The import reads only FILE: it opens no connection to the 1.x server. It needs an applied
+policy that declares member M and refuses before recording anything without one. Each item's 1.x events are
+checked against the 1.x canonical hash chain; an item that fails (or whose attachment does not hash to its
+recorded sha256) is refused and listed, unless --allow-unverified records it marked unverified. Items go to the
+hub in batches of up to 100 through the owner's hub command story.import, one transaction per batch, which
+records each item as one story.import event: kind story, member M, origin v1, its title, body and criteria, and
+the 1.x id kept in the field v1-id. The 1.x id becomes the story's id only when it already has this ledger's story id shape and the
+ledger lacks it; otherwise a new id is minted. 1.x status done or cancelled is recorded done or cancelled; any
+other story is placed at its workflow's start and parked there in the same command, so nothing starts by
+itself: satelle unpark ID queues it at its start station. The 1.x events and attachments are kept as blobs cited
+by the story.import event (history, attachments), shown read-only on the item page. --dry-run prints a line per
+item (id, title, 1.x status, the state it would be recorded in) and records nothing. A second run finds every
+item by its v1-id, records nothing and says so.
+
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 
 ~~~toml
