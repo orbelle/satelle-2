@@ -15,11 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-// landCommand is the owner's stand-in for the driver at an agent-less land
-// station. It runs the land command from the applied policy, then records
-// the control-branch tip only when that tip contains the reviewed revision
-// and the same .satelle tree. Git stays in this command; the ledger records
-// the sha.
 func landCommand(ctx context.Context, args []string, g globals) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return errors.New("usage: satelle land ITEM")
@@ -33,7 +28,7 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 		return errors.New("satelle land needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -41,7 +36,7 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	if err := ownerLand(snap, actor); err != nil {
+	if err := snap.MayLand(actor, id); err != nil {
 		return refused(err)
 	}
 	it := snap.Items[id]
@@ -106,19 +101,6 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 		return refused(err)
 	}
 	fmt.Printf("landed %s at %s (reviewed %s)\n", id, tip, reviewed.Revision)
-	return nil
-}
-
-func ownerLand(snap *factory.State, actor string) error {
-	p, ok := snap.Authority[actor]
-	switch {
-	case !ok:
-		return fmt.Errorf("principal %q is not declared; until the driver performs it, landing needs a person with role owner", actor)
-	case !p.Person:
-		return fmt.Errorf("principal %q is an agent; until the driver performs it, a person with role owner lands", actor)
-	case !slices.Contains(p.Roles, "owner"):
-		return fmt.Errorf("principal %q lacks role owner, which landing needs until the driver performs it", actor)
-	}
 	return nil
 }
 

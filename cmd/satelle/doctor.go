@@ -71,6 +71,11 @@ func doctorCommand(args []string, g globals) error {
 		}
 		return doctorAgents(os.Stdout, repo, opts.Policy, *live, *timeout)
 	}
+	hubSettings, err := policy.LoadHubSettings(repo)
+	if err != nil {
+		return err
+	}
+	fmt.Println(ledgerEnforcement(dir, hubSettings.Hub, sessionsAccount()))
 	reportUpgrade(os.Stdout, repo, opts.Policy)
 	if cfg, err := readSettings(project); err == nil && cfg != nil {
 		serviceDoctor(os.Stdout, repo, cfg.Name)

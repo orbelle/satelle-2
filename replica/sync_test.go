@@ -53,6 +53,7 @@ func join(t *testing.T, f *factory.Factory, url, actor string) *Store {
 	check(t, Join(t.Context(), dir, url, token))
 	s, err := Open(dir)
 	check(t, err)
+	s.Timeout = time.Minute
 	return s
 }
 
