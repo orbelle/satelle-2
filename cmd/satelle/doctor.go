@@ -83,6 +83,9 @@ func doctorCommand(args []string, g globals) error {
 	if opts.Policy != nil {
 		doctorHarnesses(context.Background(), os.Stdout, repo, opts.Policy, nil)
 	}
+	for _, harness := range hook.Harnesses(opts.Policy) {
+		fmt.Println(hook.Containment(harness, hook.ClaudeSettings(repo)...).Line())
+	}
 	if opts.Policy == nil || opts.Policy.Requires("claude") {
 		err = hook.Doctor(os.Stdout, opts, probes)
 	}

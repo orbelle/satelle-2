@@ -327,6 +327,8 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 		t.Fatalf("applied policy context:\n%s", text)
 	}
 	outside := filepath.Join(filepath.Dir(r.root), "elsewhere.txt")
+	member := filepath.Join(filepath.Dir(r.root), "member")
+	write(t, filepath.Join(r.root, ".satelle", "members.local.toml"), fmt.Sprintf("[members.other]\ncheckout = %q\n", member))
 	cases := []struct {
 		name, tool string
 		input      map[string]any
@@ -340,8 +342,8 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 		{"process file", "Edit", map[string]any{"file_path": filepath.Join(r.root, ".satelle", "satelle.toml")}, "protected-path"},
 		{"wiring", "Write", map[string]any{"file_path": filepath.Join(r.root, ".claude", "settings.json")}, "protected-path"},
 		{"git metadata", "Write", map[string]any{"file_path": filepath.Join(r.root, ".git", "config")}, "protected-path"},
-		{"other checkout", "Write", map[string]any{"file_path": outside}, "outside-checkout"},
-		{"dotdot", "Write", map[string]any{"file_path": filepath.Join(r.root, "..", "x")}, "outside-checkout"},
+		{"member checkout", "Write", map[string]any{"file_path": filepath.Join(member, "a.go")}, "outside-checkout"},
+		{"dotdot", "Write", map[string]any{"file_path": filepath.Join(r.root, "..", "member", "x")}, "outside-checkout"},
 	}
 	for _, tc := range cases {
 		out := r.run("PreToolUse", "s1", map[string]any{"tool_name": tc.tool, "tool_input": tc.input})

@@ -126,6 +126,14 @@ main = "main"
 origin = %q
 main = "main"
 
+[principals.claude]
+kind = "agent"
+roles = ["developer"]
+
+[principals.grok]
+kind = "agent"
+roles = ["reviewer"]
+
 [hooks.claude]
 mode = "observe"
 
@@ -185,6 +193,25 @@ func (f *hostFixture) hubHost() string {
 	return repo
 }
 
+func (f *hostFixture) substrateHost() {
+	f.t.Helper()
+	f.bare("app")
+	f.bare("lib")
+	control := filepath.Join(f.remotes, "control.git")
+	f.git(f.root, "init", "-q", "--bare", "-b", "main", control)
+	seed := filepath.Join(f.root, "seed-control")
+	f.git(f.root, "clone", "-q", control, seed)
+	project := filepath.Join(seed, ".satelle")
+	copyPack(f.t, "jidoka-delivery", project)
+	writeFile(f.t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
+	overlayKaikaku(f.t, project)
+	writeFile(f.t, filepath.Join(project, "satelle.toml"), f.settings())
+	writeFile(f.t, filepath.Join(project, ".gitignore"), "/runtime/\n/hooks/\n/logs/\n*.local.toml\n.env\n*.log\n")
+	f.git(seed, "add", ".")
+	f.git(seed, "commit", "-q", "-m", "substrate")
+	f.git(seed, "push", "-q", "origin", "HEAD:main")
+}
+
 // freshHost clones the control repository to DIR/fac, as a person does on
 // a new host.
 func (f *hostFixture) freshHost(dir string) string {
@@ -197,7 +224,57 @@ func (f *hostFixture) freshHost(dir string) string {
 type doctorJSON struct {
 	Host, OS, Arch, Version, Commit string
 	Checks                          []struct{ Check, Subject, Status, Detail, Fix string }
+	Boundary                        *struct {
+		Control, Runtime, Scratch string
+		Members                   []struct{ Name, Checkout, Worktrees string }
+	}
+	ShellContainment *struct {
+		Harness  string
+		Enforced bool
+		Remedy   string
+	} `json:"shell_containment"`
 }
+
+func TestAC1FactoryDoctorPrintsTheBoundary(t *testing.T) {
+	f := newHostFixture(t)
+	f.hubHost()
+	checkout := f.freshHost("nuc")
+	host := filepath.Dir(checkout)
+	f.expect(2, checkout, "factory", "setup", "--clone")
+	local := filepath.Join(checkout, ".satelle", "members.local.toml")
+	body, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(host, "scratch")
+	writeFile(t, local, fmt.Sprintf("scratch = %q\n", scratch)+string(body))
+	report := f.doctorJSON(checkout, 1)
+	b := report.Boundary
+	if b == nil || b.Control != checkout || b.Runtime != filepath.Join(checkout, ".satelle", "runtime") || b.Scratch != scratch {
+		t.Fatalf("boundary: %+v", b)
+	}
+	members := map[string][2]string{}
+	for _, m := range b.Members {
+		members[m.Name] = [2]string{m.Checkout, m.Worktrees}
+	}
+	for _, name := range []string{"app", "lib"} {
+		if got := members[name]; got != [2]string{filepath.Join(host, name), filepath.Join(host, name+"-wt")} {
+			t.Errorf("member %s: %v", name, got)
+		}
+	}
+	if c := report.ShellContainment; c == nil || c.Harness != "claude" || !c.Enforced && c.Remedy == "" {
+		t.Errorf("shell containment: %+v", c)
+	}
+	if c := report.find("containment", "claude"); len(c) != 1 || c[0].Status == statusFailText {
+		t.Errorf("containment check: %+v", c)
+	}
+	_, text := f.satelle(checkout, "factory", "doctor")
+	if !strings.Contains(text, "the only paths a factory session may write: ") || !strings.Contains(text, scratch) {
+		t.Errorf("text form lacks the boundary:\n%s", text)
+	}
+}
+
+const statusFailText = "fail"
 
 func (f *hostFixture) doctorJSON(dir string, code int) doctorJSON {
 	f.t.Helper()
@@ -282,17 +359,13 @@ func diffStates(before, after map[string]string) []string {
 
 var absPath = regexp.MustCompile(`(?:^|[\s"'(=])(/[^\s"',;)\]]+)`)
 
-// AC12: on a fresh host reached over ssh (no TTY, stdin closed, no display
-// or browser, temporary HOME and XDG_CONFIG_HOME), the control repository is
-// cloned, setup --clone and doctor --json finish without waiting for input,
-// every path they print is under the temporary root, and the doctor passes
-// the control checkout, substrate and member checks. AC10: a second setup
-// changes nothing. AC11: init there refuses and changes nothing.
 func TestFactorySetupOnAFreshHost(t *testing.T) {
 	f := newHostFixture(t)
-	f.hubHost()
+	f.substrateHost()
 	checkout := f.freshHost("nuc")
 	host := filepath.Dir(checkout)
+	f.git(checkout, "config", "user.name", "Ada Lovelace")
+	controlMain := f.git(f.root, "--git-dir", filepath.Join(f.remotes, "control.git"), "rev-parse", "main")
 
 	before := treeState(t, true, host)
 	out := f.expect(1, checkout, "init")
@@ -303,60 +376,110 @@ func TestFactorySetupOnAFreshHost(t *testing.T) {
 		t.Fatalf("init changed the clone: %v", d)
 	}
 
-	setup := f.expect(2, checkout, "factory", "setup", "--clone")
-	t.Logf("setup --clone on a fresh host:\n%s", setup)
-	for _, want := range []string{"member app: cloned " + filepath.Join(f.remotes, "app.git") + " at main into " + filepath.Join(host, "app"),
-		"member lib: cloned", "satelle login URL", "satelle service install", "loginctl enable-linger", "fail  hub       not joined", "factory doctor:"} {
+	f.env = append(f.env, "CLAUDECODE=1")
+	setup := f.expect(0, checkout, "factory", "setup")
+	t.Logf("setup on a fresh host:\n%s", setup)
+	t.Run("AC2", func(t *testing.T) {
+		for _, want := range []string{
+			"ledger: done: created the first ledger of factory \"fac\" at " + filepath.Join(checkout, ".satelle", "runtime") + " from control branch main",
+			"principals: done: granted claude (agent developer), grok (agent reviewer) by adalovelace",
+			"policy: done: applied policy ",
+			"member app: done: cloned " + filepath.Join(f.remotes, "app.git") + " at main into " + filepath.Join(host, "app"),
+			"member lib: done: cloned ",
+			"harness claude: done: satelle install --harness claude: rules from ",
+			"doctor: done: ",
+		} {
+			if !strings.Contains(setup, want) {
+				t.Errorf("setup output lacks %q", want)
+			}
+		}
+		steps := regexp.MustCompile(`(?m)^(ledger|principals|policy|member \S+|harness \S+|harness files|doctor): (done|already done|to commit|skipped): `)
+		if n := len(steps.FindAllString(setup, -1)); n != 10 {
+			t.Errorf("%d step lines, want 10", n)
+		}
+		for _, name := range []string{"app", "lib"} {
+			if info, err := os.Stat(filepath.Join(host, name+"-wt")); err != nil || !info.IsDir() {
+				t.Errorf("worktree root for %s not created: %v", name, err)
+			}
+		}
+		report := f.doctorJSON(checkout, 0)
+		for _, kind := range []string{"substrate", "member", "agent"} {
+			for _, c := range report.find(kind, "") {
+				if c.Status != "pass" {
+					t.Errorf("%s check did not pass: %+v", kind, c)
+				}
+			}
+		}
+		if c := report.find("control", "HEAD"); len(c) != 1 || c[0].Status != "pass" {
+			t.Errorf("HEAD is not the applied revision: %+v", c)
+		}
+		raw, _ := json.Marshal(report)
+		for _, text := range []string{setup, string(raw)} {
+			for _, m := range absPath.FindAllStringSubmatch(text, -1) {
+				if !strings.HasPrefix(m[1], f.root+"/") && m[1] != f.bin {
+					t.Errorf("path %q is outside the temporary root %s", m[1], f.root)
+				}
+			}
+		}
+	})
+	t.Run("AC4", func(t *testing.T) {
+		var state struct {
+			Authority map[string]struct {
+				Roles  []string
+				Person bool
+			}
+			Events []struct{ Actor, Operation, Evidence string }
+		}
+		if err := json.Unmarshal([]byte(f.expect(0, checkout, "status", "--raw")), &state); err != nil {
+			t.Fatal(err)
+		}
+		owner := state.Authority["adalovelace"]
+		if !owner.Person || !slices.Contains(owner.Roles, "owner") {
+			t.Errorf("the owner is not the person the git identity names: %+v", state.Authority)
+		}
+		for name, p := range state.Authority {
+			if !p.Person && slices.Contains(p.Roles, "owner") {
+				t.Errorf("agent principal %s holds owner", name)
+			}
+		}
+		init := state.Events[0]
+		if init.Operation != "init" || init.Actor != "adalovelace" || !strings.Contains(init.Evidence, `"run_by":"claude"`) || !strings.Contains(init.Evidence, `"run_by_kind":"agent"`) {
+			t.Errorf("init event: %+v", init)
+		}
+		if !strings.Contains(setup, "owner adalovelace (git identity \"Ada Lovelace\"") || !strings.Contains(setup, "run by agent claude") {
+			t.Errorf("setup does not name the owner and who ran it")
+		}
+	})
+	t.Run("AC5", func(t *testing.T) {
+		want := "harness files: to commit: .claude/settings.json, .satelle/harness/claude.manifest differ from the tracked ones; commit them on a branch and open a pull request (setup never pushes to main): git switch -c setup/harness-files && git add -- .claude/settings.json .satelle/harness/claude.manifest && git commit -m \"Commit the regenerated harness files\" && git push -u origin setup/harness-files && gh pr create --base main --fill"
 		if !strings.Contains(setup, want) {
-			t.Errorf("setup output lacks %q:\n%s", want, setup)
+			t.Errorf("setup lacks %q", want)
 		}
-	}
-	for _, name := range []string{"app", "lib"} {
-		if info, err := os.Stat(filepath.Join(host, name+"-wt")); err != nil || !info.IsDir() {
-			t.Errorf("worktree root for %s not created: %v", name, err)
+		if after := f.git(f.root, "--git-dir", filepath.Join(f.remotes, "control.git"), "rev-parse", "main"); after != controlMain {
+			t.Errorf("the control branch moved: %s -> %s", controlMain, after)
 		}
-	}
-	local, err := os.ReadFile(filepath.Join(checkout, ".satelle", "members.local.toml"))
-	if err != nil || !strings.Contains(string(local), filepath.Join(host, "app")) || !strings.Contains(string(local), filepath.Join(host, "lib-wt")) {
-		t.Fatalf("members.local.toml: %v %s", err, local)
-	}
-
-	report := f.doctorJSON(checkout, 1)
-	if report.Host == "" || report.OS == "" || report.Arch == "" || report.Version == "" {
-		t.Errorf("report header: %+v", report)
-	}
-	for _, kind := range []string{"control", "substrate", "member"} {
-		checks := report.find(kind, "")
-		if len(checks) == 0 {
-			t.Errorf("no %s checks", kind)
+		if refs := f.git(f.root, "--git-dir", filepath.Join(f.remotes, "control.git"), "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main" {
+			t.Errorf("setup pushed: %s", refs)
 		}
-		for _, c := range checks {
-			if c.Status != "pass" {
-				t.Errorf("%s check did not pass: %+v", kind, c)
+	})
+	t.Run("AC3", func(t *testing.T) {
+		f.git(checkout, "add", "--", ".claude/settings.json", ".satelle/harness/claude.manifest")
+		f.git(checkout, "commit", "-q", "-m", "harness files")
+		again := f.expect(0, checkout, "factory", "setup")
+		for _, step := range []string{"ledger", "principals", "policy", "member app", "member lib", "harness claude", "harness files"} {
+			if !strings.Contains(again, "\n"+step+": already done: ") && !strings.HasPrefix(again, step+": already done: ") {
+				t.Errorf("%s is not reported as already done:\n%s", step, again)
 			}
 		}
-	}
-	if c := report.find("hub", "not joined"); len(c) != 1 || c[0].Status != "fail" || !strings.Contains(c[0].Fix, "satelle login URL") || !strings.Contains(c[0].Fix, "satelle hub join URL --token-file FILE") {
-		t.Errorf("hub: %+v", report.Checks)
-	}
-	if c := report.find("agent", "claude"); len(c) != 1 || c[0].Status != "pass" || !strings.Contains(c[0].Detail, filepath.Join(f.root, "bin", "claude")) {
-		t.Errorf("agent: %+v", c)
-	}
-	raw, _ := json.Marshal(report)
-	for _, text := range []string{setup, string(raw)} {
-		for _, m := range absPath.FindAllStringSubmatch(text, -1) {
-			if !strings.HasPrefix(m[1], f.root+"/") {
-				t.Errorf("path %q is outside the temporary root %s", m[1], f.root)
-			}
+		if strings.Contains(again, ": done: ") && !strings.Contains(again, "doctor: done: ") {
+			t.Errorf("a second setup did something:\n%s", again)
 		}
-	}
-
-	// AC10: a second run changes nothing.
-	before = treeState(t, false, host, filepath.Join(f.root, "home"))
-	f.expect(2, checkout, "factory", "setup", "--clone")
-	if d := diffStates(before, treeState(t, false, host, filepath.Join(f.root, "home"))); len(d) != 0 {
-		t.Fatalf("a second setup changed: %v", d)
-	}
+		before := treeState(t, false, host, filepath.Join(f.root, "home"))
+		f.expect(0, checkout, "factory", "setup")
+		if d := diffStates(before, treeState(t, false, host, filepath.Join(f.root, "home"))); len(d) != 0 {
+			t.Fatalf("a third setup changed: %v", d)
+		}
+	})
 }
 
 // AC1, AC7: on the host that is the hub, doctor prints one line per check
@@ -370,9 +493,10 @@ func TestFactoryDoctorOnTheHubHost(t *testing.T) {
 	repo := f.hubHost()
 	host := filepath.Dir(repo)
 
-	out := f.expect(0, repo, "factory", "setup", "--clone")
-	for _, want := range []string{"harness claude: satelle install --harness claude: rules from", "the regeneration wrote files Git does not track",
-		"satelle service install", "loginctl enable-linger", "factory doctor: "} {
+	out := f.expect(0, repo, "factory", "setup")
+	for _, want := range []string{"harness claude: done: satelle install --harness claude: rules from", "harness files: to commit: .claude/settings.json",
+		"ledger: already done: this host holds the factory's ledger", "principals: already done: claude, grok hold their declared roles",
+		"satelle service install", "loginctl enable-linger", "doctor: done: "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("setup lacks %q:\n%s", want, out)
 		}
@@ -381,7 +505,7 @@ func TestFactoryDoctorOnTheHubHost(t *testing.T) {
 		t.Fatalf("install did not run: %v", err)
 	}
 	before := treeState(t, false, host, filepath.Join(f.root, "home"))
-	f.expect(0, repo, "factory", "setup", "--clone")
+	f.expect(0, repo, "factory", "setup")
 	if d := diffStates(before, treeState(t, false, host, filepath.Join(f.root, "home"))); len(d) != 0 {
 		t.Fatalf("a second setup changed: %v", d)
 	}
@@ -608,7 +732,7 @@ func TestFactoryDoctorMemberChecks(t *testing.T) {
 	cases := []struct {
 		name, entry, status, detail, fix string
 	}{
-		{"no entry", libOK, "fail", "no entry in .satelle/members.local.toml", "satelle factory setup --clone"},
+		{"no entry", libOK, "fail", "no entry in .satelle/members.local.toml", "satelle factory setup (or git clone"},
 		{"missing", entry("app", filepath.Join(host, "gone"), app+"-wt") + libOK, "fail", "does not exist on this host", "git clone " + filepath.Join(f.remotes, "app.git") + " " + filepath.Join(host, "gone")},
 		{"not top level", entry("app", filepath.Join(app, ".git"), app+"-wt") + libOK, "fail", "is not the top level of a Git checkout", "satelle member add app"},
 		{"origin", entry("app", lib, app+"-wt") + libOK, "fail", "but the policy declares " + filepath.Join(f.remotes, "app.git"), "satelle member add app --checkout PATH --worktrees PATH"},
@@ -647,11 +771,6 @@ func TestFactoryDoctorMemberChecks(t *testing.T) {
 	}
 }
 
-// AC8: setup without --clone records a matching checkout at ROOT/NAME,
-// prints the clone for a missing member, and never changes an entry that
-// points elsewhere. AC9: --clone clones what is missing, never into a
-// non-empty directory, and a clone that needs credentials fails at once (no
-// prompt) with its error and command while setup goes on and exits 1.
 func TestFactorySetupMembers(t *testing.T) {
 	var asked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -668,37 +787,34 @@ func TestFactorySetupMembers(t *testing.T) {
 	app := filepath.Join(host, "app")
 	f.git(f.root, "clone", "-q", filepath.Join(f.remotes, "app.git"), app)
 
-	out := f.expect(2, checkout, "factory", "setup")
-	if !strings.Contains(out, "member app: checkout "+app+", worktrees under "+app+"-wt (created)") ||
-		!strings.Contains(out, "git clone "+f.libOrigin+" "+filepath.Join(host, "lib")) || !strings.Contains(out, "satelle factory setup --clone") {
-		t.Fatalf("setup without --clone:\n%s", out)
+	out := f.expect(2, checkout, "factory", "setup", "--no-clone")
+	if !strings.Contains(out, "member app: done: mapped checkout "+app+", worktrees under "+app+"-wt (created)") ||
+		!strings.Contains(out, "member lib: needs a person: no checkout at "+filepath.Join(host, "lib")+", and --no-clone: git clone "+f.libOrigin+" "+filepath.Join(host, "lib")) {
+		t.Fatalf("setup --no-clone:\n%s", out)
 	}
 	if _, err := os.Stat(filepath.Join(host, "lib")); err == nil {
-		t.Fatal("setup cloned without --clone")
+		t.Fatal("setup cloned with --no-clone")
 	}
 	if asked.Load() != 0 {
-		t.Fatal("setup reached a member's origin without --clone")
+		t.Fatal("setup reached a member's origin with --no-clone")
 	}
 
-	// --clone: the credentials the origin asks for are never prompted for.
 	start := time.Now()
-	got, out := f.satelle(checkout, "factory", "setup", "--clone")
-	if got != 1 || !strings.Contains(out, "member lib: the clone failed") || !strings.Contains(out, "command: git clone "+f.libOrigin+" "+filepath.Join(host, "lib")) ||
-		!strings.Contains(out, "member app: members.local.toml has checkout "+app+"; unchanged") || !strings.Contains(out, "factory doctor: ") {
-		t.Fatalf("setup --clone with a failing origin: exit %d\n%s", got, out)
+	got, out := f.satelle(checkout, "factory", "setup")
+	if got != 1 || !strings.Contains(out, "member lib: failed: the clone failed") || !strings.Contains(out, "command: git clone "+f.libOrigin+" "+filepath.Join(host, "lib")) ||
+		!strings.Contains(out, "member app: already done: members.local.toml has checkout "+app) || !strings.Contains(out, "doctor: ") {
+		t.Fatalf("setup with a failing origin: exit %d\n%s", got, out)
 	}
 	if asked.Load() == 0 || time.Since(start) > time.Minute {
 		t.Fatalf("the clone did not ask the origin, or waited (%s)", time.Since(start))
 	}
 
-	// A non-empty directory is never cloned into.
 	writeFile(t, filepath.Join(host, "lib", "mine.txt"), "keep\n")
 	asked.Store(0)
-	out = f.expect(2, checkout, "factory", "setup", "--clone")
+	out = f.expect(2, checkout, "factory", "setup")
 	if !strings.Contains(out, "never clones into a non-empty directory") || asked.Load() != 0 {
 		t.Fatalf("non-empty directory:\n%s", out)
 	}
-	// An entry that points elsewhere is reported and left as it is.
 	local := filepath.Join(checkout, ".satelle", "members.local.toml")
 	data, err := os.ReadFile(local)
 	if err != nil {
@@ -706,8 +822,8 @@ func TestFactorySetupMembers(t *testing.T) {
 	}
 	elsewhere := string(data) + fmt.Sprintf("\n[members.lib]\ncheckout = %q\nworktrees = %q\n", filepath.Join(f.root, "elsewhere", "lib"), filepath.Join(f.root, "elsewhere", "lib-wt"))
 	writeFile(t, local, elsewhere)
-	out = f.expect(2, checkout, "factory", "setup", "--clone")
-	if !strings.Contains(out, "member lib: members.local.toml points at "+filepath.Join(f.root, "elsewhere", "lib")) {
+	out = f.expect(2, checkout, "factory", "setup")
+	if !strings.Contains(out, "member lib: needs a person: members.local.toml points at "+filepath.Join(f.root, "elsewhere", "lib")+", which does not exist on this host") {
 		t.Fatalf("entry elsewhere:\n%s", out)
 	}
 	if after, _ := os.ReadFile(local); string(after) != elsewhere {

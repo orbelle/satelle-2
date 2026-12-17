@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/tui"
 )
 
@@ -32,19 +33,7 @@ func tuiCommand(ctx context.Context, a interface {
 		j.watching = true
 		age, ok := j.Age()
 		j.stale.Store(!ok || age >= 2*time.Second)
-		go func() {
-			for watch.Err() == nil {
-				err := j.Wait(watch)
-				j.stale.Store(err != nil)
-				if err != nil {
-					select {
-					case <-watch.Done():
-						return
-					case <-time.After(2 * time.Second):
-					}
-				}
-			}
-		}()
+		go j.Follow(watch, func(f replica.Followed) { j.stale.Store(f.Err != nil) })
 	}
 	return tui.Run(ctx, func(mine bool) (frame.Frame, error) {
 		s, err := a.Snapshot()

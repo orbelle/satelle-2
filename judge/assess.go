@@ -25,7 +25,7 @@ type AssessResult struct {
 	Attempts   []factory.ReviewAttempt
 }
 
-func (runner Runner) Assess(ctx context.Context, f *factory.Factory, control, id string) (AssessResult, error) {
+func (runner Runner) Assess(ctx context.Context, f Ledger, control, id string) (AssessResult, error) {
 	if runner.Launcher == nil {
 		runner.Launcher = Headless{}
 	}
@@ -162,7 +162,7 @@ func likelyPaths(it *factory.Item, heading string) string {
 	return cmp.Or(strings.TrimSpace(strings.Join(out, "\n")), "(none named)")
 }
 
-func (runner Runner) assessAttempt(parent context.Context, f *factory.Factory, p *policy.Policy, repo, base, agent, input string, timeout time.Duration, id string) (factory.ReviewAttempt, []byte, error) {
+func (runner Runner) assessAttempt(parent context.Context, f gate.Blobs, p *policy.Policy, repo, base, agent, input string, timeout time.Duration, id string) (factory.ReviewAttempt, []byte, error) {
 	a := p.Agents[agent]
 	v := factory.ReviewAttempt{Agent: agent, Family: a.Family, Session: id + "-" + rand.Text(), Result: "wait", Exit: -1, Unavailable: a.Unavailable}
 	ctx, cancel := context.WithTimeout(parent, timeout)
