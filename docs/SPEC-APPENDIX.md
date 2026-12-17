@@ -494,7 +494,7 @@ Checked against the current tree (kernel/, factory/, cmd/satelle/, pool/, worker
 | Section | Exists in the current Go code | Must be built or changed |
 |---|---|---|
 | 3 Compiled process | substrate/delivery embeds a workflow.json and Validate enforces its action order; factory/story.go implements plan, code, unit, propose and approve actions; Config.Substrate selects delivery or workflows | Move both into packs as files. Keep the mechanisms they use. The kernel ships no workflow. |
-| 3, 7 Ledger | factory/store.go: whole-state snapshot (state.json), flock, atomic rename, Sequence; schema 2 (store.go:21); events store actor, operation, subject, station and evidence, but no actor kind, session or host (types.go:73-76) | Schema 3: prefixed IDs, actor kind, session, host, event hash chain; items by declared kind |
+| 3, 7 Ledger | factory/store.go: whole-state snapshot (state.json), flock, atomic rename, Sequence; schema 2 (store.go:21); events store actor, operation, subject, station and evidence, but no actor kind, session or host (types.go:73-76) | Schema 3: prefixed IDs, actor kind, session, host, event hash chain; items by declared kind. A factory runtime's ledger in SQLite (runtime/ledger.db: events, head and meta tables, compare-and-append on the head row, append-only triggers; factory/sqlitestore.go), state.json imported once on first open; satelle-server's volume keeps state.json (SPEC 22.4 decision 6, amended) |
 | 4 Blank install, help, packs | cmd/satelle/project.go finds .satelle and inits blank state; no help topics or packs | Blank init as 4.1; context and session.seen hooks; help topics; pack list/show/add; Jidoka/Kaikaku advisories |
 | 5 Layout | factory.json loading | Package policy: TOML at a Git revision; members, members.local, factory.toml, hub.local |
 | 6 Workflows, gates | kernel: Flow, Station, Validate, Diagnose (validate.go:18-58), GuardRoute, Require; Check is a field predicate (types.go:23-24); factory/workflows.go:45-49 requires Failure to lead to a passive stop | Station agent, skill, scope, commands, gates, rounds, return, action, wait, mode; Failure becomes return (drop the passive-stop rule); command and judge gates beside Check; new validate errors and advisories inside Diagnose |
@@ -818,10 +818,11 @@ an announcer of appends (satelle-server's Postgres LISTEN/NOTIFY listener, Serve
 head on each notice and every 5 s instead. A wait that ends with no commit returns an empty page at the same head
 and reads nothing from the store.
 
-**Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
-(ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
-observations leave the chain for the observation log above (SPEC 7.1 decision 6) and replicas hold only the active
-set (SPEC 7.1).
+**Scale note.** Events lived inside state.json and every save rewrote the file. Measured to matter on 2026-12-16
+(ledger-01: 5.4 MB, 6,402 events, about 4 MB a day, 41 to 49 ms to load), a factory runtime's events moved to SQLite
+(runtime/ledger.db, one row per event and the sealed state in one head row; SPEC 22.4 decision 6, amended) without
+changing the protocol. A hosted volume still keeps state.json. Hook observations leave the chain for the observation
+log above (SPEC 7.1 decision 6) and replicas hold only the active set (SPEC 7.1).
 
 **Credentials.** Each machine holds one token per principal it acts for. The driver passes the agent principal's
 token file to the session it launches (SATELLE_TOKEN_FILE). A person's token on the same OS user is readable by an

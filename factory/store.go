@@ -382,7 +382,20 @@ func checkIntegrity(s *State) error {
 }
 
 func createState(dir string, s *State) (*Factory, error) {
-	if err := createIn(NewFileStore(dir), s); err != nil {
+	var store LedgerStore = NewFileStore(dir)
+	if useSQLite(dir) {
+		if exists, err := HasLedger(dir); err != nil {
+			return nil, err
+		} else if exists {
+			return nil, fmt.Errorf("factory %s already exists: %w", dir, ErrStaleHead)
+		}
+		db, err := sharedSQLite(dir)
+		if err != nil {
+			return nil, err
+		}
+		store = db
+	}
+	if err := createIn(store, s); err != nil {
 		return nil, err
 	}
 	return &Factory{Dir: dir}, nil
@@ -412,6 +425,11 @@ func InitOwnedIn(store LedgerStore, factoryName string, owner Owner) (*Factory, 
 }
 
 func Open(dir string) (*Factory, error) {
+	if useSQLite(dir) {
+		if err := importFileLedger(dir); err != nil {
+			return nil, err
+		}
+	}
 	f := &Factory{Dir: dir}
 	if _, err := f.Snapshot(); err != nil {
 		return nil, err
@@ -419,10 +437,14 @@ func Open(dir string) (*Factory, error) {
 	return f, nil
 }
 
-// ReadSnapshot is read-only even on an old or damaged directory. A rename
-// never exposes a half-written state. Unknown data must not vanish on upgrade.
-// The state it returns folds the observation log beside state.json.
 func ReadSnapshot(dir string) (*State, error) {
+	if hasSQLite(dir) {
+		return readSQLite(dir)
+	}
+	return ReadStateFile(dir)
+}
+
+func ReadStateFile(dir string) (*State, error) {
 	file, err := hostfs.OpenSnapshot(filepath.Join(dir, "state.json"))
 	if err != nil {
 		return nil, err

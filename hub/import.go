@@ -203,7 +203,7 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 			return nil, err
 		}
 	}
-	state, err := factory.ReadSnapshot(tmp)
+	state, err := factory.ReadStateFile(tmp)
 	if err != nil {
 		return nil, err
 	}
