@@ -247,15 +247,20 @@ func Create(dir string, cfg Config, auth kernel.Authority) (*Factory, error) {
 	return createState(dir, s)
 }
 
-// integrityOf is the digest State.Integrity must hold for s.
+// integrityOf is the digest State.Integrity must hold for s, under the
+// seal s.Seal names.
 func integrityOf(s *State) string {
 	_, head := ledger.Head(s.Events)
 	return integrityAt(s, head)
 }
 
 // integrityAt is the digest of s (without its events) bound to head, the
-// hash of the chain's last event; a store checks a commit with it.
+// hash of the chain's last event, under s.Seal: seal 2 over its header and
+// the manifest of its items, seal 1 over the whole state.
 func integrityAt(s *State, head string) string {
+	if s.Seal == SealVersion {
+		return seal2(head, headerJSON(s), ManifestOf(s.Items))
+	}
 	c := *s
 	c.Events, c.Integrity = nil, ""
 	return snapshotDigest(head, &c)
@@ -300,33 +305,72 @@ func snapshotDigest(head string, fold any) string {
 
 // sealed reports whether the chain records that this ledger's snapshot is
 // bound to it; from then on a missing digest is tampering, not age.
-func sealed(s *State) bool {
+func sealed(s *State) bool { return sealedWith(s) > 0 }
+
+// sealedWith is the highest seal version the chain's store.seal events
+// record (one without a version is seal 1), 0 when none.
+func sealedWith(s *State) int {
+	version := 0
 	for _, e := range s.Events {
-		if e.Operation == OpSeal {
-			return true
+		if e.Operation != OpSeal {
+			continue
 		}
+		var ev struct{ Seal int }
+		if json.Unmarshal([]byte(e.Evidence), &ev) != nil || ev.Seal == 0 {
+			ev.Seal = 1
+		}
+		version = max(version, ev.Seal)
 	}
-	return false
+	return version
 }
 
 // seal records store.seal once, the first time a ledger is written by a
 // store that keeps the integrity digest (at creation, or the first write to
-// a ledger written before it existed).
-func seal(s *State) {
-	if !sealed(s) {
-		s.record("satelle", OpSeal, s.HubID, "", mustJSON(map[string]any{
-			"covers": "items and their fields, authority, policy and configuration, bound to the chain head on every write"}))
+// a ledger written before it existed), and once more when a ledger sealed
+// with an earlier seal is first written by a binary that knows seal 2: that
+// transaction sets State.Seal and seals its state with seal 2.
+func seal(s *State) { sealWith(s, SealVersion) }
+
+func sealWith(s *State, version int) {
+	switch {
+	case !sealed(s):
+		ev := map[string]any{
+			"covers": "items and their fields, authority, policy and configuration, bound to the chain head on every write"}
+		if version >= 2 {
+			ev["seal"] = version
+		}
+		s.record("satelle", OpSeal, s.HubID, "", mustJSON(ev))
+	case max(s.Seal, 1) < version:
+		s.record("satelle", OpSeal, s.HubID, "", mustJSON(map[string]any{"seal": version}))
+	default:
+		return
+	}
+	if version >= 2 {
+		s.Seal = version
 	}
 }
 
 // checkIntegrity refuses a snapshot whose folded state no longer matches the
-// digest the store wrote with it (SPEC 9.4).
+// digest the store wrote with it (SPEC 9.4), under either seal: seal 1 over
+// the whole state, seal 2 over each item's manifest entry and the header
+// and manifest, naming an item whose digest no longer matches.
 func checkIntegrity(s *State) error {
 	const repair = "the store refuses it; restore state.json from a backup (satelle doctor --fix arrives with doctor)"
+	_, head := ledger.Head(s.Events)
 	switch {
 	case s.Integrity == "" && sealed(s):
 		return fmt.Errorf("state.json: the integrity digest is missing from a sealed ledger: the file was rewritten outside Satelle (tampering); %s", repair)
-	case s.Integrity != "" && s.Integrity != integrityOf(s) && !trialSeal(s):
+	case s.Integrity == "":
+		return nil
+	case s.Seal != 0 && s.Seal != SealVersion:
+		return fmt.Errorf("state.json: seal %d is not one this binary knows (1 or %d): the file was changed outside Satelle (tampering) or written by a newer Satelle; %s", s.Seal, SealVersion, repair)
+	case max(s.Seal, 1) < sealedWith(s):
+		return fmt.Errorf("state.json: the chain records seal %d but the state claims seal %d: the file was changed outside Satelle (tampering); %s", sealedWith(s), max(s.Seal, 1), repair)
+	case s.Seal == SealVersion:
+		if err := checkSeal2(s, head, true); err != nil {
+			return fmt.Errorf("state.json: %v (the integrity digest, seal %d, bound to event %d): the file was changed outside Satelle (tampering); %s", err, SealVersion, s.Sequence, repair)
+		}
+	case s.Integrity != integrityOf(s) && !trialSeal(s):
 		return fmt.Errorf("state.json: items, authority or policy do not match the integrity digest bound to event %d: the file was changed outside Satelle (tampering); %s", s.Sequence, repair)
 	}
 	return nil
