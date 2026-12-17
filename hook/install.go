@@ -68,7 +68,7 @@ func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
 	return marshal(out)
 }
 
-func hostSandbox(root string, p *policy.Policy) (SandboxRules, error) {
+func hostSandbox(root string) (SandboxRules, error) {
 	b, err := LoadBoundary(root, filepath.Join(root, ".satelle", "runtime"))
 	if err != nil {
 		return SandboxRules{}, err
@@ -77,7 +77,7 @@ func hostSandbox(root string, p *policy.Policy) (SandboxRules, error) {
 	if err != nil {
 		return SandboxRules{}, err
 	}
-	return HostSandbox(p, b, hub), nil
+	return HostSandbox(b, hub), nil
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -95,7 +95,7 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	host, err := hostSandbox(root, p)
+	host, err := hostSandbox(root)
 	if err != nil {
 		return "", fmt.Errorf("factory boundary: %w", err)
 	}
@@ -339,7 +339,7 @@ func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, m
 			perms["allow"] = append(array(perms["allow"]), e.Rule)
 			m.Allow = append(m.Allow, e)
 		}
-		for _, d := range rules.Deny {
+		for _, d := range append(slices.Clone(rules.Deny), committedReadDeny...) {
 			if have("deny", d) {
 				g.Skipped = append(g.Skipped, d)
 				continue
@@ -347,7 +347,7 @@ func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, m
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
 		}
-		sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(p), settingsName)
+		sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(), settingsName)
 		if err != nil {
 			return g, err
 		}

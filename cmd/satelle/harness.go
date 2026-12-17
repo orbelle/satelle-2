@@ -166,7 +166,7 @@ func harnessCommand(op string, args []string) error {
 		fmt.Printf("Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", *binary, hook.PinFile(root))
 	}
 	fmt.Printf("Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
-	fmt.Println(hook.Containment("claude").Line())
+	fmt.Println(hook.Containment("claude", hook.ClaudeSettings(root)...).Line())
 	reportBinary(os.Stdout, hook.ResolveBinary(root))
 	reportIgnored(os.Stdout, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {

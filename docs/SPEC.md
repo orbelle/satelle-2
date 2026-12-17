@@ -778,13 +778,15 @@ writable to a factory session. satelle factory doctor --json prints it.
   the mode of 10.1.
 - **Shell.** Confined by the harness and the OS, never by parsing command text (9.1). install generates the harness's
   sandbox settings: for Claude Code a Satelle-owned sandbox block in the committed settings (enabled, no unsandboxed
-  retry, the runtime's credentials unreadable, the members' origin hosts reachable), part of the drift-checked harness
-  files (A.9), and the host's boundary as the writable paths in the launch settings. Reads outside the boundary are not
-  refused.
-- **Where shell writes cannot be confined** (no bubblewrap or socat on the host, or a harness with no sandbox Satelle
-  configures), doctor and the session-start context say so and name what would enforce it, and the tripwire lists
-  the entries beside the boundary's checkouts before and after each tool call: a new one outside the boundary holds the
-  bound item (obligation containment) in every mode.
+  retry, the runtime's credentials unreadable by the sandbox and by the Read tool), part of the drift-checked harness
+  files (A.9), and the host's boundary as the writable paths in the launch settings, written as absolute //paths.
+  Satelle sets no network rule. Reads outside the boundary are not refused.
+- **Where shell writes cannot be confined** (no bubblewrap or socat on the host, sandbox settings not installed or
+  overridden, or a harness with no sandbox Satelle configures), doctor and the session-start context say so and name
+  what would enforce it; containment is reported enforced only from the settings the session reads, never from the
+  host alone. The tripwire lists the entries beside the boundary's checkouts before and after each shell call, never
+  the scratch directory's parent or the host's temporary directories: a new one outside the boundary holds the bound
+  item (obligation containment) in every mode. Only the lease's owner or its dispatcher may send that hold to a hub.
 - **Outside every factory** a session is not governed: Satelle refuses and records nothing. Host setup and work across
   factories are done from such a session.
 

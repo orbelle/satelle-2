@@ -612,7 +612,7 @@ func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
 		t.Fatalf("launch settings %q: %v", path, err)
 	}
 	root, _ := filepath.EvalSymlinks(c.root)
-	if w := launch.Sandbox.Filesystem.AllowWrite; launch.Sandbox.AllowUnsandboxedCommands || len(w) != 2 || w[0] != root || w[1] != filepath.Join(root, ".satelle", "runtime") {
+	if w := launch.Sandbox.Filesystem.AllowWrite; launch.Sandbox.AllowUnsandboxedCommands || len(w) != 2 || w[0] != "/"+root || w[1] != "/"+filepath.Join(root, ".satelle", "runtime") {
 		t.Fatalf("the launch sandbox writes only inside the boundary: %+v", launch.Sandbox)
 	}
 }

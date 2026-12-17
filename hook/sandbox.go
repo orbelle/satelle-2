@@ -2,7 +2,6 @@ package hook
 
 import (
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,9 +10,8 @@ import (
 )
 
 type SandboxRules struct {
-	AllowWrite     []string `json:"allowWrite,omitempty"`
-	DenyRead       []string `json:"denyRead,omitempty"`
-	AllowedDomains []string `json:"allowedDomains,omitempty"`
+	AllowWrite []string `json:"allowWrite,omitempty"`
+	DenyRead   []string `json:"denyRead,omitempty"`
 }
 
 type ManifestSandbox struct {
@@ -28,16 +26,29 @@ var sandboxScalars = []struct {
 
 var committedDenyRead = []string{"./.satelle/runtime/hub.token", "./.satelle/runtime/tokens"}
 
-func CommittedSandbox(p *policy.Policy) SandboxRules {
-	return SandboxRules{DenyRead: slices.Clone(committedDenyRead), AllowedDomains: originHosts(p, "")}
+var committedReadDeny = []string{"Read(/.satelle/runtime/hub.token)", "Read(/.satelle/runtime/tokens/**)"}
+
+func CommittedSandbox() SandboxRules {
+	return SandboxRules{DenyRead: slices.Clone(committedDenyRead)}
 }
 
-func HostSandbox(p *policy.Policy, b Boundary, hub policy.HubSettings) SandboxRules {
+func HostSandbox(b Boundary, hub policy.HubSettings) SandboxRules {
 	deny := b.Credentials()
 	if hub.TokenFile != "" {
 		deny = append(deny, resolveExisting(rooted(b.Control, hub.TokenFile)))
 	}
-	return SandboxRules{AllowWrite: b.Roots(), DenyRead: deny, AllowedDomains: originHosts(p, hub.Hub)}
+	return SandboxRules{AllowWrite: sandboxPaths(b.Roots()), DenyRead: sandboxPaths(deny)}
+}
+
+func sandboxPaths(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p
+		if filepath.IsAbs(p) {
+			out[i] = "/" + filepath.ToSlash(p)
+		}
+	}
+	return out
 }
 
 func (r SandboxRules) block() map[string]any {
@@ -55,17 +66,14 @@ func (r SandboxRules) block() map[string]any {
 	if len(fs) > 0 {
 		sb["filesystem"] = fs
 	}
-	if len(r.AllowedDomains) > 0 {
-		sb["network"] = map[string]any{"allowedDomains": toAny(r.AllowedDomains)}
-	}
 	return sb
 }
 
 func (r SandboxRules) readDeny() []string {
 	var out []string
 	for _, p := range r.DenyRead {
-		if filepath.IsAbs(p) {
-			out = append(out, "Read(/"+filepath.ToSlash(p)+")", "Read(/"+filepath.ToSlash(p)+"/**)")
+		if strings.HasPrefix(p, "//") {
+			out = append(out, "Read("+p+")", "Read("+p+"/**)")
 		}
 	}
 	return out
@@ -77,45 +85,6 @@ func toAny(s []string) []any {
 		out[i] = v
 	}
 	return out
-}
-
-func originHosts(p *policy.Policy, hub string) []string {
-	var out []string
-	add := func(h string) {
-		if h != "" && !slices.Contains(out, h) {
-			out = append(out, h)
-		}
-	}
-	if p != nil {
-		for _, m := range p.Members {
-			add(originHost(m.Origin))
-		}
-	}
-	add(originHost(hub))
-	slices.Sort(out)
-	return out
-}
-
-func originHost(origin string) string {
-	origin = strings.TrimSpace(origin)
-	if origin == "" {
-		return ""
-	}
-	if strings.Contains(origin, "://") {
-		u, err := url.Parse(origin)
-		if err != nil {
-			return ""
-		}
-		return u.Hostname()
-	}
-	if at := strings.Index(origin, "@"); at >= 0 {
-		origin = origin[at+1:]
-	}
-	host, _, ok := strings.Cut(origin, ":")
-	if !ok || strings.ContainsAny(host, "/\\") {
-		return ""
-	}
-	return host
 }
 
 func mergeSandbox(cfg map[string]any, want SandboxRules, name string) (*ManifestSandbox, []string, error) {
@@ -149,9 +118,6 @@ func mergeSandbox(cfg map[string]any, want SandboxRules, name string) (*Manifest
 		fs := object(sb, "filesystem")
 		m.AllowWrite = appendAll(fs, "allowWrite", want.AllowWrite)
 		m.DenyRead = appendAll(fs, "denyRead", want.DenyRead)
-	}
-	if len(want.AllowedDomains) > 0 {
-		m.AllowedDomains = appendAll(object(sb, "network"), "allowedDomains", want.AllowedDomains)
 	}
 	return m, skipped, nil
 }
@@ -188,7 +154,6 @@ func removeSandbox(cfg map[string]any, m *ManifestSandbox) {
 	}
 	drop("filesystem", "allowWrite", m.AllowWrite)
 	drop("filesystem", "denyRead", m.DenyRead)
-	drop("network", "allowedDomains", m.AllowedDomains)
 	if len(sb) == 0 {
 		delete(cfg, "sandbox")
 	}

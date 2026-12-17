@@ -598,7 +598,7 @@ func (h *handler) context(full bool) string {
 		if bnd, err := h.boundary(); err == nil {
 			line("Factory boundary: %s. A file-tool write outside it is refused in every mode, observe included (rule %s); host setup and work across factories belong to a session started outside every factory.", bnd, RuleOutsideFactory)
 		}
-		line("%s", Containment("claude").Line())
+		line("%s", Containment("claude", ClaudeSettings(h.Root)...).Line())
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0
@@ -685,11 +685,16 @@ func hookMode(p *policy.Policy) kernel.Mode {
 	return kernel.EffectiveMode(p.Mode, p.Hooks["claude"].Mode)
 }
 
+var shellTools = map[string]bool{"Bash": true, "REPL": true}
+
 var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
 
 func (h *handler) preToolUse() ([]byte, error) {
-	if !fileWriteTools[h.in.ToolName] {
+	if shellTools[h.in.ToolName] {
 		return nil, h.recordListing()
+	}
+	if !fileWriteTools[h.in.ToolName] {
+		return nil, nil
 	}
 	var ti toolInput
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {

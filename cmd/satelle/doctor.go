@@ -70,7 +70,7 @@ func doctorCommand(args []string, g globals) error {
 		serviceDoctor(os.Stdout, repo, cfg.Name)
 	}
 	for _, harness := range hook.Harnesses(opts.Policy) {
-		fmt.Println(hook.Containment(harness).Line())
+		fmt.Println(hook.Containment(harness, hook.ClaudeSettings(repo)...).Line())
 	}
 	err = hook.Doctor(os.Stdout, opts, probes)
 	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {

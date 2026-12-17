@@ -739,7 +739,7 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 	} else {
 		checks = append(checks, pass("boundary", "factory", "the only paths a factory session may write: "+bnd.String()))
 	}
-	shell := hook.Containment("claude")
+	shell := hook.Containment("claude", hook.ClaudeSettings(h.control)...)
 	if shell.Enforced {
 		checks = append(checks, pass("containment", "claude", shell.Line()))
 	} else {

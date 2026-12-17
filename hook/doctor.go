@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 // Doctor compares the applied policy's generated rules with the repository
@@ -51,7 +49,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 	allow, deny := strs(perms["allow"]), strs(perms["deny"])
 	d := diagnosis{w, rules, m, allow, deny, genErr != nil}
 	if !d.failed {
-		d.checkInstallation(o.Root, p)
+		d.checkInstallation(o.Root)
 	}
 	conflict := false
 	diagnose := func(label, template string) {
@@ -111,10 +109,10 @@ type diagnosis struct {
 	failed      bool
 }
 
-func (d diagnosis) checkInstallation(root string, p *policy.Policy) {
+func (d diagnosis) checkInstallation(root string) {
 	w, rules := d.w, d.rules
 	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(rules.AutoMode.Allow[1:], "")), MaxProseByte)
-	host, err := hostSandbox(root, p)
+	host, err := hostSandbox(root)
 	if err != nil {
 		fmt.Fprintln(w, "factory boundary unreadable:", err)
 	}

@@ -16,10 +16,14 @@ import (
 
 func (b Boundary) Watched() []string {
 	roots := b.Roots()
+	shared := tempDirs()
+	if b.Scratch != "" {
+		shared = append(shared, filepath.Dir(b.Scratch))
+	}
 	var out []string
 	for _, r := range roots {
 		parent := filepath.Dir(r)
-		if parent == r || slices.Contains(out, parent) {
+		if parent == r || r == b.Scratch || slices.Contains(out, parent) || slices.Contains(shared, parent) {
 			continue
 		}
 		covered := false
@@ -34,6 +38,16 @@ func (b Boundary) Watched() []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+func tempDirs() []string {
+	var out []string
+	for _, d := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
+		if p := resolveExisting(d); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
 	return out
 }
 

@@ -137,10 +137,31 @@ func TestAC4SessionContextSaysWhetherShellContainmentIsEnforced(t *testing.T) {
 	}
 	lookPath = func(p string) (string, error) { return "/usr/bin/" + p, nil }
 	text = context(t, r.run("SessionStart", "s2", nil), "SessionStart")
+	if !strings.Contains(text, "not enforced for claude on this host (missing: sandbox settings)") || !strings.Contains(text, "satelle install --harness claude") {
+		t.Fatalf("binaries alone are not containment; the sandbox settings must be installed:\n%s", text)
+	}
+	o := opts(r)
+	o.Policy = r.policyAt()
+	if _, err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	text = context(t, r.run("SessionStart", "s3", nil), "SessionStart")
 	if !strings.Contains(text, "shell writes are confined to the factory boundary") {
 		t.Fatalf("context:\n%s", text)
 	}
-	if c := Containment("grok"); c.Enforced || !strings.Contains(c.Line(), "not enforced for grok") || !strings.Contains(c.Line(), "OS sandbox") {
+	local := filepath.Join(r.root, ".claude", "settings.local.json")
+	write(t, local, `{"sandbox": {"enabled": false}}`)
+	if c := Containment("claude", ClaudeSettings(r.root)...); c.Enforced || !slices.Contains(c.Missing, "sandbox settings") {
+		t.Fatalf("a local override turning the sandbox off is not containment: %+v", c)
+	}
+	launched := filepath.Join(t.TempDir(), "claude-settings.json")
+	write(t, launched, `{"sandbox": {"enabled": true, "allowUnsandboxedCommands": false}}`)
+	t.Setenv(SettingsEnv, launched)
+	if c := Containment("claude", ClaudeSettings(r.root)...); !c.Enforced {
+		t.Fatalf("the launch settings Satelle passes with --settings take precedence: %+v", c)
+	}
+	os.Remove(local)
+	if c := Containment("grok", ClaudeSettings(r.root)...); c.Enforced || !strings.Contains(c.Line(), "not enforced for grok") || !strings.Contains(c.Line(), "OS sandbox") {
 		t.Fatalf("grok: %+v", c)
 	}
 	p := r.policyAt()
@@ -192,6 +213,42 @@ func TestAC4TripwireHoldsTheItemOnAWriteOutsideTheBoundary(t *testing.T) {
 	}
 	if it := r.state().Items[w.Item]; it.Hold != nil {
 		t.Fatalf("still held: %+v", it.Hold)
+	}
+}
+
+func TestAC4TripwireIgnoresReadOnlyToolsAndTheScratchDirectorysParent(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	shared := filepath.Join(filepath.Dir(r.root), "shared-tmp")
+	r.declareMembers(filepath.Join(shared, "scratch"))
+	if err := os.MkdirAll(filepath.Join(shared, "scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadBoundary(r.root, filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range b.Watched() {
+		if dir == resolveExisting(shared) || slices.Contains(tempDirs(), dir) {
+			t.Fatalf("the scratch directory's parent or a temp directory is watched: %v", b.Watched())
+		}
+	}
+	w := r.lease()
+	r.runIn(w.Worktree, "SessionStart", "s1", nil)
+	read := map[string]any{"tool_name": "Read", "tool_use_id": "t1", "tool_input": map[string]any{"file_path": filepath.Join(r.root, "README.md")}}
+	r.runIn(w.Worktree, "PreToolUse", "s1", read)
+	if err := os.Mkdir(filepath.Join(filepath.Dir(r.root), "made-by-another-process"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.runIn(w.Worktree, "PostToolUse", "s1", read)
+	bash := map[string]any{"tool_name": "Bash", "tool_use_id": "t2", "tool_input": map[string]any{"command": "true"}}
+	r.runIn(w.Worktree, "PreToolUse", "s1", bash)
+	if err := os.Mkdir(filepath.Join(shared, "satelle-hook.123"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.runIn(w.Worktree, "PostToolUse", "s1", bash)
+	if it := r.state().Items[w.Item]; it.Hold != nil || len(r.events(factory.OpTripwire)) != 0 {
+		t.Fatalf("a read-only tool or an entry beside the scratch directory held the item: %+v", it.Hold)
 	}
 }
 

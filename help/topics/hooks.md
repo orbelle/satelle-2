@@ -40,17 +40,23 @@ boundary every rule above (outside-checkout, protected-path, no-lease, unbound-s
 
 Shell writes are confined by the harness and the OS, never by reading the command text. satelle install --harness
 claude, under an applied policy, adds to .claude/settings.json a Satelle-owned sandbox block (sandbox.enabled true,
-sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, and
-network.allowedDomains of the members' origin hosts); it is listed in the manifest, checked for drift and removed by
-uninstall. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite, the
-runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, and the hub's host.
-So git clone, git -C, a build or a redirect writing outside the boundary fails in the sandbox, while ls, git log or
-git show on a path outside it still reads. Claude Code's sandbox needs bubblewrap and socat on Linux; where they are
-missing, or for a harness with no sandbox Satelle can configure (grok, pi, cursor), satelle doctor and the
+sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, relative to the
+project root) and Read denies of the same two paths; it is listed in the manifest, checked for drift and removed by
+uninstall. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
+the runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, each an absolute
+path written //path, the form Claude Code reads as absolute in both sandbox paths and permission rules. Satelle sets
+no network rule: egress is outside the boundary's concern, and the harness's own network settings apply. So git
+clone, git -C, a build or a redirect writing outside the boundary fails in the sandbox, while ls, git log or git show
+on a path outside it still reads. Shell containment is reported enforced only when the sandbox can start (bubblewrap
+and socat on Linux) and the settings the session reads (.claude/settings.json, then .claude/settings.local.json, then
+the launch settings Satelle names in SATELLE_SETTINGS) leave sandbox.enabled true and allowUnsandboxedCommands false.
+Otherwise, or for a harness with no sandbox Satelle can configure (grok, pi, cursor), satelle doctor and the
 session-start context say that shell containment is not enforced and name what would enforce it. The after-action
-tripwire lists the entries beside the boundary's checkouts before and after each tool call; a new entry outside the
-boundary is recorded (rule outside-factory) and, for a bound session, holds its item (obligation containment,
-released by satelle unpark once a person has undone the write), in every mode.
+tripwire lists the entries beside the boundary's checkouts before and after each shell call (Bash, REPL; reads,
+searches and file tools are not watched) and skips the parent of the scratch directory and the host's temporary
+directories, where other processes create entries all the time; a new entry outside the boundary is recorded (rule
+outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle unpark once a
+person has undone the write), in every mode.
 
 A session started outside every factory (no factory checkout or worktree above its directory) is not governed: its
 hooks find no factory, refuse nothing and record nothing. Host setup and work across factories are done from such a

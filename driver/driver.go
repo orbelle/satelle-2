@@ -1251,6 +1251,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		vars.Settings = settings
 	}
 	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
+	if vars.Settings != "" {
+		env = append(env, hook.SettingsEnv+"="+vars.Settings)
+	}
 	if d.Bin != "" {
 		// The session's satelle is this driver's binary, first on PATH, so
 		// a satelle of another major version earlier on the host's PATH is
