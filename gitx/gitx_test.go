@@ -328,3 +328,35 @@ func TestFetchReadsItsOwnRefNotFetchHead(t *testing.T) {
 		t.Fatalf("Fetch left refs behind: %s", refs)
 	}
 }
+
+func TestAC2MergeConflictsNamesTheConflictingFilesAndTouchesNoTree(t *testing.T) {
+	checkout, _ := member(t)
+	git(t, checkout, "checkout", "-q", "-b", "story")
+	writeFile(t, filepath.Join(checkout, "README.md"), "story\n")
+	writeFile(t, filepath.Join(checkout, "a b.go"), "story\n")
+	git(t, checkout, "add", ".")
+	git(t, checkout, "commit", "-q", "-m", "story")
+	story := git(t, checkout, "rev-parse", "HEAD")
+	git(t, checkout, "checkout", "-q", "main")
+	writeFile(t, filepath.Join(checkout, "README.md"), "main\n")
+	writeFile(t, filepath.Join(checkout, "a b.go"), "main\n")
+	git(t, checkout, "add", ".")
+	git(t, checkout, "commit", "-q", "-m", "main")
+	main := git(t, checkout, "rev-parse", "HEAD")
+	paths, err := MergeConflicts(checkout, main, story)
+	if err != nil || !reflect.DeepEqual(paths, []string{"README.md", "a b.go"}) {
+		t.Fatalf("conflicts %q %v", paths, err)
+	}
+	if status := git(t, checkout, "status", "--porcelain"); status != "" || git(t, checkout, "rev-parse", "HEAD") != main {
+		t.Fatalf("the trial merge touched the tree: %q", status)
+	}
+	git(t, checkout, "checkout", "-q", "story")
+	git(t, checkout, "merge", "-q", "-X", "ours", "-m", "resolved", main)
+	resolved := git(t, checkout, "rev-parse", "HEAD")
+	if paths, err := MergeConflicts(checkout, main, resolved); err != nil || len(paths) != 0 {
+		t.Fatalf("a resolved branch conflicts %q %v", paths, err)
+	}
+	if _, err := MergeConflicts(checkout, main, strings.Repeat("9", 40)); err == nil {
+		t.Fatal("an unknown commit merged")
+	}
+}

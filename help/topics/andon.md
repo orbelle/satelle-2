@@ -40,6 +40,17 @@ screener = ["grok"]
 A request file: kind (decision | approval | action), policy, question, why_unsettled, checked, evidence and, for a
 decision, two or more [[options]] with id, label and consequence.
 
+RECOVERY
+
+A held story waits for a person; satelle show ITEM prints its recovery. Parked, not-built, launch and
+infrastructure holds and held train candidates are released by satelle unpark ITEM. A story held for rounds,
+a rebase conflict, abandonment or a check wait past its bound is released by satelle resume ITEM --why REASON
+[--to STATION] once its cause is fixed (a person with role owner): it is queued at the station it was held at,
+or at an earlier station of its route, with that station's rounds reset, and item.resume records the hold, the
+station, the person and the reason. For a rebase hold, merge main into the story branch in its worktree,
+resolve the conflicts and push the branch first: resume refuses while the branch still conflicts with main,
+naming the files, and otherwise records the pushed tip as the one the rebase station updates from.
+
 DIAGNOSTICS
 
 Advisory no-andon: no request policy, so agents cannot ask and will guess. Errors: a policy with an unknown mode,

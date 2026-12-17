@@ -437,8 +437,8 @@ func (s *State) settleFailure(it *Item, flow kernel.Flow, st kernel.Station, rej
 	}
 	evidence := mustJSON(map[string]any{"cause": cause, "round": round, "rounds": st.Rounds,
 		"revision": revision, "policy": policy, "failed": failed})
-	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role,
-		Recovery: "fix the cause, then resume the story (satelle resume is not built yet)"}
+	it.Hold = &Hold{Station: from, Obligation: strings.Join(obligations, ","), Evidence: evidence, Role: st.Role}
+	it.Hold.Recovery = resumeRecovery(it.ID, holdCause(it.Hold))
 	s.record("satelle", OpHold, it.ID, from, evidence)
 	return nil
 }

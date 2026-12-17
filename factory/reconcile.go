@@ -393,7 +393,7 @@ func (f *Factory) Return(actor, id, to, why string) error {
 		}
 		if it.Hold != nil {
 			return fmt.Errorf("%w: %s is held at %s for %s; %s", ErrReturn, id, it.Hold.Station, it.Hold.Obligation,
-				cmpOr(it.Hold.Recovery, "its own recovery releases it"))
+				cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
 		if it.Lease != nil && it.Lease.Until > f.now().UnixMilli() {
 			return fmt.Errorf("%w: %s holds a live lease (epoch %d, %s); return it once the lease ends", ErrReturn, id, it.Lease.Epoch, it.Lease.Owner)
