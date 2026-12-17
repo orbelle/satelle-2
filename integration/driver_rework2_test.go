@@ -173,7 +173,7 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
 	unknownID := x.story(t, "registration lost", "")
-	goneID := x.story(t, "driver gone", "")
+	goneID := x.story(t, "driver gone", "hang")
 	x.toCode(t)
 	p := x.inProcess(t, nil)
 	dead := exec.Command("true")
@@ -209,6 +209,9 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 	if it := s.Items[goneID]; seqOf(s, goneID, factory.OpRunState, stoppedRun(1)) == 0 || claimsOf(s, goneID) != 2 {
 		t.Fatalf("unregistered with its driver gone was not dispatched: %+v\n%s", it.Run, restarted.log.String())
 	}
+	gonePid := filepath.Join(x.agentDir, "pid-"+goneID+"-2")
+	waitFor(t, "the redispatched session's pid", restarted.log.String, func() bool { return exists(gonePid) })
+	killAll(t, gonePid)
 	if out := x.c.expect(2, x.repo, "open", unknownID, "--no-launch"); !strings.Contains(out, "confirmed stopped") {
 		t.Fatalf("open: %s", out)
 	}

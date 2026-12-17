@@ -159,6 +159,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
 			}
+			if q := e.story.Queue; q != "" {
+				body = append(body, wrapList("    queued: "+q, width, "      ")...)
+			}
 		}
 		if more > 0 {
 			body = append(body, fmt.Sprintf("  +%d more queued (satelle story list)", more))
@@ -442,6 +445,9 @@ func detail(s frame.Story, width int) []string {
 	if s.Waiting != nil {
 		lines = append(lines, wrap("Waiting: "+*s.Waiting, width)...)
 	}
+	if s.Queue != "" {
+		lines = append(lines, wrap("Queued: "+s.Queue, width)...)
+	}
 	if h := s.Hold; h != nil {
 		kind := "needs attention"
 		if h.Parked {
@@ -504,6 +510,21 @@ func clip(s string, width int) string {
 		return s[:fit(s, width-1)] + "~"
 	}
 	return s
+}
+
+func wrapList(s string, width int, indent string) []string {
+	parts := strings.Split(clean(s), ", ")
+	line := parts[0]
+	var lines []string
+	for _, p := range parts[1:] {
+		if fit(line+", "+p, width) < len(line)+2+len(p) {
+			lines = append(lines, wrap(line+",", width)...)
+			line = indent + p
+			continue
+		}
+		line += ", " + p
+	}
+	return append(lines, wrap(line, width)...)
 }
 
 func wrap(s string, width int) []string {

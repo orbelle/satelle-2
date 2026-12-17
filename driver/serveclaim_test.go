@@ -34,7 +34,9 @@ func TestMain(m *testing.M) {
 		serveClaimHelper(dir)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	removeGuardFixtures()
+	os.Exit(code)
 }
 
 // serveClaimHelper is the serve the claim tests run in another process: it

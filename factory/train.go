@@ -101,6 +101,11 @@ type Train struct {
 	Landed string `json:",omitempty"`
 	// Extracted lists the stories that left this candidate, in order.
 	Extracted []string `json:",omitempty"`
+	// Upgrade is set while the candidate awaits the upgrade its install
+	// step (a settle = "upgrade" post-land station) installed: the train
+	// neither claims it nor records another step for it until
+	// driver.upgraded or driver.rolled-back for that digest settles it.
+	Upgrade *TrainUpgrade `json:",omitempty"`
 	// Probes are the isolation rebuilds recorded for the Failed revision,
 	// in the order they finished: a later sweep resumes after them.
 	Probes []TrainProbe `json:",omitempty"`
@@ -110,6 +115,14 @@ type Train struct {
 	// Starved is set once the waiting probe has waited past its gates'
 	// timeout with no result (one andon-class event records it).
 	Starved *TrainStarved `json:",omitempty"`
+}
+
+// TrainUpgrade is the executable an install step installed, awaiting the
+// driver that runs it (SPEC 22.1 decision 5).
+type TrainUpgrade struct {
+	Digest string // the installed executable's SHA-256
+	From   string // the digest the driver ran when the step was recorded
+	Since  int64  // when the step was recorded (Unix milliseconds)
 }
 
 func (t *Train) clone() *Train {
@@ -126,6 +139,10 @@ func (t *Train) clone() *Train {
 	if t.Starved != nil {
 		starved := *t.Starved
 		c.Starved = &starved
+	}
+	if t.Upgrade != nil {
+		u := *t.Upgrade
+		c.Upgrade = &u
 	}
 	return &c
 }
@@ -179,6 +196,11 @@ type TrainStep struct {
 	// Repaired marks a landing found on the remote rather than made now (a
 	// driver stopped between the push and its record).
 	Repaired bool `json:"repaired,omitempty"`
+	// Installed and Running are, on a ran step of a settle = "upgrade"
+	// station, the digest of the executable the command installed and the
+	// digest of the one the driver runs (driver.Reloader.Running).
+	Installed string `json:"installed,omitempty"`
+	Running   string `json:"running,omitempty"`
 	// Probe is a probed step's rebuild: the story it leaves out, the
 	// stories and revision it built and what its gates said.
 	Probe *TrainProbe `json:"probe,omitempty"`
@@ -201,6 +223,14 @@ func TrainStation(flow kernel.Flow, st kernel.Station) bool {
 // TrainSelection is the select action of a train workflow (its start).
 func TrainSelection(flow kernel.Flow) kernel.Selection {
 	return flow.Stations[flow.Start].Select
+}
+
+// Selects reports whether it waits where sel selects from: at its station,
+// of its kind and, when sel names one, on its workflow. Station, kind and
+// workflow only; whether the item is free to take is the caller's.
+func Selects(sel kernel.Selection, it *Item) bool {
+	return it.Station != "" && it.Station == sel.Station && (sel.Kind == "" || it.Kind == sel.Kind) &&
+		(sel.Workflow == "" || it.Workflow == sel.Workflow)
 }
 
 // ExtractStation is where a story extracted at station at goes: the
@@ -384,6 +414,9 @@ func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 		if _, _, err := s.trainOf(it); err != nil {
 			return err
 		}
+		if u := it.Train.Upgrade; u != nil {
+			return fmt.Errorf("%s awaits the upgrade to %.12s its install step installed; it is not claimed until driver.upgraded or driver.rolled-back settles it", id, u.Digest)
+		}
 		now := f.now().UnixMilli()
 		prev := map[string]any{}
 		if l := it.Lease; l != nil {
@@ -436,6 +469,10 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		it.Train = &Train{}
 	}
 	t := it.Train
+	if u := t.Upgrade; u != nil {
+		return fmt.Errorf("%s awaits the upgrade to %.12s its install step at %s installed; no other step (%q) is recorded until driver.upgraded or driver.rolled-back for it",
+			it.ID, u.Digest, it.Station, step.Step)
+	}
 	if t.Landed != "" && !slices.Contains(PostLandSteps, step.Step) {
 		return fmt.Errorf("%s landed %s and its stories are done; after the landing only %s are recorded, not %q",
 			it.ID, short(t.Landed), strings.Join(PostLandSteps, ", "), step.Step)
@@ -484,6 +521,8 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				return fmt.Errorf("%s is selected twice", sid)
 			case sel.Kind != "" && story.Kind != sel.Kind:
 				return fmt.Errorf("%s is a %s, not a %s", sid, story.Kind, sel.Kind)
+			case sel.Workflow != "" && story.Workflow != sel.Workflow:
+				return fmt.Errorf("%s is on workflow %s, not on workflow %s the train selects from", sid, story.Workflow, sel.Workflow)
 			case story.Station != sel.Station || story.Member != it.Member:
 				return fmt.Errorf("%s is not at %s of member %s", sid, sel.Station, it.Member)
 			case story.Hold != nil || story.Lease != nil:
@@ -566,7 +605,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 				continue
 			}
 			sflow, ok := s.Policy.Workflow(story.Workflow)
-			if !ok || story.Station != sel.Station {
+			if !ok || !Selects(sel, story) {
 				continue
 			}
 			next := sflow.Stations[story.Station].Next
@@ -601,7 +640,26 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if step.Revision != "" && step.Revision != t.Landed {
 			return fmt.Errorf("the post-land step names %s, the candidate landed %s", short(step.Revision), short(t.Landed))
 		}
-		record(map[string]any{"revision": t.Landed, "command": st.Command})
+		if st.Settle == kernel.SettleUpgrade {
+			if !digestShape.MatchString(step.Installed) || !digestShape.MatchString(step.Running) {
+				return fmt.Errorf("station %s settles on the upgrade: its ran step names the installed and the running executables' SHA-256 digests (got %q, %q)", it.Station, step.Installed, step.Running)
+			}
+			if step.Installed != step.Running {
+				// The candidate stays here, in flight, until the driver
+				// running the installed build records driver.upgraded (or
+				// driver.rolled-back) for it.
+				record(map[string]any{"revision": t.Landed, "command": st.Command, "installed": step.Installed,
+					"running": step.Running, "settle": st.Settle, "awaiting": true})
+				t.Upgrade = &TrainUpgrade{Digest: step.Installed, From: step.Running, Since: now}
+				return nil
+			}
+			// Nothing new installed (an install that installs nothing): no
+			// reload will record driver.upgraded for it, so it settles now.
+			record(map[string]any{"revision": t.Landed, "command": st.Command, "installed": step.Installed,
+				"running": step.Running, "settle": st.Settle, "unchanged": true})
+		} else {
+			record(map[string]any{"revision": t.Landed, "command": st.Command})
+		}
 		if err := s.advance(it, flow, t.Landed, s.Policy.Revision); err != nil {
 			return err
 		}
