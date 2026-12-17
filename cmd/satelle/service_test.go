@@ -16,6 +16,7 @@ func TestServiceUnitGolden(t *testing.T) {
 		{"acme.service", serviceSpec{Name: "acme", Checkout: "/srv/factories/acme", Bin: "/opt/satelle/bin/satelle", EnvFile: "/home/owner/.config/satelle/service/acme.env"}},
 		// Specifiers, variable expansion and spaces are escaped.
 		{"escaped.service", serviceSpec{Name: "my.factory_2", Checkout: "/srv/my factory/100%", Bin: `/opt/sa$telle "x"/satelle`, EnvFile: "/home/owner/.config/satelle/service/my.factory_2.env"}},
+		{"guarded.service", serviceSpec{Name: "acme", Checkout: "/srv/factories/acme", Bin: "/opt/satelle/bin/satelle", EnvFile: "/home/owner/.config/satelle/service/acme.env", Guard: "/opt/satelle/bin/satelle-upgrade-guard"}},
 	} {
 		got := renderUnit(c.spec)
 		path := filepath.Join("testdata", "service", c.golden)

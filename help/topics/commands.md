@@ -18,7 +18,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort; and, per required harness, the session-start context:
+                                                   effort, whether the factory's unit carries the upgrade guard and
+                                                   the watchdog (a warning when [driver] reload includes binary and
+                                                   it does not); and, per required harness, the session-start context:
                                                    the declared context limit, the composed constitution's size
                                                    and the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
@@ -328,7 +330,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    exits 0 once its sessions, reviews and train pass finish (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
-    satelle service install [--bin PATH] [--env NAME]...
+    satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
                                                    Linux, in a control checkout: write the systemd user unit
                                                    ~/.config/systemd/user/satelle-serve-<name>.service (<name>:
                                                    satelle.toml's name) running this executable (or --bin) serve
@@ -341,11 +343,17 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    never into the unit. Again: an identical unit is kept and serve
                                                    not restarted; a different one is rewritten and restarted
                                                    ("changed", "was <old executable>"). Refuses an invalid name, an
-                                                   unset --env variable and another checkout's unit
+                                                   unset --env variable and another checkout's unit. With the
+                                                   upgrade guard satelle-upgrade-guard beside the executable the
+                                                   unit also carries ExecStartPre and ExecStopPost running it with
+                                                   /bin/sh, Type=notify (serve sends READY=1), NotifyAccess=main and
+                                                   WatchdogSec (--watchdog, default 5m); without it the unit stays
+                                                   Type=simple and install says rollback is best effort
     satelle service restart                        in the checkout: systemctl --user restart the unit; prints the
                                                    new main PID
     satelle service status                         anywhere: every satelle-serve-*.service with factory, checkout,
-                                                   executable, state, main PID and whether /proc/<pid>/exe is the
+                                                   executable, whether the unit carries the upgrade guard and the
+                                                   watchdog, state, main PID and whether /proc/<pid>/exe is the
                                                    unit's file; and lingering: without it the factories stop at
                                                    logout and do not start at boot (prints loginctl enable-linger
                                                    USER, never runs it)

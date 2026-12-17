@@ -183,8 +183,9 @@ driver.upgraded (host, from, to, build commit, candidate) and removes the file. 
 the guard script (ExecStartPre), which restores satelle.prev without running the new build and marks the attempt
 rolled back; the restored serve records driver.rolled-back (the to digest, the exit status the service reported)
 and the candidate's fault, removes the file, and does not try that build again until the executable's content
-changes. The user unit is the host's setup (docs/RUN.md); without it serve warns at reload that rollback is best
-effort and satelle doctor reports it.
+changes. The user unit is the host's setup, written by satelle service install once the guard stands beside the
+executable (Type=notify, NotifyAccess=main, WatchdogSec, the guard as ExecStartPre; docs/RUN.md); without it serve
+warns at reload that rollback is best effort and satelle doctor reports it.
 
 INSTALL CONTRACT
 
