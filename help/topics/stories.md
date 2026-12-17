@@ -9,8 +9,11 @@ it in, then satelle story new FILE (or - for stdin) records it: it checks that t
 that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another prefix for
 kind story), records the file's repository path and a digest of its content, and writes the ID back into the
 file's front matter as id = "...". Commit the file with its ID so the tracked story and the ledger stay linked. A
-file is raised once: the same id, the same path or the same content is refused. On a ledger that lacks the ID a
-file carries (a fresh machine), the story is raised under that ID.
+file is raised once: the same id, the same path or the same content is refused (exit 2, naming the story).
+
+Story ids are minted by Satelle: never write an id line yourself. A file whose id the ledger does not hold, or
+whose id is not <prefix>_<8 lowercase hex>, is refused with exit 1 and nothing is recorded; remove the id line
+and run satelle story new again to raise it under a minted ID.
 
 LIMIT ON OPEN WORK: when the applied satelle.toml sets [flow] open_limit = N and N or more stories are open
 (neither done nor cancelled, parked included), story new by an agent principal raises nothing: it exits 2 naming
@@ -74,7 +77,7 @@ FORMAT: TOML front matter between +++ lines, then Markdown.
     ## Out of scope
     Leases of requests.
 
-Keys: id (written by story new), title, member, workflow, origin, state, revision, tags, category. Unknown keys
+Keys: id (written by story new; never by hand), title, member, workflow, origin, state, revision, tags, category. Unknown keys
 are refused. state = "done" with revision = "<landed commit>" records work that landed before Satelle recorded
 it; it is allowed only with origin = "bootstrap", only for the owner (a person), and the story is never placed.
 satelle story done ID --revision SHA does the same for a bootstrap story raised earlier. With no shape declared
@@ -170,6 +173,7 @@ DIAGNOSTICS
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "already raised": the file, its path or its content is in the ledger; write a new file for new work. A path
 whose story is finished may have had its file archived: satelle story export ID writes it out again.
+"story ids are minted by Satelle": the file carries an id the ledger never minted; remove the id line.
 "several workflows carry kind story": name one with workflow = "...", route the category in members.<m>.workflows
 or set members.<m>.default_workflow.
 validate at members.<m>.workflows.<category>: the route names an undeclared workflow, a workflow not of kind

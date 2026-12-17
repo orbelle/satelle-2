@@ -1,6 +1,7 @@
 package pool_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,5 +32,20 @@ func TestRemoteProtocolRejectsAmbiguousCommands(t *testing.T) {
 	}
 	if s, err := f.Snapshot(); err != nil || len(s.Items) != 0 {
 		t.Fatalf("malformed command reached the ledger: %v, %v", s, err)
+	}
+}
+
+// A sentinel the authority wrapped with fmt.Errorf("...: %w") survives the
+// wire: errors.Is matches the remote message's suffix (sto_a87bea94 AC2/AC4).
+func TestRemoteErrorMatchesWrappedSentinel(t *testing.T) {
+	wrapped := pool.RemoteError{StatusCode: 409, Message: `id "sto_b1a7c301": ` + factory.ErrIDNotMinted.Error()}
+	if !errors.Is(wrapped, factory.ErrIDNotMinted) {
+		t.Fatal("wrapped sentinel lost across the wire")
+	}
+	if !errors.Is(pool.RemoteError{Message: factory.ErrIDNotMinted.Error()}, factory.ErrIDNotMinted) {
+		t.Fatal("bare sentinel lost across the wire")
+	}
+	if errors.Is(pool.RemoteError{Message: "x" + factory.ErrIDNotMinted.Error()}, factory.ErrIDNotMinted) {
+		t.Fatal("a message merely ending in the text matched")
 	}
 }
