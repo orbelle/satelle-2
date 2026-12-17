@@ -622,3 +622,39 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestAC6AC7HooksAndSpecStateTheFactoryBoundary(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
+	}
+	b, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := flat(string(b))
+	_, sec, ok := strings.Cut(spec, "### 9.7 The factory boundary")
+	if !ok {
+		t.Fatal("SPEC has no 9.7")
+	}
+	sec, _, _ = strings.Cut(sec, " ## ")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help hooks": {flat(topic.Body), []string{"BOUNDARY.", "outside-factory", "in every mode, observe included",
+			"is not subject to observe promotion", "Inside the boundary every rule above", "keeps its mode",
+			"refuse nothing and record nothing", "Host setup and work across factories are done from such a session",
+			"satelle factory doctor --json", "never by reading the command text"}},
+		"SPEC 9.7": {sec, []string{"enforced in every mode, observe included", "not subject to observe promotion",
+			"Inside the boundary scope stays as it is", "never by parsing command text", "Satelle refuses and records nothing",
+			"Host setup and work across factories are done from such a session"}},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, want) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+	}
+}

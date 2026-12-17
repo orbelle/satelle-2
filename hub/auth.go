@@ -161,7 +161,7 @@ func (s Scope) Live(state *factory.State, principal string, now int64) error {
 // refused with 403 (default deny): the full table, and the test over every
 // operation, are docs/stories-self-hosting/21.
 var LeaseOps = []string{"lease.check", factory.OpRenew, factory.OpBind, factory.OpPush, factory.OpPushed,
-	"push.diverged", factory.OpPresent, "request.ask", "fault.record", "observe"}
+	"push.diverged", factory.OpPresent, "request.ask", "fault.record", "observe", factory.OpContainment}
 
 // Permit decides whether a lease credential scoped to s may send c: an
 // operation of LeaseOps naming s's item, and s's epoch wherever the command

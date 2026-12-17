@@ -15,6 +15,7 @@ type Local struct {
 
 type MemberPaths struct {
 	Members map[string]struct{ Checkout, Worktrees string }
+	Scratch string `toml:"scratch,omitempty"`
 }
 
 // HubSettings is hub.local.toml. Auth is "login" for a checkout joined by

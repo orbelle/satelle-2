@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -55,12 +56,14 @@ type hostCheck struct {
 
 // doctorReport is satelle factory doctor --json.
 type doctorReport struct {
-	Host    string      `json:"host"`
-	OS      string      `json:"os"`
-	Arch    string      `json:"arch"`
-	Version string      `json:"version"`
-	Commit  string      `json:"commit"`
-	Checks  []hostCheck `json:"checks"`
+	Host        string                 `json:"host"`
+	OS          string                 `json:"os"`
+	Arch        string                 `json:"arch"`
+	Version     string                 `json:"version"`
+	Commit      string                 `json:"commit"`
+	Checks      []hostCheck            `json:"checks"`
+	Boundary    *hook.Boundary         `json:"boundary,omitempty"`
+	Containment *hook.ShellContainment `json:"shell_containment,omitempty"`
 }
 
 // The stories whose checks this build does not have yet (AC6).
@@ -730,10 +733,26 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 		return err
 	}
 	checks := h.doctor(ctx)
+	bnd, bndErr := hook.LoadBoundary(h.control, h.runtime)
+	if bndErr != nil {
+		checks = append(checks, fail("boundary", "members.local.toml", bndErr.Error(), "correct .satelle/members.local.toml, then satelle factory doctor"))
+	} else {
+		checks = append(checks, pass("boundary", "factory", "the only paths a factory session may write: "+bnd.String()))
+	}
+	shell := hook.Containment("claude")
+	if shell.Enforced {
+		checks = append(checks, pass("containment", "claude", shell.Line()))
+	} else {
+		checks = append(checks, warn("containment", "claude", shell.Line(), shell.Remedy))
+	}
 	if asJSON {
 		host, _ := os.Hostname()
 		b := buildInfo()
-		if err := printJSON(doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks}); err != nil {
+		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: &shell}
+		if bndErr == nil {
+			report.Boundary = &bnd
+		}
+		if err := printJSON(report); err != nil {
 			return err
 		}
 	} else {

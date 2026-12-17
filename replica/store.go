@@ -412,6 +412,18 @@ func (s *Store) HoldOverdueUpgrade(actor, id string) (bool, error) {
 	return it != nil && it.Hold != nil, nil
 }
 
+func (s *Store) HoldContained(id string, epoch uint64, evidence string) (bool, error) {
+	if _, err := s.run("", hub.Command{Op: factory.OpContainment, Item: id, Epoch: epoch, Evidence: evidence}); err != nil {
+		return false, err
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	it := st.Items[id]
+	return it != nil && it.Hold != nil && it.Hold.Obligation == factory.Containment, nil
+}
+
 // PutBlob stores evidence: at the hub for a joined replica, else locally.
 func (s *Store) PutBlob(data []byte) (string, error) {
 	if s.Local != nil {

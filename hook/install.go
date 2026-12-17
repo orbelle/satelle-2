@@ -60,8 +60,24 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
-func launchSettingsBytes(rules Rules) ([]byte, error) {
-	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
+	out := map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents), "sandbox": host.block()}
+	if deny := host.readDeny(); len(deny) > 0 {
+		out["permissions"] = map[string]any{"deny": toAny(deny)}
+	}
+	return marshal(out)
+}
+
+func hostSandbox(root string, p *policy.Policy) (SandboxRules, error) {
+	b, err := LoadBoundary(root, filepath.Join(root, ".satelle", "runtime"))
+	if err != nil {
+		return SandboxRules{}, err
+	}
+	hub, err := policy.LoadHubSettings(root)
+	if err != nil {
+		return SandboxRules{}, err
+	}
+	return HostSandbox(p, b, hub), nil
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -79,7 +95,11 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	b, err := launchSettingsBytes(rules)
+	host, err := hostSandbox(root, p)
+	if err != nil {
+		return "", fmt.Errorf("factory boundary: %w", err)
+	}
+	b, err := launchSettingsBytes(rules, host)
 	if err != nil {
 		return "", err
 	}
@@ -129,13 +149,14 @@ type Manifest struct {
 	// (Rules.Digest), empty for a blank install. It is not the revision: the
 	// manifest is committed with the policy it was generated from, and a
 	// commit cannot name itself.
-	Policy  string         `json:"policy"`
-	Hooks   []ManifestHook `json:"hooks"`
-	Allow   []Entry        `json:"allow"`
-	Deny    []string       `json:"deny"`
-	Entries int            `json:"entries"`
-	Bytes   int            `json:"bytes"`
-	Created bool           `json:"created"` // settings.json did not exist before install
+	Policy  string           `json:"policy"`
+	Hooks   []ManifestHook   `json:"hooks"`
+	Allow   []Entry          `json:"allow"`
+	Deny    []string         `json:"deny"`
+	Sandbox *ManifestSandbox `json:"sandbox,omitempty"`
+	Entries int              `json:"entries"`
+	Bytes   int              `json:"bytes"`
+	Created bool             `json:"created"` // settings.json did not exist before install
 }
 
 type ManifestHook struct {
@@ -326,6 +347,12 @@ func render(settings, manifest []byte, p *policy.Policy, origin, settingsName, m
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
 		}
+		sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(p), settingsName)
+		if err != nil {
+			return g, err
+		}
+		m.Sandbox = sb
+		g.Skipped = append(g.Skipped, skipped...)
 	}
 	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
 	for _, h := range m.Hooks {
@@ -458,7 +485,7 @@ func parseSettings(b []byte, name string) (map[string]any, error) {
 			return nil, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", name, err)
 		}
 	}
-	for _, k := range []string{"hooks", "permissions"} {
+	for _, k := range []string{"hooks", "permissions", "sandbox"} {
 		if v, ok := cfg[k]; ok {
 			if _, ok := v.(map[string]any); !ok {
 				return nil, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", name, k)
@@ -520,6 +547,7 @@ func strs(v any) []string {
 // removeEntries deletes the manifest's entries by exact match and prunes the
 // containers that become empty.
 func removeEntries(cfg map[string]any, m Manifest) {
+	removeSandbox(cfg, m.Sandbox)
 	if hooks, ok := cfg["hooks"].(map[string]any); ok {
 		for _, h := range m.Hooks {
 			var groups []any

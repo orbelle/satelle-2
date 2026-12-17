@@ -253,6 +253,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 	case OpUpgradeOverdue:
 		_, err = f.HoldOverdueUpgrade(actor, id)
+	case factory.OpContainment:
+		_, err = f.HoldContained(id, n, c.Evidence)
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}
