@@ -74,6 +74,8 @@ Setup
                                                    worktree root; uncommitted changes, main ahead of origin's);
                                                    agent (each agent a station or roster names: its launch program
                                                    found, or missing with or without another installed agent);
+                                                   program (each program gates.toml [needs] declares: found on PATH,
+                                                   or a fail naming it and the gates that need it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
                                                    this host is the hub"; or "not joined"); binary (satelle on PATH
@@ -92,7 +94,9 @@ Setup
     satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
                                                    factory, every step from what the repository declares; one line per
                                                    step, STEP: RESULT: DETAIL (done, already done, needs a person,
-                                                   to commit, skipped, failed). ledger: joins the hub satelle.toml
+                                                   to commit, skipped, failed). programs: a program gates.toml
+                                                   [needs] declares that is not on PATH stops setup first (exit 1),
+                                                   printing the doctor's finding for each. ledger: joins the hub satelle.toml
                                                    names (hub =) with this host's sign-in, or creates the first ledger
                                                    from the substrate at the control branch, owned by the person the
                                                    git identity names (git config user.name; the OS user when unset),
