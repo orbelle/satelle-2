@@ -26,7 +26,7 @@ func postLandRepo(t *testing.T, rounds int, rebuild string) *trainFixture {
 		}
 		return strings.Replace(release, land, `rounds = 2, next = "rebuild" }`+"\n"+
 			fmt.Sprintf(`rebuild = { action = "run", command = "rebuild", rounds = %d, next = "done" }`, rounds), 1)
-	})
+	}, nil)
 }
 
 // trainSteps decodes the candidate's train.step events.
