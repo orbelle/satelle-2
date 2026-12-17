@@ -348,7 +348,7 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 		runLocalIntake(ctx, f, project, r.ID)
 	case r.Item.ParkedInInbox():
 		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
-	case r.Item.Returned != nil:
+	case r.Item.Returned != nil, r.Item.AwaitsAssessment():
 	default:
 		fmt.Printf("%s waits in the inbox: no applied workflow takes it yet\n", r.ID)
 	}
@@ -356,6 +356,11 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 }
 
 func printInboxOutcome(it *factory.Item) {
+	if it != nil && it.AwaitsAssessment() {
+		fmt.Fprintf(os.Stderr, "%s waits in the inbox for its risk assessment (gate %s of %s): a cold judge rates revision %d before it is placed\n",
+			it.ID, it.Assessing.Gate, it.Assessing.Workflow, it.Assessing.Revision)
+		return
+	}
 	if it == nil || it.Returned == nil {
 		return
 	}

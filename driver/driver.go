@@ -557,6 +557,15 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
 		}
+		if it.AwaitsAssessment() {
+			if !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
+				d.assess(ctx, pol, it)
+			}
+			continue
+		}
+		if w := it.CheckWait; w != nil && w.Gate == "andon" {
+			continue
+		}
 		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
 			continue
