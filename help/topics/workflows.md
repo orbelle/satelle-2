@@ -64,6 +64,9 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
       satelle status (and --json, flow) shows the open count against the limit and the deferred files still
       waiting, oldest first; story new FILE raises one once the count is below the limit.
+    [stories] keep_files = false (the ledger is the only copy of a raised story: story new removes the file it
+      raised from, and satelle serve removes a done or cancelled story's file from the control checkout; absent or
+      true keeps files and writes the id back; satelle help stories, WHERE A STORY LIVES).
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
