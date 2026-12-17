@@ -39,9 +39,6 @@ func constitutionCommand(args []string, g globals) error {
 	return printConstitution(os.Stdout, control, s.Policy.Revision, *member)
 }
 
-// constitutionControl finds the control repository and its ledger: from
-// -dir, from the control checkout, from a story worktree's pointer, or
-// from a member checkout's factory pointer.
 func constitutionControl(g globals) (control, dir string, err error) {
 	if g.dir == "" {
 		cwd, err := os.Getwd()

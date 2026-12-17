@@ -735,8 +735,6 @@ func (h *handler) constitution(pol applied, state *factory.State, used int) stri
 		strings.Join(files, " then "), short(pol.rev), used+1+len(text), limit, command)
 }
 
-// oneLine is err's text with its line breaks and runs of space folded to
-// single spaces, so a multi-line git diagnostic stays on one context line.
 func oneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
 }

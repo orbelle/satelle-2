@@ -117,10 +117,6 @@ func TestConstitutionCommandSingleRepository(t *testing.T) {
 	}
 }
 
-// AC2, AC8: in a member checkout, whose factory pointer names the control
-// repository, satelle constitution --member satelle-2 finds the control
-// checkout and prints the applied text, as the context-limit index and
-// doctor tell the session to run it there.
 func TestAC8ConstitutionCommandRunsInAMemberCheckout(t *testing.T) {
 	repo, _, rev := constitutionFactory(t, map[string]string{
 		"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n",
