@@ -42,9 +42,17 @@ type Runner struct {
 	Sessions *Sessions
 }
 
+type Ledger interface {
+	gate.Blobs
+	Blob(sum string) ([]byte, error)
+	Snapshot() (*factory.State, error)
+	RecordReviews(before *factory.State, id string, results []factory.CheckResult) error
+	RecordAssessment(before *factory.State, id string, a factory.Assessment, attempts []factory.ReviewAttempt) error
+}
+
 type suite struct {
 	Runner
-	f            *factory.Factory
+	f            Ledger
 	control      string
 	p            *policy.Policy
 	state        *factory.State
@@ -102,7 +110,7 @@ func (r *review) begun() {
 	}
 }
 
-func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id string) (Result, error) {
+func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Result, error) {
 	if runner.Launcher == nil {
 		runner.Launcher = Headless{}
 	}

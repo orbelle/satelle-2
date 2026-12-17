@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -93,7 +94,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, *once, *every, *tick)
+		return serveJoined(ctx, dir, control, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -243,7 +244,7 @@ func removeOwnPidFile(pidfile string) {
 // needs role driver; every lock, claim and step is a hub command, so one
 // machine holds a member's candidate at a time. Agent stations are
 // dispatched by the hub host's serve.
-func serveJoined(ctx context.Context, dir, control string, once bool, every, tick time.Duration) error {
+func serveJoined(ctx context.Context, dir, control string, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -256,24 +257,66 @@ func serveJoined(ctx context.Context, dir, control string, once bool, every, tic
 	if err != nil {
 		return err
 	}
-	// A joined serve does not re-execute itself: an install step's new
-	// build awaits a reload on the host that runs it.
 	t := &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
+	return followHub(ctx, store, t, control, once, os.Stdout)
+}
+
+type sweeper interface {
+	Sweep(context.Context) error
+	Next() time.Time
+}
+
+func followHub(ctx context.Context, store *replica.Store, t sweeper, control string, once bool, log io.Writer) error {
+	if err := store.Sync(ctx, false); err != nil && ctx.Err() == nil {
+		age, _ := store.Age()
+		fmt.Fprintf(log, "satelle serve: %s\n", unreachable(age, err))
+	}
 	if once {
 		return t.Sweep(ctx)
 	}
-	fmt.Printf("satelle serve: joined as %s; driving trains of %s every %s (agent stations are the hub host's)\n", store.Principal, control, every)
+	fmt.Fprintf(log, "satelle serve: joined as %s; driving trains of %s as it follows the hub's head: one long poll on the hub, a sweep when it returns new events or a deadline falls due, no timed pull (agent stations are the hub host's)\n", store.Principal, control)
+	moved := make(chan struct{}, 1)
+	follow, stop := context.WithCancel(ctx)
+	defer stop()
+	go store.Follow(follow, func(f replica.Followed) {
+		if f.Err != nil {
+			fmt.Fprintf(log, "satelle serve: %s; retrying in %s\n", unreachable(f.Age, f.Err), f.Retry)
+		}
+		if f.Moved {
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+		}
+	})
 	for {
 		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
-			fmt.Fprintf(os.Stdout, "train: %v\n", err)
+			fmt.Fprintf(log, "train: %v\n", err)
 		}
+		timer := deadline(t.Next())
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil
-		case <-time.After(every):
+		case <-moved:
+		case <-timer.C:
 		}
+		timer.Stop()
 	}
+}
+
+func deadline(next time.Time) *time.Timer {
+	if next.IsZero() {
+		timer := time.NewTimer(time.Hour)
+		timer.Stop()
+		return timer
+	}
+	return time.NewTimer(time.Until(next))
+}
+
+func unreachable(age time.Duration, err error) string {
+	return fmt.Sprintf("hub unreachable (replica %s old; commands are refused until it answers): %v", age.Round(time.Second), err)
 }
 
 // digestNow is the digest of the executable at path as it is now, fixed

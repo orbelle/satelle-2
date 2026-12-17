@@ -278,7 +278,10 @@ keeps hook observations in the chain until it builds the same log.
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
 checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
 rather than folding its own; 22.4, 7.1). The CLI pulls before any command that reads state
-when the replica is older than 2s; satelle tui long-polls (wait=25s). Hooks never pull, except SessionStart, which
+when the replica is older than 2s; satelle tui long-polls (wait=25s), and so does a joined satelle serve, which pulls
+on no timer: it holds one long poll on its hub, applies the reply (events and fold) without a second request, and sweeps
+its trains when the reply holds new events or a deadline it holds falls due; an unreachable hub is retried with backoff
+from 1s to 30s (ledger-03, help/topics/sync.md COST). Hooks never pull, except SessionStart, which
 pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); its result names the new head, so
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
 hub: story branches move through the Git remote, and the hub records revisions.
@@ -320,8 +323,9 @@ the hub and are fetched when a command needs one. This section decides how, and 
 It supersedes sto_0b926efd (ledger-04) and was written by sto_e5082044.
 
 **Today a replica is a full copy.** A join takes GET /v1/snapshot, the whole State with every event; every pull that
-moves the head takes the whole fold and rewrites replica/events.jsonl with every event (replica/disk.go publish); every
-read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
+moves the head takes the whole fold, appends the new events to replica/events.jsonl and replaces snapshot.json, hub.json
+and head, in that order, so a crash between any two loads at the old head or the new one (replica/disk.go advance,
+inspect; ledger-03); every read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
 count differs from its sequence). The hub loads and verifies its whole ledger on every /v1 request (hub/server.go
 ServeHTTP). A replica holds no blobs: nothing calls hub.Client.Blob, and readers that need blob text read the local
 runtime/blobs, so on a joined machine they find none.
