@@ -145,9 +145,11 @@ func (s *Store) RecordChecks(before *factory.State, id string, results []factory
 }
 
 func (s *Store) RecordReviews(before *factory.State, id string, results []factory.CheckResult) error {
-	r, err := s.drivePre(hub.OpGateReviews, before, id, hub.Act{Results: results})
+	declared := hub.Declarations(results)
+	r, err := s.drivePre(hub.OpGateReviews, before, id, hub.Act{Results: results, Declarations: declared})
 	if len(r.Results) == len(results) {
 		copy(results, r.Results)
+		hub.Declare(results, declared)
 	}
 	return err
 }

@@ -44,33 +44,65 @@ var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDri
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved}
 
 type Act struct {
-	Station     string                  `json:"station,omitempty"`
-	Cause       string                  `json:"cause,omitempty"`
-	Reset       string                  `json:"reset,omitempty"`
-	Redispatch  int                     `json:"redispatch,omitempty"`
-	Detail      map[string]any          `json:"detail,omitempty"`
-	Agents      []string                `json:"agents,omitempty"`
-	Verdict     *factory.Verdict        `json:"verdict,omitempty"`
-	Unavailable *factory.Unavailable    `json:"unavailable,omitempty"`
-	Declared    *kernel.Unavailability  `json:"declared,omitempty"`
-	Recovered   *factory.Recovered      `json:"recovered,omitempty"`
-	Rebase      *factory.Rebase         `json:"rebase,omitempty"`
-	Conflict    *factory.RebaseConflict `json:"conflict,omitempty"`
-	Results     []factory.CheckResult   `json:"results,omitempty"`
-	Reconcile   *factory.Reconcile      `json:"reconcile,omitempty"`
-	Run         *factory.Run            `json:"run,omitempty"`
-	Launch      json.RawMessage         `json:"launch,omitempty"`
-	State       string                  `json:"state,omitempty"`
-	Group       int                     `json:"group,omitempty"`
-	Driver      string                  `json:"driver,omitempty"`
-	Seq         uint64                  `json:"seq,omitempty"`
-	Limit       time.Duration           `json:"limit,omitempty"`
-	Pre         *factory.Precondition   `json:"pre,omitempty"`
-	Path        string                  `json:"path,omitempty"`
+	Station      string                           `json:"station,omitempty"`
+	Cause        string                           `json:"cause,omitempty"`
+	Reset        string                           `json:"reset,omitempty"`
+	Redispatch   int                              `json:"redispatch,omitempty"`
+	Detail       map[string]any                   `json:"detail,omitempty"`
+	Agents       []string                         `json:"agents,omitempty"`
+	Verdict      *factory.Verdict                 `json:"verdict,omitempty"`
+	Unavailable  *factory.Unavailable             `json:"unavailable,omitempty"`
+	Declared     *kernel.Unavailability           `json:"declared,omitempty"`
+	Recovered    *factory.Recovered               `json:"recovered,omitempty"`
+	Rebase       *factory.Rebase                  `json:"rebase,omitempty"`
+	Conflict     *factory.RebaseConflict          `json:"conflict,omitempty"`
+	Results      []factory.CheckResult            `json:"results,omitempty"`
+	Reconcile    *factory.Reconcile               `json:"reconcile,omitempty"`
+	Run          *factory.Run                     `json:"run,omitempty"`
+	Launch       json.RawMessage                  `json:"launch,omitempty"`
+	State        string                           `json:"state,omitempty"`
+	Group        int                              `json:"group,omitempty"`
+	Driver       string                           `json:"driver,omitempty"`
+	Seq          uint64                           `json:"seq,omitempty"`
+	Limit        time.Duration                    `json:"limit,omitempty"`
+	Pre          *factory.Precondition            `json:"pre,omitempty"`
+	Path         string                           `json:"path,omitempty"`
+	Declarations map[string]kernel.Unavailability `json:"declarations,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
 	return slices.Contains(DriverOps, c.Op) || c.Dispatched && (c.Op == OpDispatchedLaunch || c.Op == OpDispatchedRunState)
+}
+
+func (c Command) Dispatches() bool {
+	return c.Op == factory.OpClaim && (c.Selection != "" || c.For != "")
+}
+
+func Declarations(results []factory.CheckResult) map[string]kernel.Unavailability {
+	var out map[string]kernel.Unavailability
+	for _, r := range results {
+		for _, a := range r.Reviews {
+			if a.Unavailable.Cooldown == "" && len(a.Unavailable.Output) == 0 {
+				continue
+			}
+			if out == nil {
+				out = map[string]kernel.Unavailability{}
+			}
+			out[a.Agent] = a.Unavailable
+		}
+	}
+	return out
+}
+
+func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailability) {
+	for i := range results {
+		for j := range results[i].Reviews {
+			a := &results[i].Reviews[j]
+			if d, ok := declared[a.Agent]; ok {
+				a.Unavailable = d
+			}
+		}
+	}
 }
 
 func (c Command) needs() int {
@@ -167,6 +199,7 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		case c.Op == OpGateResults:
 			err = f.RecordChecksAt(pre, id, a.Results)
 		case c.Op == OpGateReviews:
+			Declare(a.Results, a.Declarations)
 			err = f.RecordReviewsAt(pre, id, a.Results)
 		case c.Op == OpGateAdvance:
 			err = f.AdvanceUngatedAt(pre, id)

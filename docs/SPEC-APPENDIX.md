@@ -651,12 +651,12 @@ method. Every one needs an actor with role driver (403 otherwise; a lease creden
 that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue and policy.apply-drop
 name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
 in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
-first (PUT /v1/blobs). Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
+first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
 refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
 
 | Command | act | Factory method |
 |---|---|---|
-| claim {item, for, selection} | | Claim: agent.selected, then the lease with owner for, dispatcher the driver principal and its host (the command's origin host); refused unless for is declared and holds the station's role |
+| claim {item, for, selection} | | Claim: agent.selected, then the lease with owner for, dispatcher the driver principal and its host (the command's origin host); a claim carrying for or a selection needs role driver (403 otherwise), and is refused unless for is declared and holds the station's role; a driver dispatching to itself names itself as for |
 | session.launch {dispatched: true} | run, launch (evidence) | RecordLaunch; the run records its dispatcher |
 | session.state {dispatched: true} | state, group, cause | SetRunState, only for a run the driver principal dispatched |
 | session.adopt | driver, cause | AdoptRun, only for a run the driver principal dispatched |
@@ -668,7 +668,7 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 | driver.wait, driver.wait-quota | station, cause, reset | DriverWait, DriverWaitQuota |
 | driver.hold, driver.hold-infrastructure | station, cause, agents | DriverHold, InfrastructureHold |
 | judge.verdict | station, verdict | RecordVerdict |
-| gate.results, gate.reviews, gate.advance | pre, results | RecordChecksAt, RecordReviewsAt, AdvanceUngatedAt |
+| gate.results, gate.reviews, gate.advance | pre, results, declarations (gate.reviews: each unavailable reviewer's declared unavailability, by agent, which sets its cooldown and is not recorded) | RecordChecksAt, RecordReviewsAt, AdvanceUngatedAt |
 | driver.rebase, driver.rebase-conflict | pre, rebase or conflict | RecordRebaseAt, RecordRebaseConflictAt |
 | item.reconcile | pre, reconcile | RecordReconcileAt |
 | policy.apply-overdue, policy.apply-drop | seq, limit, cause | RecordApplyOverdue, DropPendingApply |

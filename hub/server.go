@@ -215,8 +215,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if c.DriverCommand() {
-			if status, message := h.admitDriver(s, actor, c); status != 0 {
+			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
 				respond(status, message)
+				return
+			}
+		}
+		if c.Dispatches() {
+			if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
+				respond(403, fmt.Sprintf("a claim that carries a selection or names the principal it is for is the driver's act: %v", err))
 				return
 			}
 		}
@@ -249,6 +255,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if c.DriverCommand() {
 				if err := c.driverFence(current, actor, f.Now()); err != nil {
+					return err
+				}
+			}
+			if c.Dispatches() {
+				if err := kernel.Require(current.Authority, actor, factory.DriverRole); err != nil {
 					return err
 				}
 			}
@@ -369,15 +380,20 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond(200, "")
 }
 
-func (h Server) admitDriver(s *factory.State, actor string, c Command) (int, string) {
+func (h Server) admitDriver(ctx context.Context, s *factory.State, actor string, c Command) (int, string) {
 	if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
 		return 403, fmt.Sprintf("%s is the driver's act: %v", c.Op, err)
 	}
 	if err := c.driverFence(s, actor, h.Factory.Now()); err != nil {
 		return 409, err.Error()
 	}
+	store := h.Factory.BlobStore()
 	for _, sum := range c.Blobs() {
-		if _, err := h.Factory.Blob(sum); err != nil {
+		ok, err := store.Has(ctx, sum)
+		switch {
+		case err != nil && !errors.Is(err, blobstore.ErrInvalid):
+			return 503, ErrBlobStore.Error()
+		case err != nil || !ok:
 			return 409, fmt.Sprintf("%s names blob %s, which the hub does not hold; upload it first (PUT /v1/blobs/%s)", c.Op, sum, sum)
 		}
 	}

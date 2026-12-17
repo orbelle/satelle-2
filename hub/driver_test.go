@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
@@ -230,4 +231,52 @@ func TestAC9CurrentHubAdvertisesItsCommandSet(t *testing.T) {
 	if code != 409 || rep.Commands != CommandSet || errors.Is(err, ErrHubUpgrade) {
 		t.Fatalf("a current hub's refusal is its own: %d %d %v", code, rep.Commands, err)
 	}
+}
+
+func TestAC4AC6AClaimCarryingASelectionOrAPrincipalItIsForNeedsRoleDriver(t *testing.T) {
+	x := newDriverHub(t)
+	from := head(t, x.f)
+	for _, c := range []Command{
+		{Op: factory.OpClaim, Item: x.id, Selection: `{"agent":"agent"}`},
+		{Op: factory.OpClaim, Item: x.id, For: "agent"},
+		{Op: factory.OpClaim, Item: x.id, For: "agent", Selection: `{"agent":"agent"}`},
+	} {
+		if code, _, err := x.send("a", c); code != 403 || !strings.Contains(err.Error(), factory.DriverRole) {
+			t.Fatalf("claim by an agent without role driver (for %q, selection %q): %d %v", c.For, c.Selection, code, err)
+		}
+	}
+	if got := head(t, x.f); got != from {
+		t.Fatalf("a refused claim wrote %d events", got-from)
+	}
+	if code, _, err := x.send("a", Command{Op: factory.OpClaim, Item: x.id}); code != 200 {
+		t.Fatalf("an agent's own claim: %d %v", code, err)
+	}
+}
+
+type unavailableBlobs struct{ blobstore.Store }
+
+func (unavailableBlobs) Has(context.Context, string) (bool, error) {
+	return false, blobstore.ErrUnavailable
+}
+
+func TestAC8AnUnavailableBlobStoreIsAWaitNotARefusal(t *testing.T) {
+	x := newDriverHub(t)
+	sum := factory.BlobDigest([]byte("launch failed"))
+	x.f.Blobs = unavailableBlobs{x.f.BlobStore()}
+	hold := Command{Op: OpLaunchHold, Item: x.id, Act: &Act{Station: "code", Cause: "launch failed", Detail: map[string]any{"output": sum}}}
+	if code, _, err := x.send("d", hold); code != 503 || !strings.Contains(err.Error(), ErrBlobStore.Error()) {
+		t.Fatalf("a driver command while the blob store is unavailable: %d %v", code, err)
+	}
+	if x.item().Hold != nil {
+		t.Fatal("the command was applied")
+	}
+}
+
+func head(t *testing.T, f *factory.Factory) uint64 {
+	t.Helper()
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Sequence
 }

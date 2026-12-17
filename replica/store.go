@@ -176,18 +176,15 @@ func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, er
 }
 
 func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
-	if s.Local == nil && c.For == "" && actor != "" && actor != s.Principal {
+	if s.Local == nil && c.For == "" && actor != "" && (actor != s.Principal || c.Selection != "") {
 		actor, c.For = s.Principal, actor
 	}
 	cmd := hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For, Selection: c.Selection}
+	d := *s
 	if c.For != "" || c.Selection != "" {
-		cmd.Origin.Host = cmp.Or(s.Origin.Host, hostname())
-		d := *s
-		d.Origin = cmd.Origin
-		r, err := d.run(actor, cmd)
-		return r.Item, err
+		d.Origin.Host = cmp.Or(s.Origin.Host, hostname())
 	}
-	r, err := s.run(actor, cmd)
+	r, err := d.run(actor, cmd)
 	return r.Item, err
 }
 
