@@ -96,6 +96,7 @@ func (f *Factory) Unpark(actor, id, why string) error {
 			if it.Train.Landed == "" {
 				t := it.Train.clone()
 				t.Revision, t.Base, t.Failed, t.Passed = "", "", "", nil
+				t.endIsolation()
 				it.Train = t
 				it.Rejections = nil
 			}

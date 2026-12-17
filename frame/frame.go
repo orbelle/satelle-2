@@ -164,6 +164,13 @@ type Candidate struct {
 	Revision string   `json:"revision,omitempty"`
 	Holder   string   `json:"holder,omitempty"`
 	Waiting  string   `json:"waiting,omitempty"`
+	// Probing is the story the isolation probe waiting for a gate slot
+	// rebuilds without, and Since when that wait began.
+	Probing string `json:"probing,omitempty"`
+	Since   string `json:"since,omitempty"`
+	// Starved names the gate slot's holder when the probe has waited past
+	// its gates' timeout (state starved).
+	Starved string `json:"starved,omitempty"`
 	// Obligation and Reason are a held candidate's hold cause and the why
 	// its hold evidence gives.
 	Obligation string `json:"obligation,omitempty"`
@@ -489,15 +496,28 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 	for _, it := range items {
 		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
 			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
+		if w := it.CheckWait; w != nil && it.Train.Probing != "" {
+			c.Probing, c.Since = it.Train.Probing, w.Since.UTC().Format(time.RFC3339)
+		}
 		switch {
 		case it.Hold != nil:
 			c.State, c.Obligation, c.Reason = "held", it.Hold.Obligation, HoldReason(it.Hold)
+		case it.Train.Starved != nil:
+			// A starved candidate is not running, whoever holds its lease:
+			// its probe has waited past its gates' timeout for the slot.
+			st := it.Train.Starved
+			c.State, c.Starved = "starved", st.Holder
+			c.Waiting = fmt.Sprintf("the probe without %s has waited since %s (past its gates' timeout %s) for the gate slot held by %s",
+				st.Without, st.Since.UTC().Format(time.RFC3339), st.Timeout, st.Holder)
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
 			c.State, c.Waiting = "waiting", it.CheckWait.Cause
 			if it.CheckWait.Gate != "" {
 				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
+			}
+			if c.Probing != "" {
+				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
 			}
 		}
 		out = append(out, c)
