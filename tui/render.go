@@ -126,6 +126,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines = append(lines, flowLines(*f.Flow)...)
 	}
 	lines = append(lines, tabs, counts(c))
+	if in := c.Inbox; in != nil {
+		lines = append(lines, inboxCounts(*in))
+	}
 	var body []string
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
@@ -151,8 +154,12 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	default:
 		lines = append(lines, "  Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait")
 		selected, section := 0, ""
+		overflow := fmt.Sprintf("  +%d more queued (satelle story list)", more)
 		for i, e := range rows {
 			if e.section != section {
+				if section == next && more > 0 {
+					body = append(body, overflow)
+				}
 				section = e.section
 				body = append(body, heading(section, c, more))
 			}
@@ -166,9 +173,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			}
 			if e.section == inbox {
 				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
-				for _, finding := range e.story.Findings {
-					body = append(body, wrapList("    finding: "+finding, width, "      ")...)
-				}
+				body = append(body, findingLines(*e.story, width)...)
 				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
 					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
 				}
@@ -181,9 +186,10 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			if q := e.story.Queue; q != "" {
 				body = append(body, wrapList("    queued: "+q, width, "      ")...)
 			}
+			body = append(body, findingLines(*e.story, width)...)
 		}
-		if more > 0 {
-			body = append(body, fmt.Sprintf("  +%d more queued (satelle story list)", more))
+		if section == next && more > 0 {
+			body = append(body, overflow)
 		}
 		if len(rows) == 0 {
 			body = append(body, "No active stories")
@@ -324,9 +330,6 @@ func counts(c frame.Counts) string {
 	}
 	parts = append(parts, fmt.Sprintf("%d held", c.Held), fmt.Sprintf("%d approvals", c.Approvals),
 		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued), fmt.Sprintf("%d done", c.Done))
-	if in := c.Inbox; in != nil {
-		parts = append(parts, inboxCounts(*in))
-	}
 	return strings.Join(parts, "  ")
 }
 
@@ -488,6 +491,12 @@ func detail(s frame.Story, width int) []string {
 	} else if s.Obligation != "" {
 		lines = append(lines, wrap("Held: "+s.Obligation, width)...)
 	}
+	if s.Inbox != "" {
+		lines = append(lines, fmt.Sprintf("Inbox: %s, revision %d", s.Inbox, s.Revision))
+	}
+	for _, finding := range s.Findings {
+		lines = append(lines, wrap("Finding: "+finding, width)...)
+	}
 	if s.Candidate != "" {
 		lines = append(lines, wrap("Candidate: "+s.Candidate+" (satelle show "+s.Candidate+")", width)...)
 	}
@@ -570,4 +579,12 @@ func inboxCounts(in frame.Inbox) string {
 
 func inboxLine(s frame.Story) string {
 	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
+}
+
+func findingLines(s frame.Story, width int) []string {
+	var lines []string
+	for _, finding := range s.Findings {
+		lines = append(lines, wrapList("    finding: "+finding, width, "      ")...)
+	}
+	return lines
 }

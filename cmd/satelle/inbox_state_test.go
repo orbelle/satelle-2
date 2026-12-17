@@ -57,7 +57,7 @@ func TestInboxAC5StatusTuiAndStoryListShowTheInbox(t *testing.T) {
 	if c := fr.Counts.Inbox; c == nil || c.Returned != 1 || c.Parked != 1 || c.Held != 1 || fr.Counts.Parked != 0 || fr.Counts.Held != 0 {
 		t.Fatalf("status counts: %+v %+v", fr.Counts, fr.Counts.Inbox)
 	}
-	screen := strings.Join(tui.Render(fr, tui.View{}, 200, 0), "\n")
+	screen := strings.Join(tui.Render(fr, tui.View{}, 80, 0), "\n")
 	for _, want := range []string{
 		"3 inbox (1 returned, 1 parked, 1 held, 0 submitted)",
 		"Inbox: 3 inbox",
