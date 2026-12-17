@@ -1,4 +1,5 @@
-// Package server assembles satelle-dev (SPEC 17.1, 17.3): the landing page,
+// Package server assembles satelle-dev (SPEC 17.1, 17.3, 17.4.2): the
+// signed-out page, sign-in and sign-out, the account's connections,
 // /healthz, the upstream OIDC sign-in, the CLI's OAuth authorization server
 // (metadata, /oauth/authorize, /oauth/token, /oauth/revoke, the device
 // authorization grant and its /device page) and the /v1 hub of one factory,
@@ -55,6 +56,7 @@ type Config struct {
 	BlobClient   s3store.Client
 
 	BaseURL        string // SATELLE_DEV_BASE_URL, an origin
+	SiteURL        string // SATELLE_DEV_SITE_URL, an origin or ""
 	Issuer         string // SATELLE_DEV_OIDC_ISSUER
 	ClientID       string // SATELLE_DEV_OIDC_CLIENT_ID
 	ClientSecret   string // SATELLE_DEV_OIDC_CLIENT_SECRET, a secret
@@ -70,6 +72,7 @@ type Config struct {
 func FromEnv(getenv func(string) string) Config {
 	return Config{
 		BaseURL:        strings.TrimSpace(getenv("SATELLE_DEV_BASE_URL")),
+		SiteURL:        strings.TrimSpace(getenv("SATELLE_DEV_SITE_URL")),
 		Issuer:         strings.TrimSpace(getenv("SATELLE_DEV_OIDC_ISSUER")),
 		ClientID:       strings.TrimSpace(getenv("SATELLE_DEV_OIDC_CLIENT_ID")),
 		ClientSecret:   getenv("SATELLE_DEV_OIDC_CLIENT_SECRET"),
@@ -85,20 +88,29 @@ func FromEnv(getenv func(string) string) Config {
 // Base checks that raw is an origin (scheme, host, optional port; no path,
 // query, fragment or userinfo), HTTPS unless the host is loopback, and
 // returns it without a trailing slash.
-func Base(raw string) (string, error) {
+func Base(raw string) (string, error) { return origin("SATELLE_DEV_BASE_URL", raw) }
+
+func Site(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	return origin("SATELLE_DEV_SITE_URL", raw)
+}
+
+func origin(setting, raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must be an origin (scheme, host, optional port; no path)", raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("%s %q must be an origin (scheme, host, optional port; no path)", setting, raw)
 	}
 	switch u.Scheme {
 	case "https":
 	case "http":
 		ip := net.ParseIP(u.Hostname())
 		if ip == nil || !ip.IsLoopback() {
-			return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must use HTTPS", raw)
+			return "", fmt.Errorf("%s %q must use HTTPS", setting, raw)
 		}
 	default:
-		return "", fmt.Errorf("SATELLE_DEV_BASE_URL %q must use HTTPS", raw)
+		return "", fmt.Errorf("%s %q must use HTTPS", setting, raw)
 	}
 	return u.Scheme + "://" + u.Host, nil
 }
@@ -202,6 +214,10 @@ func New(cfg Config) (_ *Server, err error) {
 		logger = log.New(os.Stderr, "", log.LstdFlags)
 	}
 	base, err := Base(cfg.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	site, err := Site(cfg.SiteURL)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +414,7 @@ func New(cfg Config) (_ *Server, err error) {
 		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
 		Store:          store,
 		Base:           base,
+		Site:           site,
 		Namespace:      cfg.Namespace,
 		OwnerEmail:     cfg.OwnerEmail,
 		OwnerPrincipal: cfg.OwnerPrincipal,
@@ -430,7 +447,10 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.Handle("/{$}", web.Landing(auth.LoginPath, signIn.Principal))
+	mux.HandleFunc("/{$}", signIn.Home)
+	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
+	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
+	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
 	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)

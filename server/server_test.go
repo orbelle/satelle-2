@@ -238,7 +238,7 @@ func TestLandingHealthzAndLogs(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("AC1: GET / = %s %s", resp.Status, resp.Header.Get("Content-Type"))
 	}
-	if !strings.Contains(body, `<a href="/auth/login">Sign in</a>`) {
+	if !strings.Contains(body, `<a href="/sign-in">Sign in</a>`) {
 		t.Fatalf("AC1: landing page has no sign-in link:\n%s", body)
 	}
 	resp, body = e.get("/healthz", nil)
