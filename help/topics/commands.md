@@ -128,6 +128,11 @@ Hub (satelle help sync)
                                                    delete its hubs.toml entry (deleted even if the hub is unreachable)
     satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
     satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
+    satelle hub invite PRINCIPAL --person --roles R,...  owner: add the person and roles to the ledger and print a
+                                                   one-time code (7 days) entered at <base>/invite or with login --invite
+    satelle login [URL] --invite CODE              sign in, then redeem the code: binds this account to the principal
+    satelle hub members ls | rm PRINCIPAL          owner: list account bindings; rm unbinds and revokes its grants
+                                                   (the principal and its roles stay on the ledger)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
