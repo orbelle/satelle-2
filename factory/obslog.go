@@ -297,10 +297,7 @@ func (f *Factory) logReady() error {
 	} else if target != "" {
 		return fmt.Errorf("local writer retired to %s; join the hub", target)
 	}
-	if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("joined replica: submit the command to the hub")
-	}
-	return nil
+	return refuseJoined(fs.Dir)
 }
 
 // obsLine attributes an observation to actor and this factory's origin.
@@ -614,12 +611,7 @@ func mergeObserved(events []Event, lines []ObsLine) []Observed {
 // CountObserved counts hook observations of operation op in the chain and
 // the hub's log, reading only the log lines that name op.
 func (s *State) CountObserved(op string) (int, error) {
-	n := 0
-	for _, e := range s.Events {
-		if e.Operation == op {
-			n++
-		}
-	}
+	n := len(s.IndexByOperation(op))
 	if s.obsDir == "" {
 		return n, nil
 	}

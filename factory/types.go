@@ -137,7 +137,8 @@ type State struct {
 	// obsDir is the hub's observation log directory when the state was read
 	// from the file store on the hub host ("" on a replica or a store that
 	// keeps no log): readers fold its lines with the chain (Observations).
-	obsDir string
+	obsDir  string
+	reduced *reduction
 
 	unknown unknownMembers
 }
@@ -163,8 +164,9 @@ type Item struct {
 	Category string   `json:",omitempty"`
 	// Risk is the story's own risk from its front matter (low, medium or
 	// high; "" for none): part of the effective risk (SPEC 22.3).
-	Risk    string `json:",omitempty"`
-	Revised int    `json:",omitempty"`
+	Risk     string       `json:",omitempty"`
+	Revised  int          `json:",omitempty"`
+	Returned *InboxReturn `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`
@@ -197,6 +199,9 @@ type Item struct {
 	Andon *Andon `json:",omitempty"`
 	// Train is set on a release train's candidate item (train.go).
 	Train *Train `json:",omitempty"`
+
+	stub   *Stub
+	digest string
 
 	unknown unknownMembers
 }

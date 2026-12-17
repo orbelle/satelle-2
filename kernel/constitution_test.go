@@ -75,3 +75,16 @@ func TestConstitutionPromptNeverCarriesAnotherMembers(t *testing.T) {
 		t.Fatalf("satelle-2-infra:\n%s", got)
 	}
 }
+
+func TestAC8ANegativeHookContextLimitIsAnError(t *testing.T) {
+	p := Process{Repository: Repository{Name: "f", Hooks: map[string]Hook{"claude": {ContextLimitBytes: -1}, "grok": {ContextLimitBytes: 9000}}}}
+	var found []string
+	for _, d := range p.declarations() {
+		if strings.Contains(d.Location, "context_limit_bytes") {
+			found = append(found, d.Location+" "+string(d.Severity))
+		}
+	}
+	if len(found) != 1 || !strings.HasPrefix(found[0], "hooks.claude.context_limit_bytes ") || !strings.Contains(found[0], string(SeverityError)) {
+		t.Fatalf("context limit diagnostics: %v", found)
+	}
+}

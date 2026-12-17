@@ -40,6 +40,9 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 	}
 	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: r.Alive(), PID: r.PID,
 		Started: r.Started, State: frame.DriverUnknown}
+	if r.ReloadHold != nil {
+		d.ReloadHold = r.ReloadHold.Describe()
+	}
 	if s == nil || s.Policy == nil {
 		d.Why = "no policy is applied"
 		return d
@@ -146,13 +149,7 @@ func cachedDriverBuild(s *factory.State, project string) *frame.Driver {
 	if project == "" {
 		return nil
 	}
-	key := project
-	if fi, err := os.Stat(driver.RuntimeFile(filepath.Dir(project))); err == nil {
-		key += fmt.Sprintf(" %d %d", fi.Size(), fi.ModTime().UnixNano())
-	}
-	if s != nil && s.Policy != nil {
-		key += fmt.Sprintf(" %s %d", s.Policy.Revision, len(s.Events))
-	}
+	key := driverCacheKey(s, project)
 	driverCache.Lock()
 	defer driverCache.Unlock()
 	if driverCache.key == key && time.Since(driverCache.at) < 5*time.Second {
@@ -169,6 +166,17 @@ func cachedDriverBuild(s *factory.State, project string) *frame.Driver {
 	}
 	c := *d
 	return &c
+}
+
+func driverCacheKey(s *factory.State, project string) string {
+	key := project
+	if fi, err := os.Stat(driver.RuntimeFile(filepath.Dir(project))); err == nil {
+		key += fmt.Sprintf(" %d %d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	if s != nil && s.Policy != nil {
+		key += fmt.Sprintf(" %s %d", s.Policy.Revision, s.Sequence)
+	}
+	return key
 }
 
 // reloadCache keeps the effective reload and the declared agents of the
@@ -224,18 +232,24 @@ type landings struct {
 
 func lastLanded(s *factory.State) landings {
 	out := landings{revisions: map[string]string{}}
-	for _, e := range s.Events {
-		if e.Operation != factory.OpTrainStep {
+	var steps []factory.Event
+	for _, it := range s.Items {
+		if it.Train == nil || it.Stubbed() || it.Member == "" {
 			continue
 		}
+		for _, e := range s.ItemEvents(it.ID) {
+			if e.Operation == factory.OpTrainStep {
+				steps = append(steps, e)
+			}
+		}
+	}
+	slices.SortFunc(steps, func(a, b factory.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	for _, e := range steps {
 		var step struct{ Step, Revision string }
 		if json.Unmarshal([]byte(e.Evidence), &step) != nil || step.Step != factory.StepLanded || step.Revision == "" {
 			continue
 		}
 		it := s.Items[e.Subject]
-		if it == nil || it.Member == "" {
-			continue
-		}
 		out.member, out.revisions[it.Member] = it.Member, step.Revision
 	}
 	return out

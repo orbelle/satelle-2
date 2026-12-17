@@ -54,7 +54,7 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 	}
 	st.Source = storySource(project, path)
 	st.Superseding, st.Park = superseding, park
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}
@@ -92,6 +92,7 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 		return refused(err)
 	}
 	fmt.Println(r.ID)
+	printInboxOutcome(r.Item)
 	if r.Item != nil && r.Item.ParkedInInbox() {
 		fmt.Fprintf(os.Stderr, "%s parked in the inbox; satelle story revise FILE --why REASON revises it, satelle unpark %s places it\n", r.ID, r.ID)
 	}
@@ -328,7 +329,7 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 	if st.ID == "" {
 		return refused(fmt.Errorf("%s carries no id; story revise revises the story its id names (satelle story export ID --out FILE writes it)", path))
 	}
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}
@@ -340,14 +341,41 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 		return refused(err)
 	}
 	fmt.Printf("%s revision %d recorded by %s\n", r.ID, r.Item.InboxRevision(), actor)
+	printInboxOutcome(r.Item)
 	switch {
 	case r.Item.Station != "":
 		fmt.Printf("%s placed at %s; acceptance is frozen\n", r.ID, r.Item.Station)
 		runLocalIntake(ctx, f, project, r.ID)
 	case r.Item.ParkedInInbox():
 		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
+	case r.Item.Returned != nil:
 	default:
 		fmt.Printf("%s waits in the inbox: no applied workflow takes it yet\n", r.ID)
 	}
 	return nil
+}
+
+func printInboxOutcome(it *factory.Item) {
+	if it == nil || it.Returned == nil {
+		return
+	}
+	ret := it.Returned
+	switch {
+	case it.ParkedInInbox():
+		return
+	case it.HeldInInbox():
+		fmt.Fprintf(os.Stderr, "%s is held in the inbox: revision %d failed the start gates of %s/%s and its rounds are spent (%d of %d); %s\n",
+			it.ID, ret.Revision, ret.Workflow, ret.Station, ret.Round, ret.Rounds, it.Hold.Recovery)
+	case it.InInbox():
+		fmt.Fprintf(os.Stderr, "%s returned to the inbox: revision %d failed the start gates of %s/%s (round %d of %d); revise it with satelle story revise FILE --why REASON\n",
+			it.ID, ret.Revision, ret.Workflow, ret.Station, ret.Round, ret.Rounds)
+	case it.Station != "" && ret.Mode == "observe":
+		fmt.Fprintf(os.Stderr, "%s placed in observe although revision %d fails the start gates of %s/%s (recorded would_refuse); acceptance is frozen, so a correction is a superseding story\n",
+			it.ID, ret.Revision, ret.Workflow, ret.Station)
+	default:
+		return
+	}
+	for _, line := range factory.InboxFindingLines(ret) {
+		fmt.Fprintln(os.Stderr, "  "+line)
+	}
 }

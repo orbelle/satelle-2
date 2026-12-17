@@ -1,41 +1,35 @@
 package web
 
 import (
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/web/assets"
 )
 
-func TestLanding(t *testing.T) {
+func TestHomeViewsAC1AC6(t *testing.T) {
 	cases := []struct {
-		name      string
-		method    string
-		path      string
-		principal func(*http.Request) string
-		status    int
-		contains  []string
-		absent    []string
+		name     string
+		view     HomeView
+		contains []string
+		absent   []string
 	}{
-		{name: "anonymous visitor is offered sign-in", method: "GET", path: "/", status: 200,
-			contains: []string{"Sign in", `href="/auth/login"`}, absent: []string{"Signed in as"}},
-		{name: "empty principal is anonymous", method: "GET", path: "/", principal: func(*http.Request) string { return "" }, status: 200,
-			contains: []string{"Sign in"}, absent: []string{"Signed in as"}},
-		{name: "signed-in visitor sees the principal", method: "GET", path: "/", principal: func(*http.Request) string { return "bob" }, status: 200,
-			contains: []string{"Signed in as", "<strong>bob</strong>"}, absent: []string{"Sign in</a>"}},
-		{name: "principal is escaped", method: "GET", path: "/", principal: func(*http.Request) string { return "<script>x</script>" }, status: 200,
-			contains: []string{"&lt;script&gt;"}, absent: []string{"<script>"}},
-		{name: "HEAD is allowed", method: "HEAD", path: "/", status: 200},
-		{name: "POST is refused", method: "POST", path: "/", status: 405},
-		{name: "any other path is not found", method: "GET", path: "/other", status: 404},
+		{name: "signed out with a site", view: HomeView{Site: "https://satelle.dev", SignIn: SignInPath},
+			contains: []string{`<a href="https://satelle.dev">`, `<a href="/sign-in">Sign in</a>`, "hub of a Satelle factory"},
+			absent:   []string{"Signed in", ">Connections<", ">Sign out<"}},
+		{name: "signed out without a site", view: HomeView{SignIn: SignInPath},
+			contains: []string{`<a href="/sign-in">Sign in</a>`}, absent: []string{`href=""`, "About Satelle"}},
+		{name: "signed in and bound", view: HomeView{SignedIn: true, Principal: "<b>bob</b>", SignOut: SignOutPath, CSRF: "tok"},
+			contains: []string{"Signed in as <strong>&lt;b&gt;bob&lt;/b&gt;</strong>", `href="/account/connections"`, `href="/sign-out"`},
+			absent:   []string{"<b>bob</b>", `href="/sign-in"`}},
+		{name: "signed in and unbound", view: HomeView{SignedIn: true, SignOut: SignOutPath, CSRF: "tok"},
+			contains: []string{"bound to no principal", `method="post" action="/sign-out"`, `name="csrf" value="tok"`, `href="/account/connections"`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			Landing("/auth/login", c.principal).ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
-			if rec.Code != c.status {
-				t.Fatalf("status %d, want %d", rec.Code, c.status)
-			}
+			Home(rec, 200, c.view)
 			body := rec.Body.String()
 			for _, s := range c.contains {
 				if !strings.Contains(body, s) {
@@ -44,26 +38,58 @@ func TestLanding(t *testing.T) {
 			}
 			for _, s := range c.absent {
 				if strings.Contains(body, s) {
-					t.Errorf("body has %q", s)
+					t.Errorf("body has %q:\n%s", s, body)
 				}
+			}
+			if !strings.Contains(body, "/static/css/tokens.") {
+				t.Errorf("AC6: the page does not use the web/assets layout:\n%s", body)
 			}
 		})
 	}
 }
 
-func TestLandingSecurityHeaders(t *testing.T) {
-	rec := httptest.NewRecorder()
-	Landing("/auth/login", nil).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	want := map[string]string{
-		"Content-Type":            "text/html; charset=utf-8",
-		"Cache-Control":           "no-store",
-		"X-Content-Type-Options":  "nosniff",
-		"Referrer-Policy":         "no-referrer",
-		"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+func TestPageSecurityHeadersAC6(t *testing.T) {
+	render := map[string]func(*httptest.ResponseRecorder){
+		"home":        func(r *httptest.ResponseRecorder) { Home(r, 200, HomeView{}) },
+		"sign-out":    func(r *httptest.ResponseRecorder) { SignOut(r, 200, SignOutView{}) },
+		"connections": func(r *httptest.ResponseRecorder) { Connections(r, 200, ConnectionsView{}) },
 	}
-	for k, v := range want {
-		if got := rec.Header().Get(k); got != v {
-			t.Errorf("%s = %q, want %q", k, got, v)
+	for name, f := range render {
+		rec := httptest.NewRecorder()
+		f(rec)
+		want := map[string]string{
+			"Content-Type":            "text/html; charset=utf-8",
+			"Cache-Control":           "no-store",
+			"X-Content-Type-Options":  "nosniff",
+			"Referrer-Policy":         "no-referrer",
+			"Content-Security-Policy": assets.CSP + "; form-action 'self'",
+		}
+		for k, v := range want {
+			if got := rec.Header().Get(k); got != v {
+				t.Errorf("%s: %s = %q, want %q", name, k, got, v)
+			}
+		}
+	}
+}
+
+func TestConnectionsViewAC4(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Connections(rec, 200, ConnectionsView{Action: ConnectionsPath, CSRF: "tok", Connections: []Connection{{ID: "grt_0123456789abcdef", Kind: "CLI", Host: "<i>laptop</i>", Created: "c1", LastUsed: "u1"}}})
+	body := rec.Body.String()
+	for _, want := range []string{"&lt;i&gt;laptop&lt;/i&gt;", "c1", "u1", `href="/account/connections?revoke=grt_0123456789abcdef"`, ">Revoke<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC4: list lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "<form") {
+		t.Error("AC4: the list posts without a confirmation page")
+	}
+	rec = httptest.NewRecorder()
+	Connections(rec, 200, ConnectionsView{Action: ConnectionsPath, CSRF: "tok", Confirm: &Connection{ID: "grt_0123456789abcdef", Kind: "device", Host: "nuc"}})
+	body = rec.Body.String()
+	for _, want := range []string{`method="post" action="/account/connections"`, `name="csrf" value="tok"`, `name="grant" value="grt_0123456789abcdef"`, "<strong>nuc</strong>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC4: confirmation lacks %q:\n%s", want, body)
 		}
 	}
 }

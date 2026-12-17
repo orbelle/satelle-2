@@ -253,7 +253,10 @@ func (m Member) Selects(workflow string) bool {
 	return false
 }
 
-type Hook struct{ Mode Mode }
+type Hook struct {
+	Mode              Mode
+	ContextLimitBytes int `toml:"context_limit_bytes" json:",omitempty"`
+}
 
 type AgentDeclarations struct {
 	Agents  map[string]Agent
@@ -345,6 +348,7 @@ type Gate struct {
 	// sharing a resource serialise, distinct resources run side by side. Empty
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
+	Rerun    string `json:",omitempty"`
 }
 
 type RequestDeclarations struct {

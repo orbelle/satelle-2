@@ -64,7 +64,7 @@ func (s *State) Recovering(host string, now time.Time) map[string]Unavailable {
 	longest := map[string]Unavailable{}
 	settled := map[string]bool{}
 	hostScoped := map[string]bool{}
-	for _, e := range s.Events {
+	for _, e := range s.PinnedEvents(OpUnavailable, OpJudgeUnavailable, OpRecovered) {
 		switch e.Operation {
 		case OpUnavailable, OpJudgeUnavailable:
 			u, ok := UnavailableOf(e)

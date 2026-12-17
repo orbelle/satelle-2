@@ -47,6 +47,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/worktree"
 )
 
 // Input is the part of Claude Code's hook stdin Satelle reads (fields are the
@@ -128,7 +129,12 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe string
+	Probe     string
+	Principal string
+	Member    string
+	Item      string
+	Budget    time.Duration
+	Update    func() string
 }
 
 // Launch is a launched session's identity.
@@ -172,6 +178,9 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	}
 	if e.Probe != "" {
 		return nil, recordProbe(e, event, in)
+	}
+	if e.Member != "" && event == "PreToolUse" {
+		return nil, nil
 	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
@@ -250,6 +259,7 @@ type session struct {
 	Files                       []string
 	ContextSent                 bool
 	LastStory                   string
+	Principal                   string `json:",omitempty"`
 	Recorded                    bool
 	Gap                         string `json:",omitempty"`
 }
@@ -315,7 +325,7 @@ func (h *handler) open() (*session, error) {
 		return s, err
 	}
 	s = &session{Harness: "claude", Session: h.in.SessionID, Host: h.Host, Cwd: h.in.Cwd, Source: h.in.Source,
-		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp()}
+		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp(), Principal: h.Principal}
 	return s, nil
 }
 
@@ -584,7 +594,7 @@ func (h *handler) prompt() ([]byte, error) {
 func (h *handler) context(full bool) string {
 	var b strings.Builder
 	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
-	pol := h.policy()
+	pol := h.policyWithin(h.budget())
 	state, _ := h.f.Snapshot()
 	name := filepath.Base(h.Root)
 	if pol.p != nil && pol.p.Name != "" {
@@ -616,7 +626,7 @@ func (h *handler) context(full bool) string {
 	}
 	switch {
 	case pol.err != nil:
-		line("Policy: revision %s could not be read (%v). Satelle allows everything and records this gap.", short(pol.rev), pol.err)
+		line("Policy: revision %s could not be read (%s). Satelle allows everything and records this gap.", short(pol.rev), oneLine(pol.err))
 	case pol.p == nil:
 		line("Policy: blank install, no applied policy; no workflow, gate or agent is declared.")
 	default:
@@ -648,12 +658,111 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+			line("%s", h.principalLine(state))
 		}
 	}
 	if full {
+		if h.Update != nil {
+			if notice := h.Update(); notice != "" {
+				line("%s", notice)
+			}
+		}
 		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
+		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
 	return b.String()
+}
+
+func (h *handler) principalLine(state *factory.State) string {
+	p, declared := state.Authority[h.Principal]
+	switch {
+	case h.Principal == "":
+		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role."
+	case !declared || p.Person:
+		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until the owner declares it.", h.Principal)
+	}
+	return fmt.Sprintf("Outside a lease this session acts as agent principal %s (roles %s): the ledger records its commands as %s.", h.Principal, strings.Join(p.Roles, ", "), h.Principal)
+}
+
+const constitutionBudget = 3 * time.Second
+
+func (h *handler) budget() time.Duration {
+	if h.Budget > 0 {
+		return h.Budget
+	}
+	return constitutionBudget
+}
+
+func (h *handler) policyWithin(budget time.Duration) applied {
+	done := make(chan applied, 1)
+	go func() { done <- h.policy() }()
+	select {
+	case pol := <-done:
+		return pol
+	case <-time.After(budget):
+		return applied{err: fmt.Errorf("the applied policy was not read within the hook's budget of %s", budget)}
+	}
+}
+
+func (h *handler) member(state *factory.State) string {
+	if h.Member != "" {
+		return h.Member
+	}
+	if lf, ok := worktree.Covering(h.runtime(), h.Root); ok && lf.Member != "" {
+		return lf.Member
+	}
+	if state == nil {
+		return ""
+	}
+	item := h.Item
+	if item == "" {
+		item = h.b.Leased
+	}
+	if it := state.Items[item]; it != nil {
+		return it.Member
+	}
+	return ""
+}
+
+func (h *handler) constitution(pol applied, state *factory.State, used int) string {
+	if pol.err != nil {
+		reason := oneLine(pol.err)
+		h.gap("constitution not read: " + reason)
+		return fmt.Sprintf("Constitution: could not be read at the applied policy (%s); this session goes without it until it is read again (satelle constitution prints it).\n", reason)
+	}
+	if pol.p == nil {
+		return ""
+	}
+	member := h.member(state)
+	text := pol.p.ConstitutionPrompt(member)
+	if text == "" {
+		return ""
+	}
+	limit := pol.p.Hooks["claude"].ContextLimitBytes
+	if limit <= 0 || used+1+len(text) <= limit {
+		return "\n" + text
+	}
+	var files []string
+	for _, c := range pol.p.Composed(member) {
+		files = append(files, c.File)
+	}
+	command := "satelle constitution"
+	if kernel.ConstitutionPath(member) != kernel.FactoryConstitution {
+		command += " --member " + member
+	}
+	h.gap(fmt.Sprintf("constitution index: Satelle's lines and the constitution are %d bytes, above the claude context limit of %d bytes", used+1+len(text), limit))
+	return fmt.Sprintf("\nConstitution: %s at the applied policy %s, not inlined because with Satelle's lines it is %d bytes, above the %d byte context limit declared for claude hooks ([hooks.claude] context_limit_bytes). Read it now with %s.\n",
+		strings.Join(files, " then "), short(pol.rev), used+1+len(text), limit, command)
+}
+
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
+}
+
+func (h *handler) gap(what string) {
+	if _, err := h.f.Observe(factory.OpHookGap, "hook", map[string]string{"at": h.stamp(), "what": what, "harness": "claude"}, false); err != nil {
+		AppendGap(h.runtime(), h.in.Event, fmt.Errorf("%s (not recorded: %v)", what, err))
+	}
 }
 
 func (h *handler) where(p *policy.Policy, it *factory.Item) string {

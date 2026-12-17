@@ -11,9 +11,10 @@ kind story), records the file's repository path and a digest of its content, and
 file's front matter as id = "...". Commit the file with its ID so the tracked story and the ledger stay linked. A
 file is raised once: the same id, the same path or the same content is refused (exit 2, naming the story).
 
-WHERE A STORY LIVES: before it is raised, a story is a file you write (drafts held in the hub's inbox are not
-built yet); after it is raised, the ledger holds it whole, and what happens to the file is the applied
-satelle.toml's [stories] keep_files (before the first apply, the working tree's):
+WHERE A STORY LIVES: before it is raised, a story is a draft: a file you write, with no id, anywhere. story new
+submits it to the factory's inbox at the hub (INBOX below); after it is raised, the ledger holds it whole, and
+what happens to the file is the applied satelle.toml's [stories] keep_files (before the first apply, the
+working tree's):
 
     [stories]
     keep_files = false     # the ledger is the only copy; absent or true keeps files
@@ -43,16 +44,19 @@ The story's shape is substrate, not kernel. Every ## section becomes a field nam
 case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.
 A kind's shape (kinds/<kind>.toml) says which sections are required and what they must match, which section
 holds the acceptance criteria and what each must match, and the allowed tags and categories. A story-shape gate
-(builtin fields, shape = true) on the workflow's start station checks it at story new: in observe it records a
-would_refuse and never blocks. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
+(builtin fields, shape = true) on the workflow's start station checks every submission before the story is
+placed (INBOX below): in enforce a failing story is returned to the inbox, in observe it records a would_refuse
+and the story is placed. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
 that), numbered Given/When/Then acceptance criteria, an optional Out of scope, a required category and free tags.
 
-With an applied policy the story is placed at once at the start station of its workflow, chosen in this order:
+With an applied policy a submitted story whose revision passes its start gates, and that nobody parked, is
+placed in the same transaction at the start station of its workflow, chosen in this order:
 the workflow it names (workflow = "..."), else the workflow its member routes its category to
 (members.<m>.workflows in satelle.toml), else its member's default_workflow, else the only workflow of kind
 story. Routing is read from the applied policy in the ledger, never the working tree, so an edited satelle.toml
-routes nothing until it is applied. Without a workflow (or with no workflow of kind story) the story waits
-unplaced, and the next satelle policy apply places it by the same order.
+routes nothing until it is applied. Without a workflow (or with no workflow of kind story) the story waits in
+the inbox, and the policy apply that first gives its kind a workflow runs its start gates and places it if they
+pass (in enforce a failure returns it, as below).
 
     [members.self]
     default_workflow = "delivery"
@@ -64,13 +68,46 @@ unplaced, and the next satelle policy apply places it by the same order.
 At placement each item of the criteria section becomes an addressable criterion, AC1, AC2, ... in order;
 item.place names each with a digest of its text, so a plan, a failing check (SATELLE-FINDING ID AC2 TEXT) or a
 reviewer's finding cites exactly the criterion it covers. Acceptance is frozen once placed: a changed story is a
-new, superseding story. In this build a story is placed when it is raised; once the inbox is built (SPEC 22.6) a
-raised story waits in the inbox, satelle story revise FILE --why REASON records a new revision there, and the
-kernel places it, minting the criteria IDs, when its revision passes the start gates and no person has parked it.
+new, superseding story (satelle story cancel ID --superseded-by NEW).
 
-satelle story list [--tag T]... [--category C] [--state S] [--json] lists the stories the monitor frame shows,
-from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval, held,
-escaped, done, cancelled. The frame (status --json) carries each story's tags, category and criteria count.
+INBOX: a submitted story is in the inbox until it is placed. An inbox story has an id and every revision is
+recorded, but it has no station, no workflow version and no criteria IDs. It is placed (item.place, the freeze)
+inside the transaction that submits or releases it: story new, story revise, unpark, or the policy apply that
+first gives its kind a workflow; and only when a workflow takes it, its revision passes the workflow's
+fields-only start gates, and it is not parked.
+
+    satelle story new --park FILE                 # submit and keep it in the inbox for revision
+    satelle story revise FILE --why REASON        # FILE carries the story's id; records the next revision
+    satelle unpark ID                             # submit the current revision again
+    satelle resume ID --why REASON                # release a story held in the inbox (orchestrator, operator or owner)
+
+story revise is a person's act (role intake or operator; the driver and a lease credential are refused). It
+records the actor, the reason, the revision number, the previous and new content digests and the new fields
+digest, keeps the previous revision's body as a blob named on the event, and runs the start gates on the new
+revision, placing the story when they pass and it is not parked. It may change title, body, criteria, member,
+workflow, tags and category. A placed story is refused: "acceptance is frozen once placed; raise a new story and
+cancel this one with satelle story cancel ID --superseded-by NEW". story new of a file carrying the id of an
+inbox story names story revise.
+
+A submission (story new, story revise or unpark) whose revision fails its start gates in enforce is returned:
+the story stays in the inbox, unplaced, with the findings (story.return), and the submission counts one round of
+the start station's rounds. Each finding names the gate, the revision's content digest and, for a criterion, its
+ordinal (criterion 2), never a criterion ID, since IDs exist only from placement. When a failing submission
+spends the start station's rounds the story is held in the inbox: story revise is refused until role orchestrator
+or a person with role operator or owner runs satelle resume ID --why REASON, which clears the hold and grants one more set of
+rounds, or the owner cancels it. In observe the failure is recorded as would_refuse (and a spent round as
+would_hold), the story is placed and frozen as it is, and the findings stay on the item (satelle status shows
+them); the author's route is then a superseding story.
+
+satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] lists the stories the monitor frame
+shows, from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval,
+held, escaped, done, cancelled, and inbox. --state inbox lists each inbox story with its revision and its inbox
+state: submitted, returned, parked or held. satelle status counts the inbox (returned, parked, held), and satelle
+tui shows it in the schedule with each returned or held story's findings. The frame (status --json) carries each
+story's tags, category, criteria count and, for an inbox story, its state, revision and findings. A finished
+story's labels stay at the hub, so on a replica --tag and --category match active stories only and say so; --all
+builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline, --all says
+the hub is unreachable and exits 1.
 
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
@@ -189,6 +226,11 @@ story-shape = { kind = "check", builtin = "fields", shape = true }
 DIAGNOSTICS
 
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
+"returned to the inbox": the revision failed its start gates; fix what each finding names and run satelle story
+revise FILE --why REASON.
+"held in the inbox": the start station's rounds are spent; an orchestrator, operator or owner runs satelle resume ID --why
+REASON, then revise it.
+"acceptance is frozen once placed": the story was placed; raise a new story and cancel this one as superseded.
 "already raised": the file, its path or its content is in the ledger; write a new file for new work. A path
 whose story is finished may have had its file archived: satelle story export ID writes it out again.
 "story ids are minted by Satelle": the file carries an id the ledger never minted; remove the id line.
@@ -201,4 +243,4 @@ validate: a kinds/ file with a reserved or repeated section, a criteria section 
 or shape = true where the kind declares no shape.
 
 STATUS IN THIS BUILD: stories only; satelle story new raises kind story, and template prints other declared kinds
-for reference. Criteria are numbered at placement, so an unplaced story shows none until a policy places it.
+for reference.

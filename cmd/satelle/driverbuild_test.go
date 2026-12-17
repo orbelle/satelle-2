@@ -113,7 +113,7 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 		t.Fatalf("current: %+v", d)
 	}
 	// The last landing (on another ref here) counts as main's tip.
-	s.Items["cnd_00000001"] = &factory.Item{ID: "cnd_00000001", Member: "app"}
+	s.Items["cnd_00000001"] = &factory.Item{ID: "cnd_00000001", Member: "app", Done: true, Train: &factory.Train{Landed: b.side}}
 	s.Events = append(s.Events, factory.Event{Sequence: 9, Subject: "cnd_00000001", Operation: factory.OpTrainStep,
 		Evidence: fmt.Sprintf(`{"step":"landed","revision":%q}`, b.side)})
 	if d := driverBuild(s, b.project()); d.State != frame.DriverBehind || d.Ahead != 1 || d.Main != b.side {
@@ -151,5 +151,45 @@ func TestStatusComparesTheDeclaredDriverMember(t *testing.T) {
 	b.runtime(b.commits[1], os.Getpid())
 	if d := driverBuild(b.state(), b.project()); d.Member != "app" || d.State != frame.DriverBehind || d.Ahead != 1 {
 		t.Fatalf("declared member: %+v", d)
+	}
+}
+
+func TestAC3StatusShowsTheReloadHoldTheDriverRecorded(t *testing.T) {
+	b := newBuildRepos(t, "")
+	const diagnostic = `error: .satelle/workflows/release.toml:stations["approved-prs"].select.workflow: ambiguous selection`
+	hold := &driver.ReloadHold{Path: "/opt/satelle", Digest: strings.Repeat("b", 64), Revision: b.rev, Diagnostic: diagnostic, Since: "2026-12-17T10:00:00Z"}
+	host, _ := os.Hostname()
+	data, _ := json.Marshal(driver.Runtime{PID: os.Getpid(), Host: host, Started: "2026-12-16T00:00:00Z", Path: "/opt/satelle",
+		Build: driver.Build{Version: "2.0.0-test", Commit: b.commits[2]}, ReloadHold: hold})
+	if err := os.MkdirAll(filepath.Dir(driver.RuntimeFile(b.control)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(driver.RuntimeFile(b.control), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d := driverBuild(b.state(), b.project()); d == nil || d.ReloadHold != hold.Describe() {
+		t.Fatalf("driver build %+v, want hold %q", d, hold.Describe())
+	}
+	fr, err := monitorFrame(b.state(), b.project(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fr.Driver == nil || fr.Driver.ReloadHold != hold.Describe() {
+		t.Fatalf("frame driver %+v", fr.Driver)
+	}
+	js, _ := json.Marshal(fr)
+	if !strings.Contains(string(js), `"reload_hold":`) {
+		t.Errorf("status --json lacks the reload hold: %s", js)
+	}
+	out := strings.Join(tui.Render(fr, tui.View{}, 400, 0), "\n")
+	for _, want := range []string{"RELOAD HELD: reload held since 2026-12-17T10:00:00Z", "rejects the applied policy " + b.rev[:12], diagnostic, "keeps running its current build"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+
+	b.runtime(b.commits[2], os.Getpid())
+	if d := driverBuild(b.state(), b.project()); d == nil || d.ReloadHold != "" {
+		t.Fatalf("a runtime record without a hold shows one: %+v", d)
 	}
 }

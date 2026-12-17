@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -132,6 +133,7 @@ func writeMemberEntry(project, name, top, wt string) (string, error) {
 	if err := os.WriteFile(path, append([]byte("# Machine-local: where members live on this host (satelle member add). Not tracked.\n"), data...), 0o644); err != nil {
 		return "", err
 	}
+	_ = worktree.WriteFactoryPointer(top, project)
 	return path, nil
 }
 
@@ -207,7 +209,7 @@ func openCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -489,6 +491,30 @@ func (x *leased) station() (kernel.Station, kernel.Mode, error) {
 	flow := pol.Workflows[x.item.Workflow]
 	st := flow.Stations[x.item.Station]
 	return st, kernel.EffectiveMode(pol.Mode, flow.Mode, st.Mode), nil
+}
+
+func contextCommand(args []string, g globals) error {
+	if len(args) != 0 {
+		return errors.New("usage: satelle context")
+	}
+	x, err := findLease(g, "satelle context")
+	if err != nil {
+		return err
+	}
+	if x.state.Policy == nil {
+		return refused(errors.New("no policy is applied, so there is no station context (satelle policy apply REV)"))
+	}
+	pol, err := policy.Load(x.control, x.state.Policy.Revision)
+	if err != nil {
+		return fmt.Errorf("applied policy %s: %w", shortRev(x.state.Policy.Revision), err)
+	}
+	if _, ok := pol.Workflows[x.item.Workflow].Stations[x.item.Station]; !ok {
+		return refused(fmt.Errorf("%s stands at %s/%s, which the applied policy %s does not declare", x.item.ID, x.item.Workflow, x.item.Station, shortRev(x.state.Policy.Revision)))
+	}
+	brief := driver.Brief{Factory: cmp.Or(pol.Name, x.state.Policy.Name), Policy: pol, Control: x.control, Item: x.item, Station: x.item.Station,
+		Worktree: x.lease.Worktree, Situation: driver.Reprint, Interactive: x.item.Lease != nil && x.item.Lease.Interactive}
+	_, err = io.WriteString(os.Stdout, brief.Prompt())
+	return err
 }
 
 func commitCommand(args []string, g globals) error {

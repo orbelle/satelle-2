@@ -70,8 +70,9 @@ type Reconcile struct {
 // hides that check station, or one before it, from a later policy's
 // reconciliation (changedOnTheWay).
 func (s *State) LastPresentation(id string) (Presentation, bool) {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpPresent {
 			continue
 		}
@@ -189,7 +190,7 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 			c.Station = to
 			it = &c
 		}
-		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy}
+		view := &State{Items: map[string]*Item{id: it}, Events: s.Events, Policy: s.Policy, reduced: s.reduced}
 		r, ok, err := PlanReconcile(view, id, now, prior)
 		if err != nil {
 			return nil, err
@@ -204,8 +205,9 @@ func PreviewReconcile(s *State, now PolicyDefs, moves []Migration, prior DefsLoo
 // reconciled reports whether the ledger records a reconciliation
 // route-back of the presentation seq under policy.
 func (s *State) reconciled(id string, seq uint64, policy string) bool {
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != id || e.Operation != OpReturn {
 			continue
 		}
@@ -366,16 +368,10 @@ func (s *State) represent(it *Item, stale Presentation) Presentation {
 // ErrReturn refuses satelle return.
 var ErrReturn = errors.New("return is refused")
 
-// Return is satelle return ITEM --to STATION --why REASON: a person with
-// role owner moves an active, unleased, unheld item back to an earlier
-// station of its workflow's route. Its wait and presentation are cleared
-// and an item.return is recorded by the owner with from, to, why and round
-// 0: no rework round is spent. A lease that expired is fenced (the epoch
-// advances); a live one refuses.
 func (f *Factory) Return(actor, id, to, why string) error {
 	why = strings.TrimSpace(why)
 	return f.update(func(s *State) error {
-		if err := requirePerson(s.Authority, actor, "owner", "return"); err != nil {
+		if err := s.orchestrates(actor, "return", "", false); err != nil {
 			return fmt.Errorf("%w: %w", ErrReturn, err)
 		}
 		if why == "" {

@@ -94,8 +94,9 @@ func (g *StoryGit) pending(to string) {
 // the infrastructure's, not the work's.
 func (s *State) lapses(it *Item) int {
 	n := 0
-	for i := len(s.Events) - 1; i >= 0; i-- {
-		e := s.Events[i]
+	events := s.ItemEvents(it.ID)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
 		if e.Subject != it.ID {
 			continue
 		}

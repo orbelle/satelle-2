@@ -44,14 +44,14 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand(true, args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
+		"park":   func(args []string, g globals) error { return parkCommand("park", args, g) },
+		"unpark": func(args []string, g globals) error { return parkCommand("unpark", args, g) },
 		"return": returnCommand,
 		"resume": resumeCommand,
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
-		"show":   showCommand, "constitution": constitutionCommand,
+		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
-		"service": serviceCommand,
+		"service": serviceCommand, "update": updateCommand,
 	}[op]
 	if run == nil {
 		return false, nil
@@ -68,12 +68,6 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	return true, run(args, g)
 }
 
-// Version is stamped at build time (-ldflags -X main.Version=...) from
-// satelle-hub.version in .version; "2.0.0-dev" is the fallback for bare go
-// build/test invocations. Install (not the hook shim) asks a binary for
-// "satelle version" once, to tell Satelle 2 ("satelle 2.", hook.VersionPrefix)
-// from 1.x and say which binary hooks will run; the shim itself makes one
-// hook-v2 invocation per hook.
 var Version = "2.0.0-dev"
 
 // Commit is the Git commit the binary was built from, stamped at build time
@@ -105,7 +99,19 @@ func buildInfo() driver.Build {
 	return b
 }
 
-func versionCommand([]string, globals) error {
+func versionCommand(args []string, _ globals) error {
+	selfTest := len(args) == 1 && (args[0] == "--self-test" || args[0] == "-self-test")
+	if len(args) != 0 && !selfTest {
+		return errors.New("usage: satelle version [--self-test]")
+	}
+	fmt.Println(versionLine())
+	if selfTest {
+		return runSelfTest(os.Stdout)
+	}
+	return nil
+}
+
+func versionLine() string {
 	line := fmt.Sprintf("satelle %s (schema 3)", Version)
 	if b := buildInfo(); b.Commit != "" {
 		line += " commit " + b.Commit
@@ -113,8 +119,7 @@ func versionCommand([]string, globals) error {
 			line += " (modified)"
 		}
 	}
-	fmt.Println(line + " " + Build)
-	return nil
+	return line + " " + Build
 }
 
 func usage(w io.Writer) {
@@ -176,16 +181,26 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*replica.Store, string, error) {
+func openStore(dir string) (*replica.Store, error) {
 	f, err := replica.Open(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	f.Origin = localOrigin()
 	if f.Local == nil {
 		if _, ok := f.Age(); !ok {
-			return nil, "", refused(replica.ErrQuarantined)
+			return nil, refused(replica.ErrQuarantined)
 		}
+	}
+	return f, nil
+}
+
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := openStore(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if f.Local == nil {
 		if actor != "" && actor != f.Principal {
 			return nil, "", refused(errors.New("actor does not match hub token"))
 		}
@@ -202,7 +217,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -279,15 +294,16 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		f, actor, err := openLedger(dir, g.actor)
+		f, actor, err := guardedLedger(dir, g.actor)
 		if err != nil {
 			return err
 		}
-		if err := f.RecordDone(actor, args[1], *revision); err != nil {
+		it, err := f.RecordDone(actor, args[1], *revision)
+		if err != nil {
 			return refused(err)
 		}
 		fmt.Printf("%s done at %s (recorded by %s)\n", args[1], *revision, actor)
-		if err := storyDoneWriteBack(f, project, args[1], *revision); err != nil {
+		if err := storyDoneWriteBack(it, project, *revision); err != nil {
 			fmt.Printf("warning: the ledger holds the story as done, but its file was not updated: %v; set state = \"done\" and revision = %q in its front matter by hand\n", err, *revision)
 		}
 		return nil
@@ -341,7 +357,7 @@ func policyCommand(args []string, g globals) error {
 		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -351,9 +367,6 @@ func policyCommand(args []string, g globals) error {
 	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }, &harnessCommitted)
 	var rep factory.ApplyReport
 	if via != "" {
-		// An empty epoch is the owner's path (no lease). A driver lease still
-		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
-		// factory, and so is an agent.
 		var epoch uint64
 		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
 			var nerr error
@@ -401,12 +414,17 @@ func policyCommand(args []string, g globals) error {
 		fmt.Printf("unplaced %s: %s\n", u.Item, u.Reason)
 	}
 	fmt.Printf("%d advisories%s\n", shown, acceptedNote(accepted))
-	if harnessCommitted {
-		afterApplyHarness(repo, rep.Revision, os.Stdout)
-	} else {
-		regenerateHarness(repo, os.Stdout)
-	}
+	harnessApplied(repo, rep.Revision, harnessCommitted, os.Stdout)
 	return nil
+}
+
+func harnessApplied(repo, rev string, committed bool, w io.Writer) {
+	switch {
+	case committed:
+		afterApplyHarness(repo, rev, w)
+	case !staleHarness(repo, rev, w):
+		regenerateHarness(repo, w)
+	}
 }
 
 func viaNote(via string) string {
@@ -421,7 +439,7 @@ func cancelPendingApply(g globals, why string) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -455,7 +473,7 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
