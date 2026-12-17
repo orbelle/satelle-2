@@ -124,7 +124,7 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 		fr.Ledger.Seq != 5 || !strings.HasPrefix(fr.Ledger.HubID, "hub_") || len(fr.Stories) != 2 {
 		t.Fatalf("frame: %+v", fr)
 	}
-	if s := fr.Stories[0]; s.ID != first || s.Title != "Report lease holder in status" || s.State != "queued" || s.Member != "self" {
+	if s := fr.Stories[0]; s.ID != first || s.Title != "Report lease holder in status" || s.State != "unplaced" || s.Member != "self" {
 		t.Fatalf("first story: %+v", s)
 	}
 	c.run(repo, false, "", "status", "--yaml")

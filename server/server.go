@@ -207,13 +207,10 @@ func OpenFactory(data string) (*factory.Factory, error) {
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("a replica cannot serve")
 	}
-	f, err := factory.Open(dir)
+	f := &factory.Factory{Dir: dir}
+	s, err := factory.View(f).Current()
 	if err != nil {
 		return nil, fmt.Errorf("hub needs an existing satelle init runtime: %w", err)
-	}
-	s, err := f.Snapshot()
-	if err != nil {
-		return nil, err
 	}
 	if !s.Blank || len(s.Authority) == 0 {
 		return nil, errors.New("hub needs a schema 3 ledger with an owner")
@@ -435,15 +432,16 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		f = claim.Factory()
 	}
+	reads := hub.Server{Factory: f, Changes: h.Changes}
 	ledger := func() (kernel.Authority, error) {
-		s, err := f.Snapshot()
+		s, err := reads.Current()
 		if err != nil {
 			return nil, err
 		}
 		return s.Authority, nil
 	}
 	lease := func(item string) (*factory.Lease, time.Time, error) {
-		s, err := f.Snapshot()
+		s, err := reads.Current()
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -490,9 +488,12 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
-	pages = &factoryPages{signIn: signIn, store: store, hub: hub.Server{Factory: f, Changes: h.Changes}, claim: claim,
+	pages = &factoryPages{signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
 		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
 	signIn.Factories = pages.personFactories
+	if claim == nil {
+		pages.prime(logger)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/{$}", signIn.Home)

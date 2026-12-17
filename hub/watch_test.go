@@ -263,7 +263,7 @@ func TestCommitThroughHubWakesEveryPoll(t *testing.T) {
 		t.Run(store, func(t *testing.T) {
 			h := newTestHub(t, store)
 			at := head(t, h)
-			loads := h.view.Loads()
+			loads, own := h.view.Loads(), h.view.Own()
 			replies, finished, done := polls(t, h, 20, at, 10)
 			rep, err := h.c.Command(t.Context(), hub.Command{Op: "story.new", Story: &factory.StoryFile{Title: "wakes them"}})
 			if err != nil {
@@ -283,8 +283,8 @@ func TestCommitThroughHubWakesEveryPoll(t *testing.T) {
 					t.Errorf("poll %d: %+v at %+v, want the commit's events to %+v", i, r.Events, r.Position, rep.Position)
 				}
 			}
-			if got := h.view.Loads() - loads; got != 1 {
-				t.Fatalf("%d store loads for 20 polls woken by one commit", got)
+			if got := h.view.Loads() - loads + h.view.Own() - own; got != 1 {
+				t.Fatalf("%d store loads and own commits taken for 20 polls woken by one commit", got)
 			}
 		})
 	}

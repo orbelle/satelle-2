@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -117,6 +118,21 @@ func (s *State) ItemIndex(id string) []IndexRow {
 		if e.Subject == id {
 			out = append(out, rowOf(e))
 		}
+	}
+	return out
+}
+
+func (s *State) IndexSince(after uint64) []IndexRow {
+	if s.reduced != nil {
+		idx := s.reduced.index
+		return idx[sort.Search(len(idx), func(i int) bool { return idx[i].Sequence > after }):]
+	}
+	if after >= uint64(len(s.Events)) {
+		return nil
+	}
+	out := make([]IndexRow, 0, uint64(len(s.Events))-after)
+	for _, e := range s.Events[after:] {
+		out = append(out, rowOf(e))
 	}
 	return out
 }

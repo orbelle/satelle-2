@@ -68,7 +68,7 @@ func activity(f frame.Frame) (rows []entry, more int) {
 			if s.Hold == nil || !s.Hold.Parked {
 				held = append(held, entry{section: attention, story: s})
 			}
-		case "done", "cancelled":
+		case "done", "cancelled", "parked":
 		default:
 			if s.Progress > 0 || s.Rejections > 0 {
 				queued = append(queued, entry{section: next, story: s})
