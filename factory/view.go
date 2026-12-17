@@ -1,0 +1,256 @@
+package factory
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sync"
+	"sync/atomic"
+)
+
+// LedgerView keeps the verified State at a store's head in memory for a
+// process that serves it many times (the hub, SPEC 7 and appendix D). Each
+// Current reads only the head: the state file's identity, size and
+// modification time for the file store, LoadHead (the head row) for any
+// other store. Only when the head has moved does it read the store again:
+// the whole file for the file store, which holds the chain and the state in
+// one document, and only the events after its cached head, verified onto
+// its chain, for any other store. A head that does not extend the cached
+// chain (a ledger restored from a backup, another ledger, a changed event)
+// is never spliced onto it: the view drops its chain and loads and verifies
+// the store whole, as Snapshot does, so the hub serves what the store holds
+// and the sync protocol refuses a replica ahead of it as diverged.
+//
+// The States it returns are shared by every caller and must not be changed.
+type LedgerView struct {
+	store LedgerStore
+	file  string // the file store's state.json; "" for any other store
+	key   any    // the store's key for in-process commit signals
+
+	mu    sync.Mutex
+	state *State // the verified State at head
+	head  Head
+	at    stamp         // the head probe the cached state was read at
+	moved chan struct{} // closed when a new state is loaded
+
+	probes, loads atomic.Uint64
+}
+
+// stamp is a head probe: the state file's FileInfo for the file store; the
+// head, seal and hub ID of LoadHead for any other store.
+type stamp struct {
+	info      os.FileInfo
+	head      Head
+	integrity string
+	hub       string
+}
+
+func (a stamp) same(b stamp) bool {
+	if a.info != nil || b.info != nil {
+		return a.info != nil && b.info != nil && os.SameFile(a.info, b.info) &&
+			a.info.ModTime().Equal(b.info.ModTime()) && a.info.Size() == b.info.Size()
+	}
+	return a.head == b.head && a.integrity == b.integrity && a.hub == b.hub
+}
+
+var views struct {
+	sync.Mutex
+	m map[any]*LedgerView
+}
+
+// View is this process's one LedgerView of f's ledger, shared by every
+// Factory value that names the same store.
+func View(f *Factory) *LedgerView {
+	store := f.ledger()
+	key, ok := ledgerKey(store)
+	if !ok {
+		key = f // a store that cannot be a map key: one view per Factory
+	}
+	views.Lock()
+	defer views.Unlock()
+	if v := views.m[key]; v != nil {
+		return v
+	}
+	v := newView(store, key)
+	if views.m == nil {
+		views.m = map[any]*LedgerView{}
+	}
+	views.m[key] = v
+	return v
+}
+
+// NewLedgerView is a view of store of its own, not shared with View.
+func NewLedgerView(store LedgerStore) *LedgerView {
+	key, _ := ledgerKey(store)
+	return newView(store, key)
+}
+
+func newView(store LedgerStore, key any) *LedgerView {
+	v := &LedgerView{store: store, key: key, moved: make(chan struct{})}
+	if fs, ok := store.(*FileStore); ok {
+		v.file = fs.path()
+	}
+	return v
+}
+
+// Probes counts the head reads the view made; Loads counts the reads beyond
+// the head: a whole file, or a catch-up after the cached head.
+func (v *LedgerView) Probes() uint64 { return v.probes.Load() }
+func (v *LedgerView) Loads() uint64  { return v.loads.Load() }
+
+// Moved returns a channel closed when the view next loads a new state, and
+// the state it holds now (nil before its first load).
+func (v *LedgerView) Moved() (<-chan struct{}, *State) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.moved, v.state
+}
+
+// Commits returns a channel closed at the next commit this process makes
+// to the view's store, by any Factory value (a command through the hub, the
+// driver in the same process); nil when the store cannot be signalled.
+func (v *LedgerView) Commits() <-chan struct{} {
+	if v.key == nil {
+		return nil
+	}
+	return commitSignal(v.key)
+}
+
+// Current returns the verified State at the store's head, reading only the
+// head while it has not moved.
+func (v *LedgerView) Current() (*State, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.probes.Add(1)
+	if v.file != "" {
+		return v.currentFile()
+	}
+	return v.currentStore()
+}
+
+func (v *LedgerView) currentFile() (*State, error) {
+	info, err := os.Stat(v.file)
+	if err != nil {
+		// Report what loading reports (a missing or unreadable ledger); a
+		// ledger published since the probe is served, and cached at the next.
+		v.loads.Add(1)
+		s, _, err := (&FileStore{Dir: filepath.Dir(v.file)}).loadFull()
+		return s, err
+	}
+	at := stamp{info: info}
+	if v.state != nil && at.same(v.at) {
+		return v.state, nil
+	}
+	// Probed before the read: a file replaced meanwhile is read again at the
+	// next probe, never cached under a newer probe than it was read at.
+	v.loads.Add(1)
+	s, head, err := (&FileStore{Dir: filepath.Dir(v.file)}).loadFull()
+	if err != nil {
+		return nil, err
+	}
+	// The file holds the whole chain, verified by loadFull: whether or not it
+	// extends the cached chain, it is the state at the store's head.
+	return v.install(s, head, at), nil
+}
+
+func (v *LedgerView) currentStore() (*State, error) {
+	head, sealed, err := v.store.LoadHead()
+	if err != nil {
+		return nil, err
+	}
+	at := stamp{head: head, integrity: sealed.Integrity, hub: sealed.HubID}
+	if v.state != nil && at.same(v.at) {
+		return v.state, nil
+	}
+	var chain []Event
+	if v.state != nil && sealed.HubID == v.state.HubID && head.Seq >= v.head.Seq {
+		v.loads.Add(1)
+		newer, err := readTo(v.store, v.head.Seq, head)
+		if err != nil {
+			return nil, err
+		}
+		if verifyOnto(v.head, newer) == nil {
+			if caught := append(slices.Clip(v.state.Events), newer...); HeadOf(caught) == head {
+				chain = caught
+			}
+		}
+	}
+	if chain == nil {
+		// No cached chain, or a head that does not extend it: read the
+		// chain whole, verified below as Snapshot verifies it.
+		v.loads.Add(1)
+		if chain, err = readTo(v.store, 0, head); err != nil {
+			return nil, err
+		}
+	}
+	sealed.Events = slices.Clip(chain)
+	if err := verifyLoaded(sealed, head); err != nil {
+		return nil, err
+	}
+	return v.install(sealed, head, at), nil
+}
+
+func (v *LedgerView) install(s *State, head Head, at stamp) *State {
+	v.state, v.head, v.at = s, head, at
+	close(v.moved)
+	v.moved = make(chan struct{})
+	return s
+}
+
+// ledgerKey identifies a store across Factory values in this process: the
+// file store by its directory, any other store by its own value.
+func ledgerKey(store LedgerStore) (any, bool) {
+	switch s := store.(type) {
+	case *FileStore:
+		return newFileKey(s.Dir), true
+	case *heldFile:
+		return newFileKey(s.fs.Dir), true
+	}
+	if store == nil || !reflect.TypeOf(store).Comparable() {
+		return nil, false
+	}
+	return store, true
+}
+
+type fileKey string
+
+func newFileKey(dir string) fileKey {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return fileKey(filepath.Clean(dir))
+}
+
+var commits struct {
+	sync.Mutex
+	m map[any]chan struct{}
+}
+
+func commitSignal(key any) <-chan struct{} {
+	commits.Lock()
+	defer commits.Unlock()
+	if commits.m == nil {
+		commits.m = map[any]chan struct{}{}
+	}
+	ch := commits.m[key]
+	if ch == nil {
+		ch = make(chan struct{})
+		commits.m[key] = ch
+	}
+	return ch
+}
+
+// notifyCommit wakes whoever waits on a commit to store in this process.
+func notifyCommit(store LedgerStore) {
+	key, ok := ledgerKey(store)
+	if !ok {
+		return
+	}
+	commits.Lock()
+	defer commits.Unlock()
+	if ch := commits.m[key]; ch != nil {
+		close(ch)
+		delete(commits.m, key)
+	}
+}

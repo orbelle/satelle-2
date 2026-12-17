@@ -14,6 +14,7 @@ import (
 // Run the actual checker against a throwaway module. Its synthetic passing
 // tests exercise the tool only; they never count as product acceptance.
 func TestReleaseChecker(t *testing.T) {
+	t.Parallel()
 	root := testutil.TempDir(t)
 	bin := testutil.Executable(root, "check-goals")
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/check-goals").CombinedOutput(); err != nil {
@@ -25,7 +26,7 @@ func TestReleaseChecker(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		if err := writeLocked(path, []byte(content), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +70,7 @@ func TestReleaseChecker(t *testing.T) {
 		t.Fatalf("capture go test -json: %v", err)
 	}
 	jsonFile := filepath.Join(root, "results.json")
-	if err := os.WriteFile(jsonFile, jsonOut, 0o600); err != nil {
+	if err := writeLocked(jsonFile, jsonOut, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fileCmd := exec.Command(bin, jsonFile)

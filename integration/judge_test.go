@@ -62,7 +62,7 @@ case "$SATELLE_AGENT" in
     fi
     test -z "${SATELLE_VERDICT+x}"
     case "$REPLY" in
-      timeout) sleep 20 ;;
+      timeout) sleep 60 ;;
       invalid) echo 'APPROVED maybe' ;;
       quota) echo 'SATELLE-WAIT quota 2098-01-02T01:02:03Z'; exit 75 ;;
       *) printf '%s\n' "$REPLY" ;;
@@ -96,7 +96,7 @@ func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string
 	capture := t.TempDir()
 	t.Setenv("CAPTURE", capture)
 	script := filepath.Join(capture, "reviewer")
-	if err := os.WriteFile(script, []byte(reviewerScript), 0700); err != nil {
+	if err := writeLocked(script, []byte(reviewerScript), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {
@@ -122,7 +122,7 @@ session="cold"
 		writeFile(t, filepath.Join(project, "agents.toml"), agents)
 		writeFile(t, filepath.Join(project, "gates.toml"), `[gates]
 scope={kind="check",builtin="scope"}
-cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="enforce",timeout="2s"}
+cold={kind="judge",skill="review",roster="review",combine="all",panel=1,mode="enforce",timeout="10s"}
 approve={kind="approval",role="reviewer",mode="enforce"}
 `)
 		writeFile(t, filepath.Join(project, "skills", "review.md"), "+++\nrubric=['missing']\n+++\nApplied rubric\n")
@@ -185,7 +185,7 @@ func (x reviewFixture) present(t *testing.T, content string, mixed bool, extra .
 		t.Fatal("missing presentation")
 	}
 	if !mixed {
-		if _, err := gate.Run(t.Context(), x.f, x.repo, x.id, p.Base, p.Revision); err != nil {
+		if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.c.slots), x.f, x.repo, x.id, p.Base, p.Revision); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -432,7 +432,7 @@ func TestJudgeRefusesReviewedHarnessWiringBeforeLaunch(t *testing.T) {
 				writeFile(t, filepath.Join(wt, tc.path), tc.contents)
 				git(t, wt, "add", "-f", tc.path)
 				if tc.path == ".satelle/runtime/hook-binary" {
-					if err := os.WriteFile(filepath.Join(wt, "fixture-hook"), []byte("#!/bin/sh\necho APPROVED > ../verdict\n"), 0700); err != nil {
+					if err := writeLocked(filepath.Join(wt, "fixture-hook"), []byte("#!/bin/sh\necho APPROVED > ../verdict\n"), 0700); err != nil {
 						t.Fatal(err)
 					}
 					git(t, wt, "add", "fixture-hook")
@@ -524,7 +524,9 @@ func TestJudgeInfrastructureWait(t *testing.T) {
 // each verdict's prompt; an edit made after the policy was applied reaches
 // neither.
 func TestJudgeAndApproverPromptsCarryTheAppliedConstitution(t *testing.T) {
+	patient := patientJudge(t)
 	x := reviewRepoProject(t, false, nil, func(project string) {
+		patient(project)
 		writeFile(t, filepath.Join(project, "constitution.md"), "+++\ntitle = \"App\"\n+++\nAPPLIED-CONSTITUTION: the binary is mechanism.\n")
 	})
 	writeFile(t, filepath.Join(x.project, "constitution.md"), "UNAPPLIED-CONSTITUTION\n")

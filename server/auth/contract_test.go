@@ -61,6 +61,10 @@ func TestStoreContract(t *testing.T) {
 		{"sessions", contractSessions},
 		{"device grants", contractDeviceGrants},
 		{"lease grants", contractLeaseGrants},
+		{"sign-in grant lifecycle", contractGrantLifecycle},
+		{"device grant listed and revoked", contractDeviceGrantListedAndRevoked},
+		{"refresh concurrent", contractRefreshConcurrent},
+		{"revoke by token", contractRevokeToken},
 		{"codes", contractCodes},
 		{"device requests", contractDeviceRequests},
 		{"device lockout", contractDeviceLockout},
@@ -193,7 +197,7 @@ func contractTokens(t *testing.T, s *Store, c *clock) {
 	if p, err := s.Authenticate(tok); err != nil || p != "bob" {
 		t.Fatalf("bound account: %q %v", p, err)
 	}
-	grants, err := s.Grants()
+	grants, err := s.Tokens()
 	if err != nil || len(grants) != 1 || grants[0].ID != digest(tok) || grants[0].Account != acct || grants[0].Kind != KindPerson ||
 		!grants[0].Created.Equal(c.t) || !grants[0].Expires.Equal(c.t.Add(time.Hour)) {
 		t.Fatalf("grants: %+v %v", grants, err)
@@ -219,8 +223,8 @@ func contractTokens(t *testing.T, s *Store, c *clock) {
 	}
 }
 
-// AC3 (revoke): a revoked token no longer authenticates; revoking twice,
-// or an unknown ID, revokes nothing.
+// AC3 (revoke): a revoked grant's token no longer authenticates; revoking
+// twice, or an unknown ID, revokes nothing.
 func contractRevoke(t *testing.T, s *Store, _ *clock) {
 	acct := AccountKey("n", "a")
 	if ok, err := s.BindOwner(acct, "bob"); !ok || err != nil {
@@ -231,8 +235,9 @@ func contractRevoke(t *testing.T, s *Store, _ *clock) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Revoke(digest(tok)); !ok || err != nil {
-		t.Fatal("revoke:", ok, err)
+	revoked := grantOfToken(t, s, tok)
+	if err := s.RevokeGrant(revoked); err != nil {
+		t.Fatal("revoke:", err)
 	}
 	if _, err := s.Authenticate(tok); !errors.Is(err, hub.ErrUnauthenticated) {
 		t.Fatalf("a revoked token authenticated: %v", err)
@@ -240,12 +245,12 @@ func contractRevoke(t *testing.T, s *Store, _ *clock) {
 	if p, err := s.Authenticate(keep); err != nil || p != "bob" {
 		t.Fatalf("revoking one token touched another: %q %v", p, err)
 	}
-	for name, id := range map[string]string{"again": digest(tok), "unknown": strings.Repeat("0", 64), "malformed": "../x"} {
-		if ok, err := s.Revoke(id); ok || err != nil {
-			t.Errorf("revoke %s: %v %v", name, ok, err)
+	for name, id := range map[string]string{"again": revoked, "unknown": "grt_0000000000000000", "malformed": "../x"} {
+		if err := s.RevokeGrant(id); !errors.Is(err, hub.ErrNoGrant) {
+			t.Errorf("revoke %s: %v", name, err)
 		}
 	}
-	if grants, err := s.Grants(); err != nil || len(grants) != 1 || grants[0].ID != digest(keep) {
+	if grants, err := s.Tokens(); err != nil || len(grants) != 1 || grants[0].ID != digest(keep) {
 		t.Fatalf("grants after revoke: %+v %v", grants, err)
 	}
 }
@@ -261,8 +266,8 @@ func contractSessions(t *testing.T, s *Store, c *clock) {
 	if _, err := s.Session(tok); !errors.Is(err, hub.ErrUnauthenticated) {
 		t.Fatalf("a bearer token must not be a session: %v", err)
 	}
-	if grants, _ := s.Grants(); len(grants) != 1 {
-		t.Fatalf("a session listed among access grants: %+v", grants)
+	if grants, _ := s.Tokens(); len(grants) != 1 {
+		t.Fatalf("a session listed among access tokens: %+v", grants)
 	}
 	c.t = c.t.Add(SessionTTL)
 	if _, err := s.Session(sess); !errors.Is(err, hub.ErrUnauthenticated) {
@@ -283,7 +288,7 @@ func contractDeviceGrants(t *testing.T, s *Store, _ *clock) {
 	if p, err := s.Authenticate(tok); err != nil || p != "worker" {
 		t.Fatalf("device grant: %q %v", p, err)
 	}
-	grants, err := s.Grants()
+	grants, err := s.Tokens()
 	if err != nil || len(grants) != 1 || grants[0].Kind != KindDevice || grants[0].Principal != "worker" || grants[0].Host != "build-1" {
 		t.Fatalf("%+v %v", grants, err)
 	}
@@ -323,7 +328,7 @@ func contractLeaseGrants(t *testing.T, s *Store, c *clock) {
 	if p, scope, err := s.AuthenticateScoped(dev); err != nil || p != "driver" || scope != nil {
 		t.Errorf("a device grant through AuthenticateScoped: %q %+v %v", p, scope, err)
 	}
-	grants, err := s.Grants()
+	grants, err := s.Tokens()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,14 +349,8 @@ func contractLeaseGrants(t *testing.T, s *Store, c *clock) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var parent string
-	for _, g := range grants {
-		if g.Kind == KindDevice {
-			parent = g.ID
-		}
-	}
-	if ok, err := s.Revoke(parent); err != nil || !ok {
-		t.Fatalf("revoke the device grant: %v %v", ok, err)
+	if err := s.RevokeGrant(grantOfToken(t, s, dev)); err != nil {
+		t.Fatalf("revoke the device grant: %v", err)
 	}
 	for _, bearer := range []string{tok, tok2} {
 		if _, _, err := s.AuthenticateScoped(bearer); !errors.Is(err, hub.ErrUnauthenticated) {
@@ -546,4 +545,20 @@ func TestStoreContractDeviceLimit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// grantOfToken is the grant id the access token tok names.
+func grantOfToken(t *testing.T, s *Store, tok string) string {
+	t.Helper()
+	all, err := s.Tokens()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range all {
+		if r.ID == digest(tok) && r.GrantID != "" {
+			return r.GrantID
+		}
+	}
+	t.Fatalf("no grant names token %s", digest(tok))
+	return ""
 }

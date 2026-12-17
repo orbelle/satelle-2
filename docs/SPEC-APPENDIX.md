@@ -149,14 +149,16 @@ forge token live on the serve host and are placed by a person (credentials, SPEC
 
 Keys: title (required); member (default self; declared in satelle.toml before the first apply, in the applied
 policy after it); workflow (optional: else the member's
-default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (written
-back by story new); state and revision (only state = "done" with the landed commit, only with origin = "bootstrap",
-only by the owner); category and tags (labels; the kind's shape may list the allowed ones); risk (optional: low,
-medium or high; it raises the effective risk an agent must be allowed at every station of the story and never lowers
-it below a station's, A.1; any other value is refused by story new). Unknown keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
+default_workflow, else the only workflow of the item's kind); origin (for example bootstrap, SPEC 20); id (minted
+and written back by story new, never chosen by the file); state and revision (only state = "done" with the landed
+commit, only with origin = "bootstrap", only by the owner); category and tags (labels; the kind's shape may list the
+allowed ones); risk (optional: low, medium or high; it raises the effective risk an agent must be allowed at every
+station of the story and never lowers it below a station's, A.1; any other value is refused by story new). Unknown
+keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
 story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
-or content is already in the ledger, and writes the minted id into the front matter; on a ledger that lacks the
-id a file carries, the story is raised under it. The tracked story directory (.satelle/stories) holds active and
+or content is already in the ledger, and writes the minted id into the front matter. Story ids are minted by
+Satelle only: a file whose id the ledger lacks, or whose id is malformed, is refused (exit 1, nothing recorded)
+and its id line must be removed. The tracked story directory (.satelle/stories) holds active and
 backlog stories: satelle story archive [--dry-run] [ID...] deletes from the working tree the files of done and
 cancelled stories that still hold their story (its id, or content matching the recorded digest), one line per
 file, writing nothing to the ledger (the person or the orchestrator commits the removal); satelle story export
@@ -629,6 +631,20 @@ pull --reset, and flushes no outbox. pull --reset, which a person runs, archives
 replica-<time>, pulls a snapshot, and records replica.diverged at the hub with both heads, the archived path and the
 outbox digest; archived observations are never merged as events.
 
+**Hub reads.** A hub process (satelle serve's /v1 handler, satelle hub serve) keeps one verified State per
+ledger in memory (factory.View). Each /v1 request reads only the head: state.json's identity, size and
+modification time for the file store, the head (LoadHead) for any other store. Only a moved head is read again:
+the whole file for the file store, which holds the chain and the state in one document, and only the events after
+the cached head, verified onto its chain, for a store that reads events by sequence. A head that does not extend
+the cached chain (a ledger restored from a backup) is never spliced onto it: the store is loaded and verified
+whole, and a replica ahead of it is refused as diverged. Every long poll waits on that one view: a commit through
+the hub wakes them all from the one read of its new head; a commit by another process on the host (the CLI and
+hooks open the local store directly) is noticed by one head watcher per ledger, which probes the head on any
+commit made in the process and every 200 ms, runs only while a poll waits, and wakes them all. Where the hub has
+an announcer of appends (satelle-dev's Postgres LISTEN/NOTIFY listener, Server.Changes), the watcher probes the
+head on each notice and every 5 s instead. A wait that ends with no commit returns an empty page at the same head
+and reads nothing from the store.
+
 **Scale note.** Events live inside state.json today and every save rewrites the file. It was measured to matter
 (ledger-01: 5.4 MB rewritten per write, 41 to 49 ms to load): the local hub moves to SQLite (ledger-01), hook
 observations leave the chain for the observation log above (SPEC 7.1 decision 6) and replicas hold only the active
@@ -909,7 +925,7 @@ Numbers in parentheses are SPEC sections.
 - **Finished stories** (story done, or a bootstrap story recorded done) are history: they pin no workflow, and keep the station and
   route of the version they finished on.
 - **Intake.** A story file is recorded with its repository-relative source and a digest of its content without id; a file whose id,
-  source or content is already in the ledger is refused, and the minted id is written back only if the file is unchanged and regular.
+  source or content is already in the ledger is refused, a file carrying an id the ledger never minted is refused, and the minted id is written back only if the file is unchanged and regular.
   story done ID --revision SHA is the owner's, for a bootstrap story whose work already landed.
 - **Ledger-level events** carry as subject the factory name (init), the principal (principal.add), the hub ID (ledger.upgrade) or
   the policy commit (policy.apply). principal.add records the granting actor's kind from before the grant.

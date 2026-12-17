@@ -32,6 +32,7 @@ func hubSettings(t *testing.T, repo string) (policy.HubSettings, string) {
 // writer, joins with auth = "login" and pulls the replica, and the next
 // satelle sync shows the same head.
 func TestSeedBySignIn(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	config := testutil.TempDir(t)
 	c.env = append(c.env, "XDG_CONFIG_HOME="+config)
@@ -103,6 +104,7 @@ func TestSeedBySignIn(t *testing.T) {
 // principal (owner, operator, intake) and joins the checkout in sign-in
 // mode, as hub seed does.
 func TestHubInitBySignIn(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	config := testutil.TempDir(t)
 	c.env = append(c.env, "XDG_CONFIG_HOME="+config)
@@ -158,6 +160,7 @@ func TestHubInitBySignIn(t *testing.T) {
 // AC7: docs/HOSTING.md describes the shipped claim, seed and init by
 // sign-in, not a future one.
 func TestHostingDocumentsClaim(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "HOSTING.md"))
 	if err != nil {
 		t.Fatal(err)

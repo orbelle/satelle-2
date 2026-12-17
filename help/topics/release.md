@@ -30,7 +30,17 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              candidate without one item at a time and reruns the gates. Exactly one passing rebuild names the culprit:
              it returns to the declared extract station with the failing output as its finding (satelle show ITEM)
              and the rest are rebuilt, retested and continue. No single culprit (an interaction) holds the candidate
-             with the probe evidence. rounds bounds the extractions before the candidate holds.
+             with the probe evidence. rounds bounds the extractions before the candidate holds. Each probe's gates
+             queue for the gate slot with the train's priority, under a key naming the candidate's failed revision and
+             the story the probe leaves out, so a probe that gives up after the queue wait keeps its ticket and place
+             for the next sweep; while it is away no story check passes it (it waits behind the kept place), and the
+             places of the probes still to run are reserved before the first runs and renewed while an earlier probe
+             runs, however long its check takes, so no story check takes the slot between two probes. Each probe's
+             gate results are recorded as it finishes (gate.probe, with their evidence) and the next probe or the
+             extraction follows in the same sweep; a later sweep resumes after the probes already recorded. A probe
+             that has waited longer than its gates' timeout with no result records one andon-class train.starved
+             event naming the slot's holder; satelle status shows the candidate starved (not running) and satelle
+             show CANDIDATE names the probe, the story it rebuilds without and how long it has waited.
     land     runs the member's declared land command once every gate passed, enforced, on this exact revision (the
              LAND CONTRACT below says what it is given and what it must do), then records every item done with the
              landed revision and removes its story branch (only at its approved revision), worktree and the
@@ -123,6 +133,60 @@ re-executes itself: "binary" in [driver] reload, as an unset reload has by defau
 reload = [] does not; satelle help workflows, DRIVER SELF-RELOAD); satelle status shows
 the build serve runs and whether the member's main is ahead of it.
 
+SETTLE ON THE UPGRADE (a driver that upgrades itself)
+
+A post-land station whose command installs the executable satelle serve runs declares settle = "upgrade", so the
+candidate is not done before the new build has proved itself:
+
+    release = { action = "land", command = "land", return = "merge-candidate", rounds = 2, next = "install" }
+    install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done" }
+
+    [members.satelle.commands]
+    install = "sh scripts/install-landed.sh {sha}"   # the INSTALL CONTRACT below
+    [driver]
+    reload = ["binary"]                       # required: settle = "upgrade" is a validate error without it
+    health = "2m"                             # the health window (a Go duration; default 2m)
+
+When the command exits 0 the ran step records the installed executable's digest (the file serve runs from) and the
+digest serve runs. Equal (an install that installs nothing): the candidate moves to next in the same step and the
+member's train lock is released. Different: the candidate stays at the station, in flight, awaiting that upgrade:
+the train does not claim it or run its install again and the ledger refuses any other step for it until the driver
+records driver.upgraded (the candidate moves to next) or driver.rolled-back (a fault with cause upgrade on the
+candidate, which holds at the station with the evidence; a repeat raises a correction). An upgrade still awaited
+after the infrastructure bound (6h) holds the candidate as infrastructure naming the digest. A failed install
+command counts a round and holds past the rounds, as any post-land command; the landing stands either way.
+
+The upgrade itself (satelle help workflows, DRIVER SELF-RELOAD): serve sees its executable change between sweeps,
+writes .satelle/runtime/driver-upgrade.json (from and to digests, the previous build's path, the candidate whose
+install recorded the to digest, the deadline: now plus [driver] health) and re-executes. The new build must complete
+three sweeps that reach the hub by the deadline; ticks at which the hub is unreachable do not count and the deadline
+moves by the outage, and a re-execution due while the hub is unreachable waits for it. Proven, it records
+driver.upgraded (host, from, to, build commit, candidate) and removes the file. Not proven by the deadline it exits
+75; hung, the systemd watchdog (WatchdogSec, pinged once per completed sweep) kills it. The next service start runs
+the guard script (ExecStartPre), which restores satelle.prev without running the new build and marks the attempt
+rolled back; the restored serve records driver.rolled-back (the to digest, the exit status the service reported)
+and the candidate's fault, removes the file, and does not try that build again until the executable's content
+changes. The user unit is the host's setup (docs/RUN.md); without it serve warns at reload that rollback is best
+effort and satelle doctor reports it.
+
+INSTALL CONTRACT
+
+The member's install command (scripts/install-landed.sh in the satelle repository is the reference) must:
+
+    1. refuse while an attempt is pending: .satelle/runtime/driver-upgrade.json exists in the control checkout
+       (SATELLE_CONTROL); exit non-zero naming it, so satelle.prev is never replaced by a build that has not
+       passed its window (satelle doctor reports the attempt);
+    2. build the landed sha ({sha}) in a clean detached checkout into a staging path beside the executable;
+    3. run the staged binary's satelle serve --self-test in the control checkout (it loads the applied policy,
+       verifies the ledger's chain and sealed snapshot read-only, makes a dry sweep and checks the hub's /v1
+       protocol; exit 1 names the failure) and install nothing when it fails;
+    4. place the guard script (scripts/upgrade-guard.sh, POSIX sh, none of satelle's code) beside the executable
+       as satelle-upgrade-guard;
+    5. keep the running binary as satelle.prev beside the executable and rename the staged one into place.
+
+The train runs it like any post-land command (LAND CONTRACT: placeholders, SATELLE_* environment) and adds
+SATELLE_CONTROL (the control checkout) and SATELLE_DRIVER_BIN (the executable serve runs).
+
 LAND CONTRACT
 
 Before: land is refused unless every gated station passed, enforced, on this exact revision under the applied
@@ -188,7 +252,8 @@ A candidate that cannot go on holds with a cause: not-built (a station action th
 or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), gate-failed or not-enforced (a gate that is not
 enforce), candidate-ref (a ref of the build's name exists at another commit), rounds (the
 declared rounds are spent), land (the land command failed: its output is the evidence), post-land (a post-land
-command failed past its rounds; the landing stands). satelle show ITEM [--json] gives the
+command failed past its rounds; the landing stands), upgrade (the installed build was rolled back by the
+service's guard: driver.rolled-back and a fault with cause upgrade), infrastructure (an upgrade awaited past 6h). satelle show ITEM [--json] gives the
 evidence: the hold with its reason and recovery, the carried stories with their approved revisions, the extracted
 stories, base and candidate revision, refs, passed stations, gate results with findings, every evidence blob digest,
 and the land status with the land output digest (and its text when the blob is on this machine); satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other

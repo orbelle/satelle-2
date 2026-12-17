@@ -48,6 +48,7 @@ func trainSteps(s *factory.State, id string) []map[string]any {
 // {scripts}) and SATELLE_* environment, stores its output as an evidence
 // blob, advances the candidate to done on exit 0 and cleans up there.
 func TestTrainRunsThePostLandCommandAfterTheLanding(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join(t.TempDir(), "postland.out")
 	rebuild := "printf '%s|%s|%s|%s|%s|%s\\n' {sha} {main} {remote} {base} {item} {branch} > " + out +
 		" && pwd >> " + out + " && env | grep '^SATELLE_' | sort >> " + out +
@@ -113,6 +114,7 @@ func TestTrainRunsThePostLandCommandAfterTheLanding(t *testing.T) {
 // the candidate holds at the post-land station. Main stays at the landed
 // revision and the stories stay done: nothing is reverted or un-landed.
 func TestAFailingPostLandCommandHoldsWithoutUnlanding(t *testing.T) {
+	t.Parallel()
 	x := postLandRepo(t, 2, "echo the build broke; exit 3")
 	tr := x.train(x.f, "satelle", x.repo)
 	tr.RetryWait = time.Hour // one attempt per sweep: the retry waits for a later one

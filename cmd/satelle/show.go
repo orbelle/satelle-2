@@ -99,7 +99,22 @@ type showCandidate struct {
 	Refs      map[string]string `json:"refs"`
 	Passed    []showPass        `json:"passed"`
 	Failed    string            `json:"failed,omitempty"`
-	Land      showLand          `json:"land"`
+	// Probes are the isolation probes recorded for the failed revision;
+	// Probe is the one waiting for the gate slot now.
+	Probes []factory.TrainProbe `json:"probes,omitempty"`
+	Probe  *showProbe           `json:"probe,omitempty"`
+	Land   showLand             `json:"land"`
+}
+
+// showProbe is the isolation probe a candidate waits on: the story it
+// rebuilds without, when its wait began and how long it has waited and,
+// once starved, who holds the gate slot.
+type showProbe struct {
+	Without string `json:"without"`
+	Since   string `json:"since"`
+	Waited  string `json:"waited"`
+	Starved bool   `json:"starved,omitempty"`
+	Holder  string `json:"holder,omitempty"`
 }
 
 type showMember struct {
@@ -249,7 +264,7 @@ func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]
 		}
 	}
 	if it.Train != nil {
-		v.Candidate = showTrain(s, it, blob)
+		v.Candidate = showTrain(s, it, now, blob)
 	}
 	if a := it.Andon; a != nil {
 		r := &showRequest{Kind: a.Kind, Question: a.Question, Status: a.Status, Role: a.Role, Item: a.Item,
@@ -273,6 +288,8 @@ func showState(s *factory.State, it *factory.Item, now time.Time) string {
 		return "parked"
 	case it.Hold != nil:
 		return "held"
+	case it.Train != nil && it.Train.Starved != nil:
+		return "starved"
 	case it.CheckWait != nil:
 		return "waiting"
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
@@ -285,10 +302,18 @@ func showState(s *factory.State, it *factory.Item, now time.Time) string {
 	return "queued"
 }
 
-func showTrain(s *factory.State, it *factory.Item, blob func(string) ([]byte, error)) *showCandidate {
+func showTrain(s *factory.State, it *factory.Item, now time.Time, blob func(string) ([]byte, error)) *showCandidate {
 	t := it.Train
 	c := &showCandidate{Base: t.Base, Revision: t.Revision, Branch: t.Branch, Stories: []showMember{},
-		Extracted: append([]string{}, t.Extracted...), Refs: map[string]string{}, Passed: []showPass{}, Failed: t.Failed}
+		Extracted: append([]string{}, t.Extracted...), Refs: map[string]string{}, Passed: []showPass{}, Failed: t.Failed,
+		Probes: t.ProbesOf()}
+	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
+		c.Probe = &showProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
+			Waited: now.Sub(w.Since).Round(time.Second).String()}
+		if t.Starved != nil {
+			c.Probe.Starved, c.Probe.Holder = true, t.Starved.Holder
+		}
+	}
 	for _, id := range t.Stories {
 		c.Stories = append(c.Stories, showMember{ID: id, Approved: t.Revisions[id]})
 	}
@@ -452,6 +477,15 @@ func writeShow(w io.Writer, v showItem) {
 		}
 		if c.Failed != "" {
 			p("  failed:    %s\n", c.Failed)
+		}
+		for _, pr := range c.Probes {
+			p("  probed:    without %s: %s %s\n", pr.Without, pr.Result, cmp.Or(pr.Revision, "-"))
+		}
+		if pr := c.Probe; pr != nil {
+			p("  probe:     without %s waits for the gate slot since %s (%s)\n", pr.Without, pr.Since, pr.Waited)
+			if pr.Starved {
+				p("  starved:   past its gates' timeout; the slot is held by %s\n", pr.Holder)
+			}
 		}
 		l := c.Land
 		p("  land:      %s", l.Status)

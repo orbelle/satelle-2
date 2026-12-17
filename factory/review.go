@@ -170,6 +170,11 @@ func (s *State) recordReview(it *Item, r *CheckResult, final bool, now time.Time
 				Exit: a.Exit, Role: "judge", Session: a.Session, Gate: r.Gate, Attempt: &attempt}, a.Unavailable, now, it.ID, it.Station)
 		} else {
 			judge = a
+			if !a.Reused && (a.Result == "pass" || a.Result == "reject") {
+				// A recovering reviewer's verdict proves it available
+				// again (SPEC 22.3 decision 5).
+				s.recovered(a.Agent, "judge", a.Session, now, it.ID, it.Station)
+			}
 		}
 	}
 	if r.Result != "wait" && judge == nil {
