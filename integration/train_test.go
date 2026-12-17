@@ -221,13 +221,30 @@ func (x *trainFixture) train(ledger driver.TrainLedger, actor, control string) *
 
 func (x *trainFixture) sweep(tr *driver.Train) {
 	x.t.Helper()
-	if r, ok := tr.Ledger.(*replica.Store); ok {
+	if r := joinedReplica(tr.Ledger); r != nil {
 		if err := r.Sync(x.t.Context(), false); err != nil {
 			x.t.Fatalf("a joined serve pulls when the hub's head moves: %v", err)
 		}
 	}
 	if err := tr.Sweep(gate.WithSlotDir(x.t.Context(), x.slots)); err != nil {
 		x.t.Fatalf("sweep: %v\n%s", err, x.logged())
+	}
+}
+
+func joinedReplica(l driver.TrainLedger) *replica.Store {
+	for {
+		switch v := l.(type) {
+		case *replica.Store:
+			return v
+		case *killAt:
+			l = v.TrainLedger
+		case *hubDown:
+			l = v.TrainLedger
+		case *pauseAfter:
+			l = v.TrainLedger
+		default:
+			return nil
+		}
 	}
 }
 
