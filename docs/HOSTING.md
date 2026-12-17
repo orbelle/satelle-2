@@ -513,7 +513,8 @@ other settings (infra-06).
 
 - **Compute:** 1 shared vCPU, `256 MB` RAM minimum (`512 MB` if hosting large
   ledgers or frequent blob/seed transfers; seed archives cap at `1 GiB`,
-  `state.json` at `32 MiB`, blobs at `16 MiB`).
+  the sealed `state.json` in them at `32 MiB`, blobs at `16 MiB`; the import
+  holds the seeded chain in memory while it verifies it).
 - **Storage:** `1 GB` encrypted volume at `/data` to start, resized as ledger
   history and blobs grow.
 - **Availability:** keep the single machine always running (disable auto-stop)

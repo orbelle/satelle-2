@@ -140,6 +140,7 @@ func (f *Factory) RecordSeeded(actor string, archived Seeded) error {
 			return err
 		}
 		s.record(actor, OpHubSeeded, s.HubID, "", mustJSON(archived))
+		s.leaveObservationsUnanchored()
 		return nil
 	})
 }
@@ -164,6 +165,7 @@ func (f *Factory) RetireHosted(actor, hub string, seeded Head, host string) erro
 			}
 		}
 		s.record(actor, OpHubRetired, s.HubID, "", mustJSON(Retirement{Host: host, Seq: seeded.Seq, Hash: seeded.Hash}))
+		s.leaveObservationsUnanchored()
 		return nil
 	})
 }

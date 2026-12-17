@@ -481,3 +481,54 @@ func TestAC2LedgerStoreRefusesToArchiveABlankFactoryHoldingBlobs(t *testing.T) {
 		t.Fatalf("AC2: the refused swap moved the store to %s", store.ID())
 	}
 }
+
+func TestAC1AC2ReplaceBlankCarryingUnanchoredObservationsRecordsOnlyHubSeeded(t *testing.T) {
+	for _, store := range []string{"volume", "postgres"} {
+		t.Run(store, func(t *testing.T) {
+			var cfg func(*server.Config)
+			if store == "postgres" {
+				cfg = withDatabase(pgtest.Schema(t))
+			}
+			e := newEnv(t, emptyVolume(t), cfg)
+			token, blank := blankHub(t, e)
+			local, backup := localLedger(t)
+			for _, subject := range []string{"sto_00000001", "sto_00000002"} {
+				if _, err := local.Observe(factory.OpSessionSeen, subject, map[string]string{"harness": "claude"}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup})
+			if err != nil {
+				t.Fatalf("replace-blank with an unanchored observation log: %v\n%s", err, e.logs.String())
+			}
+			if out.Hosted.Head.Seq != out.Seeded.Head.Seq+1 {
+				t.Fatalf("hosted %+v after seeded %+v: the seeding recorded more than hub.seeded", out.Hosted, out.Seeded)
+			}
+			snap, err := e.client(token).Snapshot(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkSeeded(t, snap.State, blank)
+			if store == "volume" {
+				want, err := os.ReadFile(factory.ObservationLogPath(local.Dir))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(factory.ObservationLogPath(filepath.Join(e.data, "authority")))
+				if err != nil || string(got) != string(want) {
+					t.Fatalf("the hub's observation log is not the seeded one: %v", err)
+				}
+			}
+			if _, err := e.client(token).Retire(t.Context(), out.Seeded, "host-a"); err != nil {
+				t.Fatalf("retire after a seed carrying observations: %v", err)
+			}
+			snap, err = e.client(token).Snapshot(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, ok := factory.HostedRetired(snap.State); !ok || r.Seq != out.Seeded.Head.Seq {
+				t.Fatalf("the retire is not the hub's last event: %s", lastEvent(t, snap.State).Operation)
+			}
+		})
+	}
+}

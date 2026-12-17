@@ -3,6 +3,7 @@ package kernel
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func requireDiagnostics(t *testing.T, ds Diagnostics, wants ...string) {
@@ -844,4 +845,12 @@ func slicesContains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+func TestAC4AMalformedApplyWaitNamesTheDefaultTenMinutes(t *testing.T) {
+	ds := Driver{ApplyWait: "soon"}.diagnoseApplyWait()
+	requireDiagnostics(t, ds, "driver.apply_wait", "malformed apply_wait", "after the default "+DefaultApplyWait.String())
+	if DefaultApplyWait != 10*time.Minute || strings.Contains(ds.Error(), "30m") {
+		t.Fatalf("AC4: the default is %s and the diagnostic reads %v", DefaultApplyWait, ds)
+	}
 }
