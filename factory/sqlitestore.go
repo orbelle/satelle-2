@@ -156,19 +156,26 @@ func (s *SQLiteStore) init() error {
 	default:
 		return fmt.Errorf("ledger.db: table layout %d, this satelle knows %d; update satelle", layout, sqliteLayout)
 	}
-	imported := false
-	err = s.immediate(func(c *sql.Conn) error {
-		if err := createTables(c); err != nil {
-			return err
-		}
-		var err error
-		imported, err = importFileLog(c, s.Dir)
-		return err
-	})
+	imported, err := s.upgrade()
 	if err != nil || !imported {
 		return err
 	}
 	return setFileLogAside(s.Dir)
+}
+
+func (s *SQLiteStore) upgrade() (imported bool, err error) {
+	err = s.immediate(func(c *sql.Conn) error {
+		layout, err := tableLayout(c)
+		if err != nil || layout == sqliteLayout {
+			return err
+		}
+		if err := createTables(c); err != nil {
+			return err
+		}
+		imported, err = importFileLog(c, s.Dir)
+		return err
+	})
+	return imported, err
 }
 
 func tableLayout(q querier) (int, error) {

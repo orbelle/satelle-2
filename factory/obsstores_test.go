@@ -133,6 +133,46 @@ func TestAC1ALayoutOneLedgerTakesItsFileLogIntoTheTableOnOpen(t *testing.T) {
 	}
 }
 
+func TestAC1ASecondOpenerOfALayoutOneLedgerFindsTheLogTakenBeforeItIsSetAside(t *testing.T) {
+	f, _ := anchoredLog(t, "sqlite")
+	want := logRows(t, f)
+	db := sqliteDB(t, f)
+	for _, stmt := range []string{"DROP TABLE observations", "PRAGMA user_version = 1"} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var file []byte
+	for _, row := range want {
+		file = append(append(file, row...), '\n')
+	}
+	check(t, os.MkdirAll(filepath.Dir(ObservationLogPath(f.Dir)), 0o700))
+	check(t, os.WriteFile(ObservationLogPath(f.Dir), file, 0o600))
+	opener := func() *SQLiteStore {
+		t.Helper()
+		db, err := sql.Open("sqlite", sqliteDSN(filepath.Join(f.Dir, LedgerDB), true))
+		check(t, err)
+		t.Cleanup(func() { db.Close() })
+		return &SQLiteStore{Dir: f.Dir, db: db}
+	}
+	first, second := opener(), opener()
+	if layout, err := tableLayout(second.db); err != nil || layout != 1 {
+		t.Fatalf("the second opener reads layout %d %v before the first upgrades", layout, err)
+	}
+	if imported, err := first.upgrade(); err != nil || !imported {
+		t.Fatalf("the first opener: imported %v, %v", imported, err)
+	}
+	if imported, err := second.upgrade(); err != nil || imported {
+		t.Fatalf("the second opener, before the file log is set aside: imported %v, %v", imported, err)
+	}
+	check(t, setFileLogAside(f.Dir))
+	got, err := ScanAll(first, ObsMatch{})
+	check(t, err)
+	if len(got) != len(want) || got[len(got)-1].Hash != lineHash(want[len(want)-1]) {
+		t.Fatalf("%d lines after both upgrades, want %d", len(got), len(want))
+	}
+}
+
 func TestAC3AnchorsCarryTheRunningTotalPerOperation(t *testing.T) {
 	eachLogStore(t, func(t *testing.T, store string) {
 		f, id := appliedLedgerIn(t, store)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,5 +96,50 @@ func TestAC5ValidateChecksPromotionWithTheHubsEvidenceAndSaysWhenItIsUnavailable
 	var observe kernel.Process
 	if ds, note := hookPromotion(runtime, held, observe); len(ds) != 0 || note != "" {
 		t.Fatalf("AC5: no harness promoted, yet %v %q", ds, note)
+	}
+}
+
+func TestAC5ValidateJSONChecksPromotionWithTheHubsEvidenceAndSaysWhenItIsUnavailable(t *testing.T) {
+	_, runtime, srv := joinedObserved(t)
+	held, err := replica.Snapshot(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, _ := packControl(t, "release-train")
+	toml := filepath.Join(control, ".satelle", "satelle.toml")
+	b, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toml, bytes.Replace(b, []byte(`mode = "observe"`), []byte(`mode = "enforce"`), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, control, "commit", "-q", "-am", "enforce")
+	report := func() validateReport {
+		t.Helper()
+		out, _ := stdout(t, func() error { return printValidateJSON(control, "HEAD", nil, held, runtime, held) })
+		var r validateReport
+		if err := json.Unmarshal([]byte(out), &r); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return r
+	}
+	promotion := func(r validateReport) []string {
+		var out []string
+		for _, d := range r.Diagnostics {
+			if strings.HasPrefix(d.Location, "process.hooks") || strings.Contains(d.Message, "would-refuse") {
+				out = append(out, d.Message)
+			}
+		}
+		return out
+	}
+	online := report()
+	if got := promotion(online); online.Unavailable != "" || len(got) != 1 || !strings.Contains(got[0], "2 of 2 would-refuse events unclassified") {
+		t.Fatalf("AC5: online --json promotion %q, unavailable %q", got, online.Unavailable)
+	}
+	srv.Close()
+	offline := report()
+	if got := promotion(offline); len(got) != 0 || !strings.Contains(offline.Unavailable, "unavailable") {
+		t.Fatalf("AC5: offline --json promotion %q, unavailable %q", got, offline.Unavailable)
 	}
 }
