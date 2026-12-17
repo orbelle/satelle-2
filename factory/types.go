@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -160,7 +161,8 @@ type Item struct {
 	Category string   `json:",omitempty"`
 	// Risk is the story's own risk from its front matter (low, medium or
 	// high; "" for none): part of the effective risk (SPEC 22.3).
-	Risk string `json:",omitempty"`
+	Risk    string `json:",omitempty"`
+	Revised int    `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`
@@ -289,6 +291,7 @@ type Factory struct {
 	// factory/storetest). Nil in production.
 	EventClock func() time.Time
 	Entropy    io.Reader
+	Blobs      blobstore.Store
 	// sealAt is the seal version a transaction writes; 0 is SealVersion.
 	// Tests set 1 to measure and keep a seal 1 ledger.
 	sealAt int
