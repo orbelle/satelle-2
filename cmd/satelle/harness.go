@@ -101,6 +101,7 @@ func hookCommand(args []string) (err error) {
 		Probe:  os.Getenv(agentcheck.ProbeEnv),
 		Member: member,
 		Item:   item,
+		Update: func() string { return updateNotice(true) },
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)

@@ -51,7 +51,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
-		"service": serviceCommand,
+		"service": serviceCommand, "update": updateCommand,
 	}[op]
 	if run == nil {
 		return false, nil
@@ -68,12 +68,6 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 	return true, run(args, g)
 }
 
-// Version is stamped at build time (-ldflags -X main.Version=...) from
-// satelle-hub.version in .version; "2.0.0-dev" is the fallback for bare go
-// build/test invocations. Install (not the hook shim) asks a binary for
-// "satelle version" once, to tell Satelle 2 ("satelle 2.", hook.VersionPrefix)
-// from 1.x and say which binary hooks will run; the shim itself makes one
-// hook-v2 invocation per hook.
 var Version = "2.0.0-dev"
 
 // Commit is the Git commit the binary was built from, stamped at build time
@@ -105,7 +99,19 @@ func buildInfo() driver.Build {
 	return b
 }
 
-func versionCommand([]string, globals) error {
+func versionCommand(args []string, _ globals) error {
+	selfTest := len(args) == 1 && (args[0] == "--self-test" || args[0] == "-self-test")
+	if len(args) != 0 && !selfTest {
+		return errors.New("usage: satelle version [--self-test]")
+	}
+	fmt.Println(versionLine())
+	if selfTest {
+		return runSelfTest(os.Stdout)
+	}
+	return nil
+}
+
+func versionLine() string {
 	line := fmt.Sprintf("satelle %s (schema 3)", Version)
 	if b := buildInfo(); b.Commit != "" {
 		line += " commit " + b.Commit
@@ -113,8 +119,7 @@ func versionCommand([]string, globals) error {
 			line += " (modified)"
 		}
 	}
-	fmt.Println(line + " " + Build)
-	return nil
+	return line + " " + Build
 }
 
 func usage(w io.Writer) {
