@@ -268,6 +268,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if err != nil {
 		return nil, err
 	}
+	if r, ok := HostedRetired(s); ok {
+		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
+	}
 	if f.Guard != nil {
 		if err := f.Guard(s); err != nil {
 			return nil, err
@@ -338,6 +341,14 @@ func (f *Factory) read(fn func(*State) error) error {
 		return lockDir(fs.Dir, false, func() error { return run(&heldFile{fs: fs}) })
 	}
 	return run(f.ledger())
+}
+
+type NewerSchemaError struct{ Ledger, Build int }
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("state.json: the ledger is at schema %d, newer than schema %d, the highest this build supports: a newer satelle wrote it, "+
+		"so this build reads and writes nothing and records no gate result; the driver reloads onto the new build between sweeps "+
+		"(restart satelle serve if its [driver] reload is off), and commands run from the new build work now", e.Ledger, e.Build)
 }
 
 // FileStore keeps the ledger in Dir/state.json, the chain and the sealed

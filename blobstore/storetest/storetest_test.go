@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -32,6 +33,17 @@ func (x *index) Recorded(_ context.Context, f, digest string) (bool, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.rows[f+" "+digest], x.fail
+}
+
+func (x *index) Holds(_ context.Context, f string) (bool, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for row := range x.rows {
+		if strings.HasPrefix(row, f+" ") {
+			return true, x.fail
+		}
+	}
+	return false, x.fail
 }
 
 func TestIndexedStoreContract_AC1_AC3(t *testing.T) {

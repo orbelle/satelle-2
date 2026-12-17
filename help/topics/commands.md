@@ -18,9 +18,9 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort; and, per harness, the session-start context: the
-                                                   declared context limit, the composed constitution's size and
-                                                   the headroom
+                                                   effort; and, per required harness, the session-start context:
+                                                   the declared context limit, the composed constitution's size
+                                                   and the headroom
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -185,7 +185,13 @@ Hub (satelle help sync)
                                                    empty volume
     satelle hub seed URL [--ca FILE]               least role owner (a person) of a sign-in hub awaiting its owner: seed
                                                    with satelle login's credential
-                                                   (no token files), retire the local writer, join with auth = "login"
+                                                   (no token files), retire the local writer, join with auth = "login";
+                                                   first copies runtime/ to .satelle/runtime.local.bak and prints its head
+    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair;
+                                                   changes nothing; exits 0 only when all are met
+    satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
+                                                   runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
                                                    ledger owned by the pending owner and join with auth = "login"
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
@@ -206,11 +212,23 @@ Hub (satelle help sync)
                                                    (the principal and its roles stay on the ledger)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
-    satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
+    satelle install [--harness NAME] [--binary P]  write Satelle's configuration for each harness the applied
+                                                   policy requires (every agent's harness and [orchestrator]
+                                                   harness): hooks, permissions and the orchestrator settings
                                                    from the applied policy, or in a story worktree from its
-                                                   own policy (commit them with it); --binary
-                                                   pins the Satelle 2 binary the hooks run (machine-local)
-    satelle uninstall --harness claude             remove only the entries Satelle's manifest lists
+                                                   own policy (commit them with it); lists each required harness
+                                                   this build cannot configure yet, removes by manifest what it
+                                                   wrote for a harness no longer required, and reports a missing
+                                                   CLI with its install route (it never installs one); --harness
+                                                   outside the required set is refused; --binary pins the
+                                                   Satelle 2 binary the hooks run (machine-local)
+    satelle uninstall [--harness claude]           remove only the entries Satelle's manifest lists
+    satelle orchestrate [--harness NAME] [-- ARGS] start the factory's orchestrator in the control checkout:
+                                                   claude --settings runtime/harness/REV/claude-orchestrator.json
+                                                   --permission-mode auto ARGS, with SATELLE_ROLE=orchestrator;
+                                                   NAME defaults to [orchestrator] harness, else claude when
+                                                   required; refuses a harness outside the required set, a
+                                                   missing CLI or stale settings (run satelle install)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/

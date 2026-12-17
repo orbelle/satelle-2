@@ -284,10 +284,10 @@ func trialSeal(s *State) bool {
 		Jidoka, Requests *struct{} `json:",omitempty"`
 	}
 	old := struct {
-		*State
+		*stateFields
 		Policy   trialPolicy
 		Accepted map[string]Acceptance `json:",omitempty"`
-	}{&c, trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
+	}{(*stateFields)(&c), trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
 	_, head := ledger.Head(s.Events)
 	return s.Integrity == snapshotDigest(head, old)
 }
@@ -423,14 +423,18 @@ func ReadSnapshot(dir string) (*State, error) {
 		return nil, err
 	}
 	defer file.Close()
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	var s State
-	if err := dec.Decode(&s); err != nil {
+	b, err := io.ReadAll(file)
+	if err != nil {
 		return nil, fmt.Errorf("state.json: %w", err)
 	}
-	if dec.Decode(new(any)) != io.EOF {
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema}
+	}
+	var s State
+	if err := s.decode(b); errors.Is(err, errTrailingData) {
 		return nil, errors.New("state.json: trailing data")
+	} else if err != nil {
+		return nil, fmt.Errorf("state.json: %w", err)
 	}
 	s.obsDir = filepath.Join(dir, "observations")
 	return &s, nil
@@ -581,6 +585,13 @@ func lockDir(dir string, create bool, fn func() error) error {
 	defer lock.Close()
 	if err := hostfs.Lock(lock); err != nil {
 		return err
+	}
+	held, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	if named, err := os.Stat(filepath.Join(dir, "lock")); err != nil || !os.SameFile(held, named) {
+		return errors.New("the ledger was moved while this command waited for its lock; run it again")
 	}
 	return fn()
 }
