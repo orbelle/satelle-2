@@ -389,7 +389,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 	id := ids[0]
 	capture := testutil.TempDir(t)
 	fake := filepath.Join(testutil.TempDir(t), "bin")
-	writeFile(t, filepath.Join(fake, "claude"), "#!/bin/sh\nenv > \"$CAPTURE/env\"\nprintf '%s\\n' \"$@\" > \"$CAPTURE/args\"\nwhile [ ! -f \"$CAPTURE/stop\" ]; do sleep 0.05; done\n")
+	writeFile(t, filepath.Join(fake, "claude"), "#!/bin/sh\nenv > \"$CAPTURE/env\"\nprintf '%s\\n' \"$@\" > \"$CAPTURE/args.part\"\nmv \"$CAPTURE/args.part\" \"$CAPTURE/args\"\nwhile [ ! -f \"$CAPTURE/stop\" ]; do sleep 0.05; done\n")
 	if err := os.Chmod(filepath.Join(fake, "claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -64,6 +64,17 @@ func PriorityOf(ctx context.Context) Priority {
 	return p
 }
 
+type queuedKey struct{}
+
+func WithQueued(ctx context.Context, queued func()) context.Context {
+	return context.WithValue(ctx, queuedKey{}, queued)
+}
+
+func queuedOf(ctx context.Context) func() {
+	fn, _ := ctx.Value(queuedKey{}).(func())
+	return fn
+}
+
 type queueKeyKey struct{}
 
 // WithQueueKey returns ctx carrying key as the queue key of the check
@@ -216,6 +227,9 @@ func AcquireResourceTicket(ctx context.Context, resource string, t Ticket, wait 
 	if err != nil {
 		file.Close()
 		return nil, err
+	}
+	if queued := queuedOf(ctx); queued != nil {
+		queued()
 	}
 	for {
 		// Checked before every attempt: a select whose poll and

@@ -318,3 +318,26 @@ func TestAPaidBackupInUseShows(t *testing.T) {
 		t.Fatalf("detail:\n%s", detail)
 	}
 }
+
+func TestAC7QueuedLineWrapsSoEverySlotHolderIsShown(t *testing.T) {
+	f := fixture()
+	holders := []string{"sto_1a2b3c4d (claude)", "sto_00000001 (claude)", "sto_00000002 (claude)"}
+	f.Stories[len(f.Stories)-1].Queue = "no performer slot: max_parallel 3, held by " + strings.Join(holders, ", ")
+	for _, width := range []int{40, 80} {
+		lines := Render(f, View{}, width, 0)
+		for _, line := range lines {
+			if utf8.RuneCountInString(line) > width {
+				t.Fatalf("AC7: width %d: line %q is wider", width, line)
+			}
+		}
+		got := strings.Join(lines, "\n")
+		if !strings.Contains(got, "    queued: no performer slot") {
+			t.Fatalf("AC7: width %d: no queued line:\n%s", width, got)
+		}
+		for _, h := range holders {
+			if !strings.Contains(got, h) {
+				t.Fatalf("AC7: width %d: holder %s is hidden:\n%s", width, h, got)
+			}
+		}
+	}
+}
