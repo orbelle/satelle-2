@@ -399,9 +399,9 @@ func TestMCPCreateStoryLinksNothingAndTheGuideSaysHowAC8(t *testing.T) {
 	}
 }
 
-var writingTools = []string{"create_story", "revise_story"}
+var writingTools = []string{"create_story", "revise_story", "park_story", "unpark_story"}
 
-func TestMCPOnlyCreateAndReviseStoryWriteAC9(t *testing.T) {
+func TestMCPOnlyTheIntakeAndSchedulingToolsWriteAC9(t *testing.T) {
 	e, _ := writeEnv(t, twoMembers())
 	resp, out := e.mcp(mcpCall{token: e.writeToken(bob.Subject), body: rpc("tools/list", nil)})
 	res, _ := out["result"].(map[string]any)

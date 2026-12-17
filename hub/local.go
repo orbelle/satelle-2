@@ -12,12 +12,13 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-var LocalOps = []string{"story.new", factory.OpStoryRevise, "request.answer"}
+var LocalOps = []string{"story.new", factory.OpStoryRevise, "request.answer", factory.OpPark, factory.OpUnpark}
 
 type Caller struct {
 	Principal string
 	Origin    factory.Origin
 	Live      func() error
+	Roles     []string
 }
 
 func (h Server) Local(ctx context.Context, by Caller, c Command) (Result, error) {
@@ -35,7 +36,10 @@ func (h Server) Local(ctx context.Context, by Caller, c Command) (Result, error)
 		if err := by.Live(); err != nil {
 			return err
 		}
-		return requirePerson(current.Authority, by.Principal)
+		if err := requirePerson(current.Authority, by.Principal); err != nil {
+			return err
+		}
+		return requireOneOf(current.Authority, by.Principal, by.Roles, c.Op)
 	}
 	c.Origin, c.Expected = by.Origin, ""
 	if c.Story != nil {
@@ -56,6 +60,13 @@ func (h Server) Local(ctx context.Context, by Caller, c Command) (Result, error)
 	}
 	_, _ = watchOf(h.Factory, h.Changes).current()
 	return result, nil
+}
+
+func requireOneOf(a kernel.Authority, principal string, roles []string, op string) error {
+	if len(roles) == 0 || slices.ContainsFunc(a[principal].Roles, func(r string) bool { return slices.Contains(roles, r) }) {
+		return nil
+	}
+	return fmt.Errorf("principal %q lacks role %s, which %s needs", principal, strings.Join(roles, " or "), op)
 }
 
 var ErrNotPerson = errors.New("a page acts only as a person principal")

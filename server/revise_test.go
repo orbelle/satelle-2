@@ -325,7 +325,7 @@ func TestRevisionEventsNameThePersonHostAndSessionAC7(t *testing.T) {
 	}
 }
 
-func TestToolsListHasTwoWritersAndTheGuideDescribesTheInboxAC8(t *testing.T) {
+func TestToolsListNamesTheWritersAndTheGuideDescribesTheInboxAC8(t *testing.T) {
 	e, _ := inboxEnv(t)
 	token := e.writeToken(bob.Subject)
 	resp, out := e.mcp(mcpCall{token: token, body: rpc("tools/list", nil)})
@@ -336,7 +336,7 @@ func TestToolsListHasTwoWritersAndTheGuideDescribesTheInboxAC8(t *testing.T) {
 			writers = append(writers, tl["name"].(string))
 		}
 	}
-	if resp.StatusCode != 200 || strings.Join(writers, ",") != "create_story,revise_story" {
+	if resp.StatusCode != 200 || strings.Join(writers, ",") != strings.Join(writingTools, ",") {
 		t.Errorf("AC8: writing tools %v", writers)
 	}
 	guide := e.ok(token, "get_guide", nil)["guide"].(string)
