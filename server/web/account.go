@@ -97,6 +97,9 @@ type Connection struct {
 	Host      string
 	Created   string
 	LastUsed  string
+	Client    string
+	Factories string
+	Scope     string
 }
 
 type ConnectionsView struct {
@@ -113,18 +116,18 @@ var connections = assets.Page("connections", `{{template "head" .Layout}}
 <main class="prose">
 <h1>Your connections</h1>
 {{if .Message}}<p role="status">{{.Message}}</p>
-{{end}}{{with .Confirm}}<p>Revoke the {{.Kind}} connection of <strong>{{if .Host}}{{.Host}}{{else}}an unnamed host{{end}}</strong>, created {{.Created}}? Its next call is refused.</p>
+{{end}}{{with .Confirm}}<p>Revoke the {{.Kind}} connection of <strong>{{if .Client}}{{.Client}}{{else if .Host}}{{.Host}}{{else}}an unnamed host{{end}}</strong>, created {{.Created}}? Its next call is refused.</p>
 <form method="post" action="{{$.Action}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="grant" value="{{.ID}}">
 <button type="submit">Revoke</button>
 </form>
 <p><a href="{{$.Action}}">Keep it</a></p>
-{{else}}<p>The command-line and device sign-ins of this account. Revoking one refuses its next call.</p>
+{{else}}<p>The command-line, device and AI client sign-ins of this account. Revoking one refuses its next call.</p>
 {{if .Connections}}<table>
-<thead><tr><th>Kind</th><th>Host</th><th>Acts as</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+<thead><tr><th>Kind</th><th>Host</th><th>Client</th><th>Factories</th><th>Scope</th><th>Acts as</th><th>Created</th><th>Last used</th><th></th></tr></thead>
 <tbody>
-{{range .Connections}}<tr><td>{{.Kind}}</td><td>{{.Host}}</td><td>{{.Principal}}</td><td>{{.Created}}</td><td>{{.LastUsed}}</td><td><a href="{{$.Action}}?revoke={{.ID}}">Revoke</a></td></tr>
+{{range .Connections}}<tr><td>{{.Kind}}</td><td>{{.Host}}</td><td>{{.Client}}</td><td>{{.Factories}}</td><td>{{.Scope}}</td><td>{{.Principal}}</td><td>{{.Created}}</td><td>{{.LastUsed}}</td><td><a href="{{$.Action}}?revoke={{.ID}}">Revoke</a></td></tr>
 {{end}}</tbody>
 </table>
 {{else}}<p>This account has no connections.</p>

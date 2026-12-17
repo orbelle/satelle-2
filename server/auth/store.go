@@ -79,6 +79,7 @@ const (
 	KindBrowser = "browser"
 	KindDevice  = "device"
 	KindLease   = "lease"
+	KindMCP     = "mcp"
 )
 
 // LeaseGrantTTL bounds a lease credential's record. The credential is
@@ -95,6 +96,9 @@ type Code struct {
 	RedirectURI string    `json:"redirect_uri"`
 	Resource    string    `json:"resource"`
 	Challenge   string    `json:"code_challenge"`
+	ClientName  string    `json:"client_name,omitempty"`
+	Factories   []string  `json:"factories,omitempty"`
+	Scope       string    `json:"scope,omitempty"`
 	Created     time.Time `json:"created"`
 	Expires     time.Time `json:"expires"`
 }
@@ -169,6 +173,11 @@ type backend interface {
 	// devices runs fn with the device requests and wrong-code counts held
 	// exclusively, and keeps its changes only when fn succeeds.
 	devices(fn func(deviceTx) error) error
+	registerClient(c MCPClient, max int, idle time.Time) (bool, error)
+	client(id string) (MCPClient, bool, error)
+	touchClient(id string, at time.Time) error
+	putRevoked(r RevokedGrant) error
+	revokedGrants() ([]RevokedGrant, error)
 	putInvitation(id string, inv Invitation) error
 	redeemInvitation(id, account string, now time.Time) (Binding, error)
 	unbind(principal string) (Binding, bool, error)
@@ -447,7 +456,7 @@ func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, err
 		}
 		return g.Principal, KindLease, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
 	}
-	if g.Kind == "" {
+	if g.Kind == "" || g.Kind == KindMCP {
 		return "", "", nil, hub.ErrUnauthenticated
 	}
 	if err := s.live(g); err != nil {
