@@ -30,6 +30,11 @@ func followUpLedger(t *testing.T) *Factory {
 		"approval": {Gates: []string{"approve"}, Failure: "code", Rounds: 1, Next: "approved"},
 		"approved": {Wait: "candidate", Next: "done"},
 		"done":     {Terminal: true}}}
+	p.Workflows["mixed"] = kernel.Flow{Name: "mixed", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
+		"code":     {Role: "developer", Task: "code", Worktree: true, Next: "review"},
+		"review":   {Gates: []string{"it", "cold"}, Failure: "code", Rounds: 3, Next: "approved"},
+		"approved": {Wait: "candidate", Next: "done"},
+		"done":     {Terminal: true}}}
 	p.Gates["cold"] = kernel.Gate{Kind: "judge", Role: "reviewer"}
 	p.Gates["approve"] = kernel.Gate{Kind: "approval", Role: "reviewer"}
 	f, _ := trainLedgerOf(t, p)
@@ -261,6 +266,31 @@ func TestFollowUpAC2PassedReviewRaisesFollowUpsOnlyFromTheLandedRevision(t *test
 			t.Fatalf("AC2: after the land station: %+v", got)
 		}
 	})
+}
+
+func TestFollowUpAC2AMixedStationRecordsTheReviewedPresentationWhenACheckComesFirst(t *testing.T) {
+	f := followUpLedger(t)
+	id, pres := atReview(t, f, "", "mixed", revB)
+	recordReviews(t, f, id, passing("it", pres.Revision, pres.Base), review("cold", 2, pres, vote("gemini", "reject", unchangedDoc)))
+	s, _ := f.Snapshot()
+	if it := s.Items[id]; it.Station != "approved" {
+		t.Fatalf("a mixed station with only deferred findings left the story at %s", it.Station)
+	}
+	e, at := lastItemEvent(s, id, OpReviewDeferred)
+	if at < 0 {
+		t.Fatal("AC2: no review.deferred was recorded")
+	}
+	var ev struct {
+		Presented uint64     `json:"presented"`
+		Revision  string     `json:"revision"`
+		FollowUps []FollowUp `json:"follow_ups"`
+	}
+	if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if pres.Seq == 0 || ev.Presented != pres.Seq || ev.Revision != revB || len(ev.FollowUps) != 1 {
+		t.Fatalf("AC2: review.deferred %s, want presented %d", e.Evidence, pres.Seq)
+	}
 }
 
 func TestFollowUpAC3OneStoryPerFindingNamingEveryReviewer(t *testing.T) {

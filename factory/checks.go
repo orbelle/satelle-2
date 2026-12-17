@@ -154,11 +154,13 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		if len(st.Outputs) > 0 {
 			return errors.New("a station with declared outputs needs attachments, which are not built")
 		}
+		var reviewed uint64
 		if reviews {
 			p, ok := s.ReviewPresentation(id)
 			if !ok || p.Base != first.Base || p.Revision != first.Revision || !reflect.DeepEqual(before.Authority, s.Authority) {
 				return errChanged
 			}
+			reviewed = p.Seq
 		}
 		var wait *CheckWait
 		rejected := false
@@ -303,7 +305,7 @@ func (f *Factory) recordGates(before *State, id string, given []CheckResult, rev
 		}
 		if reviews {
 			s.record("satelle", OpReviewDeferred, id, it.Station, mustJSON(map[string]any{
-				"presented": first.Presented, "revision": first.Revision, "follow_ups": deferredFollowUps(results)}))
+				"presented": reviewed, "revision": first.Revision, "follow_ups": deferredFollowUps(results)}))
 		}
 		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
