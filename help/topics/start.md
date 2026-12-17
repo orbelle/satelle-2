@@ -224,10 +224,14 @@ agent settings (a backup goes to the archive), deletes the 1.x caches, moves the
 installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
 checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
 factory doctor reports it as awaiting migration (check v1). migrate repo writes the reference packs' workflows and
-gates, the members and their commands (from each member's go.mod, Cargo.toml, package.json, Makefile or
-pyproject.toml), constitutions carried from the 1.x principles and each open 1.x story as a draft under
-.satelle/stories/inbox/; after merging, run the commands it prints (satelle init --first-ledger, the grants, satelle
-policy apply, satelle factory setup, satelle factory doctor).
+gates, the members and the commands the 1.x factory declared (a command inferred from go.mod, Cargo.toml,
+package.json, Makefile or pyproject.toml is only suggested in the plan; add it on the branch before merging),
+constitutions carried from the 1.x principles and each open 1.x story as a draft under .satelle/stories/inbox/; after
+merging, run the commands it prints (satelle init --first-ledger, the grants, satelle policy apply, satelle factory
+setup, satelle factory doctor). A factory whose 1.x workflows, queues, skills, scripts or tests are its own (not as a
+1.x pack or 1.x init shipped them) has no Satelle 2 counterpart for them: migrate repo --plan counts them per member
+first, and migrate repo refuses (exit 2, nothing changed) until --accept-loss names every kind it counted. Converting
+them is design work for the factory, by process stories.
 
 By hand instead, in this order:
 
