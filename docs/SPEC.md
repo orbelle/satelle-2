@@ -4,6 +4,34 @@ Status: revision 6 (revision 3 was approved by an independent reviewer of anothe
 with other files in docs/, this is the direction and they describe the current code. docs/GOALS.md changes by a
 process item approved the same way (section 19). Formats, protocol, hook detail, packs, the gap table, the module layout, the CLI listing, apply and messaging detail (M) and the full goal scenarios are in [SPEC-APPENDIX.md](SPEC-APPENDIX.md).
 
+## Contents
+
+1. [Purpose and non-goals](#1-purpose-and-non-goals)
+2. [Why we are here](#2-why-we-are-here)
+3. [Kernel and substrate](#3-kernel-and-substrate)
+4. [Out of the box](#4-out-of-the-box)
+5. [Repository layout](#5-repository-layout)
+6. [Workflows, stations and gates](#6-workflows-stations-and-gates)
+7. [Machines, the hub and sync](#7-machines-the-hub-and-sync)
+8. [The driver](#8-the-driver)
+9. [Hooks and what they can enforce](#9-hooks-and-what-they-can-enforce)
+10. [Modes, promotion and escape](#10-modes-promotion-and-escape)
+11. [Item lifecycle on Git](#11-item-lifecycle-on-git)
+12. [Gates, evidence and Jidoka](#12-gates-evidence-and-jidoka)
+13. [Kaikaku](#13-kaikaku)
+14. [Shared delivery and goals on Git](#14-shared-delivery-and-goals-on-git)
+15. [The Andon cord: operator requests](#15-the-andon-cord-operator-requests)
+16. [Monitoring: satelle tui](#16-monitoring-satelle-tui)
+17. [Servers, the monorepo and releases](#17-servers-the-monorepo-and-releases)
+18. [CLI surface](#18-cli-surface)
+19. [Release contract additions](#19-release-contract-additions)
+20. [Bootstrap and build order](#20-bootstrap-and-build-order)
+21. [Decisions taken](#21-decisions-taken)
+22. [Self-hosting: the factory's ledger on the hub, the constitution, agent selection and fallback](#22-self-hosting-the-factorys-ledger-on-the-hub-the-constitution-agent-selection-and-fallback)
+23. [Cut-over from Satelle 1.x](#23-cut-over-from-satelle-1x)
+24. [Workspaces and integrations](#24-workspaces-and-integrations)
+25. [Landing through the forge's pull request](#25-landing-through-the-forges-pull-request)
+
 ## 1. Purpose and non-goals
 
 Satelle is a kernel for running coding agents in Git repositories under Jidoka and Kaikaku. It exists to make two
@@ -238,7 +266,7 @@ rule that a failure leads to a passive stop, factory/workflows.go:45-49, is remo
 are kept as the fields builtin; command and judge gates are added beside them, not by overloading Check.
 
 Gates (gates.toml) have a kind, a command or builtin for checks (fields, scope, policy-validate, migration-preview,
-weakening, coverage), a skill and roster for judges, a role for approvals and words, a timeout and a mode.
+weakening, coverage, forge (25.3)), a skill and roster for judges, a role for approvals and words, a timeout and a mode.
 
 satelle validate refuses, with file, location, consequence and repair: undeclared routes, unreachable required
 stations, an agent role no agent principal holds, a judge roster with no entry outside the performer's family, an
@@ -885,7 +913,8 @@ round. At approval a judge and a reviewer agent of another family than the autho
 base; the approval binds the exact revision and is posted to the pull request under the reviewer agent's own forge
 identity, which branch protection counts. A new commit invalidates it. Any rejection returns the item to code
 (rework) with findings, within rounds. Approval is not landing: story pull requests land only through a release
-candidate (14), merged by the landing step, never by a person.
+candidate (14), merged by the landing step, never by a person. For a member whose landing is forge-pr (25) the driver
+opens and updates the story's pull request itself and the land station completes it with the forge's merge.
 
 Each item with a worktree station owns one worktree and branch, so many run at once within max_parallel; leases are
 per item, so a hold never blocks another item. doctor --fix removes worktrees of done or cancelled items.
@@ -1042,7 +1071,9 @@ integration-tests → release, composing the kernel actions:
   operator). The land command opens the release pull request candidate/<id> → main, the driver posts the reviewer's
   approval to it, and the land command merges it under branch protection as the landing identity, closing the story
   pull requests it carries. The kernel verifies that main contains the tested sha with its tree; if main moved, the
-  candidate is rebuilt. Items move to done.
+  candidate is rebuilt. Items move to done. A member whose landing is forge-pr (25) runs no land command: its
+  candidates carry one story each, and the land action completes that story's pull request once the forge's policies
+  pass, recording the forge's merge commit as the landed revision (25.5).
 
 A goal (release-train's goal workflow) holds objective text, required behaviours and coverage by item IDs. It closes
 only when each behaviour has a currently approved, landed, uncancelled covering item and an objective gate passed on a
@@ -2132,6 +2163,15 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     events submitted as inbox stories (parked by default) by a non-person integration principal, outbound status
     posted from ledger events through an outbox woken by LISTEN/NOTIFY and per-row deadlines, and no integration
     moving a story; GitHub first, as a new App (24).
+
+26. **Landing through the forge's pull request** (sto_49fcbf34, 2026-12-18: the first business factory to move from
+    1.x keeps its controls in Azure DevOps pull request policies): a member may declare landing = "forge-pr". The
+    driver then opens one pull request per story at its first present and updates it on rework, a forge gate reads
+    the forge's state for the presented revision through one interface (GitHub and Azure DevOps), a reviewer's
+    verdict is cast as a vote by a named review identity, a person's approval is only read from the forge, and the land
+    station completes the pull request with the forge's merge, one story per candidate. Satelle never pushes to a
+    protected branch in this mode and never uses a bypass permission; a refused land holds the item with the forge's
+    reason (25).
 
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
@@ -4227,7 +4267,8 @@ criteria and station unchanged.
 
 Nothing else is posted. The hub does not open, merge, review or label pull requests: opening stays with the member's
 pr command on the bound host, landing with the fast-forward (21 decision 5), and approvals with the reviewer's forge
-identity (section 11). The item page links the provider's pull requests for story/<id> by URL, with no event needed.
+identity (section 11); for a member whose landing is forge-pr, the driver on the bound host opens, votes on and
+completes the story's pull request with the member's own forge identities (25), never through the App. The item page links the provider's pull requests for story/<id> by URL, with no event needed.
 
 **Who posts, and with which credential.** With an integration, the hub (the server) posts, with an installation
 token minted for that one repository and that one permission (checks: write for a check run, issues: write for a
@@ -4237,7 +4278,8 @@ member's own commands with its own forge credential, as the pr command does toda
 **Derived from recorded events only.** Each outbox row is written in the transaction of the ledger event it reports
 and carries the event's sequence; the post is composed from the event and the item as folded at that sequence, never
 from a session's output, a host's report or the provider's own state. Posting never moves a story, never counts as a
-gate (no gate kind reads a provider), and is never read back: the App subscribes to no check_run, check_suite,
+gate (no gate reads the hub's posts: the forge gate of 25.3 reads the forge's own policy state on the bound host and
+never a satelle/ check run), and is never read back: the App subscribes to no check_run, check_suite,
 status or pull_request events, a "Re-run" pressed on the provider does nothing, and the item's evidence is the
 ledger's, so a post that fails or is edited on the provider changes nothing in the workspace.
 
@@ -4520,3 +4562,426 @@ the rename comes first.
    rows recorded and shown, idle cost.
 8. docs/stories-integrations/08-check-runs-and-issue-status.md: check runs per gate result and the issue status
    comment, from ledger events only.
+
+## 25. Landing through the forge's pull request
+
+Story sto_49fcbf34 (2026-12-18): "As an owner of a factory whose repositories are protected by their forge, I want a
+written design for landing a story by completing a pull request the forge has approved, so that the forge's own
+policies (required reviewers, a two-person rule, build validation) stay the authority and Satelle never pushes past
+them." The first business factory to move from 1.x (the 2026-12-18 gap map) keeps its controls in Azure DevOps pull
+request policies: a risk score posted as a build validation status, an agent's review cast as a vote, and one or two
+people required by risk and by environment.
+
+This section decides the landing mode a member declares (25.1), the story's pull request (25.2), the forge gate and
+the one interface behind it (25.3), how a reviewer's verdict becomes a forge vote and how a person's approval is read
+(25.4), landing by completing the pull request (25.5), the invariant (25.6) and the credentials (25.7). The stories
+that build it are in docs/stories-forge/, in build order at the end. It is written after the workspace design (24)
+landed and does not change it: forge-pr landing runs on the host the story is bound to, uses none of the hub's App and
+needs no workspace (25.8).
+
+**Today.** A member lands by push: the release train's land station runs the member's land command, and
+scripts/land.sh pushes the tested candidate to main as a plain fast-forward (satelle help release, LAND CONTRACT). A
+member's pr command may open a pull request, but it is a record only: no forge check is waited for and Satelle merges
+nothing through the forge. The hub posts check runs and issue status from ledger events and reads nothing back (24.8).
+Decision 5 and sections 11 and 14 already say a story lands through a pull request merged by the landing step; this
+section designs that for a member that asks for it, and keeps push the default. On a protected main the land push is
+refused (GitHub declines a push to a protected branch; Azure DevOps answers TF402455, pushes to the branch are not
+permitted), or, when the pushing identity may bypass, the forge's policies are passed over without a trace in Satelle.
+
+### 25.1 The landing mode
+
+A member declares how it lands in satelle.toml:
+
+```toml
+[members.payments]
+origin = "https://dev.azure.com/contoso/payments/_git/payments"
+main = "main"
+landing = "forge-pr"
+
+[members.payments.forge]
+provider = "azure-devops"
+land_identity = "land"
+checks = ["risk-score"]
+land_wait = "15m"
+```
+
+| | landing = "push" (default, today) | landing = "forge-pr" |
+|---|---|---|
+| Pull request | Optional, opened by the member's pr command, a record only | One per story, opened and updated by the driver (25.2) |
+| Forge state | Never read | Read by the forge gate (25.3) |
+| Reviewer verdict | Recorded in the ledger | Recorded, then cast as a forge vote by a review identity (25.4) |
+| Land | The member's land command pushes the candidate to main | The driver completes the story's pull request with the forge's merge (25.5) |
+| Push to main | By the land command | Never (25.6) |
+
+provider is github or azure-devops and must agree with the origin's host (github.com; dev.azure.com or
+*.visualstudio.com). land_identity names a host identity (25.7), never a credential. checks lists status checks by
+name that must succeed in addition to whatever the forge's own policies require. land_wait bounds a pending forge gate
+at the land station (25.5).
+
+**satelle validate refuses**, with file, location, consequence and repair: landing other than push or forge-pr; a
+forge-pr member without [members.X.forge] provider and land_identity, or whose provider disagrees with its origin; a
+forge-pr member that declares a land command, or a train placing it whose land station names a command (nothing that
+pushes main may be declared for it); a train for a forge-pr member whose select max is not 1 (25.5); a forge-pr
+member's land station without a forge gate; a forge gate on a workflow a push member is placed on; a name in checks
+beginning satelle/ (the hub's own check runs, 24.8, are never read back); and a review_identity (25.4) equal to any
+member's land_identity. It advises when no station before the train carries a forge gate, since then a person's
+pending vote is first waited for at the land station.
+
+### 25.2 The story's pull request
+
+**Who opens it.** The driver, satelle serve on the host the story is bound to, as the member's land identity. Never
+the agent session (it holds a lease and a story-branch push credential only, 22.5), never the hub, never a person's
+credential.
+
+**When.** At the story's first present: when the first presentation is recorded and its revision is the head of
+story/<id> on the member's origin, the driver opens the pull request story/<id> into main as a draft. It is published
+(ready for review) when the story first enters a station that carries an approval, judge or forge gate, before any
+vote is cast; in the factory's delivery workflow that is after the update station has merged main into the branch and
+its unit gate passed. A return to code turns it back into a draft, and it is published again at the same point. A
+draft keeps the forge's people from being asked to review a revision Satelle's own gates may still return, and
+opening at the first present makes the one pull request the forge's record of every presentation.
+
+**The same pull request, never a second.** The driver records pr.opened once per story (provider, repository id and
+name, the pull request's number on GitHub or id on Azure DevOps, its URL, base and head) and from then on finds the
+pull request only by that record. Rework is a push to story/<id>, which moves the pull request's head: it is updated,
+never replaced. The ledger refuses a second pr.opened for an item. Before opening, and whenever an open call's outcome
+is unknown (a timeout, a server error after the request was sent), the driver lists open pull requests whose head is
+story/<id> and adopts the one it finds, recording pr.opened for it, instead of opening another; a pull request a
+person opened by hand for the branch is adopted the same way. A pull request closed or abandoned on the forge while
+its story is open holds the story (forge-closed): a person reopens it on the forge and resumes, or cancels the story.
+Satelle never opens a second, because the closed one carries the discussion and the votes. A cancelled story's pull
+request is closed (GitHub) or abandoned (Azure DevOps) by the driver, with a comment naming the superseding story.
+
+**Title.** "<story id>: <story title>", trimmed to 200 characters.
+
+**Description.** Composed only from ledger facts, never from an agent's output or the forge's own text, and owned
+wholly by Satelle: it is rewritten at each presentation and gate result, and people discuss in the pull request's
+threads, which Satelle never edits. It is at most 4,000 characters (Azure DevOps' limit), in this order so that a cut
+drops only the tail:
+
+1. Trailer lines a forge pipeline may read: `Satelle-Story: <id>`, `Satelle-Risk: low|medium|high`,
+   `Satelle-Revision: <presented revision>`.
+2. **Risk section.** The story's effective risk (22.3 decision 1, computed with no station: the story's declared risk
+   raised by every matching [[selection.risk]] rule), each part with where it came from; the member, category and
+   tags; the change's size against its base (files and lines, as 12.5 reads complexity); and the gates the presented
+   revision has passed or failed, by name.
+3. **Story.** The acceptance criteria, each with its ID and text, and a link to the item (the workspace's item page
+   when the factory has one, 24).
+4. **History.** Each presentation's number, revision and outcome.
+
+The business factory's risk score build may read the trailer lines; Satelle posts no risk score itself.
+
+### 25.3 The forge gate and the one interface
+
+**A check gate.** The forge gate is a check gate (12.1) with builtin forge, declared like any gate:
+
+```toml
+[gates.forge]
+kind = "check"
+builtin = "forge"
+timeout = "72h"
+```
+
+The driver runs it in-process on the host the story is bound to (decision 9 as amended by 22.6), as the member's land
+identity, read-only. It reads the forge's state for the story's pull request and the presented revision (at the land
+station, the approved revision):
+
+- **head:** the pull request's head commit, which must equal the revision;
+- **status checks by name:** every check the forge marks required, and each name in [members.X.forge] checks, with
+  its result; a check named satelle/... (the hub's own posts, 24.8) is never read;
+- **votes:** each reviewer's vote, whether it is required and whether it applies to the head, with the voter as text
+  (display name and forge id, never an email address, although Azure DevOps' uniqueName often is one);
+- **policy evaluation:** each blocking policy's state;
+- **mergeability;** and at the land station also whether main is protected and whether the land identity may bypass.
+
+**The interface.** One Go interface in a new package forge, with two implementations, forge/github (REST and GraphQL)
+and forge/azuredevops (REST, api-version 7.1). The driver alone imports it; satelle-server imports no forge package,
+and the binary-boundary test (integration/satelle_server_contract_test.go) adds it to the packages satelle-server may
+not import.
+
+```go
+type Forge interface {
+	Find(ctx context.Context, r Repo, head string) (PullRequest, bool, error)
+	Open(ctx context.Context, r Repo, o Opening) (PullRequest, error)
+	Describe(ctx context.Context, pr PullRequest, d Description) error
+	SetDraft(ctx context.Context, pr PullRequest, draft bool) error
+	State(ctx context.Context, pr PullRequest, revision string) (State, error)
+	Vote(ctx context.Context, pr PullRequest, revision string, v Vote) error
+	Complete(ctx context.Context, pr PullRequest, c Completion) (Merge, error)
+	Close(ctx context.Context, pr PullRequest, reason string) error
+}
+```
+
+State carries Head, Draft, Status (open, closed, merged), Checks (name, required, result pending, success, failure,
+neutral or missing), Votes (voter, person or service, required, value approve, approve-with-suggestions, none, wait or
+reject, stale), Policies (name, blocking, result pending, approved, rejected or not-applicable), Mergeable (clean,
+conflicts, behind, blocked or unknown), Protected and CanBypass. Every error is either a forge.Refused (the forge
+answered and said no, with its status, error code and message) or a forge.Unavailable (cause network, server,
+rate-limit, credential or not-found, and a retry time when the forge gave one).
+
+| Read | GitHub | Azure DevOps |
+|---|---|---|
+| Head | pullRequest.headRefOid (GraphQL) | lastMergeSourceCommit.commitId |
+| Checks | statusCheckRollup on the head commit: check runs and commit statuses, with isRequired | pullRequests/{id}/statuses (genre/name), and build policies' evaluations by display name |
+| Votes | reviews, the latest per reviewer with its commit; reviewDecision | pullRequests/{id}/reviewers: vote 10, 5, 0, -5 or -10, isRequired, isContainer |
+| Policy evaluation | required checks, reviewDecision and mergeStateStatus, under branch protection and rulesets | policy/evaluations for the pull request's artifact id: status and configuration.isBlocking |
+| Mergeability | mergeable and mergeStateStatus | mergeStatus |
+| Protected | a branch protection or ruleset on main that requires a pull request | at least one blocking policy on main |
+| CanBypass | viewerCanMergeAsAdmin | the land identity's PolicyExempt and PullRequestBypassPolicy bits on main (Git Repositories security namespace) |
+
+**Its result.**
+
+| Result | When | Effect |
+|---|---|---|
+| pass | The pull request is open and published, its head is the revision, every blocking policy is approved or not applicable, every required and named check succeeded (or is neutral), mergeability is clean, and at the land station main is protected and the identity cannot bypass | The station's next |
+| fail | A required or named check failed (finding forge-check, naming it), a vote rejects (forge-vote-rejected, naming the voter: GitHub changes requested, Azure DevOps -10 or -5), a blocking policy rejected (forge-policy), or conflicts (forge-conflict) | Returned along the station's return with the findings, counting a round (12.3) |
+| behind | Main moved and the forge requires the branch to be up to date (GitHub BEHIND) | Returned as a conflict is (11): no round; the update station merges main again |
+| hold | The head is not the revision (forge-head: a push outside Satelle), the pull request was closed, abandoned or merged outside Satelle (forge-closed), main is not protected (forge-unprotected), or the land identity may bypass (forge-bypass) | The item holds as a fault (12.3), naming the cause |
+| wait | Something is pending: a check queued or running, a required vote not yet cast, a policy queued or running, mergeability being computed; or the forge is unreachable (below) | No round; read again at the item's next deadline |
+
+**Unreachable is a wait, never a pass.** A gate passes only on a complete read of the state; anything less is a wait.
+
+| Condition | GitHub | Azure DevOps | Result |
+|---|---|---|---|
+| Network | Connection refused, DNS, TLS or timeout | The same | wait (infrastructure, 12.2), cause network |
+| Server error | 5xx, or a GraphQL response with errors and no data | 5xx | wait, cause server |
+| Rate limit | 429, or 403 with Retry-After or x-ratelimit-remaining 0 (primary and secondary limits) | 429, or any response carrying Retry-After (throughput units) | wait until the later of the backoff and the forge's reset, counting no attempt; cause rate-limit |
+| Credential | 401, or 403 without a rate-limit header | 401, or 203 with an HTML sign-in page, or any body that is not JSON | wait, cause credential, and one andon request at once naming the identity (never its value): a person must act |
+| Not found | 404 for the repository or the pull request | 404, or TF401019 (repository not found) | wait, cause not-found (the identity lost access), with the same request |
+
+An infrastructure wait is bounded as 12.2 bounds one (default 6h); past it the item holds as infrastructure, naming
+the forge and the identity. A pending wait is bounded by the gate's timeout; past it the item holds with the pending
+list (who has not voted, which checks are still running). **Waking, without a timer storm** (24.9's rule): each item
+with a waiting forge gate has one deadline, from 30 s doubling to a 10-minute cap with 20 per cent jitter, reset when
+its presentation changes; one read per deadline; no other pull request is read, and nothing runs on a fixed interval.
+
+**Evidence.** The state as read is stored as the gate's evidence blob (head, checks, votes, policies, mergeability,
+protection, bypass and the forge's request ids), like any check's output. Voters in it are text, never principals.
+
+### 25.4 Votes: a reviewer's verdict on the forge, and a person's approval read from it
+
+**A verdict cast as a vote.** A reviewer agent's pool entry names its review identity (agents.toml [agents.X]
+review_identity = "review-gemini"). When that reviewer's approval or judge gate records its verdict on revision R of a
+forge-pr story, the driver casts the verdict on the story's pull request as that review identity, after the verdict
+event is recorded: the vote reports a recorded fact, never an agent's output, and the agent session never holds the
+identity's credential.
+
+| Verdict | GitHub | Azure DevOps |
+|---|---|---|
+| approve | A review APPROVE with commit_id R, naming the story, the revision, the agent and its family | The identity's own vote 10 (PUT pullRequests/{id}/reviewers/{its own id}) once lastMergeSourceCommit is R |
+| reject | A review REQUEST_CHANGES with commit_id R and the finding IDs with their text | Vote -5 (waiting for author) and one thread with the finding IDs and their text |
+| a new presentation | The forge dismisses the stale approval (a required branch setting, below) | The forge resets votes on push (a required policy setting); the driver resets its own vote to 0 if it is still set |
+
+The driver records forge.vote (item, revision, identity name, value, the forge's response id). A cast that fails is a
+driver wait retried on the item's deadline: the verdict stands in the ledger, and the forge gate waits for the
+missing vote. A review identity is an account no person uses: on GitHub a machine user with write access, on Azure
+DevOps a service principal, so that the forge's own policy counts it as the business factory's required agent
+reviewer. The forge must void a vote on a new push (GitHub: dismiss stale pull request approvals when new commits are
+pushed; Azure DevOps: reset votes on new pushes), because Satelle's approval binds the exact revision (11); satelle
+doctor reports a forge-pr member whose main lacks it.
+
+**A person's approval is read from the forge, not recorded by Satelle on their behalf.** Satelle holds no person's
+forge credential in this mode and casts no vote but its review identities'. A person's vote, approval or rejection on
+the forge is read by the forge gate and appears only in its evidence, as text; Satelle records no approval, word,
+vote or principal for that person, and a Satelle approval or word gate (12.1) is never satisfied by a forge vote. A
+factory whose authority is its forge's people uses the forge gate: the forge decides whether its people's policy
+passed, and Satelle reads that decision. Review identities must not belong to any group a forge policy requires people
+from (an Azure DevOps required reviewer group, a GitHub CODEOWNERS team); satelle doctor reports one that does where
+the forge lets the identity read the group, and the spike checks that a review identity's vote does not satisfy a
+policy that requires a person.
+
+### 25.5 Landing: completing the pull request
+
+**One pull request per story, and one story per candidate.** The design chooses one pull request per story, not one per
+candidate, because:
+
+- the forge's policies judge one change: the risk score build, the people required by risk and the agent's vote all
+  read the story's diff, which is what people read and what the agent voted on. A candidate pull request would bundle
+  stories, take the highest risk among them, and ask people either to approve again what they approved per story or
+  to approve a bundle they did not read;
+- the story's pull request (25.2) stays the one record from its first present to its landing;
+- completing several story pull requests one after another would put on main trees no gate tested (each intermediate
+  merge) and would land part of a candidate when the forge refuses one in the middle.
+
+So a forge-pr member's train selects one story per candidate (select max = 1, which validate holds), and landing a
+single story and landing a release train candidate are one act: the candidate carries one story and its land station
+completes that story's pull request. The cost is throughput: candidates for the member's main are serial and each runs
+the integration gate. It is accepted; open question 1 asks when to revisit it.
+
+**Before.** Today's land contract holds (every gated station passed, enforced, on this revision; the member's main is
+still the candidate's base). The land station's forge gate reads the state for the story's approved revision and must
+pass. A pending result there waits at most land_wait (default 15m); past it the story is extracted to the station its
+train names for extraction, with the pending list as its finding and no round counted, and the candidate is rebuilt
+without it, so a person's absence never holds the train's lock (14).
+
+**Complete.** The driver, as the land identity:
+
+- **GitHub:** PUT /repos/{owner}/{repo}/pulls/{number}/merge with sha = the approved revision, merge_method merge and
+  commit_title "Merge <id>: <title>", the subject satelle validate --candidate reads (satelle help release);
+- **Azure DevOps:** PATCH pullRequests/{id} with status completed, lastMergeSourceCommit = the approved revision and
+  completionOptions mergeStrategy noFastForward, mergeCommitMessage "Merge <id>: <title>", deleteSourceBranch false,
+  transitionWorkItems false and bypassPolicy false. Completion there is asynchronous: the driver reads the pull request
+  on the item's deadline until it is completed (lastMergeCommit) or stays active with mergeStatus conflicts,
+  rejectedByPolicy or failure, which is a refusal (25.6).
+
+Only the forge's merge commit is used. Squash and rebase merges are refused: they would drop the approved revision
+from main's history, which the approval's binding, the patch-id carry (14) and the tree check below read. A forge
+whose merge-type policy forbids a merge commit refuses the completion and the item holds with that reason; satelle
+doctor reports such a policy beforehand.
+
+**What is recorded as the landed revision.** After completion the driver fetches the member's main and records the
+landing only when main contains the forge's merge commit M, M's first parent is the candidate's base, its second
+parent is the story's approved revision, and M's tree equals the tested candidate's tree. The train step landed
+records landed = M, tested = the candidate revision, and the pull request (provider, number or id, URL). M is the
+landed revision: the story is done at M, and post-land stations are given M as {sha}. The story branch is removed only
+at its approved revision, as today; the forge's own branch deletion is off so the kernel's rule holds.
+
+- **Main moved in the window.** If main holds M but M's first parent is not the base or its tree differs (the forge
+  let a stale merge through), the landing stands and is never reverted: the story is done at M, the candidate holds
+  post-land with cause landed-untested and both trees as evidence, and one andon request asks a person to decide. The
+  spike checks that the required forge settings (GitHub's up-to-date requirement for required checks; Azure DevOps'
+  build validation expiring when main is updated) make this a race only.
+- **Unknown outcome.** A timeout or server error after the completion was sent is not a refusal: the driver reads the
+  pull request; merged or completed, it records the landing as above (repaired, as a land push is today); still open,
+  it completes again at the next deadline. There is never a second merge and never a push in its place.
+
+### 25.6 The invariant
+
+**In forge-pr mode Satelle never pushes to a protected branch and never uses a bypass permission. A land the forge
+refuses holds the item with the forge's reason.**
+
+How it is kept:
+
+- **No land command.** Validate refuses one for a forge-pr member (25.1), and the land station runs no command for it.
+- **A push guard.** Every push the kernel makes for a forge-pr member (the update station's story branch, the train's
+  candidate ref) is refused before Git runs when its destination is the member's main or a branch the forge reports
+  protected. Satelle pushes only story/<id> and its candidate refs.
+- **No bypass in any request.** On GitHub Satelle never uses the admin merge and its identities are on no ruleset's
+  bypass list; on Azure DevOps bypassPolicy is false, bypassReason is never set, auto-complete is never set, and no
+  identity holds Bypass policies when pushing or when completing pull requests. The forge package has no field or
+  argument that could ask for a bypass, and a test asserts every request the fake forges receive.
+- **An identity that could bypass is not used.** The forge gate at the land station reads CanBypass and holds the item
+  (forge-bypass) before completing, because a forge lets such an identity through a failing policy (GitHub merges for
+  an administrator when administrators are not included in the protection). Equally, an unprotected main holds the item
+  (forge-unprotected): with no policy, nothing would be the authority.
+- **A refusal holds.** A completion the forge refuses (GitHub 405 not mergeable, 409 head changed, 422; Azure DevOps
+  an error naming a policy, or the pull request staying active with mergeStatus rejectedByPolicy or conflicts) records
+  the train step failed with cause land-refused and the forge's status, error code and message (at most 2 KiB, stored
+  as text and escaped wherever it is shown) and the policies not met, and holds the candidate and its story at the
+  land station. Nothing retries it by itself, no other identity is tried, and nothing pushes in its place. A person
+  fixes the forge's side and runs satelle resume, which reads the forge gate again on the current state and completes,
+  or cancels the story, which closes its pull request.
+- **Unreachable is not a refusal.** It is a wait (25.3), bounded as infrastructure.
+
+### 25.7 Credentials
+
+| Identity | Forge | What it is | Its access | Kept where | Which principal may use it |
+|---|---|---|---|---|---|
+| Land identity | GitHub | A GitHub App the factory's owner registers on the organisation that owns the member, installed on the member repositories only; not 24.10's satelle-2 App | Pull requests read and write, Contents read and write (to merge), Checks read, Commit statuses read, Administration read (branch protection and rulesets), Metadata read; on no bypass list | Its private key in a file of mode 0600 under serve's OS user, in $XDG_CONFIG_HOME/satelle/forge/ beside hubs.toml, named by .satelle/serve.local.toml; an installation token minted per call for one repository and revoked after it | The driver principal only, in satelle serve on the host the story is bound to: open, find, describe, draft, read state, complete, close |
+| Land identity | Azure DevOps | A Microsoft Entra service principal added to the organisation and the member's project | Contribute and Contribute to pull requests on the member repositories; read on policy evaluations and on its own Git permissions; never Bypass policies when pushing, Bypass policies when completing pull requests or Force push | Its certificate's private key in a file of mode 0600 in the same directory, named by serve.local.toml; an Entra access token minted from it, held in memory for its lifetime and never written | As above |
+| Review identity, one per reviewer | GitHub | A machine user (an account no person uses) with write access to the member repositories | A fine-grained token: Pull requests read and write, Metadata read, the member repositories only | Its token in a file of mode 0600 in the same directory, named by serve.local.toml | The driver principal only, to cast a verdict already recorded by the reviewer whose pool entry names it (25.4) |
+| Review identity, one per reviewer | Azure DevOps | A Microsoft Entra service principal | Contribute to pull requests on the member repositories | As the land identity's | As above |
+
+serve.local.toml names each identity, never a value:
+
+```toml
+[forge.identities.land]
+provider = "azure-devops"
+use = "land"
+organization = "https://dev.azure.com/contoso"
+tenant = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+certificate = "/home/satelle/.config/satelle/forge/land.pem"
+
+[forge.identities.review-gemini]
+provider = "azure-devops"
+use = "review"
+organization = "https://dev.azure.com/contoso"
+tenant = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+certificate = "/home/satelle/.config/satelle/forge/review-gemini.pem"
+```
+
+**Rules.**
+
+- These are Level 1 settings of the serve host (22.5 decision 7), issued and placed by a person (21, What needs a
+  person: credentials). None is a server secret: the hub and satelle-server never hold one, and the workspace's App
+  (24.10) has no pull request permission and is not used.
+- serve refuses a key or token file readable by any other OS user, an identity used for a use it is not declared for,
+  and a review identity named as a land_identity.
+- No value, token or key appears in the ledger, a blob, any evidence, the applied policy, Git, a log line, an error,
+  an agent session's environment or files, or a check gate's environment. The test (docs/stories-forge/02) configures
+  marker values for every credential, runs open, state, vote and complete against fake forges, and searches the
+  chain, every blob, the captured log, every session's environment and every check's environment for each marker.
+- Story-branch pushes are unchanged: the agent user's and serve's own Git credentials, scoped to story branches (22.5
+  decision 7). On a forge-pr member's protected main the forge refuses them too, which the spike checks.
+- A person's own forge account is never configured as an identity. Where the forge tells (an App on GitHub, a service
+  principal on Azure DevOps) serve checks it; a GitHub machine user is a person's assertion, recorded when the owner
+  places it.
+
+### 25.8 Relation to other sections
+
+| Section | Relation |
+|---|---|
+| 6, 12.1 | builtin forge joins the check gate builtins |
+| 11 | For a forge-pr member the driver opens and updates the story's pull request (25.2), not the pack's pr command |
+| 12.2, 12.3 | An unreachable forge is an infrastructure wait; a refused land and forge-head, forge-closed, forge-unprotected and forge-bypass are faults that hold only the item |
+| 14 | For a forge-pr member the land action completes the story's pull request (25.5), with one story per candidate |
+| 21 decision 5 | Holds: landing is by pull request merged by the landing step; decision 26 records this design |
+| 22.3 | An agent entry may name its review_identity; the description carries the story's effective risk |
+| 22.5 | pr.opened, pr.published, pr.drafted and forge.vote are driver-credential commands, refused to lease credentials and person sign-ins; no /v1 command takes a forge identity |
+| 22.6 | The forge gate, votes and completion run on the host the story is bound to |
+| 24 | Not contradicted: no App permission is added and the hub opens, reviews and merges nothing; 24.8's rule that nothing reads the hub's posts back stands, since the forge gate never reads a satelle/ check, and 24.8 now points here for a forge-pr member's pull request; a forge-pr member works on a local hub and a workspace alike |
+
+### 25.9 Rejected
+
+- *One pull request per candidate.* People would approve a bundle they did not read, or approve again what they
+  approved per story, and the candidate's risk would be the highest of its stories' (25.5).
+- *Several stories per candidate, their pull requests completed one after another.* Main would hold trees no gate
+  tested, and a refusal in the middle would land part of a candidate.
+- *Auto-complete on Azure DevOps, or GitHub's auto-merge.* The forge would merge later, outside the train's lock and
+  the kernel's check that main is still the candidate's base.
+- *Squash and rebase merges.* They drop the approved revision from main's history (25.5).
+- *A land command that calls gh or az.* The invariant would rest on a script's text; a typed interface lets the kernel
+  tell pass, fail, wait and refusal apart and leaves no way to ask for a bypass.
+- *Reading forge state at the hub through the workspace's App.* The App has no pull request permission by design
+  (24.11), gates run on the bound host, and the land credential would become a server secret.
+- *Recording a person's forge approval as a Satelle approval or word.* Satelle would be approving on their behalf; the
+  forge is the authority for its people and Satelle reads its decision.
+- *A person's credential as the land or a review identity.* It acts as that person and outlives their role.
+- *Reading every open pull request on an interval.* Only items waiting on a forge gate are read, each on its deadline.
+- *Pushing main when the forge is unreachable or refuses.* Unreachable is a wait and a refusal holds.
+
+### 25.10 Open questions, with recommendations
+
+1. **Several stories per candidate.** Recommendation: not until a forge-pr member's flow (12.5) shows the integration
+   gate as its bottleneck; then a GitHub merge queue, which tests the combination itself, and on Azure DevOps a
+   candidate pull request designed then.
+2. **Draft pull requests and build validation.** Recommendation: the spike records whether Azure DevOps runs build
+   validation on a draft; if the risk score is needed before publishing and does not run on a draft, open published.
+3. **An App's approval as GitHub's review identity.** Recommendation: if the spike shows an App's approving review
+   counts toward required reviews, review identities on GitHub become Apps instead of machine users.
+4. **A webhook to wake a waiting forge gate.** Recommendation: not now; per-item deadlines are enough, and a later
+   workspace integration may add it.
+5. **Environments.** Promotion between environments is out of scope; the people a forge requires per environment are
+   its policies on each target branch, and Satelle lands on the member's main only.
+6. **GitLab and Bitbucket.** Out of scope; the interface admits them later.
+
+### 25.11 Stories, in build order
+
+docs/stories-forge/README.md gives the reasons and the preconditions. Each is one behaviour and one coding session in
+satelle-2, except the spike, which is a scratch repository's evidence.
+
+1. docs/stories-forge/01-spike.md: a spike against a scratch repository on GitHub and one on Azure DevOps that records
+   what each forge does for every call and setting this section relies on.
+2. docs/stories-forge/02-forge-identities.md: forge identities on the serve host, tokens minted per call, and the
+   credentials test.
+3. docs/stories-forge/03-forge-state.md: the forge interface's State read, for GitHub and Azure DevOps, with
+   unreachable classified as a wait.
+4. docs/stories-forge/04-landing-mode.md: landing = "forge-pr" and its validate rules.
+5. docs/stories-forge/05-pull-request.md: the story's pull request, opened at the first present, published, updated
+   on rework, never a second.
+6. docs/stories-forge/06-forge-gate.md: the forge gate's results, its deadline and its evidence.
+7. docs/stories-forge/07-votes.md: a reviewer's verdict cast as a forge vote by its review identity.
+8. docs/stories-forge/08-complete.md: landing by completing the pull request, the landed revision, the push guard and
+   refusals held with the forge's reason.
