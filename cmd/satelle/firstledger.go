@@ -178,26 +178,30 @@ func initFirstLedger(root string) error {
 }
 
 // existingLedger names the ledger or hub this factory already has as seen
-// from this checkout ("" when none): a joined hub, a hub satelle.toml names,
-// a runtime/ here, or one in the repository's main worktree.
+// from this checkout ("" when none): a hub this checkout or the repository's
+// main worktree has joined, a hub satelle.toml names, or a local ledger or
+// joined replica under runtime/ in either.
 func existingLedger(control, project string, s *settings) string {
-	if data, err := os.ReadFile(filepath.Join(project, "hub.local.toml")); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		url := "named in .satelle/hub.local.toml"
-		if hs, err := policy.LoadHubSettings(control); err == nil && hs.Hub != "" {
-			url = hs.Hub
+	projects := []string{project}
+	if main := mainWorktree(control); main != "" && !sameDir(main, control) {
+		projects = append(projects, filepath.Join(main, ".satelle"))
+	}
+	for _, p := range projects {
+		if joined := joinedHub(p); joined != "" {
+			return joined
 		}
-		return fmt.Sprintf("this checkout has joined the factory's hub %s (.satelle/hub.local.toml), so its ledger is there", url)
 	}
 	if s.Hub != "" {
 		return fmt.Sprintf("satelle.toml names the factory's hub %s, so its ledger is there: join it with satelle login %s, then satelle factory setup", s.Hub, s.Hub)
 	}
-	dirs := []string{filepath.Join(project, "runtime")}
-	if main := mainWorktree(control); main != "" && !sameDir(main, control) {
-		dirs = append(dirs, filepath.Join(main, ".satelle", "runtime"))
-	}
-	for _, dir := range dirs {
-		if _, err := os.Lstat(filepath.Join(dir, "state.json")); err != nil {
-			continue // no runtime/, or one holding only machine files such as hook-binary
+	for _, p := range projects {
+		dir := filepath.Join(p, "runtime")
+		if !holdsLedger(dir) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "replica")); err == nil {
+			return fmt.Sprintf("%s holds a replica of the factory's hub ledger (%s), so its ledger is at that hub: restore %s and check this host with satelle factory doctor",
+				dir, filepath.Join(dir, "replica"), filepath.Join(p, "hub.local.toml"))
 		}
 		state, _, err := replica.Peek(dir)
 		if err != nil {
@@ -206,6 +210,33 @@ func existingLedger(control, project string, s *settings) string {
 		return fmt.Sprintf("%s already holds this factory's ledger (hub %s)", dir, state.HubID)
 	}
 	return ""
+}
+
+// joinedHub says the checkout whose .satelle/ is project has joined a hub
+// ("" when its hub.local.toml is absent or empty), naming the hub.
+func joinedHub(project string) string {
+	path := filepath.Join(project, "hub.local.toml")
+	data, err := os.ReadFile(path)
+	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+		return ""
+	}
+	url := "named in " + path
+	if hs, err := policy.LoadHubSettings(filepath.Dir(project)); err == nil && hs.Hub != "" {
+		url = hs.Hub
+	}
+	return fmt.Sprintf("the checkout at %s has joined the factory's hub %s (%s), so its ledger is there", filepath.Dir(project), url, path)
+}
+
+// holdsLedger reports whether runtime directory dir holds a local ledger
+// (state.json) or a joined replica (replica/, or .previous mid-publish),
+// rather than only machine files such as hook-binary.
+func holdsLedger(dir string) bool {
+	for _, name := range []string{"state.json", "replica", ".previous"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // mainWorktree is the main working tree of the repository control belongs

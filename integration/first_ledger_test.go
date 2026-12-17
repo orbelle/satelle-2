@@ -141,6 +141,32 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(joined, ".satelle", "runtime")); err == nil {
 		t.Error("a refused --first-ledger created runtime/")
 	}
+	joinedLinked := filepath.Join(filepath.Dir(joined), "joined-linked")
+	f.git(joined, "worktree", "add", "-q", "-b", "joined-side", joinedLinked)
+	out = f.expect(2, joinedLinked, "init", "--first-ledger")
+	if !strings.Contains(out, "https://hub.example.test") || !strings.Contains(out, filepath.Join(joined, ".satelle", "hub.local.toml")) {
+		t.Errorf("AC3: --first-ledger in a linked worktree of a joined checkout: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(joinedLinked, ".satelle", "runtime")); err == nil {
+		t.Error("AC3: a refused --first-ledger in a linked worktree created runtime/")
+	}
+	replicaHost := f.freshHost("replica")
+	writeFile(t, filepath.Join(replicaHost, ".satelle", "runtime", "replica", "head"), "{}\n")
+	replicaRuntime := filepath.Join(replicaHost, ".satelle", "runtime")
+	out = f.expect(2, replicaHost, "init", "--first-ledger")
+	if !strings.Contains(out, replicaRuntime) || !strings.Contains(out, "replica") {
+		t.Errorf("AC3: --first-ledger beside a joined replica: %s", out)
+	}
+	replicaLinked := filepath.Join(filepath.Dir(replicaHost), "replica-linked")
+	f.git(replicaHost, "worktree", "add", "-q", "-b", "replica-side", replicaLinked)
+	before = treeState(t, true, filepath.Dir(replicaHost))
+	out = f.expect(2, replicaLinked, "init", "--first-ledger")
+	if !strings.Contains(out, replicaRuntime) || !strings.Contains(out, "replica") {
+		t.Errorf("AC3: --first-ledger in a linked worktree of a joined replica: %s", out)
+	}
+	if d := diffStates(before, treeState(t, true, filepath.Dir(replicaHost))); len(d) != 0 {
+		t.Fatalf("AC3: a refused --first-ledger beside a replica changed: %v", d)
+	}
 
 	// AC5: a 1.x satelle first on PATH: the doctor's binary check names the
 	// check gates that would reach it and what pins them.
