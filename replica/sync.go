@@ -402,7 +402,12 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 		return false, ErrQuarantined
 	}
 	if r.hasOutbox() {
-		return true, s.Sync(ctx, false)
+		before, _ := r.position()
+		if err := s.Sync(ctx, false); err != nil {
+			return false, err
+		}
+		after, err := r.position()
+		return err == nil && after != before, nil
 	}
 	k, err := r.current()
 	if err != nil {
@@ -454,6 +459,12 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 
 func (s *Store) pollSeconds() int {
 	return max(1, int(cmp.Or(s.Poll, PollWait)/time.Second))
+}
+
+func (r *remote) position() (hub.Position, error) {
+	var m metadata
+	err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) })
+	return m.Position, err
 }
 
 func (r *remote) current() (known, error) {

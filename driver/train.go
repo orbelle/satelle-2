@@ -463,6 +463,8 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
 				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
 					t.logf("%s: train lease epoch %d released", id, epoch)
+				} else {
+					t.due(time.UnixMilli(it.Lease.Until))
 				}
 			} else if l.landing.Load() && landEnded(it, epoch) {
 				l.endedByLand()
@@ -633,8 +635,10 @@ func (x *step) space() {
 	if x.t.waited == nil {
 		x.t.waited = map[string]time.Time{}
 	}
-	x.t.waited[x.it.ID] = time.Now()
+	now := time.Now()
+	x.t.waited[x.it.ID] = now
 	x.t.mu.Unlock()
+	x.t.due(now.Add(cmp.Or(x.t.RetryWait, time.Minute)))
 }
 
 // wait records a wait once per cause and spaces this candidate's retries.
@@ -1176,10 +1180,14 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 	x.space()
 	x.t.logf("%s: waits at %s: isolate: %s", x.it.ID, x.it.Station, why)
 	err := x.commit(factory.TrainStep{Step: factory.StepWait, Cause: "isolate", Story: story, Why: why})
-	if err != nil || since.IsZero() || x.it.Train.Starved != nil {
+	if err != nil || x.it.Train.Starved != nil {
 		return false, err
 	}
 	timeout := factory.GatesTimeout(x.pol.Gates, x.st.Gates)
+	if since.IsZero() {
+		x.t.due(x.t.now().Add(timeout))
+		return false, nil
+	}
 	waited := x.t.now().Sub(since)
 	if waited < timeout {
 		x.t.due(since.Add(timeout))
@@ -1393,6 +1401,7 @@ func (x *step) settleUpgrade(ran factory.TrainStep) (bool, error) {
 	if err := x.record(ran); err != nil {
 		return false, err
 	}
+	x.t.due(x.t.now().Add(factory.WaitBound))
 	x.t.logf("%s: awaits the upgrade to %.12s at %s; satelle serve re-executes into it between sweeps", x.it.ID, installed, x.it.Station)
 	return false, nil
 }

@@ -354,7 +354,7 @@ func (r *remote) inspect(v *view) (stale bool, err error) {
 	case at.Hub != v.Hub:
 		return false, errors.New("replica history does not match head")
 	case head == v.Head && at == v.Position:
-	case head.Seq > 0 && head.Seq < at.Head.Seq && s.Events[head.Seq-1].Hash == head.Hash && (v.Head == head || v.Position == at):
+	case head.Seq > 0 && head.Seq < at.Head.Seq && head.Seq <= uint64(len(s.Events)) && s.Events[head.Seq-1].Hash == head.Hash && (v.Head == head || v.Position == at):
 		v.Position, stale = at, true
 	default:
 		return false, errors.New("replica history does not match head")

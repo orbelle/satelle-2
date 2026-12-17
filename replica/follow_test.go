@@ -405,3 +405,96 @@ func TestAC6FollowRetriesWithBackoffFromOneToThirtySeconds(t *testing.T) {
 		t.Fatal("AC6: a success does not reset the backoff to one second")
 	}
 }
+
+func TestAC3ATamperedLastEventPastTheRecordedHeadIsQuarantinedNotAPanic(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	for _, title := range []string{"one", "two"} {
+		_, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		check(t, err)
+	}
+	check(t, s.Sync(t.Context(), false))
+	data := fileOf(t, s, "events.jsonl")
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	lines = lines[:len(lines)-1]
+	held := uint64(len(lines))
+	var last map[string]any
+	check(t, json.Unmarshal(lines[held-1], &last))
+	last["seq"] = held + 5
+	b, err := json.Marshal(last)
+	check(t, err)
+	lines[held-1] = append(b, '\n')
+	check(t, os.WriteFile(s.remote.path("replica/events.jsonl"), bytes.Join(lines, nil), 0600))
+	var head hub.Head
+	check(t, get(s.remote.path("replica/head"), &head))
+	head.Seq = held + 2
+	check(t, put(s.remote.path("replica/head"), head))
+	if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
+		t.Fatalf("AC3: a last event claiming a sequence past the history was not quarantined: %v", err)
+	}
+}
+
+func TestAC6PendingObservationsWithTheHubUnreachableNeverReportAMove(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	srv.Close()
+	_, err := s.Observe(factory.OpWouldRefuse, "item", map[string]string{"why": "offline"}, false)
+	check(t, err)
+	if !s.remote.hasOutbox() {
+		t.Fatal("the observation was not queued while the hub is unreachable")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	retries := 0
+	s.after = func(time.Duration) <-chan time.Time {
+		if retries++; retries == 4 {
+			cancel()
+		}
+		c := make(chan time.Time, 1)
+		c <- time.Now()
+		return c
+	}
+	reports := 0
+	s.Follow(ctx, func(e Followed) {
+		reports++
+		if e.Moved || e.Err == nil {
+			t.Errorf("AC1, AC6: a failed flush of pending observations was reported as %+v", e)
+		}
+	})
+	if reports == 0 {
+		t.Fatal("AC6: no poll was reported")
+	}
+}
+
+func TestAC1AFlushOfPendingObservationsReportsAMoveOnlyWhenTheHeadMoved(t *testing.T) {
+	f, srv, _ := newHub(t)
+	s := join(t, f, srv.URL, "bob")
+	_, err := s.Observe(factory.OpWouldRefuse, "item", map[string]string{"why": "queued"}, false)
+	check(t, err)
+	pending, err := s.remote.outbox()
+	check(t, err)
+	flush := func(what string) bool {
+		t.Helper()
+		if !s.remote.hasOutbox() {
+			t.Fatalf("%s: no outbox to flush", what)
+		}
+		before, err := s.Snapshot()
+		check(t, err)
+		moved, err := s.await(t.Context())
+		check(t, err)
+		after, err := s.Snapshot()
+		check(t, err)
+		if s.remote.hasOutbox() {
+			t.Fatalf("%s: the outbox was not flushed", what)
+		}
+		if moved != (after.Sequence != before.Sequence) {
+			t.Fatalf("AC1: %s reported moved %v with the head at %d before and %d after", what, moved, before.Sequence, after.Sequence)
+		}
+		return moved
+	}
+	if !flush("the first flush") {
+		t.Fatal("AC1: a flush the hub recorded did not move the head")
+	}
+	check(t, writeAtomic(s.remote.path("outbox.jsonl"), pending))
+	flush("a replay of an observation the hub holds")
+}
