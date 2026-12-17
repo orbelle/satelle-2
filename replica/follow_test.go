@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -292,6 +293,28 @@ func TestAC3RecordedHeadOutsideTheHistoryIsStillTampering(t *testing.T) {
 	}
 }
 
+type commitCost struct {
+	requests int
+	received int64
+	wrote    int64
+	events   int
+	fold     int
+	head     int
+}
+
+func (c commitCost) overspent() error {
+	if c.requests != 1 {
+		return fmt.Errorf("one commit took %d requests", c.requests)
+	}
+	if bound := int64(2*c.fold+c.events) + (64 << 10); c.received > bound {
+		return fmt.Errorf("received %d bytes for %d bytes of new events and a fold of %d, over %d", c.received, c.events, c.fold, bound)
+	}
+	if want := int64(c.events + c.fold + c.head); c.wrote != want {
+		return fmt.Errorf("wrote %d bytes, want the %d bytes of new events plus the fold (%d) and %d bytes of head", c.wrote, c.events, c.fold, c.head)
+	}
+	return nil
+}
+
 func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hub")
 	check(t, os.MkdirAll(dir, 0700))
@@ -307,7 +330,6 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	f := &factory.Factory{Dir: dir, Store: factory.NewCachedLedger(factory.NewFileStore(dir))}
 	m, srv := meteredHub(t, f)
 	s := join(t, f, srv.URL, "bob")
-	s.Poll = 5 * time.Second
 	held, err := s.Snapshot()
 	check(t, err)
 	ledger := len(fileOf(t, s, "events.jsonl"))
@@ -315,31 +337,45 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 	if held.Sequence < 6000 || ledger < 5<<20 {
 		t.Fatalf("AC5: the fixture holds %d events, %d bytes: not a factory the size of this one", held.Sequence, ledger)
 	}
+	committed, err := f.NewStory("bob", factory.StoryFile{Title: "one command", Body: "## Intent\nOne commit at the hub"})
+	check(t, err)
 	m.reset()
 	written := s.remote.written.Load()
-	done := awaiting(t, s)
-	m.polled(t)
-	_, err = f.NewStory("bob", factory.StoryFile{Title: "one command", Body: "## Intent\nOne commit at the hub"})
+	moved, err := s.await(t.Context())
 	check(t, err)
-	check(t, <-done)
 	requests, received := m.took()
 	wrote := s.remote.written.Load() - written
 	after, err := s.Snapshot()
 	check(t, err)
 	k := after.Sequence - held.Sequence
+	if !moved || k == 0 || after.Items[committed.ID] == nil {
+		t.Fatalf("AC5: the replica did not take the commit: moved %v, %d new events, requests %q", moved, k, requests)
+	}
 	events, err := encodeEvents(after.Events[held.Sequence:])
 	check(t, err)
-	newFold := len(fileOf(t, s, "snapshot.json"))
-	small := len(fileOf(t, s, "hub.json")) + len(fileOf(t, s, "head"))
-	if len(requests) != 1 {
-		t.Fatalf("AC5: one commit took %d requests: %q", len(requests), requests)
+	cost := commitCost{
+		requests: len(requests),
+		received: received,
+		wrote:    wrote,
+		events:   len(events),
+		fold:     len(fileOf(t, s, "snapshot.json")),
+		head:     len(fileOf(t, s, "hub.json")) + len(fileOf(t, s, "head")),
 	}
-	if received > int64(2*newFold+len(events))+(64<<10) {
-		t.Fatalf("AC5: received %d bytes for %d new events (%d bytes) and a fold of %d", received, k, len(events), newFold)
+	if err := cost.overspent(); err != nil {
+		t.Fatalf("AC5: %v (requests %q)", err, requests)
 	}
-	if wrote != int64(len(events)+newFold+small) {
-		t.Fatalf("AC5: wrote %d bytes, want the %d new events (%d) plus the fold (%d) and %d bytes of head", wrote, k, len(events), newFold, small)
-	}
+	t.Run("AC4 a commit that sends or rewrites the whole ledger fails the bound", func(t *testing.T) {
+		sent := cost
+		sent.received += int64(ledger)
+		if sent.overspent() == nil {
+			t.Fatalf("AC4: a commit that received the whole %d-byte ledger passed: %+v", ledger, sent)
+		}
+		rewritten := cost
+		rewritten.wrote += int64(ledger)
+		if rewritten.overspent() == nil {
+			t.Fatalf("AC4: a commit that rewrote the whole %d-byte ledger passed: %+v", ledger, rewritten)
+		}
+	})
 	_, err = f.NewStory("bob", factory.StoryFile{Title: "timed", Body: "## Intent\nOne more commit"})
 	check(t, err)
 	c, err := s.remote.client()
@@ -359,7 +395,7 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 		return err
 	}))
 	t.Logf("AC5: a ledger of %d events, %d bytes, a fold of %d bytes", held.Sequence, ledger, fold)
-	t.Logf("AC5: per commit: %d request, %d bytes received (%d new events, %d bytes, and the fold), %d bytes written (no rewrite of the %d-byte history)", len(requests), received, k, len(events), wrote, ledger)
+	t.Logf("AC5: per commit: %d request, %d bytes received (%d new events, %d bytes, and the fold), %d bytes written (no rewrite of the %d-byte history)", cost.requests, cost.received, k, cost.events, cost.wrote, ledger)
 	t.Logf("AC5: per pull at the replica: %s on one core, of which %s loads and verifies every event held", pull.Round(time.Millisecond), load.Round(time.Millisecond))
 }
 
