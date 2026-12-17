@@ -83,7 +83,7 @@ name = "my-repo"
 origin = "git@github.com:me/my-repo.git"
 
 [members.self.commands]
-validate = "satelle validate --rev"
+validate = "satelle validate --rev HEAD"
 land = "sh {scripts}/land.sh"
 
 [jidoka]

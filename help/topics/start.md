@@ -262,7 +262,7 @@ satelle work (kernel loop), resume, cancel, escape, and the agent commands run a
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
-- action = "rebase" with a command (e.g. jidoka-delivery's pr station): PR open/update is not built yet; the
+- action = "rebase" with a command (e.g. pr = { action = "rebase", command = "pr" }): PR open/update is not built yet; the
   driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
   workflows).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits there until something moves it; a release

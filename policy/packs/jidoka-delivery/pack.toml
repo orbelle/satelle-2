@@ -1,8 +1,8 @@
 name = "jidoka-delivery"
-version = "1.0.0"
-description = "Backlog, plan, code, unit tests, PR, approval by a reviewer agent; rework to code; stops at source."
+version = "2.0.0"
+description = "Backlog, code, unit tests, update from main, approval by a reviewer agent; rework to code; stops at source."
 requires = ["kaikaku"]
-files = ["workflows/delivery.toml", "kinds/story.toml", "gates.toml", "skills/plan.md", "skills/coder.md", "skills/code-review.md", "skills/kaizen-review.md",
+files = ["workflows/delivery.toml", "kinds/story.toml", "gates.toml", "skills/coder.md", "skills/code-review.md", "skills/kaizen-review.md",
          "principles/jidoka.md", "principles/story-shape.md", "scripts/pr.sh"]
 [[questions]]
 key = "test"

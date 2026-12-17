@@ -229,7 +229,7 @@ func TestInferredCommandsAreSuggestionsOnlyAC5(t *testing.T) {
 			t.Errorf("satelle.toml carries the inferred %q:\n%s", inferred, settings)
 		}
 	}
-	contains(t, "satelle.toml", settings, "[members.app.commands]\npr = \"sh {scripts}/pr.sh\"\n", "validate = \"satelle validate --rev\"")
+	contains(t, "satelle.toml", settings, "[members.app.commands]\npr = \"sh {scripts}/pr.sh\"\n", "validate = \"satelle validate --rev HEAD\"")
 	var out bytes.Buffer
 	p.Print(&out)
 	contains(t, "plan", out.String(),
