@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gate"
@@ -43,8 +42,6 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 	rev := commit(t, repo, "shape")
 	c.expect(0, repo, "policy", "apply", rev)
 	valid := strings.TrimSpace(c.run(repo, true, "+++\ntitle='valid'\n+++\n## Intent\nOK\n", "story", "new", "-"))
-	// The suite slot is occupied by another factory. Bound this invocation so
-	// a regression can't hang the test waiting on its own lock.
 	lockPath, err := gate.LockPath()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +57,7 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 	if err := hostfs.Lock(lock); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), gate.QueueWait/2)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, "story", "new", "-")
 	cmd.Dir = repo

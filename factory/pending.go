@@ -1,0 +1,176 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	OpApplyPending = "policy.pending"
+	OpApplyCancel  = "policy.pending.cancel"
+	OpApplyOverdue = "andon.apply_overdue"
+)
+
+var ErrNoPendingApply = errors.New("no policy apply is pending")
+
+var ErrApplyPending = errors.New("a policy apply is pending")
+
+var ErrPendingRefused = errors.New("the pending policy apply is refused")
+
+type pendingRefusedError struct{ err error }
+
+func (e pendingRefusedError) Error() string { return e.err.Error() }
+
+func (e pendingRefusedError) Unwrap() error { return e.err }
+
+func (pendingRefusedError) Is(target error) bool { return target == ErrPendingRefused }
+
+type PendingApply struct {
+	Revision string
+	Branch   string
+	Via      string `json:",omitempty"`
+	Tree     string `json:",omitempty"`
+	By       string
+	Since    int64
+	Seq      uint64
+	Waits    []string
+	Overdue  bool `json:",omitempty"`
+}
+
+type ApplyRequest struct {
+	Via       string
+	Epoch     uint64
+	Branch    string
+	Tree      string
+	WhenClear bool
+}
+
+func (p *PendingApply) Waited(now time.Time) time.Duration {
+	if p == nil {
+		return 0
+	}
+	return max(now.Sub(time.UnixMilli(p.Since)), 0).Truncate(time.Second)
+}
+
+func (s *State) inTheWay(rev string, before uint64) []string {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		p, ok := s.PresentedRevision(id)
+		if !ok || p.Policy == rev || s.Items[id].Hold != nil || before != 0 && p.Seq > before {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+func (s *State) ApplyBlockers() []string {
+	if s.Pending == nil {
+		return nil
+	}
+	return s.inTheWay(s.Pending.Revision, s.Pending.Seq)
+}
+
+func (s *State) GateRunAllowed(id string) bool {
+	return s.Pending == nil || slices.Contains(s.ApplyBlockers(), id)
+}
+
+func (s *State) describeWaiting(ids []string) string {
+	var waiting []string
+	for _, id := range ids {
+		p, _ := s.PresentedRevision(id)
+		waiting = append(waiting, fmt.Sprintf("%s (presented %s at %s under policy %s)", id, short(p.Revision), p.Station, short(p.Policy)))
+	}
+	return strings.Join(waiting, ", ")
+}
+
+func (f *Factory) ApplyPolicyWhen(actor string, req ApplyRequest, load PolicySource) (ApplyReport, error) {
+	return f.applyPolicy(actor, req, load, false)
+}
+
+func (f *Factory) ApplyPending(load PolicySource) (ApplyReport, error) {
+	return f.applyPolicy("satelle", ApplyRequest{}, load, true)
+}
+
+func (s *State) recordPending(actor, rev, control, via, tree string, waits []string, now time.Time) *PendingApply {
+	p := &PendingApply{Revision: rev, Branch: control, Via: via, Tree: tree, By: actor, Since: now.UnixMilli(), Waits: waits}
+	ev := map[string]any{"branch": control, "waits": waits, "previous": s.Policy.Revision}
+	if via != "" {
+		ev["via"] = via
+	}
+	s.record(actor, OpApplyPending, rev, "", mustJSON(ev))
+	p.Seq = s.Sequence
+	s.Pending = p
+	return p
+}
+
+func pendingRefusal(p *PendingApply, blockers []string, now time.Time) error {
+	return fmt.Errorf("%w: %s since %s (waits for %s); the driver applies it once they clear, or an owner cancels it with satelle policy apply --cancel",
+		ErrApplyPending, short(p.Revision), p.Waited(now), cmpOr(strings.Join(blockers, ", "), "the next sweep"))
+}
+
+func (f *Factory) CancelPendingApply(actor, why string) (PendingApply, error) {
+	var out PendingApply
+	err := f.update(func(s *State) error {
+		out = PendingApply{}
+		if err := requirePerson(s.Authority, actor, "owner", "policy apply --cancel"); err != nil {
+			return err
+		}
+		if s.Pending == nil {
+			return ErrNoPendingApply
+		}
+		out = *s.Pending
+		s.dropPending(actor, why, f.now())
+		return nil
+	})
+	return out, err
+}
+
+func (f *Factory) DropPendingApply(seq uint64, why string) error {
+	return f.update(func(s *State) error {
+		if s.Pending == nil || s.Pending.Seq != seq {
+			return errChanged
+		}
+		s.dropPending("satelle", why, f.now())
+		return nil
+	})
+}
+
+func (s *State) dropPending(actor, why string, now time.Time) {
+	p := s.Pending
+	ev := map[string]any{"pending": p.Seq, "waited_ms": p.Waited(now).Milliseconds(), "waits": s.ApplyBlockers()}
+	if why != "" {
+		ev["why"] = why
+	}
+	s.record(actor, OpApplyCancel, p.Revision, "", mustJSON(ev))
+	s.Pending = nil
+}
+
+func (f *Factory) RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error) {
+	wrote := false
+	err := f.update(func(s *State) error {
+		wrote = false
+		p := s.Pending
+		now := f.now()
+		if p == nil || p.Seq != seq || p.Overdue || now.Sub(time.UnixMilli(p.Since)) < limit {
+			return errUnchanged
+		}
+		blockers := s.ApplyBlockers()
+		s.record("satelle", OpApplyOverdue, p.Revision, "", mustJSON(map[string]any{
+			"pending": p.Seq, "waits": blockers, "waited_ms": p.Waited(now).Milliseconds(), "limit_ms": limit.Milliseconds(),
+			"why": fmt.Sprintf("policy apply of %s has waited %s, past its limit of %s, for %s", short(p.Revision), p.Waited(now), limit,
+				cmpOr(s.describeWaiting(blockers), cmpOr(stalled, "the driver to sweep"))),
+		}))
+		p.Overdue = true
+		wrote = true
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return wrote, err
+}
