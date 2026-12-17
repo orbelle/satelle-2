@@ -141,9 +141,11 @@ way:
 - `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
   schemas): the tests use it, each test in its own schema, dropped afterwards.
 - Unset: `make check` and `make test-postgres` start a throwaway
-  `postgres:17-alpine` container with docker on a free loopback port, export
+  `postgres:17-alpine` container with docker (rootless or rootful) on a free
+  loopback port below the host's ephemeral range, export
   its URL as `SATELLE_TEST_POSTGRES_URL`, run the tests and remove the
-  container (`cmd/with-postgres`). A plain `go test` does the same once per
+  container (`cmd/with-postgres`; [docs/RUN.md](docs/RUN.md#prerequisites)
+  says what it needs from Docker). A plain `go test` does the same once per
   test package that needs it.
 - Neither docker nor the variable: the Postgres tests fail with a message
   saying how to provide Postgres. They never skip, since check-goals refuses

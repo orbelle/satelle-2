@@ -195,6 +195,8 @@ type Story struct {
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
 	Hold      *Hold   `json:"hold,omitempty"`
+	Inbox     string  `json:"inbox,omitempty"`
+	Revision  int     `json:"revision,omitempty"`
 	Candidate string  `json:"candidate,omitempty"` // the unfinished candidate carrying it
 	Queue     string  `json:"queue,omitempty"`
 	Events    []Event `json:"events,omitempty"`
@@ -696,6 +698,12 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 			}
 		}
 	}
+	if it.InInbox() {
+		st.Inbox, st.Revision = "submitted", it.InboxRevision()
+		if it.ParkedInInbox() {
+			st.Inbox = factory.Parked
+		}
+	}
 	if it.Kind == "" { // v2 compiled substrate
 		st.Member = it.Repo
 		if st.Title == "" {
@@ -717,7 +725,7 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 	case it.Hold != nil:
 		st.State, st.Obligation = "held", it.Hold.Obligation
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
-			Recovery: it.Hold.Recovery}
+			Recovery: factory.HoldRecovery(it)}
 	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 		st.State = "running"
 		c := claims[it.ID]
