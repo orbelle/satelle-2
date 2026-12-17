@@ -159,7 +159,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 				body = append(body, "    why: "+h.Reason)
 			}
 			if q := e.story.Queue; q != "" {
-				body = append(body, "    queued: "+q)
+				body = append(body, wrapList("    queued: "+q, width, "      ")...)
 			}
 		}
 		if more > 0 {
@@ -478,6 +478,21 @@ func clip(s string, width int) string {
 		return s[:fit(s, width-1)] + "~"
 	}
 	return s
+}
+
+func wrapList(s string, width int, indent string) []string {
+	parts := strings.Split(clean(s), ", ")
+	line := parts[0]
+	var lines []string
+	for _, p := range parts[1:] {
+		if fit(line+", "+p, width) < len(line)+2+len(p) {
+			lines = append(lines, wrap(line+",", width)...)
+			line = indent + p
+			continue
+		}
+		line += ", " + p
+	}
+	return append(lines, wrap(line, width)...)
 }
 
 func wrap(s string, width int) []string {

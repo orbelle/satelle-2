@@ -267,8 +267,8 @@ func TestAC5AnInterruptedSuiteRecordsNothingAndRunsAgain(t *testing.T) {
 func TestAC7StatusShowsWhyAQueuedStoryIsNotDispatched(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
-	x.setParallel(t, 1)
-	a := x.story(t, "holds the only slot", "hang")
+	a1 := x.story(t, "holds one slot", "hang")
+	a2 := x.story(t, "holds the other slot", "hang")
 	queue := func(id string) string {
 		var fr frame.Frame
 		if err := json.Unmarshal([]byte(x.c.expect(0, x.repo, "status", "--json")), &fr); err != nil {
@@ -282,22 +282,33 @@ func TestAC7StatusShowsWhyAQueuedStoryIsNotDispatched(t *testing.T) {
 		t.Fatalf("AC7: %s is not in the frame", id)
 		return ""
 	}
-	if got := queue(a); got != frame.QueueSweep {
-		t.Fatalf("AC7: before a sweep %s shows %q", a, got)
+	if got := queue(a1); got != frame.QueueSweep {
+		t.Fatalf("AC7: before a sweep %s shows %q", a1, got)
 	}
 	p := x.inProcess(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() { cancel(); p.d.Wait() }()
-	p.sweepUntil(t, ctx, a+" claimed", 30*time.Second, func(s *factory.State) bool { return s.Items[a].Lease != nil })
-	pid := filepath.Join(x.agentDir, "pid-"+a+"-1")
-	waitFor(t, "the session of "+a, p.log.String, func() bool { return exists(pid) })
-	killAll(t, pid)
-
-	b := x.story(t, "queued behind it", "")
-	if got := queue(b); !strings.HasPrefix(got, frame.QueueNoSlot) || !strings.Contains(got, a+" (claude)") {
-		t.Fatalf("AC7: %s shows %q, want no performer slot held by %s", b, got, a)
+	p.sweepUntil(t, ctx, a1+" and "+a2+" claimed", 30*time.Second, func(s *factory.State) bool {
+		return s.Items[a1].Lease != nil && s.Items[a2].Lease != nil
+	})
+	for _, a := range []string{a1, a2} {
+		pid := filepath.Join(x.agentDir, "pid-"+a+"-1")
+		waitFor(t, "the session of "+a, p.log.String, func() bool { return exists(pid) })
+		killAll(t, pid)
 	}
-	if out := x.c.expect(0, x.repo, "status"); !strings.Contains(out, "queued: "+frame.QueueNoSlot) {
+
+	b := x.story(t, "queued behind them", "")
+	if got := queue(b); !strings.HasPrefix(got, frame.QueueNoSlot) || !strings.Contains(got, "max_parallel 2") ||
+		!strings.Contains(got, a1+" (claude)") || !strings.Contains(got, a2+" (claude)") {
+		t.Fatalf("AC7: %s shows %q, want no performer slot held by %s and %s", b, got, a1, a2)
+	}
+	out := x.c.expect(0, x.repo, "status")
+	if !strings.Contains(out, "queued: "+frame.QueueNoSlot) {
 		t.Fatalf("AC7: satelle status does not say why %s is queued:\n%s", b, out)
+	}
+	for _, a := range []string{a1, a2} {
+		if !strings.Contains(out, a+" (claude)") {
+			t.Fatalf("AC7: satelle status hides slot holder %s:\n%s", a, out)
+		}
 	}
 }
