@@ -287,3 +287,66 @@ func TestAC2APendingApplyWhoseSourceFailsKeepsWaiting(t *testing.T) {
 		t.Fatalf("policy %s pending %+v once the source reads\n%s", s.Policy.Revision, s.Pending, x.log)
 	}
 }
+
+func TestAC4AnOverduePendingApplyWhoseSourceKeepsFailingRaisesOneAndon(t *testing.T) {
+	x := pendingRepo(t)
+	c := newCLI(t)
+	stuck := x.presentOnly("stuck")
+	v1 := x.state().Policy.Revision
+	v2 := x.commitPolicy("policy v2", map[string]string{".satelle/gates.toml": strings.Replace(pendingGates, "5m", "6m", 1)})
+	c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	if err := x.f.Park("bob", stuck, "later"); err != nil {
+		t.Fatal(err)
+	}
+	x.d.ApplySource = func(string) factory.PolicySource {
+		return func(kernel.Authority, string) (kernel.Process, string, error) {
+			return kernel.Process{}, "", errors.New("fetch failed")
+		}
+	}
+	x.f.Clock = func() time.Time { return time.Now().Add(31 * time.Minute) }
+	x.sweep()
+	x.sweep()
+	s := x.state()
+	var andons []factory.Event
+	for _, e := range s.Events {
+		if strings.HasPrefix(e.Operation, "andon.") {
+			andons = append(andons, e)
+		}
+	}
+	if len(andons) != 1 || andons[0].Operation != factory.OpApplyOverdue || !strings.Contains(andons[0].Evidence, "fetch failed") {
+		t.Fatalf("andons: %+v\n%s", andons, x.log)
+	}
+	if s.Pending == nil || s.Pending.Revision != v2 || !s.Pending.Overdue || s.Policy.Revision != v1 {
+		t.Fatalf("pending %+v policy %s\n%s", s.Pending, s.Policy.Revision, x.log)
+	}
+}
+
+func TestAC4AnOverduePendingApplyWithNoSourceRaisesOneAndon(t *testing.T) {
+	x := pendingRepo(t)
+	c := newCLI(t)
+	stuck := x.presentOnly("stuck")
+	v1 := x.state().Policy.Revision
+	x.commitPolicy("policy v2", map[string]string{".satelle/gates.toml": strings.Replace(pendingGates, "5m", "6m", 1)})
+	c.expect(0, x.repo, "-actor", "bob", "policy", "apply", "HEAD", "--when-clear")
+	if err := x.f.Park("bob", stuck, "later"); err != nil {
+		t.Fatal(err)
+	}
+	x.d.ApplySource = nil
+	x.f.Clock = func() time.Time { return time.Now().Add(31 * time.Minute) }
+	x.sweep()
+	x.sweep()
+	s := x.state()
+	if got := len(opsOfEvents(s.Events, factory.OpApplyOverdue)); got != 1 || s.Pending == nil || s.Policy.Revision != v1 {
+		t.Fatalf("andons %d pending %+v policy %s\n%s", got, s.Pending, s.Policy.Revision, x.log)
+	}
+}
+
+func opsOfEvents(events []factory.Event, op string) []factory.Event {
+	var out []factory.Event
+	for _, e := range events {
+		if e.Operation == op {
+			out = append(out, e)
+		}
+	}
+	return out
+}

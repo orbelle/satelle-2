@@ -150,7 +150,7 @@ func (s *State) dropPending(actor, why string, now time.Time) {
 	s.Pending = nil
 }
 
-func (f *Factory) RecordApplyOverdue(seq uint64, limit time.Duration) (bool, error) {
+func (f *Factory) RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
 		wrote = false
@@ -163,7 +163,7 @@ func (f *Factory) RecordApplyOverdue(seq uint64, limit time.Duration) (bool, err
 		s.record("satelle", OpApplyOverdue, p.Revision, "", mustJSON(map[string]any{
 			"pending": p.Seq, "waits": blockers, "waited_ms": p.Waited(now).Milliseconds(), "limit_ms": limit.Milliseconds(),
 			"why": fmt.Sprintf("policy apply of %s has waited %s, past its limit of %s, for %s", short(p.Revision), p.Waited(now), limit,
-				cmpOr(s.describeWaiting(blockers), "the driver to sweep")),
+				cmpOr(s.describeWaiting(blockers), cmpOr(stalled, "the driver to sweep"))),
 		}))
 		p.Overdue = true
 		wrote = true
