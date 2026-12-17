@@ -76,20 +76,24 @@ command = "publish", rounds = 2, next = "done" }`) and the member's `publish`
 command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
 workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
 and waits for its run. A person can dispatch it too, for example `gh workflow
-run release.yml --ref main -f commit=SHA`. A push to main publishes nothing,
-and the workflow runs no test suite (the tests run locally and in the
-factory's gates first).
+run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
+A release publishes only a commit the full regression suite passed on (see
+[Where the full suite runs](#where-the-full-suite-runs)).
 
-1. The workflow checks out the commit, refuses one that is not a commit of
+1. The workflow first looks for a passing `Regression` run on that exact
+   commit (`go run ./cmd/regression passed`). With none, it runs the
+   regression workflow on the commit first, which can take an hour; if that
+   run fails, the release publishes nothing and the run fails.
+2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
    first-parent history and a tag of that version on another commit, then
    builds `satelle` for linux and darwin, amd64 and arm64, with the version,
    commit and `release` stamped, adds `install.sh` and writes `SHA256SUMS`
    over every asset.
-2. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
+3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
    assets, marked latest unless a later version is already published.
-3. A failed dispatch or run fails the `publish` station: the failure and its
+4. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
    stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
@@ -99,6 +103,36 @@ factory's gates first).
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
 publishes.
+
+## Where the full suite runs
+
+The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
+Postgres, the internal, integration and acceptance tests included) runs in
+the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
+the story path. Story gates and the release train's gates do not run it:
+they run fast checks of the changed packages, and a regression is caught here
+instead.
+
+- It runs on main once a night, when dispatched
+  (`gh workflow run regression.yml --ref main`) and before a release
+  publishes (the `Release` workflow, which the train's `publish` station
+  dispatches after a landing, runs it on the commit it releases when no
+  passing run of that commit exists).
+- Postgres is a `postgres:17-alpine` service container, named to the tests
+  by `SATELLE_TEST_POSTGRES_URL`.
+- Each run records the commit it tested: in its title, its summary and its
+  `regression-<commit>` artifact, which also holds the `go test -json`
+  output.
+- A failing run opens the issue titled
+  `Regression: the full suite fails on main`, or updates it when it is
+  already open, listing the failing tests, the last commit a regression run
+  passed on and the merge commits on main since. A passing run closes it.
+  Raising a factory story from that issue is still done by hand. A run the
+  `Release` workflow makes counts for that release only: the last passing
+  commit is taken from the nightly and dispatched runs.
+
+`make check` runs the same suite locally (see
+[Checking a revision with make check](#checking-a-revision-with-make-check)).
 
 ## Update an installed release
 

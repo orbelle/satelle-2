@@ -44,8 +44,8 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand(true, args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
+		"park":   func(args []string, g globals) error { return parkCommand("park", args, g) },
+		"unpark": func(args []string, g globals) error { return parkCommand("unpark", args, g) },
 		"return": returnCommand,
 		"resume": resumeCommand,
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
@@ -182,16 +182,26 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*replica.Store, string, error) {
+func openStore(dir string) (*replica.Store, error) {
 	f, err := replica.Open(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	f.Origin = localOrigin()
 	if f.Local == nil {
 		if _, ok := f.Age(); !ok {
-			return nil, "", refused(replica.ErrQuarantined)
+			return nil, refused(replica.ErrQuarantined)
 		}
+	}
+	return f, nil
+}
+
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := openStore(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if f.Local == nil {
 		if actor != "" && actor != f.Principal {
 			return nil, "", refused(errors.New("actor does not match hub token"))
 		}
@@ -285,7 +295,7 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		f, actor, err := openLedger(dir, g.actor)
+		f, actor, err := guardedLedger(dir, g.actor)
 		if err != nil {
 			return err
 		}
@@ -348,7 +358,7 @@ func policyCommand(args []string, g globals) error {
 		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -358,9 +368,6 @@ func policyCommand(args []string, g globals) error {
 	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }, &harnessCommitted)
 	var rep factory.ApplyReport
 	if via != "" {
-		// An empty epoch is the owner's path (no lease). A driver lease still
-		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
-		// factory, and so is an agent.
 		var epoch uint64
 		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
 			var nerr error
@@ -433,7 +440,7 @@ func cancelPendingApply(g globals, why string) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -467,7 +474,7 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
