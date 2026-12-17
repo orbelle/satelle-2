@@ -19,6 +19,8 @@ func RenderText(src string) Rendered { return render(src, "") }
 
 func NewStoryPath(slug string) string { return StoriesPath(slug) + "/new" }
 
+func RevisePath(slug, id string) string { return ItemPath(slug, id) + "/revise" }
+
 func RequestPath(slug, id string) string {
 	return FactoryPath(slug) + "/requests/" + url.PathEscape(id)
 }
@@ -33,25 +35,44 @@ type StoryForm struct {
 	Step                                    string
 	Title, Member, Workflow, Tags, Category string
 	Members, Categories                     []string
-	RequireCategory, Shaped                 bool
+	RequireCategory, Shaped, Park           bool
 	Sections                                []SectionInput
 	Message                                 string
 	Body                                    Rendered
 	ID, Href, State, Station, Warning       string
+	Inbox                                   string
+	Revision                                int
 	Findings                                []string
+	Revise                                  bool
+	Why                                     string
 }
+
+const storyInputs = `{{define "storyinputs"}}<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Title <input name="title" value="{{.Title}}" required></label>
+<label>Member {{if .Members}}<select name="member">{{if gt (len .Members) 1}}<option value="">choose a member</option>{{end}}{{range .Members}}<option value="{{.}}"{{if eq . $.Member}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input name="member" value="{{.Member}}" placeholder="self">{{end}}</label>
+<label>Workflow (optional) <input name="workflow" value="{{.Workflow}}"></label>
+<label>Tags <input name="tags" value="{{.Tags}}" placeholder="comma separated"></label>
+<label>Category{{if .RequireCategory}} (required){{end}} {{if .Categories}}<select name="category"><option value="">{{if .RequireCategory}}choose a category{{else}}none{{end}}</option>{{range .Categories}}<option value="{{.}}"{{if eq . $.Category}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input name="category" value="{{.Category}}">{{end}}</label>
+{{range .Sections}}<label>{{.Heading}}{{if .Required}} (required){{end}}
+<textarea name="{{.Name}}" rows="8" placeholder="{{.Template}}">{{.Text}}</textarea></label>
+{{end}}{{if .Revise}}<label>Why this revision (required) <textarea name="why" rows="3" required>{{.Why}}</textarea></label>
+{{else}}<label><input type="checkbox" name="park" value="on"{{if .Park}} checked{{end}}> Submit parked: the story waits in the inbox until a person unparks it</label>
+{{end}}<button type="submit" name="step" value="review">Review</button>
+{{end}}`
 
 var storyForm = assets.Page("story-new", `{{template "head" .Layout}}
 <body>
 {{template "header" .Layout}}
 <main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: new story</h1>
+<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: {{if .Revise}}revise <a href="{{.Href}}">{{.ID}}</a>{{else}}new story{{end}}</h1>
 {{if .Message}}<p role="alert">{{.Message}}</p>
-{{end}}{{if eq .Step "done"}}<p role="status">Raised <a href="{{.Href}}">{{.ID}}</a>.</p>
+{{end}}{{if eq .Step "done"}}<p role="status">{{if .Revise}}Revised <a href="{{.Href}}">{{.ID}}</a> to revision {{.Revision}}.{{else}}Raised <a href="{{.Href}}">{{.ID}}</a>.{{end}}</p>
 <table class="item">
 <tbody>
 <tr><th>Id</th><td><a href="{{.Href}}">{{.ID}}</a></td></tr>
-<tr><th>State</th><td>{{.State}}</td></tr>
+{{if .Revise}}<tr><th>Revision</th><td>{{.Revision}}</td></tr>
+{{end}}<tr><th>State</th><td>{{.State}}</td></tr>
+<tr><th>Inbox</th><td>{{or .Inbox "placed"}}</td></tr>
 <tr><th>Station</th><td>{{or .Station "-"}}</td></tr>
 </tbody>
 </table>
@@ -61,7 +82,7 @@ var storyForm = assets.Page("story-new", `{{template "head" .Layout}}
 {{range .Findings}}<li>{{.}}</li>
 {{end}}</ul>
 {{else}}<p>No shape findings.</p>
-{{end}}{{else if eq .Step "confirm"}}<p>Raise this story? Nothing is recorded until you confirm.</p>
+{{end}}{{else if eq .Step "confirm"}}<p>{{if .Revise}}Revise {{.ID}}?{{else}}Raise this story?{{end}} Nothing is recorded until you confirm.</p>
 <table class="item">
 <tbody>
 <tr><th>Title</th><td>{{.Title}}</td></tr>
@@ -69,24 +90,17 @@ var storyForm = assets.Page("story-new", `{{template "head" .Layout}}
 <tr><th>Workflow</th><td>{{or .Workflow "-"}}</td></tr>
 <tr><th>Tags</th><td>{{or .Tags "-"}}</td></tr>
 <tr><th>Category</th><td>{{or .Category "-"}}</td></tr>
-</tbody>
+{{if .Revise}}<tr><th>Why</th><td>{{.Why}}</td></tr>
+{{else}}<tr><th>Parked</th><td>{{if .Park}}yes: it waits in the inbox until a person unparks it{{else}}no{{end}}</td></tr>
+{{end}}</tbody>
 </table>
 {{template "rendered" .Body}}
 <form method="post" action="{{.Action}}">
-{{template "fields" .}}<button type="submit" name="step" value="apply">Raise the story</button>
+{{template "fields" .}}<button type="submit" name="step" value="apply">{{if .Revise}}Record the revision{{else}}Raise the story{{end}}</button>
 <button type="submit" name="step" value="edit">Edit</button>
 </form>
 {{else}}<form method="post" action="{{.Action}}" class="story">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Title <input name="title" value="{{.Title}}" required></label>
-<label>Member {{if .Members}}<select name="member">{{if gt (len .Members) 1}}<option value="">choose a member</option>{{end}}{{range .Members}}<option value="{{.}}"{{if eq . $.Member}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input name="member" value="{{.Member}}" placeholder="self">{{end}}</label>
-<label>Workflow (optional) <input name="workflow" value="{{.Workflow}}"></label>
-<label>Tags <input name="tags" value="{{.Tags}}" placeholder="comma separated"></label>
-<label>Category{{if .RequireCategory}} (required){{end}} {{if .Categories}}<select name="category"><option value="">{{if .RequireCategory}}choose a category{{else}}none{{end}}</option>{{range .Categories}}<option value="{{.}}"{{if eq . $.Category}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input name="category" value="{{.Category}}">{{end}}</label>
-{{range .Sections}}<label>{{.Heading}}{{if .Required}} (required){{end}}
-<textarea name="{{.Name}}" rows="8" placeholder="{{.Template}}">{{.Text}}</textarea></label>
-{{end}}<button type="submit" name="step" value="review">Review</button>
-</form>
+{{template "storyinputs" .}}</form>
 {{end}}</main>
 {{template "footer" .Layout}}
 </body>
@@ -97,18 +111,24 @@ var storyForm = assets.Page("story-new", `{{template "head" .Layout}}
 <input type="hidden" name="workflow" value="{{.Workflow}}">
 <input type="hidden" name="tags" value="{{.Tags}}">
 <input type="hidden" name="category" value="{{.Category}}">
-{{range .Sections}}<input type="hidden" name="{{.Name}}" value="{{.Text}}">
+{{if .Revise}}<input type="hidden" name="why" value="{{.Why}}">
+{{else if .Park}}<input type="hidden" name="park" value="on">
+{{end}}{{range .Sections}}<input type="hidden" name="{{.Name}}" value="{{.Text}}">
 {{end}}{{end}}
 {{define "rendered"}}{{if .Large}}<p class="large">Over 256 KiB ({{.Size}} bytes), not shown here.</p>{{else}}<div class="markdown">
-{{.HTML}}</div>{{end}}{{end}}`)
+{{.HTML}}</div>{{end}}{{end}}`+storyInputs)
 
 func NewStory(w http.ResponseWriter, status int, v StoryForm) {
+	title := "new story"
+	if v.Revise {
+		title = "revise " + v.ID
+	}
 	headers(w, assets.CSP+"; form-action 'self'")
 	w.WriteHeader(status)
 	_ = storyForm.Execute(w, struct {
 		Layout assets.Layout
 		StoryForm
-	}{layout("Satelle: "+v.Slug+" new story", true, ""), v})
+	}{layout("Satelle: "+v.Slug+" "+title, true, ""), v})
 }
 
 type Option struct{ ID, Label, Consequence string }

@@ -18,7 +18,9 @@ import (
 
 const Host = "mcp"
 
-var CreateStoryArgs = []string{"factory", "title", "sections", "member", "workflow", "tags", "category"}
+var CreateStoryArgs = []string{"factory", "title", "sections", "member", "workflow", "tags", "category", "park"}
+
+var ReviseStoryArgs = []string{"factory", "id", "title", "sections", "member", "workflow", "tags", "category", "why"}
 
 type TemplateSection struct {
 	Heading  string `json:"heading"`
@@ -89,7 +91,9 @@ func StoryTemplate() Tool {
 
 type Raised struct {
 	ID       string   `json:"id"`
+	Revision int      `json:"revision"`
 	State    string   `json:"state"`
+	Inbox    string   `json:"inbox"`
 	Station  string   `json:"station"`
 	Member   string   `json:"member"`
 	Findings []string `json:"findings"`
@@ -104,9 +108,13 @@ type createArgs struct {
 	Workflow string            `json:"workflow"`
 	Tags     []string          `json:"tags"`
 	Category string            `json:"category"`
+	Park     bool              `json:"park"`
+	ID       string            `json:"id"`
+	Why      string            `json:"why"`
+	given    map[string]bool
 }
 
-func bindCreate(raw json.RawMessage) (createArgs, error) {
+func bindArgs(tool string, allowed []string, raw json.RawMessage) (createArgs, error) {
 	var args createArgs
 	var keys map[string]json.RawMessage
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
@@ -115,15 +123,21 @@ func bindCreate(raw json.RawMessage) (createArgs, error) {
 	if err := json.Unmarshal(raw, &keys); err != nil {
 		return args, fmt.Errorf("arguments: %w", err)
 	}
+	args.given = map[string]bool{}
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		if !slices.Contains(CreateStoryArgs, k) {
-			return args, fmt.Errorf("unknown argument %q: create_story takes %s", k, strings.Join(CreateStoryArgs, ", "))
+		if !slices.Contains(allowed, k) {
+			return args, fmt.Errorf("unknown argument %q: %s takes %s", k, tool, strings.Join(allowed, ", "))
 		}
+		args.given[k] = true
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return args, fmt.Errorf("arguments: %w", err)
 	}
 	return args, nil
+}
+
+func bindCreate(raw json.RawMessage) (createArgs, error) {
+	return bindArgs("create_story", CreateStoryArgs, raw)
 }
 
 func StoryFileOf(s *factory.State, args createArgs) (factory.StoryFile, error) {
@@ -156,7 +170,24 @@ func StoryFileOf(s *factory.State, args createArgs) (factory.StoryFile, error) {
 		}
 	}
 	return factory.StoryFile{Title: title, Member: member, Workflow: intake.Normal(args.Workflow), Tags: tags,
-		Category: intake.Normal(args.Category), Source: "-", Body: body}, nil
+		Category: intake.Normal(args.Category), Source: "-", Body: body, Park: args.Park}, nil
+}
+
+func (c Call) caller(place Place) hub.Caller {
+	return hub.Caller{Principal: place.Principal, Origin: factory.Origin{Host: Host, Session: c.Grant.ID},
+		Live: func() error { return c.Live(place.Factory) }}
+}
+
+func outcome(place Place, id, member, warning string) Raised {
+	out := Raised{ID: id, Member: member, Findings: []string{}, Warning: warning}
+	if place.Current != nil {
+		if after, err := place.Current(); err == nil {
+			o := intake.Outcome(after, id)
+			out.State, out.Station, out.Inbox, out.Revision = o.State, o.Station, o.Inbox, o.Revision
+			out.Findings = append(out.Findings, o.Findings...)
+		}
+	}
+	return out
 }
 
 func CreateStory() Tool {
@@ -175,6 +206,7 @@ func CreateStory() Tool {
 			"workflow": str("A workflow of the applied policy (optional; the member's default otherwise)."),
 			"tags":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags (optional)."},
 			"category": str("A category of the story shape (optional unless the shape requires one)."),
+			"park":     map[string]any{"type": "boolean", "description": "Submit the story parked: it waits in the inbox until a person unparks it (optional)."},
 		}, "factory", "title", "sections"),
 		Run: func(ctx context.Context, c Call) (any, error) {
 			args, err := bindCreate(c.Arguments)
@@ -192,21 +224,90 @@ func CreateStory() Tool {
 			if place.Apply == nil {
 				return nil, fmt.Errorf("factory %q takes no writes here", place.Factory)
 			}
-			by := hub.Caller{Principal: place.Principal, Origin: factory.Origin{Host: Host, Session: c.Grant.ID},
-				Live: func() error { return c.Live(place.Factory) }}
-			result, err := place.Apply(ctx, by, hub.Command{Op: "story.new", Story: &st})
+			result, err := place.Apply(ctx, c.caller(place), hub.Command{Op: "story.new", Story: &st})
 			if err != nil {
 				return nil, fmt.Errorf("refused by the hub: %w", err)
 			}
-			out := Raised{ID: result.ID, Member: st.Member, Findings: []string{}, Warning: result.Warning}
-			if place.Current != nil {
-				if after, err := place.Current(); err == nil {
-					var findings []string
-					out.State, out.Station, findings = intake.Outcome(after, result.ID)
-					out.Findings = append(out.Findings, findings...)
-				}
+			return outcome(place, result.ID, st.Member, result.Warning), nil
+		},
+	}
+}
+
+func revisedFile(s *factory.State, args createArgs) (factory.StoryFile, error) {
+	id := strings.TrimSpace(args.ID)
+	if id == "" {
+		return factory.StoryFile{}, errors.New("name the id of a story in the inbox")
+	}
+	it := s.Items[id]
+	if err := intake.Frozen(it); err != nil {
+		return factory.StoryFile{}, err
+	}
+	why := intake.Normal(args.Why)
+	if why == "" {
+		return factory.StoryFile{}, errors.New("say why: every revision records why it was made")
+	}
+	current := intake.Current(s, it)
+	if !args.given["member"] {
+		args.Member = current.Member
+	}
+	if !args.given["workflow"] {
+		args.Workflow = current.Workflow
+	}
+	if !args.given["tags"] {
+		args.Tags = current.Tags
+	}
+	if !args.given["category"] {
+		args.Category = current.Category
+	}
+	st, err := StoryFileOf(s, args)
+	if err != nil {
+		return factory.StoryFile{}, err
+	}
+	st.ID = id
+	return st, nil
+}
+
+func ReviseStory() Tool {
+	return Tool{
+		Name:  "revise_story",
+		Title: "Revise story",
+		Description: "Revise a story still in the inbox (story.revise) as the principal your account is bound to there; needs scope satelle.write and role intake or operator. " +
+			"Give the whole revision: title and sections as for create_story, and why it is made; member, workflow, tags and category keep their current values when left out. " +
+			"Acceptance is frozen once a story is placed: a placed story is refused, and a change is a new story raised with create_story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW. " +
+			"The answer names id, revision, state, inbox state, station and any findings.",
+		Write: true,
+		InputSchema: object(map[string]any{
+			"factory":  factoryArg,
+			"id":       str("The id of a story in the inbox (parked, returned or submitted)."),
+			"title":    str("The story's title."),
+			"sections": map[string]any{"type": "object", "description": "Each section's text by its heading, as story_template lists them.", "additionalProperties": map[string]any{"type": "string"}},
+			"member":   str("A member the applied policy declares (optional; the story's current member otherwise)."),
+			"workflow": str("A workflow of the applied policy (optional; the story's current workflow otherwise)."),
+			"tags":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags (optional; the story's current tags otherwise)."},
+			"category": str("A category of the story shape (optional; the story's current category otherwise)."),
+			"why":      str("Why this revision is made; recorded on the revision."),
+		}, "factory", "id", "title", "sections", "why"),
+		Run: func(ctx context.Context, c Call) (any, error) {
+			args, err := bindArgs("revise_story", ReviseStoryArgs, c.Arguments)
+			if err != nil {
+				return nil, err
 			}
-			return out, nil
+			place, s, err := c.state(args.Factory)
+			if err != nil {
+				return nil, err
+			}
+			st, err := revisedFile(s, args)
+			if err != nil {
+				return nil, err
+			}
+			if place.Apply == nil {
+				return nil, fmt.Errorf("factory %q takes no writes here", place.Factory)
+			}
+			result, err := place.Apply(ctx, c.caller(place), hub.Command{Op: factory.OpStoryRevise, Item: st.ID, Evidence: intake.Normal(args.Why), Story: &st})
+			if err != nil {
+				return nil, fmt.Errorf("refused by the hub: %w", err)
+			}
+			return outcome(place, result.ID, st.Member, result.Warning), nil
 		},
 	}
 }

@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -110,15 +111,25 @@ func Compose(texts []Text) (string, error) {
 	return body, nil
 }
 
-func Outcome(s *factory.State, id string) (string, string, []string) {
+type Result struct {
+	State, Station, Inbox string
+	Revision              int
+	Findings              []string
+}
+
+func Outcome(s *factory.State, id string) Result {
 	it, err := frame.ItemOf(s, id, time.Now(), nil)
 	if err != nil {
-		return "", "", nil
+		return Result{}
 	}
-	var findings []string
-	if raw := s.Items[id]; raw != nil && raw.Returned != nil {
+	out := Result{State: it.State, Station: it.Station}
+	raw := s.Items[id]
+	if raw != nil {
+		out.Inbox, out.Revision = raw.InboxState(), raw.InboxRevision()
+	}
+	if raw != nil && raw.Returned != nil {
 		for _, f := range raw.Returned.Findings {
-			findings = append(findings, fmt.Sprintf("%s (%s): %s", f.Gate, f.Mode, f.Text))
+			out.Findings = append(out.Findings, fmt.Sprintf("%s (%s): %s", f.Gate, f.Mode, f.Text))
 		}
 	}
 	gates := slices.Clone(it.Gates)
@@ -134,10 +145,74 @@ func Outcome(s *factory.State, id string) (string, string, []string) {
 		seen[g.Seq] = true
 		for _, f := range g.Findings {
 			line := fmt.Sprintf("%s (%s, %s): %s", g.Gate, g.Mode, g.Result, f.Text)
-			if !slices.Contains(findings, line) {
-				findings = append(findings, line)
+			if !slices.Contains(out.Findings, line) {
+				out.Findings = append(out.Findings, line)
 			}
 		}
 	}
-	return it.State, it.Station, findings
+	return out
+}
+
+func MayRevise(s *factory.State, principal string) error {
+	pr, ok := s.Authority[principal]
+	switch {
+	case !ok || !pr.Person:
+		return fmt.Errorf("principal %q is not a person: revising a story is a person's act", principal)
+	case !slices.ContainsFunc(factory.ReviserRoles, func(r string) bool { return slices.Contains(pr.Roles, r) }):
+		return fmt.Errorf("principal %q lacks role intake or operator, which revising a story needs", principal)
+	}
+	return nil
+}
+
+func Frozen(it *factory.Item) error {
+	switch {
+	case it == nil || it.Kind != factory.StoryKind:
+		return errors.New("no story by that id in this factory's ledger")
+	case it.InInbox():
+		return nil
+	case it.Finished() != "":
+		return fmt.Errorf("story %s is %s: %s", it.ID, it.Finished(), Superseding(it.ID))
+	}
+	return fmt.Errorf("story %s is placed at %s: %s", it.ID, it.Station, Superseding(it.ID))
+}
+
+func Superseding(id string) string {
+	return "acceptance is frozen once placed; raise the change as a new story (create_story or the new-story form), then the owner cancels this one with satelle story cancel " +
+		id + " --superseded-by NEW"
+}
+
+func Current(s *factory.State, it *factory.Item) factory.StoryFile {
+	var shape kernel.Shape
+	if k, _ := s.Policy.Shape(factory.StoryKind); k != nil {
+		shape = *k
+	}
+	return s.RaisedStory(it, shape)
+}
+
+func SectionText(st factory.StoryFile, heading string) string {
+	return st.Sections[kernel.SectionField(heading)]
+}
+
+type Revision struct {
+	Seq                      uint64
+	Number                   int
+	Op, At, Actor, Host, Why string
+}
+
+func Revisions(s *factory.State, id string) []Revision {
+	var out []Revision
+	for _, e := range s.ItemEvents(id) {
+		var ev struct {
+			Why      string `json:"why"`
+			Revision int    `json:"revision"`
+		}
+		switch e.Operation {
+		case "story.new":
+			out = append(out, Revision{Seq: e.Sequence, Number: 1, Op: e.Operation, At: e.At, Actor: e.Actor, Host: e.Host, Why: "raised"})
+		case factory.OpStoryRevise:
+			_ = json.Unmarshal([]byte(e.Evidence), &ev)
+			out = append(out, Revision{Seq: e.Sequence, Number: ev.Revision, Op: e.Operation, At: e.At, Actor: e.Actor, Host: e.Host, Why: ev.Why})
+		}
+	}
+	return out
 }

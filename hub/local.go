@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-var LocalOps = []string{"story.new", "request.answer"}
+var LocalOps = []string{"story.new", factory.OpStoryRevise, "request.answer"}
 
 type Caller struct {
 	Principal string

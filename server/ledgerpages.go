@@ -139,7 +139,7 @@ func (p *factoryPages) verifyNow(w http.ResponseWriter, r *http.Request, slug st
 	p.events(w, r, slug, s, "", chain, http.StatusOK)
 }
 
-func (p *factoryPages) item(w http.ResponseWriter, slug string, s *factory.State, id string) {
+func (p *factoryPages) item(w http.ResponseWriter, slug string, s *factory.State, id, principal string, b auth.Browser) {
 	it, err := frame.ItemOf(s, id, time.Now(), nil)
 	if errors.Is(err, frame.ErrNoItem) {
 		http.Error(w, "no item "+id+" in this factory's ledger", http.StatusNotFound)
@@ -150,7 +150,9 @@ func (p *factoryPages) item(w http.ResponseWriter, slug string, s *factory.State
 		return
 	}
 	seq, head := ledger.Head(s.Events)
-	web.ItemPage(w, http.StatusOK, web.ItemOf(slug, it, seq, head))
+	v := web.ItemOf(slug, it, seq, head)
+	v.Inbox = p.inbox(slug, s, id, principal, b)
+	web.ItemPage(w, http.StatusOK, v)
 }
 
 func (p *factoryPages) itemText(w http.ResponseWriter, s *factory.State, id, field string) {
@@ -285,7 +287,7 @@ func storyPage(page string) (string, string, bool) {
 		return "", "", false
 	}
 	id, sub, _ := strings.Cut(rest, "/")
-	if sub != "" && sub != "events" && sub != "body" && sub != "intent" {
+	if sub != "" && sub != "events" && sub != "body" && sub != "intent" && sub != "revise" {
 		return "", "", false
 	}
 	return id, sub, true

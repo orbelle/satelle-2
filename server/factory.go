@@ -293,8 +293,10 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 			p.itemEvents(w, r, slug, s, id)
 		case sub == "body" || sub == "intent":
 			p.itemText(w, s, id, sub)
+		case sub == "revise":
+			p.revise(w, r, slug, s, principal, browser, id)
 		default:
-			p.item(w, slug, s, id)
+			p.item(w, slug, s, id, principal, browser)
 		}
 	}
 }
