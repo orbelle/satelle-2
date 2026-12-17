@@ -103,7 +103,6 @@ func hookCommand(args []string) (err error) {
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
-		return nil
 	}
 	if len(out) > 0 {
 		fmt.Printf("%s\n", out)

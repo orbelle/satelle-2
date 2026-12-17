@@ -77,12 +77,15 @@ Setup
                                                    git identity names (git config user.name; the OS user when unset),
                                                    its init event recording who ran it (run_by); never a second
                                                    ledger, never an agent as owner. principals: grants each
-                                                   [principals] entry, as the owner. policy: the first apply of the
-                                                   control branch's tip. member NAME: a checkout at ROOT/NAME whose
-                                                   origin matches is recorded (worktrees ROOT/NAME-wt, created), a
-                                                   missing one cloned at its main (no prompt: GIT_TERMINAL_PROMPT=0,
-                                                   ssh BatchMode; never into a non-empty directory; --no-clone maps
-                                                   only); an entry pointing elsewhere is kept. ROOT defaults to the
+                                                   [principals] entry of the applied policy (before the first apply,
+                                                   of the control branch's tip once its substrate validates), as the
+                                                   owner; a table that does not validate grants nothing. policy: the
+                                                   first apply of the control branch's tip. member NAME: a checkout at
+                                                   ROOT/NAME whose origin matches is recorded (worktrees ROOT/NAME-wt,
+                                                   created), a missing one cloned at its main, again when its entry's
+                                                   checkout is gone (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode;
+                                                   never into a non-empty directory; --no-clone maps only); an entry
+                                                   pointing elsewhere is kept. ROOT defaults to the
                                                    control checkout's parent. harness NAME: satelle install --harness
                                                    for each harness whose CLI is installed. harness files: regenerated
                                                    files that differ from the tracked ones, with the branch-and-pull-

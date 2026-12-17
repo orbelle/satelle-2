@@ -782,13 +782,24 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 
 func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (result, detail string, left []string) {
 	target, wt := filepath.Join(h.root, name), filepath.Join(h.root, name+"-wt")
-	if entry := h.local.Members[name]; entry.Checkout != "" {
-		if sameDir(entry.Checkout, target) {
-			return resultAlready, fmt.Sprintf("members.local.toml has checkout %s", entry.Checkout), nil
-		}
-		return resultAlready, fmt.Sprintf("members.local.toml points at %s, not %s; left as it is (satelle factory doctor checks it)", entry.Checkout, target), nil
-	}
 	add := fmt.Sprintf("satelle member add %s --checkout PATH --worktrees PATH", name)
+	if entry := h.local.Members[name]; entry.Checkout != "" {
+		_, statErr := os.Stat(entry.Checkout)
+		switch {
+		case statErr == nil && sameDir(entry.Checkout, target):
+			return resultAlready, fmt.Sprintf("members.local.toml has checkout %s", entry.Checkout), nil
+		case statErr == nil:
+			return resultAlready, fmt.Sprintf("members.local.toml points at %s, not %s; left as it is (satelle factory doctor checks it)", entry.Checkout, target), nil
+		case !errors.Is(statErr, os.ErrNotExist):
+			return resultFailed, statErr.Error(), nil
+		case !samePlace(entry.Checkout, target):
+			return resultPerson, fmt.Sprintf("members.local.toml points at %s, which does not exist on this host; setup re-clones only %s, so it leaves an entry pointing elsewhere alone", entry.Checkout, target),
+				[]string{fmt.Sprintf("git clone %s %s   (or %s)", cmp.Or(m.Origin, "ORIGIN"), entry.Checkout, add)}
+		}
+		if entry.Worktrees != "" {
+			wt = entry.Worktrees
+		}
+	}
 	if m.Origin == "" {
 		return resultPerson, "the policy declares no origin, so setup cannot place it", []string{add}
 	}
@@ -832,6 +843,10 @@ func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (res
 	}
 	h.local.Members[name] = struct{ Checkout, Worktrees string }{top, root}
 	return resultDone, fmt.Sprintf("%s checkout %s, worktrees under %s (created) (%s)", how, top, root, path), nil
+}
+
+func samePlace(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b) || filepath.Base(a) == filepath.Base(b) && sameDir(filepath.Dir(a), filepath.Dir(b))
 }
 
 func isTopLevel(dir string) bool {

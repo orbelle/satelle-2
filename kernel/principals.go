@@ -50,7 +50,7 @@ func (p Process) Roles() []string {
 	return out
 }
 
-func (p Process) diagnosePrincipals() Diagnostics {
+func (p Process) DiagnosePrincipals() Diagnostics {
 	var out Diagnostics
 	known := p.Roles()
 	for _, name := range names(p.Principals) {

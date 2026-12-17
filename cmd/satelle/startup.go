@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -23,10 +24,14 @@ func startupFail(check, subject, detail string, blocks bool) startupCheck {
 	return startupCheck{hostCheck: fail(check, subject, detail, setupRepair), blocksServe: blocks}
 }
 
+func unreadableLocal(check, file string, err error) startupCheck {
+	return startupCheck{hostCheck: fail(check, file, err.Error(), fmt.Sprintf("correct %s, or move it aside, then %s", file, setupRepair)), blocksServe: true}
+}
+
 func startupChecks(control, runtime string) []startupCheck {
 	hubSettings, hubErr := policy.LoadHubSettings(control)
 	if hubErr != nil {
-		return []startupCheck{startupFail("hub", ".satelle/hub.local.toml", hubErr.Error(), true)}
+		return []startupCheck{unreadableLocal("hub", ".satelle/hub.local.toml", hubErr)}
 	}
 	state, _, err := replica.Peek(runtime)
 	switch {
@@ -47,7 +52,7 @@ func startupChecks(control, runtime string) []startupCheck {
 	var out []startupCheck
 	members, membersErr := policy.LoadMemberPaths(control)
 	if membersErr != nil {
-		out = append(out, startupFail("member", ".satelle/members.local.toml", membersErr.Error(), true))
+		out = append(out, unreadableLocal("member", ".satelle/members.local.toml", membersErr))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Members)) {
 		if name == "self" || membersErr != nil {
@@ -100,4 +105,26 @@ func serveBlockers(control, runtime string) error {
 	}
 	return refused(fmt.Errorf("this host fails start-up checks that would make satelle serve dispatch into a broken host (%s), so serve does not drive; repair: %s, then start satelle serve again",
 		strings.Join(blocking, "; "), setupRepair))
+}
+
+func serveBlockersWithoutLedger(g globals) error {
+	if g.dir != "" {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil
+	}
+	project, err := findProject(cwd)
+	if err != nil || project == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
+		return nil
+	}
+	runtime := filepath.Join(project, "runtime")
+	if _, err := os.Lstat(runtime); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return serveBlockers(filepath.Dir(project), runtime)
 }

@@ -39,7 +39,6 @@ type setupRun struct {
 	clone  bool
 	h      *factoryHost
 	branch string
-	target *policy.Policy
 	failed bool
 	person bool
 	left   []string
@@ -85,10 +84,6 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	r.branch = factory.DefaultBranch
 	if h.decl != nil {
 		r.branch = cmp.Or(h.decl.Members["self"].Main, factory.DefaultBranch)
-	}
-	r.target, _ = policy.Load(h.control, r.branch)
-	if r.target == nil {
-		r.target = h.decl
 	}
 	if r.ledger() {
 		if err := r.reopen(); err != nil {
@@ -207,7 +202,6 @@ func (r *setupRun) firstLedger(s *settings) bool {
 		r.report("ledger", resultFailed, fmt.Sprintf("the substrate at control branch %s does not validate (%s); fix it in a process story: satelle validate --rev %s", r.branch, listNames(errs, 3), r.branch))
 		return false
 	}
-	r.target = p
 	runBy, kind := setupRunner(p, "")
 	owner, source, err := hostOwner(h.control, p, runBy, kind)
 	if err != nil {
@@ -306,15 +300,6 @@ func (r *setupRun) openLedger() (*replica.Store, string, error) {
 }
 
 func (r *setupRun) principals() {
-	if r.target == nil {
-		r.report("principals", resultFailed, "the policy at the control branch cannot be read")
-		return
-	}
-	declared := r.target.Principals
-	if len(declared) == 0 {
-		r.report("principals", resultSkipped, "satelle.toml declares no [principals]; declare each agent principal with its kind and roles in a process story")
-		return
-	}
 	f, actor, err := r.openLedger()
 	if err != nil {
 		r.report("principals", resultFailed, err.Error())
@@ -323,6 +308,16 @@ func (r *setupRun) principals() {
 	state, err := f.Snapshot()
 	if err != nil {
 		r.report("principals", resultFailed, err.Error())
+		return
+	}
+	p, source, problem := r.declaringPolicy(state)
+	if problem != "" {
+		r.report("principals", resultFailed, problem+"; nothing granted")
+		return
+	}
+	declared := p.Principals
+	if len(declared) == 0 {
+		r.report("principals", resultSkipped, fmt.Sprintf("%s declares no [principals]; declare each agent principal with its kind and roles in a process story", source))
 		return
 	}
 	var granted, held, failed []string
@@ -350,7 +345,7 @@ func (r *setupRun) principals() {
 	case len(failed) > 0:
 		r.report("principals", resultFailed, fmt.Sprintf("granting as %s failed for %s; a person with role owner runs satelle factory setup", actor, strings.Join(failed, "; ")))
 	case len(granted) > 0:
-		detail := fmt.Sprintf("granted %s by %s from satelle.toml [principals] at %s", strings.Join(granted, ", "), actor, r.branch)
+		detail := fmt.Sprintf("granted %s by %s from satelle.toml [principals] of %s", strings.Join(granted, ", "), actor, source)
 		if len(held) > 0 {
 			detail += "; already held: " + strings.Join(held, ", ")
 		}
@@ -358,6 +353,36 @@ func (r *setupRun) principals() {
 	default:
 		r.report("principals", resultAlready, fmt.Sprintf("%s hold their declared roles", strings.Join(held, ", ")))
 	}
+}
+
+func (r *setupRun) declaringPolicy(state *factory.State) (*policy.Policy, string, string) {
+	if state.Policy != nil {
+		source := "the applied policy " + short(state.Policy.Revision)
+		p, err := policy.Load(r.h.control, state.Policy.Revision)
+		if err != nil {
+			return nil, source, fmt.Sprintf("%s cannot be read in %s (%v); git fetch origin, then satelle factory setup again", source, r.h.control, err)
+		}
+		return p, source, errorList(source, p.DiagnosePrincipals())
+	}
+	p, ds, err := validationChecks(r.h.control, r.branch, nil, nil)
+	if err != nil || p == nil {
+		return nil, "", fmt.Sprintf("the substrate at control branch %s cannot be read (%v)", r.branch, err)
+	}
+	source := fmt.Sprintf("control branch %s (%s), the policy setup applies first", r.branch, short(p.Revision))
+	return p, source, errorList(source, ds)
+}
+
+func errorList(source string, ds kernel.Diagnostics) string {
+	var errs []string
+	for _, d := range ds {
+		if d.Severity == kernel.SeverityError {
+			errs = append(errs, d.File+":"+d.Location+": "+d.Message)
+		}
+	}
+	if len(errs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s does not validate (%s); correct it in a process story", source, listNames(errs, 3))
 }
 
 func (r *setupRun) applyPolicy() {

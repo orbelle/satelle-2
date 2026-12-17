@@ -773,7 +773,7 @@ func TestFactorySetupMembers(t *testing.T) {
 	elsewhere := string(data) + fmt.Sprintf("\n[members.lib]\ncheckout = %q\nworktrees = %q\n", filepath.Join(f.root, "elsewhere", "lib"), filepath.Join(f.root, "elsewhere", "lib-wt"))
 	writeFile(t, local, elsewhere)
 	out = f.expect(2, checkout, "factory", "setup")
-	if !strings.Contains(out, "member lib: already done: members.local.toml points at "+filepath.Join(f.root, "elsewhere", "lib")) {
+	if !strings.Contains(out, "member lib: needs a person: members.local.toml points at "+filepath.Join(f.root, "elsewhere", "lib")+", which does not exist on this host") {
 		t.Fatalf("entry elsewhere:\n%s", out)
 	}
 	if after, _ := os.ReadFile(local); string(after) != elsewhere {
