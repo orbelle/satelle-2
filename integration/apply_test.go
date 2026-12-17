@@ -226,14 +226,14 @@ func TestApplyNeedsTheMergedMainTip(t *testing.T) {
 	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "base")
 	git(t, repo, "switch", "-q", "-c", "satelle/setup")
 	rev := commit(t, repo, "delivery policy")
-	state := filepath.Join(project, "runtime", "state.json")
-	before, _ := os.ReadFile(state)
+	runtime := filepath.Join(project, "runtime")
+	before := ledgerBytes(t, runtime)
 	for _, ref := range []string{"satelle/setup", "HEAD", rev} {
 		if out := c.expect(2, repo, "policy", "apply", ref); !strings.Contains(out, "not the tip of main") {
 			t.Fatalf("%s: %s", ref, out)
 		}
 	}
-	if after, _ := os.ReadFile(state); string(after) != string(before) {
+	if after := ledgerBytes(t, runtime); string(after) != string(before) {
 		t.Fatal("a refused apply changed the ledger")
 	}
 	git(t, repo, "switch", "-q", "main")
@@ -257,16 +257,16 @@ func TestCandidateCannotMoveTheControlBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := strings.Replace(string(original), "[members.self]\n", "[members.self]\nmain = \"satelle/setup\"\n", 1)
-	state := filepath.Join(project, "runtime", "state.json")
+	runtime := filepath.Join(project, "runtime")
 	refuse := func(when string) {
 		t.Helper()
-		before, _ := os.ReadFile(state)
+		before := ledgerBytes(t, runtime)
 		for _, ref := range []string{"satelle/setup", "HEAD"} {
 			if out := c.expect(2, repo, "policy", "apply", ref); !strings.Contains(out, "control branch") {
 				t.Fatalf("%s, %s: %s", when, ref, out)
 			}
 		}
-		if after, _ := os.ReadFile(state); string(after) != string(before) {
+		if after := ledgerBytes(t, runtime); string(after) != string(before) {
 			t.Fatalf("%s: a refused apply changed the ledger", when)
 		}
 	}
@@ -339,11 +339,11 @@ func TestStorySourceIsRepositoryRelativeWithRelativeDir(t *testing.T) {
 		}
 		// Replaced by a different story with no id: the path still matches.
 		writeFile(t, story, "+++\ntitle = \"second\"\n+++\n")
-		before, _ := os.ReadFile(filepath.Join(runtime, "state.json"))
+		before := ledgerBytes(t, runtime)
 		if out := c.expect(2, repo, order[1]...); !strings.Contains(out, "stories/a.md") {
 			t.Fatalf("%s: %s", name, out)
 		}
-		if after, _ := os.ReadFile(filepath.Join(runtime, "state.json")); string(after) != string(before) {
+		if after := ledgerBytes(t, runtime); string(after) != string(before) {
 			t.Fatalf("%s: a refused intake changed the ledger", name)
 		}
 	}

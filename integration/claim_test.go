@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/pelletier/go-toml/v2"
@@ -113,8 +114,8 @@ func TestHubInitBySignIn(t *testing.T) {
 	commit(t, repo, "satelle")
 	clone := filepath.Join(testutil.TempDir(t), "press")
 	git(t, repo, "clone", "-q", repo, clone)
-	if _, err := os.Stat(filepath.Join(clone, ".satelle", "runtime", "state.json")); !os.IsNotExist(err) {
-		t.Fatalf("the fresh clone holds a local ledger: %v", err)
+	if held, err := factory.HasLedger(filepath.Join(clone, ".satelle", "runtime")); err != nil || held {
+		t.Fatalf("the fresh clone holds a local ledger: %v %v", held, err)
 	}
 	d := startDevHubOn(t, testutil.TempDir(t), owner)
 	base := d.ts.URL
