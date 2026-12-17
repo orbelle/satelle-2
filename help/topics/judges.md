@@ -20,8 +20,9 @@ Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclas
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
 introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
-From round two the prompt includes the last findings and rework diff. Satelle
-moves unchanged findings into a new story; if nothing remains the gate passes.
+From round two the prompt includes the last findings and rework diff. Unchanged
+findings are deferred; if nothing else remains the gate passes. A rejected story returns with them; a passed one
+raises one follow-up per finding once it lands (satelle help workflows).
 
 Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {prompt_file},
 {session} (a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}.
@@ -80,6 +81,27 @@ own policy generates and its other settings are unchanged; otherwise the wait na
 rule. For Claude,
 Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle
 binary. Omit those flags from launch or use --settings {settings} for the applied settings.
+
+Risk assessment (gate kind assess, at a workflow's start station). Once a raised story passes its shape gate it
+waits in the inbox, assessing, until a cold read-only judge rates it: the first legal entry of the gate's roster of a
+family other than every performer family the workflow can dispatch and other than the raising agent's. Its prompt
+holds the assess skill, the story and its criteria, the member's constitution and the paths of the story section
+the skill's front matter names (paths = "Files likely touched"); it runs in a clean checkout of the member's main at
+a recorded base. The skill's front matter declares levels (ascending) and factors. Reply on stdout with:
+
+    RISK high rewrites the ledger chain
+    blast-radius high every factory's ledger
+    validation normal integration tests replay the chain
+    FINDING split the chain migration from the reader change
+
+The kernel records risk.assessed. No RISK line, an undeclared level or factor, a missing factor or text that does
+not parse is the highest level, named as a workflow failure; quota or a failed launch is a wait, as for any judge.
+The workflow's [risk.levels.LEVEL] says what follows: at_raise = "return" returns the story to the inbox with the
+findings (satelle story revise sends a revision to be assessed again), "proceed" places it, and selection raises the
+effective risk. An approval gate whose skill declares the same levels asks its reviewer for a first line
+RISK LEVEL REASON; that level decides over the one at raise, and at_approval = "andon" (request = a policy of mode
+approval) opens an Andon request for the exact revision and waits for a person's answer. satelle show ITEM and
+satelle status list each assessment.
 
 FORMAT: [rosters] in agents.toml; the gate names roster, skill, panel and combine.
 

@@ -99,7 +99,7 @@ func Schema(t testing.TB) string {
 	run := func(sql string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		conn, err := pgx.Connect(ctx, server)
+		conn, err := connect(ctx, server)
 		if err != nil {
 			return err
 		}
@@ -263,3 +263,24 @@ func stderr(err error) string {
 	}
 	return ""
 }
+
+func connect(ctx context.Context, server string) (*pgx.Conn, error) {
+	var err error
+	for attempt := 1; attempt <= connectAttempts; attempt++ {
+		var conn *pgx.Conn
+		if conn, err = pgx.Connect(ctx, server); err == nil {
+			return conn, nil
+		}
+		if attempt == connectAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
+		}
+	}
+	return nil, err
+}
+
+const connectAttempts = 5

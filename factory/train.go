@@ -625,6 +625,9 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			}
 			s.record("satelle", OpAdvance, sid, next, mustJSON(map[string]any{
 				"revision": t.Revision, "approved": t.Revisions[sid], "candidate": it.ID, "policy": s.Policy.Revision}))
+			if err := s.raiseFollowUps(story, t.Revision); err != nil {
+				return err
+			}
 		}
 		t.Landed = t.Revision
 		if err := s.advance(it, flow, t.Revision, s.Policy.Revision); err != nil {
