@@ -67,8 +67,8 @@ func TestFindLegacy(t *testing.T) {
 	}
 }
 
-// fakeSatelle puts a satelle on PATH that prints version.
-func fakeSatelle(t *testing.T, version string) string {
+// satelleOnPath puts a satelle on PATH that prints version.
+func satelleOnPath(t *testing.T, version string) string {
 	t.Helper()
 	bin := t.TempDir()
 	path := filepath.Join(bin, "satelle")
@@ -94,7 +94,7 @@ func TestBinaryCheck(t *testing.T) {
 	p.Members = map[string]kernel.Member{"self": {Commands: map[string]string{"validate": "satelle validate --rev HEAD", "test": "go test ./..."}}}
 	h := &factoryHost{control: control, decl: p}
 
-	old := fakeSatelle(t, "satelle 1.42.0")
+	old := satelleOnPath(t, "satelle 1.42.0")
 	c := h.binaryCheck()
 	if c.Check != "binary" || c.Status != statusWarn || !strings.Contains(c.Detail, old) || !strings.Contains(c.Detail, "Satelle 1.x") ||
 		!strings.Contains(c.Detail, "harness hooks") || !strings.Contains(c.Detail, "members.self.commands.validate") || strings.Contains(c.Detail, "commands.test") ||
@@ -112,7 +112,7 @@ func TestBinaryCheck(t *testing.T) {
 	if c := h.binaryCheck(); c.Status != statusWarn || strings.Contains(c.Detail, "harness hooks") || !strings.Contains(c.Detail, "check gates") {
 		t.Fatalf("pinned hooks: %+v", c)
 	}
-	fakeSatelle(t, "satelle 2.3.0 (schema 3)")
+	satelleOnPath(t, "satelle 2.3.0 (schema 3)")
 	if c := h.binaryCheck(); c.Status != statusPass {
 		t.Fatalf("Satelle 2 on PATH: %+v", c)
 	}
