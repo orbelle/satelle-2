@@ -279,6 +279,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
+	if f.DriverEpoch != 0 {
+		if err := s.DriverFence(f.DriverEpoch); err != nil {
+			return nil, err
+		}
+	}
 	before := sealedBytes(s)
 	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
 	f.attach(s)

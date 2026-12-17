@@ -117,6 +117,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		}
 	}
 	lines = append(lines, header)
+	if f.Primary != nil {
+		lines = append(lines, f.Primary.Line())
+	}
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
 		if f.Driver.ReloadHold != "" {

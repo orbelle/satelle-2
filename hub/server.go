@@ -279,6 +279,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if DriverLeaseOp(c.Op) || c.DriverEpoch != 0 {
+			if err := s.MayHoldDriverLease(actor); err != nil {
+				respond(403, fmt.Sprintf("%s is the driver's act: %v", driverAct(c), err))
+				return
+			}
+		}
 		if c.DriverCommand() {
 			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
 				respond(status, message)
@@ -480,4 +486,11 @@ func (h Server) admitDriver(ctx context.Context, s *factory.State, actor string,
 
 func placesStory(op string) bool {
 	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark
+}
+
+func driverAct(c Command) string {
+	if DriverLeaseOp(c.Op) {
+		return c.Op
+	}
+	return fmt.Sprintf("%s at driver epoch %d", c.Op, c.DriverEpoch)
 }

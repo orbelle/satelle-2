@@ -74,7 +74,8 @@ type TrainLedger interface {
 // driver stopped at any point is resumed by whichever driver claims the
 // candidate next.
 type Train struct {
-	Ledger TrainLedger
+	Ledger  TrainLedger
+	primary TrainLedger
 	// Actor is the principal the train acts as: satelle on the hub host, a
 	// joined machine's token principal (role driver) elsewhere.
 	Actor string
@@ -117,6 +118,21 @@ func (t *Train) logf(format string, a ...any) {
 	}
 }
 
+func (t *Train) ledger() TrainLedger {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.primary != nil {
+		return t.primary
+	}
+	return t.Ledger
+}
+
+func (t *Train) actAs(l TrainLedger) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.primary = l
+}
+
 func (t *Train) remote() string { return cmp.Or(t.Remote, "origin") }
 
 func (t *Train) lease() time.Duration { return cmp.Or(t.Lease, factory.LeaseSeconds*time.Second) }
@@ -129,7 +145,7 @@ func (t *Train) now() time.Time {
 }
 
 func (t *Train) snapshot() (*factory.State, error) {
-	return t.Ledger.Snapshot()
+	return t.ledger().Snapshot()
 }
 
 func (t *Train) due(at time.Time) {
@@ -178,7 +194,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 				return ctx.Err() // stopped: open no candidate
 			}
 			asked := time.Now()
-			it, err := t.Ledger.OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
+			it, err := t.ledger().OpenTrain(t.Actor, name, member, factory.TrainStep{Step: factory.StepSelect, Stories: stories})
 			switch {
 			case errors.Is(err, factory.ErrTrainLocked) || err != nil && strings.Contains(err.Error(), factory.ErrTrainLocked.Error()):
 				t.logf("train %s/%s: %v", name, member, err)
@@ -226,7 +242,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 			}
 		}
 		asked := time.Now()
-		claimed, err := t.Ledger.ClaimTrain(t.Actor, it.ID)
+		claimed, err := t.ledger().ClaimTrain(t.Actor, it.ID)
 		if err != nil {
 			t.logf("%s: claim: %v", it.ID, err)
 			continue
@@ -397,7 +413,7 @@ func (l *trainLease) granted(asked time.Time) {
 // renew extends the lease at the hub and counts it from when it asked.
 func (l *trainLease) renew() error {
 	asked := time.Now()
-	if _, err := l.t.Ledger.Renew(l.t.Actor, l.id, l.epoch); err != nil {
+	if _, err := l.t.ledger().Renew(l.t.Actor, l.id, l.epoch); err != nil {
 		return err
 	}
 	l.granted(asked)
@@ -459,9 +475,9 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 		if l.ended.Load() {
 			return
 		}
-		if s, err := t.Ledger.Snapshot(); err == nil {
+		if s, err := t.ledger().Snapshot(); err == nil {
 			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
-				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
+				if err := t.ledger().Release(t.Actor, id, epoch); err == nil {
 					t.logf("%s: train lease epoch %d released", id, epoch)
 				} else {
 					t.due(time.UnixMilli(it.Lease.Until))
@@ -548,7 +564,7 @@ func (x *step) commit(st factory.TrainStep) error {
 	if x.lease != nil && (st.Step == factory.StepLanded || st.Step == factory.StepRan) {
 		x.lease.landing.Store(true) // set before asking: a renewal may race the hub's answer
 	}
-	return x.t.Ledger.RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
+	return x.t.ledger().RecordTrain(x.t.Actor, x.it.ID, x.epoch, st)
 }
 
 // unchangedWait reports whether the candidate still waits exactly as it did
@@ -557,7 +573,7 @@ func (x *step) unchangedWait(before *factory.CheckWait) bool {
 	if before == nil {
 		return false
 	}
-	s, err := x.t.Ledger.Snapshot()
+	s, err := x.t.ledger().Snapshot()
 	if err != nil {
 		return false
 	}
@@ -652,7 +668,7 @@ func (x *step) hold(cause, why string, evidence any) (bool, error) {
 	blob := ""
 	if evidence != nil {
 		b, _ := json.Marshal(evidence)
-		blob, _ = x.t.Ledger.PutBlob(b)
+		blob, _ = x.t.ledger().PutBlob(b)
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepHold, Cause: cause, Why: why, Evidence: blob})
 }
@@ -804,13 +820,13 @@ func (x *step) build(dir, base string, stories []string, revisions map[string]st
 // (a gate rejection's own output is found by the ledger).
 func (x *step) extract(story, cause, why string, evidence any, findings []factory.Finding, output string) (bool, error) {
 	b, _ := json.Marshal(evidence)
-	blob, err := x.t.Ledger.PutBlob(b)
+	blob, err := x.t.ledger().PutBlob(b)
 	if err != nil {
 		return false, err
 	}
 	text := ""
 	if output != "" {
-		if text, err = x.t.Ledger.PutBlob([]byte(output)); err != nil {
+		if text, err = x.t.ledger().PutBlob([]byte(output)); err != nil {
 			return false, err
 		}
 	}
@@ -876,7 +892,7 @@ func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.Ledger, x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // gatesKeyed is gates queued under key: a probe keeps one place by it
@@ -1294,7 +1310,7 @@ func (x *step) land() (bool, error) {
 	if after != t.Base {
 		return true, x.record(factory.TrainStep{Step: factory.StepRebuild, Cause: fmt.Sprintf("main moved from %s to %s while landing", short(t.Base), short(after))})
 	}
-	blob, _ := x.t.Ledger.PutBlob([]byte(out))
+	blob, _ := x.t.ledger().PutBlob([]byte(out))
 	why := "the land command left main at the base"
 	if runErr != nil {
 		why = "the land command failed: " + runErr.Error()
@@ -1321,7 +1337,7 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	t := x.it.Train
 	blob := ""
 	if output != "" {
-		blob, _ = x.t.Ledger.PutBlob([]byte(output))
+		blob, _ = x.t.ledger().PutBlob([]byte(output))
 	}
 	why := "main is at " + short(tip)
 	if repaired {
@@ -1360,7 +1376,7 @@ func (x *step) postLand() (bool, error) {
 	if x.ctx.Err() != nil {
 		return false, x.ctx.Err()
 	}
-	blob, err := x.t.Ledger.PutBlob([]byte(out))
+	blob, err := x.t.ledger().PutBlob([]byte(out))
 	if err != nil {
 		return x.wait("evidence", fmt.Sprintf("the output of the post-land command %s cannot be stored: %v", x.st.Command, err))
 	}
@@ -1418,7 +1434,7 @@ func (t *Train) overdue(it *factory.Item) {
 		t.due(bound)
 		return
 	}
-	held, err := t.Ledger.HoldOverdueUpgrade(t.Actor, it.ID)
+	held, err := t.ledger().HoldOverdueUpgrade(t.Actor, it.ID)
 	switch {
 	case err != nil:
 		t.logf("%s: the overdue upgrade to %.12s: %v", it.ID, u.Digest, err)
@@ -1591,7 +1607,7 @@ func (t *Train) recordCleaned(id string) {
 	if t.Ledger == nil {
 		return
 	}
-	if err := t.Ledger.TrainCleaned(t.Actor, id); err != nil {
+	if err := t.ledger().TrainCleaned(t.Actor, id); err != nil {
 		t.logf("%s: train.cleaned not recorded: %v", id, err)
 		t.mu.Lock()
 		delete(t.cleaned, id)

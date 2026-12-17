@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 2
+const CommandSet = 3
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -115,8 +115,11 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 }
 
 func (c Command) needs() int {
-	if c.DriverCommand() || c.Selection != "" {
+	if DriverLeaseOp(c.Op) || c.DriverEpoch != 0 {
 		return CommandSet
+	}
+	if c.DriverCommand() || c.Selection != "" {
+		return 2
 	}
 	return 1
 }
