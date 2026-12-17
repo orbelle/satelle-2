@@ -153,7 +153,7 @@ func (t *Train) Sweep(ctx context.Context) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Policy.Workflows)) {
 		flow := s.Policy.Workflows[name]
-		if !factory.IsTrain(flow) {
+		if !factory.IsTrain(flow) || s.Pending != nil {
 			continue
 		}
 		for _, member := range t.waitingMembers(s, flow) {
@@ -255,12 +255,13 @@ func (t *Train) candidate(s *factory.State, workflow, member string) *factory.It
 	return nil
 }
 
-// waitingMembers are the members with an item at flow's select station.
+// waitingMembers are the members with an item at flow's select station
+// (on the selected workflow, when the rule names one).
 func (t *Train) waitingMembers(s *factory.State, flow kernel.Flow) []string {
 	sel := factory.TrainSelection(flow)
 	seen := map[string]bool{}
 	for _, it := range s.Items {
-		if it.Station == sel.Station && (sel.Kind == "" || it.Kind == sel.Kind) && it.Station != "" && !it.Done && !it.Cancelled {
+		if factory.Selects(sel, it) && !it.Done && !it.Cancelled {
 			seen[it.Member] = true
 		}
 	}
@@ -281,7 +282,7 @@ func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]s
 	}
 	var ready []waiting
 	for _, it := range s.Items {
-		if it.Station != sel.Station || it.Member != member || sel.Kind != "" && it.Kind != sel.Kind ||
+		if !factory.Selects(sel, it) || it.Member != member ||
 			it.Done || it.Cancelled || it.Hold != nil || it.Lease != nil || it.Git == nil || it.Git.Pushed == "" || carried[it.ID] != "" {
 			continue
 		}

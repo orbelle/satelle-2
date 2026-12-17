@@ -109,6 +109,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
+	if f.Pending != nil {
+		lines = append(lines, f.Pending.Lines(width)...)
+	}
 	lines = append(lines, agentsLines(f.Agents)...)
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)

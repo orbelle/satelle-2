@@ -104,7 +104,8 @@ type State struct {
 	Events     []Event
 	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
 	// until the first satelle policy apply.
-	Policy *AppliedPolicy `json:",omitempty"`
+	Policy  *AppliedPolicy `json:",omitempty"`
+	Pending *PendingApply  `json:",omitempty"`
 	// Integrity binds everything beside the events (items and their fields,
 	// authority, policy, configuration) to the chain head: sha256 of the
 	// head hash and the snapshot without its events and this field. A

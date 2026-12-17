@@ -169,6 +169,20 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 	}
 }
 
+// AC6 (sto_b609940b): help release documents select.workflow and its
+// example rule names workflow delivery.
+func TestReleaseTopicDocumentsSelectWorkflow(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no release topic")
+	}
+	for _, want := range []string{`select = { kind = "story", workflow = "delivery", station = "approved"`, "select.workflow", "ambiguous"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help release lacks %q", want)
+		}
+	}
+}
+
 // AC6 (x02 B7): help stories and help commands document story close and
 // story cancel, and cancel is no longer listed as a later stage.
 func TestHelpDocumentsCloseAndCancel(t *testing.T) {
