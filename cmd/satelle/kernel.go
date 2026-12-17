@@ -224,7 +224,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json] | satelle story tag ITEM [--add TAG...] [--rm TAG...] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story import-1x FILE --member M [--dry-run] [--allow-unverified] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json] | satelle story tag ITEM [--add TAG...] [--rm TAG...] | satelle story confirm ITEM | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story import-1x FILE --member M [--dry-run] [--allow-unverified] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -261,6 +261,8 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyList(args[1:], g)
 	case "tag":
 		return storyTag(args[1:], g)
+	case "confirm":
+		return storyConfirm(ctx, args[1:], g)
 	case "archive":
 		return storyArchive(args[1:], g)
 	case "export":

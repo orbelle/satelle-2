@@ -39,7 +39,7 @@ func TestTUIReadsStatusFrame(t *testing.T) {
 	}
 	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='First'\n+++\n", "story", "new", "-"))
 	c.run(root, true, "+++\ntitle='Landed'\norigin='bootstrap'\nstate='done'\nrevision='abc1234'\n+++\n", "story", "new", "-")
-	c.expect(0, root, "principal", "add", "other", "--kind", "agent", "--roles", "intake")
+	c.expect(0, root, "principal", "add", "other", "--kind", "agent", "--roles", "intake,operator")
 	other := strings.TrimSpace(c.run(root, true, "+++\ntitle='Second'\n+++\n", "-actor", "other", "story", "new", "-"))
 	writeFile(t, filepath.Join(project, "satelle.toml"), "name='applied'\n[members.self]\n")
 	writeFile(t, filepath.Join(project, "workflows", "demo.toml"), `name="demo"

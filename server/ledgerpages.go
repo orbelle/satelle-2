@@ -292,7 +292,7 @@ func storyPage(page string) (string, string, bool) {
 		return "", "", false
 	}
 	id, sub, _ := strings.Cut(rest, "/")
-	if sub != "" && sub != "events" && sub != "body" && sub != "intent" && sub != "revise" {
+	if sub != "" && sub != "events" && sub != "body" && sub != "intent" && sub != "revise" && sub != "confirm" {
 		return "", "", false
 	}
 	return id, sub, true

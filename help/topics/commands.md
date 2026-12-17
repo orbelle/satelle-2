@@ -523,6 +523,9 @@ Read
                                                    open story's tags (one story.tag event naming what was added
                                                    and removed); a tag the story shape refuses, a done or
                                                    cancelled story, or an agent session's lease is refused
+    satelle story confirm ITEM                     role operator or orchestrator, outside a lease: confirms an
+                                                   unconfirmed story (story.confirm naming who) and queues it;
+                                                   role intake only, a lease, or a confirmed story is refused
     satelle priority set (--tag TAG | --story ITEM) LEVEL
                                                    role orchestrator or operator, outside a lease: LEVEL urgent,
                                                    high or low on every story carrying TAG (one priority.set

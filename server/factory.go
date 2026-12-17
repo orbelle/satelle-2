@@ -295,6 +295,8 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 			p.itemText(w, s, id, sub)
 		case sub == "revise":
 			p.revise(w, r, slug, s, principal, browser, id)
+		case sub == "confirm":
+			p.confirm(w, r, slug, s, principal, browser, id)
 		default:
 			p.item(w, slug, s, id, principal, browser)
 		}

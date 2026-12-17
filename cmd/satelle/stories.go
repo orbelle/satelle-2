@@ -134,6 +134,13 @@ func storyList(args []string, g globals) error {
 		}
 		return w.Flush()
 	}
+	if q.State == frame.Unconfirmed {
+		fmt.Fprintln(w, "ID\tRAISED BY\tRAISED\tCATEGORY\tTAGS\tTITLE")
+		for _, r := range rows {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.RaisedBy), dash(r.Raised), dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Title)
+		}
+		return w.Flush()
+	}
 	fmt.Fprintln(w, "ID\tSTATE\tSTATION\tCATEGORY\tTAGS\tACS\tTITLE")
 	for _, r := range rows {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", r.ID, r.State, dash(r.Station), dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Criteria, r.Title)

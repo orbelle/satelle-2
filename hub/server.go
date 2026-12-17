@@ -479,5 +479,5 @@ func (h Server) admitDriver(ctx context.Context, s *factory.State, actor string,
 }
 
 func placesStory(op string) bool {
-	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark
+	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark || op == factory.OpStoryConfirm
 }

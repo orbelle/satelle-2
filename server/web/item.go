@@ -155,9 +155,19 @@ type RevisionRow struct {
 	Op, At, Actor, Host, Why string
 }
 
+type ConfirmForm struct {
+	Action, CSRF string
+}
+
+func ConfirmPath(slug, id string) string { return ItemPath(slug, id) + "/confirm" }
+
 type InboxView struct {
 	State            string
 	Revision         int
+	RaisedBy         string
+	RaisedAt         string
+	Confirm          *ConfirmForm
+	ConfirmNote      string
 	Reason           string
 	Findings         []string
 	FindingsRevision int
@@ -228,7 +238,8 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 <tbody>
 <tr><th>Inbox state</th><td>{{.State}}</td></tr>
 <tr><th>Current revision</th><td>{{.Revision}}</td></tr>
-{{if .Reason}}<tr><th>Why</th><td>{{.Reason}}</td></tr>
+{{if .RaisedBy}}<tr><th>Raised by</th><td>{{.RaisedBy}} at {{.RaisedAt}}</td></tr>
+{{end}}{{if .Reason}}<tr><th>Why</th><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table>
 {{if .Findings}}<h3>Findings on revision {{.FindingsRevision}}</h3>
@@ -242,7 +253,14 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{range .Revisions}}<tr><td>{{.Number}}</td><td>#{{.Seq}} {{.Op}}</td><td>{{or .At "-"}}</td><td>{{.Actor}}</td><td>{{or .Host "-"}}</td><td>{{or .Why "-"}}</td></tr>
 {{end}}</tbody>
 </table>
-{{if .Message}}<p>{{.Message}}</p>
+{{if .ConfirmNote}}<p>{{.ConfirmNote}}</p>
+{{end}}{{if .Message}}<p>{{.Message}}</p>
+{{end}}{{with .Confirm}}<h3>Confirm</h3>
+<p>This story waits unconfirmed: no driver claims it until a principal with role operator or orchestrator confirms it.</p>
+<form method="post" action="{{.Action}}" class="confirm">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Confirm</button>
+</form>
 {{end}}{{with .Revise}}<h3>Revise</h3>
 <form method="post" action="{{.Action}}" class="story">
 {{template "storyinputs" .}}</form>
@@ -340,7 +358,7 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 
 func ItemPage(w http.ResponseWriter, status int, v ItemView) {
 	csp := assets.CSP
-	if v.Inbox != nil && v.Inbox.Revise != nil {
+	if v.Inbox != nil && (v.Inbox.Revise != nil || v.Inbox.Confirm != nil) {
 		csp += "; form-action 'self'"
 	}
 	headers(w, csp)

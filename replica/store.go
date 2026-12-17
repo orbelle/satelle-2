@@ -536,6 +536,11 @@ func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, err
 	return r.Item, err
 }
 
+func (s *Store) ConfirmStory(actor, id string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryConfirm, Item: id})
+	return r.Result, err
+}
+
 func (s *Store) SetTagPriority(actor, tag, level string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpPrioritySet, Tag: tag, Level: level})
 	return err

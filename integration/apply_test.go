@@ -126,7 +126,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	if out := c.expect(2, repo, "policy", "apply", "main"); !strings.Contains(out, `agent "claude" lacks role "developer"`) {
 		t.Fatalf("an empty hub passed as a preview: %s", out)
 	}
-	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
+	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake,operator")
 	c.expect(2, repo, "-actor", "claude", "policy", "apply", "main")
 	if code, out, errOut := c.exec(repo, "", []string{"SATELLE_ITEM=sto_00000000"}, "policy", "apply", "main"); code != 2 {
 		t.Fatalf("applied under a lease: %d %s %s", code, out, errOut)
