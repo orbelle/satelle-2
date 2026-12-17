@@ -321,6 +321,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Factory:    f,
 		Auth:       authn,
 		Grants:     store,
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
@@ -423,6 +424,8 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
+	mux.HandleFunc(auth.InvitePath, signIn.Invite)
+	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil
