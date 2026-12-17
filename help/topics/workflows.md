@@ -55,6 +55,15 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
       (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
       (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
+    [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
+      flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
+      default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
+      principals only: an agent's satelle story new at or above the limit raises nothing, exits 2 naming the limit
+      and the count, records flow.deferred (the file's path and content digest) and leaves the file unchanged. A
+      person, story new --superseding ID (an open story it replaces) and a story an open story names in its
+      dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
+      satelle status (and --json, flow) shows the open count against the limit and the deferred files still
+      waiting, oldest first; story new FILE raises one once the count is below the limit.
 
     Forge pull requests: when a land action's push brings an open pull request's head commit to main, the forge
     (GitHub, for one) marks that pull request merged by the account whose credential pushed. To keep a person's
@@ -121,6 +130,24 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     it in use with the item it serves. validate errors on a backup that is undeclared, the agent itself or
     named twice, and on a spend other than "paid".
 
+    Back to the primary: a cooling agent is offered no work until its reset or cooldown passes. Then, when a
+    station (or a review roster) wants it, the driver runs its probe = [argv] once, if it declares one (a
+    cheap command, no placeholders, run in the control checkout, 2m at most; exit 0 means available): exit 0
+    records agent.recovered (by probe) and the agent is selected as before; any other end records
+    agent.unavailable with role probe (the cause read as a launch's: SATELLE-WAIT, exit 75, a program that
+    cannot run or the unavailable output patterns, else the cause it cooled under) and it cools again with
+    its cooldown doubled. Either way the probe's output is a blob named by the event, and a probe runs at
+    most once per cooling period per agent: a station that wants the agent while its probe runs waits for
+    the outcome before it selects, and a probe stopped with the driver records nothing, so it runs again.
+    The cooling that must pass is the longest one recorded, as status shows it. Without a probe its next
+    real launch is the test: its session binding, its satelle done, or its verdict as a reviewer, records
+    agent.recovered (by launch); only agent.recovered ends a recovery, and one recorded on another host
+    does not end a host-scoped cooling. agent.recovered ends the doubling. Every selection tries the
+    primary first, so the next station or round goes back to it; a session running on a backup is never
+    interrupted. status --json (agents) and tui show each agent, one per line, as available (recovering
+    while its probe or next launch is due), cooling until T (cause), or backup for X with the items it
+    serves. validate errors on a probe whose first element is empty.
+
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
 
@@ -145,6 +172,7 @@ family = "anthropic"
 launch = ["claude", "-p", "{prompt}"]
 
 backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
+probe = ["claude", "-p", "Answer ok."]   # run once its cooling passes; exit 0 returns to writer
 
 [agents.writer.unavailable]       # output that means the service, not the work, failed; cooling after it
 output = ["(?i)usage limit reached", "(?i)oauth token has expired|please run /login"]
@@ -234,6 +262,18 @@ calls exec with its original argv and environment. The process ID stays the same
 children: the new build adopts each handed-over session (renews its lease, supervises and reaps it), records itself
 in .satelle/runtime/driver.json and resumes sweeping. If exec fails, serve logs it and keeps supervising them.
 
+A binary reload is an upgrade guarded from outside the binary. Before exec serve writes
+.satelle/runtime/driver-upgrade.json (from and to digests, the previous build satelle.prev beside the executable,
+the candidate whose install step recorded the to digest, and a deadline: now plus [driver] health, default 2m;
+health = "90s" sets it). The new build must complete three sweeps that reach the hub by the deadline: ticks at
+which the hub is unreachable do not count and the deadline moves by the outage; then it records driver.upgraded and
+removes the file. Otherwise it exits with status 75, and the user unit's watchdog (WatchdogSec, pinged once per
+completed sweep) kills a build that stops sweeping; the unit's guard script then restores satelle.prev at the next
+service start without running the new build, and the restored serve records driver.rolled-back and does not try
+that build again until the executable's content changes. A re-execution due while the hub is unreachable, or while
+this build's own window is open, waits. Without the unit (docs/RUN.md) serve warns at reload that rollback is best
+effort and satelle doctor reports it. satelle help release (SETTLE ON THE UPGRADE, INSTALL CONTRACT).
+
 POLICY APPLY AND ITEMS IN FLIGHT
 
 A judge or approval station reviews only a presentation made under the applied policy. A story whose presentation
@@ -278,10 +318,12 @@ before the next writer or review; a station with gates and a return but no posit
 approval included); a workflow whose name, kind, prefix or version is missing; a station command rejected by the
 harness-rule generator (shell chaining/substitution or on the never-list); a launch or launcher placeholder that
 launcher does not expand; any station type this build cannot perform (below); a [driver] reload trigger other
-than binary or policy (or one listed twice), a malformed restart, a member that is not declared. With hub grants: an agent station
+than binary or policy (or one listed twice), a malformed restart, a member that is not declared, a health that is
+not a positive duration; a station settle other than "upgrade", settle on a station that is not a post-land run
+station, or settle = "upgrade" while [driver] reload lacks "binary". With hub grants: an agent station
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
-no-process-route, no-andon, no-constitution and long-constitution (satelle help constitution); an unreachable station;
+no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
 [driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)

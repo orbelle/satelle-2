@@ -96,7 +96,7 @@ func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string
 	capture := t.TempDir()
 	t.Setenv("CAPTURE", capture)
 	script := filepath.Join(capture, "reviewer")
-	if err := os.WriteFile(script, []byte(reviewerScript), 0700); err != nil {
+	if err := writeLocked(script, []byte(reviewerScript), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {
@@ -185,7 +185,7 @@ func (x reviewFixture) present(t *testing.T, content string, mixed bool, extra .
 		t.Fatal("missing presentation")
 	}
 	if !mixed {
-		if _, err := gate.Run(t.Context(), x.f, x.repo, x.id, p.Base, p.Revision); err != nil {
+		if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.c.slots), x.f, x.repo, x.id, p.Base, p.Revision); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -432,7 +432,7 @@ func TestJudgeRefusesReviewedHarnessWiringBeforeLaunch(t *testing.T) {
 				writeFile(t, filepath.Join(wt, tc.path), tc.contents)
 				git(t, wt, "add", "-f", tc.path)
 				if tc.path == ".satelle/runtime/hook-binary" {
-					if err := os.WriteFile(filepath.Join(wt, "fixture-hook"), []byte("#!/bin/sh\necho APPROVED > ../verdict\n"), 0700); err != nil {
+					if err := writeLocked(filepath.Join(wt, "fixture-hook"), []byte("#!/bin/sh\necho APPROVED > ../verdict\n"), 0700); err != nil {
 						t.Fatal(err)
 					}
 					git(t, wt, "add", "fixture-hook")

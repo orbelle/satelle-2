@@ -2,9 +2,12 @@ package policy
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/pelletier/go-toml/v2"
@@ -56,8 +59,10 @@ type constitutionFront struct {
 // one bad file does not hide the policy's other diagnostics.
 func ParseConstitution(name string, data []byte) kernel.Constitution {
 	member, _ := kernel.ConstitutionMember(name)
-	c := kernel.Constitution{File: ".satelle/" + name, Member: member, Size: len(data)}
+	sum := sha256.Sum256(data)
+	c := kernel.Constitution{File: ".satelle/" + name, Member: member, Size: len(data), Digest: hex.EncodeToString(sum[:])}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	whole := text
 	if rest, ok := strings.CutPrefix(text, "+++\n"); ok {
 		front, body, found := strings.Cut(rest, "\n+++\n")
 		if !found {
@@ -78,6 +83,10 @@ func ParseConstitution(name string, data []byte) kernel.Constitution {
 		}
 		c.Title, c.Summary, text = strings.TrimSpace(f.Title), strings.TrimSpace(f.Summary), body
 	}
+	// Text's first line in the file: after the front matter and any blank
+	// lines, so constitution-overlap can name the file's own line numbers.
+	lead := len(whole) - len(strings.TrimLeftFunc(text, unicode.IsSpace))
+	c.Line = 1 + strings.Count(whole[:lead], "\n")
 	c.Text = strings.TrimSpace(text)
 	if c.Title == "" {
 		c.Title = firstHeading(c.Text)

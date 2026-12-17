@@ -128,7 +128,15 @@ satelle tui shows "no workflows" and the recorded sessions. satelle doctor repor
 **init creates a factory; factory setup adds a host to one.** satelle init is only for a new factory: it starts a new
 ledger owned by the person running it. A clone of an existing factory's control repository (satelle.toml tracked,
 runtime/ ignored and so absent) is a new host for that factory, never a second ledger: there init refuses, changes
-nothing and names satelle login URL (or hub join) and satelle factory setup. satelle factory setup prepares the host
+nothing and names both paths: satelle login URL (or hub join) and satelle factory setup to join the existing hub, or
+satelle init --first-ledger on the factory's first host. A factory whose substrate was tracked before any ledger existed
+(moved from Satelle 1.x, or authored on a branch) gets its first ledger from satelle init --first-ledger: the factory
+satelle.toml names, the caller as owner, from the valid substrate at HEAD, writing only runtime/ and no tracked file,
+then printing the principal grants the policy's stations and approval gates need, satelle policy apply and satelle
+factory setup. It refuses where the factory already has a ledger or hub (runtime/ in this checkout or the main worktree,
+hub.local.toml, hub = in satelle.toml). A Satelle 1.x .satelle/ (satelle.toml with [workflows], [hook], [board] or
+[repo] and no name) is recognised, not mistaken for a new host: init and factory setup refuse it (exit 2), factory
+doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove. satelle factory setup prepares the host
 and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
 (--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
 applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
@@ -185,13 +193,28 @@ Appendix G gives a full transcript. In outline, for "make changes here planned, 
 
 ## 5. Repository layout
 
-The control repo's .satelle/ holds satelle.toml (name, hub, mode, members, commands, jidoka, packs), agents.toml
+The control repo's .satelle/ holds satelle.toml (name, hub, mode, members, commands, jidoka, packs, flow), agents.toml
 (harnesses, families, rosters, backups, selection rules), gates.toml, requests.toml, constitution.md (and members/<member>/constitution.md, 22.2), principles/, workflows/ and skills/, all
 tracked TOML or Markdown; members.local.toml and hub.local.toml are machine-local and runtime/ holds the replica,
 leases, outbox, blobs, context and logs (on the hub host, the ledger). A member carries only .satelle/factory.toml
 (factory and hub) and the harness shims: no workflows, skills or ledger. Hooks find the factory from SATELLE_HUB
 (set by the driver), else factory.toml via git rev-parse --git-common-dir; else the session is unleased and only
 recorded. Stories are Markdown with TOML front matter. Appendix A gives every file.
+
+**The limit on open work** is the factory's own recorded policy, not a habit of whichever agent orchestrates:
+satelle.toml's `[flow] open_limit = N` (a positive integer; validate errors at flow.open_limit on zero, a negative
+or a non-integer value, and a policy with no `[flow]` table, or no key, has no limit: the kernel holds no default).
+**Open** is every story neither done nor cancelled, parked and held stories included. The limit applies only to
+**agent principals** raising a story with `satelle story new` while the open count of the applied policy's ledger
+is at or above N: the story is not raised, the command exits 2 naming the limit and the count, and the kernel
+records `flow.deferred` (the file's repository path, the digest of its content, the count and the limit) and
+writes no story file. A person, an agent raising with `--superseding ID` (an open story it replaces) and an agent
+raising a story that an open story names in its dependencies (its `## Depends on` section or a `Depends on:`
+line, by the file's path or name, with or without .md) are raised as with no limit, and so are the kernel's own
+follow-ups. `satelle status` and `status --json` (`flow`) show the open count against the limit and the deferred
+files still waiting (no story raised from that path or with that content since), oldest first; once stories are
+done or cancelled below the limit, `satelle story new FILE` raises one. Only the applied policy counts: editing
+satelle.toml changes nothing until it is applied.
 
 ## 6. Workflows, stations and gates
 
@@ -1769,7 +1792,8 @@ Status: designed (story n of docs/stories-web/), kept (already in Satelle 2), la
 
 Appendix L lists every command. Groups: setup (init, install, member, pack, validate, doctor, factory doctor and setup, help, policy apply, principal add;
 init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
-driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
+driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent, an agent's story new subject to the
+limit on open work, 5; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
 (open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
 (17.3). satelle story import-1x (the owner) imports 1.x stories into the factory once (17.4.7). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
@@ -2231,7 +2255,9 @@ and satelle-2-factory has none.
    interactive one). Both apply: a member's adds to the factory's and cannot drop it. A single-repository factory has
    only the first. Format: Markdown with TOML front matter (title, summary). validate errors on a file that is not
    regular, on members/<name>/ naming an undeclared member and on a file above 8 KB, and advises no-constitution (a
-   policy with workflows and no factory constitution) and long-constitution (above 4 KB: it is in every prompt).
+   policy with workflows and no factory constitution), long-constitution (above 4 KB: it is in every prompt) and
+   constitution-overlap (a member's bullet or sentence, normalised and at least 40 characters, that repeats the
+   factory's or another member's: a session would receive it twice, or the copies drift).
 4. **How it reaches every session.** From the applied revision only (git show, 9.2), never the working tree, so an
    unapplied edit is inert.
    - Driver-launched sessions: the prompt carries it first, then the member's (8.2).

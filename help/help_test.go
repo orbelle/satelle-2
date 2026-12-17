@@ -169,6 +169,20 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 	}
 }
 
+// AC6 (sto_b609940b): help release documents select.workflow and its
+// example rule names workflow delivery.
+func TestReleaseTopicDocumentsSelectWorkflow(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no release topic")
+	}
+	for _, want := range []string{`select = { kind = "story", workflow = "delivery", station = "approved"`, "select.workflow", "ambiguous"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Errorf("help release lacks %q", want)
+		}
+	}
+}
+
 // AC6 (x02 B7): help stories and help commands document story close and
 // story cancel, and cancel is no longer listed as a later stage.
 func TestHelpDocumentsCloseAndCancel(t *testing.T) {
@@ -572,6 +586,37 @@ func TestObservationLogIsSpecified(t *testing.T) {
 	} {
 		for _, want := range c.wants {
 			if !strings.Contains(c.body, flat(want)) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+	}
+}
+
+// sto_a1782106 AC6: docs/SPEC.md, satelle help workflows and docs/RUN.md
+// each state the [flow] open_limit key, what counts as open and who the
+// limit applies to; the kernel's own default is none (asserted in
+// policy/flow_test.go and factory/flow_test.go).
+func TestOpenLimitIsDocumented(t *testing.T) {
+	topic, ok := Lookup("workflows")
+	if !ok {
+		t.Fatal("no workflows topic")
+	}
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	for where, body := range map[string]string{
+		"docs/SPEC.md":   read("../docs/SPEC.md"),
+		"docs/RUN.md":    read("../docs/RUN.md"),
+		"help workflows": topic.Body,
+	} {
+		body = flat(body)
+		for _, want := range []string{"[flow]", "open_limit", "neither done nor cancelled", "parked", "agent principals", "flow.deferred", "no default"} {
+			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks %q", where, want)
 			}
 		}

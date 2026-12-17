@@ -71,6 +71,10 @@ func (p Process) declarations() Diagnostics {
 	if p.Jidoka.Repeat < 0 || p.Jidoka.Refusals < 0 {
 		out = append(out, diagnostic(repoFile, "jidoka", "jidoka limits must not be negative", "repeat faults cannot be counted", "set repeat and refusals to zero or a positive count"))
 	}
+	if p.Flow != nil && p.Flow.OpenLimit != nil && *p.Flow.OpenLimit <= 0 {
+		out = append(out, diagnostic(repoFile, "flow.open_limit", fmt.Sprintf("flow.open_limit must be a positive integer, not %d", *p.Flow.OpenLimit),
+			"the limit on open work is ambiguous", "set open_limit to a positive count of open stories, or remove the key for no limit"))
+	}
 	if _, err := ParseWindow(p.Jidoka.Window); err != nil {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
@@ -361,6 +365,13 @@ func (p Process) diagnoseDriverReload() Diagnostics {
 	if d.Restart != "" && !d.ReloadsOn(ReloadPolicy) {
 		out = append(out, warning(repoFile, "driver.restart", "restart is set but reload does not list policy",
 			"changing restart never re-executes satelle serve", "add \"policy\" to [driver] reload, or remove restart"))
+	}
+	if d.Health != "" {
+		if h, err := time.ParseDuration(d.Health); err != nil || h <= 0 {
+			out = append(out, diagnostic(repoFile, "driver.health", fmt.Sprintf("health %q is not a positive duration", d.Health),
+				"a reloaded satelle serve has no health window to prove itself in",
+				"use a Go duration such as 2m or 90s, or leave health unset for the default "+DefaultHealth.String()))
+		}
 	}
 	if d.Member != "" {
 		if _, ok := p.Members[d.Member]; !ok {

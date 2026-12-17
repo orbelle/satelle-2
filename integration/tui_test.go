@@ -19,6 +19,7 @@ import (
 )
 
 func TestTUIReadsStatusFrame(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	git(t, root, "init", "-q", "-b", "main")
@@ -125,6 +126,7 @@ done={terminal=true}
 // stories with +N more, count parked stories instead of listing them, and
 // status --json carries each parked story's reason.
 func TestStatusCapsQueueAndCountsParked(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	git(t, root, "init", "-q", "-b", "main")

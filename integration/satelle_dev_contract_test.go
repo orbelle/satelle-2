@@ -27,6 +27,7 @@ func deps(t *testing.T, root, pkg string) []string {
 // no server package. The fields-only intake check both binaries run lives
 // in package intake.
 func TestBinaryImportBoundary(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	dev := deps(t, root, "./cmd/satelle-dev")
 	sawIntake := false
@@ -61,6 +62,7 @@ func TestBinaryImportBoundary(t *testing.T) {
 // builds or pushes it (TestNoImageWorkflow). The root Dockerfile is pinned by
 // TestNoFlyConfigInRepo.
 func TestSatelleDevImageContract(t *testing.T) {
+	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "satelle-dev.Dockerfile"))
 	if err != nil {

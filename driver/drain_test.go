@@ -48,6 +48,9 @@ func TestDrainWaitsForTheTrainPassInFlight(t *testing.T) {
 	d.Drain()
 	served := make(chan error, 1)
 	go func() { served <- d.Serve(ctx, 10*time.Millisecond) }()
+	// A fixed window, not a poll: the assertion is that serve does NOT
+	// return while the pass runs, which no condition can signal. It spans
+	// twenty of serve's 10ms sweeps.
 	time.Sleep(200 * time.Millisecond)
 	select {
 	case err := <-served:
