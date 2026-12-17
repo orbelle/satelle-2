@@ -115,8 +115,10 @@ func ParseImprovementReply(raw []byte) (ImprovementReply, error) {
 }
 
 type ImprovementReport struct {
-	Agent, Family, Output string
-	Reply                 ImprovementReply
+	Agent  string           `json:"agent"`
+	Family string           `json:"family,omitempty"`
+	Output string           `json:"output,omitempty"`
+	Reply  ImprovementReply `json:"reply"`
 }
 
 type ImprovementOutcome struct {
@@ -128,7 +130,11 @@ type ImprovementOutcome struct {
 }
 
 type ImprovementFailure struct {
-	Agent, Family, Cause, Reason, Output string
+	Agent  string `json:"agent"`
+	Family string `json:"family,omitempty"`
+	Cause  string `json:"cause"`
+	Reason string `json:"reason,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 func (s *State) storyDone(it *Item) {
