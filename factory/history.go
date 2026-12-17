@@ -420,7 +420,7 @@ func Held(header *State, stubs []Stub, index []IndexRow, bodies []Event, pinned 
 
 func held(header *State, stubs []Stub, digests map[string]string, index []IndexRow, bodies []Event, pinned []uint64) *State {
 	r := *header
-	r.Events, r.obsDir = nil, ""
+	r.Events, r.obs = nil, nil
 	r.Items = make(map[string]*Item, len(header.Items)+len(stubs))
 	for id, it := range header.Items {
 		r.Items[id] = it

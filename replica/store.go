@@ -590,3 +590,24 @@ func Peek(dir string) (state *factory.State, principal string, err error) {
 	}
 	return v.state, v.Principal, nil
 }
+
+func (s *Store) Joined() bool { return s.remote != nil }
+
+func (s *Store) ObserveReport(ctx context.Context, item string) (*hub.ObserveReport, error) {
+	if s.Local != nil {
+		st, err := s.Local.Snapshot()
+		if err != nil {
+			return nil, err
+		}
+		return hub.ReportObservations(st, item)
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	rep, err := c.Observations(ctx, item)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	return rep, nil
+}

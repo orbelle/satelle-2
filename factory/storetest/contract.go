@@ -109,6 +109,8 @@ func load(t *testing.T, store factory.LedgerStore) *factory.State {
 // Contract runs the store contract (story 17 AC4) and the factory's retry
 // on a stale head (AC3) against h's stores.
 func Contract(t *testing.T, h Harness) {
+	t.Run("observation log", func(t *testing.T) { ObservationLog(t, h) })
+
 	t.Run("empty store has no head", func(t *testing.T) {
 		if _, _, err := h.New(t).LoadHead(); err == nil {
 			t.Fatal("an empty store loaded a head")
@@ -442,6 +444,90 @@ func Contract(t *testing.T, h Harness) {
 			}
 		}
 	})
+}
+
+func ObservationLog(t *testing.T, h Harness) {
+	store := h.New(t)
+	genesis(t, store)
+	log := factory.ObservationLogOf(store)
+	if log == nil {
+		t.Fatalf("%s keeps no observation log", h.Name)
+	}
+	if n, hash, err := log.ObservationTail(); err != nil || n != 0 || hash != "" {
+		t.Fatalf("an empty log's tail: %d %q %v", n, hash, err)
+	}
+	line := func(id, op, subject string) factory.ObsLine {
+		return factory.ObsLine{ID: id, At: "2026-12-18T09:00:00Z", Actor: "satelle", Host: "storetest", Session: "s1", Op: op,
+			Subject: subject, Epoch: 2, Evidence: json.RawMessage(`{"harness":"claude","note":"<a> & b"}`)}
+	}
+	for _, l := range []factory.ObsLine{line("obs_1", factory.OpHookRun, "a"), line("obs_2", factory.OpWouldRefuse, "b"), line("obs_3", factory.OpSessionSeen, "s1")} {
+		if ok, err := log.AppendObservation(l, factory.ObsMatch{}, nil); err != nil || !ok {
+			t.Fatalf("append %s: %v %v", l.ID, ok, err)
+		}
+	}
+	dup := func(o factory.ObsLine) bool { return o.Op == factory.OpSessionSeen && o.Session == "s1" }
+	if ok, err := log.AppendObservation(line("obs_4", factory.OpSessionSeen, "s1"), factory.ObsMatch{Ops: []string{factory.OpSessionSeen}}, dup); err != nil || ok {
+		t.Fatalf("a duplicate session.seen was appended: %v %v", ok, err)
+	}
+	all, err := factory.ScanAll(log, factory.ObsMatch{})
+	if err != nil || len(all) != 3 {
+		t.Fatalf("lines: %+v %v", all, err)
+	}
+	prev := ""
+	for i, o := range all {
+		b, err := o.Canonical()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.N != uint64(i+1) || o.Prev != prev || o.Hash != factory.ObsLineHash(b) || o.Epoch != 2 || string(o.Evidence) != `{"harness":"claude","note":"\u003ca\u003e \u0026 b"}` {
+			t.Fatalf("line %d: %+v", i+1, o)
+		}
+		prev = o.Hash
+	}
+	if n, hash, err := log.ObservationTail(); err != nil || n != 3 || hash != all[2].Hash {
+		t.Fatalf("tail %d %s %v", n, hash, err)
+	}
+	for _, c := range []struct {
+		m    factory.ObsMatch
+		want []string
+	}{
+		{factory.ObsMatch{Ops: []string{factory.OpWouldRefuse, factory.OpSessionSeen}}, []string{"obs_2", "obs_3"}},
+		{factory.ObsMatch{ID: "obs_1"}, []string{"obs_1"}},
+		{factory.ObsMatch{After: 1}, []string{"obs_2", "obs_3"}},
+		{factory.ObsMatch{After: 1, Ops: []string{factory.OpHookRun}}, nil},
+	} {
+		got, err := factory.ScanAll(log, c.m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, o := range got {
+			ids = append(ids, o.ID)
+		}
+		if fmt.Sprint(ids) != fmt.Sprint(c.want) {
+			t.Fatalf("scan %+v: %v, want %v", c.m, ids, c.want)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := log.AppendObservation(line(fmt.Sprintf("obs_c%d", i), factory.OpHookRun, "c"), factory.ObsMatch{}, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	all, err = factory.ScanAll(log, factory.ObsMatch{})
+	if err != nil || len(all) != 11 {
+		t.Fatalf("after concurrent appends: %d lines %v", len(all), err)
+	}
+	for i := 1; i < len(all); i++ {
+		if all[i].N != uint64(i+1) || all[i].Prev != all[i-1].Hash {
+			t.Fatalf("concurrent appends broke the chain at line %d", i+1)
+		}
+	}
 }
 
 // racing is a store whose first moves commits are preceded by another

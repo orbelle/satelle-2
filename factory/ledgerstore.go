@@ -297,8 +297,8 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if result != nil && !errors.As(result, &stop) {
 		return nil, result
 	}
-	if s.obsDir != "" {
-		anchorObservations(s, s.obsDir) // in this transaction (SPEC 7)
+	if s.obs != nil {
+		anchorObservations(s, s.obs)
 	}
 	if err := validateState(s); err != nil {
 		return nil, err

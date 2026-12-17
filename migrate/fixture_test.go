@@ -109,6 +109,7 @@ case "$1" in
 version) echo "satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z)" ;;
 ledger) cat "`+root+`/status-$(basename "$PWD").json" 2>/dev/null || echo '[]' ;;
 story) cat "`+root+`/stories.json" 2>/dev/null || echo '[]' ;;
+init) [ "$2" = "--print" ] && [ "$3" = ".satelle/workflows/default.toml" ] && printf 'name = "default"\n' && exit 0; exit 1 ;;
 *) exit 1 ;;
 esac
 `)
@@ -196,6 +197,34 @@ func (f *fixture) repo(dir, name string, files map[string]string) {
 	runGit(f.t, dir, "config", "remote.origin.pushurl", bare)
 	runGit(f.t, dir, "push", "-q", "origin", "main")
 	runGit(f.t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+}
+
+func (f *fixture) commit(dir string, files map[string]string, gone ...string) {
+	f.t.Helper()
+	for rel, body := range files {
+		writeFile(f.t, filepath.Join(dir, rel), body)
+	}
+	for _, rel := range gone {
+		runGit(f.t, dir, "rm", "-q", "--", rel)
+	}
+	runGit(f.t, dir, "add", "-A")
+	runGit(f.t, dir, "commit", "-q", "-m", "1.x change")
+	runGit(f.t, dir, "push", "-q", "origin", "main")
+	runGit(f.t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+}
+
+const packedSkill = "---\nname: factory-build\ntype: skill\n---\n\nBuild the factory.\n"
+
+func packRecordFor(path, body string) string {
+	return fmt.Sprintf("[[pack]]\n  ref = \"wsp_1/factory\"\n  name = \"factory\"\n  version = \"1.0.0\"\n  skills = [\"factory-build\"]\n\n  [[pack.file]]\n    path = %q\n    sha256 = \"%x\"\n", path, sha256.Sum256([]byte(body)))
+}
+
+func (f *fixture) packShipped() {
+	f.t.Helper()
+	f.commit(f.control, map[string]string{
+		".satelle/skills/factory-build/SKILL.md": packedSkill,
+		".satelle/packs.toml":                    packRecordFor("factory-build/SKILL.md", packedSkill),
+	}, ".satelle/skills/factory-build.md", ".satelle/queues/release-app.toml", ".satelle/repos/app/workflows/delivery.toml")
 }
 
 func tree(t *testing.T, roots ...string) map[string]string {

@@ -61,7 +61,11 @@ func validateCommand(args []string) error {
 		return errors.New("no .satelle project found")
 	}
 	if *asJSON {
-		return printValidateJSON(repo, *rev, auth, ledgerState)
+		evidence, runtime, err := promotionEvidence(repo, project, ledgerState)
+		if err != nil {
+			return err
+		}
+		return printValidateJSON(repo, *rev, auth, ledgerState, runtime, evidence)
 	}
 	p, ds, err := policy.Validate(repo, *rev, auth)
 	shown, accepted := printAdvisories(ds.Warnings(), ledgerState)
@@ -76,13 +80,15 @@ func validateCommand(args []string) error {
 	// ledger (SPEC 10.2); policy apply runs the same check inside its
 	// transaction. A story or check worktree has no ledger of its own: the
 	// evidence is the control repository's.
-	evidence := ledgerState
-	if evidence == nil {
-		if evidence, err = controlLedger(repo); err != nil {
-			return err
-		}
+	evidence, runtime, err := promotionEvidence(repo, project, ledgerState)
+	if err != nil {
+		return err
 	}
-	if ds := factory.CheckHookPromotion(evidence, p.Process); len(ds) != 0 {
+	ds, unavailable := hookPromotion(runtime, evidence, p.Process)
+	if unavailable != "" {
+		fmt.Println(unavailable)
+	}
+	if len(ds) != 0 {
 		return fmt.Errorf("%w: %w", errAgentStopped, ds)
 	}
 	for _, d := range localDiagnostics(repo, p) {
@@ -104,11 +110,18 @@ func validateCommand(args []string) error {
 	return nil
 }
 
+func promotionEvidence(repo, project string, ledger *factory.State) (*factory.State, string, error) {
+	if ledger != nil {
+		return ledger, filepath.Join(project, "runtime"), nil
+	}
+	return controlLedger(repo)
+}
+
 // controlLedger reads the factory ledger for a checkout that has none of its
 // own: a story worktree's pointer names its factory, and a detached check
 // worktree (gate.Detached) shares the control repository's git directory.
 // No ledger found is nil, not an error.
-func controlLedger(repo string) (*factory.State, error) {
+func controlLedger(repo string) (*factory.State, string, error) {
 	var candidates []string
 	if ptr, _, ok := worktree.ReadPointer(repo); ok {
 		candidates = append(candidates, filepath.Join(ptr.Project, "runtime"))
@@ -122,13 +135,13 @@ func controlLedger(repo string) (*factory.State, error) {
 		}
 		state, err := replica.Snapshot(dir)
 		if err == nil {
-			return state, nil
+			return state, dir, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // localDiagnostics checks this machine's members.local.toml against the
@@ -299,7 +312,12 @@ func permissionMode(argv []string) string {
 // not accepted, the hook promotion evidence in ledger, and the claude harness
 // files' drift. p is nil when the policy has errors; err is set only when rev
 // cannot be read at all. It writes nothing.
-func validationChecks(repo, rev string, auth kernel.Authority, ledger *factory.State) (p *policy.Policy, ds kernel.Diagnostics, err error) {
+func validationChecks(repo, rev string, auth kernel.Authority, ledger *factory.State) (*policy.Policy, kernel.Diagnostics, error) {
+	p, ds, _, err := validationChecksWith(repo, rev, auth, ledger, "", ledger)
+	return p, ds, err
+}
+
+func validationChecksWith(repo, rev string, auth kernel.Authority, ledger *factory.State, runtime string, evidence *factory.State) (p *policy.Policy, ds kernel.Diagnostics, unavailable string, err error) {
 	p, ds, err = policy.Validate(repo, rev, auth)
 	var isAccepted func(string) bool
 	if ledger != nil {
@@ -310,16 +328,17 @@ func validationChecks(repo, rev string, auth kernel.Authority, ledger *factory.S
 		var d kernel.Diagnostic
 		switch {
 		case ds.HasErrors():
-			return nil, ds, nil
+			return nil, ds, "", nil
 		case errors.As(err, &d):
-			return nil, append(ds, d), nil
+			return nil, append(ds, d), "", nil
 		}
-		return nil, ds, err
+		return nil, ds, "", err
 	}
-	ds = append(ds, factory.CheckHookPromotion(ledger, p.Process)...)
+	promotion, unavailable := hookPromotion(runtime, evidence, p.Process)
+	ds = append(ds, promotion...)
 	if err := validateHarness(repo, rev, p); err != nil {
 		ds = append(ds, kernel.Diagnostic{Severity: kernel.SeverityError, File: hook.SettingsFile, Location: "file", Message: err.Error(),
 			Consequence: "satelle validate and policy apply refuse this revision", Suggestion: harnessFix + " in a process story"})
 	}
-	return p, ds, nil
+	return p, ds, unavailable, nil
 }
