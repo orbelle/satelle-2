@@ -76,13 +76,8 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 	if len(ds.Warnings()) != 0 {
 		t.Fatalf("jidoka-delivery + kaikaku + andon advisories: %v", ds.Warnings())
 	}
-	// D2: jidoka-delivery's plan (outputs, tree-less agent) and pr (a rebase
-	// that opens a pull request with command = "pr") are unbuilt in this build
-	// and must be reported as errors by validate.
-	if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), `station "plan" declares outputs`) ||
-		!strings.Contains(errs.Error(), `agent station "plan" declares no worktree`) ||
-		!strings.Contains(errs.Error(), `action "rebase" at station "pr" runs no command`) {
-		t.Fatalf("expected only unbuilt delivery station errors: %v", errs)
+	if errs := ds.Errors(); len(errs) != 0 {
+		t.Fatalf("jidoka-delivery + kaikaku + andon errors: %v", errs)
 	}
 	code := together.Workflows["delivery"].Stations["code"]
 	if !slices.Contains(code.Scope.Deny, ".satelle/**") || !slices.Equal(propose.Scope.Write, []string{".satelle/**", ".claude/settings.json"}) {
@@ -152,9 +147,6 @@ func TestEmbeddedExamples(t *testing.T) {
 			}
 			// Neither example installs Kaikaku (and its constitution) or Andon; every gated station
 			// returns, so no-return-path never appears out of the box.
-			// D2: jidoka-delivery includes stations not yet built (plan, pr),
-			// which validate reports as errors; release-train's actions are
-			// built (S22) and it validates clean.
 			ds := p.Diagnose(auth)
 			if warnings := ds.Warnings(); len(warnings) != 3 || strings.Contains(warnings.Error(), "no-return-path") {
 				t.Fatal(ds)
@@ -164,12 +156,8 @@ func TestEmbeddedExamples(t *testing.T) {
 					t.Fatalf("missing %q in %v", code, ds.Warnings())
 				}
 			}
-			if name == "jidoka-delivery" {
-				if errs := ds.Errors(); len(errs) != 3 || !strings.Contains(errs.Error(), "satelle attach") || !strings.Contains(errs.Error(), `action "rebase"`) {
-					t.Fatalf("expected unbuilt plan/pr errors: %v", errs)
-				}
-			} else if errs := ds.Errors(); len(errs) != 0 {
-				t.Fatalf("release-train does not validate clean: %v", errs)
+			if errs := ds.Errors(); len(errs) != 0 {
+				t.Fatalf("%s does not validate clean: %v", name, errs)
 			}
 			// Scripts run as shipped: no placeholder is left to fill.
 			scripts, _ := fs.Glob(dir, "scripts/*")

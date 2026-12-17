@@ -19,7 +19,7 @@ Reference packs embedded as examples in this repository (none can be installed w
 
     kaikaku           change -> review -> apply: the substrate workflow (validates clean; satelle help kaikaku)
     andon             request policies and the screener (validates clean; satelle help andon)
-    jidoka-delivery   backlog -> plan -> code -> unit -> pr -> approval (plan and pr are not built yet; validate errors)
+    jidoka-delivery   backlog -> code -> unit -> update -> approval (validates clean; plan and pr are not built yet, so it has neither)
     release-train     approved stories -> one candidate -> integration -> fast-forward land (validates clean; satelle help release)
 
 Planned (not embedded in this build): starter (code -> approval -> done).
@@ -27,9 +27,9 @@ Planned (not embedded in this build): starter (code -> approval -> done).
 FORMAT (pack.toml)
 
     name = "jidoka-delivery"
-    version = "1.0.0"
+    version = "2.0.0"
     requires = ["kaikaku"]
-    files = ["workflows/delivery.toml", "gates.toml", "skills/plan.md", "skills/coder.md", "skills/code-review.md"]
+    files = ["workflows/delivery.toml", "gates.toml", "skills/coder.md", "skills/code-review.md"]
     [[questions]]
     key = "test"
     prompt = "Command that runs the unit tests"
@@ -42,10 +42,12 @@ DIAGNOSTICS
 
 A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
 leaves no-process-route, no-andon and no-constitution; add kaikaku and andon (or write their files) to clear them
-(kaikaku ships a constitution.md template). In this build,
-jidoka-delivery's plan (outputs and tree-less agent) and pr (action = "rebase" with command = "pr", which opens
-a pull request) stations fail satelle validate because they are not built yet; release-train's actions (select,
-merge, isolate, land) are built and satelle serve performs them, so it validates clean.
+(kaikaku ships a constitution.md template). Every embedded pack validates clean on the binary that embeds it,
+alone and as satelle migrate repo writes it. jidoka-delivery uses only built station forms: the code station
+identifies the change and a test for each criterion itself (a plan station needs outputs and a tree-less agent,
+which need satelle attach), and its update station merges main into the story branch (action = "rebase" with no
+command: opening a pull request is not built). release-train's actions (select, merge, isolate, land) are built
+and satelle serve performs them.
 
 WHERE MEMBER COMMANDS GO: a pack's satelle.toml shows commands under members.self, which is right for one repository.
 In a factory, stories sit on a member of their own: declare the commands (test, vet, pr, ...) under that member,
@@ -57,5 +59,5 @@ applied policy's scripts as {scripts} (shell-quoted) or SATELLE_SCRIPTS: a priva
 applied revision, so it works from a member checkout without .satelle/ and on any joined machine.
 
 STATUS IN THIS BUILD: satelle pack list, show and add are not built yet (stage 16). Write runnable process files
-by hand from the examples in satelle help start, workflows, gates, judges, kaikaku and andon (omitting the unbuilt
-plan and pr stations); satelle validate checks them the same way.
+by hand from the examples in satelle help start, workflows, gates, judges, kaikaku and andon; satelle validate
+checks them the same way.
