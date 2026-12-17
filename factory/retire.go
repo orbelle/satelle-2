@@ -107,6 +107,8 @@ func InitOnly(s *State) error {
 	return nil
 }
 
+var ErrBlankHoldsBlobs = errors.New("the hub's ledger holds blobs")
+
 func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
 	run := func() error {
 		s, err := f.Snapshot()
@@ -116,8 +118,10 @@ func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
 		if err := InitOnly(s); err != nil {
 			return err
 		}
-		if entries, err := os.ReadDir(filepath.Join(f.Dir, "blobs")); err == nil && len(entries) != 0 {
-			return errors.New("the hub's ledger holds blobs")
+		if held, err := f.HoldsBlobs(); err != nil {
+			return err
+		} else if held {
+			return ErrBlankHoldsBlobs
 		}
 		return swap(s)
 	}

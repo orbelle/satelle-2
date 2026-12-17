@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
@@ -566,7 +567,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	}
 	c, cancel := ctx()
 	defer cancel()
-	err = s.commit(c, id, genesis, expected, events, body, state, nil)
+	err = s.commit(c, id, genesis, expected, events, body, state, nil, nil)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: another append won
 		return factory.ErrStaleHead
@@ -587,7 +588,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	return nil
 }
 
-func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State, first func(pgx.Tx) error) error {
+func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State, first, then func(pgx.Tx) error) error {
 	tx, err := s.db.pool.Begin(c)
 	if err != nil {
 		return err
@@ -676,6 +677,11 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	if err != nil {
 		return err
 	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(c)
 }
 
@@ -695,7 +701,7 @@ func nameOf(s *factory.State, events []factory.Event) string {
 
 var ErrArchived = errors.New("ledgerpg: the factory is archived")
 
-func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State) error {
+func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State, blobs []blobstore.Blob) error {
 	id, err := s.ready()
 	if err != nil {
 		return err
@@ -727,6 +733,13 @@ func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State) error {
 		if head != blank {
 			return factory.ErrStaleHead
 		}
+		var held bool
+		if err := tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM hub_blobs WHERE factory = $1)`, id).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return fmt.Errorf("factory %s: %w", id, factory.ErrBlankHoldsBlobs)
+		}
 		tag, err := tx.Exec(c, `UPDATE hub_factories SET archived = true WHERE factory = $1 AND NOT archived`, id)
 		if err != nil {
 			return err
@@ -736,8 +749,20 @@ func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State) error {
 		}
 		return nil
 	}
-	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive)
-	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) {
+	index := func(tx pgx.Tx) error {
+		for _, b := range blobs {
+			if !blobstore.Valid(b.Digest) {
+				return blobstore.ErrInvalid
+			}
+			if _, err := tx.Exec(c, `INSERT INTO hub_blobs (factory, sha256, size) VALUES ($1, $2, $3) ON CONFLICT (factory, sha256) DO NOTHING`,
+				next, blobstore.Hex(b.Digest), b.Size); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive, index)
+	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) || errors.Is(err, factory.ErrBlankHoldsBlobs) || errors.Is(err, blobstore.ErrInvalid) {
 		return err
 	}
 	if err != nil {

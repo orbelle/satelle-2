@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/blobstore"
+	"github.com/orbelle/satelle/v2/blobstore/s3store"
+	"github.com/orbelle/satelle/v2/blobstore/s3store/s3fake"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -350,7 +354,7 @@ func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	dir := t.TempDir()
 	stale := *blank
 	stale.Sequence++
-	if err := server.PublishHosted(store, nil, dir, &stale, local.Dir); err == nil {
+	if err := server.PublishHosted(store, nil, dir, nil, &stale, local.Dir); err == nil {
 		t.Fatal("AC2: the swap over a stale blank head was accepted")
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "blobs")); err != nil || len(entries) != 0 {
@@ -359,7 +363,7 @@ func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	if store.ID() != blank.HubID {
 		t.Fatalf("AC2: a failed swap moved the store to %s", store.ID())
 	}
-	if err := server.PublishHosted(store, nil, dir, blank, local.Dir); err != nil {
+	if err := server.PublishHosted(store, nil, dir, nil, blank, local.Dir); err != nil {
 		t.Fatalf("AC2: the retry after a failed swap: %v", err)
 	}
 	if data, err := (&factory.Factory{Dir: dir}).Blob(sum); err != nil || string(data) != "evidence" {
@@ -367,5 +371,113 @@ func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	}
 	if store.ID() == blank.HubID {
 		t.Fatal("AC2: the retry did not swap in the seed")
+	}
+}
+
+func TestAC1AC2ReplaceBlankInPostgresPutsTheSeedsBlobsInTheBucket(t *testing.T) {
+	u := pgtest.Schema(t)
+	bucket := s3fake.New()
+	e := newEnv(t, emptyVolume(t), withDatabase(u, withBucket(bucket)))
+	t.Cleanup(func() { e.srv.Close() })
+	anon, err := hub.AnonymousClient(e.ts.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := anon.Info(t.Context()); err != nil || rep.Info.Ledger != hub.StorePostgres || rep.Info.Blobs != hub.StoreTigris {
+		t.Fatalf("AC1: a Postgres and bucket hub describes its storage as %+v: %v", rep.Info, err)
+	}
+	token, _ := blankHub(t, e)
+	if rep, err := e.client(token).Info(t.Context()); err != nil || rep.Info.State != hub.HubBlank || rep.Info.Blobs != hub.StoreTigris {
+		t.Fatalf("AC1: the blank hub: %+v %v", rep.Info, err)
+	}
+	local, backup := localLedger(t)
+	evidence := []byte("seeded evidence")
+	sum, err := local.PutBlob(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup})
+	if err != nil {
+		t.Fatalf("AC2: replace-blank into Postgres and the bucket: %v\n%s", err, e.logs.String())
+	}
+	if got, ok := bucket.Object(blobstore.Key(sum)); !ok || string(got) != string(evidence) {
+		t.Fatalf("AC2: the bucket holds %q at %s", got, blobstore.Key(sum))
+	}
+	var indexed string
+	query(t, u, `SELECT factory FROM hub_blobs WHERE sha256 = '`+blobstore.Hex(sum)+`'`, &indexed)
+	if indexed != out.Seeded.Hub {
+		t.Fatalf("AC2: hub_blobs indexes the seed's blob under %q, want %s", indexed, out.Seeded.Hub)
+	}
+	if _, err := os.Lstat(filepath.Join(e.data, server.HostedDir, "blobs")); !os.IsNotExist(err) {
+		t.Fatalf("AC2: the seed's blobs were written to the volume: %v", err)
+	}
+	if data, err := e.client(token).Blob(t.Context(), sum); err != nil || string(data) != string(evidence) {
+		t.Fatalf("AC2: the seed's blob from the hub: %q %v", data, err)
+	}
+	if _, err := e.client(token).Command(t.Context(), hub.Command{Op: "replica.diverged", Evidence: sum}); err != nil {
+		t.Fatalf("AC2: a command naming the seed's blob: %v", err)
+	}
+	e.restart(withDatabase(u, withBucket(bucket)))
+	if data, err := e.client(token).Blob(t.Context(), sum); err != nil || string(data) != string(evidence) {
+		t.Fatalf("AC2: the seed's blob after a restart: %q %v", data, err)
+	}
+}
+
+func TestAC2ReplaceBlankRefusedOverABlankHubHoldingBlobsInTheBucket(t *testing.T) {
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u, withBucket(s3fake.New())))
+	t.Cleanup(func() { e.srv.Close() })
+	token, blank := blankHub(t, e)
+	if _, err := e.client(token).PutBlob(t.Context(), []byte("uploaded before the seed")); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := e.client(token).Info(t.Context()); err != nil || rep.Info.State != hub.HubWork || !strings.Contains(rep.Info.Detail, "blobs") {
+		t.Fatalf("AC1: a blank ledger beside indexed blobs reported as %+v: %v", rep.Info, err)
+	}
+	if code, body := postReplace(t, e, token); code != http.StatusConflict || !strings.Contains(body, "holds blobs") {
+		t.Fatalf("AC2: replace-blank over indexed blobs = %d %s", code, body)
+	}
+	local, backup := localLedger(t)
+	if _, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup}); err == nil {
+		t.Fatal("AC2: the client seeded over a hub holding blobs")
+	}
+	if target, _ := local.RetiredTo(); target != "" {
+		t.Errorf("AC2: a refused seed retired the local writer to %q", target)
+	}
+	if e.srv.Ledger.ID() != blank.Hub {
+		t.Fatalf("AC2: the refused seed moved the hub to %s", e.srv.Ledger.ID())
+	}
+	var archived bool
+	query(t, u, `SELECT archived FROM hub_factories WHERE factory = '`+blank.Hub+`'`, &archived)
+	if archived {
+		t.Fatal("AC2: the refused seed archived the blank factory")
+	}
+}
+
+func TestAC2LedgerStoreRefusesToArchiveABlankFactoryHoldingBlobs(t *testing.T) {
+	db, err := ledgerpg.Open(t.Context(), pgtest.Schema(t), t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	store := db.Store("")
+	hosted, err := factory.InitOwnedIn(store, "blank", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := hosted.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Blobs().Record(t.Context(), blank.HubID, blobstore.Blob{Digest: blobstore.Digest([]byte("x")), Size: 1}); err != nil {
+		t.Fatal(err)
+	}
+	local, _ := localLedger(t)
+	err = server.PublishHosted(store, nil, t.TempDir(), &s3store.Store{Client: s3fake.New(), Bucket: bucketName, Spool: t.TempDir()}, blank, local.Dir)
+	if !errors.Is(err, factory.ErrBlankHoldsBlobs) {
+		t.Fatalf("AC2: archiving a blank factory with indexed blobs: %v", err)
+	}
+	if store.ID() != blank.HubID {
+		t.Fatalf("AC2: the refused swap moved the store to %s", store.ID())
 	}
 }

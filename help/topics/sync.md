@@ -54,8 +54,8 @@ principals; the applied revision on origin; the seed size against 1 GiB; that .s
 Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. A hub claimed blank
 with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
 blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
-accepts the seed and records hub.seeded naming the archived head. Any other event refuses it with 409 naming that
-event; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
+accepts the seed (with a blob bucket, its blobs go to the bucket, indexed under the seeded factory) and records
+hub.seeded naming the archived head. Any other event, or any blob already at the hub, refuses it with 409 naming it; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
 .satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
 hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
 later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined

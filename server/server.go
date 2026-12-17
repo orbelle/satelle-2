@@ -8,6 +8,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -266,6 +267,7 @@ func New(cfg Config) (_ *Server, err error) {
 	var f *factory.Factory
 	var pgStore *ledgerpg.Store
 	var listener *ledgerpg.Listener
+	var bucket blobstore.Store
 	switch {
 	case ledgerDB != nil:
 		id := ""
@@ -277,8 +279,7 @@ func New(cfg Config) (_ *Server, err error) {
 		srv.closers = append(srv.closers, listener.Close)
 		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
 		if cfg.BlobBucket != "" {
-			bucket, err := openBucket(cfg, filepath.Join(f.Dir, "spool"))
-			if err != nil {
+			if bucket, err = openBucket(cfg, filepath.Join(f.Dir, "spool")); err != nil {
 				return nil, err
 			}
 			f.Blobs = blobstore.Indexed{Store: bucket, Index: ledgerDB.Blobs(), Factory: pgStore.ID}
@@ -355,10 +356,13 @@ func New(cfg Config) (_ *Server, err error) {
 	switch {
 	case pgStore != nil:
 		h.Storage.Ledger = hub.StorePostgres
+		if f.Blobs != nil {
+			h.Storage.Blobs = hub.StoreTigris
+		}
 		hosted, cached := f, f.Store.(*factory.CachedLedger)
 		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data,
 			Publish: func(blank *factory.State, seeded string) error {
-				if err := publishHosted(pgStore, cached, hosted.Dir, blank, seeded); err != nil {
+				if err := publishHosted(pgStore, cached, hosted.Dir, bucket, blank, seeded); err != nil {
 					return err
 				}
 				logger.Printf("factory %s archived blank at sequence %d; the seed's factory %s is served from Postgres", blank.HubID, blank.Sequence, pgStore.ID())
@@ -583,12 +587,11 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 	return nil
 }
 
-func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, blank *factory.State, seeded string) error {
+func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, blank *factory.State, seeded string) error {
 	state, err := factory.ReadSnapshot(seeded)
 	if err != nil {
 		return err
 	}
-	target := &factory.Factory{Dir: dir}
 	var written []string
 	undo := func(err error) error {
 		for _, path := range written {
@@ -598,17 +601,32 @@ func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir stri
 		}
 		return err
 	}
-	if err := eachSeeded(seeded, "blobs", func(_ string, data []byte) error {
-		path := filepath.Join(dir, "blobs", factory.BlobDigest(data)[len("sha256:"):])
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			written = append(written, path)
+	var blobs []blobstore.Blob
+	put := func(_ string, data []byte) error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		b, err := bucket.Put(ctx, bytes.NewReader(data), factory.BlobDigest(data))
+		if err != nil {
+			return err
 		}
-		_, err := target.PutBlob(data)
-		return err
-	}); err != nil {
+		blobs = append(blobs, b)
+		return nil
+	}
+	if bucket == nil {
+		target := &factory.Factory{Dir: dir}
+		put = func(_ string, data []byte) error {
+			path := filepath.Join(dir, "blobs", blobstore.Hex(factory.BlobDigest(data)))
+			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				written = append(written, path)
+			}
+			_, err := target.PutBlob(data)
+			return err
+		}
+	}
+	if err := eachSeeded(seeded, "blobs", put); err != nil {
 		return undo(err)
 	}
-	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state); err != nil {
+	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state, blobs); err != nil {
 		return undo(err)
 	}
 	if cached != nil {

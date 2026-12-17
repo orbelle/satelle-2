@@ -42,12 +42,12 @@ const (
 
 var ErrNotBoundOwner = errors.New("only the hub's bound owner may seed over its blank ledger")
 
-var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "story.new", "story.done",
+var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "story.new", factory.OpStoryRevise, "story.done",
 	factory.OpStoryClose, factory.OpStoryCancel, factory.OpClaim, factory.OpRenew, factory.OpRelease, "lease.check",
 	factory.OpWorktree, factory.OpBind, "renew.bound", factory.OpPush, factory.OpPushed, "push.diverged",
 	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", factory.OpLaunch, factory.OpRunState,
 	"lease.orphan", "replica.diverged", "request.ask", "request.answer", "fault.record", "item.land",
-	factory.OpPark, factory.OpUnpark, factory.OpReturn, factory.OpTrainOpen, factory.OpTrainClaim,
+	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
 	factory.OpTrainStep, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
 	"policy.apply"}
 
@@ -100,6 +100,10 @@ func (h Server) info(s *factory.State, owner string) *HubInfo {
 	in.State = HubBlank
 	if err := factory.InitOnly(s); err != nil {
 		in.State, in.Detail = HubWork, err.Error()
+	} else if held, err := h.Factory.HoldsBlobs(); err != nil {
+		in.State, in.Detail = HubWork, "cannot tell whether the hub holds blobs: "+err.Error()
+	} else if held {
+		in.State, in.Detail = HubWork, factory.ErrBlankHoldsBlobs.Error()
 	}
 	return in
 }

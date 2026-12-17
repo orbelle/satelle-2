@@ -661,9 +661,11 @@ init recorded.
    Postgres it marks the blank factory's `hub_factories` row archived and
    inserts the seeded factory's row, changing no event or head; on a volume it
    moves `authority/` aside to `archived-HUB-SEQ/`) and records `hub.seeded`
-   naming the archived head. Only the bound owner's own sign-in may do this:
-   another principal, a device or a lease credential is refused with 403, and
-   a hub holding any other event refuses with 409 naming the first one.
+   naming the archived head. With a blob bucket, the seed's blobs go to the
+   bucket and are indexed in `hub_blobs` under the seeded factory in the same
+   transaction. Only the bound owner's own sign-in may do this: another
+   principal, a device or a lease credential is refused with 403, and a hub
+   holding any other event, or any blob, refuses with 409 naming it.
 5. **Device logins.** On the factory host, `satelle login "$URL" --device
    --as driver`, approved by the owner in a browser: the host's only device
    grant (agents act through the lease credentials the driver mints).
