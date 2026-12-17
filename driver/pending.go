@@ -19,8 +19,8 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	}
 	p := s.Pending
 	blockers := s.ApplyBlockers()
-	if len(blockers) != 0 || d.reviews() != 0 || d.checksRunning() != 0 {
-		d.keepWaiting(p, pol, cmpOrList(blockers, "the driver's gate runs and reviews"))
+	if len(blockers) != 0 || d.checksRunning() != 0 {
+		d.keepWaiting(p, pol, cmpOrList(blockers, "the driver's gate runs in flight"))
 		return false
 	}
 	if d.ApplySource == nil {

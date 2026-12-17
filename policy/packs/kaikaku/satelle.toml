@@ -24,4 +24,4 @@ refusals = 3
 correction = "substrate"
 
 [driver]
-apply_wait = "30m"
+apply_wait = "10m"

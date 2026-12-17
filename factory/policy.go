@@ -512,6 +512,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
+				c.Waits = s.ApplyBlockers()
 				rep.Pending = &c
 				return errUnchanged
 			}
@@ -529,15 +530,16 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return err
 		}
 		if fromPending {
-			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
 				waits = true
 				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
 			}
-		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
-			if !req.WhenClear && via == "" {
+		} else if !req.WhenClear && via == "" {
+			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-			c := *s.recordPending(actor, rev, control, via, tree, blockers, f.now())
+		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
+			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
 			rep.Pending = &c
 			return nil
 		}

@@ -192,7 +192,7 @@ func (d Driver) ReviewLimit() int {
 	return DefaultMaxReviewers
 }
 
-const DefaultApplyWait = 30 * time.Minute
+const DefaultApplyWait = 10 * time.Minute
 
 func (d Driver) ApplyLimit() time.Duration {
 	if limit, err := ParseWindow(d.ApplyWait); err == nil && limit > 0 {

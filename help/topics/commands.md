@@ -113,7 +113,8 @@ Setup
                                                    Refuses while stories wait on their gates, naming them and
                                                    --when-clear: with --when-clear (or at the apply station) it
                                                    records a pending apply the driver makes at the first sweep
-                                                   none waits, pausing new gate runs until then
+                                                   none waits, pausing gate runs of presentations
+                                                   made after it until then
     satelle policy apply --cancel [--why REASON]   the owner withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
