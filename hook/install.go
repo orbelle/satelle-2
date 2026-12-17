@@ -248,7 +248,7 @@ func Install(o InstallOptions) (InstallResult, error) {
 	if err != nil {
 		return res, err
 	}
-	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest)
+	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest, true)
 	if err != nil {
 		return res, err
 	}
@@ -292,10 +292,10 @@ type Generated struct {
 // files with the policy they were generated from, and validate and policy
 // apply check them (Drift).
 func Render(settings, manifest []byte, p *policy.Policy) (Generated, error) {
-	return render(settings, manifest, p, SettingsFile, ManifestFile)
+	return render(settings, manifest, p, SettingsFile, ManifestFile, true)
 }
 
-func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string) (Generated, error) {
+func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string, contain bool) (Generated, error) {
 	var g Generated
 	cfg, err := parseSettings(settings, settingsName)
 	if err != nil {
@@ -339,7 +339,11 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			perms["allow"] = append(array(perms["allow"]), e.Rule)
 			m.Allow = append(m.Allow, e)
 		}
-		for _, d := range append(slices.Clone(rules.Deny), committedReadDeny...) {
+		deny := slices.Clone(rules.Deny)
+		if contain {
+			deny = append(deny, committedReadDeny...)
+		}
+		for _, d := range deny {
 			if have("deny", d) {
 				g.Skipped = append(g.Skipped, d)
 				continue
@@ -347,12 +351,14 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
 		}
-		sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(), settingsName)
-		if err != nil {
-			return g, err
+		if contain {
+			sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(), settingsName)
+			if err != nil {
+				return g, err
+			}
+			m.Sandbox = sb
+			g.Skipped = append(g.Skipped, skipped...)
 		}
-		m.Sandbox = sb
-		g.Skipped = append(g.Skipped, skipped...)
 	}
 	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
 	for _, h := range m.Hooks {
@@ -385,17 +391,31 @@ func Drift(settings, manifest []byte, p *policy.Policy) (drift []string, checked
 	if m == nil || m.Policy == "" {
 		return nil, false, nil
 	}
-	g, err := Render(settings, manifest, p)
+	drift, err = driftFrom(settings, manifest, p, true)
+	if (err != nil || len(drift) > 0) && m.Sandbox == nil {
+		if before, berr := driftFrom(settings, manifest, p, false); berr == nil && len(before) == 0 {
+			return nil, true, nil
+		}
+	}
 	if err != nil {
 		return nil, true, err
 	}
+	return drift, true, nil
+}
+
+func driftFrom(settings, manifest []byte, p *policy.Policy, contain bool) ([]string, error) {
+	g, err := render(settings, manifest, p, SettingsFile, ManifestFile, contain)
+	if err != nil {
+		return nil, err
+	}
+	var drift []string
 	if !bytes.Equal(g.Settings, settings) {
 		drift = append(drift, SettingsFile)
 	}
 	if !bytes.Equal(g.Manifest, manifest) {
 		drift = append(drift, ManifestFile)
 	}
-	return drift, true, nil
+	return drift, nil
 }
 
 // Uninstall removes exactly the entries the manifest lists. A file Satelle

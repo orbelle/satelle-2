@@ -168,3 +168,38 @@ func TestAC5ShellWritesOutsideAreConfinedByTheSandboxAndReadsAreNotRefused(t *te
 		}
 	}
 }
+
+func TestAC4HarnessCommittedBeforeContainmentIsNotDriftAndReportsShellContainmentNotEnforced(t *testing.T) {
+	r := newRepo(t)
+	p := testPolicy(map[string]string{"test": "go test ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	before, err := render(nil, nil, p, SettingsFile, ManifestFile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(before.Settings), "sandbox") || strings.Contains(string(before.Manifest), "sandbox") {
+		t.Fatalf("the pre-containment render carries a sandbox: %s", before.Settings)
+	}
+	if drift, checked, err := Drift(before.Settings, before.Manifest, p); err != nil || !checked || len(drift) != 0 {
+		t.Fatalf("a harness committed before containment, at its own policy, is drift: %v %t %v", drift, checked, err)
+	}
+	changed := testPolicy(map[string]string{"test": "go test -race ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	if drift, _, _ := Drift(before.Settings, before.Manifest, changed); len(drift) == 0 {
+		t.Fatal("a pre-containment harness under a changed policy is not drift")
+	}
+	write(t, filepath.Join(r.root, SettingsFile), string(before.Settings))
+	t.Setenv(SettingsEnv, "")
+	c := Containment("claude", ClaudeSettings(r.root)...)
+	if c.Enforced || !slices.Contains(c.Missing, "sandbox settings") || !strings.Contains(c.Remedy, "satelle install --harness claude") {
+		t.Fatalf("a pre-containment harness reports shell containment enforced: %+v", c)
+	}
+	upgraded, err := Render(before.Settings, before.Manifest, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(upgraded.Settings), "allowUnsandboxedCommands") {
+		t.Fatalf("install does not add the sandbox to a pre-containment harness: %s", upgraded.Settings)
+	}
+	if drift, _, err := Drift(upgraded.Settings, upgraded.Manifest, p); err != nil || len(drift) != 0 {
+		t.Fatalf("the upgraded harness drifts: %v %v", drift, err)
+	}
+}

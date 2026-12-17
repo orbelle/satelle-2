@@ -63,7 +63,8 @@ Shell writes are confined by the harness and the OS, never by reading the comman
 claude, under an applied policy, adds to .claude/settings.json a Satelle-owned sandbox block (sandbox.enabled true,
 sandbox.allowUnsandboxedCommands false, filesystem.denyRead of the runtime's hub.token and tokens/, relative to the
 project root) and Read denies of the same two paths; it is listed in the manifest, checked for drift and removed by
-uninstall. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
+uninstall. Harness files committed before this block, still matching their policy, are not drift: they validate, and
+shell containment is reported not enforced until a process story reinstalls and commits them. The launch settings Satelle passes with --settings add this host's boundary as filesystem.allowWrite and
 the runtime's credentials (and hub.local.toml's token_file) as filesystem.denyRead and Read denies, each an absolute
 path written //path, the form Claude Code reads as absolute in both sandbox paths and permission rules. Satelle sets
 no network rule: egress is outside the boundary's concern, and the harness's own network settings apply. So git
