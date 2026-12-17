@@ -60,12 +60,14 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 	// Before the first apply the working tree's satelle.toml names the
 	// members; afterwards only the applied policy does, checked in the
 	// ledger transaction (SPEC 13: editing .satelle/ changes nothing live).
+	keep := s.KeepStoryFiles()
 	if project != "" && s.Policy == nil {
 		cfg, err := readSettings(project)
 		if err != nil {
 			return err
 		}
 		if cfg != nil {
+			keep = cfg.keepStoryFiles()
 			if _, ok := cfg.Members[st.Member]; !ok {
 				var known []string
 				for name := range cfg.Members {
@@ -93,6 +95,9 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 	}
 	if path == "-" || st.ID != "" {
 		return nil
+	}
+	if !keep {
+		return dropRaisedFile(path, info, data, st.Source, r.ID)
 	}
 	if err := writeBackID(path, info, data, r.ID); err != nil {
 		return fmt.Errorf("raised %s but could not write its id into %s: %w; add id = %q to the front matter by hand", r.ID, path, err, r.ID)
@@ -127,6 +132,32 @@ func storySource(project, path string) string {
 		}
 	}
 	return filepath.ToSlash(abs)
+}
+
+func dropRaisedFile(path string, read os.FileInfo, data []byte, source, id string) error {
+	if _, inside := factory.CheckoutPath(source); !inside {
+		fmt.Fprintf(os.Stderr, "kept %s: it is outside the checkout; the ledger holds %s ([stories] keep_files = false), and satelle story export %s writes it out\n", path, id, id)
+		return nil
+	}
+	if err := removeChecked(path, read, data); err != nil {
+		return fmt.Errorf("raised %s but did not remove %s: %w; the ledger holds it (satelle story export %s), so delete the file by hand", id, path, err, id)
+	}
+	fmt.Fprintf(os.Stderr, "removed %s: the ledger is the only copy of %s ([stories] keep_files = false); satelle story export %s writes it out\n", source, id, id)
+	return nil
+}
+
+func removeChecked(path string, read os.FileInfo, data []byte) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(read, info) {
+		return errors.New("the path is no longer the file that was read")
+	}
+	if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
+		return errors.New("the file changed while the story was raised; its edits are kept")
+	}
+	return os.Remove(path)
 }
 
 // writeBackID replaces FILE with what was read from it (data, from the
