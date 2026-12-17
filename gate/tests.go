@@ -55,8 +55,10 @@ func (r testReport) rerunnable() bool {
 var (
 	failHeader    = regexp.MustCompile(`^--- FAIL: (\S+) \(`)
 	resultHeader  = regexp.MustCompile(`^--- (PASS|SKIP): `)
+	runHeader     = regexp.MustCompile(`^=== (RUN|CONT|NAME|PAUSE)\s+(\S+)`)
 	packageFailed = regexp.MustCompile(`^FAIL\t(\S+)`)
 	packageResult = regexp.MustCompile("^(ok  |FAIL|\\?   )\t\\S+")
+	partialEscape = regexp.MustCompile(`\\u[0-9a-fA-F]{0,3}$`)
 )
 
 func (r *testReport) note(line string) {
@@ -68,27 +70,52 @@ type testEvent struct {
 	Action, Package, Test, Output string
 }
 
+func decodeEvent(line string) (testEvent, bool) {
+	var e testEvent
+	if json.Unmarshal([]byte(line), &e) == nil {
+		return e, e.Action != ""
+	}
+	cut := partialEscape.ReplaceAllString(line, "")
+	if trailing := len(cut) - len(strings.TrimRight(cut, `\`)); trailing%2 == 1 {
+		cut = cut[:len(cut)-1]
+	}
+	if json.Unmarshal([]byte(cut+`"}`), &e) == nil && e.Action == "output" {
+		return e, true
+	}
+	return testEvent{}, false
+}
+
+func keepTail(lines []string) []string {
+	if len(lines) > 2*FailureLines {
+		return slices.Clone(lines[len(lines)-FailureLines:])
+	}
+	return lines
+}
+
 func parseTests(output string) testReport {
 	var rep testReport
 	var pending []*failedTest
 	var current *failedTest
 	var tests []*failedTest
+	running := map[string][]string{}
+	active := ""
 	jsonLines := map[string][]string{}
 	jsonFailed := map[string]bool{}
+	var jsonTests []*failedTest
 	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if strings.HasPrefix(line, "{") {
-			var e testEvent
-			if json.Unmarshal([]byte(line), &e) == nil && e.Action != "" {
+			if e, ok := decodeEvent(line); ok {
 				key := e.Package + " " + e.Test
 				switch {
 				case e.Action == "output":
 					rep.note(e.Output)
 					if e.Test != "" {
-						jsonLines[key] = append(jsonLines[key], strings.TrimSuffix(e.Output, "\n"))
+						jsonLines[key] = keepTail(append(jsonLines[key], strings.TrimSuffix(e.Output, "\n")))
 					}
 				case e.Action == "fail" && e.Test != "":
-					t := &failedTest{Package: e.Package, Name: e.Test, Lines: jsonLines[key]}
+					t := &failedTest{Package: e.Package, Name: e.Test}
+					jsonTests = append(jsonTests, t)
 					tests = append(tests, t)
 					jsonFailed[e.Package] = true
 				case e.Action == "fail" && !jsonFailed[e.Package]:
@@ -101,12 +128,21 @@ func parseTests(output string) testReport {
 		trimmed := strings.TrimSpace(line)
 		switch m := failHeader.FindStringSubmatch(trimmed); {
 		case m != nil:
-			current = &failedTest{Name: m[1], Lines: []string{line}}
+			current = &failedTest{Name: m[1], Lines: append(slices.Clone(running[m[1]]), line)}
 			pending = append(pending, current)
+		case runHeader.MatchString(trimmed):
+			current = nil
+			active = ""
+			if rm := runHeader.FindStringSubmatch(trimmed); rm[1] != "PAUSE" {
+				active = rm[2]
+			}
 		case resultHeader.MatchString(trimmed), strings.HasPrefix(trimmed, "=== "), trimmed == "FAIL", trimmed == "PASS":
 			current = nil
+			active = ""
 		case packageResult.MatchString(line):
 			current = nil
+			active = ""
+			clear(running)
 			if pm := packageFailed.FindStringSubmatch(line); pm != nil {
 				if len(pending) == 0 || strings.Contains(line, "[build failed]") || strings.Contains(line, "[setup failed]") {
 					rep.Unattributed = true
@@ -119,9 +155,14 @@ func parseTests(output string) testReport {
 			pending = nil
 		case current != nil:
 			current.Lines = append(current.Lines, line)
+		case active != "":
+			running[active] = keepTail(append(running[active], line))
 		}
 	}
 	tests = append(tests, pending...)
+	for _, t := range jsonTests {
+		t.Lines = jsonLines[t.id()]
+	}
 	for _, t := range tests {
 		if !slices.ContainsFunc(tests, func(o *failedTest) bool {
 			return o.Package == t.Package && strings.HasPrefix(o.Name, t.Name+"/")

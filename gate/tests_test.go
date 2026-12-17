@@ -197,3 +197,62 @@ func TestAC2FailuresNoRerunTellsApartAreNotRunAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestAC3FailureLinesAttachWhenFailEventsPrecedeTheirOutput(t *testing.T) {
+	output := strings.Join([]string{
+		"CHECK FAILED: go test",
+		"failed tests and packages:",
+		`{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"example.org/m/auth","Test":"TestA","Elapsed":0.1}`,
+		`{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"example.org/m/auth","Elapsed":0.2}`,
+		"failure output:",
+		`{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"example.org/m/auth","Test":"TestA","Output":"--- FAIL: TestA (0.10s)\n"}`,
+		`{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"example.org/m/auth","Test":"TestA","Output":"    a_test.go:9: boom\n"}`,
+		`{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"example.org/m/auth","Test":"TestA","Output":"    a_test.go:12: a long message cut by the che\u00`,
+		`{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"example.org/m/auth","Test":"TestA","Output":"    a_test.go:14: ends in an escape \\\`,
+	}, "\n")
+	rep := parseTests(output)
+	if len(rep.Tests) != 1 || rep.Tests[0].Name != "TestA" || rep.Tests[0].Package != "example.org/m/auth" ||
+		strings.Join(rep.Tests[0].Lines, "|") != "--- FAIL: TestA (0.10s)|    a_test.go:9: boom|    a_test.go:12: a long message cut by the che|    a_test.go:14: ends in an escape \\" {
+		t.Fatalf("AC3: %+v", rep)
+	}
+	r := factory.CheckResult{Gate: "unit"}
+	testFindings(&r, rep, classifyExit(&r, 1, output))
+	if len(r.Findings) != 1 || !strings.Contains(r.Findings[0].Text, "a_test.go:9: boom") {
+		t.Fatalf("AC3: findings %+v", r.Findings)
+	}
+}
+
+func TestAC3VerboseOutputKeepsTheLinesBeforeTheFailHeader(t *testing.T) {
+	output := strings.Join([]string{
+		"=== RUN   TestA",
+		"    a_test.go:9: setup",
+		"=== RUN   TestA/sub",
+		"    a_test.go:12: boom",
+		"=== RUN   TestB",
+		"    b_test.go:3: fine",
+		"=== NAME  TestA/sub",
+		"    a_test.go:13: still boom",
+		"--- FAIL: TestA (0.10s)",
+		"    --- FAIL: TestA/sub (0.05s)",
+		"--- PASS: TestB (0.00s)",
+		"FAIL",
+		"FAIL\texample.org/m/a\t0.2s",
+	}, "\n")
+	rep := parseTests(output)
+	if !rep.rerunnable() || len(rep.Tests) != 1 || rep.Tests[0].Name != "TestA/sub" ||
+		strings.Join(rep.Tests[0].Lines, "|") != "    a_test.go:12: boom|    a_test.go:13: still boom|    --- FAIL: TestA/sub (0.05s)" {
+		t.Fatalf("AC3: %+v", rep)
+	}
+}
+
+func TestAC2DeclaredFindingsAreNotRerunAway(t *testing.T) {
+	dir := goModule(t)
+	r := factory.CheckResult{Gate: "unit"}
+	out := unitCheck("echo 'SATELLE-FINDING lint unused import'; go test -count=1 ./flaky/...", rerunCommand).runCommand(t.Context(), dir, nil, &r)
+	if r.Result != "reject" || len(r.Findings) != 2 || r.Findings[0].ID != "lint" || r.Findings[1].Test != "TestOnce/postgres/refresh_concurrent" {
+		t.Fatalf("AC2: %+v\n%s", r, out)
+	}
+	if strings.Contains(string(out), "SATELLE-RERUN") {
+		t.Fatalf("AC2: a check with declared findings ran tests again:\n%s", out)
+	}
+}

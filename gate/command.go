@@ -132,11 +132,11 @@ func pruneChecks(ctx context.Context, repo, tempRoot string) error {
 }
 
 func (c check) detached(ctx context.Context, control, repo string, r *factory.CheckResult) (out []byte) {
-	// A command naming {scripts} or SATELLE_SCRIPTS runs the applied policy
+	// A command or rerun command naming {scripts} or SATELLE_SCRIPTS runs the applied policy
 	// revision's .satelle/scripts, read from the control repository's
 	// objects: the member checkout need not have .satelle/ at all.
 	var scripts *policy.Scripts
-	if policy.UsesScripts(c.command) {
+	if policy.UsesScripts(c.command) || policy.UsesScripts(c.rerunCommand) {
 		var err error
 		scripts, err = policy.MaterialiseScripts(control, r.Policy)
 		if err != nil {
@@ -233,7 +233,7 @@ func (c check) runCommand(parent context.Context, dir string, scripts *policy.Sc
 		declared := classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
 		rep := parseTests(output.data.String())
 		testFindings(r, rep, declared)
-		if c.rerunCommand != "" && rep.rerunnable() {
+		if c.rerunCommand != "" && declared == 0 && rep.rerunnable() {
 			c.rerun(parent, dir, scripts, r, rep, declared, &output)
 			r.Truncated = output.truncated
 		}

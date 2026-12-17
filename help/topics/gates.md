@@ -98,7 +98,8 @@ with the member command NAME, in the same checkout and slot: SATELLE_TEST is the
 package and SATELLE_TEST_RUN the go test -run pattern selecting exactly it. If every test passes alone the check
 passes, each test recorded as a flake finding (gate:flake, flake = true), and no round is spent; if any fails
 again the check rejects with those tests as its findings, as before. Nothing runs again when the output names no
-test, a package failed without one (a build failure, a package timeout), a data race was reported, or more than
-10 tests failed. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+test, a package failed without one (a build failure, a package timeout), a data race was reported, more than
+10 tests failed, or the check printed a SATELLE-FINDING. The rerun command may name {scripts} or SATELLE_SCRIPTS
+like the check command. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
 [jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.
