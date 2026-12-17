@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
@@ -152,6 +153,46 @@ func (p *factoryPages) item(w http.ResponseWriter, slug string, s *factory.State
 	web.ItemPage(w, http.StatusOK, web.ItemOf(slug, it, seq, head))
 }
 
+func (p *factoryPages) itemText(w http.ResponseWriter, s *factory.State, id, field string) {
+	it, err := frame.ItemOf(s, id, time.Now(), nil)
+	if errors.Is(err, frame.ErrNoItem) || err == nil && it.Held == "stub" {
+		http.Error(w, "no item "+id+" in this factory's ledger", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	text := it.Body
+	if field == "intent" {
+		text = it.Intent
+	}
+	web.Body(w, field+".txt", []byte(text))
+}
+
+func blobDigest(name string) (string, bool) {
+	sum := "sha256:" + strings.TrimPrefix(name, "sha256:")
+	return sum, factory.ValidBlobDigest(sum)
+}
+
+func (p *factoryPages) blob(w http.ResponseWriter, r *http.Request, s *factory.State, name string) {
+	sum, ok := blobDigest(name)
+	if !ok || !frame.CitedBy(s.Events)[sum] {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := p.hub.Factory.Blob(sum)
+	if errors.Is(err, blobstore.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		p.unavailable(w, err)
+		return
+	}
+	web.Body(w, strings.TrimPrefix(sum, "sha256:"), data)
+}
+
 func (p *factoryPages) itemEvents(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, id string) {
 	if s.Items[id] == nil {
 		http.Error(w, "no item "+id+" in this factory's ledger", http.StatusNotFound)
@@ -244,7 +285,7 @@ func storyPage(page string) (string, string, bool) {
 		return "", "", false
 	}
 	id, sub, _ := strings.Cut(rest, "/")
-	if sub != "" && sub != "events" {
+	if sub != "" && sub != "events" && sub != "body" && sub != "intent" {
 		return "", "", false
 	}
 	return id, sub, true

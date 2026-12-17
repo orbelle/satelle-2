@@ -253,7 +253,7 @@ func writeShow(w io.Writer, v frame.Item) {
 		if e.Local {
 			where = "local"
 		}
-		p("  #%d %s %s (%s)\n", e.Seq, e.Op, e.Digest, where)
+		p("  #%d %s %s %s %s (%s)\n", e.Seq, e.Op, cmp.Or(e.Gate, "-"), e.Field, e.Digest, where)
 	}
 	if len(v.Evidence) == 0 {
 		p("  none\n")

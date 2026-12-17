@@ -260,12 +260,18 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 	case "ledger.jsonl":
 		p.export(w, r, s)
 	default:
+		if name, ok := strings.CutPrefix(page, "blobs/"); ok {
+			p.blob(w, r, s, name)
+			return
+		}
 		id, sub, ok := storyPage(page)
 		switch {
 		case !ok:
 			http.NotFound(w, r)
 		case sub == "events":
 			p.itemEvents(w, r, slug, s, id)
+		case sub == "body" || sub == "intent":
+			p.itemText(w, s, id, sub)
 		default:
 			p.item(w, slug, s, id)
 		}
