@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 // storyNew raises a story from FILE ("-" for stdin), prints the ID the
@@ -26,6 +27,10 @@ import (
 // applied limit on open work an agent's story is not raised: the deferral is
 // recorded and the file is left as it is (SPEC 5).
 func storyNew(ctx context.Context, dir, project, actor, path, superseding string) error {
+	return storySubmit(ctx, dir, project, actor, path, superseding, false)
+}
+
+func storySubmit(ctx context.Context, dir, project, actor, path, superseding string, park bool) error {
 	var data []byte
 	var info os.FileInfo
 	var err error
@@ -48,7 +53,7 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
 	st.Source = storySource(project, path)
-	st.Superseding = superseding
+	st.Superseding, st.Park = superseding, park
 	f, actor, err := openLedger(dir, actor)
 	if err != nil {
 		return err
@@ -87,11 +92,11 @@ func storyNew(ctx context.Context, dir, project, actor, path, superseding string
 		return refused(err)
 	}
 	fmt.Println(r.ID)
-	if f.Local != nil && project != "" && r.Item.Station != "" {
-		f.Local.Origin = f.Origin
-		if err := gate.Intake(ctx, f.Local, filepath.Dir(project), r.ID); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", r.ID, err)
-		}
+	if r.Item != nil && r.Item.ParkedInInbox() {
+		fmt.Fprintf(os.Stderr, "%s parked in the inbox; satelle story revise FILE --why REASON revises it, satelle unpark %s places it\n", r.ID, r.ID)
+	}
+	if r.Item != nil && r.Item.Station != "" {
+		runLocalIntake(ctx, f, project, r.ID)
 	}
 	if path == "-" || st.ID != "" {
 		return nil
@@ -253,4 +258,96 @@ func principalForOSUser(f interface {
 		sort.Strings(found)
 		return "", errors.New("OS user " + owner.OSUser + " maps to several principals (" + strings.Join(found, ", ") + "); use -actor")
 	}
+}
+
+func runLocalIntake(ctx context.Context, f *replica.Store, project, id string) {
+	if f.Local == nil || project == "" {
+		return
+	}
+	f.Local.Origin = f.Origin
+	if err := gate.Intake(ctx, f.Local, filepath.Dir(project), id); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", id, err)
+	}
+}
+
+func cutParkFlag(args []string) ([]string, bool) {
+	var rest []string
+	park := false
+	for _, a := range args {
+		if a == "--park" || a == "-park" {
+			park = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return rest, park
+}
+
+const reviseUsage = "usage: satelle story revise FILE --why REASON (FILE carries the id of a story in the inbox)"
+
+func storyReviseArgs(args []string) (file, why string, err error) {
+	seen := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case (a == "--why" || a == "-why") && i+1 < len(args) && !seen:
+			i++
+			why, seen = args[i], true
+		case strings.HasPrefix(a, "--why=") && !seen:
+			why, seen = strings.TrimPrefix(a, "--why="), true
+		case !strings.HasPrefix(a, "-") && file == "":
+			file = a
+		default:
+			return "", "", errors.New(reviseUsage)
+		}
+	}
+	switch {
+	case file == "":
+		return "", "", errors.New(reviseUsage)
+	case strings.TrimSpace(why) == "":
+		return "", "", refused(errors.New("story revise needs --why REASON: every revision records why it was made"))
+	}
+	return file, strings.TrimSpace(why), nil
+}
+
+func storyRevise(ctx context.Context, dir, project, actor, path, why string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file (a symlink, directory or device); give the story file itself", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	st, err := factory.ParseStory(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
+	}
+	if st.ID == "" {
+		return refused(fmt.Errorf("%s carries no id; story revise revises the story its id names (satelle story export ID --out FILE writes it)", path))
+	}
+	f, actor, err := openLedger(dir, actor)
+	if err != nil {
+		return err
+	}
+	r, err := f.ReviseStory(actor, st, why)
+	if errors.Is(err, factory.ErrIDNotMinted) {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if err != nil {
+		return refused(err)
+	}
+	fmt.Printf("%s revision %d recorded by %s\n", r.ID, r.Item.InboxRevision(), actor)
+	switch {
+	case r.Item.Station != "":
+		fmt.Printf("%s placed at %s; acceptance is frozen\n", r.ID, r.Item.Station)
+		runLocalIntake(ctx, f, project, r.ID)
+	case r.Item.ParkedInInbox():
+		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
+	default:
+		fmt.Printf("%s waits in the inbox: no applied workflow takes it yet\n", r.ID)
+	}
+	return nil
 }

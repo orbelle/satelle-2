@@ -627,6 +627,27 @@ written before launch and removed on release.
 | item.take | {item, host} | Binds a placed story to the calling host (unbound, or its host expired more than [driver] rehost ago, recording from, to, station and reason) |
 | story.revise | {id, story, why} | Records a new revision of an inbox story (previous and new content digests, the previous body as a blob) and places it when its start gates pass and it is not parked; refused once placed |
 
+**Integrations (SPEC 24).** Commands added by docs/stories-integrations/, each in the default-deny table of SPEC 22.5.
+The provider-side ones are applied only by the server in-process as the workspace's integration principal; no
+credential can send them over /v1.
+
+| Command | Body | Effect |
+|---|---|---|
+| integration.add | {provider} | Owner only: records integration.added and adds the integration principal (role intake, no grant) |
+| integration.link | {provider, member, repository_id} | Owner only: the repository must be listed by a linked installation and be the member's origin; records integration.linked |
+| integration.unlink | {provider, member} | Owner only (or the server, reason provider or policy): records integration.unlinked |
+| integration.route | {provider, member, label, submit, workflow, post_status} | Owner only: records integration.routed (reason owner); submit placed is refused for a public repository. The server alone, in-process as the integration principal, also records integration.routed (reason publicized) turning submit back to parked on a repository publicized event (SPEC 24.12) |
+| integration.remove | {provider} | Owner only (or the server when the installation is deleted): records integration.removed |
+| integration.retry | {row} | Owner or operator: resets a failed delivery or outbox row's attempts |
+| source.note | {item, event, action, delivery, text_blob?} | Integration principal only, for an item whose source is its own: records the note; changes no field, criterion or station |
+
+story.new from the integration principal is recorded with actor_kind agent, one of the three kinds above (a non-person
+principal), host github and session the delivery id; actor_kind gains no value, so replicas verify it unchanged. It carries a source key in story.source (github:<repository id>#<issue
+number>) and a source record {provider, repository_id, repository, issue, url, delivery, event, action, author,
+labeller}; factory.NewStory refuses a source key already raised. Server endpoints outside the chain:
+GET /v1/integrations (any bound principal; never a secret or a raw delivery body), POST /github/webhook (24.12) and
+GET /integrations/github/installed (the App's callback, 24.11).
+
 claim gains the binding: a claim of an unbound placed story binds it to the claiming host; a claim of a story bound
 to another host is refused with 409. Gate results, verdicts, rebase records and train steps carry the host stamp
 {host, label, os, arch, build, record digest}.
@@ -853,6 +874,8 @@ a freeze.
     frame/             the tui and --json frame model, shared by satelle tui and the web UI
     gitx/ gate/ hook/ driver/ tui/          satelle only
     server/ (accounts, factories, web, mcp)  satelle-dev only
+    server/integrations/          satelle-dev only: the integration mechanism (tables, deliveries, outbox, processor; SPEC 24)
+    server/integrations/github/   satelle-dev only: the GitHub App (JWT, installation tokens, webhook, install and link)
     site/              satelle-site only: page handlers; the docs pages render help/'s topics
     web/assets/        CSS, design tokens, fonts, layout partials; embedded by satelle-dev and satelle-site
 
