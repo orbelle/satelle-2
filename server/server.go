@@ -488,7 +488,9 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
-	pages = &factoryPages{signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
+	cmd := h
+	cmd.Factory = f
+	pages = &factoryPages{cmd: cmd, signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
 		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
 	signIn.Factories = pages.personFactories
 	if claim == nil {
