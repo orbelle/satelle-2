@@ -94,14 +94,20 @@ Setup
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
-    satelle policy apply REV [--branch B]          a person with role owner records REV (the control branch tip).
+    satelle policy apply REV [--branch B] [--when-clear]
+                                                   a person with role owner records REV (the control branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
                                                    Until the driver performs that station, a person with role
                                                    owner runs it (SATELLE_ITEM, no lease); an agent is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
                                                    leaves the station. Refuses a revision whose committed
-                                                   harness files drift from its policy; writes no tracked file
+                                                   harness files drift from its policy; writes no tracked file.
+                                                   Refuses while stories wait on their gates, naming them and
+                                                   --when-clear: with --when-clear (or at the apply station) it
+                                                   records a pending apply the driver makes at the first sweep
+                                                   none waits, pausing new gate runs until then
+    satelle policy apply --cancel [--why REASON]   the owner withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
                                                    the owner grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
@@ -128,6 +134,11 @@ Hub (satelle help sync)
                                                    delete its hubs.toml entry (deleted even if the hub is unreachable)
     satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
     satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
+    satelle hub invite PRINCIPAL --person --roles R,...  owner: add the person and roles to the ledger and print a
+                                                   one-time code (7 days) entered at <base>/invite or with login --invite
+    satelle login [URL] --invite CODE              sign in, then redeem the code: binds this account to the principal
+    satelle hub members ls | rm PRINCIPAL          owner: list account bindings; rm unbinds and revokes its grants
+                                                   (the principal and its roles stay on the ledger)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
     satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
@@ -138,11 +149,14 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE; an agent
+    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE, or with
+                                                   [stories] keep_files = false removes FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
                                                    supersedes open story ID or an open story depends on it
-    satelle story archive [--dry-run] [ID...]      delete the files of done and cancelled stories the ledger
-                                                   holds (one line each; writes no ledger; commit the removal)
+    satelle story archive [--dry-run] [--raised] [ID...]
+                                                   delete the files of done and cancelled stories the ledger
+                                                   holds, or with --raised of every raised story (one line each;
+                                                   writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
     satelle story done ID --revision SHA           the owner records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON

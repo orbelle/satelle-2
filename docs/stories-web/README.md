@@ -31,6 +31,11 @@ site's own factory workflow is a process item (SPEC section 13), not a story her
 
 No story changes the live satelle-server (version 1).
 
+The cut-over from 1.x (SPEC 23, docs/stories-cutover/) orders these stories among its steps: the site and its
+answers to 1.x's public paths (01, 01b and cutover 08) before the apex moves; 10's import after cutover 06 has
+tried it and 1.x is frozen (cutover 10); 01b AC 3's plan runs only after the parked record (cutover 11, 13).
+Open question 4 below is decided as recommended by cutover 06 (satelle story export-1x).
+
 ## Open questions for the owner
 
 Each has a recommendation; the design above follows the recommendation until the owner decides otherwise.

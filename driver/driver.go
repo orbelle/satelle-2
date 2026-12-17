@@ -105,6 +105,8 @@ type Driver struct {
 	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
 	// session's environment as it always was.
 	Credentials LeaseMinter
+	ApplySource func(rev string) factory.PolicySource
+	Applied     func(factory.ApplyReport)
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
 	ProbeTimeout time.Duration
@@ -385,6 +387,31 @@ func (d *Driver) publish(o *owned, proc *process, session string) {
 	o.proc, o.session = proc, session
 }
 
+func (d *Driver) dropFinishedStoryFiles(s *factory.State) {
+	if s.KeepStoryFiles() {
+		return
+	}
+	held, err := s.HeldStoryFiles(d.Control, filepath.Join(d.Control, ".satelle", "stories"))
+	if err != nil {
+		d.logf("story files: %v", err)
+		return
+	}
+	for _, h := range held {
+		if h.Item.Finished() == "" {
+			continue
+		}
+		if err := h.Remove(d.Control); err != nil {
+			d.logf("%s: story file: %v", h.Item.ID, err)
+			continue
+		}
+		if err := d.Factory.RecordStoryFileRemoved(h.Item.ID, h.Path); err != nil {
+			d.logf("%s: removed %s but did not record it: %v", h.Item.ID, h.Path, err)
+			continue
+		}
+		d.logf("%s: removed %s (%s; the ledger is the only copy)", h.Item.ID, h.Path, h.Item.Finished())
+	}
+}
+
 // id names this driver process in the sessions it starts.
 func (d *Driver) id() string {
 	d.mu.Lock()
@@ -415,6 +442,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.dropFinishedStoryFiles(s)
 	// A drain or a stop may arrive at any point of the sweep: every place
 	// that starts work (the item loop, a dispatch, a review, the train
 	// pass deferred here) asks again (halted) instead of trusting a
@@ -444,9 +472,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
+	if d.applyPending(pol) {
+		return nil
+	}
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
@@ -538,6 +570,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
 			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			if d.Judge == nil {
 				if d.reviews() >= reviewLimit {
 					continue // queued: max_reviewers runs are reviewing; no performer slot is taken
@@ -552,6 +587,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			d.judge(ctx, &pol.Process, it, st)
 		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
+			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
+				continue
+			}
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.checks(ctx, s, it, st)
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
@@ -607,7 +648,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				live++
 			}
 		case st.Action == "rebase":
+			if d.pausedForApply(s, blockers, it) {
+				continue
+			}
 			d.rebase(ctx, pol, it, st)
+		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
+			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			// A person lands a substrate item (satelle land) in this build.
 			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
@@ -616,6 +662,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Wait != "":
 			d.wait(it, "waits for "+st.Wait)
 		}
+	}
+	if !d.halted(ctx) {
+		d.applyPending(pol)
 	}
 	return nil
 }

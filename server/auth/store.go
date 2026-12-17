@@ -172,6 +172,9 @@ type backend interface {
 	// devices runs fn with the device requests and wrong-code counts held
 	// exclusively, and keeps its changes only when fn succeeds.
 	devices(fn func(deviceTx) error) error
+	putInvitation(id string, inv Invitation) error
+	redeemInvitation(id, account string, now time.Time) (Binding, error)
+	unbind(principal string) (Binding, bool, error)
 	close() error
 }
 

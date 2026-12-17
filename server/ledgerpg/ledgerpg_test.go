@@ -102,6 +102,13 @@ func tamperState(t *testing.T, u, id string) {
 		convert_from(state, 'UTF8')::jsonb->'Authority'->'bob')::text, 'UTF8') WHERE factory = $1`)
 }
 
+// tamperManifest changes item's digest in the head row's manifest.
+func tamperManifest(t *testing.T, u, id, item string) {
+	t.Helper()
+	tamper(t, u, id, fmt.Sprintf(`UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Manifest,%s,Item}',
+		to_jsonb('%s'::text))::text, 'UTF8') WHERE factory = $1`, item, storetest.OtherDigest))
+}
+
 // headBack moves the head row back one event, keeping its state.
 const headBack = `UPDATE hub_heads SET seq = seq - 1,
 	hash = (SELECT hash FROM hub_events e WHERE e.factory = $1 AND e.seq = hub_heads.seq - 1) WHERE factory = $1`
@@ -127,6 +134,10 @@ var PG = storetest.Harness{
 	TamperState: func(t *testing.T, store factory.LedgerStore) {
 		u, _ := schemaURL.Load(store)
 		tamperState(t, u.(string), store.(*Store).ID())
+	},
+	TamperManifest: func(t *testing.T, store factory.LedgerStore, item string) {
+		u, _ := schemaURL.Load(store)
+		tamperManifest(t, u.(string), store.(*Store).ID(), item)
 	},
 	Cached: true,
 }
@@ -394,5 +405,41 @@ func TestHeadRowHoldsTheSealedState(t *testing.T) {
 	}
 	if s["Events"] != nil || s["Integrity"] == "" {
 		t.Fatalf("head row state: events %v, integrity %v", s["Events"], s["Integrity"])
+	}
+}
+
+// AC3, AC5: a restarted process verifying the head row refuses a seal 2
+// state whose manifest was extended, dropped or given an unknown seal
+// outside Satelle, before LoadHead returns it, and never records that head
+// as verified.
+func TestFirstLoadRefusesAChangedManifest(t *testing.T) {
+	for name, sql := range map[string]string{
+		"manifest entry added": `UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Manifest}',
+			'{"sto_zzz":{"Item":"x","Stub":"y"}}'::jsonb)::text, 'UTF8') WHERE factory = $1`,
+		"unknown seal": `UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Seal}',
+			'7'::jsonb)::text, 'UTF8') WHERE factory = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, u := newDB(t)
+			store, f := initFactory(t, db)
+			grant(t, f, "ada")
+			id := store.ID()
+			var verified uint64
+			if err := db.pool.QueryRow(context.Background(), `SELECT verified_seq FROM hub_factories WHERE factory = $1`, id).Scan(&verified); err != nil {
+				t.Fatal(err)
+			}
+			tamper(t, u, id, sql)
+			restarted := openDB(t, u)
+			if _, _, err := restarted.Store(id).LoadHead(); err == nil || !strings.Contains(err.Error(), "satelle doctor --fix") {
+				t.Fatalf("a %s loaded: %v", name, err)
+			}
+			var after uint64
+			if err := restarted.pool.QueryRow(context.Background(), `SELECT verified_seq FROM hub_factories WHERE factory = $1`, id).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after != verified {
+				t.Fatalf("a %s was recorded as verified: %d, before %d", name, after, verified)
+			}
+		})
 	}
 }

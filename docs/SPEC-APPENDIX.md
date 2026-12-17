@@ -183,12 +183,15 @@ allowed ones); risk (optional: low, medium or high; it raises the effective risk
 station of the story and never lowers it below a station's, A.1; any other value is refused by story new). Unknown
 keys are refused. ## Intent and ## Acceptance become fields and the whole body is kept.
 story new records the file's repository path and a digest of its content without id, refuses a file whose id, path
-or content is already in the ledger, and writes the minted id into the front matter. Story ids are minted by
+or content is already in the ledger, and writes the minted id into the front matter; with [stories] keep_files =
+false in satelle.toml it writes no id and removes the file from the working tree, and satelle serve removes a done
+or cancelled story's file from the control checkout, recording story.file.removed with the path. Story ids are minted by
 Satelle only: a file whose id the ledger lacks, or whose id is malformed, is refused (exit 1, nothing recorded)
 and its id line must be removed. The tracked story directory (.satelle/stories) holds active and
-backlog stories: satelle story archive [--dry-run] [ID...] deletes from the working tree the files of done and
+backlog stories: satelle story archive [--dry-run] [--raised] [ID...] deletes from the working tree the files of done and
 cancelled stories that still hold their story (its id, or content matching the recorded digest), one line per
-file, writing nothing to the ledger (the person or the orchestrator commits the removal); satelle story export
+file, writing nothing to the ledger (the person or the orchestrator commits the removal), and with --raised the
+files of open stories too; satelle story export
 ID [--out FILE] writes a story file from the ledger (front matter, the body as raised, or each field as its
 section with criteria numbered) that parses back to the item's fields and criteria. A path stays raised after
 its file is archived: story new refuses a new file there, naming the archived item. doctor reports finished
@@ -922,6 +925,11 @@ Numbers in parentheses are SPEC sections.
     Intake     satelle story new FILE | goal new FILE     any principal with role intake, person or agent
                satelle story done ID --revision SHA       the owner: a bootstrap story whose work already landed
                satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]   the owner: 1.x stories, once (SPEC 17.4.7)
+               satelle story export-1x --server URL --token-file F --project P --out DIR [--verify MANIFEST]   read-only, 1.x's MCP read tools (SPEC 23.8)
+    Cut-over   satelle migrate-1x member CHECKOUT --from V1CONTROL --into V2CONTROL [--name N] [--v1-bin P] [--dry-run]
+               satelle migrate-1x self CHECKOUT | control V1CONTROL [--v1-bin P] [--dry-run]
+               satelle migrate-1x restore RECORD [--v1-bin P] [--dry-run] | list   the owner: a repository off 1.x and back (SPEC 23.7)
+               satelle migrate-1x parked --record ITEM | --clear [--dry-run]   the owner: this host's parked marker (SPEC 23.7, 23.11)
     Operator   satelle open ITEM | answer REQ ANSWER [--receipt]
                satelle resume ID --evidence E | cancel (ID... | --before DATE --state S) --reason R   one recorded act
                satelle escape --reason R (--item ID | --gate G | --all) [--for D] | classify EVENT (tp|fp)

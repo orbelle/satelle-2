@@ -325,6 +325,38 @@ cancelled below the limit, `satelle story new FILE` raises one. `satelle
 validate` refuses zero, a negative or a non-integer value at
 `flow.open_limit`. The kernel holds no default limit.
 
+### Choose where a story lives
+
+A story is a file you write before it is raised; after it is raised, the
+ledger holds it whole (front matter, every section, its criteria, the path it
+was raised from and the digest of its content), so the file is a copy. The
+applied policy's `[stories]` table says whether that copy stays (before the
+first apply, the working tree's `satelle.toml` is read):
+
+```toml
+# .satelle/satelle.toml
+[stories]
+keep_files = false   # the ledger is the only copy; absent or true keeps files
+```
+
+- `keep_files` absent or true: `satelle story new FILE` writes the minted id
+  back into FILE, which stays in the repository (commit it) before and after
+  the story finishes, until `satelle story archive` removes it.
+- `keep_files = false`: after it is raised, a story lives only in the ledger.
+  `satelle story new FILE` writes the id into no file and removes FILE from
+  the working tree (a file outside the checkout is left as it is); it prints
+  the id on stdout and, on stderr, the path removed and `satelle story export
+  ID`. When a story is done or cancelled, `satelle serve` removes any file
+  still holding it from the control checkout in its next sweep and records
+  `story.file.removed` naming the path. `satelle factory doctor` lists the
+  tracked files that still hold raised stories and names one command,
+  `satelle story archive --raised`, which removes them. Commit the removals
+  yourself.
+
+`satelle story export ID` writes the story out as raised: it carries the id,
+its content has the digest the ledger recorded, and `satelle story new` refuses
+it as already raised.
+
 ## Start the first host of a factory whose substrate is tracked
 
 A factory whose Satelle 2 substrate was written and reviewed before any
@@ -483,6 +515,61 @@ signed in, the driver's device grant). Each warn or fail names the command
 that fixes it. `--json` prints the same report for a program, such as the
 hub's registered hosts. Nothing runs on a timer: run the doctor when the host
 or the factory changes.
+
+## Move a repository off Satelle 1.x
+
+SPEC 23 orders the whole cut-over; this is one repository's step (C5). A
+repository is driven by one Satelle version at a time. Satelle 2 never edits
+user-level settings, so host-level 1.x changes are printed as the 1.x
+commands that make them; below, `satelle-1` stands for the 1.x binary under
+whatever name it has (until the swap it is `satelle` on PATH, and Satelle 2
+is run by its absolute path).
+
+```bash
+# in 1.x: finish, park or cancel the repository's items in flight; release seats on their machines
+satelle-1 story release ID --session
+# with Satelle 2, read-only first
+satelle factory doctor --json                    # v1.* checks: what 1.x still holds here
+satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory \
+    --into . --dry-run                           # refusals, tags, commits and commands it would make
+satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory --into .
+git -C ../id4me-operations-factory push          # the owner pushes the 1.x control repository's commit
+satelle story new .satelle/stories/member-id4me.planning.md   # the process item that declares the member
+satelle factory doctor                           # v1.origin, v1.hooks and v1.substrate pass for it
+```
+
+`member` moves a target of a 1.x control repository into an existing
+Satelle 2 factory; `self` turns a 1.x project that governs only itself into
+its own factory in place (it runs `satelle init` and `satelle install
+--harness`, writes the hook pin and prints `satelle-1 project remove PATH` and
+`satelle service install`); `control` retires a 1.x control repository whose
+targets have all moved. Each tags the commit before its change
+`satelle-1x/<repo>/<UTC stamp>`, pushes nothing, copies machine-local 1.x
+files to `~/.local/share/satelle/1x-archive/<stamp>/` with a SHA-256 manifest,
+and writes `record.json` there. It refuses while the repository has 1.x items
+in flight, a seat, unsynced 1.x events, a dirty checkout or an unmerged 1.x
+branch (unless `--leave-branches`).
+
+To go back while 1.x is not parked:
+
+```bash
+satelle migrate-1x list
+satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json --dry-run
+satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json
+# then the printed commands: satelle-1 project add PATH, and the process item removing the member
+```
+
+Restore reverts its commits with `git revert` and never rewrites history. It
+refuses while Satelle 2 has a story in flight on the repository, and once the
+host carries the parked marker that `satelle migrate-1x parked --record ITEM`
+writes at parking (SPEC 23.7, 23.11); the 1.x binary still on PATH does not
+make restore possible after that. Unparking runs `satelle migrate-1x parked
+--clear` on each host.
+
+**1.x parked** (SPEC 23.11): no 1.x unit runs on any host, no 1.x project is
+registered, 1.x's server is stopped and its data is kept until the retention
+end. `satelle factory doctor` then reports only `v1.binary` until the binary
+swap (SPEC 23.12) makes `satelle` on PATH Satelle 2.
 
 ## Adapter and operating limits
 

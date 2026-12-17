@@ -76,7 +76,8 @@ type AppliedPolicy struct {
 	// OpenLimit is the applied [flow] open_limit: how many stories may be
 	// open before story new by an agent is deferred. Zero (no key) is no
 	// limit; there is no default.
-	OpenLimit int `json:",omitempty"`
+	OpenLimit      int  `json:",omitempty"`
+	DropStoryFiles bool `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
 	// Hooks are the effective hook modes per harness at apply ([hooks.<h>]
@@ -104,7 +105,8 @@ type State struct {
 	Events     []Event
 	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
 	// until the first satelle policy apply.
-	Policy *AppliedPolicy `json:",omitempty"`
+	Policy  *AppliedPolicy `json:",omitempty"`
+	Pending *PendingApply  `json:",omitempty"`
 	// Integrity binds everything beside the events (items and their fields,
 	// authority, policy, configuration) to the chain head: sha256 of the
 	// head hash and the snapshot without its events and this field. A
@@ -112,6 +114,14 @@ type State struct {
 	// is refused (SPEC 9.4 store integrity). Empty only in a ledger written
 	// before integrity existed and not written since (no store.seal event).
 	Integrity string `json:",omitempty"`
+	// Seal is the version of the seal Integrity holds (seal.go): absent is
+	// seal 1, the digest of the whole state without its events; 2 binds the
+	// head hash to the header (the state without Items, Events, Integrity
+	// and Manifest) and Manifest (SPEC 7.1 decision 4).
+	Seal int `json:",omitempty"`
+	// Manifest maps every item ID to its item and stub digests under seal 2,
+	// so that a replica verifies the items it holds without the rest.
+	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
 	Accepted map[string]Acceptance `json:",omitempty"`
 
@@ -279,4 +289,7 @@ type Factory struct {
 	// factory/storetest). Nil in production.
 	EventClock func() time.Time
 	Entropy    io.Reader
+	// sealAt is the seal version a transaction writes; 0 is SealVersion.
+	// Tests set 1 to measure and keep a seal 1 ledger.
+	sealAt int
 }

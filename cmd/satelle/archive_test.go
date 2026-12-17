@@ -42,6 +42,11 @@ type archiveRepo struct {
 
 func newArchiveRepo(t *testing.T) *archiveRepo {
 	t.Helper()
+	return newStoryRepo(t, nil)
+}
+
+func newStoryRepo(t *testing.T, stories *kernel.StorySettings) *archiveRepo {
+	t.Helper()
 	repo := testutil.TempDir(t)
 	project := filepath.Join(repo, ".satelle")
 	runtime := filepath.Join(project, "runtime")
@@ -55,16 +60,22 @@ func newArchiveRepo(t *testing.T) *archiveRepo {
 	if err != nil {
 		t.Fatal(err)
 	}
+	applyStoryPolicy(t, f, stories, strings.Repeat("a1", 20))
+	return &archiveRepo{t: t, f: f, repo: repo, project: project}
+}
+
+func applyStoryPolicy(t *testing.T, f *factory.Factory, stories *kernel.StorySettings, revision string) {
+	t.Helper()
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
 		"backlog": {Next: "code"}, "code": {Next: "done"}, "done": {Terminal: true}}}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}, Shapes: map[string]kernel.Shape{"story": storyShape}}
 		p.Members = map[string]kernel.Member{"self": {}}
-		return p, strings.Repeat("a1", 20), nil
+		p.Stories = stories
+		return p, revision, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return &archiveRepo{t: t, f: f, repo: repo, project: project}
 }
 
 // raise writes a story file at rel and raises it from there; withID writes
@@ -465,14 +476,14 @@ func TestDoctorAdvisoryAndHelp(t *testing.T) {
 		t.Fatalf("advisory after archive: %q", line)
 	}
 	topic, _ := help.Lookup("stories")
-	for _, want := range []string{"satelle story archive [--dry-run] [ID...]", "satelle story export ID [--out FILE]",
+	for _, want := range []string{"satelle story archive [--dry-run] [--raised] [ID...]", "satelle story export ID [--out FILE]",
 		"holds active and backlog stories", "satelle doctor"} {
 		if !strings.Contains(topic.Body, want) {
 			t.Errorf("help stories lacks %q", want)
 		}
 	}
 	commands, _ := help.Lookup("commands")
-	for _, want := range []string{"satelle story archive [--dry-run] [ID...]", "satelle story export ID [--out FILE]"} {
+	for _, want := range []string{"satelle story archive [--dry-run] [--raised] [ID...]", "satelle story export ID [--out FILE]"} {
 		if !strings.Contains(commands.Body, want) {
 			t.Errorf("help commands lacks %q", want)
 		}
