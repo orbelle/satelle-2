@@ -109,6 +109,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
 	}
+	lines = append(lines, agentsLines(f.Agents)...)
 	if f.Reload != "" {
 		lines = append(lines, "reload: "+f.Reload)
 	}
@@ -256,6 +257,37 @@ func backupsLine(bs []frame.Backup) string {
 		parts = append(parts, fmt.Sprintf("%s for %s on %s at %s", agent, b.InsteadOf, b.Item, cmp.Or(b.Station, "?")))
 	}
 	return "backups in use: " + strings.Join(parts, ", ")
+}
+
+// agentsLines shows each agent's availability on a line of its own, so
+// every agent stays visible at any width (SPEC 22.3 decision 5): available
+// (recovering once its cooling has passed, until its probe or next launch
+// proves it), cooling until T with its cause, or in use as a backup for
+// another agent with the items it serves; a paid one says so.
+func agentsLines(as []frame.Agent) []string {
+	if len(as) == 0 {
+		return nil
+	}
+	out := []string{"agents:"}
+	for _, a := range as {
+		name := a.Agent
+		if a.Spend != "" {
+			name += " (" + a.Spend + ")"
+		}
+		switch a.State {
+		case frame.AgentCooling:
+			out = append(out, fmt.Sprintf("  %s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
+		case frame.AgentBackup:
+			out = append(out, fmt.Sprintf("  %s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
+		default:
+			if a.Recovering {
+				out = append(out, "  "+name+" available (recovering)")
+			} else {
+				out = append(out, "  "+name+" available")
+			}
+		}
+	}
+	return out
 }
 
 // counts is the summary line: active work first, then the totals that stand

@@ -455,6 +455,9 @@ func (f *Factory) Bind(id string, epoch uint64, session string) (*Item, error) {
 			return fmt.Errorf("%w %s", ErrBoundSession, it.Lease.Session)
 		}
 		it.Lease.Session = session
+		// A recovering agent's next real launch is the test (SPEC 22.3
+		// decision 5): its session binding proves it available again.
+		s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", session, f.now(), it.ID, it.Station)
 		s.record("satelle", OpBind, it.ID, it.Station, mustJSON(map[string]any{
 			"epoch": epoch, "session": session, "holder": it.Lease.Owner}))
 		out = cloneItem(it)
@@ -574,6 +577,7 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 			return fmt.Errorf("%s is not the recorded tip of %s (%q); satelle push first", short(revision), it.Git.Branch, short(it.Git.Pushed))
 		}
 		p = Presentation{Station: it.Station, Revision: revision, Base: it.Git.Base, Policy: s.Policy.Revision, By: actor, Epoch: epoch}
+		s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", it.Lease.Session, f.now(), it.ID, it.Station)
 		it.Lease = nil
 		s.recordEpoch(actor, OpPresent, it.ID, it.Station, epoch, mustJSON(map[string]any{
 			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))

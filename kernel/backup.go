@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Backup agents (SPEC 22.3 decisions 3 and 4): an agent may name others of
@@ -125,6 +126,10 @@ func (p Process) diagnoseBackups() Diagnostics {
 				out = append(out, diagnostic(agentFile, loc, fmt.Sprintf("agent %q names backup %q twice", name, b),
 					"the order of its backups is ambiguous", "name each backup once"))
 			}
+		}
+		if len(a.Probe) > 0 && strings.TrimSpace(a.Probe[0]) == "" {
+			out = append(out, diagnostic(agentFile, "agents."+name+".probe", fmt.Sprintf("agent %q: probe names no program", name),
+				"the driver cannot test whether the agent's service is back", "name the probe's program first, such as probe = [\"agy\", \"-p\", \"Answer ok.\"], or omit probe"))
 		}
 		if a.Spend != "" && a.Spend != SpendPaid {
 			out = append(out, diagnostic(agentFile, "agents."+name+".spend", fmt.Sprintf("agent %q: unknown spend %q", name, a.Spend),

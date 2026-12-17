@@ -91,9 +91,13 @@ type Driver struct {
 	// person's sign-in. Nil (a local ledger, or token-file mode) leaves the
 	// session's environment as it always was.
 	Credentials LeaseMinter
+	// ProbeTimeout bounds one run of an agent's probe (default
+	// DefaultProbeTimeout, recover.go).
+	ProbeTimeout time.Duration
 
 	mu            sync.Mutex
-	settings      kernel.Driver // the [driver] table the last sweep applied
+	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
+	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed
@@ -526,6 +530,16 @@ func (d *Driver) Sweep(ctx context.Context) error {
 				if ok, why := d.treeSafe(pol, it); !ok {
 					d.wait(it, why)
 					continue
+				}
+			}
+			// An agent whose cooling has passed is probed, once, before it
+			// is offered the station at the item's effective risk (SPEC 22.3
+			// decision 5).
+			risked := st
+			risked.Risk = RiskFor(&pol.Process, pol.Process.Workflows[it.Workflow], it, st).Risk
+			if d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, risked)) {
+				if fresh, err := f.Snapshot(); err == nil {
+					s = fresh
 				}
 			}
 			// The station at the item's effective risk (SPEC 22.3): the
