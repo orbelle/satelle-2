@@ -465,8 +465,18 @@ func (s *Store) Park(actor, id, why string) error {
 }
 
 func (s *Store) Unpark(actor, id, why string) error {
-	_, err := s.run(actor, hub.Command{Op: factory.OpUnpark, Item: id, Evidence: why})
+	_, err := s.UnparkItem(actor, id, why)
 	return err
+}
+
+func (s *Store) UnparkItem(actor, id, why string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpUnpark, Item: id, Evidence: why})
+	return r.Result, err
+}
+
+func (s *Store) ReviseStory(actor string, st factory.StoryFile, why string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryRevise, Item: st.ID, Story: &st, Evidence: why})
+	return r.Result, err
 }
 
 // Return is satelle return: an owner moves an item back to an earlier station.

@@ -161,6 +161,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		st := *c.Story
 		r.Result, err = f.NewStory(actor, st)
+	case factory.OpStoryRevise:
+		if c.Story == nil {
+			return r, errors.New("missing story")
+		}
+		r.Result, err = f.ReviseStory(actor, *c.Story, c.Evidence)
 	case "story.done":
 		err = f.RecordDone(actor, id, c.Revision)
 	case factory.OpStoryClose:
@@ -251,7 +256,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
 	case factory.OpUnpark:
-		err = f.Unpark(actor, id, c.Evidence)
+		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.To, c.Evidence)
 	case factory.OpResume:
