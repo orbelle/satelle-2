@@ -325,7 +325,7 @@ func installClaude(w io.Writer, root, binary string) error {
 		fmt.Fprintf(w, "Pinned %s as the binary the hooks run (%s, machine-local and ignored by Git).\n", binary, hook.PinFile(root))
 	}
 	fmt.Fprintf(w, "Registered claude hooks in %s (manifest %s).\n", res.Settings, res.Manifest)
-	fmt.Fprintln(w, hook.Containment("claude", hook.ClaudeSettings(root)...).Line())
+	fmt.Fprintln(w, containmentLine(root))
 	reportBinary(w, hook.ResolveBinary(root))
 	reportIgnored(w, root, res.Settings, res.Manifest)
 	if opts.Policy == nil {
@@ -608,4 +608,12 @@ func launchIdentity() hook.Launch {
 	}
 	epoch, _ := strconv.ParseUint(os.Getenv("SATELLE_EPOCH"), 10, 64)
 	return hook.Launch{Item: item, Epoch: epoch}
+}
+
+func containmentLine(root string) string {
+	c, err := hook.FactoryContainment(root)
+	if err != nil {
+		return "Containment: the factory boundary is unreadable: " + err.Error()
+	}
+	return c.Line()
 }

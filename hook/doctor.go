@@ -121,11 +121,11 @@ func (d diagnosis) checkInstallation(root string, p *policy.Policy, origin strin
 		launch = rules
 	}
 	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(launch.AutoMode.Allow[1:], "")), MaxProseByte)
-	host, err := hostSandbox(root)
+	credentials, err := hostCredentials(root)
 	if err != nil {
 		fmt.Fprintln(w, "factory boundary unreadable:", err)
 	}
-	expected, _ := launchSettingsBytes(launch, host)
+	expected, _ := launchSettingsBytes(launch, credentials)
 	path := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision, "claude-settings.json")
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {
 		fmt.Fprintln(w, "stale or missing inline autoMode settings:", path)

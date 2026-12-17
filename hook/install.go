@@ -60,25 +60,12 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
-func launchSettingsBytes(rules Rules, host SandboxRules) ([]byte, error) {
+func launchSettingsBytes(rules Rules, credentials []string) ([]byte, error) {
 	return marshal(map[string]any{
 		"autoMode":    rules.AutoMode,
 		"hooks":       handlers(AppliedEvents),
-		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, host.readDeny()))},
-		"sandbox":     host.block(),
+		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, credentials))},
 	})
-}
-
-func hostSandbox(root string) (SandboxRules, error) {
-	b, err := LoadBoundary(root, filepath.Join(root, ".satelle", "runtime"))
-	if err != nil {
-		return SandboxRules{}, err
-	}
-	hub, err := policy.LoadHubSettings(root)
-	if err != nil {
-		return SandboxRules{}, err
-	}
-	return HostSandbox(b, hub), nil
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -96,11 +83,11 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	host, err := hostSandbox(root)
+	credentials, err := hostCredentials(root)
 	if err != nil {
 		return "", fmt.Errorf("factory boundary: %w", err)
 	}
-	b, err := launchSettingsBytes(rules, host)
+	b, err := launchSettingsBytes(rules, credentials)
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +287,7 @@ func Render(settings, manifest []byte, p *policy.Policy) (Generated, error) {
 	return render(settings, manifest, p, SettingsFile, ManifestFile, true)
 }
 
-func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string, contain bool) (Generated, error) {
+func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string, credentials bool) (Generated, error) {
 	var g Generated
 	cfg, err := parseSettings(settings, settingsName)
 	if err != nil {
@@ -345,7 +332,7 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			m.Allow = append(m.Allow, e)
 		}
 		deny := slices.Clone(rules.Deny)
-		if contain {
+		if credentials {
 			deny = append(deny, committedReadDeny...)
 		}
 		for _, d := range deny {
@@ -355,14 +342,6 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			}
 			perms["deny"] = append(array(perms["deny"]), d)
 			m.Deny = append(m.Deny, d)
-		}
-		if contain {
-			sb, skipped, err := mergeSandbox(cfg, CommittedSandbox(), settingsName)
-			if err != nil {
-				return g, err
-			}
-			m.Sandbox = sb
-			g.Skipped = append(g.Skipped, skipped...)
 		}
 	}
 	m.Entries = len(m.Hooks) + len(m.Allow) + len(m.Deny)
@@ -408,8 +387,8 @@ func Drift(settings, manifest []byte, p *policy.Policy) (drift []string, checked
 	return drift, true, nil
 }
 
-func driftFrom(settings, manifest []byte, p *policy.Policy, contain bool) ([]string, error) {
-	g, err := render(settings, manifest, p, SettingsFile, ManifestFile, contain)
+func driftFrom(settings, manifest []byte, p *policy.Policy, credentials bool) ([]string, error) {
+	g, err := render(settings, manifest, p, SettingsFile, ManifestFile, credentials)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +497,7 @@ func parseSettings(b []byte, name string) (map[string]any, error) {
 			return nil, fmt.Errorf("%s is not a JSON object: %w; fix it by hand, Satelle will not overwrite it", name, err)
 		}
 	}
-	for _, k := range []string{"hooks", "permissions", "sandbox"} {
+	for _, k := range []string{"hooks", "permissions"} {
 		if v, ok := cfg[k]; ok {
 			if _, ok := v.(map[string]any); !ok {
 				return nil, fmt.Errorf("%s: %q is not an object; refusing to rewrite it", name, k)

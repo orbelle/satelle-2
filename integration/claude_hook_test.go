@@ -584,7 +584,7 @@ func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
 	if !strings.Contains(installed, "claude --settings ") {
 		t.Fatalf("install: %s", installed)
 	}
-	if text := c.shim("SessionStart", "session_start.json"); !strings.Contains(text, "Factory boundary: ") || !strings.Contains(text, "Shell containment") {
+	if text := c.shim("SessionStart", "session_start.json"); !strings.Contains(text, "Containment is the factory boundary: ") || !strings.Contains(text, "watched by the tripwire") {
 		t.Fatalf("session start context: %s", text)
 	}
 	if out := c.shim("PreToolUse", "pre_write.json"); strings.TrimSpace(out) != "" {
@@ -616,24 +616,17 @@ func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	sb, _ := cfg["sandbox"].(map[string]any)
-	if sb["enabled"] != true || sb["allowUnsandboxedCommands"] != false {
-		t.Fatalf("the committed settings confine shell writes: %v", cfg["sandbox"])
+	if _, ok := cfg["sandbox"]; ok {
+		t.Fatalf("the committed settings hold a sandbox key: %v", cfg["sandbox"])
 	}
 	path, _, _ := strings.Cut(installed[strings.Index(installed, "claude --settings ")+len("claude --settings "):], "\n")
-	var launch struct {
-		Sandbox struct {
-			AllowUnsandboxedCommands bool
-			Filesystem               struct{ AllowWrite []string }
-		}
-	}
+	launch := map[string]any{}
 	data, err := os.ReadFile(strings.TrimSpace(path))
 	if err != nil || json.Unmarshal(data, &launch) != nil {
 		t.Fatalf("launch settings %q: %v", path, err)
 	}
-	root, _ := filepath.EvalSymlinks(c.root)
-	if w := launch.Sandbox.Filesystem.AllowWrite; launch.Sandbox.AllowUnsandboxedCommands || len(w) != 2 || w[0] != "/"+root || w[1] != "/"+filepath.Join(root, ".satelle", "runtime") {
-		t.Fatalf("the launch sandbox writes only inside the boundary: %+v", launch.Sandbox)
+	if _, ok := launch["sandbox"]; ok {
+		t.Fatalf("the launch settings hold a sandbox key: %v", launch["sandbox"])
 	}
 }
 

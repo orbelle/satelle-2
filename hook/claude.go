@@ -638,9 +638,8 @@ func (h *handler) context(full bool) string {
 			line("%s", h.Orchestrator.Context())
 		}
 		if bnd, err := h.boundary(); err == nil {
-			line("Factory boundary: %s. A file-tool write outside it is refused in every mode, observe included (rule %s); host setup and work across factories belong to a session started outside every factory.", bnd, RuleOutsideFactory)
+			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
 		}
-		line("%s", Containment("claude", ClaudeSettings(h.Root)...).Line())
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0
