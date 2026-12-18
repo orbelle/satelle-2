@@ -221,6 +221,11 @@ func (x *Index) sync(s *factory.State, now time.Time) {
 		}
 	}
 	x.state, x.seq, x.head = s, seq, head
+	for id, it := range s.Items {
+		if it.FollowUpOf != "" && touched[it.FollowUpOf] {
+			touched[id] = true
+		}
+	}
 	if every {
 		for id := range s.Items {
 			x.refresh(id, now)

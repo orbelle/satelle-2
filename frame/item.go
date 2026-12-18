@@ -30,6 +30,7 @@ type Item struct {
 	Body          string                   `json:"body,omitempty"`
 	Category      string                   `json:"category,omitempty"`
 	Tags          []string                 `json:"tags,omitempty"`
+	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
 	Risk          string                   `json:"risk,omitempty"`
 	Criteria      []factory.Criterion      `json:"criteria,omitempty"`
 	Revision      string                   `json:"revision,omitempty"`
@@ -273,7 +274,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
-		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
+		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}

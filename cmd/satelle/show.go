@@ -103,6 +103,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if v.Category != "" || len(v.Tags) > 0 {
 		p("labels:    %s %s\n", cmp.Or(v.Category, "-"), strings.Join(v.Tags, " "))
 	}
+	if f := v.FollowUpOf; f != nil {
+		p("follow-up of: %s\n", frame.ParentLine(f))
+	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
 	}

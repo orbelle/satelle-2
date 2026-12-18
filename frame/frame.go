@@ -290,6 +290,7 @@ type Story struct {
 	Hold        *Hold                `json:"hold,omitempty"`
 	Inbox       string               `json:"inbox,omitempty"`
 	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
+	FollowUpOf  *Parent              `json:"follow_up_of,omitempty"`
 	Revision    int                  `json:"revision,omitempty"`
 	Findings    []string             `json:"findings,omitempty"`
 	Risk        []string             `json:"risk,omitempty"`
@@ -810,6 +811,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		u := *it.Unconfirmed
 		st.Unconfirmed = &u
 	}
+	st.FollowUpOf = ParentOf(s, it, now)
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
 	}

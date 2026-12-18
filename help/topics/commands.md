@@ -277,12 +277,15 @@ Harness (satelle help hooks)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE, or with
+    satelle story new FILE|- [--superseding ID] [--follow-up-of ID]
+                                                   least role intake (or orchestrator): raise a story; writes its id into FILE, or with
                                                    [stories] keep_files = false removes FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
                                                    supersedes open story ID or an open story depends on it; an
                                                    agent's story with origin = "improvement" waits parked in the
-                                                   inbox naming the limit instead
+                                                   inbox naming the limit instead; --follow-up-of ID (in an agent
+                                                   session, the leased story by default) records follow_up_of and
+                                                   the tag follow-up-of:ID and leaves it unconfirmed
     satelle story archive [--dry-run] [--raised] [ID...]
                                                    delete the files of done and cancelled stories the ledger
                                                    holds, or with --raised of every raised story (one line each;

@@ -959,6 +959,14 @@ a scope (earlier, introduced, unchanged) that an unchanged finding cannot reject
 driver drops unchanged findings itself, spends no round when none remain, and opens the follow-up story itself. Default packs' approval station
 carries this rule (A.3).
 
+**A follow-up names its parent and waits for a confirm.** Every follow-up story records follow_up_of = the story it
+came from on its story.new, carries the tag follow-up-of:<id> and waits in the inbox unconfirmed, whoever opened it:
+the driver for a review finding (above), an agent in a story session raising a gap it found (story new follows up the
+story its lease holds), a principal who may raise stories naming the parent with story new --follow-up-of ID, or a
+post-land recovery (26.3). No driver claims it until story confirm, so a worker captures a gap without scheduling
+itself and the orchestrator judges the follow-up against its parent. satelle show, story list, the TUI and the web
+story page name the parent and the parent's state. A follow-up links to one parent.
+
 **Findings have stable IDs.** A judge returns {"verdict":"reject","findings":[{"id":"scope-creep","text":...}]},
 where each id is a rubric item declared in the skill's front matter; an undeclared id is recorded as unclassified.
 A check may print lines SATELLE-FINDING <id> <text>; otherwise its finding id is the gate name and exit class.
@@ -5111,7 +5119,9 @@ its route, and validate requires one; there is no default.
   (26.1). Until it is answered the candidate keeps its environments and its unproven place (26.5).
 - **route = "follow-up": a story to fix it.** The kernel raises one story, origin post-land, on the workflow the
   station names (workflow, else the member's default_workflow), through the inbox: its text cites the candidate, the
-  station, the landed revision and the output's digest, and asks that the station pass. One follow-up is open per
+  station, the landed revision and the output's digest, and asks that the station pass. It records the candidate's
+  stories as follow_up_of and waits unconfirmed like any other story (12.1): no driver claims it until story
+  confirm. One follow-up is open per
   member and station: a later failure at the same station while one is open links to it (postland.linked) and raises
   none. The candidate then waits at the recovery station for proof by a later landing. **Proof is a later candidate's
   finish, never one station:** when a later candidate of the same member passes its last post-land station (it

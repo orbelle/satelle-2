@@ -546,6 +546,9 @@ func detail(s frame.Story, width int) []string {
 	if r := raisedBy(s); r != "" {
 		lines = append(lines, wrap("Unconfirmed: "+r+"; satelle story confirm "+s.ID+" queues it", width)...)
 	}
+	if f := s.FollowUpOf; f != nil {
+		lines = append(lines, wrap("Follow-up of: "+frame.ParentLine(f), width)...)
+	}
 	for _, finding := range s.Findings {
 		lines = append(lines, wrap("Finding: "+finding, width)...)
 	}
