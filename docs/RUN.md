@@ -29,8 +29,8 @@ Coexistence with Satelle 1.x (names keep the `-2` suffix until 1.x is parked):
   `satelle.prev` beside it. Any replaced file is kept as `<name>.prev`.
 - Installed beside a 1.x `satelle`, it prints the next step, `satelle-2
   migrate host --plan`: moving a host off 1.x is `satelle migrate host`, then
-  `satelle migrate repo` in each repository it names ([Move from a Satelle 1.x
-  install](#move-from-a-satelle-1x-install)).
+  an agent ports each factory's process and `satelle migrate repo` carries its
+  stories ([Move from a Satelle 1.x install](#move-from-a-satelle-1x-install)).
 - `satelle-2 install --harness claude` pins that file in
   `.satelle/runtime/hook-binary`, so the hooks run it; `satelle-2 serve` gives
   each session `SATELLE_BIN` naming it and puts a `satelle` link to it first on
@@ -554,16 +554,16 @@ doctor` fails (exit 1); each changes nothing and lists the 1.x `.satelle/`
 and the 1.x hook files it finds among `.claude/settings.json`, `.grok/`,
 `.cursor/` and `.agents/`, and says the repository awaits migration.
 
-Moving to Satelle 2 is the same two steps on every host: update the host, then
-migrate each repository.
+Moving to Satelle 2 is three steps: update the host, port each factory's
+process, then carry its items.
 
 ```bash
 satelle-2 migrate host --plan    # every 1.x binary, service, global hook entry, cache and state directory, and each checkout with 1.x hooks; changes nothing
 satelle-2 migrate host           # from here on satelle is Satelle 2
-cd REPO && satelle migrate repo --plan   # the Satelle 2 substrate it would write, the 1.x files it would remove, what it cannot convert
-satelle migrate repo             # a branch and a pull request; nothing is written to the default branch
-# merge the pull request, then the commands it prints: satelle init --first-ledger, the grants, satelle policy apply main,
-# satelle factory setup --clone and satelle factory doctor
+# an agent ports the process: it reviews the 1.x .satelle against the Satelle 2 substrate, writes the factory's own, removes the 1.x files;
+# the owner lands it, then satelle init --first-ledger, the grants and satelle policy apply main
+cd REPO && satelle migrate repo --plan   # the open 1.x stories it would carry; no process file
+satelle migrate repo             # raises each into the inbox unconfirmed; satelle story confirm ID queues it
 ```
 
 `satelle migrate host` reads each 1.x ledger's sync state with the 1.x binary
@@ -591,29 +591,21 @@ replaced by a stub that allows the action and prints `satelle migrate repo
 doctor` reports the checkout as awaiting migration (check `v1`) until it is
 migrated.
 
-`satelle migrate repo` writes the Satelle 2 substrate from the reference packs
-(jidoka-delivery's delivery workflow, kaikaku's substrate workflow, the andon
-request policies), members from `repos.toml` with only the commands the 1.x
-factory declared (a command inferred from a member's `go.mod`, `Cargo.toml`,
-`package.json`, `Makefile` or `pyproject.toml` is printed in the plan as a
-commented-out suggestion, never written to `satelle.toml`), the factory
-constitution and each member's carried from the 1.x principles and
-constitutions, and each open 1.x story as a draft under
-`.satelle/stories/inbox/`. It removes the 1.x `.satelle/` and hook files, and a
-member's own `.satelle/` and hook files on a branch and pull request in that
-member. After `satelle migrate host` it reads 1.x stories with the archived 1.x
-binary and state.
-
-A 1.x workflow, queue, skill, script or test that is not byte-identical to a
-file a 1.x pack recorded in `.satelle/packs.toml` or 1.x `init` shipped is the
-factory's own process, and Satelle 2 has no counterpart for it. `satelle
-migrate repo --plan` states first, per member, how many of each kind it would
-remove and that applying is refused, and lists every such file; `satelle
-migrate repo` then exits 2 having changed and pushed nothing. With
-`--accept-loss workflows,queues,skills,scripts,tests` (every kind it counted)
-it proceeds, and each pull request lists the removed files under "Removed with
-no Satelle 2 counterpart". `satelle migrate host --plan` names each registered
-factory it would refuse as not convertible.
+`satelle migrate repo` is input tooling only: it writes and removes no
+process file, and opens no branch or pull request. Converting a factory's
+workflows, gates, skills and principles is an agent's work: it reviews the
+1.x `.satelle/` against the Satelle 2 substrate and transfers it by hand. The
+command reads the factory's 1.x ledger directly (the project under the 1.x
+state directory whose `repo.path` is the checkout), from `--v1-state DIR`,
+`~/.satelle`, or the state archive the newest `satelle migrate host` record
+names. `--plan` lists each open 1.x story with its status, member and title.
+With a Satelle 2 policy applied, each open 1.x story is raised into the inbox
+unconfirmed (`story.import`), carrying its 1.x id, status, a history summary
+and its 1.x events (verified, or marked unverified); a story already carried is
+not raised twice, and the output names the Satelle 2 story it became. With no
+policy applied yet it writes a draft per story under
+`.satelle/runtime/migrate/1x-stories/` and says the process must be ported and
+applied before the drafts are raised.
 
 By hand instead, in this order:
 

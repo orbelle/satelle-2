@@ -211,12 +211,12 @@ install. satelle init and satelle factory setup refuse it (exit 2) and satelle f
 changes nothing, lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
 .cursor/ and .agents/, and says the repository awaits migration.
 
-Moving to Satelle 2 is two steps on every host: update the host, then migrate each repository.
+Moving to Satelle 2 is three steps: update the host, port each factory's process, then carry its items.
 
     satelle-2 migrate host --plan    # 1.x binaries, services, global hook entries, caches, state, checkouts with 1.x hooks
     satelle-2 migrate host           # satelle is Satelle 2 from here on
-    satelle migrate repo --plan      # in each repository: the substrate it writes, the 1.x files it removes, what it cannot convert
-    satelle migrate repo             # a branch and a pull request; the default branch is not written
+    satelle migrate repo --plan      # in each factory: the open 1.x stories it carries; no process file
+    satelle migrate repo             # raises them into the inbox unconfirmed (drafts in .satelle/runtime until a policy is applied)
 
 migrate host archives whatever the 1.x ledgers' sync state, and groups them: synced, ahead or behind their store (with
 the 1.x command that syncs each from the archive), unreadable, Satelle 2 factories left as they are, and orphaned. It
@@ -224,15 +224,15 @@ stops and removes the 1.x user services, removes only the 1.x entries from the g
 agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
 installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
 checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
-factory doctor reports it as awaiting migration (check v1). migrate repo writes the reference packs' workflows and
-gates, the members and the commands the 1.x factory declared (a command inferred from go.mod, Cargo.toml,
-package.json, Makefile or pyproject.toml is only suggested in the plan; add it on the branch before merging),
-constitutions carried from the 1.x principles and each open 1.x story as a draft under .satelle/stories/inbox/; after
-merging, run the commands it prints (satelle init --first-ledger, the grants, satelle policy apply, satelle factory
-setup, satelle factory doctor). A factory whose 1.x workflows, queues, skills, scripts or tests are its own (not as a
-1.x pack or 1.x init shipped them) has no Satelle 2 counterpart for them: migrate repo --plan counts them per member
-first, and migrate repo refuses (exit 2, nothing changed) until --accept-loss names every kind it counted. Converting
-them is design work for the factory, by process stories.
+factory doctor reports it as awaiting migration (check v1).
+
+The process is ported by an agent, not converted by a command: it reviews the 1.x .satelle (workflows, queues,
+skills, principles, scripts) against the Satelle 2 substrate (satelle help packs), writes the factory's own Satelle 2
+process, removes the 1.x files and hooks, and the owner lands and applies it (satelle init --first-ledger, the grants,
+satelle policy apply). satelle migrate repo is input tooling only: it reads the factory's 1.x ledger, from
+~/.satelle or the archive migrate host recorded, and raises each open 1.x story into the inbox unconfirmed, carrying
+its 1.x id, status and history; satelle story confirm ID queues it. Run again, it raises nothing twice. Before a
+policy is applied it writes the drafts under .satelle/runtime/migrate/1x-stories/ instead.
 
 By hand instead, in this order:
 
