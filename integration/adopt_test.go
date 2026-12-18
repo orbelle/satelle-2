@@ -535,17 +535,10 @@ func TestServeTerminatedWhileDrainingHandsOverAndTheNextServeAdopts(t *testing.T
 	if s := snapshotOf(t, x.project); len(lapsesOf(s, id)) != 0 || s.Items[id].Lease == nil {
 		t.Fatalf("lapses %v lease %+v", lapsesOf(s, id), s.Items[id].Lease)
 	}
-	next := x.startServe(t, "--once", "--adopt-existing", "--tick", "100ms")
-	within(t, 30*time.Second, "the adoption", next.out.String, func() bool {
-		return strings.Contains(next.out.String(), id+": adopted session "+id+"-1")
-	})
 	writeFile(t, filepath.Join(x.agentDir, "go-"+id), "")
-	if err := next.exit(t, 60*time.Second); err != nil {
-		t.Fatalf("serve exited %v\n%s", err, next.out.String())
-	}
-	out := next.out.String()
-	if !strings.Contains(out, "launcher hc's probe") {
-		t.Fatalf("the next serve did not adopt the session by its probe:\n%s", out)
+	out := x.serve(t, "--tick", "100ms")
+	if !strings.Contains(out, id+": adopted session "+id+"-1") || !strings.Contains(out, "launcher hc's probe") {
+		t.Fatalf("the next serve did not adopt the session:\n%s", out)
 	}
 	x.presentedOnce(t, id, out)
 }
