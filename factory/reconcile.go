@@ -372,6 +372,30 @@ func (s *State) represent(it *Item, stale Presentation) Presentation {
 	return np
 }
 
+func (s *State) ReconciledPolicies(id, policy string) map[string]bool {
+	policies := map[string]bool{policy: true}
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Subject != id {
+			continue
+		}
+		var p presentEvidence
+		var back struct{ Cause, Policy, Previous string }
+		switch e.Operation {
+		case OpPresent:
+			if json.Unmarshal([]byte(e.Evidence), &p) == nil && p.Reconcile && policies[p.Policy] && p.Previous != "" {
+				policies[p.Previous] = true
+			}
+		case OpReturn:
+			if json.Unmarshal([]byte(e.Evidence), &back) == nil && back.Cause == CausePolicy && policies[back.Policy] && back.Previous != "" {
+				policies[back.Previous] = true
+			}
+		}
+	}
+	return policies
+}
+
 // ErrReturn refuses satelle return.
 var ErrReturn = errors.New("return is refused")
 

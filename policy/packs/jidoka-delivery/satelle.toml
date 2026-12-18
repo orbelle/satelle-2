@@ -17,6 +17,7 @@ default_workflow = "delivery"
 test = "go test -race -count=1 ./..."
 vet = "go vet ./..."
 pr = "sh {scripts}/pr.sh"
+riskelle = "sh {scripts}/riskelle-score.sh"
 [hooks.claude]
 mode = "observe"
 
