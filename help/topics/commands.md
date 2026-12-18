@@ -506,6 +506,9 @@ Agent commands (run in a story worktree; they act on its lease)
     satelle context                                print the station context again, as the driven prompt carries it:
                                                    the constitution (the factory's, then the story's member's), the
                                                    principles, the skill, the story, the station and how to finish
+    satelle lease check [--json]                   the session's meter: its lease (holder, epoch, until, live), the
+                                                   station and round (the Nth session launched at the station), the
+                                                   time elapsed since the session launched and the lease time left
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -552,7 +555,11 @@ Read
                                                    release candidate also its stories with approved revisions,
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
-                                                   the blob is on this machine). An unknown ITEM exits 1
+                                                   the blob is on this machine); sessions: each driver-launched
+                                                   session with its station, epoch, agent, duration, and the input,
+                                                   output and cached tokens and cost its harness reported (claude
+                                                   stream-json; none recorded for a harness that reports none), with
+                                                   a total per station and for the story. An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
                                                    running, latest, releases_behind, latest_why, member, main,
                                                    ahead, state current|behind|unknown, why); flow:
@@ -561,7 +568,8 @@ Read
                                                    window (done and raised per day, median raise to done) with
                                                    complexity per done story (rework rounds, stations revisited,
                                                    files and lines), stale items past [flow] stale_age with their
-                                                   recovery, and the substrate bytes every session receives
+                                                   recovery, and the substrate bytes every session receives;
+                                                   each story's sessions and usage totals as satelle show lists them
     satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
                                                    per station the items waiting and the oldest wait, median dwell
                                                    and visits over [flow] window (all time without one) and returns

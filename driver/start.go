@@ -31,7 +31,8 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 		name = s.Policy.Name
 	}
 	b := Brief{Factory: name, Policy: pol, Control: control, Item: it, Station: it.Station, Risk: st.Risk,
-		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures, Orphans: orphansOf(s, it.ID)}
+		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures, Orphans: orphansOf(s, it.ID),
+		Round: s.SessionRound(it.ID, it.Station, epoch), LeaseSeconds: factory.LeaseSeconds}
 	if b.Situation == Resume && epoch >= 2 {
 		b.LogTail = logTail(filepath.Join(control, ".satelle", "runtime", "logs", fmt.Sprintf("%s-%d.log", it.ID, epoch-1)))
 	}
@@ -61,7 +62,7 @@ func (d *Driver) sessionEnv(id string, epoch uint64, name, settings string) []st
 func (d *Driver) sessionVars(it *factory.Item, epoch uint64, worktree string, agent kernel.Agent) (Vars, string) {
 	name := fmt.Sprintf("%s-%d", it.ID, epoch)
 	contextPath := filepath.Join(d.runtime(), "context", name+".md")
-	logPath := filepath.Join(d.runtime(), "logs", name+".log")
+	logPath := d.sessionLog(it.ID, epoch)
 	return Vars{Session: name, Dir: worktree, Context: contextPath, Log: logPath, Model: agent.Model, Item: it.ID, Epoch: epoch}, contextPath
 }
 

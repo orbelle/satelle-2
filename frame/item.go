@@ -56,6 +56,7 @@ type Item struct {
 	Held          string                   `json:"held,omitempty"`
 	Digest        string                   `json:"digest,omitempty"`
 	V1            *V1History               `json:"v1,omitempty"`
+	Sessions      *factory.SessionUsage    `json:"sessions,omitempty"`
 }
 
 type V1History struct {
@@ -288,7 +289,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
-		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now)}
+		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
+		Sessions: s.SessionUsage(it.ID, now)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}

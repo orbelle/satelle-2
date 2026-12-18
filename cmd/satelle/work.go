@@ -514,7 +514,8 @@ func contextCommand(args []string, g globals) error {
 		return refused(fmt.Errorf("%s stands at %s/%s, which the applied policy %s does not declare", x.item.ID, x.item.Workflow, x.item.Station, shortRev(x.state.Policy.Revision)))
 	}
 	brief := driver.Brief{Factory: cmp.Or(pol.Name, x.state.Policy.Name), Policy: pol, Control: x.control, Item: x.item, Station: x.item.Station,
-		Worktree: x.lease.Worktree, Situation: driver.Reprint, Interactive: x.item.Lease != nil && x.item.Lease.Interactive}
+		Worktree: x.lease.Worktree, Situation: driver.Reprint, Interactive: x.item.Lease != nil && x.item.Lease.Interactive,
+		Round: x.state.SessionRound(x.item.ID, x.item.Station, x.lease.Epoch), LeaseSeconds: factory.LeaseSeconds}
 	_, err = io.WriteString(os.Stdout, brief.Prompt())
 	return err
 }

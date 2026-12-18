@@ -625,6 +625,14 @@ func detail(s frame.Story, width int) []string {
 	if s.Candidate != "" {
 		lines = append(lines, wrap("Candidate: "+s.Candidate+" (satelle show "+s.Candidate+")", width)...)
 	}
+	if u := s.Sessions; u != nil {
+		t := u.Total
+		lines = append(lines, wrap(fmt.Sprintf("Sessions: %d, %s: %s", t.Sessions, time.Duration(t.Seconds)*time.Second, factory.UsageText(t.Usage)), width)...)
+		if n := len(u.Sessions); n > 0 {
+			r := u.Sessions[n-1]
+			lines = append(lines, wrap(fmt.Sprintf("Last session: %s epoch %d %s, %s: %s", r.Station, r.Epoch, cmp.Or(r.Agent, "-"), time.Duration(r.Seconds)*time.Second, factory.UsageText(r.Usage)), width)...)
+		}
+	}
 	lines = append(lines, "Last events (newest first)")
 	for _, e := range s.Events {
 		lines = append(lines, fmt.Sprintf("#%d %s %s %s %s %s", e.Seq, e.Op, e.Actor, e.Station, e.Gate, e.Result))
