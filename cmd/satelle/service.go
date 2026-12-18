@@ -321,7 +321,7 @@ func serviceTool(name string, args ...string) (string, error) {
 	if testing.Testing() {
 		rel, rerr := filepath.Rel(os.TempDir(), path)
 		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || rerr != nil || strings.HasPrefix(rel, "..") {
-			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, name))
+			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS); TMPDIR=%q XDG_RUNTIME_DIR=%q DBUS_SESSION_BUS_ADDRESS=%q", name, path, name, os.TempDir(), os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("DBUS_SESSION_BUS_ADDRESS")))
 		}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
