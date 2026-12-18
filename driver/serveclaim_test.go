@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 		serveClaimHelper(dir)
 		os.Exit(0)
 	}
+	if err := testutil.DisableGitFsync(); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	removeGuardFixtures()
 	os.Exit(code)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 func (r *remote) hasOutbox() bool {
@@ -62,7 +63,7 @@ func (s *Store) Observe(op, item string, evidence any, once bool) (bool, error) 
 			return err
 		}
 		err = json.NewEncoder(f).Encode(hub.Command{Op: "observe", Observation: &o, Expected: s.Principal, Origin: s.Origin})
-		return errors.Join(err, f.Sync(), f.Close())
+		return errors.Join(err, hostfs.Sync(f), f.Close())
 	})
 	return err == nil, err
 }
