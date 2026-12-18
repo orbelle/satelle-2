@@ -25,7 +25,8 @@ func orchestrationFlows(version int) kernel.Process {
 		"apply": {Action: "apply", Next: "done"},
 		"done":  {Terminal: true}}}
 	p := process(delivery, substrate)
-	p.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true"}}
+	p.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true", "test": "true", "lint": "true"}}
+	p.Gates = map[string]kernel.Gate{"unit": {Kind: "check", Command: "test"}, "lint": {Kind: "check", Command: "lint"}}
 	return p
 }
 

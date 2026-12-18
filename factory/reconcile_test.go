@@ -217,6 +217,42 @@ func TestReconcileRoutesBackToAnInsertedStation(t *testing.T) {
 	}
 }
 
+func TestTransitionsAC6AReconcileCarriesOnlyThePriorPolicyAsApplied(t *testing.T) {
+	x := newReconcileFixture(t)
+	x.apply(reconcileProc(insertUpdate), polV2)
+	if _, err := x.f.DriverWait(x.id, "approval", "a judge station reviews a presentation; nothing current was presented for review"); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := x.plan()
+	if !ok || r.To != "update" || r.Prior == nil {
+		t.Fatalf("plan %+v %v", r, ok)
+	}
+	other := DefsOf(polV2, x.v1)
+	steered := DefsOf(polV1, reconcileProc(insertUpdate))
+	for name, prior := range map[string]*PolicyDefs{
+		"missing":    nil,
+		"mismatched": &other,
+		"tampered":   &steered,
+	} {
+		given := r
+		given.Prior = prior
+		s := x.state()
+		before := s.Items[x.id]
+		if err := x.f.RecordReconcile(s, given); !errors.Is(err, ErrPriorPolicy) {
+			t.Fatalf("a %s prior policy: %v", name, err)
+		}
+		if after := x.state().Items[x.id]; !SameItem(before, after) || len(x.events(OpReturn)) != 0 || len(x.events(OpPresent)) != 1 {
+			t.Fatalf("a %s prior policy changed the item: %+v", name, after)
+		}
+	}
+	if err := x.f.RecordReconcile(x.state(), r); err != nil {
+		t.Fatal(err)
+	}
+	if it := x.state().Items[x.id]; it.Station != "update" {
+		t.Fatalf("the applied prior policy routed the item to %s", it.Station)
+	}
+}
+
 // AC1: once routed back for a presentation under a policy, the same item
 // back at the judge station with the same stale presentation is
 // re-presented, never routed back again.

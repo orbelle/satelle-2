@@ -197,7 +197,7 @@ func (s *State) recordReview(it *Item, r *CheckResult, now time.Time) (uint64, e
 	if err := s.legalReviewers(it, r); err != nil {
 		return 0, err
 	}
-	if r.Kind == "approval" && r.Result == "pass" && len(s.WeakeningFindings(it.ID, r.Revision)) > 0 {
+	if s.Policy.Gates[r.Gate].Kind == "approval" && r.Result == "pass" && len(s.WeakeningFindings(it.ID, r.Revision)) > 0 {
 		// A weakened, removed or demoted gate never passes on one
 		// reviewer's word: two different reviewers, of distinct agents,
 		// each approved this revision.
@@ -394,7 +394,7 @@ func (s *State) legalReviewers(it *Item, r *CheckResult) error {
 		case authors[a.Family]:
 			return fmt.Errorf("%w: gate %s: %s is of family %s, an author's family of %s", ErrIllegalReviewer, r.Gate, a.Agent, a.Family, it.ID)
 		}
-		if r.Kind == "approval" && gate.Role != "" && !s.reviewerHolds(a.Agent, gate.Role) {
+		if gate.Kind == "approval" && gate.Role != "" && !s.reviewerHolds(a.Agent, gate.Role) {
 			return fmt.Errorf("%w: gate %s: %s does not hold role %s, which the approval needs", ErrIllegalReviewer, r.Gate, a.Agent, gate.Role)
 		}
 	}

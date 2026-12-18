@@ -6,9 +6,11 @@ import (
 	"go/token"
 	"go/types"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -162,7 +164,79 @@ func operationFields(t *testing.T) map[string][]string {
 			}
 		}
 	}
+	for _, d := range parsed(t, "server.go").Decls {
+		ast.Inspect(d, func(n ast.Node) bool {
+			if is, ok := n.(*ast.IfStmt); ok {
+				if named := opsNamed([]ast.Expr{is.Cond}); len(named) > 0 {
+					add(named, is.Body)
+				}
+			}
+			return true
+		})
+	}
 	return out
+}
+
+func constValues(t *testing.T) map[string]string {
+	t.Helper()
+	values, aliases := map[string]string{}, map[string]string{}
+	for pkg, dir := range map[string]string{"": ".", "factory.": "../factory"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			for _, d := range parsed(t, path).Decls {
+				g, ok := d.(*ast.GenDecl)
+				if !ok || g.Tok != token.CONST {
+					continue
+				}
+				for _, spec := range g.Specs {
+					vs := spec.(*ast.ValueSpec)
+					for i, name := range vs.Names {
+						if i >= len(vs.Values) {
+							continue
+						}
+						switch e := vs.Values[i].(type) {
+						case *ast.BasicLit:
+							if v, err := strconv.Unquote(e.Value); err == nil && e.Kind == token.STRING {
+								values[pkg+name.Name] = v
+							}
+						case *ast.Ident:
+							aliases[pkg+name.Name] = pkg + e.Name
+						case *ast.SelectorExpr:
+							aliases[pkg+name.Name] = types.ExprString(e)
+						}
+					}
+				}
+			}
+		}
+	}
+	for name, target := range aliases {
+		if v, ok := values[target]; ok {
+			values[name] = v
+		}
+	}
+	return values
+}
+
+func walkedOperations(t *testing.T, ops map[string][]string) map[string]bool {
+	t.Helper()
+	values := constValues(t)
+	walked := map[string]bool{}
+	for op := range ops {
+		if v, err := strconv.Unquote(op); err == nil {
+			walked[v] = true
+		} else if v, ok := values[op]; ok {
+			walked[v] = true
+		} else {
+			t.Fatalf("operation %s does not resolve to a name", op)
+		}
+	}
+	return walked
 }
 
 func fieldType(path string) reflect.Type {
@@ -212,8 +286,14 @@ func targetFields(path string, t reflect.Type, depth int, visiting map[reflect.T
 
 func TestTransitionsAC6NoOperationTakesATargetStationOrStateForAnItem(t *testing.T) {
 	ops := operationFields(t)
-	if len(ops) < len(Commands) {
-		t.Fatalf("walked %d operations; the hub lists %d commands", len(ops), len(Commands))
+	walked := walkedOperations(t, ops)
+	for _, op := range slices.Concat(Commands, DriverOps) {
+		if !walked[op] {
+			t.Errorf("AC6: operation %s is listed but its request fields were not walked", op)
+		}
+	}
+	if !walked["policy.apply"] {
+		t.Error("AC6: policy.apply, dispatched by the server, was not walked")
 	}
 	used := map[string]bool{}
 	var found []string

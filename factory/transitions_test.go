@@ -308,6 +308,35 @@ func TestTransitionsAC2FaultInEnforceHoldsTheItemAndEndsTheLeaseAtOnce(t *testin
 	}
 }
 
+func TestTransitionsAC2AnEnforcedFaultWithoutALiveLeaseIsAPersonsAct(t *testing.T) {
+	x := newTransitions(t, kernel.Enforce)
+	presented, expired := x.story("presented"), x.story("expired")
+	p := x.present(presented)
+	n := x.claim(expired)
+	x.clock = x.clock.Add(48 * time.Hour)
+	for _, c := range []struct {
+		actor, id string
+		epoch     uint64
+	}{
+		{"claude", presented, p.Epoch},
+		{"flash", presented, 0},
+		{"claude", expired, n},
+		{"flash", expired, 0},
+	} {
+		before := x.state().Items[c.id]
+		if _, err := x.f.RecordFault(c.actor, c.id, FaultReport{Gate: "scope", Cause: "reported", Epoch: c.epoch}); !errors.Is(err, ErrFenced) {
+			t.Fatalf("%s faulting %s at epoch %d: %v", c.actor, c.id, c.epoch, err)
+		}
+		x.unchanged(c.id, before, "a fault with no live lease by an agent")
+	}
+	if _, err := x.f.RecordFault("bob", presented, FaultReport{Gate: "scope", Cause: "reported"}); err != nil {
+		t.Fatal(err)
+	}
+	if it := x.state().Items[presented]; it.Hold == nil || ResumeCause(it) != FaultHold {
+		t.Fatalf("a person's enforced fault did not hold the item: %+v", it.Hold)
+	}
+}
+
 func TestTransitionsAC2FaultInObserveKeepsTheLease(t *testing.T) {
 	x := newTransitions(t, kernel.Observe)
 	id := x.story("observed fault")
@@ -412,6 +441,18 @@ func TestTransitionsAC7AVerdictNeedsAnotherFamilyAndTheStationsRole(t *testing.T
 		return CheckResult{Gate: "approve", Kind: "approval", Mode: kernel.Enforce, Result: "pass", Revision: pres.Revision, Base: pres.Base,
 			Policy: revA, GateDigest: BlobDigest([]byte("g")), Output: sum, Presented: pres.Seq, Round: 1,
 			Reviews: []ReviewAttempt{{Agent: agent, Family: family, Session: agent + "-s", Prompt: sum, Context: sum, Output: sum, Result: "pass"}}}
+	}
+	for _, kind := range []string{"judge", "check"} {
+		mislabelled := approve("flash", "google")
+		mislabelled.Kind = kind
+		before := x.state().Items[id]
+		if err := x.f.RecordReviews(x.state(), id, []CheckResult{mislabelled}); err == nil || !strings.Contains(err.Error(), "invalid evidence") {
+			t.Fatalf("a review naming the approval gate as %s: %v", kind, err)
+		}
+		if err := x.record(id, mislabelled); err == nil || !strings.Contains(err.Error(), "invalid evidence") {
+			t.Fatalf("a result naming the approval gate as %s: %v", kind, err)
+		}
+		x.unchanged(id, before, "a result whose kind is not the gate's declared kind")
 	}
 	for _, c := range []struct{ agent, family, want string }{
 		{"sonnet", "anthropic", "an author's family"},

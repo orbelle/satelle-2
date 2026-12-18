@@ -54,10 +54,13 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 		}
 		enforced := s.itemMode(it) == kernel.Enforce && it.Hold == nil
 		if enforced {
-			if l := it.Lease; l != nil && l.Until > f.now().UnixMilli() {
-				if _, err := s.held(actor, id, in.Epoch, f.now().UnixMilli()); err != nil {
+			now := f.now().UnixMilli()
+			if l := it.Lease; l != nil && l.Until > now {
+				if _, err := s.held(actor, id, in.Epoch, now); err != nil {
 					return err
 				}
+			} else if p, ok := s.Authority[actor]; !ok || !p.Person {
+				return fmt.Errorf("%w: %s has no live lease; an enforced fault on it is a person's act, not %s's", ErrFenced, id, actor)
 			}
 		}
 		var err error
