@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -336,7 +337,9 @@ read_only = true
 // dev) that approves.
 func reconcileRepoJudged(t *testing.T) *rebaseFixture {
 	t.Helper()
-	reviewer := filepath.Join(t.TempDir(), "reviewer.sh")
+	reviewers := t.TempDir()
+	testutil.Reap(t, reviewers)
+	reviewer := filepath.Join(reviewers, "reviewer.sh")
 	writeFile(t, reviewer, withApproved("#!/bin/sh\napproved \"$1\"\n"))
 	if err := os.Chmod(reviewer, 0o755); err != nil {
 		t.Fatal(err)

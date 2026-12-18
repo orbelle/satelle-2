@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	builtSatelle = testutil.Executable(binDir, "satelle")
-	code := m.Run()
+	code := testutil.Main(m)
 	os.RemoveAll(lockDir)
 	os.RemoveAll(binDir)
 	if releaseFixture != "" {
@@ -145,8 +145,15 @@ func isolatedEnv(root string) []string {
 	}
 }
 
+func reapNamed() []string {
+	if v, ok := os.LookupEnv(testutil.ReapEnv); ok {
+		return []string{testutil.ReapEnv + "=" + v}
+	}
+	return nil
+}
+
 func fixtureNamed() []string {
-	named := []string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv), "GORACE=" + os.Getenv("GORACE")}
+	named := append([]string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv), "GORACE=" + os.Getenv("GORACE")}, reapNamed()...)
 	for _, k := range slices.Sorted(maps.Keys(fixtureIdentity)) {
 		named = append(named, k+"="+fixtureIdentity[k])
 	}
@@ -192,7 +199,7 @@ func hostToolchainEnv() []string {
 }
 
 func toolchainEnv(named ...string) []string {
-	return append(slices.Clone(buildEnv), named...)
+	return slices.Concat(buildEnv, reapNamed(), named)
 }
 
 // D6: fixtures clear SATELLE_* from the environment so principal add and other

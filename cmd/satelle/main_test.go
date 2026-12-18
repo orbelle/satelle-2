@@ -57,5 +57,5 @@ func runGuarded(m *testing.M) int {
 	}
 	guardDir = dir
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return m.Run()
+	return testutil.Main(m)
 }
