@@ -596,6 +596,10 @@ Read
                                                    headings are bold and a cooling agent is red; NO_COLOR,
                                                    TERM=dumb or output that is not a terminal (--once
                                                    piped) writes no colour; satelle status never does.
+                                                   It reads the ledger only when its head moves (checked
+                                                   each second) or a session is seen, and every 30s for
+                                                   ages; a key or a resize redraws at once; otherwise it
+                                                   sleeps.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.

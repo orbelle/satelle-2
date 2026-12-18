@@ -185,7 +185,7 @@ func TestAC2NoColourUnderNO_COLORADumbTerminalOrOutputThatIsNotATerminal(t *test
 		var out bytes.Buffer
 		read := func(bool) (frame.Frame, error) { return board(), nil }
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		err := loop(ctx, read, Options{Once: true}, colour, nil, nil, &out, func() (int, int) { return 80, 0 })
+		err := loop(ctx, read, Options{Once: true}, colour, signals{}, &out, func() (int, int) { return 80, 0 })
 		cancel()
 		if err != nil {
 			t.Fatal(err)
