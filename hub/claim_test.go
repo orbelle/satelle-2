@@ -348,3 +348,36 @@ func TestAC2ClaimRefusesADeviceGrantThatLapsesAfterItsOneLookup(t *testing.T) {
 		t.Fatalf("a device grant lapsing between lookups was not refused: %d %q", resp.StatusCode, rep.Error)
 	}
 }
+
+func TestAC2ClaimRefusesTheOwnersLeaseCredentialOnEverySeedRoute(t *testing.T) {
+	auth := scopedBearers{bearers: claimBearers, scopes: map[string]Scope{"owner-token": {Item: "sto_1", Epoch: 1}}}
+	c, err := NewClaim(t.TempDir(), auth, func() (string, error) { return "bob", nil }, false, Server{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(c)
+	t.Cleanup(srv.Close)
+	for _, route := range []struct{ method, path string }{
+		{"GET", InfoPath},
+		{"GET", "/v1/seed"},
+		{"POST", "/v1/seed/sha256:" + strings.Repeat("0", 64)},
+		{"POST", InitPath},
+	} {
+		req, _ := http.NewRequest(route.method, srv.URL+route.path, strings.NewReader(`{"name":"test"}`))
+		req.Header.Set("Authorization", "Bearer owner-token")
+		req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep Reply
+		_ = json.NewDecoder(resp.Body).Decode(&rep)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || rep.Error != ErrScoped.Error() {
+			t.Fatalf("%s %s accepted the owner's lease credential: %d %q", route.method, route.path, resp.StatusCode, rep.Error)
+		}
+	}
+	if c.ready.Load() {
+		t.Fatal("a lease credential claimed the volume")
+	}
+}

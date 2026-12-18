@@ -124,7 +124,11 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusUnauthorized, ErrUnauthenticated.Error())
 		return
 	}
-	actor, credential, _, err := authenticate(c.auth, token)
+	actor, credential, scope, err := authenticate(c.auth, token)
+	if scope != nil || credential == KindLease || errors.Is(err, ErrScoped) {
+		send(http.StatusForbidden, ErrScoped.Error())
+		return
+	}
 	if errors.Is(err, ErrNotMember) {
 		send(http.StatusForbidden, ErrNotPendingOwner.Error())
 		return
