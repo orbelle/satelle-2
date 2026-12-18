@@ -413,10 +413,11 @@ func (r *Report) expand(o Options, a kernel.Agent, reviewer bool) Expanded {
 	nonce := "NONCE"
 	dir := filepath.Join(os.TempDir(), "satelle-probe-"+nonce)
 	prompt := ProbePrompt(nonce)
-	role, launch := "performer", slices.Clone(a.Launch)
+	headless, _ := a.HeadlessLaunch()
+	role, launch := "performer", slices.Clone(headless)
 	settings := o.Settings
 	if reviewer {
-		role, settings = "reviewer", ""
+		role, settings, launch = "reviewer", "", slices.Clone(a.Launch)
 		if a.Harness == "claude" {
 			l, err := kernel.ClaudeReviewLaunch(launch)
 			if err != nil {

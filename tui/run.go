@@ -50,10 +50,15 @@ func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), opts Op
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	return loop(ctx, read, opts, input, ticker.C, os.Stdout, size)
+	colour := !opts.JSON && colourful(term.IsTerminal(int(os.Stdout.Fd())), os.Getenv)
+	return loop(ctx, read, opts, colour, input, ticker.C, os.Stdout, size)
 }
 
-func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Options, input <-chan byte, ticks <-chan time.Time, out io.Writer, size func() (int, int)) error {
+func colourful(terminal bool, getenv func(string) string) bool {
+	return terminal && getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
+}
+
+func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Options, colour bool, input <-chan byte, ticks <-chan time.Time, out io.Writer, size func() (int, int)) error {
 	type update struct {
 		f   frame.Frame
 		err error
@@ -120,7 +125,7 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 			f = u.f
 		}
 		w, h := size()
-		lines, scroll := render(f, v, w, h)
+		lines, scroll := draw(f, v, w, h, colour)
 		v.Scroll = scroll
 		if opts.Once {
 			_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))

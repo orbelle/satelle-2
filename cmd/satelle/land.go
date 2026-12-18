@@ -2,15 +2,16 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -65,26 +66,31 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 	if command == "" {
 		return refused(fmt.Errorf("%s: member %s does not declare command %s", id, member, st.Command))
 	}
-	if err := runLand(ctx, repo, loaded.Revision, command, id); err != nil {
+	vars := landVarsOf(repo, id, reviewed.Revision, cmp.Or(loaded.Members[member].Main, "main"))
+	if err := runLand(ctx, repo, loaded.Revision, command, vars); err != nil {
 		return refused(err)
 	}
 	control := snap.Policy.Branch
 	if control == "" {
 		control = factory.DefaultBranch
 	}
-	tip, err := gitLine(repo, "rev-parse", "--verify", "--end-of-options", "refs/heads/"+control+"^{commit}")
-	if err != nil {
-		return refused(fmt.Errorf("the control branch %s has no tip: %w", control, err))
+	tips := policy.MainTips(repo, control)
+	if len(tips) == 0 {
+		return refused(fmt.Errorf("the control branch %s has no tip", control))
 	}
-	if !slices.Contains(policy.MainTips(repo, control), tip) {
-		return refused(fmt.Errorf("%s is not the tip of %s", tip, control))
+	tip := ""
+	for _, t := range tips {
+		ancestor, err := gitAncestor(repo, reviewed.Revision, t)
+		if err != nil {
+			return refused(err)
+		}
+		if ancestor {
+			tip = t
+			break
+		}
 	}
-	ancestor, err := gitAncestor(repo, reviewed.Revision, tip)
-	if err != nil {
-		return refused(err)
-	}
-	if !ancestor {
-		return refused(fmt.Errorf("reviewed revision %s is not an ancestor of %s; the landing was not recorded", reviewed.Revision, tip))
+	if tip == "" {
+		return refused(fmt.Errorf("reviewed revision %s is not an ancestor of %s; the landing was not recorded", reviewed.Revision, strings.Join(tips, " or ")))
 	}
 	tipTree, err := gitLine(repo, "rev-parse", "--verify", "--end-of-options", tip+":.satelle")
 	if err != nil {
@@ -104,25 +110,34 @@ func landCommand(ctx context.Context, args []string, g globals) error {
 	return nil
 }
 
+func landVarsOf(repo, id, revision, main string) policy.LandVars {
+	vars := policy.LandVars{SHA: revision, Main: main, Remote: driver.DefaultRemote, Item: id, Branch: "story/" + id}
+	for _, ref := range []string{"refs/remotes/" + vars.Remote + "/" + main, "refs/heads/" + main} {
+		if base, err := gitLine(repo, "merge-base", "--end-of-options", revision, ref); err == nil && base != "" {
+			vars.Base = base
+			break
+		}
+	}
+	return vars
+}
+
 // runLand runs the member command in the control repository. The item id is
 // $1 and SATELLE_ITEM, so the command can name the story branch either way.
 // A command naming {scripts} or SATELLE_SCRIPTS runs the policy revision's
 // .satelle/scripts, materialised from Git into a private directory, never
 // the working tree's copies.
-func runLand(ctx context.Context, repo, revision, command, id string) error {
-	env := landEnv(id)
+func runLand(ctx context.Context, repo, revision, command string, vars policy.LandVars) error {
 	if policy.UsesScripts(command) {
 		scripts, err := policy.MaterialiseScripts(repo, revision)
 		if err != nil {
 			return fmt.Errorf("land command not run: %w", err)
 		}
 		defer scripts.Remove()
-		command = scripts.Expand(command)
-		env = append(env, scripts.Env())
+		vars.Scripts = scripts.Dir
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", command, "satelle-land", id)
+	cmd := exec.CommandContext(ctx, "sh", "-c", vars.Expand(command), "satelle-land", vars.Item)
 	cmd.Dir = repo
-	cmd.Env = env
+	cmd.Env = append(landEnv(), vars.Env()...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
@@ -135,7 +150,7 @@ func runLand(ctx context.Context, repo, revision, command, id string) error {
 	return nil
 }
 
-func landEnv(id string) []string {
+func landEnv() []string {
 	var env []string
 	for _, v := range os.Environ() {
 		if strings.HasPrefix(v, "SATELLE_") || gitExcluded(v) {
@@ -143,7 +158,7 @@ func landEnv(id string) []string {
 		}
 		env = append(env, v)
 	}
-	return append(env, "GIT_NO_REPLACE_OBJECTS=1", "SATELLE_ITEM="+id)
+	return append(env, "GIT_NO_REPLACE_OBJECTS=1")
 }
 
 func gitExcluded(v string) bool {

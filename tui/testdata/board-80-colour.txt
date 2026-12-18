@@ -1,0 +1,35 @@
+press  policy c03e1a  observe  hub ok  all
+driver 2.0.0 0123456 (running)  app main current
+[1magents:[0m
+  [31mclaude cooling until 2026-12-18T10:00:00Z (quota)[0m
+  gemini available
+  claude-api (paid) backup for claude on sto_1a2b3c4d
+open work: 4 of 8 ([flow] open_limit), below the limit
+  3 active, 1 in backlog
+
+[Activity] Approvals
+1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done
+  Story        Progress       Station  State   r/rej !  Who/Wait    Title
+
+[1mIn progress (2)[0m
+> sto_1a2b3c4d [##>.....] 3/8 code     [32mrunning[0m r2/3  !1 claude@nuc~ Lease holder
+  sto_00000001 [###>....] 4/8 unit     [33mwaiting[0m r0/0  !0 unit: queu~ Retry
+    waits: unit: queue on go-test, 4 of 4 slots busy
+
+[1mHeld (1)[0m
+  sto_00000002 [####>...] 5/8 pr       [31mheld[0m    r0/0  !0 diff        Scope
+    why: diff touched cmd/satelle and docs/SPEC.md, both outside the story's
+      declared scope of tui/**
+
+[1mApprovals waiting (1)[0m
+  req_12345678 decision sto_00000001 Which plan?
+
+[1mNext (1 of 1 queued)[0m
+  sto_00000003 [........] -/- unplaced [33mqueued[0m  r0/0  !0 -           Queued
+
+[1mCandidates[0m
+  cnd_1a2b3c4d release integration-tests [31mheld[0m    2 stories rev abababa
+    carries sto_1a2b3c4d sto_00000001
+    held: gate-failed: integration failed on abababa: TestTUIReadsStatusFrame
+      timed out after 10m waiting for the hub
+  cnd_5e6f7a8b release merge-candidate   [32mrunning[0m 0 stories             satelle

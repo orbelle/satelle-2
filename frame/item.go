@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/v1x"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 var ErrNoItem = errors.New("no such item in the ledger")
@@ -36,6 +37,7 @@ type Item struct {
 	Branch        string                   `json:"branch,omitempty"`
 	Pushed        string                   `json:"pushed,omitempty"`
 	Lease         *ItemLease               `json:"lease,omitempty"`
+	Modes         []ItemMode               `json:"modes,omitempty"`
 	Waiting       string                   `json:"waiting,omitempty"`
 	Waits         []Wait                   `json:"waits,omitempty"`
 	Pending       *Pending                 `json:"pending_apply,omitempty"`
@@ -108,6 +110,17 @@ func (h *V1History) Load(data []byte) error {
 	}
 	h.Loaded = true
 	return nil
+}
+
+type ItemMode struct {
+	Seq     uint64 `json:"seq"`
+	Epoch   uint64 `json:"epoch"`
+	Session string `json:"session"`
+	kernel.ModeChange
+}
+
+func (m ItemMode) Line() string {
+	return fmt.Sprintf("session %s (epoch %d): %s", m.Session, m.Epoch, m.ModeChange.Line())
 }
 
 type ItemLease struct {
@@ -318,6 +331,14 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 				if data, err := blob(v.V1.History); err == nil {
 					_ = v.V1.Load(data)
 				}
+			}
+		case factory.OpLaunch:
+			var l struct {
+				Session string
+				Mode    *kernel.ModeChange
+			}
+			if json.Unmarshal([]byte(e.Evidence), &l) == nil && l.Mode != nil {
+				v.Modes = append(v.Modes, ItemMode{Seq: e.Sequence, Epoch: e.Epoch, Session: l.Session, ModeChange: *l.Mode})
 			}
 		case factory.OpPresent:
 			var p struct {

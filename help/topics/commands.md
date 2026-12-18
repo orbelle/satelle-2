@@ -569,6 +569,19 @@ Read
                                                    done and the rest of the queue are counts (browse
                                                    them with satelle story list). Approvals lists
                                                    forwarded requests; answer them with satelle answer.
+                                                   Activity is a table (Story, Progress, Station, State,
+                                                   r/rej rounds and rejections, ! would-refuse, Who/Wait,
+                                                   Title) whose columns line up, a cut field ending in ~;
+                                                   a wait, why or held reason that does not fit is given
+                                                   whole on indented lines under its item. One blank line
+                                                   separates the sections. From 100 columns the agents
+                                                   panel sits at the top right beside the header; below
+                                                   that it stacks under it. On a terminal each state is
+                                                   coloured (running green, waiting or queued yellow,
+                                                   held red, parked or cancelled dim, done dim green),
+                                                   headings are bold and a cooling agent is red; NO_COLOR,
+                                                   TERM=dumb or output that is not a terminal (--once
+                                                   piped) writes no colour; satelle status never does.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.
