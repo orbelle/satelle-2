@@ -109,7 +109,7 @@ correction = "substrate"
 [agents.claude]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.grok]
 harness = "grok"
