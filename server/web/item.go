@@ -364,7 +364,7 @@ func ItemPage(w http.ResponseWriter, status int, v ItemView) {
 	_ = itemPage.Execute(w, struct {
 		Layout assets.Layout
 		ItemView
-	}{layout("Satelle: "+v.Slug+" "+v.ID, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" "+v.ID, true, ""), v})
 }
 
 const EventsPerPage = 100
@@ -430,7 +430,7 @@ func Events(w http.ResponseWriter, status int, v EventsView) {
 	_ = eventsPage.Execute(w, struct {
 		Layout assets.Layout
 		EventsView
-	}{layout("Satelle: "+v.Slug+" "+v.Title, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" "+v.Title, true, ""), v})
 }
 
 const BlobCSP = "default-src 'none'; sandbox"

@@ -91,7 +91,7 @@ func Device(w http.ResponseWriter, status int, v DeviceView) {
 	_ = device.Execute(w, struct {
 		Layout assets.Layout
 		DeviceView
-	}{layout("Satelle: sign in a device", v.SignedIn, ""), v})
+	}{layout(w, "Satelle: sign in a device", v.SignedIn, ""), v})
 }
 
 // Static serves the shared assets under /static/ (assets.Handler).

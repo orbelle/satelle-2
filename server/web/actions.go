@@ -120,7 +120,7 @@ func NewStory(w http.ResponseWriter, status int, v StoryForm) {
 	_ = storyForm.Execute(w, struct {
 		Layout assets.Layout
 		StoryForm
-	}{layout("Satelle: "+v.Slug+" "+title, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" "+title, true, ""), v})
 }
 
 type Option struct{ ID, Label, Consequence string }
@@ -177,5 +177,5 @@ func Request(w http.ResponseWriter, status int, v RequestForm) {
 	_ = requestForm.Execute(w, struct {
 		Layout assets.Layout
 		RequestForm
-	}{layout("Satelle: "+v.Slug+" request "+v.ID, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" request "+v.ID, true, ""), v})
 }
