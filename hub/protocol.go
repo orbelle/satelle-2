@@ -162,6 +162,7 @@ type Command struct {
 	Remove       []string             `json:"remove,omitempty"`
 	Tag          string               `json:"tag,omitempty"`
 	Level        string               `json:"level,omitempty"`
+	Rework       bool                 `json:"rework,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -200,6 +201,9 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	f.Origin = c.Origin
 	f.DriverEpoch = c.DriverEpoch
 	id, n := c.Item, c.Epoch
+	if field := c.namedTarget(); field != "" {
+		return r, fmt.Errorf("%w: %s carries no target, and this one names %s", ErrMalformed, c.Op, field)
+	}
 	switch c.Op {
 	case factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease:
 		return c.applyDriverLease(f, actor)
@@ -303,7 +307,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case "request.answer":
 		err = f.Answer(actor, id, c.Answer, c.Receipt)
 	case "fault.record":
-		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence})
+		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence, Epoch: n})
 	case "item.land":
 		err = f.RecordLanding(actor, id, n, c.Revision)
 	case factory.OpApplyCancel:
@@ -323,9 +327,9 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
-		err = f.Return(actor, id, c.To, c.Evidence)
+		err = f.Return(actor, id, c.Evidence)
 	case factory.OpResume:
-		err = f.Resume(actor, id, factory.Resume{To: c.To, Why: c.Evidence, Tip: c.Revision, Main: c.Main})
+		err = f.Resume(actor, id, factory.Resume{Rework: c.Rework, Why: c.Evidence, Tip: c.Revision, Main: c.Main})
 	case factory.OpTrainOpen:
 		var step factory.TrainStep
 		if c.Train != nil {
@@ -367,6 +371,27 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		return c.applyDriver(f)
 	}
 	return r, err
+}
+
+var ErrMalformed = errors.New("malformed command")
+
+var settledByKernel = []string{"request.ask", "fault.record", factory.OpPresent, factory.OpReturn, factory.OpResume}
+
+func (c Command) namedTarget() string {
+	if !slices.Contains(settledByKernel, c.Op) {
+		return ""
+	}
+	switch {
+	case c.To != "":
+		return "to " + c.To
+	case c.Station != "":
+		return "station " + c.Station
+	case c.Act != nil:
+		return "an act"
+	case c.Story != nil:
+		return "a story"
+	}
+	return ""
 }
 
 func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err error) {

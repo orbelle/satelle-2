@@ -408,7 +408,7 @@ func tested(t *testing.T, f *Factory, id string, pres Presentation) {
 }
 
 func TestFollowUpAC2AResumeToAnEarlierStationRaisesOnlyFromItsLatestPass(t *testing.T) {
-	for _, to := range []string{"code", "tests"} {
+	for _, to := range []string{"code"} {
 		t.Run("to "+to, func(t *testing.T) {
 			f := followUpLedger(t)
 			id, pres := atReview(t, f, "", "twostage", revB)
@@ -425,7 +425,7 @@ func TestFollowUpAC2AResumeToAnEarlierStationRaisesOnlyFromItsLatestPass(t *test
 			if it := s.Items[id]; it.Hold == nil {
 				t.Fatalf("the approval's rejection did not hold the story at %s", it.Station)
 			}
-			if err := f.Resume("bob", id, Resume{To: to, Why: "review again"}); err != nil {
+			if err := f.Resume("bob", id, Resume{Rework: true, Why: "review again"}); err != nil {
 				t.Fatal(err)
 			}
 			if to == "code" {

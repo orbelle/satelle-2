@@ -571,18 +571,18 @@ func (s *Store) ReviseStory(actor string, st factory.StoryFile, why string) (fac
 }
 
 // Return is satelle return: an owner moves an item back to an earlier station.
-func (s *Store) Return(actor, id, to, why string) error {
-	_, err := s.run(actor, hub.Command{Op: factory.OpReturn, Item: id, To: to, Evidence: why})
+func (s *Store) Return(actor, id, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpReturn, Item: id, Evidence: why})
 	return err
 }
 
 func (s *Store) Resume(actor, id string, r factory.Resume) error {
-	_, err := s.run(actor, hub.Command{Op: factory.OpResume, Item: id, To: r.To, Evidence: r.Why, Revision: r.Tip, Main: r.Main})
+	_, err := s.run(actor, hub.Command{Op: factory.OpResume, Item: id, Rework: r.Rework, Evidence: r.Why, Revision: r.Tip, Main: r.Main})
 	return err
 }
 
 func (s *Store) RecordFault(actor, id string, in factory.FaultReport) (string, error) {
-	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
+	r, err := s.run(actor, hub.Command{Op: "fault.record", Item: id, Epoch: in.Epoch, Gate: in.Gate, Findings: in.Findings, Cause: in.Cause, Evidence: in.Evidence})
 	return r.ID, err
 }
 

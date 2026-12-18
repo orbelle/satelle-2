@@ -204,7 +204,13 @@ func faultCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	opened, err := f.RecordFault(actor, item, factory.FaultReport{Gate: gate, Findings: findings, Cause: cause, Evidence: evidence})
+	var epoch uint64
+	if raw := os.Getenv("SATELLE_EPOCH"); raw != "" && os.Getenv("SATELLE_ITEM") == item {
+		if epoch, err = strconv.ParseUint(raw, 10, 64); err != nil || epoch == 0 {
+			return refused(errors.New("fault under a lease needs SATELLE_EPOCH matching that lease"))
+		}
+	}
+	opened, err := f.RecordFault(actor, item, factory.FaultReport{Gate: gate, Findings: findings, Cause: cause, Evidence: evidence, Epoch: epoch})
 	if err != nil {
 		return refused(err)
 	}

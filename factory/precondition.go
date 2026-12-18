@@ -10,6 +10,7 @@ type Precondition struct {
 	Policy    string `json:"policy"`
 	Epoch     uint64 `json:"epoch"`
 	Presented string `json:"presented,omitempty"`
+	Station   string `json:"station,omitempty"`
 	Item      string `json:"item"`
 	Authority string `json:"authority,omitempty"`
 }
@@ -23,7 +24,7 @@ func PreconditionOf(before *State, id string) Precondition {
 		p.Policy = before.Policy.Revision
 	}
 	if it := before.Items[id]; it != nil {
-		p.Epoch = it.Epoch
+		p.Epoch, p.Station = it.Epoch, it.Station
 		if it.Git != nil && it.Git.Presented != nil {
 			p.Presented = it.Git.Presented.Revision
 		}
@@ -62,6 +63,8 @@ func (p Precondition) check(s *State, id string, authority bool) error {
 		return fmt.Errorf("%w: hub %s, not %s", errChanged, now.Hub, p.Hub)
 	case p.Policy == "" || p.Policy != now.Policy:
 		return fmt.Errorf("%w: policy %s, not %s", errChanged, short(now.Policy), short(p.Policy))
+	case p.Station != "" && p.Station != now.Station:
+		return fmt.Errorf("%w: %s is at %s, not %s", errChanged, id, now.Station, p.Station)
 	case p.Epoch != now.Epoch:
 		return fmt.Errorf("%w: %s is at epoch %d, not %d", errChanged, id, now.Epoch, p.Epoch)
 	case p.Presented != now.Presented:

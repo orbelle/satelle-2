@@ -16,7 +16,7 @@ type orchestration struct {
 func orchestrationFlows(version int) kernel.Process {
 	delivery := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code", Stations: map[string]kernel.Station{
 		"code":   {Role: "developer", Task: "code", Worktree: true, Next: "review"},
-		"review": {Next: "done"},
+		"review": {Failure: "code", Rounds: 1, Next: "done"},
 		"done":   {Terminal: true}}}
 	substrate := kernel.Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: version, Start: "code", Stations: map[string]kernel.Station{
 		"code":  {Role: "developer", Task: "code", Worktree: true, Next: "check"},
@@ -156,7 +156,7 @@ func TestAC1OrchestratorRunsTheFlowCommandsRecordedAsItself(t *testing.T) {
 	}
 
 	x.perform("dev", story)
-	if err := x.f.Return("orc", story, "code", "the review found it unfinished"); err != nil {
+	if err := x.f.Return("orc", story, "the review found it unfinished"); err != nil {
 		t.Fatal(err)
 	}
 	x.recordedBy(OpReturn, story, "orc")
@@ -291,7 +291,7 @@ func TestAC2OrchestratorIsRefusedTheOwnersActs(t *testing.T) {
 	if err := x.f.Park("ann", story, "a person may"); err != nil {
 		t.Fatalf("a person parks: %v", err)
 	}
-	if err := x.f.Return("ann", story, "code", "no"); err == nil {
+	if err := x.f.Return("ann", story, "no"); err == nil {
 		t.Fatal("a person without a flow role returned")
 	}
 }

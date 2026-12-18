@@ -107,7 +107,7 @@ func TestAC1AC2ResumeOfARebaseHoldNeedsTheResolvedTipAndUpdatesFromIt(t *testing
 
 func TestAC1ResumeReleasesAnAbandonedHold(t *testing.T) {
 	f, id := rebaseLedger(t, false, resumeBase, resumeFrom)
-	if err := f.Return("bob", id, "code", "rework"); err != nil {
+	if err := f.Return("bob", id, "rework"); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err := f.Claim("claude", Claim{Item: id})
@@ -135,18 +135,9 @@ func TestAC1ResumeReleasesAnAbandonedHold(t *testing.T) {
 	}
 }
 
-func TestAC3ResumeQueuesAtAnEarlierStationOnly(t *testing.T) {
+func TestAC3ResumeReworkQueuesAtTheHeldStationsDeclaredReturn(t *testing.T) {
 	f, id := roundsHeld(t)
-	before := len(snap(t, f).Events)
-	for _, to := range []string{"approval", "done", "nowhere"} {
-		if err := f.Resume("bob", id, Resume{To: to, Why: "x"}); !errors.Is(err, ErrResume) || !strings.Contains(err.Error(), "not a station on") {
-			t.Fatalf("to %s: %v", to, err)
-		}
-	}
-	if s := snap(t, f); len(s.Events) != before || s.Items[id].Hold == nil {
-		t.Fatal("a refused resume recorded or released the hold")
-	}
-	if err := f.Resume("bob", id, Resume{To: "code", Why: "the story needs another pass"}); err != nil {
+	if err := f.Resume("bob", id, Resume{Rework: true, Why: "the story needs another pass"}); err != nil {
 		t.Fatal(err)
 	}
 	it := snap(t, f).Items[id]
@@ -178,7 +169,7 @@ func TestAC4ResumeRefusesAnUnheldParkedOrLeasedStory(t *testing.T) {
 	if err := f.Unpark("bob", id, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Return("bob", id, "code", "rework"); err != nil {
+	if err := f.Return("bob", id, "rework"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Claim("claude", Claim{Item: id}); err != nil {

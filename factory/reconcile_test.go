@@ -400,30 +400,27 @@ func TestOwnerReturnsAnItemToAnEarlierStation(t *testing.T) {
 	if _, err := x.f.DriverWait(x.id, "approval", "nothing current"); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ actor, to, why, want string }{
-		{"claude", "unit", "x", "lacks role orchestrator"},
-		{"alice", "unit", "x", "lacks role orchestrator"},
-		{"bob", "unit", " ", "names why"},
-		{"bob", "approval", "x", "not a station before"},
-		{"bob", "done", "x", "not a station before"},
-		{"bob", "nowhere", "x", "not a station before"},
+	for _, c := range []struct{ actor, why, want string }{
+		{"claude", "x", "lacks role orchestrator"},
+		{"alice", "x", "lacks role orchestrator"},
+		{"bob", " ", "names why"},
 	} {
-		if err := x.f.Return(c.actor, x.id, c.to, c.why); !errors.Is(err, ErrReturn) || !strings.Contains(err.Error(), c.want) {
+		if err := x.f.Return(c.actor, x.id, c.why); !errors.Is(err, ErrReturn) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: %v", c, err)
 		}
 	}
 	rejections := maps.Clone(x.state().Items[x.id].Rejections)
-	if err := x.f.Return("bob", x.id, "unit", "policy 96c78b8 stranded it"); err != nil {
+	if err := x.f.Return("bob", x.id, "policy 96c78b8 stranded it"); err != nil {
 		t.Fatal(err)
 	}
 	it := x.state().Items[x.id]
-	if it.Station != "unit" || it.CheckWait != nil || it.Git.Presented != nil || !maps.Equal(it.Rejections, rejections) {
+	if it.Station != "code" || it.CheckWait != nil || it.Git.Presented != nil || !maps.Equal(it.Rejections, rejections) {
 		t.Fatalf("after return: %+v", it)
 	}
 	returns := x.events(OpReturn)
 	var ev map[string]any
 	if len(returns) != 1 || returns[0].Actor != "bob" || json.Unmarshal([]byte(returns[0].Evidence), &ev) != nil ||
-		ev["from"] != "approval" || ev["to"] != "unit" || ev["why"] != "policy 96c78b8 stranded it" || ev["round"] != float64(0) {
+		ev["from"] != "approval" || ev["to"] != "code" || ev["why"] != "policy 96c78b8 stranded it" || ev["round"] != float64(0) {
 		t.Fatalf("returns: %+v", returns)
 	}
 }
@@ -436,7 +433,7 @@ func TestOwnerReturnRefusesALiveLease(t *testing.T) {
 	proc := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 2, Start: "code",
 		Stations: map[string]kernel.Station{
 			"code": {Role: "developer", Agent: "claude", Worktree: true, Next: "docs"},
-			"docs": {Role: "developer", Agent: "claude", Worktree: true, Next: "done"},
+			"docs": {Role: "developer", Agent: "claude", Worktree: true, Failure: "code", Rounds: 1, Next: "done"},
 			"done": {Terminal: true},
 		}}}}
 	proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
@@ -463,11 +460,11 @@ func TestOwnerReturnRefusesALiveLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := x.f.Return("bob", id, "code", "redo"); !errors.Is(err, ErrReturn) || !strings.Contains(err.Error(), "live lease") {
+	if err := x.f.Return("bob", id, "redo"); !errors.Is(err, ErrReturn) || !strings.Contains(err.Error(), "live lease") {
 		t.Fatalf("returned under a live lease: %v", err)
 	}
 	x.clock = x.clock.Add(time.Hour)
-	if err := x.f.Return("bob", id, "code", "redo"); err != nil {
+	if err := x.f.Return("bob", id, "redo"); err != nil {
 		t.Fatal(err)
 	}
 	it := x.state().Items[id]

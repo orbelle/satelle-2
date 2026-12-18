@@ -53,9 +53,9 @@ RECOVERY
 
 A held story waits for a person; satelle show ITEM prints its recovery. Parked, not-built, launch and
 infrastructure holds and held train candidates are released by satelle unpark ITEM. A story held for rounds,
-a rebase conflict, abandonment or a check wait past its bound is released by satelle resume ITEM --why REASON
-[--to STATION] once its cause is fixed (role orchestrator, or a person with role owner): it is queued at the station it was held at,
-or at an earlier station of its route, with that station's rounds reset, and item.resume records the hold, the
+a rebase conflict, abandonment, an enforced fault or a check wait past its bound is released by satelle resume ITEM --why REASON
+[--return] once its cause is fixed (role orchestrator, or a person with role owner): it is queued at the station it was held at,
+or with --return at that station's declared return, with that station's rounds reset, and item.resume records the hold, the
 station, the principal and the reason. For a rebase hold, merge main into the story branch in its worktree,
 resolve the conflicts and push the branch first: resume refuses while the branch still conflicts with main,
 naming the files, and otherwise records the pushed tip as the one the rebase station updates from.
