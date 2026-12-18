@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -125,8 +124,8 @@ func (c *Client) SeedWith(ctx context.Context, f *factory.Factory, actor string,
 			return out, fmt.Errorf("the hub's ledger is neither blank nor unseeded work: %s", pre.Info.Detail)
 		case !slices.Contains(states, pre.Info.State):
 			return out, fmt.Errorf("the hub's ledger is not blank: %s", pre.Info.Detail)
-		case pre.Info.Credential != KindPerson:
-			return out, fmt.Errorf("%v: the hub sees a %s credential, not the owner's own sign-in", ErrNotBoundOwner, cmp.Or(pre.Info.Credential, "unknown"))
+		case !pre.Info.Grant.SeedsAsOwner(pre.Info.Credential):
+			return out, errors.New(SeedCredentialRefusal(ErrNotBoundOwner, pre.Info.Credential, pre.Info.Grant))
 		case pre.Info.Owner != actor:
 			return out, fmt.Errorf("the hub's bound owner is %q, but this ledger's owner here is %q", pre.Info.Owner, actor)
 		}
