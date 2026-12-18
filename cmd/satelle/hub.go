@@ -261,12 +261,6 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		if len(args) < 2 {
 			return errors.New(hubUsage)
 		}
-		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
-			return refused(errors.New("hub seed requires the local owner"))
-		}
-		if err := personAct("hub seed", ownerPerson); err != nil {
-			return err
-		}
 		fs := flag.NewFlagSet("hub seed", flag.ContinueOnError)
 		path := fs.String("token-file", "", "deployment seed token file")
 		ca := fs.String("ca", "", "private CA certificate file")
@@ -280,7 +274,17 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 			return refused(errors.New("give --replace-blank or --replace-unseeded, not both"))
 		}
 		if *check {
-			return runSeedCheck(ctx, os.Stdout, args[1], *ca, *path, g.dir, *unseeded)
+			agent, err := seedCheckAgent(g)
+			if err != nil {
+				return err
+			}
+			return runSeedCheckAs(ctx, os.Stdout, args[1], *ca, *path, g.dir, *unseeded, agent)
+		}
+		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
+			return refused(errors.New("hub seed requires the local owner; " + seedRequest))
+		}
+		if err := personAct("hub seed", ownerPerson); err != nil {
+			return seedRefusal(err)
 		}
 		if *path == "" {
 			return seedSignedIn(ctx, args[1], *ca, g.dir, hub.SeedOptions{ReplaceBlank: *replace, ReplaceUnseeded: *unseeded})
@@ -508,7 +512,7 @@ func printGrants(w io.Writer, grants []hub.GrantInfo) {
 func seedSignedIn(ctx context.Context, url, ca, dir string, opts hub.SeedOptions) error {
 	replace := opts.ReplaceBlank || opts.ReplaceUnseeded
 	if err := personAct("hub seed", ownerPerson); err != nil {
-		return err
+		return seedRefusal(err)
 	}
 	f, project, err := hubFactory(dir)
 	if err != nil {

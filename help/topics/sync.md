@@ -52,7 +52,10 @@ with its repair: the hub's protocol, commands and features; where it keeps the l
 its owner, holds a blank ledger, holds unseeded work or holds work; serve stopped and drained; no live lease, no candidate between merge
 and land, no queued gate run and an empty outbox; chain and store integrity; the owner, driver and agent
 principals; the applied revision on origin; the seed size against 1 GiB; that .satelle/runtime.local.bak is
-Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. A hub claimed blank
+Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. The check changes
+nothing, so an agent session runs it as its principal with role orchestrator or operator, reading the owner's
+sign-in without refreshing it; the seed itself stays a person's act, and its refusal names the action request
+(act = ["hub", "seed", "URL"]) the agent raises instead. A hub claimed blank
 with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
 blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
 accepts the seed (with a blob bucket, its blobs go to the bucket, indexed under the seeded factory) and records

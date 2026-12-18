@@ -40,16 +40,62 @@ type seedCheck struct {
 	reached                error
 	signedIn, tokenFile    bool
 	replaceUnseeded        bool
+	agent                  string
 	protocol               int
 	now                    int64
 }
 
+const seedRequest = `an agent raises an action request instead: satelle ask --file F with kind = "action", why_unsettled, evidence from satelle hub seed URL --check and act = ["hub", "seed", "URL"], which the owner approves in the Requests tab of satelle tui (satelle help andon)`
+
+var seedCheckRoles = []string{factory.OrchestratorRole, factory.OperatorRole}
+
+func seedRefusal(err error) error {
+	return fmt.Errorf("%w; %s", err, seedRequest)
+}
+
+func seedCheckAgent(g globals) (string, error) {
+	marker := agentSession()
+	if marker == "" {
+		if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
+			return "", refused(errors.New("hub seed --check runs as the local owner, or in an agent session as its principal with role " + strings.Join(seedCheckRoles, " or ")))
+		}
+		return "", nil
+	}
+	f, _, err := hubFactory(g.dir)
+	if err != nil {
+		return "", err
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return "", err
+	}
+	self, err := sessionPrincipal(s, marker, os.Getenv("SATELLE_ITEM"), os.Getenv("SATELLE_EPOCH"), os.Getenv(principalEnv), f.Now().UnixMilli())
+	if err != nil {
+		return "", refused(err)
+	}
+	if g.actor != "" && g.actor != self {
+		return "", refused(fmt.Errorf("-actor %s is not %s, this agent session's principal; an agent session acts only as itself", g.actor, self))
+	}
+	if !slices.ContainsFunc(s.Authority[self].Roles, func(r string) bool { return slices.Contains(seedCheckRoles, r) }) {
+		return "", refused(fmt.Errorf("hub seed --check in an agent session needs its principal to hold role %s; %s holds %s; the owner grants it with satelle principal add %s --kind agent --roles %s",
+			strings.Join(seedCheckRoles, " or "), self, cmp.Or(strings.Join(s.Authority[self].Roles, ","), "no role"), self, factory.OrchestratorRole))
+	}
+	return self, nil
+}
+
 func runSeedCheck(ctx context.Context, w io.Writer, url, ca, tokenFile, dir string, replaceUnseeded bool) error {
+	return runSeedCheckAs(ctx, w, url, ca, tokenFile, dir, replaceUnseeded, "")
+}
+
+func runSeedCheckAs(ctx context.Context, w io.Writer, url, ca, tokenFile, dir string, replaceUnseeded bool, agent string) error {
 	c, err := loadSeedCheck(dir)
 	if err != nil {
 		return err
 	}
-	c.replaceUnseeded = replaceUnseeded
+	c.replaceUnseeded, c.agent = replaceUnseeded, agent
+	if agent != "" {
+		fmt.Fprintf(w, "checked by agent principal %s: read-only, never refreshes a sign-in; the seed itself is the owner's act\n", agent)
+	}
 	c.askHub(ctx, url, ca, tokenFile)
 	results := c.results()
 	failed := printPreconditions(w, results)
@@ -109,6 +155,14 @@ func (c *seedCheck) askHub(ctx context.Context, url, ca, tokenFile string) {
 		if token, err = os.ReadFile(tokenFile); err == nil {
 			client, err = hub.NewClientCA(url, strings.TrimSpace(string(token)), ca)
 			c.signedIn, c.tokenFile = err == nil, err == nil
+		}
+	case c.agent != "":
+		var cred hub.Credential
+		if cred, err = hub.SignedIn(url, c.owner); err == nil {
+			client, err = hub.NewClientCA(url, cred.AccessToken, ca)
+			c.signedIn = err == nil
+		} else if errors.Is(err, hub.ErrNotSignedIn) {
+			client, err = hub.AnonymousClient(url, ca)
 		}
 	default:
 		client, _, err = hub.SignInClient(url, c.owner, ca)

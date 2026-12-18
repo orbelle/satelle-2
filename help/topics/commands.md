@@ -13,7 +13,9 @@ Every command, grouped; global flags go before the command.
     SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
     person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
     orchestrator). SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
-    hub init, hub grants, hub invite, hub members and pull --reset are a person's acts, refused in an agent session.
+    hub init, hub grants, hub invite, hub members and pull --reset are a person's acts, refused in an agent session;
+    a refused hub seed names the action request an agent raises instead. hub seed --check is read-only: an agent
+    session runs it as its principal with role orchestrator or operator.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -247,7 +249,9 @@ Hub (satelle help sync)
                                                    first copies runtime/ to .satelle/runtime.local.bak and prints its head
     satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair, and
                                                    the archive's format, each part's size and head;
-                                                   changes nothing; exits 0 only when all are met
+                                                   changes nothing; exits 0 only when all are met; least
+                                                   role owner (a person), or an agent principal with role
+                                                   orchestrator or operator, which never refreshes a sign-in
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
     satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
                                                    people's events, archiving its ledger and stories;
