@@ -47,7 +47,7 @@ var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "s
 	factory.OpWorktree, factory.OpBind, "renew.bound", factory.OpPush, factory.OpPushed, "push.diverged",
 	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", factory.OpLaunch, factory.OpRunState,
 	"lease.orphan", "replica.diverged", "request.ask", "request.answer", "fault.record", "item.land",
-	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
+	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpTrainAbandon, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
 	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpContainment, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
 	"policy.apply", factory.OpStoryImport, factory.OpStoryTag, factory.OpStoryConfirm, factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpPrioritySet, factory.OpPriorityClear}
 

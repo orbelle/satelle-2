@@ -326,6 +326,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		_, err = f.ClearTagPriority(actor, c.Tag)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
+	case factory.OpTrainAbandon:
+		r.Item, err = f.AbandonTrain(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.Evidence)
 	case factory.OpResume:
