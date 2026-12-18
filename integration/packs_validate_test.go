@@ -29,7 +29,7 @@ func expectClean(t *testing.T, c *cli, repo, what string, args ...string) {
 	}
 }
 
-func TestEveryPackAndEveryWrittenCombinationValidatesOnItsBinaryAC1(t *testing.T) {
+func TestEveryPackAndInitValidateOnTheirBinaryAC1(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
