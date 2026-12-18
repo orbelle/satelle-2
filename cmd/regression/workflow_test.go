@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -62,8 +63,8 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 	if !regexp.MustCompile(`schedule:\n\s+- cron: '\d+ \d+ \* \* \*'`).MatchString(on) {
 		t.Errorf("AC1: no nightly schedule in:\n%s", on)
 	}
-	requireAll(t, "AC1", "regression.yml triggers", on, "workflow_dispatch:", "workflow_call:", "commit:", "type: string")
-	for _, banned := range []string{"push:", "pull_request"} {
+	requireAll(t, "AC1", "regression.yml triggers", on, "workflow_dispatch:", "commit:", "type: string")
+	for _, banned := range []string{"push:", "pull_request", "workflow_call"} {
 		if strings.Contains(on, banned) {
 			t.Errorf("AC1: regression.yml runs on %q, on the story path", banned)
 		}
@@ -111,39 +112,109 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	}
 }
 
+func TestAC1ReleaseRunsNoRaceDetectorButTestsEveryPackageBeforePublishing(t *testing.T) {
+	wf := workflow(t, "release.yml")
+	if strings.Contains(wf, "-race") {
+		t.Error("AC1: release.yml runs the race detector")
+	}
+	if strings.Contains(wf, "regression.yml") {
+		t.Error("AC1: release.yml calls the regression workflow, which runs the race detector")
+	}
+	test := section(t, wf, "  test:")
+	requireAll(t, "AC1", "the test job", test,
+		"needs: nightly",
+		"ref: ${{ inputs.commit || github.sha }}",
+		"run: go vet ./...",
+		"run: go test -count=1 -timeout 35m ./...",
+		"image: postgres:17-alpine",
+		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable",
+	)
+	if strings.Contains(test, "-short") || strings.Contains(test, "-run ") || strings.Contains(test, "-skip") {
+		t.Error("AC1: the release shortens the suite")
+	}
+	out, err := exec.Command("go", "list", "../../...").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "github.com/orbelle/satelle/v2/integration\n") {
+		t.Error("AC1: ./... does not hold the integration package")
+	}
+}
+
 func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing.T) {
 	wf := workflow(t, "release.yml")
-	verify := section(t, wf, "  verify:")
-	requireAll(t, "AC3", "the verify job", verify,
-		"actions: read",
-		"passed: ${{ steps.find.outputs.passed }}",
-		"set -eu -o pipefail",
-		"COMMIT: ${{ inputs.commit || github.sha }}",
-		`go run ./cmd/regression passed -commit "$COMMIT" | tee -a "$GITHUB_OUTPUT"`,
-	)
-	regression := section(t, wf, "  regression:")
-	requireAll(t, "AC3", "the regression job", regression,
-		"needs: verify",
-		"if: needs.verify.outputs.passed != 'true'",
-		"uses: ./.github/workflows/regression.yml",
-		"issues: write",
-		"commit: ${{ inputs.commit || github.sha }}",
-	)
+	requireAll(t, "AC1", "the test job", section(t, wf, "  test:"), "ref: ${{ inputs.commit || github.sha }}", "go test -count=1")
 	release := section(t, wf, "  release:")
-	requireAll(t, "AC3", "the release job", release,
-		"needs: [verify, regression]",
-		"if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.passed == 'true' || needs.regression.result == 'success') }}",
+	requireAll(t, "AC1", "the release job", release,
+		"needs: [nightly, test]",
 		"contents: write",
 		`gh release create "$TAG" --target "$COMMIT"`,
 	)
-	if strings.Contains(verify+regression, "contents: write") || strings.Contains(section(t, wf, "permissions:"), "write") {
-		t.Error("AC3: only the release job may write contents")
-	}
-	if strings.Contains(wf, "go test") {
-		t.Error("AC3: release.yml runs the suite itself instead of the regression workflow")
+	if strings.Contains(release, "if:") {
+		t.Error("AC1: the release job publishes without every job it needs passing")
 	}
 	if strings.Count(wf, "gh release create") != 1 {
-		t.Error("AC3: release.yml publishes from more than the release job")
+		t.Error("AC1: release.yml publishes from more than the release job")
+	}
+	if strings.Contains(section(t, wf, "  nightly:")+section(t, wf, "  test:"), "contents: write") || strings.Contains(section(t, wf, "permissions:"), "write") {
+		t.Error("AC1: only the release job may write contents")
+	}
+}
+
+func TestAC2ReleaseChecksTheLatestNightlyRunBeforeAnyBuild(t *testing.T) {
+	wf := workflow(t, "release.yml")
+	jobs := section(t, wf, "jobs:")
+	if !strings.HasPrefix(strings.TrimLeft(jobs, "\n"), "  nightly:") {
+		t.Errorf("AC2: the nightly check is not the first job:\n%s", jobs)
+	}
+	nightly := section(t, wf, "  nightly:")
+	requireAll(t, "AC2", "the nightly job", nightly,
+		"actions: read",
+		"notes: ${{ steps.latest.outputs.notes }}",
+		"set -eu -o pipefail",
+		`go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"`,
+	)
+	for _, build := range []string{"go build", "go test", "cmd/dist", "needs:"} {
+		if strings.Contains(nightly, build) {
+			t.Errorf("AC2: the nightly job runs %q", build)
+		}
+	}
+	if !strings.Contains(section(t, wf, "  test:"), "needs: nightly") || !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test]") {
+		t.Error("AC2: a job builds before the nightly check passes")
+	}
+}
+
+func TestAC3ReleaseNotesCarryTheNightlyRun(t *testing.T) {
+	release := section(t, workflow(t, "release.yml"), "  release:")
+	requireAll(t, "AC3", "the release job", release, "NIGHTLY: ${{ needs.nightly.outputs.notes }}", "$NIGHTLY\" \\")
+}
+
+func TestAC4RegressionIsTheOnlyWorkflowRunningTheRaceDetectorDailyAndOnDispatch(t *testing.T) {
+	entries, err := os.ReadDir(filepath.Join("..", "..", ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var racing []string
+	for _, e := range entries {
+		if strings.Contains(workflow(t, e.Name()), "-race") {
+			racing = append(racing, e.Name())
+		}
+	}
+	if len(racing) != 1 || racing[0] != "regression.yml" {
+		t.Errorf("AC4: workflows running -race: %q, want only regression.yml", racing)
+	}
+	on := section(t, workflow(t, "regression.yml"), "on:")
+	var triggers []string
+	for _, line := range strings.Split(on, "\n") {
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			triggers = append(triggers, strings.TrimSpace(line))
+		}
+	}
+	if strings.Join(triggers, " ") != "schedule: workflow_dispatch:" {
+		t.Errorf("AC4: regression.yml triggers %q, want schedule and workflow_dispatch", triggers)
+	}
+	if !regexp.MustCompile(`schedule:\n\s+- cron: '\d+ \d+ \* \* \*'`).MatchString(on) {
+		t.Errorf("AC4: no daily schedule in:\n%s", on)
 	}
 }
 
@@ -163,11 +234,11 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 		"`go vet ./...` and `go test -race -count=1 ./...` with Postgres",
 		"Story gates and the release train's gates do not run it",
 		"once a night",
-		"before a release publishes",
+		"It is the only workflow that runs `go test -race`: a release never does",
 		"Regression: the full suite fails on main",
 		"A passing run closes it",
 	)
-	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "A release publishes only a commit the full regression suite passed on") {
-		t.Error("AC4: Publish a release does not say a release needs a passing regression run")
+	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "A release never runs the race detector: `go test -race` runs once a day, in the nightly regression") {
+		t.Error("AC4: Publish a release does not say a release never runs the race detector")
 	}
 }

@@ -124,7 +124,11 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusUnauthorized, ErrUnauthenticated.Error())
 		return
 	}
-	actor, err := c.auth.Authenticate(token)
+	actor, credential, scope, err := authenticate(c.auth, token)
+	if scope != nil || credential == KindLease || errors.Is(err, ErrScoped) {
+		send(http.StatusForbidden, ErrScoped.Error())
+		return
+	}
 	if errors.Is(err, ErrNotMember) {
 		send(http.StatusForbidden, ErrNotPendingOwner.Error())
 		return
@@ -153,11 +157,15 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply.Principal = actor
+	grant := seedGrant(c.auth, token)
 	switch {
 	case doInfo:
 		reply.Info = c.info(owner)
-		_, reply.Info.Credential, _, _ = authenticate(c.auth, token)
+		reply.Info.Credential, reply.Info.Grant = credential, grant
 		send(http.StatusOK, "")
+		return
+	case credential == KindDevice && (seedGet || seedPost) && !grant.SeedsAsOwner(credential):
+		send(http.StatusForbidden, SeedCredentialRefusal(ErrNotPendingOwner, credential, grant))
 		return
 	case c.create != nil && (seedGet || seedPost):
 		send(http.StatusConflict, ErrSeedIntoStore.Error())
