@@ -178,6 +178,7 @@ type FactoryView struct {
 	Seq                      uint64
 	Head                     string
 	Counts                   string
+	Hosts                    string
 	Activity                 Activity
 	Members, Reload, Poll    string
 	Stories                  string
@@ -190,7 +191,8 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 <h1>{{.Slug}}</h1>
 <p>{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · {{.Mode}} · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{.Counts}}</p>
-{{with .Activity}}<h2>In progress ({{len .InProgress}})</h2>
+{{if .Hosts}}<p class="hosts">{{.Hosts}}</p>
+{{end}}{{with .Activity}}<h2>In progress ({{len .InProgress}})</h2>
 {{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p>Nothing in progress.</p>
 {{end}}<h2>Held ({{len .Held}})</h2>
 {{if .Held}}{{template "stories" .Held}}{{else}}<p>Nothing held.</p>
