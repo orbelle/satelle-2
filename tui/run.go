@@ -21,10 +21,19 @@ type Options struct {
 	Once, JSON, Mine bool
 }
 
+const Refresh = 30 * time.Second
+
+type signals struct {
+	input   <-chan byte
+	changed <-chan struct{}
+	ticks   <-chan time.Time
+	resized <-chan os.Signal
+}
+
 // Run owns the terminal only for an interactive session. The source is
 // read-only; a slow hub snapshot must not prevent quitting or restoring it.
-func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), opts Options) error {
-	var input chan byte
+func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), changed <-chan struct{}, opts Options) error {
+	s := signals{changed: changed}
 	size := func() (int, int) { return 80, 0 }
 	if !opts.Once && !opts.JSON {
 		in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
@@ -45,34 +54,40 @@ func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), opts Op
 			}
 			return w, h
 		}
-		input = make(chan byte)
+		resized, stop := resizes()
+		defer stop()
+		input := make(chan byte)
 		go keys(ctx, os.Stdin, input)
+		s.input, s.resized = input, resized
 	}
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(Refresh)
 	defer ticker.Stop()
+	s.ticks = ticker.C
 	colour := !opts.JSON && colourful(term.IsTerminal(int(os.Stdout.Fd())), os.Getenv)
-	return loop(ctx, read, opts, colour, input, ticker.C, os.Stdout, size)
+	return loop(ctx, read, opts, colour, s, os.Stdout, size)
 }
 
 func colourful(terminal bool, getenv func(string) string) bool {
 	return terminal && getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
 }
 
-func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Options, colour bool, input <-chan byte, ticks <-chan time.Time, out io.Writer, size func() (int, int)) error {
+func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Options, colour bool, s signals, out io.Writer, size func() (int, int)) error {
 	type update struct {
 		f   frame.Frame
 		err error
 	}
 	results := make(chan update, 1)
-	busy := false
+	busy, again := false, false
 	refresh := func() {
-		if !busy {
-			busy = true
-			go func(mine bool) {
-				f, err := read(mine)
-				results <- update{f, err}
-			}(opts.Mine)
+		if busy {
+			again = true
+			return
 		}
+		busy, again = true, false
+		go func(mine bool) {
+			f, err := read(mine)
+			results <- update{f, err}
+		}(opts.Mine)
 	}
 	var f frame.Frame
 	var v View
@@ -83,10 +98,14 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticks:
+		case <-s.ticks:
 			refresh()
 			continue
-		case k, ok := <-input:
+		case <-s.changed:
+			refresh()
+			continue
+		case <-s.resized:
+		case k, ok := <-s.input:
 			if !ok || k == 'q' || k == 3 || k == 4 {
 				return nil
 			}
@@ -101,8 +120,11 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 			if u.err != nil {
 				return u.err
 			}
-			if (u.f.View == "mine") != opts.Mine {
+			mismatch := (u.f.View == "mine") != opts.Mine
+			if again || mismatch {
 				refresh()
+			}
+			if mismatch {
 				continue
 			}
 			if opts.JSON {

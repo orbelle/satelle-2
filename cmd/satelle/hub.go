@@ -39,6 +39,31 @@ type joinedReader struct {
 	stale    atomic.Bool
 	watching bool
 	runtime  string
+	held     *factory.State
+	sessions sessionProbe
+}
+
+type sessionProbe struct{ tail, seen uint64 }
+
+func (p *sessionProbe) probe(log factory.ObservationLog) (uint64, error) {
+	if log == nil {
+		return 0, nil
+	}
+	tail, _, err := log.ObservationTail()
+	if err != nil || tail == p.tail {
+		return p.seen, err
+	}
+	if tail < p.tail {
+		p.tail, p.seen = 0, 0
+	}
+	err = log.ScanObservations(factory.ObsMatch{After: p.tail, Ops: []string{factory.OpSessionSeen}}, func(o factory.ObsLine) bool {
+		p.seen = o.N
+		return true
+	})
+	if err == nil {
+		p.tail = tail
+	}
+	return p.seen, err
 }
 
 func openReader(dir string) (*joinedReader, error) {
@@ -62,6 +87,21 @@ func (j *joinedReader) Snapshot() (*factory.State, error) {
 	return j.Store.Snapshot()
 }
 
+func (j *joinedReader) current() (*factory.State, error) {
+	at, err := j.Store.Head()
+	if err == nil && j.held != nil && hub.At(j.held).Head == at.Head {
+		return j.held, nil
+	}
+	var s *factory.State
+	if j.Local != nil {
+		s, err = factory.View(j.Local).Current()
+	} else {
+		s, err = j.Snapshot()
+	}
+	j.held = s
+	return s, err
+}
+
 func (j *joinedReader) health() frame.Hub {
 	age, ok := j.Age()
 	h := frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
@@ -82,6 +122,7 @@ type directReader struct {
 	client    *hub.Client
 	principal string
 	first     *factory.State
+	at        atomic.Uint64
 }
 
 func directHub(ctx context.Context, url, path, actor string) (*directReader, string, error) {
@@ -128,7 +169,34 @@ func (d *directReader) Snapshot() (*factory.State, error) {
 		return nil, errors.New("actor does not match hub token")
 	}
 	d.principal = rep.Principal
+	d.at.Store(rep.State.Sequence)
 	return rep.State, nil
+}
+
+func (d *directReader) follow(ctx context.Context, changed func()) {
+	after := d.at.Load()
+	var retry time.Duration
+	for ctx.Err() == nil {
+		rep, err := d.client.Events(ctx, after, int(replica.PollWait/time.Second))
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			retry = min(max(2*retry, replica.RetryFirst), replica.RetryLast)
+			changed()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(retry):
+			}
+			continue
+		}
+		retry = 0
+		if rep.Head.Seq != after {
+			after = rep.Head.Seq
+			changed()
+		}
+	}
 }
 func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
