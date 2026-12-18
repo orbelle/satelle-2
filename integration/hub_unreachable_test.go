@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -39,6 +40,10 @@ func (j *joinedHub) outageMachine(t *testing.T, name string) *outageMachine {
 	o.d.Clock = o.clock.now
 	o.d.Hub = func() error { o.reaches.Add(1); return o.store.Reach() }
 	o.d.AtEpoch = func(n uint64) driver.Ledger { return o.store.AtDriverEpoch(n) }
+	t.Cleanup(func() {
+		o.d.Drain()
+		o.d.Stop(30 * time.Second)
+	})
 	return o
 }
 
@@ -193,6 +198,7 @@ func TestAC3AnOutageBeyondTheCachedExpiryStopsTheSessionKeepsItsTreeAndNamesItsO
 	id := j.x.story(t, "long outage", "unpushed-hang")
 	pidFile := filepath.Join(j.x.agentDir, "pid-"+id+"-1")
 	killPidFile(t, pidFile)
+	killPidFile(t, filepath.Join(j.x.agentDir, "pid-"+id+"-2"))
 	j.sweepUntil(t, m.machine, id+"'s session", func(*factory.State) bool { _, err := os.Stat(pidFile); return err == nil })
 	pid := pidOf(t, pidFile)
 	tree := filepath.Join(m.dir+"-wt", id)
@@ -335,6 +341,63 @@ func TestAC4GateResultsHeldPastTheDriverEpochAreDiscardedAndTheGateRunsAgain(t *
 	}
 	if !strings.Contains(b.log.String(), id+": checking at unit") {
 		t.Fatalf("AC4: the unit gate did not run again:\n%s", b.log.String())
+	}
+}
+
+func TestAC4GateResultsHeldPastAChangeToTheItemAreDiscardedAndTheGateRunsAgainUnderTheSameDriverEpoch(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	m := j.outageMachine(t, "machine-a")
+	id := j.gateInFlight(t, m)
+	epoch := j.state(t).DriverLease.Epoch
+	from := j.releaseGateOffline(t, m, id)
+	if _, err := j.f.TagStory(j.owner, id, []string{"revisited"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	m.answer()
+	m.sweep(t, t.Context())
+	if !strings.Contains(m.log.String(), id+": gate results at unit held through the outage were discarded at reconnection") {
+		t.Fatalf("AC4: the held results of a changed item were not discarded with a log line:\n%s", m.log.String())
+	}
+	s := j.sweepUntil(t, m.machine, id+" past unit", func(s *factory.State) bool { return s.Items[id].Station != "unit" })
+	results := heldUnitResults(s, from, id)
+	if len(results) != 1 || s.DriverLease.Epoch != epoch {
+		t.Fatalf("AC4: %d unit results under driver epoch %d (was %d), want the one of the gate run again\n%s", len(results), s.DriverLease.Epoch, epoch, m.log.String())
+	}
+	if n := strings.Count(m.log.String(), id+": checking at unit"); n != 2 {
+		t.Fatalf("AC4: the unit gate ran %d times, want it run again once after its held result was discarded:\n%s", n, m.log.String())
+	}
+}
+
+func TestAC5ADriverStopsWhenACommandIsRefusedWith403WhileItsEventsStillAnswer(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	m := j.outageMachine(t, "machine-a")
+	m.sweep(t, t.Context())
+	if !m.d.Primary() {
+		t.Fatalf("the driver did not take the driver lease:\n%s", m.log.String())
+	}
+	revoked := fault(func(r *http.Request, _ []byte) (int, string) {
+		if r.URL.Path == "/v1/command" {
+			return http.StatusForbidden, "driver.renew is the driver's act: principal lacks role driver"
+		}
+		return 0, ""
+	})
+	m.front.fault.Store(&revoked)
+	var err error
+	within(t, 30*time.Second, "a sweep stopped by a 403 on a command", m.log.String, func() bool {
+		err = m.d.Sweep(t.Context())
+		return err != nil
+	})
+	if !errors.Is(err, driver.ErrRevoked) || !strings.Contains(err.Error(), "role or grant was revoked") {
+		t.Fatalf("AC5: a 403 on a command did not stop the driver saying the role or grant was revoked: %v\n%s", err, m.log.String())
+	}
+	if n := strings.Count(m.log.String(), "serve stops"); n != 1 {
+		t.Fatalf("AC5: the driver said it stops %d times, want once:\n%s", n, m.log.String())
+	}
+	if err := m.d.Sweep(t.Context()); !errors.Is(err, driver.ErrRevoked) {
+		t.Fatalf("AC5: a later sweep ran on after the revocation: %v", err)
 	}
 }
 

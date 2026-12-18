@@ -100,3 +100,24 @@ func TestAC5HubAnswersAreClassedAsRefreshedRevokedFencedOrUnreachable(t *testing
 		t.Fatalf("AC1: %v", err)
 	}
 }
+
+func TestAC1AC5AProxyAnswering502Or503Or504WithoutJSONIsUnreachable(t *testing.T) {
+	var status atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(int(status.Load()))
+		_, _ = w.Write([]byte("<html><body>upstream down</body></html>"))
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{url: srv.URL, http: srv.Client(), token: "t"}
+	for _, code := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		status.Store(int32(code))
+		_, err := c.Events(t.Context(), 0, 0)
+		if !Unreachable(err) || Revoked(err) {
+			t.Fatalf("AC1 AC5: a proxy's %d without a JSON reply is not unreachable: %v", code, err)
+		}
+		if _, err := c.Command(t.Context(), Command{Op: factory.OpDriverRenew, Epoch: 1}); !Unreachable(err) {
+			t.Fatalf("AC1 AC5: a command answered %d is not unreachable: %v", code, err)
+		}
+	}
+}

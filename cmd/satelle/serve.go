@@ -382,14 +382,17 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 	defer stop()
 	down := false
 	go store.Follow(follow, func(f replica.Followed) {
+		revoked := hub.Revoked(f.Err)
 		switch {
+		case revoked:
+			fmt.Fprintf(log, "satelle serve: the hub refused the long poll with 403 (%v); the next sweep stops serve\n", f.Err)
 		case f.Err != nil && !down:
 			fmt.Fprintf(log, "satelle serve: %s; retrying in %s, doubling to %s\n", unreachable(f.Age, f.Err), f.Retry, replica.RetryLast)
 		case f.Err == nil && down:
 			fmt.Fprintln(log, "satelle serve: the hub answers the long poll again")
 		}
 		down = f.Err != nil
-		if f.Moved {
+		if f.Moved || revoked {
 			select {
 			case moved <- struct{}{}:
 			default:

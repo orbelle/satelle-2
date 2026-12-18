@@ -22,6 +22,8 @@ const (
 
 var ErrRevoked = errors.New("the hub refused this driver's credential with 403: its role or grant was revoked")
 
+var errHeld = errors.New("held until the hub answers")
+
 type outage struct {
 	since time.Time
 	retry time.Duration
@@ -30,10 +32,10 @@ type outage struct {
 
 type heldResults struct {
 	ledger  Ledger
-	before  *factory.State
 	station string
 	results []factory.CheckResult
 	blobs   [][]byte
+	record  func(Ledger) error
 }
 
 func UnreachableSince(runtime string) (time.Time, bool) {
@@ -53,19 +55,25 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 	if d.Hub == nil {
 		return true, nil
 	}
+	if err := d.revocation(); err != nil {
+		return false, err
+	}
 	d.mu.Lock()
 	down := d.outage
+	var next time.Time
+	if down != nil {
+		next = down.next
+	}
 	d.mu.Unlock()
-	if down != nil && d.now().Before(down.next) {
+	if down != nil && d.now().Before(next) {
 		return false, nil
 	}
 	err := d.Hub()
 	switch {
 	case hub.Revoked(err):
-		d.logf("hub: %v; serve stops, and a person restores the role or grant at the hub before it starts again (%v)", ErrRevoked, err)
-		return false, fmt.Errorf("%w: %w", ErrRevoked, err)
+		return false, d.revoke(err)
 	case hub.Unreachable(err):
-		d.unreachable(err)
+		d.unreachable(err, true)
 		return false, nil
 	}
 	if down != nil {
@@ -77,11 +85,39 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 }
 
 func (d *Driver) noteHub(err error) bool {
-	if !hub.Unreachable(err) || d.Hub == nil {
+	if d.Hub == nil {
 		return false
 	}
-	d.unreachable(err)
-	return true
+	switch {
+	case hub.Revoked(err):
+		_ = d.revoke(err)
+		return true
+	case hub.Unreachable(err):
+		d.unreachable(err, false)
+		return true
+	}
+	return false
+}
+
+func (d *Driver) revoke(err error) error {
+	d.mu.Lock()
+	first := d.revoked == nil
+	if first {
+		d.revoked = fmt.Errorf("%w: %w", ErrRevoked, err)
+	}
+	revoked := d.revoked
+	d.mu.Unlock()
+	if first {
+		d.logf("hub: %v; serve stops, and a person restores the role or grant at the hub before it starts again (%v)", ErrRevoked, err)
+		d.nudge()
+	}
+	return revoked
+}
+
+func (d *Driver) revocation() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.revoked
 }
 
 func (d *Driver) offline() bool {
@@ -90,17 +126,19 @@ func (d *Driver) offline() bool {
 	return d.outage != nil
 }
 
-func (d *Driver) unreachable(err error) {
+func (d *Driver) unreachable(err error, asked bool) {
 	now := d.now()
 	d.mu.Lock()
 	o := d.outage
 	first := o == nil
-	if first {
-		o = &outage{since: now}
+	switch {
+	case first:
+		o = &outage{since: now, retry: OutageRetryFirst, next: now.Add(OutageRetryFirst)}
 		d.outage = o
+	case asked:
+		o.retry = nextOutageRetry(o.retry)
+		o.next = now.Add(o.retry)
 	}
-	o.retry = nextOutageRetry(o.retry)
-	o.next = now.Add(o.retry)
 	since := o.since.UTC().Format(time.RFC3339)
 	d.mu.Unlock()
 	if !first {
@@ -187,11 +225,14 @@ func (d *Driver) settleOutage() {
 			d.keepResults(id, h)
 			continue
 		}
-		err := h.send(id)
+		err := h.send()
 		switch {
-		case d.noteHub(err):
+		case hub.Unreachable(err) && d.noteHub(err):
 			d.keepResults(id, h)
+		case d.fencedOut(err):
+			d.logf("%s: gate results at %s held through the outage were discarded at reconnection: refused as fenced (%v); the primary runs the gates again", id, h.station, err)
 		case err != nil:
+			d.noteHub(err)
 			d.logf("%s: gate results at %s held through the outage were discarded at reconnection: %v; the gates run again", id, h.station, err)
 		default:
 			d.logf("%s: gate results at %s held through the outage were sent at reconnection and accepted:%s", id, h.station, gatesSummary(h.results))
@@ -209,20 +250,13 @@ func (d *Driver) restore(stranded map[string]uint64, held map[string]heldResults
 	}
 }
 
-func (d *Driver) holding(id string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, ok := d.held[id]
-	return ok
-}
-
-func (h heldResults) send(id string) error {
+func (h heldResults) send() error {
 	for _, b := range h.blobs {
 		if _, err := h.ledger.PutBlob(b); err != nil {
 			return err
 		}
 	}
-	return h.ledger.RecordChecks(h.before, id, h.results)
+	return h.record(h.ledger)
 }
 
 type holdingLedger struct {
@@ -245,12 +279,27 @@ func (h *holdingLedger) PutBlob(data []byte) (string, error) {
 }
 
 func (h *holdingLedger) RecordChecks(before *factory.State, id string, results []factory.CheckResult) error {
-	err := h.Ledger.RecordChecks(before, id, results)
-	if h.d.noteHub(err) {
-		h.mu.Lock()
-		blobs := h.blobs
-		h.mu.Unlock()
-		h.d.keepResults(id, heldResults{ledger: h.Ledger, before: before, station: h.station, results: results, blobs: blobs})
+	return h.hold(id, results, func(l Ledger) error { return l.RecordChecks(before, id, results) })
+}
+
+func (h *holdingLedger) RecordReviews(before *factory.State, id string, results []factory.CheckResult) error {
+	return h.hold(id, results, func(l Ledger) error { return l.RecordReviews(before, id, results) })
+}
+
+func (h *holdingLedger) RecordAssessment(before *factory.State, id string, a factory.Assessment, attempts []factory.ReviewAttempt) error {
+	return h.hold(id, nil, func(l Ledger) error { return l.RecordAssessment(before, id, a, attempts) })
+}
+
+func (h *holdingLedger) hold(id string, results []factory.CheckResult, record func(Ledger) error) error {
+	h.mu.Lock()
+	blobs := h.blobs
+	h.blobs = nil
+	h.mu.Unlock()
+	held := heldResults{ledger: h.Ledger, station: h.station, results: results, blobs: blobs, record: record}
+	err := held.send()
+	if hub.Unreachable(err) && h.d.noteHub(err) {
+		h.d.keepResults(id, held)
+		return fmt.Errorf("%w: %w", errHeld, err)
 	}
 	return err
 }

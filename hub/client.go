@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -199,6 +200,10 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		*blob, err = io.ReadAll(io.LimitReader(resp.Body, MaxBlob+1))
 		return rep, err
 	}
+	if hubDown(resp.StatusCode) {
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep)
+		return rep, fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
+	}
 	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
 		return rep, fmt.Errorf("hub %s: invalid reply: %w", resp.Status, err)
 	}
@@ -212,13 +217,13 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		if rep.Error == ErrDiverged.Error() {
 			return rep, ErrDiverged
 		}
-		remote := pool.RemoteError{StatusCode: resp.StatusCode, Message: rep.Error}
-		if resp.StatusCode == http.StatusServiceUnavailable {
-			return rep, fmt.Errorf("%w: %w", ErrUnreachable, remote)
-		}
-		return rep, remote
+		return rep, pool.RemoteError{StatusCode: resp.StatusCode, Message: rep.Error}
 	}
 	return rep, nil
+}
+
+func hubDown(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 func protocolMismatch(hubProtocol int, refusal string) error {

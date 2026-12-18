@@ -152,6 +152,7 @@ type Driver struct {
 	standing   string
 	trimmed    time.Time
 	outage     *outage
+	revoked    error
 	stranded   map[string]uint64
 	held       map[string]heldResults
 }
@@ -465,6 +466,14 @@ func (d *Driver) id() string {
 // judge station, an agent station to dispatch, or a station the driver
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
+	err := d.sweep(ctx)
+	if revoked := d.revocation(); revoked != nil {
+		return revoked
+	}
+	return err
+}
+
+func (d *Driver) sweep(ctx context.Context) error {
 	ctx = gate.WithSlotDir(ctx, d.SlotDir)
 	if ok, err := d.reachable(ctx); !ok {
 		return err
@@ -486,7 +495,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)
 	primary := d.lead(s)
-	if d.offline() {
+	if d.offline() || d.revocation() != nil {
 		return nil
 	}
 	d.settleOutage()
@@ -877,11 +886,15 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 func (d *Driver) runChecks(ctx context.Context, l Ledger, it *factory.Item, expect gate.Expect) {
 	results, err := gate.RunExpect(ctx, l, d.Control, it.ID, expect)
 	if err != nil {
-		if d.holding(it.ID) {
+		if errors.Is(err, errHeld) {
 			d.logf("%s: gate results at %s held: the hub did not answer their record; they are sent when it answers", it.ID, it.Station)
 			return
 		}
-		if d.noteHub(err) {
+		if hub.Revoked(err) && d.noteHub(err) {
+			d.logf("%s: gate results at %s discarded: the hub refused them with 403", it.ID, it.Station)
+			return
+		}
+		if hub.Unreachable(err) && d.noteHub(err) {
 			d.logf("%s: checks at %s not run: the hub did not answer; the next sweep after it answers runs them", it.ID, it.Station)
 			return
 		}
@@ -1275,6 +1288,7 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 				expiry.Reset(d.untilIn(until))
 				d.logf("%s: renewal of epoch %d: the hub did not answer; the session runs on until its cached lease expiry %s", id, epoch, time.UnixMilli(until).UTC().Format(time.RFC3339))
 			default:
+				d.noteHub(err)
 				d.logf("%s: renewal of epoch %d failed: %v", id, epoch, err)
 			}
 		}

@@ -103,7 +103,7 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	hub := "ok"
 	switch {
 	case f.Hub.UnreachableSince != "":
-		hub = "unreachable since " + f.Hub.UnreachableSince
+		hub = "unreachable"
 	case !f.Hub.OK:
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
@@ -125,6 +125,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		}
 	}
 	lines = append(lines, header)
+	if f.Hub.UnreachableSince != "" {
+		lines = append(lines, wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)
+	}
 	if f.Primary != nil {
 		lines = append(lines, f.Primary.Line())
 	}
