@@ -188,7 +188,7 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 		}
 		digest := sha256.New()
 		_, err = io.Copy(io.MultiWriter(file, digest), tr)
-		if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
+		if err = errors.Join(err, hostfs.Sync(file), file.Close()); err != nil {
 			return nil, err
 		}
 		if strings.HasPrefix(h.Name, "blobs/") && fmt.Sprintf("%x", digest.Sum(nil)) != filepath.Base(path) {

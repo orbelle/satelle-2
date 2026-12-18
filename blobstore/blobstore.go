@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 const MaxSize = 16 << 20
@@ -95,7 +97,7 @@ func Spool(dir string, body io.Reader, want string, limit int64) (*Spooled, erro
 	s := &Spooled{File: f}
 	b, err := copyHashed(f, body, limit)
 	if err == nil {
-		err = f.Sync()
+		err = hostfs.Sync(f)
 	}
 	if err == nil && want != "" && b.Digest != want {
 		err = ErrMismatch
