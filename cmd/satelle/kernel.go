@@ -44,12 +44,13 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand("park", args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand("unpark", args, g) },
-		"return": returnCommand,
-		"resume": resumeCommand,
-		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
-		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
+		"park":      func(args []string, g globals) error { return parkCommand("park", args, g) },
+		"unpark":    func(args []string, g globals) error { return parkCommand("unpark", args, g) },
+		"return":    returnCommand,
+		"candidate": trainCandidateCommand,
+		"resume":    resumeCommand,
+		"land":      func(args []string, g globals) error { return landCommand(ctx, args, g) },
+		"show":      showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 		"service": serviceCommand, "update": updateCommand,
 		"migrate":  migrateCommand,
@@ -87,7 +88,7 @@ var Build = "dev"
 
 // buildInfo is the build this binary runs: its version and commit.
 func buildInfo() driver.Build {
-	b := driver.Build{Version: Version, Commit: Commit}
+	b := driver.Build{Version: Version, Commit: Commit, Kind: Build}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			switch s.Key {

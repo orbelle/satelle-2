@@ -335,6 +335,20 @@ func (f *Factory) ledger() LedgerStore {
 
 func (f *Factory) LedgerStore() LedgerStore { return f.ledger() }
 
+type headProber interface {
+	probeHead() (Head, error)
+}
+
+func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
+
+func probeHead(store LedgerStore) (Head, error) {
+	if p, ok := store.(headProber); ok {
+		return p.probeHead()
+	}
+	head, _, err := store.LoadHead()
+	return head, err
+}
+
 func openShared(dir string) LedgerStore {
 	s, err := sharedSQLite(dir)
 	if err != nil {
@@ -436,6 +450,14 @@ func (fs *FileStore) LoadHead() (Head, *State, error) {
 	return head, s, nil
 }
 
+func (fs *FileStore) probeHead() (Head, error) {
+	s, err := View(&Factory{Store: fs}).Current()
+	if err != nil {
+		return Head{}, err
+	}
+	return HeadOf(s.Events), nil
+}
+
 func (fs *FileStore) ReadEvents(after uint64, limit int) ([]Event, error) {
 	s, err := fs.read()
 	if err != nil {
@@ -509,6 +531,8 @@ type heldFile struct {
 }
 
 func (h *heldFile) LoadHead() (Head, *State, error) { return h.fs.LoadHead() }
+
+func (h *heldFile) probeHead() (Head, error) { return h.fs.probeHead() }
 func (h *heldFile) ReadEvents(after uint64, limit int) ([]Event, error) {
 	return h.fs.ReadEvents(after, limit)
 }
@@ -583,6 +607,8 @@ type CachedLedger struct {
 func NewCachedLedger(store LedgerStore) *CachedLedger { return &CachedLedger{Store: store} }
 
 func (c *CachedLedger) LoadHead() (Head, *State, error) { return c.Store.LoadHead() }
+
+func (c *CachedLedger) probeHead() (Head, error) { return probeHead(c.Store) }
 
 func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
 	return c.Store.ReadEvents(after, limit)

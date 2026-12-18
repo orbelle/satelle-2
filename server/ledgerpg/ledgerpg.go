@@ -702,7 +702,7 @@ func nameOf(s *factory.State, events []factory.Event) string {
 
 var ErrArchived = errors.New("ledgerpg: the factory is archived")
 
-func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State, blobs []blobstore.Blob) error {
+func (s *Store) ReplaceBlank(blank factory.Head, kept []string, seeded *factory.State, blobs []blobstore.Blob) error {
 	id, err := s.ready()
 	if err != nil {
 		return err
@@ -734,12 +734,20 @@ func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State, blobs []
 		if head != blank {
 			return factory.ErrStaleHead
 		}
-		var held bool
-		if err := tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM hub_blobs WHERE factory = $1)`, id).Scan(&held); err != nil {
-			return err
+		keep := make([]string, len(kept))
+		for i, sum := range kept {
+			if !blobstore.Valid(sum) {
+				return blobstore.ErrInvalid
+			}
+			keep[i] = blobstore.Hex(sum)
 		}
-		if held {
-			return fmt.Errorf("factory %s: %w", id, factory.ErrBlankHoldsBlobs)
+		var stray string
+		err := tx.QueryRow(c, `SELECT sha256 FROM hub_blobs WHERE factory = $1 AND NOT (sha256 = ANY($2)) LIMIT 1`, id, keep).Scan(&stray)
+		switch {
+		case err == nil:
+			return fmt.Errorf("factory %s: %w: sha256:%s", id, factory.ErrBlankHoldsBlobs, stray)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
 		}
 		tag, err := tx.Exec(c, `UPDATE hub_factories SET archived = true WHERE factory = $1 AND NOT archived`, id)
 		if err != nil {

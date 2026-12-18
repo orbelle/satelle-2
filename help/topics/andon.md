@@ -10,7 +10,7 @@ duplicate? an approval in disguise? Only forwarded requests reach the operator. 
 never requests.
 
 The day-to-day flow is not a request. An agent principal with role orchestrator runs park, unpark, resume,
-return, story new, story cancel --superseded-by, and land and policy apply for an item whose every gated
+return, candidate abandon, story new, story cancel --superseded-by, and land and policy apply for an item whose every gated
 station passed on the reviewed revision, recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did
 not perform or review. A held or
 superseded story never waits for the owner to type a command. What stays with the owner (a person with role
@@ -52,7 +52,9 @@ decision, two or more [[options]] with id, label and consequence.
 RECOVERY
 
 A held story waits for a person; satelle show ITEM prints its recovery. Parked, not-built, launch and
-infrastructure holds and held train candidates are released by satelle unpark ITEM. A story held for rounds,
+infrastructure holds and held train candidates are released by satelle unpark ITEM; a held candidate that must
+not run is ended by satelle candidate abandon CANDIDATE --why REASON, which returns its stories to their approved
+station. A story held for rounds,
 a rebase conflict, abandonment, an enforced fault or a check wait past its bound is released by satelle resume ITEM --why REASON
 [--return] once its cause is fixed (role orchestrator, or a person with role owner): it is queued at the station it was held at,
 or with --return at that station's declared return, with that station's rounds reset, and item.resume records the hold, the

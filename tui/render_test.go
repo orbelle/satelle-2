@@ -300,16 +300,42 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 		want string
 	}{
 		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Running: true, Member: "app", Main: "fedcba9876543210", Ahead: 3, State: frame.DriverBehind},
-			"driver 2.0.0 0123456 (running)  app main fedcba9 is 3 ahead"},
+			"driver 2.0.0 0123456 unknown build (running)  latest release unknown  app main fedcba9 is 3 ahead"},
 		{frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Modified: true, Running: true, Member: "app", State: frame.DriverCurrent},
-			"driver 2.0.0 0123456+modified (running)  app main current"},
+			"driver 2.0.0 0123456+modified unknown build (running)  latest release unknown  app main current"},
 		{frame.Driver{Version: "2.0.0", State: frame.DriverUnknown, Why: "no commit"},
-			"driver 2.0.0 no commit (not running)  main ? (no commit)"},
+			"driver 2.0.0 no commit unknown build (not running)  latest release unknown  main ? (no commit)"},
 	} {
 		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
 		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Approvals" {
 			t.Errorf("header %q, want %q", lines[:4], tc.want)
 		}
+	}
+}
+
+func TestAC1AC4TheDriverLineNamesTheBuildKindAndItsStandingAgainstTheLatestRelease(t *testing.T) {
+	for _, tc := range []struct {
+		d    frame.Driver
+		want string
+	}{
+		{frame.Driver{Version: "2.2.79", Commit: "f3f82165b1e2", Build: "dev", Running: true, Latest: "2.2.90", Releases: 11, Member: "satelle-2", Main: "abcdef0123", Ahead: 106, State: frame.DriverBehind},
+			"driver 2.2.79 f3f8216 dev build (running)  11 releases behind release 2.2.90  satelle-2 main abcdef0 is 106 ahead"},
+		{frame.Driver{Version: "2.2.89", Commit: "0123456789ab", Build: "release", Running: true, Latest: "2.2.90", Releases: 1, Member: "app", State: frame.DriverCurrent},
+			"driver 2.2.89 0123456 release build (running)  1 release behind release 2.2.90  app main current"},
+		{frame.Driver{Version: "2.2.90", Commit: "0123456789ab", Build: "release", Running: true, Latest: "2.2.90", Member: "app", State: frame.DriverCurrent},
+			"driver 2.2.90 0123456 release build (running)  latest release 2.2.90  app main current"},
+		{frame.Driver{Version: "2.2.79", Commit: "0123456789ab", Build: "dev", Running: true, LatestWhy: "no answer", Member: "app", State: frame.DriverCurrent},
+			"driver 2.2.79 0123456 dev build (running)  latest release unknown  app main current"},
+	} {
+		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 160, 0)
+		if len(lines) < 2 || lines[1] != tc.want {
+			t.Errorf("AC1/AC4: header %q, want %q", lines, tc.want)
+		}
+	}
+	d := frame.Driver{Version: "2.2.79", Commit: "f3f82165b1e2", Build: "dev", Running: true, Latest: "2.2.90", Releases: 11, Member: "satelle-2", Main: "abcdef0123", Ahead: 106, State: frame.DriverBehind}
+	lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &d}, View{}, 80, 0)
+	if want := []string{"driver 2.2.79 f3f8216 dev build (running)  11 releases behind release 2.2.90", "  satelle-2 main abcdef0 is 106 ahead"}; !slices.Equal(lines[1:3], want) {
+		t.Errorf("AC1: at 80 columns the driver line wraps between its parts: %q, want %q", lines[1:3], want)
 	}
 }
 

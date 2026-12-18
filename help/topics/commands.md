@@ -223,7 +223,12 @@ Setup
     satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
                                                    host, verify it against SHA256SUMS, run its self-test, replace the installed
                                                    file keeping the old one as NAME.prev, print both versions; any failure
-                                                   changes nothing and exits non-zero naming the cause
+                                                   changes nothing and exits non-zero naming the cause. Then
+                                                   names each satelle serve running on this host and what moves
+                                                   it onto the updated binary: its binary reload when it runs
+                                                   that file, else satelle service restart, satelle service
+                                                   install, or satelle serve --drain and a start from the
+                                                   updated binary (satelle help release)
     satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
                                                    update, version and help never open the ledger; every other
                                                    command refuses a ledger a newer satelle wrote (exit 2), naming
@@ -242,6 +247,9 @@ Hub (satelle help sync)
                                                    the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
+                                                   people's events, archiving its ledger and stories;
+                                                   with --check, lists the stories it will archive
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
                                                    runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
@@ -352,6 +360,13 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    machine's serve is always the primary. --once holds no lease:
                                                    its sweep is the primary's unless another host's serve holds
                                                    the lease live, then a standby's.
+                                                   Joined serves share the work list: each reports its
+                                                   max_parallel to the hub (driver.report), and a serve claims a
+                                                   new story only while it runs no more sessions than every other
+                                                   live host (reported within two minutes) that has a free slot
+                                                   and can start the queued stories. Gate runs and reviews are
+                                                   not sessions. status and tui show a hosts line with each live
+                                                   host's sessions, max_parallel and which is primary.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -442,6 +457,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
+    satelle candidate abandon CANDIDATE --why REASON
+                                                   least role orchestrator (or owner) ends a held, unlanded release
+                                                   candidate whose check must not run: train.abandon records it
+                                                   cancelled with the reason, nothing of it runs again and its
+                                                   candidate refs stay on the remote for inspection; each story it
+                                                   carried waits at its approved station, carried by no train
+                                                   (train.release names the candidate and the reason), so it can be
+                                                   cancelled, superseded or carried by a later train. Refused (exit 2):
+                                                   a running candidate (satelle park it first), a landed one, an empty
+                                                   --why, SATELLE_ITEM set, or neither role
     satelle return ITEM --why REASON               least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back by its station's declared return (the kernel computes it; no
                                                    command names a station, SPEC 22.5): its wait and
@@ -505,9 +530,11 @@ Read
                                                    line names the driver lease's holder: host, epoch, principal and
                                                    build (--json: primary). A driver
                                                    line under the header shows the build satelle serve runs on this
-                                                   host (version, commit, running or not, from
-                                                   .satelle/runtime/driver.json) and whether the member's main is
-                                                   ahead of it: [driver] member, else the member whose checkout
+                                                   host (version, commit, build kind release or dev, running or not,
+                                                   from .satelle/runtime/driver.json), how many releases it is behind
+                                                   the latest published release and which (latest release unknown
+                                                   with no network), and whether the member's main is ahead of
+                                                   it: [driver] member, else the member whose checkout
                                                    holds the build's commit (or the last landing's); main is the
                                                    most advanced of the last landed revision and the checkout's
                                                    origin/main and main (status never fetches). Build with make
@@ -520,8 +547,9 @@ Read
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
                                                    the blob is on this machine). An unknown ITEM exits 1
-    satelle status --json                          the monitor frame as JSON (driver: version, commit, running,
-                                                   member, main, ahead, state current|behind|unknown, why); flow:
+    satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
+                                                   running, latest, releases_behind, latest_why, member, main,
+                                                   ahead, state current|behind|unknown, why); flow:
                                                    open (active plus backlog) against [flow] open_limit, the
                                                    oldest item in progress and in backlog, velocity over [flow]
                                                    window (done and raised per day, median raise to done) with
@@ -588,6 +616,10 @@ Read
                                                    headings are bold and a cooling agent is red; NO_COLOR,
                                                    TERM=dumb or output that is not a terminal (--once
                                                    piped) writes no colour; satelle status never does.
+                                                   It reads the ledger only when its head moves (checked
+                                                   each second) or a session is seen, and every 30s for
+                                                   ages; a key or a resize redraws at once; otherwise it
+                                                   sleeps.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.

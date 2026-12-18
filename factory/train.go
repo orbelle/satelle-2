@@ -117,7 +117,8 @@ type Train struct {
 	Probing string `json:",omitempty"`
 	// Starved is set once the waiting probe has waited past its gates'
 	// timeout with no result (one andon-class event records it).
-	Starved *TrainStarved `json:",omitempty"`
+	Starved   *TrainStarved `json:",omitempty"`
+	Abandoned string        `json:",omitempty"`
 }
 
 // TrainUpgrade is the executable an install step installed, awaiting the
@@ -729,7 +730,7 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 	evidence := mustJSON(map[string]any{"cause": cause, "why": step.Why, "evidence": step.Evidence,
 		"revision": it.Train.Revision, "stories": it.Train.Stories, "findings": step.Findings})
 	st, _ := s.stationOf(it)
-	recovery := "the candidate keeps its stories (no other candidate selects them); fix the cause, then satelle unpark " + it.ID + " to rebuild it, or cancel it"
+	recovery := "the candidate keeps its stories (no other candidate selects them); fix the cause, then satelle unpark " + it.ID + " to rebuild it, or satelle candidate abandon " + it.ID + " --why REASON to end it and return its stories to their approved station"
 	if it.Train.Landed != "" {
 		recovery = "the candidate landed " + short(it.Train.Landed) + " and its stories stay done (nothing is reverted); fix the cause, then satelle unpark " + it.ID + " to run the post-land command at " + it.Station + " again"
 	}

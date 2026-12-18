@@ -119,7 +119,7 @@ func (e *env) consentCode(id oidctest.Identity, q url.Values, factories ...strin
 	e.t.Helper()
 	page, session := e.toConsent(id, q)
 	form, _ := e.consentForm(page, session, "allow", factories...)
-	resp, body := e.post(auth.ConsentPath, session, e.ts.URL, form)
+	resp, body := e.submit(session, page, auth.ConsentPath, form)
 	back, err := url.Parse(resp.Header.Get("Location"))
 	if resp.StatusCode != http.StatusSeeOther || err != nil || back.Query().Get("code") == "" {
 		e.t.Fatalf("consent: %s %q %s\n%s", resp.Status, resp.Header.Get("Location"), body, e.logs.String())
@@ -330,13 +330,13 @@ func TestMCPAuthorizeRefusalsAC5(t *testing.T) {
 			if name != "client registered as cli" && (!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "Authorization refused")) {
 				t.Errorf("AC5: %s did not answer an error page: %s", name, body)
 			}
-			if cookie(resp, auth.FlowCookie) != nil || e.iss.LastAuthorize().Encode() != before.Encode() {
+			if flowCookieOf(resp) != nil || e.iss.LastAuthorize().Encode() != before.Encode() {
 				t.Errorf("AC5: %s started a sign-in", name)
 			}
 		})
 	}
 	resp, _ := e.get(auth.AuthorizePath+"?"+e.mcpQuery(client).Encode(), nil)
-	if resp.StatusCode != http.StatusFound || cookie(resp, auth.FlowCookie) == nil {
+	if resp.StatusCode != http.StatusFound || flowCookieOf(resp) == nil {
 		t.Errorf("AC5: a valid request did not start the sign-in: %s", resp.Status)
 	}
 }
@@ -359,6 +359,7 @@ func TestMCPConsentAC6(t *testing.T) {
 		t.Errorf("AC6: consent page in another browser session: %s", resp.Status)
 	}
 	form, _ := e.consentForm(page, session, "allow", mcpFactory)
+	_, opened := e.open(session, page)
 	codes := func() int { return e.count("codes") }
 	before := codes()
 	for name, try := range map[string]func() (*http.Response, string){
@@ -366,13 +367,19 @@ func TestMCPConsentAC6(t *testing.T) {
 		"cross origin": func() (*http.Response, string) {
 			return e.post(auth.ConsentPath, session, "https://evil.example", form)
 		},
-		"no session": func() (*http.Response, string) { return e.post(auth.ConsentPath, nil, e.ts.URL, form) },
+		"no session": func() (*http.Response, string) {
+			sent := e.browser(nil).Submit(opened, auth.ConsentPath, form)
+			return sent.Response(), sent.Body
+		},
 		"wrong csrf": func() (*http.Response, string) {
 			f := cloneForm(form)
 			f.Set("csrf", "x")
-			return e.post(auth.ConsentPath, session, e.ts.URL, f)
+			return e.submit(session, page, auth.ConsentPath, f)
 		},
-		"other session": func() (*http.Response, string) { return e.post(auth.ConsentPath, e.session(alice), e.ts.URL, form) },
+		"other session": func() (*http.Response, string) {
+			sent := e.browser(e.session(alice)).Submit(opened, auth.ConsentPath, form)
+			return sent.Response(), sent.Body
+		},
 	} {
 		if resp, _ := try(); resp.StatusCode < 400 || resp.Header.Get("Location") != "" {
 			t.Errorf("AC6: %s acted: %s %q", name, resp.Status, resp.Header.Get("Location"))
@@ -380,25 +387,25 @@ func TestMCPConsentAC6(t *testing.T) {
 	}
 	none := cloneForm(form)
 	none.Del("factory")
-	if resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, none); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
+	if resp, _ := e.submit(session, page, auth.ConsentPath, none); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
 		t.Errorf("AC6: a POST ticking no factory: %s %q", resp.Status, resp.Header.Get("Location"))
 	}
 	if codes() != before {
 		t.Errorf("AC6: a refused consent issued a code")
 	}
-	if resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, form); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("AC6: a spent consent acted again: %s", resp.Status)
+	if sent := e.browser(session).Submit(opened, auth.ConsentPath, form); sent.Status != http.StatusBadRequest {
+		t.Errorf("AC6: a spent consent acted again: %d", sent.Status)
 	}
 
 	page, session = e.toConsent(carol, q)
 	form, _ = e.consentForm(page, session, "allow", mcpFactory, "elsewhere")
-	if resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, form); resp.StatusCode != http.StatusBadRequest || codes() != before {
+	if resp, _ := e.submit(session, page, auth.ConsentPath, form); resp.StatusCode != http.StatusBadRequest || codes() != before {
 		t.Errorf("AC6: a POST ticking a factory the account is not bound in: %s", resp.Status)
 	}
 
 	page, session = e.toConsent(carol, q)
 	form, _ = e.consentForm(page, session, "deny")
-	resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, form)
+	resp, _ := e.submit(session, page, auth.ConsentPath, form)
 	back, _ := url.Parse(resp.Header.Get("Location"))
 	if resp.StatusCode != http.StatusSeeOther || back.Query().Get("error") != "access_denied" || back.Query().Get("code") != "" || codes() != before {
 		t.Errorf("AC6: deny: %s %q", resp.Status, resp.Header.Get("Location"))
@@ -406,9 +413,10 @@ func TestMCPConsentAC6(t *testing.T) {
 
 	page, session = e.toConsent(carol, q)
 	form, _ = e.consentForm(page, session, "allow", mcpFactory)
+	b, stale := e.open(session, page)
 	e.offset.Store(int64(auth.ConsentTTL + time.Second))
-	if resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, form); resp.StatusCode != http.StatusBadRequest || codes() != before {
-		t.Errorf("AC6: a consent older than 10 minutes acted: %s", resp.Status)
+	if sent := b.Submit(stale, auth.ConsentPath, form); sent.Status != http.StatusBadRequest || codes() != before {
+		t.Errorf("AC6: a consent older than 10 minutes acted: %d", sent.Status)
 	}
 	e.offset.Store(0)
 
@@ -417,7 +425,7 @@ func TestMCPConsentAC6(t *testing.T) {
 	if resp, _ := e.get(page, nil, session); !strings.Contains(resp.Header.Get("Content-Security-Policy"), "form-action 'self' http://127.0.0.1:7777") {
 		t.Errorf("AC6: the consent form may not lead back to the client: %q", resp.Header.Get("Content-Security-Policy"))
 	}
-	resp, _ = e.post(auth.ConsentPath, session, e.ts.URL, form)
+	resp, _ = e.submit(session, page, auth.ConsentPath, form)
 	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "code=") {
 		t.Errorf("AC6: consent: %s", resp.Status)
 	}
@@ -594,15 +602,16 @@ func TestMCPGrantsAC8(t *testing.T) {
 	if i < 0 {
 		t.Fatal("AC8: carol's consented grant is gone")
 	}
-	csrf := e.pageCSRF(auth.ConnectionsPath+"?revoke="+target[i].ID, session)
+	revoke := auth.ConnectionsPath + "?revoke=" + target[i].ID
+	csrf := e.pageCSRF(revoke, session)
 	form := url.Values{"csrf": {csrf}, "grant": {target[i].ID}}
 	if resp, _ := e.post(auth.ConnectionsPath, session, "", form); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("AC8: revoke without Origin: %s", resp.Status)
 	}
-	if resp, _ := e.post(auth.ConnectionsPath, session, e.ts.URL, url.Values{"csrf": {"x"}, "grant": {target[i].ID}}); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := e.submit(session, revoke, auth.ConnectionsPath, url.Values{"csrf": {"x"}}); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("AC8: revoke with a wrong CSRF token: %s", resp.Status)
 	}
-	if resp, _ := e.post(auth.ConnectionsPath, session, e.ts.URL, form); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := e.submit(session, revoke, auth.ConnectionsPath, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("AC8: revoke: %s", resp.Status)
 	}
 	if slices.ContainsFunc(e.grantRecords(), func(g auth.GrantRecord) bool { return g.ID == target[i].ID }) {
@@ -622,7 +631,7 @@ func TestMCPAgentAccountAC9(t *testing.T) {
 		t.Errorf("AC9: an agent's account was offered a factory:\n%s", body)
 	}
 	before := e.count("codes")
-	if resp, _ := e.post(auth.ConsentPath, session, e.ts.URL, form); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" || e.count("codes") != before {
+	if resp, _ := e.submit(session, page, auth.ConsentPath, form); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" || e.count("codes") != before {
 		t.Errorf("AC9: consent for an agent's account: %s %q", resp.Status, resp.Header.Get("Location"))
 	}
 	if slices.ContainsFunc(e.grantRecords(), func(g auth.GrantRecord) bool { return g.Kind == auth.KindMCP }) {
@@ -647,7 +656,7 @@ func TestMCPScriptedClientAC10(t *testing.T) {
 			if !strings.Contains(body, way.label) {
 				t.Errorf("AC10: consent does not name %q", way.label)
 			}
-			resp, _ = e.post(auth.ConsentPath, session, e.ts.URL, form)
+			resp, _ = e.submit(session, page, auth.ConsentPath, form)
 			back, _ := url.Parse(resp.Header.Get("Location"))
 			if resp.StatusCode != http.StatusSeeOther || back.Query().Get("code") == "" {
 				t.Fatalf("AC10: consent: %s", resp.Status)
