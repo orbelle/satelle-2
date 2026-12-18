@@ -121,7 +121,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		fmt.Printf("%s parked: placed before satelle serve was first enabled (satelle unpark %s lets serve work it)\n", id, id)
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
-		Log: os.Stdout, Tick: *tick, Build: buildInfo()}
+		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
 	var harnessCommitted bool
 	d.ApplySource = func(rev string) factory.PolicySource {
 		harnessCommitted = false
@@ -162,15 +162,35 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		serviceReady(os.Stdout)
 		err := d.Sweep(ctx)
 		d.Wait()
+		d.ReleaseLease()
 		return err
 	}
+	stopDrains, err := drainOnSignal(ctx, dir, d)
+	if err != nil {
+		return err
+	}
+	defer stopDrains()
+	serviceReady(os.Stdout)
+	fmt.Printf("satelle serve: driving %s every %s (adopts the live sessions an earlier serve left; interrupt to stop and hand live sessions over to the next serve; satelle serve --drain to finish running work first)\n", control, *every)
+	err = d.Serve(ctx, *every)
+	if ctx.Err() != nil {
+		fmt.Println("satelle serve: stopping: no new work; live sessions keep running, handed over to the next satelle serve")
+	}
+	d.Stop(stopGrace)
+	d.ReleaseLease()
+	return err
+}
+
+func drainOnSignal(ctx context.Context, dir string, d *driver.Driver) (func(), error) {
 	drains := make(chan os.Signal, 1)
 	signal.Notify(drains, drainSignal)
-	defer signal.Stop(drains)
+	done := make(chan struct{})
 	go func() {
 		for {
 			select {
 			case <-ctx.Done():
+				return
+			case <-done:
 				return
 			case <-drains:
 				d.Drain()
@@ -179,17 +199,15 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}()
 	pidfile := filepath.Join(dir, servePidFile)
 	if err := os.WriteFile(pidfile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
-		return fmt.Errorf("serve pid file: %w", err)
+		signal.Stop(drains)
+		close(done)
+		return nil, fmt.Errorf("serve pid file: %w", err)
 	}
-	defer removeOwnPidFile(pidfile)
-	serviceReady(os.Stdout)
-	fmt.Printf("satelle serve: driving %s every %s (adopts the live sessions an earlier serve left; interrupt to stop and hand live sessions over to the next serve; satelle serve --drain to finish running work first)\n", control, *every)
-	err = d.Serve(ctx, *every)
-	if ctx.Err() != nil {
-		fmt.Println("satelle serve: stopping: no new work; live sessions keep running, handed over to the next satelle serve")
-	}
-	d.Stop(stopGrace)
-	return err
+	return func() {
+		signal.Stop(drains)
+		close(done)
+		removeOwnPidFile(pidfile)
+	}, nil
 }
 
 const (
@@ -280,19 +298,29 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		return err
 	}
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
-		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) }}
+		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
+	if !once {
+		stopDrains, err := drainOnSignal(ctx, dir, d)
+		if err != nil {
+			return err
+		}
+		defer stopDrains()
+	}
 	serviceReady(os.Stdout)
 	err = followHub(ctx, store, d, control, once, os.Stdout)
 	if once {
 		d.Wait()
+		d.ReleaseLease()
 		return err
 	}
 	if ctx.Err() != nil {
 		fmt.Println("satelle serve: stopping: no new work; live sessions keep running, handed over to the next satelle serve")
 	}
 	d.Stop(stopGrace)
+	d.ReleaseLease()
 	return err
 }
 
@@ -335,6 +363,11 @@ type sweeper interface {
 	Next() time.Time
 }
 
+type drainer interface {
+	Drained() bool
+	Woken() <-chan struct{}
+}
+
 func followHub(ctx context.Context, store *replica.Store, t sweeper, control string, once bool, log io.Writer) error {
 	if err := store.Sync(ctx, false); err != nil && ctx.Err() == nil {
 		age, _ := store.Age()
@@ -360,9 +393,18 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 	})
 	alive, stopAlive := watchdogTicker(os.Getenv)
 	defer stopAlive()
+	var woken <-chan struct{}
+	dr, drains := t.(drainer)
+	if drains {
+		woken = dr.Woken()
+	}
 	for {
 		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(log, "sweep: %v\n", err)
+		}
+		if drains && dr.Drained() {
+			fmt.Fprintln(log, "satelle serve: drained: no session, check, review or train pass is left running")
+			return nil
 		}
 		if alive != nil {
 			watchdogPing(log)
@@ -374,6 +416,8 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 				timer.Stop()
 				return nil
 			case <-moved:
+				waiting = false
+			case <-woken:
 				waiting = false
 			case <-timer.C:
 				waiting = false

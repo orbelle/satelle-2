@@ -3,6 +3,7 @@
 package frame
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -56,6 +57,37 @@ type Frame struct {
 	// is applied and nothing waits.
 	Flow    *Flow          `json:"flow,omitempty"`
 	Invalid *InvalidPolicy `json:"invalid,omitempty"`
+	Primary *Primary       `json:"primary,omitempty"`
+}
+
+type Primary struct {
+	Holder  string `json:"holder"`
+	Host    string `json:"host"`
+	Epoch   uint64 `json:"epoch"`
+	Version string `json:"version,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Until   string `json:"until"`
+	Live    bool   `json:"live"`
+}
+
+func PrimaryOf(s *factory.State, now time.Time) *Primary {
+	l := s.DriverLease
+	if l == nil {
+		return nil
+	}
+	return &Primary{Holder: l.Holder, Host: l.Host, Epoch: l.Epoch, Version: l.Version, Commit: l.Commit,
+		Until: time.UnixMilli(l.Until).UTC().Format(time.RFC3339), Live: l.Live(now.UnixMilli())}
+}
+
+func (p Primary) Line() string {
+	build := ""
+	if p.Version != "" || p.Commit != "" {
+		build = fmt.Sprintf(", build %s %.7s", cmp.Or(p.Version, "?"), p.Commit)
+	}
+	if !p.Live {
+		return fmt.Sprintf("primary: none (the driver lease of epoch %d on %s is released or lapsed; a standby claims it at its next sweep)", p.Epoch, p.Host)
+	}
+	return fmt.Sprintf("primary: %s epoch %d (%s%s, until %s)", p.Host, p.Epoch, p.Holder, build, p.Until)
 }
 
 type InvalidPolicy struct {
@@ -440,6 +472,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Stories: []Story{}, Candidates: []Candidate{}, Approvals: []Approval{},
 		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
 		Pending:     PendingOf(s, set.Now),
+		Primary:     PrimaryOf(s, set.Now),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}

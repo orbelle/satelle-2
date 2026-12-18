@@ -110,6 +110,9 @@ func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int)
 
 func headRows(f frame.Frame, header string, width int, agents []row) []row {
 	lines := plain(header)
+	if f.Primary != nil {
+		lines = append(lines, plain(wrap(f.Primary.Line(), width)...)...)
+	}
 	if f.Driver != nil {
 		lines = append(lines, row{text: driverLine(*f.Driver)})
 		if f.Driver.ReloadHold != "" {
