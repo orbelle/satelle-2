@@ -134,7 +134,7 @@ func TestAC4TheActivityViewShowsFlowLimitEventsAtTheTop(t *testing.T) {
 	for i := range 7 {
 		f.FlowLimits = append(f.FlowLimits, factory.FlowBreach{Item: "sto_x" + string(rune('a'+i)), Limit: factory.LimitLeadTime, Measured: "9h", Allowed: "8h"})
 	}
-	if got := Render(f, View{}, 200, 0); !slices.Contains(got, "  +4 more (satelle flow)") {
+	if got := Render(f, View{}, 200, 0); !slices.Contains(got, "  +4 more (satelle status --json, flow_limits)") {
 		t.Fatalf("AC4: nine limit events:\n%s", strings.Join(got, "\n"))
 	}
 	f.FlowLimits = nil

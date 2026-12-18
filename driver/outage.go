@@ -73,7 +73,7 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 	case hub.Revoked(err):
 		return false, d.revoke(err)
 	case hub.Unreachable(err):
-		d.unreachable(err, down != nil)
+		d.unreachable(err, true)
 		return false, nil
 	}
 	if down != nil {

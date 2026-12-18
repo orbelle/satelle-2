@@ -67,6 +67,7 @@ func phaseFixture(limits *kernel.FlowLimits) *factory.State {
 	l.event(l.at(45), adv, "sto_a", "approval", "{}")
 	l.event(l.at(50), factory.OpSelected, "sto_a", "approval", "{}")
 	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("judge", 60000))
+	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("judge", 30000))
 	l.event(l.at(50), adv, "sto_a", "approved", "{}")
 	l.event(l.at(60), factory.OpTrainStep, "cnd_1", "merge-candidate", `{"step":"select","stories":["sto_a"]}`)
 	l.event(l.at(70), adv, "sto_a", "done", "{}")
@@ -76,7 +77,7 @@ func phaseFixture(limits *kernel.FlowLimits) *factory.State {
 	l.event(l.at(130), factory.OpClaim, "sto_b", "code", "{}")
 	l.event(l.at(160), adv, "sto_b", "unit", "{}")
 	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", unitReject)
-	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", gateMS("check", 30000))
+	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", gateMS("check", 60000))
 	l.event(l.at(170), ret, "sto_b", "code", returned)
 	l.event(l.at(200), factory.OpClaim, "sto_b", "code", "{}")
 	l.event(l.at(220), adv, "sto_b", "unit", "{}")
@@ -108,7 +109,7 @@ func TestAC1AC6PerStationWaitAndWorkFromAFixtureLedger(t *testing.T) {
 	want := map[string]factory.PhaseStation{
 		"backlog":  {Kind: factory.StationWait, Visits: 3, Wait: spread(3, 100, 2520, 2620), Work: spread(3, 0, 0, 0)},
 		"code":     {Kind: factory.StationPerformer, Visits: 4, Wait: spread(4, 20, 30, 80), Work: spread(4, 25, 30, 100)},
-		"unit":     {Kind: factory.StationGate, Visits: 4, Wait: spread(4, 6, 29, 42), Work: spread(4, 1, 2, 5)},
+		"unit":     {Kind: factory.StationGate, Visits: 4, Wait: spread(4, 5.5, 29, 41), Work: spread(4, 1.5, 2, 6)},
 		"approval": {Kind: factory.StationReview, Visits: 2, Wait: spread(2, 5, 6, 10), Work: spread(2, 1.5, 2, 3)},
 		"approved": {Kind: factory.StationWait, Visits: 2, Wait: spread(2, 20, 20, 40), Work: spread(2, 0, 0, 0)},
 	}
@@ -129,7 +130,7 @@ func TestAC1AC6PerStationWaitAndWorkFromAFixtureLedger(t *testing.T) {
 	if p.Done != 2 || p.Lead != spread(2, 110, 150, 220) || p.Rounds != (factory.CountSpread{Count: 2, Median: 1.5, P90: 2}) {
 		t.Errorf("AC6: done %d lead %+v rounds %+v", p.Done, p.Lead, p.Rounds)
 	}
-	totals := map[string]float64{factory.PhaseSlotWait: 70, factory.PhaseAgent: 80, factory.PhaseGateWait: 13, factory.PhaseGate: 4,
+	totals := map[string]float64{factory.PhaseSlotWait: 70, factory.PhaseAgent: 80, factory.PhaseGateWait: 12, factory.PhaseGate: 5,
 		factory.PhaseReview: 13, factory.PhaseCandidateWait: 20, factory.PhaseTrain: 20}
 	if !maps.Equal(p.Totals, totals) {
 		t.Errorf("AC6: phase totals %v, want %v", p.Totals, totals)
@@ -143,7 +144,7 @@ func TestAC2SlowestStoriesWithTheirPhasesAndReturnReasons(t *testing.T) {
 		t.Fatalf("AC2: slowest %+v", p.Slowest)
 	}
 	b, a := p.Slowest[0], p.Slowest[1]
-	wantB := map[string]float64{factory.PhaseSlotWait: 60, factory.PhaseAgent: 50, factory.PhaseGateWait: 10, factory.PhaseGate: 2,
+	wantB := map[string]float64{factory.PhaseSlotWait: 60, factory.PhaseAgent: 50, factory.PhaseGateWait: 9, factory.PhaseGate: 3,
 		factory.PhaseReview: 8, factory.PhaseCandidateWait: 10, factory.PhaseTrain: 10}
 	if b.LeadMinutes != 150 || b.Rounds != 2 || b.Title != "title sto_b" || !maps.Equal(b.Phases, wantB) {
 		t.Errorf("AC2: sto_b %+v", b)
@@ -206,5 +207,74 @@ func TestAC4AC6LimitBreachesFromAFixtureLedger(t *testing.T) {
 	}
 	if none := phaseFixture(nil).FlowBreaches(phaseNow); none != nil {
 		t.Fatalf("AC4: breaches with no limits declared: %+v", none)
+	}
+}
+
+func TestAC1AC6ChecksAtAGateAddTheirMSAndParallelJudgesTakeTheLongest(t *testing.T) {
+	l := &phaseLedger{s: &factory.State{Blank: true, Items: map[string]*factory.Item{}}, t0: phaseNow.Add(-24 * time.Hour)}
+	l.s.Policy = phaseFixture(nil).Policy
+	l.story("sto_g")
+	l.event(l.at(0), factory.OpAdvance, "sto_g", "unit", "{}")
+	for _, ms := range []int{60000, 120000, 180000} {
+		l.event(l.at(20), factory.OpGateResult, "sto_g", "unit", gateMS("check", ms))
+	}
+	l.event(l.at(20), factory.OpAdvance, "sto_g", "approval", "{}")
+	for _, ms := range []int{240000, 120000, 60000} {
+		l.event(l.at(30), factory.OpGateResult, "sto_g", "approval", gateMS("judge", ms))
+	}
+	l.event(l.at(30), factory.OpAdvance, "sto_g", "done", "{}")
+	p := l.s.PhasesOf(phaseNow.Add(-7*24*time.Hour), phaseNow, "7d")
+	byStation := map[string]factory.PhaseStation{}
+	for _, st := range p.Stations {
+		byStation[st.Station] = st
+	}
+	if u := byStation["unit"]; u.Work != spread(1, 6, 6, 6) || u.Wait != spread(1, 14, 14, 14) {
+		t.Errorf("AC1: three sequential checks of 1, 2 and 3 minutes: %+v", u)
+	}
+	if a := byStation["approval"]; a.Work != spread(1, 4, 4, 4) || a.Wait != spread(1, 6, 6, 6) {
+		t.Errorf("AC1: three parallel judges of 4, 2 and 1 minutes: %+v", a)
+	}
+}
+
+func TestAC1AC4SlotWaitResumesWhenALeaseLapsesOrIsReleased(t *testing.T) {
+	limits := &kernel.FlowLimits{Wait: map[string]string{"code": "2h"}}
+	l := &phaseLedger{s: &factory.State{Blank: true, Items: map[string]*factory.Item{}}, t0: phaseNow.Add(-24 * time.Hour)}
+	l.s.Policy = phaseFixture(limits).Policy
+	l.story("sto_d")
+	l.event(l.at(0), factory.OpAdvance, "sto_d", "code", "{}")
+	l.event(l.at(10), factory.OpClaim, "sto_d", "code", "{}")
+	l.event(l.at(20), factory.OpLapse, "sto_d", "code", "{}")
+	l.event(l.at(50), factory.OpClaim, "sto_d", "code", "{}")
+	l.event(l.at(60), factory.OpRelease, "sto_d", "code", "{}")
+	l.event(l.at(90), factory.OpClaim, "sto_d", "code", "{}")
+	l.event(l.at(100), factory.OpPresent, "sto_d", "code", "{}")
+	l.event(l.at(105), factory.OpAdvance, "sto_d", "done", "{}")
+
+	lapsed := phaseNow.Add(-5 * time.Hour)
+	l.story("sto_e")
+	l.event(lapsed, factory.OpAdvance, "sto_e", "code", "{}")
+	l.event(lapsed.Add(10*time.Minute), factory.OpClaim, "sto_e", "code", "{}")
+	l.event(lapsed.Add(time.Hour), factory.OpLapse, "sto_e", "code", "{}")
+
+	l.story("sto_f")
+	l.event(lapsed, factory.OpAdvance, "sto_f", "code", "{}")
+	l.event(lapsed.Add(10*time.Minute), factory.OpClaim, "sto_f", "code", "{}")
+	l.event(lapsed.Add(20*time.Minute), factory.OpPresent, "sto_f", "code", "{}")
+
+	l.story("sto_h")
+	l.event(lapsed, factory.OpAdvance, "sto_h", "code", "{}")
+	l.event(lapsed.Add(10*time.Minute), factory.OpClaim, "sto_h", "code", "{}")
+	l.event(lapsed.Add(20*time.Minute), factory.OpRelease, "sto_h", "code", "{}")
+	l.event(lapsed.Add(4*time.Hour+50*time.Minute), factory.OpClaim, "sto_h", "code", "{}")
+	l.s.Sequence = uint64(len(l.s.Events))
+
+	p := l.s.PhasesOf(phaseNow.Add(-7*24*time.Hour), phaseNow, "7d")
+	if len(p.Slowest) != 1 || p.Slowest[0].Phases[factory.PhaseSlotWait] != 70 || p.Slowest[0].Phases[factory.PhaseAgent] != 35 {
+		t.Fatalf("AC1: a lapse and a release between three claims: %+v", p.Slowest)
+	}
+	got := l.s.FlowBreaches(phaseNow)
+	if len(got) != 2 || got[0].Item != "sto_e" || got[0].Limit != factory.LimitWait || got[0].Measured != "4h10m" ||
+		got[1].Item != "sto_h" || got[1].Measured != "4h40m" {
+		t.Fatalf("AC4: wait after a lapse or a release passes the code limit, a presented story does not: %+v", got)
 	}
 }

@@ -309,7 +309,7 @@ func limitRows(limits []factory.FlowBreach, width int) []row {
 		out = append(out, plain(indentWrap("  "+frame.FlowLimitLine(b), width, detailIndent)...)...)
 	}
 	if more := len(limits) - limitPreview; more > 0 {
-		out = append(out, row{text: fmt.Sprintf("  +%d more (satelle flow)", more)})
+		out = append(out, row{text: fmt.Sprintf("  +%d more (satelle status --json, flow_limits)", more)})
 	}
 	return append(out, row{})
 }

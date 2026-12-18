@@ -121,7 +121,10 @@ type flowVisit struct {
 	from, to time.Time
 	open     bool
 	final    bool
-	claim    time.Time
+	claimed  bool
+	leased   bool
+	idleFrom time.Time
+	idle     time.Duration
 	gateMS   int64
 	checked  bool
 	reviewed bool
@@ -129,6 +132,23 @@ type flowVisit struct {
 }
 
 func (v flowVisit) dwell() time.Duration { return max(v.to.Sub(v.from), 0) }
+
+func (v *flowVisit) idleUntil(at time.Time) {
+	if !v.idleFrom.IsZero() {
+		v.idle += max(at.Sub(v.idleFrom), 0)
+		v.idleFrom = time.Time{}
+	}
+}
+
+func (v *flowVisit) close(at time.Time) {
+	v.to, v.open = at, false
+	v.idleUntil(at)
+}
+
+func (v flowVisit) slotWait() time.Duration {
+	v.idleUntil(v.to)
+	return min(v.idle, v.dwell())
+}
 
 type visitSplit struct {
 	kind       string
@@ -157,13 +177,19 @@ func (s *State) flowEvents() (map[string][]Event, map[string][]time.Time) {
 func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now time.Time) []flowVisit {
 	terminal := s.terminalOf(it.Workflow)
 	var out []flowVisit
-	var batch int64
+	var checkMS, reviewMS int64
 	inBatch := false
 	flush := func() {
 		if inBatch && len(out) > 0 {
-			out[len(out)-1].gateMS += batch
+			out[len(out)-1].gateMS += checkMS + reviewMS
 		}
-		batch, inBatch = 0, false
+		checkMS, reviewMS, inBatch = 0, 0, false
+	}
+	last := func() *flowVisit {
+		if n := len(out); n > 0 && out[n-1].open {
+			return &out[n-1]
+		}
+		return nil
 	}
 	for _, e := range events {
 		at, ok := eventTime(e.At)
@@ -177,10 +203,13 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 				MS   int64  `json:"ms"`
 			}
 			if json.Unmarshal([]byte(e.Evidence), &r) == nil && len(out) > 0 {
-				batch, inBatch = max(batch, r.MS), true
+				inBatch = true
 				out[len(out)-1].checked = true
 				if r.Kind == "judge" || r.Kind == "approval" {
 					out[len(out)-1].reviewed = true
+					reviewMS = max(reviewMS, r.MS)
+				} else {
+					checkMS += r.MS
 				}
 			}
 			continue
@@ -193,24 +222,35 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 			if e.Station == "" {
 				continue
 			}
-			if n := len(out); n > 0 && out[n-1].open {
-				out[n-1].to, out[n-1].open = at, false
+			if v := last(); v != nil {
+				v.close(at)
 			}
 			final := terminal(e.Station)
-			out = append(out, flowVisit{station: e.Station, seq: e.Sequence, from: at, to: at, open: !final, final: final})
+			out = append(out, flowVisit{station: e.Station, seq: e.Sequence, from: at, to: at, open: !final, final: final, idleFrom: at})
 		case OpClaim:
-			if n := len(out); n > 0 && out[n-1].open && out[n-1].claim.IsZero() {
-				out[n-1].claim = at
+			if v := last(); v != nil && !v.leased {
+				v.idleUntil(at)
+				v.claimed, v.leased = true, true
+			}
+		case OpLapse, OpRelease, OpFault:
+			if v := last(); v != nil && v.leased {
+				v.leased = false
+				v.idleFrom = at
+			}
+		case OpPresent:
+			if v := last(); v != nil {
+				v.leased = false
+				v.idleUntil(at)
 			}
 		case OpStoryClose, OpStoryDone, OpStoryCancel:
-			if n := len(out); n > 0 && out[n-1].open {
-				out[n-1].to, out[n-1].open = at, false
+			if v := last(); v != nil {
+				v.close(at)
 			}
 		}
 	}
 	flush()
-	if n := len(out); n > 0 && out[n-1].open {
-		out[n-1].to = now
+	if v := last(); v != nil {
+		v.to = now
 	}
 	for i := range out {
 		v := &out[i]
@@ -252,7 +292,7 @@ func (s *State) split(it *Item, v flowVisit) visitSplit {
 	kind := s.stationKind(it.Workflow, v.station)
 	switch {
 	case kind != "":
-	case !v.claim.IsZero():
+	case v.claimed:
 		kind = StationPerformer
 	case v.reviewed:
 		kind = StationReview
@@ -264,10 +304,7 @@ func (s *State) split(it *Item, v flowVisit) visitSplit {
 	dwell := v.dwell()
 	switch kind {
 	case StationPerformer:
-		if v.claim.IsZero() {
-			return visitSplit{kind, dwell, 0}
-		}
-		wait := min(max(v.claim.Sub(v.from), 0), dwell)
+		wait := v.slotWait()
 		return visitSplit{kind, wait, dwell - wait}
 	case StationGate, StationReview:
 		work := min(time.Duration(v.gateMS)*time.Millisecond, dwell)
