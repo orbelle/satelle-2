@@ -22,7 +22,7 @@ func migrateCommand(args []string, _ globals) error {
 	flags := flag.NewFlagSet("migrate "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	plan := flags.Bool("plan", false, "print what would change and change nothing")
-	asJSON := flags.Bool("json", false, "with --plan, print the plan as one JSON object")
+	asJSON := flags.Bool("json", false, "print the plan, or for migrate host the record of what it did, as one JSON object")
 	v1 := flags.String("v1-bin", "", "the Satelle 1.x binary to read 1.x state with")
 	accept := flags.String("accept-loss", "", "the kinds of the factory's own 1.x process the person accepts losing")
 	if flags.Parse(args[1:]) != nil {
@@ -32,7 +32,7 @@ func migrateCommand(args []string, _ globals) error {
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, migrateUsage)
 	}
-	if *asJSON && !*plan {
+	if *asJSON && !*plan && args[0] != "host" {
 		return errors.New("--json is only for --plan")
 	}
 	if !*plan {
@@ -76,10 +76,16 @@ func migrateHost(plan, asJSON bool, v1 string) error {
 		}
 		return nil
 	}
-	_, err = h.Apply(p, os.Stdout)
-	var refusal *migrate.Refusal
-	if errors.As(err, &refusal) {
-		return refused(err)
+	if !asJSON {
+		_, err = h.Apply(p, os.Stdout)
+		return err
+	}
+	rec, err := h.Apply(p, os.Stderr)
+	if rec == nil {
+		rec = &migrate.HostRecord{HostPlan: p}
+	}
+	if jerr := printJSON(rec); jerr != nil && err == nil {
+		err = jerr
 	}
 	return err
 }
