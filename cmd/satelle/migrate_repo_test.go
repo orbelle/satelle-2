@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -310,4 +311,61 @@ func receiver(fn *ast.FuncDecl) string {
 		}
 	}
 	return ""
+}
+
+func TestMigrateRepoRefusesAnAgentSessionOnAnAppliedFactoryAndWritesNoDraftsAC2AC5(t *testing.T) {
+	r := newArchiveRepo(t)
+	v1StateFor(t, r.repo, v1LedgerItem(t, "sto_a1", "Carry me", "code"))
+	t.Setenv("CLAUDECODE", "1")
+	before := r.ledgerBytes()
+	out, err := stdout(t, func() error { return migrateRepo(false, false, "", r.repo, globals{}) })
+	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "agent session") {
+		t.Fatalf("AC2: an agent session without a lease was not refused: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "No Satelle 2 policy") {
+		t.Errorf("AC5: an applied factory was reported as having no policy:\n%s", out)
+	}
+	if _, err := os.Stat(migrate.DraftDir(r.repo)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("AC5: drafts were written for an applied factory: %v", err)
+	}
+	if r.ledgerBytes() != before {
+		t.Error("AC2: the refused run recorded")
+	}
+}
+
+func TestMigrateRepoReturnsALedgerThatDoesNotOpenAndWritesNoDraftsAC2AC5(t *testing.T) {
+	checkout := t.TempDir()
+	runtime := filepath.Join(checkout, ".satelle", "runtime")
+	if err := os.MkdirAll(filepath.Join(runtime, "replica"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v1StateFor(t, checkout, v1LedgerItem(t, "sto_a1", "Carry me", "code"))
+	for _, plan := range []bool{true, false} {
+		out, err := stdout(t, func() error { return migrateRepo(plan, false, "", checkout, globals{}) })
+		if err == nil || !strings.Contains(err.Error(), "replica without pinned hub.local.toml") {
+			t.Fatalf("AC2: plan=%v: the ledger's open error was not returned: %v\n%s", plan, err, out)
+		}
+		if strings.Contains(out, "No Satelle 2 policy") {
+			t.Errorf("AC5: plan=%v: a ledger that does not open was reported as no policy:\n%s", plan, out)
+		}
+	}
+	if _, err := os.Stat(migrate.DraftDir(checkout)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("AC5: drafts were written for a ledger that does not open: %v", err)
+	}
+}
+
+func TestMigrateRepoWithAnEmptyRuntimeWritesDraftsAndOpensNoLedgerAC5(t *testing.T) {
+	checkout := t.TempDir()
+	runtime := filepath.Join(checkout, ".satelle", "runtime")
+	if err := os.MkdirAll(runtime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v1StateFor(t, checkout, v1LedgerItem(t, "sto_a1", "Carry me", "code"))
+	out, err := stdout(t, func() error { return migrateRepo(false, false, "", checkout, globals{}) })
+	if err != nil || !strings.Contains(out, "No Satelle 2 policy is applied here (no ledger at "+runtime+")") {
+		t.Fatalf("AC5: %v\n%s", err, out)
+	}
+	if holdsLedger(runtime) {
+		t.Error("AC5: migrate repo created a ledger where none was")
+	}
 }

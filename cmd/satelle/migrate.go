@@ -107,7 +107,10 @@ func migrateRepo(plan, asJSON bool, state, dir string, g globals) error {
 	if ledgerDir == "" {
 		ledgerDir = filepath.Join(root, ".satelle", "runtime")
 	}
-	f, actor, s, why := appliedFactory(ledgerDir, g.actor, plan)
+	f, actor, s, why, err := appliedFactory(ledgerDir, g.actor, plan)
+	if err != nil {
+		return err
+	}
 	if s != nil {
 		r.Members = map[string]string{}
 		for name := range s.Policy.Members {
@@ -149,9 +152,9 @@ func migrateRepo(plan, asJSON bool, state, dir string, g globals) error {
 	return carryStories(f, actor, s, p)
 }
 
-func appliedFactory(dir, actor string, plan bool) (*replica.Store, string, *factory.State, string) {
-	if _, err := os.Stat(dir); err != nil {
-		return nil, "", nil, "No Satelle 2 policy is applied here (no ledger at " + dir + ")"
+func appliedFactory(dir, actor string, plan bool) (*replica.Store, string, *factory.State, string, error) {
+	if !holdsLedger(dir) && joinedHub(filepath.Dir(dir)) == "" {
+		return nil, "", nil, "No Satelle 2 policy is applied here (no ledger at " + dir + ")", nil
 	}
 	var f *replica.Store
 	var err error
@@ -161,21 +164,21 @@ func appliedFactory(dir, actor string, plan bool) (*replica.Store, string, *fact
 		f, actor, err = guardedLedger(dir, actor)
 	}
 	if err != nil {
-		return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is applied here (the ledger at %s does not open: %v)", dir, err)
+		return nil, "", nil, "", err
 	}
 	if !plan {
 		if err := f.Refresh(10*time.Second, true); err != nil {
-			return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is known here (the ledger at %s does not refresh: %v)", dir, err)
+			return nil, "", nil, "", err
 		}
 	}
 	s, err := f.Snapshot()
 	if err != nil {
-		return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is known here (the ledger at %s has no snapshot: %v)", dir, err)
+		return nil, "", nil, "", err
 	}
 	if s.Policy == nil {
-		return nil, "", nil, "No Satelle 2 policy is applied to the ledger at " + dir
+		return nil, "", nil, "No Satelle 2 policy is applied to the ledger at " + dir, nil
 	}
-	return f, actor, s, ""
+	return f, actor, s, "", nil
 }
 
 func carryStories(f *replica.Store, actor string, s *factory.State, p *migrate.RepoPlan) error {
