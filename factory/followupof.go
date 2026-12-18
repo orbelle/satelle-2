@@ -24,17 +24,27 @@ func withFollowUpTag(tags []string, parent string) []string {
 	return out
 }
 
-func taggedParents(tags []string) []string {
+func taggedParents(tags []string) ([]string, error) {
 	var out []string
 	for _, tag := range tags {
-		if p := strings.TrimPrefix(tag, FollowUpTagPrefix); IsFollowUpTag(tag) && !slices.Contains(out, p) {
+		if !IsFollowUpTag(tag) {
+			continue
+		}
+		p := strings.TrimPrefix(tag, FollowUpTagPrefix)
+		if p == "" {
+			return nil, fmt.Errorf("the tag %s names no story: a follow-up tag is %sID", tag, FollowUpTagPrefix)
+		}
+		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *State) heldStories(actor string, now int64) []string {
+	if p, ok := s.Authority[actor]; !ok || p.Person {
+		return nil
+	}
 	held := map[string]bool{}
 	for id, it := range s.Items {
 		if it.Kind == StoryKind && it.Lease != nil && it.Lease.Owner == actor && it.Lease.Until > now && it.Finished() == "" {
@@ -45,7 +55,10 @@ func (s *State) heldStories(actor string, now int64) []string {
 }
 
 func (s *State) resolveFollowUp(actor string, st *StoryFile, now int64) error {
-	tagged := taggedParents(st.Tags)
+	tagged, err := taggedParents(st.Tags)
+	if err != nil {
+		return err
+	}
 	if len(tagged) > 1 {
 		return fmt.Errorf("tags name %s: a follow-up names one story it came from", strings.Join(tagged, " and "))
 	}
@@ -75,7 +88,11 @@ func (s *State) resolveFollowUp(actor string, st *StoryFile, now int64) error {
 }
 
 func checkRevisedFollowUp(it *Item, tags []string) error {
-	for _, p := range taggedParents(tags) {
+	tagged, err := taggedParents(tags)
+	if err != nil {
+		return err
+	}
+	for _, p := range tagged {
 		if p != it.FollowUpOf {
 			if it.FollowUpOf == "" {
 				return fmt.Errorf("story %s follows up no story: the tag %s is set only when a story is raised", it.ID, FollowUpTag(p))

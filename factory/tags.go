@@ -79,6 +79,9 @@ func checkTagChange(shape *kernel.Shape, add, rm []string) error {
 			if !kernel.ValidLabel(tag) {
 				return fmt.Errorf("tag %q must be a plain name (letters, digits and . _ - : /)", tag)
 			}
+			if IsFollowUpTag(tag) {
+				return fmt.Errorf("tag %q links a follow-up to the story it came from: it is fixed when the story is raised, so story tag neither adds nor removes it", tag)
+			}
 		}
 	}
 	for _, tag := range add {

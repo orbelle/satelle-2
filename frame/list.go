@@ -277,6 +277,9 @@ func (x *Index) refresh(id string, now time.Time) {
 			claim = eventAt(s, id, e.claim)
 		}
 	}
+	if parent := s.Items[it.FollowUpOf]; it.FollowUpOf != "" && parent != nil && live(parent, now) && (e.until == 0 || parent.Lease.Until < e.until) {
+		e.until = parent.Lease.Until
+	}
 	row := Row{Story: story(s, it, claim, now), Kind: it.Kind, RaisedBy: e.raisedBy,
 		Raised: stamp(e.raised), Activity: stamp(e.activity), Priority: factory.PriorityName(s.PriorityOf(it))}
 	row.WouldRefuse = e.refusals

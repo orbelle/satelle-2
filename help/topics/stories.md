@@ -96,10 +96,12 @@ story confirm. A follow-up is raised three ways:
     (the driver)                                   # a deferred review finding, once its story lands (SPEC 12.1)
 
 A front-matter tag follow-up-of:ID links the same way. A story links to one parent: a tag that disagrees with
---follow-up-of, an ID naming no story, or an agent holding several leases with no --follow-up-of is refused.
-Revising a follow-up keeps its link, and a revision naming another parent is refused. satelle show, story list
---state unconfirmed (FOLLOW-UP OF), the TUI detail and the web story page name the parent and its state. The tag
-is the kernel's link, so a kind's tag vocabulary does not check it.
+--follow-up-of, a bare follow-up-of: tag, an ID naming no story, or an agent holding several leases with no
+--follow-up-of is refused. A person's interactive lease (satelle open) links nothing: a person names the parent with
+--follow-up-of. Revising a follow-up keeps its link, a revision naming another parent is refused, and story tag
+neither adds nor removes a follow-up-of: tag. satelle show, story list --state unconfirmed (FOLLOW-UP OF), the TUI
+detail and the web story page name the parent and its state. The tag is the kernel's link, so a kind's tag
+vocabulary does not check it.
 
 story confirm records story.confirm naming who confirmed it, who raised it and when, and submits the story as
 story new would have (its start gates, then placement and the freeze; a parked story stays parked until

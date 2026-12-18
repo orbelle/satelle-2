@@ -177,3 +177,66 @@ func TestFollowUpOfAC1ANewStoryWithoutLeaseOrParentIsNoFollowUp(t *testing.T) {
 		t.Fatalf("AC1: a story raised by the owner outside a lease became a follow-up: %+v", it)
 	}
 }
+
+func TestFollowUpOfAC1APersonsInteractiveLeaseLinksNothing(t *testing.T) {
+	f := taggedLedger(t)
+	first := raiseTagged(t, f, "first")
+	second := raiseTagged(t, f, "second")
+	if err := f.AddPrincipal("bob", "op", kernel.Principal{Person: true, Roles: []string{"operator", IntakeRole, "developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, second} {
+		if _, err := f.Claim("op", Claim{Item: id, Interactive: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := f.NewStory("op", StoryFile{Title: "raised from another terminal", Body: followUpBody("an unrelated story")})
+	if err != nil {
+		t.Fatalf("AC1: a person holding two interactive leases could not raise a story: %v", err)
+	}
+	if it := snapshot(t, f).Items[r.ID]; it.FollowUpOf != "" || slices.ContainsFunc(it.Tags, IsFollowUpTag) {
+		t.Fatalf("AC1: a person's interactive lease made %s a follow-up of %q (tags %v)", r.ID, it.FollowUpOf, it.Tags)
+	}
+}
+
+func TestFollowUpOfAC1ABareFollowUpTagIsRefused(t *testing.T) {
+	f := taggedLedger(t)
+	if err := f.AddPrincipal("bob", "coder", kernel.Principal{Roles: []string{"developer", IntakeRole}}); err != nil {
+		t.Fatal(err)
+	}
+	parent := raiseTagged(t, f, "the parent")
+	if _, err := f.Claim("coder", Claim{Item: parent}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.NewStory("coder", StoryFile{Title: "bare", Tags: []string{FollowUpTagPrefix}, Body: followUpBody("a bare tag")})
+	if err == nil || !strings.Contains(err.Error(), "names no story") {
+		t.Fatalf("AC1: a bare %s tag was not refused: %v", FollowUpTagPrefix, err)
+	}
+	r, err := f.NewStory("coder", StoryFile{Title: "linked", Body: followUpBody("the gap")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFollowUp(t, "AC1", snapshot(t, f), r.ID, parent)
+}
+
+func TestFollowUpOfAC4StoryTagNeitherAddsNorRemovesTheLink(t *testing.T) {
+	f := taggedLedger(t)
+	parent := raiseTagged(t, f, "the parent")
+	other := raiseTagged(t, f, "another")
+	r, err := f.NewStory("bob", StoryFile{Title: "follow-up", FollowUpOf: parent, Body: followUpBody("the follow-up")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string][2][]string{
+		"remove the link": {nil, {FollowUpTag(parent)}},
+		"add another":     {{FollowUpTag(other)}, nil},
+	} {
+		if _, err := f.TagStory("orch", r.ID, change[0], change[1]); err == nil || !strings.Contains(err.Error(), "fixed when the story is raised") {
+			t.Fatalf("AC4: story tag could %s: %v", name, err)
+		}
+	}
+	if _, err := f.TagStory("orch", other, []string{FollowUpTag(parent)}, nil); err == nil {
+		t.Fatalf("AC4: story tag made %s look like a follow-up", other)
+	}
+	assertFollowUp(t, "AC4", snapshot(t, f), r.ID, parent)
+}
