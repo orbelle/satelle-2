@@ -195,3 +195,24 @@ func TestAC5AbandonedCandidatesStoryIsCancelledSupersededAndLandedOneRefused(t *
 		t.Fatalf("AC5: a landed candidate: %v", err)
 	}
 }
+
+func TestAC1AnOrchestratorWhoPerformedACarriedStoryIsRefused(t *testing.T) {
+	f, _ := abandonLedger(t)
+	if err := f.AddPrincipal("bob", "orcdev", kernel.Principal{Roles: []string{"developer", OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	a := approvedStory(t, f, revC)
+	mine := approvedStoryBy(t, f, "orcdev", revD, "")
+	c := heldCandidate(t, f, a, mine)
+	_, err := f.AbandonTrain("orcdev", c.ID, "my own work")
+	if err == nil || !strings.Contains(err.Error(), "performed or reviewed "+mine) {
+		t.Fatalf("AC1: an orchestrator abandoned a candidate carrying its own work: %v", err)
+	}
+	s, _ := f.Snapshot()
+	if it := s.Items[c.ID]; it.Cancelled || it.Hold == nil || s.TrainCarrying()[mine] != c.ID {
+		t.Fatalf("AC1: the refusal changed the candidate: %+v", it)
+	}
+	if _, err := f.AbandonTrain("orc", c.ID, "another orchestrator ends it"); err != nil {
+		t.Fatalf("AC1: another orchestrator: %v", err)
+	}
+}

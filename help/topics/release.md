@@ -319,7 +319,8 @@ A held candidate that must not run at all (its check would harm live state) is e
 CANDIDATE --why REASON (role orchestrator, or a person with role owner): it ends cancelled with train.abandon and the
 reason, its candidate refs stay for inspection, and each story it carried waits at its approved station, carried by no
 train, with train.release naming the candidate and the reason; satelle story cancel, a supersede or a later train then
-takes it. A running candidate is refused (satelle park it first) and a landed one is never abandoned. Extracted items
+takes it. A running candidate is refused (satelle park it first), a landed one is never abandoned, and an orchestrator
+that performed or reviewed the candidate or a story it carries is refused, leaving it to another orchestrator or the owner. Extracted items
 return to the extract station with a returned event whose evidence holds the cause, the candidate, the failing
 gates (failed: gate, findings, output), as a gated return does, so the rework session is briefed with why. A workflow on a joined machine needs the hub principal to hold role driver; persons never drive a train.
 
