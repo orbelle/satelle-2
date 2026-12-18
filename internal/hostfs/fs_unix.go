@@ -32,6 +32,9 @@ func SingleLink(_ string, info os.FileInfo) bool {
 func Replace(from, to string) error { return os.Rename(from, to) }
 
 func SyncDir(path string) error {
+	if Throwaway() {
+		return nil
+	}
 	dir, err := os.Open(path)
 	if err != nil {
 		return err

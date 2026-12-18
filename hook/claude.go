@@ -524,7 +524,7 @@ func putBack(live, tail string, files []string) {
 	}
 	_, err = f.WriteString(rest)
 	if err == nil {
-		err = f.Sync()
+		err = hostfs.Sync(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

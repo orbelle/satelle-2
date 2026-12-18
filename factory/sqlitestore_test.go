@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestAC1InitCreatesSQLiteLedger(t *testing.T) {
 	if !ok {
 		t.Fatalf("the runtime's store is %T", f.ledger())
 	}
-	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "busy_timeout": "10000"} {
+	for pragma, want := range map[string]string{"journal_mode": "wal", "synchronous": strconv.Itoa(sqliteSynchronousOff), "busy_timeout": "10000"} {
 		var got string
 		if err := store.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil || got != want {
 			t.Fatalf("PRAGMA %s = %q (%v), want %q", pragma, got, err, want)

@@ -659,7 +659,7 @@ func installed(path string, data []byte, once bool) (os.FileInfo, error) {
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
 	if err == nil {
-		err = tmp.Sync()
+		err = hostfs.Sync(tmp)
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr

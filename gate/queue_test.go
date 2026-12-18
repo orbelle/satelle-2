@@ -12,9 +12,13 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
+	if err := testutil.DisableGitFsync(); err != nil {
+		panic(err)
+	}
 	dir, err := os.MkdirTemp("", "satelle-gate-test-lock-")
 	if err != nil {
 		panic(err)

@@ -104,11 +104,18 @@ type SQLiteStore struct {
 var errNoSQLiteLedger = errors.New("ledger.db: no ledger yet")
 
 func SQLiteDSN(path string, wal bool) string {
-	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(FULL)&_pragma=foreign_keys(1)"
+	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(" + ledgerSynchronous(hostfs.Throwaway()) + ")&_pragma=foreign_keys(1)"
 	if wal {
 		q += "&_pragma=journal_mode(WAL)"
 	}
 	return path + q
+}
+
+func ledgerSynchronous(throwaway bool) string {
+	if throwaway {
+		return "OFF"
+	}
+	return "FULL"
 }
 
 func OpenSQLite(dir string) (*SQLiteStore, error) {
@@ -803,7 +810,7 @@ func syncFile(path string) error {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
+	return hostfs.Sync(f)
 }
 
 func HasLedger(dir string) (bool, error) {
