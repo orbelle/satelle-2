@@ -374,13 +374,13 @@ echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
 if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
 	while [ ! -e "$dir/release-$item" ]; do sleep 0.05; done
 fi
-echo APPROVED
+approved "$1"
 `
 
 func TestAC2AC4AC5TheStandbyReviewsNothingAndAFencedVerdictAfterTheStoryMovedOnIsRefused(t *testing.T) {
 	t.Parallel()
 	j := newJoinedHub(t)
-	writeFile(t, filepath.Join(j.x.agentDir, "reviewer.sh"), fmt.Sprintf(firstReviewHolds, j.x.agentDir))
+	writeFile(t, filepath.Join(j.x.agentDir, "reviewer.sh"), withApproved(fmt.Sprintf(firstReviewHolds, j.x.agentDir)))
 	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
 	b.d.Installed = func([]string) bool { return false }
 	id := j.x.story(t, "fenced verdict", "work")
