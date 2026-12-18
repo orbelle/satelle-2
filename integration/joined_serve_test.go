@@ -279,6 +279,7 @@ func (j *joinedHub) machine(t *testing.T, name string) *machine {
 	}
 	m.store.Origin, m.store.Clock = factory.Origin{Host: name}, j.now
 	m.d = j.driverOn(m)
+	t.Cleanup(func() { m.d.Stop(time.Minute) })
 	return m
 }
 
