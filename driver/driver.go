@@ -518,6 +518,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// counted or lapsed.
 	d.adoptLeft(ctx, s, pol, now)
 	d.settleSuperseded(ctx, s)
+	d.settleStale(ctx, s, now)
 	for _, it := range items(s) {
 		l := it.Lease
 		if !primary || l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
@@ -562,6 +563,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 	counted := map[string]string{} // item -> the agent whose session takes a slot
 	mine := map[string]bool{}
 	for _, it := range s.Items {
+		if it.Finished() != "" {
+			continue
+		}
 		if o, ok := d.owned(it.ID); ok {
 			counted[it.ID] = o.agent
 			mine[it.ID] = true
