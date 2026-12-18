@@ -42,6 +42,7 @@ type TrainLedger interface {
 	// within the infrastructure bound (factory.HoldOverdueUpgrade).
 	HoldOverdueUpgrade(actor, id string) (bool, error)
 	TrainCleaned(actor, id string) error
+	RecordPullRequest(id string, pr factory.PullRequest) error
 }
 
 // Train drives trains (SPEC 14, appendix A.6): every workflow

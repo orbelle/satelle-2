@@ -134,6 +134,11 @@ func (x *approvalLedger) reconcile(id string) {
 
 func (x *approvalLedger) approve(id string, risk *factory.RiskVerdict, digests map[string]string) {
 	x.t.Helper()
+	x.approveAfter(id, risk, digests, nil)
+}
+
+func (x *approvalLedger) approveAfter(id string, risk *factory.RiskVerdict, digests map[string]string, leading []string) {
+	x.t.Helper()
 	s := x.snap()
 	p, ok := s.ReviewPresentation(id)
 	if !ok {
@@ -142,9 +147,15 @@ func (x *approvalLedger) approve(id string, risk *factory.RiskVerdict, digests m
 	vote := factory.ReviewAttempt{Agent: "gem", Family: "google", Session: id + "-gem", Prompt: apDigest, Context: apDigest, Output: apDigest,
 		Result: "pass", Risk: risk, Evidence: []factory.CriterionEvidence{{ID: "AC1", Evidence: "gate:unit the holder is shown"},
 			{ID: "AC2", Evidence: "cmd/satelle/status.go:4 no holder for a free story"}}}
-	x.must(x.f.RecordReviews(s, id, []factory.CheckResult{{Gate: "approve", Kind: "approval", Mode: kernel.Enforce, Result: "pass",
+	var results []factory.CheckResult
+	for _, g := range leading {
+		results = append(results, factory.CheckResult{Gate: g, Kind: "check", Mode: kernel.Enforce, Result: "pass",
+			Revision: p.Revision, Base: p.Base, Policy: p.Policy, GateDigest: apDigest, Command: "true", Output: apDigest, Presented: p.Seq})
+	}
+	results = append(results, factory.CheckResult{Gate: "approve", Kind: "approval", Mode: kernel.Enforce, Result: "pass",
 		Revision: p.Revision, Base: p.Base, Policy: p.Policy, GateDigest: apDigest, Output: apDigest, Presented: p.Seq, Round: 1,
-		Reviews: []factory.ReviewAttempt{vote}, Digests: digests}}))
+		Reviews: []factory.ReviewAttempt{vote}, Digests: digests})
+	x.must(x.f.RecordReviews(s, id, results))
 }
 
 func normalRisk() *factory.RiskVerdict {
@@ -318,4 +329,75 @@ func TestApprovalAC8AnAnswerIsScopedToTheItemAndRevision(t *testing.T) {
 	if it := x.snap().Items[voided]; it.Station != "code" || it.Revision == apWork {
 		t.Fatalf("an answer for the earlier revision moved the item: %+v", it)
 	}
+}
+
+func withStations(p kernel.Process, edit func(map[string]kernel.Station)) kernel.Process {
+	flow := p.Workflows["delivery"]
+	stations := map[string]kernel.Station{}
+	for name, st := range flow.Stations {
+		stations[name] = st
+	}
+	edit(stations)
+	flow.Stations = stations
+	p.Workflows = map[string]kernel.Flow{"delivery": flow}
+	return p
+}
+
+func TestApprovalAC3AStaleDigestIsFoundWhenAnotherGatePrecedesTheApprovalGate(t *testing.T) {
+	t.Parallel()
+	proc := withStations(approvalProcess(true, 1, []string{"unit"}, nil), func(st map[string]kernel.Station) {
+		a := st["approval"]
+		a.Gates = []string{"lint", "approve"}
+		st["approval"] = a
+	})
+	x := newApprovalLedger(t, proc)
+	id := x.story("lint before approve")
+	x.unit(id, "pass", "unit")
+	x.approveAfter(id, normalRisk(), map[string]string{"unit/unit": apOther}, []string{"lint"})
+	x.failedAndAsked(id, factory.FailureStale, "unit", "unit")
+
+	followed := x.story("lint before approve, digests current")
+	x.unit(followed, "pass", "unit")
+	x.approveAfter(followed, normalRisk(), map[string]string{"unit/unit": apDigest}, []string{"lint"})
+	s := x.snap()
+	rec, _ := s.LastApproval(followed)
+	var gates []string
+	for _, g := range rec.WorkflowFollowed {
+		gates = append(gates, g.Station+"/"+g.Gate)
+	}
+	if it := s.Items[followed]; it.Station != "approved" || len(rec.ProcessFailures) != 0 || strings.Join(gates, " ") != "unit/unit approval/lint approval/approve" {
+		t.Fatalf("a followed workflow with lint before approve: %+v %+v", it, rec)
+	}
+}
+
+func TestApprovalAC2ARebaseStationRunTwiceUnwindsEveryRebase(t *testing.T) {
+	t.Parallel()
+	proc := withStations(approvalProcess(true, 1, []string{"unit"}, nil), func(st map[string]kernel.Station) {
+		u := st["unit"]
+		u.Next = "rebase"
+		st["unit"] = u
+		st["rebase"] = kernel.Station{Action: "rebase", Failure: "code", Rounds: 3, Next: "approval"}
+	})
+	x := newApprovalLedger(t, proc)
+	id := x.story("rebased twice")
+	x.unit(id, "pass", "unit")
+	x.must(x.f.RecordRebase(x.snap(), id, factory.Rebase{Station: "rebase", From: apWork, Main: apRevA, Revision: apRevB, Base: apRevA, Merged: true}))
+	if it := x.snap().Items[id]; it.Station != "approval" {
+		t.Fatalf("not past the first rebase: %+v", it)
+	}
+	x.must(x.f.Return("bob", id, "rebase", "main moved again"))
+	x.must(x.f.RecordRebase(x.snap(), id, factory.Rebase{Station: "rebase", From: apRevB, Main: apRevC, Revision: apRevC, Base: apRevC, Merged: true}))
+	if it := x.snap().Items[id]; it.Station != "approval" || it.Git.Pushed != apRevC {
+		t.Fatalf("not past the second rebase: %+v", it)
+	}
+	x.approve(id, normalRisk(), map[string]string{"unit/unit": apDigest})
+	s := x.snap()
+	rec, _ := s.LastApproval(id)
+	if it := s.Items[id]; it.Station != "approved" || len(rec.ProcessFailures) != 0 || rec.Revision != apRevC {
+		t.Fatalf("a story rebased twice did not advance on the agent's approval: %+v %+v", it, rec)
+	}
+	if len(rec.WorkflowFollowed) != 2 || rec.WorkflowFollowed[0].Station != "unit" || rec.WorkflowFollowed[0].Revision != apWork {
+		t.Fatalf("workflow_followed: %+v", rec.WorkflowFollowed)
+	}
+
 }

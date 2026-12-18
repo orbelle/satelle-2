@@ -223,6 +223,11 @@ func (s *Store) RecordStoryFileRemoved(id, path string) error {
 	return err
 }
 
+func (s *Store) RecordPullRequest(id string, pr factory.PullRequest) error {
+	_, err := s.driveItem(hub.OpPullRequest, id, hub.Act{PullRequest: &pr})
+	return err
+}
+
 func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
 	_, err := s.drive(hub.OpDriverUpdated, "", 0, hub.Act{Updated: &u})
 	return err

@@ -27,7 +27,7 @@ An approval gate's reviewer approves with APPROVED followed by one line per froz
     AC1 gate:unit the holder test passes on this revision
     AC2 cmd/satelle/status.go:42 a free story prints no holder
 
-Evidence is gate:NAME (a gate result of the presented revision), test:NAME (a test in the revision) or FILE:LINE
+Evidence is gate:NAME (a recorded result of another gate on the presented revision, never the approval gate itself), test:NAME (a test in the revision) or FILE:LINE
 (a line of a file the diff base..revision changes). A missing criterion or evidence that does not exist makes the
 verdict malformed, and it is asked again. The approval is the gate's ledger record (approval.recorded): each
 criterion's evidence, the level, the approver's agent and family, and workflow_followed, every gate on the stations

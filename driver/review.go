@@ -49,7 +49,6 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	d.reviewing[it.ID] = true
 	d.mu.Unlock()
 	d.logf("%s: reviewing at %s", it.ID, it.Station)
-	approved := lastSequence(s, it.ID)
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -61,7 +60,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, d.Factory, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)
-			d.openPullRequest(ctx, pol, it.ID, approved)
+			if now, err := d.Factory.Snapshot(); err == nil {
+				d.openPullRequests(ctx, now, pol)
+			}
 		}
 		d.mu.Lock()
 		delete(d.reviewing, it.ID)

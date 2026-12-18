@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -556,12 +557,20 @@ func (x *suite) evidence(repo string, r *review) evidenceCheck {
 		if !changed[file] {
 			return fmt.Errorf("%s is not changed within %.12s..%.12s", file, r.result.Base, r.result.Revision)
 		}
-		body, err := gitx.Run(repo, "show", r.result.Revision+":"+file)
-		if err != nil || strings.Count(body, "\n")+1 < line {
+		body, err := gitx.Raw(repo, nil, "show", r.result.Revision+":"+file)
+		if err != nil || lineCount(body) < line {
 			return fmt.Errorf("%s has no line %d at %.12s", file, line, r.result.Revision)
 		}
 		return nil
 	}
+}
+
+func lineCount(body []byte) int {
+	n := bytes.Count(body, []byte("\n"))
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 func (x *suite) gateResultOn(name string, r *review) bool {
@@ -569,9 +578,6 @@ func (x *suite) gateResultOn(name string, r *review) bool {
 		if c.Gate == name && c.Revision == r.result.Revision {
 			return true
 		}
-	}
-	if slices.Contains(x.p.Workflows[x.item.Workflow].Stations[x.item.Station].Gates, name) {
-		return true
 	}
 	for _, e := range x.state.ItemEvents(x.item.ID) {
 		if e.Operation != factory.OpGateResult {

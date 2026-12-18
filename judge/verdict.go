@@ -232,7 +232,7 @@ func approvalRiskInstructions(sr kernel.SkillRisk) string {
 
 const approvalInstructions = `As the approver, approve only with APPROVED followed by one line per frozen criterion, in order:
 AC1 EVIDENCE TEXT
-EVIDENCE names what shows the criterion met: gate:NAME (a gate result of this revision), test:NAME (a test in this revision) or FILE:LINE (a line within the diff base..revision).
+EVIDENCE names what shows the criterion met: gate:NAME (a recorded result of another gate on this revision, never your own gate), test:NAME (a test in this revision) or FILE:LINE (a line within the diff base..revision).
 `
 
 var evidenceLine = regexp.MustCompile(`^(AC[0-9]+) (\S+)(?: (\S.*))?$`)

@@ -147,7 +147,7 @@ func approvalVote(results []CheckResult) (*CheckResult, *ReviewAttempt) {
 	return nil, nil
 }
 
-func (s *State) workflowFollowed(it *Item, flow kernel.Flow, results []CheckResult) ([]FollowedGate, []ProcessFailure) {
+func (s *State) workflowFollowed(it *Item, flow kernel.Flow, results []CheckResult, approval CheckResult) ([]FollowedGate, []ProcessFailure) {
 	route := Route(flow)
 	at := slices.Index(route, it.Station)
 	if at < 0 {
@@ -162,9 +162,8 @@ func (s *State) workflowFollowed(it *Item, flow kernel.Flow, results []CheckResu
 	}
 	var followed []FollowedGate
 	var failures []ProcessFailure
-	first := results[0]
 	if start >= 0 {
-		followed, failures = s.followedPath(it, flow, route[start:at], first)
+		followed, failures = s.followedPath(it, flow, route[start:at], approval)
 	}
 	for _, r := range results {
 		followed = append(followed, FollowedGate{Station: it.Station, Gate: r.Gate, Kind: r.Kind, Result: r.Result, Mode: r.Mode,
@@ -228,7 +227,6 @@ func (s *State) followedPath(it *Item, flow kernel.Flow, path []string, approval
 			if json.Unmarshal([]byte(e.Evidence), &rb) == nil && rb.Revision == revision {
 				revision = rb.From
 			}
-			break
 		}
 	}
 	var followed []FollowedGate
@@ -333,7 +331,7 @@ func (s *State) approvalFailures(it *Item, flow kernel.Flow, results []CheckResu
 	}
 	rec := &ApprovalRecord{Gate: r.Gate, Workflow: it.Workflow, Station: it.Station, Revision: r.Revision, Base: r.Base, Policy: r.Policy,
 		Approver: vote.Agent, Family: vote.Family, Session: vote.Session, Criteria: vote.Evidence}
-	rec.WorkflowFollowed, rec.ProcessFailures = s.workflowFollowed(it, flow, results)
+	rec.WorkflowFollowed, rec.ProcessFailures = s.workflowFollowed(it, flow, results, *r)
 	if rv, _ := approvalRisk(results); rv != nil && rv.Risk.Defect != "" {
 		rec.ProcessFailures = append(rec.ProcessFailures, ProcessFailure{Cause: FailureGarbled, Gate: r.Gate, Detail: rv.Risk.Defect})
 	}
@@ -521,6 +519,43 @@ func (s *State) PullRequests(id string) []PullRequest {
 		}
 	}
 	return out
+}
+
+func (s *State) PullRequestsDue() []string {
+	var out []string
+	for _, r := range s.IndexByOperation(OpApprovalRecorded) {
+		if !slices.Contains(out, r.Item) {
+			if _, due := s.PullRequestDue(r.Item); due {
+				out = append(out, r.Item)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *State) PullRequestDue(id string) (ApprovalRecord, bool) {
+	it := s.Items[id]
+	if it == nil || it.Kind != StoryKind || it.Cancelled || it.Station == "" || it.Git == nil || it.Git.Branch == "" {
+		return ApprovalRecord{}, false
+	}
+	rec, ok := s.LastApproval(id)
+	if !ok || rec.Refused != "" || it.Station == rec.Station || it.Revision != rec.Revision {
+		return ApprovalRecord{}, false
+	}
+	for _, e := range s.ItemEvents(id) {
+		if e.Sequence <= rec.Sequence || e.Subject != id {
+			continue
+		}
+		var landed struct{ Candidate string }
+		switch {
+		case e.Operation == OpPullRequest:
+			return ApprovalRecord{}, false
+		case e.Operation == OpAdvance && json.Unmarshal([]byte(e.Evidence), &landed) == nil && landed.Candidate != "":
+			return ApprovalRecord{}, false
+		}
+	}
+	return rec, true
 }
 
 func ApprovalBody(it *Item, rec ApprovalRecord) string {

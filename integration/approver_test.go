@@ -10,9 +10,10 @@ const approvedFunc = `approved() {
 	echo APPROVED
 	case "$ap_p" in
 	*"You are the approver"*)
-		ap_g=$(printf '%s\n' "$ap_p" | sed -n 's/^Workflow .* gate \([^ ]*\) (approval) round .*/\1/p' | head -n 1)
+		ap_e=$(printf '%s\n' "$ap_p" | sed -n 's/^Check \([^:]*\): pass .*/gate:\1/p' | head -n 1)
+		[ -n "$ap_e" ] || ap_e=$(printf '%s\n' "$ap_p" | sed -n 's|^+++ b/\(.*\)$|\1:1|p' | head -n 1)
 		printf '%s\n' "$ap_p" | sed -n '/^Frozen criteria/,/^Diff /p' | sed -n 's/^\(AC[0-9][0-9]*\): .*/\1/p' |
-			awk -v g="$ap_g" '!s[$0]++ { print $0 " gate:" g " the approved station" }' ;;
+			awk -v e="$ap_e" '!s[$0]++ { print $0 " " e " the approved change" }' ;;
 	esac
 }
 `
@@ -27,12 +28,17 @@ func approvedFor(prompt string) []byte {
 	if !strings.Contains(prompt, "You are the approver") {
 		return []byte(out)
 	}
-	gate := ""
+	evidence := ""
 	for line := range strings.SplitSeq(prompt, "\n") {
-		if rest, ok := strings.CutPrefix(line, "Workflow "); ok && gate == "" {
-			if _, after, ok := strings.Cut(rest, " gate "); ok {
-				gate, _, _ = strings.Cut(after, " ")
+		if rest, ok := strings.CutPrefix(line, "Check "); ok && evidence == "" {
+			if name, result, ok := strings.Cut(rest, ": "); ok && strings.HasPrefix(result, "pass ") {
+				evidence = "gate:" + name
 			}
+		}
+	}
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if file, ok := strings.CutPrefix(line, "+++ b/"); ok && evidence == "" {
+			evidence = file + ":1"
 		}
 	}
 	_, block, _ := strings.Cut(prompt, "Frozen criteria")
@@ -42,7 +48,7 @@ func approvedFor(prompt string) []byte {
 		id, _, ok := strings.Cut(line, ": ")
 		if ok && strings.HasPrefix(id, "AC") && !seen[id] {
 			seen[id] = true
-			out += id + " gate:" + gate + " the approved station\n"
+			out += id + " " + evidence + " the approved change\n"
 		}
 	}
 	return []byte(out)

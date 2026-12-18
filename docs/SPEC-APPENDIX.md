@@ -359,7 +359,8 @@ An approving approver's verdict is lines:
     AC1 gate:unit the holder test passes on this revision
     AC2 cmd/satelle/status.go:42 a free story prints no holder
 
-Evidence is gate:NAME, test:NAME or FILE:LINE (a file the diff base..revision changes, a line it has). The kernel
+Evidence is gate:NAME (a recorded result of another gate on the presented revision), test:NAME or FILE:LINE (a file the diff
+base..revision changes, a line it has). The kernel
 records
 
     {"op":"approval.recorded","item":"sto_1a2b3c4d","station":"approval",
