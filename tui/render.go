@@ -110,6 +110,9 @@ func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int)
 
 func headRows(f frame.Frame, header string, width int, agents []row) []row {
 	lines := plain(header)
+	if f.Hub.UnreachableSince != "" {
+		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)
+	}
 	if f.Primary != nil {
 		lines = append(lines, plain(wrap(f.Primary.Line(), width)...)...)
 	}
@@ -140,7 +143,10 @@ func headRows(f frame.Frame, header string, width int, agents []row) []row {
 func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	entries, more := activity(f)
 	hub := "ok"
-	if !f.Hub.OK {
+	switch {
+	case f.Hub.UnreachableSince != "":
+		hub = "unreachable"
+	case !f.Hub.OK:
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")

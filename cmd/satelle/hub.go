@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gate"
@@ -37,6 +38,7 @@ type joinedReader struct {
 	*replica.Store
 	stale    atomic.Bool
 	watching bool
+	runtime  string
 }
 
 func openReader(dir string) (*joinedReader, error) {
@@ -44,7 +46,7 @@ func openReader(dir string) (*joinedReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &joinedReader{Store: s}, nil
+	return &joinedReader{Store: s, runtime: dir}, nil
 }
 
 func (j *joinedReader) Snapshot() (*factory.State, error) {
@@ -62,7 +64,11 @@ func (j *joinedReader) Snapshot() (*factory.State, error) {
 
 func (j *joinedReader) health() frame.Hub {
 	age, ok := j.Age()
-	return frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
+	h := frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
+	if since, down := driver.UnreachableSince(j.runtime); down {
+		h.OK, h.UnreachableSince = false, since.UTC().Format(time.RFC3339)
+	}
+	return h
 }
 
 func (j *joinedReader) Do(string, factory.Command) (factory.Result, error) {

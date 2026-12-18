@@ -382,15 +382,21 @@ func (x *driverFixture) startServe(t *testing.T, args ...string) *serveProc {
 		t.Fatal(err)
 	}
 	go func() { p.err = cmd.Wait(); close(p.done) }()
-	t.Cleanup(func() {
-		select {
-		case <-p.done:
-		default:
-			_ = cmd.Process.Kill()
-			<-p.done
-		}
-	})
+	t.Cleanup(p.stop)
 	return p
+}
+
+func (p *serveProc) stop() {
+	if ended(p.done) {
+		return
+	}
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-p.done:
+	case <-time.After(30 * time.Second):
+		_ = p.cmd.Process.Kill()
+		<-p.done
+	}
 }
 
 // exit waits up to d for serve to exit and returns its error.
