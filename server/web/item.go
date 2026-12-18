@@ -455,7 +455,7 @@ func Body(w http.ResponseWriter, name string, data []byte) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", BlobCSP)
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	if utf8.Valid(data) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")

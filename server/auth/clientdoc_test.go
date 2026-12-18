@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -197,7 +198,7 @@ func TestClientDocumentChecksAC4(t *testing.T) {
 		"no auth method":       func(d *ClientDocument) { d.TokenEndpointAuthMethod = "" },
 		"secret auth method":   func(d *ClientDocument) { d.TokenEndpointAuthMethod = "client_secret_post" },
 		"client secret":        func(d *ClientDocument) { d.ClientSecret = "s" },
-		"implicit grant":       func(d *ClientDocument) { d.GrantTypes = []string{"authorization_code", "implicit"} },
+		"no code grant":        func(d *ClientDocument) { d.GrantTypes = []string{"refresh_token", "implicit"} },
 		"client credentials":   func(d *ClientDocument) { d.GrantTypes = []string{"client_credentials"} },
 		"no redirect":          func(d *ClientDocument) { d.RedirectURIs = nil },
 		"http redirect":        func(d *ClientDocument) { d.RedirectURIs = []string{"http://client.example/cb"} },
@@ -209,6 +210,36 @@ func TestClientDocumentChecksAC4(t *testing.T) {
 		edit(&d)
 		if _, err := CheckClientDocument(id, d); err == nil {
 			t.Errorf("AC4: %s accepted", name)
+		}
+	}
+}
+
+func TestClientDocumentExtraGrantTypesAC1AC2(t *testing.T) {
+	const id = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+	doc := func(grants ...string) ClientDocument {
+		return ClientDocument{ClientID: id, ClientName: "Claude", RedirectURIs: []string{"https://claude.ai/api/mcp/auth_callback"},
+			GrantTypes: grants, TokenEndpointAuthMethod: "none"}
+	}
+	for _, grants := range [][]string{
+		{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"},
+		{"urn:ietf:params:oauth:grant-type:jwt-bearer", "refresh_token", "authorization_code", "authorization_code"},
+		{"authorization_code", "client_credentials", "implicit", "refresh_token"},
+	} {
+		c, err := CheckClientDocument(id, doc(grants...))
+		if err != nil || !slices.Equal(c.GrantTypes, []string{"authorization_code", "refresh_token"}) {
+			t.Errorf("AC1: grant_types %v: %v %v", grants, c.GrantTypes, err)
+		}
+	}
+	if c, err := CheckClientDocument(id, doc("authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer")); err != nil || !slices.Equal(c.GrantTypes, []string{"authorization_code"}) {
+		t.Errorf("AC1: authorization_code with jwt-bearer: %v %v", c.GrantTypes, err)
+	}
+	for _, grants := range [][]string{
+		{"refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"},
+		{"client_credentials"},
+		{},
+	} {
+		if _, err := CheckClientDocument(id, doc(grants...)); err == nil {
+			t.Errorf("AC2: grant_types %v without authorization_code accepted", grants)
 		}
 	}
 }

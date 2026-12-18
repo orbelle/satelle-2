@@ -125,17 +125,12 @@ func grantTypes(v []string) ([]string, error) {
 	if v == nil {
 		return []string{"authorization_code", "refresh_token"}, nil
 	}
-	var out []string
-	for _, g := range v {
-		if g != "authorization_code" && g != "refresh_token" {
-			return nil, errors.New("grant_types may name only authorization_code and refresh_token")
-		}
-		if !slices.Contains(out, g) {
-			out = append(out, g)
-		}
-	}
-	if !slices.Contains(out, "authorization_code") {
+	if !slices.Contains(v, "authorization_code") {
 		return nil, errors.New("grant_types must include authorization_code")
+	}
+	out := []string{"authorization_code"}
+	if slices.Contains(v, "refresh_token") {
+		out = append(out, "refresh_token")
 	}
 	return out, nil
 }
