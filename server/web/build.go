@@ -2,7 +2,7 @@ package web
 
 import (
 	"cmp"
-	"sync/atomic"
+	"net/http"
 )
 
 const ServerName = "satelle-server"
@@ -30,16 +30,29 @@ func (b Build) Stamp() string {
 	return s
 }
 
-var build atomic.Pointer[Build]
-
-func SetBuild(b Build) {
-	r := b.Resolved()
-	build.Store(&r)
+type buildWriter struct {
+	http.ResponseWriter
+	build Build
 }
 
-func CurrentBuild() Build {
-	if b := build.Load(); b != nil {
-		return *b
+func (w buildWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func WithBuild(h http.Handler, b Build) http.Handler {
+	r := b.Resolved()
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		h.ServeHTTP(buildWriter{w, r}, req)
+	})
+}
+
+func BuildOf(w http.ResponseWriter) Build {
+	for {
+		if bw, ok := w.(buildWriter); ok {
+			return bw.build
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return Build{}.Resolved()
+		}
+		w = u.Unwrap()
 	}
-	return Build{}.Resolved()
 }

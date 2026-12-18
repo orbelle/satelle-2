@@ -19,17 +19,9 @@ func footerOf(t *testing.T, name, body string) string {
 	return footer
 }
 
-func withBuild(t *testing.T, b Build) {
-	t.Helper()
-	before := CurrentBuild()
-	SetBuild(b)
-	t.Cleanup(func() { SetBuild(before) })
-}
-
 func TestEveryPageFooterShowsTheServerVersionAndShortCommitAC1AC4(t *testing.T) {
-	withBuild(t, Build{Version: "2.2.107", Commit: "d542f57c0ffee0123456789abcdef0123456789a"})
 	want := `<span class="footer-version">satelle-server 2.2.107 d542f57</span>`
-	for _, p := range renderEveryPage(t) {
+	for _, p := range renderEveryPageOf(t, Build{Version: "2.2.107", Commit: "d542f57c0ffee0123456789abcdef0123456789a"}) {
 		if footer := footerOf(t, p.name, p.body); !strings.Contains(footer, want) {
 			t.Errorf("AC1: %s footer lacks %q:\n%s", p.name, want, footer)
 		}
@@ -65,8 +57,7 @@ func TestADevBuildsFooterShowsDevAndTheCommitWhenKnownAC2AC4(t *testing.T) {
 		{Build{Version: DevVersion}, "satelle-server dev"},
 		{Build{}, "satelle-server dev"},
 	} {
-		withBuild(t, c.build)
-		for _, p := range renderEveryPage(t) {
+		for _, p := range renderEveryPageOf(t, c.build) {
 			footer := footerOf(t, p.name, p.body)
 			if !strings.Contains(footer, `<span class="footer-version">`+c.want+`</span>`) {
 				t.Errorf("AC2: %+v: %s footer lacks %q:\n%s", c.build, p.name, c.want, footer)

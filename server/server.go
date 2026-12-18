@@ -498,7 +498,6 @@ func New(cfg Config) (_ *Server, err error) {
 		pages.prime(logger)
 	}
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
-	web.SetBuild(build)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET "+InfoPath, serveInfo(build))
@@ -526,7 +525,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
 		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
 	mux.Handle("/v1/", v1)
-	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
+	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = web.WithBuild(mux, build), f, signIn, claim, pgStore
 	return srv, nil
 }
 

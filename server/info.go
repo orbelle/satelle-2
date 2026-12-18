@@ -17,11 +17,12 @@ type Info struct {
 
 func serveInfo(b web.Build) http.HandlerFunc {
 	body, _ := json.Marshal(Info{Name: web.ServerName, Version: b.Version, Commit: b.Commit})
+	body = append(body, '\n')
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write(append(body, '\n'))
+		_, _ = w.Write(body)
 	}
 }

@@ -63,7 +63,7 @@ func Factories(w http.ResponseWriter, status int, v FactoriesView) {
 	_ = factories.Execute(w, struct {
 		Layout assets.Layout
 		FactoriesView
-	}{layout("Satelle: your factories", v.SignedIn, FactoriesPath), v})
+	}{layout(w, "Satelle: your factories", v.SignedIn, FactoriesPath), v})
 }
 
 func progress(s frame.Story) string {
@@ -129,7 +129,7 @@ func Members(w http.ResponseWriter, status int, v MembersView) {
 	_ = members.Execute(w, struct {
 		Layout assets.Layout
 		MembersView
-	}{layout("Satelle: "+v.Slug+" members", true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" members", true, ""), v})
 }
 
 func live(l assets.Layout) assets.Layout {
@@ -206,7 +206,7 @@ func Stories(w http.ResponseWriter, status int, v StoriesView) {
 	_ = stories.Execute(w, struct {
 		Layout assets.Layout
 		StoriesView
-	}{layout("Satelle: "+v.Slug+" stories", true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" stories", true, ""), v})
 }
 
 func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesView {

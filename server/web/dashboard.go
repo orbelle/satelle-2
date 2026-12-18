@@ -470,5 +470,5 @@ func Factory(w http.ResponseWriter, status int, v FactoryView) {
 	_ = factoryHome.Execute(w, struct {
 		Layout assets.Layout
 		FactoryView
-	}{live(layout("Satelle: "+v.Slug, true, "")), v})
+	}{live(layout(w, "Satelle: "+v.Slug, true, "")), v})
 }
