@@ -125,16 +125,30 @@ type actor struct {
 
 func (a actor) csrf(path string) string { return a.e.pageCSRF(path, a.session) }
 
+func pageOf(action string) string {
+	for _, suffix := range []string{"/confirm", "/revise"} {
+		if page, ok := strings.CutSuffix(action, suffix); ok {
+			return page
+		}
+	}
+	return action
+}
+
 func (a actor) send(path, step string, form url.Values) (int, string) {
 	a.e.t.Helper()
 	sent := url.Values{}
 	for k, v := range form {
 		sent[k] = v
 	}
-	sent.Set("csrf", a.e.pageCSRF(auth.SignOutPath, a.session))
 	sent.Set("step", step)
-	resp, body := a.e.post(path, a.session, a.e.ts.URL, sent)
-	return resp.StatusCode, html.UnescapeString(body)
+	b, page := a.e.open(a.session, pageOf(path))
+	if _, offered := page.Form(path); offered {
+		done := b.Submit(page, path, sent)
+		return done.Status, html.UnescapeString(done.Body)
+	}
+	sent.Set("csrf", a.e.pageCSRF(auth.SignOutPath, a.session))
+	done := b.Post(page, path, sent)
+	return done.Status, html.UnescapeString(done.Body)
 }
 
 var raisedID = regexp.MustCompile(`Raised <a href="[^"]+">(sto_[0-9a-f]+)</a>`)
@@ -454,29 +468,33 @@ func TestActionsOnlyOnPostWithCSRFAndOriginAC7(t *testing.T) {
 		if resp, _ := e.get(path+"?"+query+"&csrf="+url.QueryEscape(csrf), nil, bobS.session); resp.StatusCode != 200 {
 			t.Errorf("AC7: GET %s: %s", path, resp.Status)
 		}
-		for name, c := range map[string]struct{ csrf, origin string }{
-			"missing token": {"", e.ts.URL}, "wrong token": {"x" + csrf, e.ts.URL},
-			"missing origin": {csrf, ""}, "wrong origin": {csrf, "https://evil.example"},
-		} {
+		withCSRF := func(csrf []string) url.Values {
 			sent := url.Values{}
 			for k, v := range form {
 				sent[k] = v
 			}
-			if c.csrf != "" {
-				sent.Set("csrf", c.csrf)
-			}
-			if resp, _ := e.post(path, bobS.session, c.origin, sent); resp.StatusCode != http.StatusForbidden {
+			sent["csrf"] = csrf
+			return sent
+		}
+		for name, origin := range map[string]string{"missing origin": "", "wrong origin": "https://evil.example"} {
+			if resp, _ := e.post(path, bobS.session, origin, withCSRF([]string{csrf})); resp.StatusCode != http.StatusForbidden {
 				t.Errorf("AC7: %s at %s: %s, want 403", name, path, resp.Status)
 			}
 		}
-		if resp, _ := e.post(path, nil, e.ts.URL, form); resp.StatusCode != http.StatusForbidden {
-			t.Errorf("AC7: no session at %s: %s", path, resp.Status)
+		for name, token := range map[string][]string{"missing token": nil, "wrong token": {"x" + csrf}} {
+			if resp, _ := e.submit(bobS.session, path, path, withCSRF(token)); resp.StatusCode != http.StatusForbidden {
+				t.Errorf("AC7: %s at %s: %s, want 403", name, path, resp.Status)
+			}
+		}
+		_, page := e.open(bobS.session, path)
+		if sent := e.browser(nil).Submit(page, path, form); sent.Status != http.StatusForbidden {
+			t.Errorf("AC7: no session at %s: %d", path, sent.Status)
 		}
 	}
 	if snapshot(t, data).Sequence != before {
 		t.Error("AC7: a GET or a refused POST wrote to the ledger")
 	}
-	if resp, _ := e.post(storiesPath, bobS.session, e.ts.URL, url.Values{"csrf": {bobS.csrf(newStoryPath)}}); resp.StatusCode != http.StatusMethodNotAllowed {
+	if resp, _ := e.post(storiesPath, bobS.session, "", url.Values{"csrf": {bobS.csrf(newStoryPath)}}); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("AC7: POST to a read page: %s", resp.Status)
 	}
 }
@@ -490,14 +508,14 @@ func TestSessionRevokedBeforeThePostWritesNothingAC8(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("AC8: review: %d", status)
 	}
-	form.Set("csrf", bobS.csrf(newStoryPath))
 	form.Set("step", "apply")
+	b, page := e.open(bobS.session, newStoryPath)
 	before := snapshot(t, data).Sequence
 	if err := e.srv.Store.EndSession(bobS.session.Value); err != nil {
 		t.Fatal(err)
 	}
-	if resp, _ := e.post(newStoryPath, bobS.session, e.ts.URL, form); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("AC8: a revoked session's POST: %s", resp.Status)
+	if sent := b.Submit(page, newStoryPath, form); sent.Status != http.StatusForbidden {
+		t.Errorf("AC8: a revoked session's POST: %d", sent.Status)
 	}
 	if snapshot(t, data).Sequence != before {
 		t.Error("AC8: a revoked session wrote to the ledger")
