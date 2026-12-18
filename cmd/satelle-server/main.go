@@ -19,10 +19,16 @@ import (
 	"github.com/orbelle/satelle/v2/server"
 )
 
-// Version is stamped from satelle-server.version in .version.
 var Version = "dev"
 
 var Commit = ""
+
+func versionLine(version, commit string) string {
+	if commit == "" {
+		return "satelle-server version " + version
+	}
+	return "satelle-server version " + version + " commit " + commit
+}
 
 func commit() string {
 	if Commit != "" {
@@ -62,7 +68,7 @@ func run(ctx context.Context, args, environ []string, getenv func(string) string
 	case "serve":
 		return serve(ctx, args[1:], environ, getenv, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, "satelle-server version", Version)
+		fmt.Fprintln(stdout, versionLine(Version, commit()))
 		return nil
 	}
 	return errors.New(usage)

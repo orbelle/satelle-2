@@ -160,7 +160,7 @@ func serverSettings() map[string]string {
 
 func TestAC1VersionAndUsageNameSatelleServer(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"version"}, nil, nil, &out, &out); err != nil || out.String() != "satelle-server version "+Version+"\n" {
+	if err := run(context.Background(), []string{"version"}, nil, nil, &out, &out); err != nil || out.String() != versionLine(Version, commit())+"\n" {
 		t.Errorf("AC1: version printed %q (%v)", out.String(), err)
 	}
 	for _, args := range [][]string{{}, {"help"}, {"serve", "extra"}} {
@@ -244,5 +244,18 @@ func TestTheStampedCommitIsTheServersCommitAC1AC3(t *testing.T) {
 	Commit = "d542f57c0ffee0123456789abcdef0123456789a"
 	if got := commit(); got != Commit {
 		t.Errorf("AC1: the server's commit is %q, not the stamped %q", got, Commit)
+	}
+}
+
+func TestAC3VersionNamesTheCommitWhenOneWasGiven(t *testing.T) {
+	const sha = "d542f57c0ffee0123456789abcdef0123456789a"
+	for _, c := range []struct{ version, commit, want string }{
+		{"2.2.0-dev", sha, "satelle-server version 2.2.0-dev commit " + sha},
+		{"2.2.0-dev", "", "satelle-server version 2.2.0-dev"},
+		{"2.2.107", sha, "satelle-server version 2.2.107 commit " + sha},
+	} {
+		if got := versionLine(c.version, c.commit); got != c.want {
+			t.Errorf("AC3: version %q commit %q prints %q, want %q", c.version, c.commit, got, c.want)
+		}
 	}
 }
