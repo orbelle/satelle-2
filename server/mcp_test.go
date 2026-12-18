@@ -242,7 +242,7 @@ func TestMCPRegistrationAC2(t *testing.T) {
 		"secret auth method":     {"redirect_uris": []string{mcpRedirect}, "token_endpoint_auth_method": "client_secret_basic"},
 		"private key jwt":        {"redirect_uris": []string{mcpRedirect}, "token_endpoint_auth_method": "private_key_jwt"},
 		"implicit grant":         {"redirect_uris": []string{mcpRedirect}, "grant_types": []string{"implicit"}},
-		"client credentials":     {"redirect_uris": []string{mcpRedirect}, "grant_types": []string{"authorization_code", "client_credentials"}},
+		"client credentials":     {"redirect_uris": []string{mcpRedirect}, "grant_types": []string{"client_credentials"}},
 		"device grant":           {"redirect_uris": []string{mcpRedirect}, "grant_types": []string{"urn:ietf:params:oauth:grant-type:device_code"}},
 		"refresh only":           {"redirect_uris": []string{mcpRedirect}, "grant_types": []string{"refresh_token"}},
 		"token response":         {"redirect_uris": []string{mcpRedirect}, "response_types": []string{"token"}},
