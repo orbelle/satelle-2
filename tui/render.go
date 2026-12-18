@@ -262,6 +262,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	if v.Detail {
 		footer = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
 		if height > 0 {
+			lines = tighten(lines, height-1-len(body))
 			n := max(1, height-len(lines)-1)
 			v.Scroll = min(max(v.Scroll, 0), max(0, len(body)-n))
 			body = body[v.Scroll:min(v.Scroll+n, len(body))]
@@ -273,6 +274,16 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		lines = lines[:min(len(lines), height)]
 	}
 	return lines, v.Scroll
+}
+
+func tighten(lines []row, limit int) []row {
+	out := slices.Clone(lines)
+	for i := len(out) - 1; i >= 0 && len(out) > limit; i-- {
+		if out[i].text == "" {
+			out = slices.Delete(out, i, i+1)
+		}
+	}
+	return out
 }
 
 // driverLine is the header line of the build satelle serve runs: its

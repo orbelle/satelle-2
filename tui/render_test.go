@@ -399,3 +399,19 @@ func squeeze(text string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func TestAC4ShortPaneDetailGivesUpSpacingBeforeItsEvents(t *testing.T) {
+	full := Render(fixture(), View{Detail: true}, 80, 0)
+	last := full[len(full)-1]
+	short := Render(fixture(), View{Detail: true}, 80, len(full)-1)
+	if !slices.Contains(short, last) {
+		t.Fatalf("last event %q cut from a pane of %d rows:\n%s", last, len(full)-1, strings.Join(short, "\n"))
+	}
+	if short[len(short)-1] != "arrows scroll  Enter back  Tab views  m mine/all  q quit" {
+		t.Fatalf("footer missing:\n%s", strings.Join(short, "\n"))
+	}
+	tall := Render(fixture(), View{Detail: true}, 80, len(full)+1)
+	if !slices.Equal(tall[:len(full)], full) {
+		t.Fatalf("a pane with room lost its spacing:\n%s", strings.Join(tall, "\n"))
+	}
+}
