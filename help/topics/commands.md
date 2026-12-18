@@ -87,7 +87,8 @@ Setup
                                                    and service print "not checked" until their stories land. Writes nothing.
                                                    v1: each checkout here, of a member or recorded by satelle migrate
                                                    host that still carries Satelle 1.x (its .satelle/, hook files or
-                                                   hook stubs) warns as awaiting migration, fix satelle migrate repo.
+                                                   hook stubs) warns as awaiting migration: an agent ports its
+                                                   process, then satelle migrate repo carries its stories.
                                                    In a Satelle 1.x install it fails (exit 1), lists what to archive
                                                    and changes nothing (setup refuses it, exit 2).
                                                    Exits 1 when a check fails, else 0. --json prints one object
@@ -135,10 +136,8 @@ Setup
                                                    (satelle, satelled), user service (satelle.service,
                                                    satelle-sync.service, satelle-sync.timer, satelle-follow.service),
                                                    global hook entry and autoMode line, cache and state directory,
-                                                   each registered 1.x factory's sync state, each factory satelle
-                                                   migrate repo would refuse as not convertible (its own process has
-                                                   no Satelle 2 counterpart) and each checkout with 1.x hook files,
-                                                   and changes nothing (--json: one object). Without
+                                                   each registered 1.x factory's sync state and each checkout with
+                                                   1.x hook files, and changes nothing (--json: one object). Without
                                                    --plan it refuses (exit 2) before any change while a 1.x factory
                                                    has unsynced changes, naming it and the 1.x ledger push that syncs
                                                    it; otherwise it stops and removes the services, removes only the
@@ -148,31 +147,23 @@ Setup
                                                    checkout's 1.x hooks (allow, and print satelle migrate repo) and
                                                    moves ~/.satelle to $XDG_DATA_HOME/satelle/1x-archive/STAMP/ with
                                                    record.json. Never deletes the state. Refused under an item's lease
-    satelle migrate repo [--plan] [--json] [--v1-bin PATH] [--accept-loss KINDS] [DIR]
-                                                   turn a repository governed by Satelle 1.x into a Satelle 2 factory.
-                                                   --plan first states, per member, how many workflows, queues,
-                                                   skills, scripts and tests of the factory's own (not byte-identical
-                                                   to a file a 1.x pack recorded in packs.toml or 1.x init shipped)
-                                                   would be removed with no Satelle 2 counterpart, and whether
-                                                   applying is refused; then the substrate it would write (workflows,
-                                                   gates, members and the commands the 1.x factory declared, with a
-                                                   command inferred from go.mod, Cargo.toml, package.json, Makefile
-                                                   or pyproject.toml shown only as a commented-out suggestion, never
-                                                   written), constitutions carried from the 1.x principles, a draft
-                                                   per open 1.x story in .satelle/stories/inbox/), the 1.x files it
-                                                   would remove, each file of the factory's own process, and what it
-                                                   cannot convert with the reason; changes nothing. Without --plan it
-                                                   refuses (exit 2), changing and pushing nothing, while that own
-                                                   process holds a kind --accept-loss (comma-separated: workflows,
-                                                   queues, skills, scripts, tests) does not name, printing the counts
-                                                   and the command that lists them. Otherwise it commits the change on
-                                                   a branch satelle-2-migration-STAMP in a separate worktree, pushes
-                                                   it and opens a pull request (gh for GitHub, az for Azure DevOps)
-                                                   whose description lists every accepted file under "Removed with no
-                                                   Satelle 2 counterpart", and the same in each member with 1.x files;
-                                                   it never writes the default branch. 1.x stories and the files 1.x
-                                                   init shipped are read with --v1-bin, a 1.x satelle on PATH, or the
-                                                   binary and state satelle migrate host archived
+    satelle migrate repo [--plan] [--json] [--v1-state DIR] [DIR]
+                                                   carry a Satelle 1.x factory's items into Satelle 2: input tooling
+                                                   only. It writes and removes no process file; an agent ports the
+                                                   factory's workflows, gates, skills and principles by reviewing
+                                                   the 1.x .satelle against the Satelle 2 substrate. It reads the
+                                                   factory's 1.x ledger (the project whose repo.path is DIR) from
+                                                   --v1-state, ~/.satelle, or the state archive the newest satelle
+                                                   migrate host record names. --plan lists each open 1.x story (id,
+                                                   status, member, title) and changes nothing (--json: one object).
+                                                   With a Satelle 2 policy applied it raises each open 1.x story into
+                                                   the inbox unconfirmed (story.import), carrying its 1.x id, status,
+                                                   history summary and verified 1.x events; one already carried is
+                                                   not raised again and its Satelle 2 id is named. satelle story
+                                                   confirm ID queues it. With no policy applied it writes a draft per
+                                                   story under .satelle/runtime/migrate/1x-stories/ and says the
+                                                   process must be ported and applied before they are raised.
+                                                   Refused under an item's lease
     satelle validate [--rev REV] [--plan | --json] check policy files (working tree, or a commit) and print posture;
                                                    --json prints the diagnostics as JSON (exit 2 on an error);
                                                    --plan also previews each item migration policy apply would make

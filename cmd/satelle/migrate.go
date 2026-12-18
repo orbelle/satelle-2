@@ -7,15 +7,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/migrate"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 const migrateUsage = `usage: satelle migrate host [--plan] [--json] [--v1-bin PATH]
-       satelle migrate repo [--plan] [--json] [--v1-bin PATH] [--accept-loss KINDS] [DIR]`
+       satelle migrate repo [--plan] [--json] [--v1-state DIR] [DIR]`
 
-func migrateCommand(args []string, _ globals) error {
+func migrateCommand(args []string, g globals) error {
 	if len(args) == 0 || args[0] != "host" && args[0] != "repo" {
 		return errors.New(migrateUsage)
 	}
@@ -24,13 +26,9 @@ func migrateCommand(args []string, _ globals) error {
 	plan := flags.Bool("plan", false, "print what would change and change nothing")
 	asJSON := flags.Bool("json", false, "with --plan, print the plan as one JSON object")
 	v1 := flags.String("v1-bin", "", "the Satelle 1.x binary to read 1.x state with")
-	accept := flags.String("accept-loss", "", "the kinds of the factory's own 1.x process the person accepts losing")
+	state := flags.String("v1-state", "", "the Satelle 1.x state directory to read the factory's 1.x ledger from")
 	if flags.Parse(args[1:]) != nil {
 		return errors.New(migrateUsage)
-	}
-	accepted, err := migrate.ParseLossKinds(*accept)
-	if err != nil {
-		return fmt.Errorf("%w\n%s", err, migrateUsage)
 	}
 	if *asJSON && !*plan {
 		return errors.New("--json is only for --plan")
@@ -41,15 +39,15 @@ func migrateCommand(args []string, _ globals) error {
 		}
 	}
 	if args[0] == "host" {
-		if flags.NArg() != 0 || *accept != "" {
+		if flags.NArg() != 0 || *state != "" {
 			return errors.New(migrateUsage)
 		}
 		return migrateHost(*plan, *asJSON, *v1)
 	}
-	if flags.NArg() > 1 {
+	if flags.NArg() > 1 || *v1 != "" {
 		return errors.New(migrateUsage)
 	}
-	return migrateRepo(*plan, *asJSON, *v1, accepted, flags.Arg(0))
+	return migrateRepo(*plan, *asJSON, *state, flags.Arg(0), g)
 }
 
 func migrateHost(plan, asJSON bool, v1 string) error {
@@ -84,7 +82,7 @@ func migrateHost(plan, asJSON bool, v1 string) error {
 	return err
 }
 
-func migrateRepo(plan, asJSON bool, v1 string, accept []string, dir string) error {
+func migrateRepo(plan, asJSON bool, state, dir string, g globals) error {
 	if dir == "" {
 		dir = "."
 	}
@@ -95,8 +93,21 @@ func migrateRepo(plan, asJSON bool, v1 string, accept []string, dir string) erro
 	if top, err := gitQuiet(root, "rev-parse", "--show-toplevel"); err == nil && top != "" {
 		root = top
 	}
-	r := migrate.Repo{Root: root, Ignores: projectIgnores, Accept: accept}
-	r.V1, r.V1Home = findV1(v1)
+	r := migrate.Repo{Root: root, State: state}
+	if h, err := migrate.HostFromEnv(""); err == nil {
+		r.Live, r.DataDir = h.StateDir, h.DataDir
+	}
+	ledgerDir := g.dir
+	if ledgerDir == "" {
+		ledgerDir = filepath.Join(root, ".satelle", "runtime")
+	}
+	f, actor, s, why := appliedFactory(ledgerDir, g.actor, plan)
+	if s != nil {
+		r.Members = map[string]string{}
+		for name := range s.Policy.Members {
+			r.Members[name] = s.Policy.Origins[name]
+		}
+	}
 	p, err := r.Plan()
 	var refusal *migrate.Refusal
 	if errors.As(err, &refusal) {
@@ -105,38 +116,97 @@ func migrateRepo(plan, asJSON bool, v1 string, accept []string, dir string) erro
 	if err != nil {
 		return err
 	}
+	drafts := migrate.DraftDir(root)
 	if plan {
 		if asJSON {
 			return printJSON(p)
 		}
 		p.Print(os.Stdout)
-		if len(p.Refused) > 0 {
-			fmt.Printf("Nothing was changed (--plan). Applying is refused until --accept-loss names %s.\n", strings.Join(p.Refused, ", "))
-			return nil
+		if s != nil {
+			fmt.Printf("Nothing was changed (--plan). satelle migrate repo raises each open 1.x story into this factory's inbox, unconfirmed.\n")
+		} else {
+			fmt.Printf("Nothing was changed (--plan). %s, so satelle migrate repo writes the story drafts to %s.\n", why, drafts)
 		}
-		fmt.Println("Nothing was changed (--plan). Apply it with: " + p.ApplyCommand())
 		return nil
 	}
-	if err := p.Refusal(); err != nil {
-		return refused(err)
+	if s == nil {
+		p.Print(os.Stdout)
+		written, err := p.WriteDrafts(drafts)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s: wrote %d story drafts to %s.\n", why, len(written), drafts)
+		fmt.Println("The factory's process must be ported to Satelle 2 and applied (satelle policy apply) before the drafts are raised; then run satelle migrate repo again, and it raises each open 1.x story into the inbox, unconfirmed.")
+		return nil
 	}
-	_, err = r.Apply(p, os.Stdout)
-	if errors.As(err, &refusal) {
-		return refused(err)
-	}
-	return err
+	p.Print(os.Stdout)
+	return carryStories(f, actor, s, p)
 }
 
-func findV1(flagged string) (string, string) {
-	if flagged != "" {
-		return flagged, ""
+func appliedFactory(dir, actor string, plan bool) (*replica.Store, string, *factory.State, string) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, "", nil, "No Satelle 2 policy is applied here (no ledger at " + dir + ")"
 	}
-	h, err := migrate.HostFromEnv("")
+	var f *replica.Store
+	var err error
+	if plan {
+		f, err = openStore(dir)
+	} else {
+		f, actor, err = guardedLedger(dir, actor)
+	}
 	if err != nil {
-		return "", ""
+		return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is applied here (the ledger at %s does not open: %v)", dir, err)
 	}
-	if bin := migrate.V1OnPath(h.PathDirs); bin != "" {
-		return bin, ""
+	if !plan {
+		if err := f.Refresh(10*time.Second, true); err != nil {
+			return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is known here (the ledger at %s does not refresh: %v)", dir, err)
+		}
 	}
-	return migrate.ArchivedV1(h.DataDir)
+	s, err := f.Snapshot()
+	if err != nil {
+		return nil, "", nil, fmt.Sprintf("No Satelle 2 policy is known here (the ledger at %s has no snapshot: %v)", dir, err)
+	}
+	if s.Policy == nil {
+		return nil, "", nil, "No Satelle 2 policy is applied to the ledger at " + dir
+	}
+	return f, actor, s, ""
+}
+
+func carryStories(f *replica.Store, actor string, s *factory.State, p *migrate.RepoPlan) error {
+	var raised, already, skipped int
+	for _, st := range p.Stories {
+		if id := s.ImportedAs(st.ID); id != "" {
+			already++
+			fmt.Printf("1.x story %s was already carried as %s; not raised again\n", st.ID, id)
+			continue
+		}
+		if _, ok := s.Policy.Members[st.Member]; !ok {
+			skipped++
+			fmt.Printf("1.x story %s not carried: its member %q is not declared in the applied policy\n", st.ID, st.Member)
+			continue
+		}
+		record, verified, err := st.Record()
+		if err != nil {
+			return fmt.Errorf("1.x story %s: %w", st.ID, err)
+		}
+		history, err := f.PutBlob(record)
+		if err != nil {
+			return fmt.Errorf("1.x story %s: %w", st.ID, err)
+		}
+		in := factory.Import{V1ID: st.ID, Title: st.Title, Body: st.Body, Criteria: st.Criteria, Member: st.Member, Status: st.Status,
+			History: history, Unverified: !verified, Unconfirmed: true, Summary: st.History.String(), Category: st.Category, Tags: st.Tags}
+		out, err := f.ImportStories(actor, []factory.Import{in})
+		if err != nil {
+			return refused(fmt.Errorf("1.x story %s: %w (raised %d before it)", st.ID, err, raised))
+		}
+		if out[0].Already {
+			already++
+			fmt.Printf("1.x story %s was already carried as %s; not raised again\n", st.ID, out[0].ID)
+			continue
+		}
+		raised++
+		fmt.Printf("raised 1.x story %s (status %s) as %s, unconfirmed in the inbox: %s\n", st.ID, dash(st.Status), out[0].ID, st.History)
+	}
+	fmt.Printf("raised %d, %d already carried, %d not carried; satelle story confirm ID (role operator or orchestrator) queues each raised story\n", raised, already, skipped)
+	return nil
 }
