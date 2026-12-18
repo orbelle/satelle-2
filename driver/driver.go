@@ -649,6 +649,12 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
+			if _, _, err := d.memberPlace(it.Member); err != nil {
+				if primary {
+					d.holdUnplaced(pol, it, err)
+				}
+				continue
+			}
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
 			}
@@ -1627,9 +1633,26 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		m.Checkout = d.Control
 	}
 	if m.Checkout == "" || m.Worktrees == "" {
-		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run satelle member add %s --checkout PATH --worktrees PATH", member, member)
+		fix := fmt.Sprintf("satelle member add %s --checkout PATH --worktrees PATH", member)
+		if member == "self" {
+			fix = fmt.Sprintf("satelle member add self --checkout %s --worktrees %s-wt (or satelle factory setup)", m.Checkout, m.Checkout)
+		}
+		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run %s", member, fix)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+func (d *Driver) holdUnplaced(pol *policy.Policy, it *factory.Item, err error) {
+	why := "the worktree cannot be prepared: " + err.Error()
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, map[string]any{
+		"member": it.Member, "depends": d.launchDepends(pol, nil)})
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+	case wrote:
+		d.logf("%s: held at %s: %s", it.ID, it.Station, why)
+	}
 }
 
 // takesSlot reports whether an item's live lease takes one of the

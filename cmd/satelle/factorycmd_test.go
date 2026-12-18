@@ -378,3 +378,48 @@ func TestFactoryCommandsDocumented(t *testing.T) {
 		t.Error("docs/RUN.md does not say when to use init")
 	}
 }
+
+func selfHost(control, checkout, worktrees string) *factoryHost {
+	h := &factoryHost{control: control, decl: &policy.Policy{}}
+	h.local.Members = map[string]struct{ Checkout, Worktrees string }{"self": {checkout, worktrees}}
+	return h
+}
+
+func TestAC1SelfCheckRepairsAnUnusableCheckoutFromTheControlCheckout(t *testing.T) {
+	control := t.TempDir()
+	file := filepath.Join(control, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add := "satelle member add self --checkout " + control + " --worktrees " + control + "-wt"
+	for name, checkout := range map[string]string{
+		"missing":       filepath.Join(control, "gone"),
+		"not directory": file,
+		"relative":      "relative/self",
+	} {
+		for _, worktrees := range []string{"", filepath.Join(control, "elsewhere-wt")} {
+			c := selfHost(control, checkout, worktrees).selfCheck()
+			if c.Status != statusFail || !strings.Contains(c.Detail, "checkout "+checkout+" is not a directory") ||
+				c.Fix != add {
+				t.Fatalf("%s checkout, worktrees %q: %+v", name, worktrees, c)
+			}
+		}
+	}
+}
+
+func TestAC1SelfCheckOffersSetupOnlyWhenSetupWouldRegisterSelf(t *testing.T) {
+	control := t.TempDir()
+	add := "satelle member add self --checkout " + control + " --worktrees " + control + "-wt"
+	none := selfHost(control, "", "").selfCheck()
+	if none.Status != statusFail || none.Fix != add+" (or satelle factory setup)" {
+		t.Fatalf("no worktree root: %+v", none)
+	}
+	inside := selfHost(control, "", filepath.Join(control, "wt")).selfCheck()
+	if inside.Status != statusFail || !strings.Contains(inside.Detail, "inside the checkout") || inside.Fix != add {
+		t.Fatalf("worktree root inside the checkout: %+v", inside)
+	}
+	relative := selfHost(control, control, "wt").selfCheck()
+	if relative.Status != statusFail || relative.Fix != add {
+		t.Fatalf("relative worktree root: %+v", relative)
+	}
+}

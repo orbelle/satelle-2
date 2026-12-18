@@ -182,12 +182,18 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 	var ev struct {
 		Agents  []string
 		Depends string
+		Member  string
 	}
 	if json.Unmarshal([]byte(it.Hold.Evidence), &ev) != nil || ev.Depends == "" {
 		return
 	}
 	now := d.launchDepends(pol, ev.Agents)
-	if now == ev.Depends {
+	if ev.Member != "" {
+		if _, _, err := d.memberPlace(ev.Member); err != nil {
+			return
+		}
+		now = "member " + ev.Member + " has a checkout and worktree root on this host"
+	} else if now == ev.Depends {
 		return
 	}
 	wrote, err := d.primaryLedger().ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
