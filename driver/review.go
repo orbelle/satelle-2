@@ -301,7 +301,7 @@ func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item) bool {
 		// Recorded once (DriverWait), not retried as a review: an owner
 		// can move it on with satelle return.
 		d.wait(it, "its presentation was made under an earlier policy that cannot be reconciled: "+err.Error()+
-			"; an owner can run satelle return "+it.ID+" --to STATION --why REASON")
+			"; an owner can run satelle return "+it.ID+" --why REASON")
 		return true
 	}
 	if !ok {

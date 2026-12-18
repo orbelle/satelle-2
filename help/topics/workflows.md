@@ -371,10 +371,11 @@ reason recorded once (driver.wait), until an owner runs satelle return. satelle 
     would route back sto_1 delivery/approval -> update: policy 1f7609e5a0b2 inserted station update
     would re-present sto_2 delivery/approval 4c1d2e3f4a5b (presented under e90d1ea0c1d2): no station between ...
 
-An owner can also move an item back by hand: satelle return ITEM --to STATION --why REASON (a person with role
-owner; an active, unleased, unheld item; STATION earlier on its workflow's route). It clears the item's wait and
-presentation and records item.return with from, to, why and round 0. Agents, sessions (SATELLE_ITEM set), a live
-lease, an empty reason and a station that is not earlier are refused (exit 2).
+An owner can also send an item back by hand: satelle return ITEM --why REASON (a person with role owner; an
+active, unleased, unheld item). The kernel computes where it goes, the station's declared return, which must be
+earlier on its workflow's route; no command names a station. It clears the item's wait and presentation and records
+item.return with from, to, why and round 0. Agents, sessions (SATELLE_ITEM set), a live lease, an empty reason,
+--to and a station with no earlier declared return are refused (exit 2).
 
 DIAGNOSTICS (satelle validate)
 

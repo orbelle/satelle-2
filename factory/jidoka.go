@@ -18,7 +18,10 @@ import (
 type FaultReport struct {
 	Gate, Cause, Evidence string
 	Findings              []string
+	Epoch                 uint64
 }
+
+const FaultHold = "fault"
 
 // RecordFault records a fault on an in-flight item. Classified finding ids
 // (not blank, not "unclassified") form the signature sha256(workflow,
@@ -49,9 +52,23 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 		if it == nil || it.Kind == "" || !active(it) {
 			return fmt.Errorf("%s is not in flight", id)
 		}
+		enforced := s.itemMode(it) == kernel.Enforce && it.Hold == nil
+		if enforced {
+			now := f.now().UnixMilli()
+			if l := it.Lease; l != nil && l.Until > now {
+				if _, err := s.held(actor, id, in.Epoch, now); err != nil {
+					return err
+				}
+			} else if p, ok := s.Authority[actor]; !ok || !p.Person {
+				return fmt.Errorf("%w: %s has no live lease; an enforced fault on it is a person's act, not %s's", ErrFenced, id, actor)
+			}
+		}
 		var err error
-		opened, err = s.fault(actor, it, in)
-		return err
+		if opened, err = s.fault(actor, it, in); err != nil || !enforced {
+			return err
+		}
+		s.holdOnFault(it, in)
+		return nil
 	})
 	return opened, err
 }
@@ -105,6 +122,14 @@ func (s *State) fault(actor string, it *Item, in FaultReport) (string, error) {
 		return "", nil
 	}
 	return raiseCorrection(s, it, in.Gate, ids, sig, now, window)
+}
+
+func (s *State) holdOnFault(it *Item, in FaultReport) {
+	st, _ := s.stationOf(it)
+	evidence := mustJSON(map[string]any{"cause": FaultHold, "gate": in.Gate, "fault": in.Cause, "findings": in.Findings, "evidence": in.Evidence})
+	it.Hold = &Hold{Station: it.Station, Obligation: in.Gate, Evidence: evidence, Role: st.Role, Recovery: resumeRecovery(it.ID, FaultHold)}
+	it.CheckWait, it.Lease = nil, nil
+	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 }
 
 func classifiedFindings(findings []string) []string {
