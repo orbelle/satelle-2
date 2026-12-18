@@ -48,6 +48,7 @@ type Build struct {
 	Version  string `json:"version"`
 	Commit   string `json:"commit,omitempty"`
 	Modified bool   `json:"modified,omitempty"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 // Runtime is what satelle serve records of itself on this host

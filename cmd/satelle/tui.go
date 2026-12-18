@@ -35,6 +35,13 @@ func tuiCommand(ctx context.Context, a interface {
 		j.stale.Store(!ok || age >= 2*time.Second)
 		go j.Follow(watch, func(f replica.Followed) { j.stale.Store(f.Err != nil) })
 	}
+	if opts.Once {
+		refreshLatest(ctx, project)
+	} else {
+		look, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go lookForReleases(look, project, time.Minute)
+	}
 	return tui.Run(ctx, func(mine bool) (frame.Frame, error) {
 		s, err := a.Snapshot()
 		if err != nil {
@@ -73,6 +80,19 @@ func tuiCommand(ctx context.Context, a interface {
 	}, opts)
 }
 
+func lookForReleases(ctx context.Context, project string, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		refreshLatest(ctx, project)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // Both status --json and tui use working-tree settings only before first apply.
 func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	set := frame.Settings{Mine: mine}
@@ -88,6 +108,7 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	set.Agents = appliedAgents(s, project)
 	fr := frame.Build(s, set)
 	fr.Driver = cachedDriverBuild(s, project)
+	compareRelease(fr.Driver, cachedLatest())
 	fr.Reload = appliedReload(s, project)
 	fr.Invalid = appliedInvalid(s, project)
 	if fr.Flow != nil {
