@@ -107,10 +107,12 @@ func TestADetachedStartInFlightFencesItsReplacement(t *testing.T) {
 	}
 	os.Remove(block)
 	pidFile := filepath.Join(x.agentDir, "pid-"+id+"-1")
-	waitFor(t, "the first session", a.log.String, func() bool { return exists(pidFile) })
-	pid := pidOf(t, pidFile)
+	stoppedFirst := func() bool {
+		return strings.Contains(a.log.String(), "stopped session "+id+"-1 (absent)")
+	}
+	waitFor(t, "the first session, or its stop", a.log.String, func() bool { return exists(pidFile) || stoppedFirst() })
 	b.sweepUntil(t, ctxB, "the second dispatch", 30*time.Second, func(s *factory.State) bool { return claimsOf(s, id) == 2 })
-	if running(pid) {
+	if exists(pidFile) && running(pidOf(t, pidFile)) {
 		t.Fatal("the first session runs beside the second dispatch")
 	}
 	watched := filepath.Join(x.agentDir, "watched-"+id+"-2")

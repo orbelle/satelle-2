@@ -27,6 +27,9 @@ func (d *Driver) Next() time.Time {
 	if d.Train != nil {
 		due(d.Train.Next())
 	}
+	if d.HeldBack() {
+		due(time.Now())
+	}
 	s, err := d.Factory.Snapshot()
 	if err != nil || s.Policy == nil {
 		return next
@@ -42,6 +45,9 @@ func (d *Driver) Next() time.Time {
 	}
 	retry := local.Add(cmp.Or(d.RetryWait, time.Minute))
 	hubDue := func(at time.Time) { due(at.Add(local.Sub(now))) }
+	if at, ok := d.reportDue(s); ok {
+		hubDue(at)
+	}
 	for _, it := range items(s) {
 		switch {
 		case it.Done || it.Cancelled || it.Station == "":

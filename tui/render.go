@@ -116,6 +116,9 @@ func headRows(f frame.Frame, header string, width int, agents []row) []row {
 	if f.Primary != nil {
 		lines = append(lines, plain(wrap(f.Primary.Line(), width)...)...)
 	}
+	if len(f.Hosts) > 0 {
+		lines = append(lines, plain(wrapList(frame.HostsLine(f.Hosts), width, "  ")...)...)
+	}
 	if f.Driver != nil {
 		lines = append(lines, plain(segments(driverLine(*f.Driver), width, "  ")...)...)
 		if f.Driver.ReloadHold != "" {

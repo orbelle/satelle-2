@@ -40,6 +40,8 @@ type GrantRecord struct {
 	ClientName string    `json:"client_name,omitempty"`
 	Factories  []string  `json:"factories,omitempty"`
 	Scope      string    `json:"scope,omitempty"`
+	SignedIn   time.Time `json:"signed_in,omitzero"`
+	Approved   time.Time `json:"approved,omitzero"`
 }
 
 // actsAsBinding reports whether g acts as its account's bound principal (a
@@ -373,6 +375,8 @@ func (s *Store) RevokeGrant(id string) error {
 }
 
 var _ hub.KindAuthenticator = (*Store)(nil)
+
+var _ hub.GrantAuthenticator = (*Store)(nil)
 
 func (s *Store) AccountGrants(account string) ([]GrantRecord, error) {
 	all, err := s.Grants()

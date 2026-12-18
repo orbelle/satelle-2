@@ -740,7 +740,10 @@ func TestConstitutionChangeNeedsASecondApproval(t *testing.T) {
 		}
 	}
 	// grok keeps every prompt it is given.
-	writeExec(grok, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n=====\\n' \"$1\" >> %q\nprintf '%%s\\n' APPROVED\n", prompts))
+	if err := os.Mkdir(prompts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(grok, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$1\" > \"$(mktemp %q/prompt.XXXXXX)\"\nprintf '%%s\\n' APPROVED\n", prompts))
 	writeExec(gemini, fmt.Sprintf("#!/bin/sh\nif [ -e %q ]; then echo 'SATELLE-WAIT quota'; exit 75; fi\nprintf '%%s\\n' APPROVED\n", away))
 	writeExec(away, "")
 	repo, project, root := substrateRepoWith(t, c, map[string]string{"grok": grok, "gemini": gemini}, func(project string) {
@@ -791,9 +794,16 @@ func TestConstitutionChangeNeedsASecondApproval(t *testing.T) {
 
 	// AC3: every prompt grok was given holds the applied constitution as
 	// the one in force, and the approval's names the constitution change.
-	given := read(t, prompts)
+	files, err := filepath.Glob(filepath.Join(prompts, "prompt.*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("grok was given no prompt (%v)", err)
+	}
+	var given []string
+	for _, file := range files {
+		given = append(given, read(t, file))
+	}
 	sawApproval := false
-	for _, prompt := range strings.Split(strings.TrimSuffix(given, "=====\n"), "=====\n") {
+	for _, prompt := range given {
 		_, inForce, ok := strings.Cut(prompt, "Constitution in force")
 		inForce, _, _ = strings.Cut(inForce, "Review skill")
 		inForce, _, _ = strings.Cut(inForce, "You are the approver")
@@ -808,7 +818,7 @@ func TestConstitutionChangeNeedsASecondApproval(t *testing.T) {
 		}
 	}
 	if !sawApproval {
-		t.Fatalf("no approval prompt:\n%s", given)
+		t.Fatalf("no approval prompt:\n%s", strings.Join(given, "=====\n"))
 	}
 
 	// Gemini returns: the second approval, of another family than the

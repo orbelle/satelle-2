@@ -43,7 +43,7 @@ func gateResults(t *testing.T, s *factory.State, id, gate string) []factory.Even
 func eventsFromHost(s *factory.State, after uint64, host string) []factory.Event {
 	var out []factory.Event
 	for _, e := range s.Events[after:] {
-		if e.Host == host {
+		if e.Host == host && e.Operation != factory.OpDriverReport {
 			out = append(out, e)
 		}
 	}

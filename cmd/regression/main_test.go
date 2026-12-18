@@ -222,28 +222,66 @@ func TestAC2PassingRunClosesTheIssue(t *testing.T) {
 	}
 }
 
-func TestAC3PassedOnlyForASuccessfulRunOfTheExactCommit(t *testing.T) {
-	gh := newGH(t, `[]`, `{"workflow_runs":[{"head_sha":"other","conclusion":"success"},{"head_sha":"abc123","conclusion":"failure"}]}`)
-	if out := runCmd(t, "passed", "-commit", "abc123"); out != "passed=false\n" {
-		t.Errorf("AC3: %q, want passed=false", out)
+func TestAC2ReleaseIsRefusedWhileTheLatestNightlyRunFailedNamingThatRun(t *testing.T) {
+	gh := newGH(t, `[]`, `{"workflow_runs":[
+		{"id":303,"head_sha":"ccc","display_title":"Regression on ccc","conclusion":"cancelled","html_url":"https://example.com/run/303"},
+		{"id":302,"head_sha":"bbb","display_title":"Regression on bbb","conclusion":"failure","html_url":"https://example.com/run/302"},
+		{"id":301,"head_sha":"aaa","display_title":"Regression on aaa","conclusion":"success","html_url":"https://example.com/run/301"}]}`)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"nightly"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("AC2: nightly exits %d after a failed run, want 1; stdout %q", code, stdout.String())
 	}
-	if calls := gh.calls(); len(calls) != 1 || calls[0] != "api repos/{owner}/{repo}/actions/workflows/regression.yml/runs?head_sha=abc123&status=success&per_page=100" {
-		t.Errorf("AC3: gh calls %q", calls)
+	if strings.Contains(stdout.String(), "notes=") {
+		t.Errorf("AC2: a refused release still wrote notes: %q", stdout.String())
 	}
-	newGH(t, `[]`, `{"workflow_runs":[{"head_sha":"abc123","conclusion":"success"}]}`)
-	if out := runCmd(t, "passed", "-commit", "abc123"); out != "passed=true\n" {
-		t.Errorf("AC3: %q, want passed=true", out)
+	for _, want := range []string{"release refused", "302", "https://example.com/run/302", "bbb", "failure"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("AC2: the refusal lacks %q: %s", want, stderr.String())
+		}
 	}
-	var stderr bytes.Buffer
-	if code := run([]string{"passed"}, &bytes.Buffer{}, &stderr); code != 1 {
-		t.Errorf("AC3: passed without -commit exits %d", code)
+	if calls := gh.calls(); len(calls) != 1 || calls[0] != "api repos/{owner}/{repo}/actions/workflows/regression.yml/runs?branch=main&status=completed&per_page=50" {
+		t.Errorf("AC2: gh calls %q", calls)
+	}
+	for _, conclusion := range []string{"timed_out", "startup_failure"} {
+		newGH(t, `[]`, `{"workflow_runs":[{"id":9,"head_sha":"ddd","conclusion":"`+conclusion+`"}]}`)
+		if code := run([]string{"nightly"}, &bytes.Buffer{}, &bytes.Buffer{}); code != 1 {
+			t.Errorf("AC2: a %s run lets the release go on", conclusion)
+		}
 	}
 }
 
-func TestAC3PassedFailsWhenGitHubCannotBeAsked(t *testing.T) {
+func TestAC2ReleaseIsRefusedWhenGitHubCannotBeAsked(t *testing.T) {
 	newGH(t, `[]`, `not json`)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"passed", "-commit", "abc123"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
-		t.Errorf("AC3: exit %d, stdout %q", code, stdout.String())
+	if code := run([]string{"nightly"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 {
+		t.Errorf("AC2: exit %d, stdout %q", code, stdout.String())
+	}
+}
+
+func TestAC3AfterAPassingNightlyRunTheNotesNameItsIDCommitAndResult(t *testing.T) {
+	newGH(t, `[]`, `{"workflow_runs":[
+		{"id":405,"head_sha":"dispatched-ref","display_title":"Regression on abc123","conclusion":"skipped","html_url":"https://example.com/run/405"},
+		{"id":404,"head_sha":"dispatched-ref","display_title":"Regression on abc123","conclusion":"success","html_url":"https://example.com/run/404"},
+		{"id":403,"head_sha":"old","conclusion":"failure"}]}`)
+	out := runCmd(t, "nightly")
+	for _, want := range []string{"run=404\n", "commit=abc123\n", "result=success\n",
+		"notes=Nightly regression (go test -race): run 404 (https://example.com/run/404) on commit abc123 of main: success.\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AC3: output lacks %q:\n%s", want, out)
+		}
+	}
+	newGH(t, `[]`, `{"workflow_runs":[{"id":7,"head_sha":"eee","display_title":"Regression","conclusion":"success"}]}`)
+	if out := runCmd(t, "nightly"); !strings.Contains(out, "commit=eee\n") {
+		t.Errorf("AC3: a scheduled run's commit is its head: %s", out)
+	}
+}
+
+func TestAC3WithNoNightlyRunYetTheReleaseGoesOnAndItsNotesSaySo(t *testing.T) {
+	for _, runs := range []string{`{"workflow_runs":[]}`, `{"workflow_runs":[{"id":1,"head_sha":"a","conclusion":"cancelled"}]}`} {
+		newGH(t, `[]`, runs)
+		out := runCmd(t, "nightly")
+		if !strings.Contains(out, "result=none\n") || !strings.Contains(out, "notes=Nightly regression (go test -race): none has run on main yet.\n") {
+			t.Errorf("AC3: with runs %s the output is:\n%s", runs, out)
+		}
 	}
 }

@@ -101,7 +101,7 @@ func (s *State) closable(authorise func() error, id, why, act string, now int64)
 		if other.Train != nil && active(other) {
 			for _, sid := range other.Train.Stories {
 				if sid == id {
-					return nil, fmt.Errorf("%s is carried by release train %s; settle the train first", id, other.ID)
+					return nil, fmt.Errorf("%s is carried by release train %s; settle the train first (once it is held, satelle candidate abandon %s --why REASON returns its stories)", id, other.ID, other.ID)
 				}
 			}
 		}

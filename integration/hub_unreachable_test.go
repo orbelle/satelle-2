@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -250,6 +251,9 @@ func TestAC3AnOutageBeyondTheCachedExpiryStopsTheSessionKeepsItsTreeAndNamesItsO
 	if !strings.Contains(string(b), branch) {
 		t.Fatalf("AC3: the next dispatch's context does not name %s:\n%s", branch, b)
 	}
+	within(t, 60*time.Second, id+"'s second session to end before its checkout is removed", m.log.String, func() bool {
+		return !slices.Contains(m.d.Supervised(), id)
+	})
 }
 
 func (j *joinedHub) gateInFlight(t *testing.T, m *outageMachine) string {

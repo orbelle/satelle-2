@@ -150,6 +150,12 @@ candidate at publish; the landing stands and its stories stay done. satelle unpa
 candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
 Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
+The race detector runs once a day in the nightly regression (the satelle repository's regression.yml, on its daily
+schedule or when dispatched) and never in a release: the satelle repository's release.yml runs go vet and go test
+-count=1 ./... without -race, the integration package included, and refuses the release before building while the
+latest completed nightly regression run on main failed, naming that run. A release that goes on names the latest
+nightly run's id, commit and result in its notes, or says none has run.
+
 A PUBLISHED RELEASE AND THE DRIVER
 
 A published release reaches a driver only through satelle update: publishing changes no running satelle serve. satelle
@@ -314,7 +320,13 @@ service's guard: driver.rolled-back and a fault with cause upgrade), infrastruct
 evidence: the hold with its reason and recovery, the carried stories with their approved revisions, the extracted
 stories, base and candidate revision, refs, passed stations, gate results with findings, every evidence blob digest,
 and the land status with the land output digest (and its text when the blob is on this machine); satelle unpark ITEM (a person) resumes it from the merge station with its rounds reset, once no other
-candidate runs for that member (a landed candidate held at a post-land station stays there and runs its command again); satelle park ITEM takes any item out of serve's hands. Extracted items
+candidate runs for that member (a landed candidate held at a post-land station stays there and runs its command again); satelle park ITEM takes any item out of serve's hands.
+A held candidate that must not run at all (its check would harm live state) is ended by satelle candidate abandon
+CANDIDATE --why REASON (role orchestrator, or a person with role owner): it ends cancelled with train.abandon and the
+reason, its candidate refs stay for inspection, and each story it carried waits at its approved station, carried by no
+train, with train.release naming the candidate and the reason; satelle story cancel, a supersede or a later train then
+takes it. A running candidate is refused (satelle park it first), a landed one is never abandoned, and an orchestrator
+that performed or reviewed the candidate or a story it carries is refused, leaving it to another orchestrator or the owner. Extracted items
 return to the extract station with a returned event whose evidence holds the cause, the candidate, the failing
 gates (failed: gate, findings, output), as a gated return does, so the rework session is briefed with why. A workflow on a joined machine needs the hub principal to hold role driver; persons never drive a train.
 

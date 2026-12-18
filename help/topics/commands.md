@@ -360,6 +360,13 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    machine's serve is always the primary. --once holds no lease:
                                                    its sweep is the primary's unless another host's serve holds
                                                    the lease live, then a standby's.
+                                                   Joined serves share the work list: each reports its
+                                                   max_parallel to the hub (driver.report), and a serve claims a
+                                                   new story only while it runs no more sessions than every other
+                                                   live host (reported within two minutes) that has a free slot
+                                                   and can start the queued stories. Gate runs and reviews are
+                                                   not sessions. status and tui show a hosts line with each live
+                                                   host's sessions, max_parallel and which is primary.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -450,6 +457,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
+    satelle candidate abandon CANDIDATE --why REASON
+                                                   least role orchestrator (or owner) ends a held, unlanded release
+                                                   candidate whose check must not run: train.abandon records it
+                                                   cancelled with the reason, nothing of it runs again and its
+                                                   candidate refs stay on the remote for inspection; each story it
+                                                   carried waits at its approved station, carried by no train
+                                                   (train.release names the candidate and the reason), so it can be
+                                                   cancelled, superseded or carried by a later train. Refused (exit 2):
+                                                   a running candidate (satelle park it first), a landed one, an empty
+                                                   --why, SATELLE_ITEM set, or neither role
     satelle return ITEM --why REASON               least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back by its station's declared return (the kernel computes it; no
                                                    command names a station, SPEC 22.5): its wait and
