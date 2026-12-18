@@ -16,6 +16,7 @@ import (
 
 type View struct {
 	Requests bool
+	Flow     bool
 	Selected int
 	Detail   bool
 	Scroll   int
@@ -160,9 +161,12 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		factory += "  member " + clip(f.Member, 30)
 	}
 	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
-	tabs := "[Activity] Requests"
-	if v.Requests {
-		tabs = "Activity [Requests]"
+	tabs := "[Activity] Requests Flow"
+	switch {
+	case v.Requests:
+		tabs = "Activity [Requests] Flow"
+	case v.Flow:
+		tabs = "Activity Requests [Flow]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
 	var lines []row
@@ -189,6 +193,9 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	var body []row
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
+	case v.Flow:
+		lines = append(lines, row{})
+		body = flowViewRows(f, width)
 	case v.Requests:
 		lines = append(lines, row{})
 		footer = "Tab views  arrows select  Enter details  a approve  d deny  o option  m mine/all  q quit"
@@ -228,6 +235,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 			body = plain(approvalDetail(*e.approval, width)...)
 		}
 	default:
+		lines = append(lines, limitRows(f.FlowLimits, width)...)
 		cols := layout(entries, width)
 		lines = append(lines, cols.header())
 		selected, section := 0, ""
@@ -287,8 +295,13 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		}
 		body = window(body, selected, height, len(lines)+1)
 	}
-	if v.Detail {
-		footer = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
+	if v.Flow {
+		footer = "arrows scroll  Tab views  m mine/all  q quit"
+	}
+	if v.Detail || v.Flow {
+		if v.Detail {
+			footer = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
+		}
 		if height > 0 {
 			lines = tighten(lines, height-1-len(body))
 			n := max(1, height-len(lines)-1)
@@ -302,6 +315,33 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		lines = lines[:min(len(lines), height)]
 	}
 	return lines, v.Scroll
+}
+
+const limitPreview = 5
+
+func limitRows(limits []factory.FlowBreach, width int) []row {
+	if len(limits) == 0 {
+		return nil
+	}
+	out := []row{{}, styled(bold, fmt.Sprintf("Over flow limits (%d)", len(limits)))}
+	for _, b := range limits[:min(len(limits), limitPreview)] {
+		out = append(out, plain(indentWrap("  "+frame.FlowLimitLine(b), width, detailIndent)...)...)
+	}
+	if more := len(limits) - limitPreview; more > 0 {
+		out = append(out, row{text: fmt.Sprintf("  +%d more (satelle status --json, flow_limits)", more)})
+	}
+	return append(out, row{})
+}
+
+func flowViewRows(f frame.Frame, width int) []row {
+	if f.Phases == nil {
+		return []row{{text: "No flow figures in this frame"}}
+	}
+	var out []row
+	for _, line := range frame.PhaseLines(*f.Phases) {
+		out = append(out, plain(indentWrap(line, width, detailIndent)...)...)
+	}
+	return out
 }
 
 func tighten(lines []row, limit int) []row {

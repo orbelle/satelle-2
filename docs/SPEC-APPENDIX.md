@@ -469,7 +469,7 @@ A recovery route is decide, follow-up or revert; a request's receipt is evidence
 The screen, from this frame:
 
     satelle-2-factory  policy c03e1a  observe  hub ok  mine
-    [Activity] Approvals
+    [Activity] Approvals Flow
     1 running  1 waiting  1 held  1 approvals  650 parked  48 queued  700 done
       Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait
     In progress (2)

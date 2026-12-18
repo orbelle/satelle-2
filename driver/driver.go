@@ -552,6 +552,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 	}
 	if primary {
 		d.openPullRequests(ctx, s, pol)
+		switch d.recordFlowLimits(s) {
+		case flowLimitsOffline:
+			return nil
+		case flowLimitsFenced:
+			primary = false
+		}
 	}
 	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do

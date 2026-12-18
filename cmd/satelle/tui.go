@@ -181,7 +181,7 @@ func lookForReleases(ctx context.Context, project string, every time.Duration) {
 
 // Both status --json and tui use working-tree settings only before first apply.
 func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
-	set := frame.Settings{Mine: mine}
+	set := frame.Settings{Mine: mine, Phases: true}
 	if project != "" && s.Policy == nil {
 		cfg, err := readSettings(project)
 		if err != nil {

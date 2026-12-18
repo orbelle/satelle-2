@@ -42,12 +42,13 @@ const (
 	OpDispatchedLaunch   = factory.OpLaunch
 	OpDispatchedRunState = factory.OpRunState
 	OpPullRequest        = factory.OpPullRequest
+	OpFlowLimit          = factory.OpFlowLimit
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest}
+	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -260,6 +261,9 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing pull request", c.Op)
 		}
 		err = f.RecordPullRequest(id, *a.PullRequest)
+	case OpFlowLimit:
+		r.FlowLimits, err = f.RecordFlowLimits(id)
+		r.Wrote = len(r.FlowLimits) > 0
 	case OpDispatchedLaunch:
 		if a.Run == nil {
 			return r, fmt.Errorf("%s: missing run", c.Op)
