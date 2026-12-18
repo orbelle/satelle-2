@@ -4,7 +4,7 @@ driver 2.0.0 0123456 unknown build (running)                         claude cool
 open work: 4 of 8 ([flow] open_limit), below the limit               claude-api (paid) backup for claude on sto_1a2b3c4d
   3 active, 1 in backlog
 
-[Activity] Approvals
+[Activity] Approvals Flow
 1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done
   Story        Progress       Station  State   r/rej !  Who/Wait                        Title
 

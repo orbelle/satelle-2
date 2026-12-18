@@ -37,7 +37,7 @@ func fixture() frame.Frame {
 func TestGolden(t *testing.T) {
 	const header = "press  policy c03e1a  observe  hub ok  all\n\n"
 	const counts = "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done\n"
-	const stories = header + "[Activity] Approvals\n" + counts
+	const stories = header + "[Activity] Approvals Flow\n" + counts
 	for _, tc := range []struct {
 		name string
 		view View
@@ -81,7 +81,7 @@ Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
-		{"approvals", View{Approvals: true}, header + "Activity [Approvals]\n" + counts + `
+		{"approvals", View{Approvals: true}, header + "Activity [Approvals] Flow\n" + counts + `
 > req_12345678 decision sto_00000001 Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
@@ -307,7 +307,7 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 			"driver 2.0.0 no commit unknown build (not running)  latest release unknown  main ? (no commit)"},
 	} {
 		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
-		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Approvals" {
+		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Approvals Flow" {
 			t.Errorf("header %q, want %q", lines[:4], tc.want)
 		}
 	}
@@ -346,7 +346,7 @@ func TestAPaidBackupInUseShows(t *testing.T) {
 	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
 	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
 	lines := Render(f, View{}, 120, 0)
-	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Approvals" {
+	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Approvals Flow" {
 		t.Fatalf("header: %q", lines[:4])
 	}
 	detail := strings.Join(Render(f, View{Detail: true, Selected: 0}, 120, 0), "\n")

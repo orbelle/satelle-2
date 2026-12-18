@@ -109,6 +109,7 @@ type Result struct {
 	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
 	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
 	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
+	FlowLimits  []factory.FlowBreach        `json:"flow_limits,omitempty"`
 }
 
 type Command struct {

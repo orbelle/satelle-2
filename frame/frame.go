@@ -55,10 +55,12 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow    *Flow              `json:"flow,omitempty"`
-	Invalid *InvalidPolicy     `json:"invalid,omitempty"`
-	Primary *Primary           `json:"primary,omitempty"`
-	Hosts   []factory.HostLoad `json:"hosts,omitempty"`
+	Flow       *Flow                `json:"flow,omitempty"`
+	Invalid    *InvalidPolicy       `json:"invalid,omitempty"`
+	Primary    *Primary             `json:"primary,omitempty"`
+	Hosts      []factory.HostLoad   `json:"hosts,omitempty"`
+	FlowLimits []factory.FlowBreach `json:"flow_limits,omitempty"`
+	Phases     *factory.Phases      `json:"phases,omitempty"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -460,6 +462,7 @@ type Settings struct {
 	// host-scoped cooling is shown (default this host).
 	Agents map[string]kernel.Agent
 	Host   string
+	Phases bool
 }
 
 // Build folds one frame from a snapshot. Kernel stories come first in the
@@ -563,6 +566,11 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	f.Agents = agents(s, set, f.Backups)
 	f.Flow = FlowOf(s, set.Now)
+	f.FlowLimits = s.FlowLimitEvents()
+	if set.Phases {
+		p := s.PhasesOf(set.Now.Add(-factory.DefaultPhaseWindow), set.Now, factory.DefaultPhaseWindowText)
+		f.Phases = &p
+	}
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
 	carrying := map[string]string{}
@@ -580,6 +588,7 @@ func Build(s *factory.State, set Settings) Frame {
 		f.Candidates = slices.DeleteFunc(f.Candidates, func(c Candidate) bool {
 			return !slices.ContainsFunc(c.Stories, func(id string) bool { return mine[id] })
 		})
+		f.FlowLimits = slices.DeleteFunc(f.FlowLimits, func(b factory.FlowBreach) bool { return !mine[b.Item] })
 		roles := s.Authority[set.Mine].Roles
 		f.Approvals = slices.DeleteFunc(f.Approvals, func(a Approval) bool { return !slices.Contains(roles, a.Role) })
 	}

@@ -15,7 +15,50 @@ func (p Process) diagnoseFlow() Diagnostics {
 			out = append(out, diagnostic(repoFile, "flow."+key.name, err.Error(), key.use, "use a positive duration such as 14d, or remove the key"))
 		}
 	}
+	return append(out, p.diagnoseFlowLimits()...)
+}
+
+func (p Process) diagnoseFlowLimits() Diagnostics {
+	l := p.Flow.Limits
+	if l == nil {
+		return nil
+	}
+	var out Diagnostics
+	if _, err := ParseWindow(l.LeadTime); err != nil {
+		out = append(out, diagnostic(repoFile, "flow.limits.lead_time", err.Error(), "no story's lead time can pass a limit", "use a positive duration such as 1d, or remove the key"))
+	}
+	for _, station := range names(l.Wait) {
+		where := "flow.limits.wait." + station
+		if d, err := ParseWindow(l.Wait[station]); err != nil || d <= 0 {
+			msg := fmt.Sprintf("%s must be a positive duration, not %q", where, l.Wait[station])
+			if err != nil {
+				msg = err.Error()
+			}
+			out = append(out, diagnostic(repoFile, where, msg, "no wait at "+station+" can pass a limit", "use a positive duration such as 2h, or remove the key"))
+		}
+		out = append(out, p.diagnoseLimitStation(where, station)...)
+	}
+	for _, station := range names(l.Rounds) {
+		where := "flow.limits.rounds." + station
+		if l.Rounds[station] <= 0 {
+			out = append(out, diagnostic(repoFile, where, fmt.Sprintf("%s must be a positive integer, not %d", where, l.Rounds[station]),
+				"no story's rounds at "+station+" can pass a limit", "set how many visits to the station a story may make, or remove the key"))
+		}
+		out = append(out, p.diagnoseLimitStation(where, station)...)
+	}
 	return out
+}
+
+func (p Process) diagnoseLimitStation(where, station string) Diagnostics {
+	if len(p.Workflows) == 0 {
+		return nil
+	}
+	for _, f := range p.Workflows {
+		if _, ok := f.Stations[station]; ok {
+			return nil
+		}
+	}
+	return Diagnostics{diagnostic(repoFile, where, fmt.Sprintf("no workflow declares station %q", station), "the limit never applies", "name a station a workflow declares, or remove the key")}
 }
 
 func (p Process) diagnoseKaizen() Diagnostics {

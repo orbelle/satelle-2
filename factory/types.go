@@ -81,6 +81,7 @@ type AppliedPolicy struct {
 	OpenLimit      int                    `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
+	FlowLimits     *kernel.FlowLimits     `json:",omitempty"`
 	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
 	DropStoryFiles bool                   `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
