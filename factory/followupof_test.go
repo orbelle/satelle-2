@@ -240,3 +240,30 @@ func TestFollowUpOfAC4StoryTagNeitherAddsNorRemovesTheLink(t *testing.T) {
 	}
 	assertFollowUp(t, "AC4", snapshot(t, f), r.ID, parent)
 }
+
+func TestFollowUpOfAC1AnAgentHoldingSeveralLeasesRaisesAPlainStoryUnlessItNamesTheParent(t *testing.T) {
+	f := taggedLedger(t)
+	if err := f.AddPrincipal("bob", "coder", kernel.Principal{Roles: []string{"developer", IntakeRole}}); err != nil {
+		t.Fatal(err)
+	}
+	first := raiseTagged(t, f, "the first parent", "surface:cli")
+	second := raiseTagged(t, f, "the second parent", "surface:cli")
+	for _, id := range []string{first, second} {
+		if _, err := f.Claim("coder", Claim{Item: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain, err := f.NewStory("coder", StoryFile{Title: "an unrelated story", Body: followUpBody("an unrelated story")})
+	if err != nil {
+		t.Fatalf("AC1: an agent holding several leases is refused a story: %v", err)
+	}
+	s := snapshot(t, f)
+	if it := s.Items[plain.ID]; it.FollowUpOf != "" || slices.ContainsFunc(it.Tags, IsFollowUpTag) {
+		t.Fatalf("AC1: %s links follow_up_of %q tags %v, want no link", plain.ID, it.FollowUpOf, it.Tags)
+	}
+	named, err := f.NewStory("coder", StoryFile{Title: "a gap in the second", FollowUpOf: second, Body: followUpBody("the gap closed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFollowUp(t, "AC1", snapshot(t, f), named.ID, second)
+}

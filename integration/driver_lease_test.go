@@ -307,9 +307,9 @@ func TestAC8ASingleMachinesServeHoldsTheDriverLease(t *testing.T) {
 		l := snapshotOf(t, x.project).DriverLease
 		return l != nil && l.Holder == "satelle" && l.Host == host && l.Epoch == 1 && !l.Released
 	})
-	if !strings.Contains(serve.out.String(), "driver lease: primary at epoch 1") {
-		t.Fatalf("AC8: the local serve does not log primary:\n%s", serve.out.String())
-	}
+	within(t, 30*time.Second, "the local serve logging primary", serve.out.String, func() bool {
+		return strings.Contains(serve.out.String(), "driver lease: primary at epoch 1")
+	})
 	var fr frame.Frame
 	if err := json.Unmarshal([]byte(x.c.expect(0, x.repo, "status", "--json")), &fr); err != nil {
 		t.Fatal(err)

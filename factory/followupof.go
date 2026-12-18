@@ -69,12 +69,8 @@ func (s *State) resolveFollowUp(actor string, st *StoryFile, now int64) error {
 	case parent == "" && len(tagged) == 1:
 		parent = tagged[0]
 	case parent == "":
-		switch held := s.heldStories(actor, now); len(held) {
-		case 0:
-		case 1:
+		if held := s.heldStories(actor, now); len(held) == 1 {
 			parent = held[0]
-		default:
-			return fmt.Errorf("principal %q holds the leases of %s: name the story this one follows up with --follow-up-of ID", actor, strings.Join(held, ", "))
 		}
 	}
 	if parent == "" {
