@@ -36,6 +36,9 @@ func TestForwardedRequestsAreTheApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", story.ID); err != nil {
+		t.Fatal(err)
+	}
 	older, err := f.Ask("bob", factory.AskFile{Kind: "decision", Policy: "paid-service", Question: "Pay for the API?", Item: story.ID,
 		Options: []factory.AndonOption{{ID: "pay", Label: "Pay"}, {ID: "stop", Label: "Stop"}}})
 	if err != nil {

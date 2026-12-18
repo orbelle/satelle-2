@@ -55,6 +55,11 @@ func raise(t *testing.T, f *factory.Factory, actor string, st factory.StoryFile)
 	if err != nil {
 		t.Fatalf("raise %s as %s: %v", st.Source, actor, err)
 	}
+	if r.Item != nil && r.Item.AwaitsConfirmation() && st.Origin != factory.OriginImprovement {
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatalf("confirm %s: %v", r.ID, err)
+		}
+	}
 	return r.ID
 }
 

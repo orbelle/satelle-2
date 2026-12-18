@@ -36,7 +36,7 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(requestPolicy(), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "needs a price"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "needs a price"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	}
 	// No live lease: an agent, and a person without the policy's role, cannot
 	// link an item. A person who holds the role can.
-	plain, err := f.NewStory("bob", StoryFile{Title: "unleased"})
+	plain, err := raiseConfirmed(f, "bob", StoryFile{Title: "unleased"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 func returnedHigh(t *testing.T) (*Factory, string) {
 	t.Helper()
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func approvalAt(t *testing.T, f *Factory, id string) {
 
 func TestRiskAC8TheHighestPanelVoteDecidesTheApprovalLevel(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestRiskAC8TheHighestPanelVoteDecidesTheApprovalLevel(t *testing.T) {
 
 func TestRiskAC9ASiblingRejectionRecordsTheApprovalAsRejected(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRiskAC9ASiblingRejectionRecordsTheApprovalAsRejected(t *testing.T) {
 
 func TestRiskAC11AReusedApprovalVoteIsRecordedOnce(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,11 +162,11 @@ func TestRiskAC11AReusedApprovalVoteIsRecordedOnce(t *testing.T) {
 func TestRiskAC2RaiserIsTheAgentThatRaisedTheStory(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
 	grantPrincipal(t, f, "agent:claude", kernel.Principal{Roles: []string{"intake"}})
-	r, err := f.NewStory("agent:claude", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "agent:claude", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := f.NewStory("bob", inboxStory(t, "Given x, when y, then z."))
+	p, err := raiseConfirmed(f, "bob", inboxStory(t, "Given x, when y, then z."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestRiskAC2RaiserIsTheAgentThatRaisedTheStory(t *testing.T) {
 func TestRiskAC2AndAC11ARaiserAndAssessmentsReadFromAReducedState(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
 	grantPrincipal(t, f, "agent:claude", kernel.Principal{Roles: []string{"intake"}})
-	r, err := f.NewStory("agent:claude", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "agent:claude", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}

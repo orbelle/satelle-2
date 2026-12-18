@@ -217,7 +217,7 @@ func (p *factoryPages) inbox(slug string, s *factory.State, id, principal string
 		if pr, ok := s.Authority[principal]; ok && pr.Person && factory.Confirms(pr) {
 			v.Confirm = &web.ConfirmForm{Action: web.ConfirmPath(slug, id), CSRF: b.CSRF}
 		} else {
-			v.ConfirmNote = "Confirming this story needs a person with role operator or orchestrator."
+			v.ConfirmNote = "Raising never queues a story; confirm does. Confirming this story needs a person with role orchestrator, operator or owner."
 		}
 	}
 	if r := it.Returned; r != nil {

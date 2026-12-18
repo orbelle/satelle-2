@@ -94,7 +94,10 @@ func TestStoryReviseAC4RefusedAtTheHubOncePlaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "placed story"})
-	if err != nil || r.Item.Station != "backlog" {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.ConfirmStory("bob", r.ID); err != nil || r.Item.Station != "backlog" {
 		t.Fatalf("not placed: %+v %v", r.Item, err)
 	}
 	code, rep := sendCommand(t, srv, "bob-token", Command{Op: factory.OpStoryRevise, Item: r.ID, Evidence: "late",
@@ -117,6 +120,9 @@ func gatedHub(t *testing.T) (*factory.Factory, *httptest.Server, func(factory.St
 		t.Helper()
 		r, err := f.NewStory("bob", st)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 			t.Fatal(err)
 		}
 		return r.ID

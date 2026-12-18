@@ -234,7 +234,7 @@ func TestPrincipalReaddKeepsOSUserAndDoneWritesBack(t *testing.T) {
 	c.expect(0, repo, "-actor", u.Username, "principal", "add", u.Username, "--kind", "person", "--roles", "owner,operator,intake")
 	file := filepath.Join(repo, "docs", "landed.md")
 	writeFile(t, file, "+++\ntitle = \"Landed work (in progress)\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nIt landed.\n")
-	id := strings.TrimSpace(c.expect(0, repo, "story", "new", file)) // no -actor: the OS user still maps
+	id := firstLine(c.expect(0, repo, "story", "new", file)) // no -actor: the OS user still maps
 	out := c.expect(0, repo, "story", "done", id, "--revision", "0b9cc07")
 	if strings.Contains(out, "warning") {
 		t.Fatalf("write-back warned: %s", out)
@@ -641,10 +641,10 @@ func TestStoryDoneWritesOnlyTheStoryFile(t *testing.T) {
 	repo, _, _ := appliedRepo(t, c)
 	a := filepath.Join(repo, "docs", "a.md")
 	writeFile(t, a, "+++\ntitle = \"First\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nA.\n")
-	idA := strings.TrimSpace(c.expect(0, repo, "story", "new", a))
+	idA := firstLine(c.expect(0, repo, "story", "new", a))
 	b := filepath.Join(repo, "docs", "b.md")
 	writeFile(t, b, "+++\ntitle = \"Second\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nB.\n")
-	idB := strings.TrimSpace(c.expect(0, repo, "story", "new", b))
+	idB := firstLine(c.expect(0, repo, "story", "new", b))
 	writeFile(t, a, mustRead(t, b)) // story B now occupies A's path
 	out := c.expect(0, repo, "story", "done", idA, "--revision", "0b9cc07")
 	if !strings.Contains(out, "warning") || !strings.Contains(out, "now holds story "+idB) {
@@ -656,7 +656,7 @@ func TestStoryDoneWritesOnlyTheStoryFile(t *testing.T) {
 
 	m := filepath.Join(repo, "docs", "m.md")
 	writeFile(t, m, "+++\ntitle = \"\"\"\nstate = \"sneaky\"\nmore\"\"\"\norigin = \"bootstrap\"\n+++\n\n## Intent\nM.\n")
-	idM := strings.TrimSpace(c.expect(0, repo, "story", "new", m))
+	idM := firstLine(c.expect(0, repo, "story", "new", m))
 	if out := c.expect(0, repo, "story", "done", idM, "--revision", "0b9cc07"); strings.Contains(out, "warning") {
 		t.Fatalf("multiline title: %s", out)
 	}
@@ -718,7 +718,8 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 			if strings.HasPrefix(tc.name, "mixed") {
 				// An ordinary story defaults to self and is placed on delivery.
 				story := writeTemp(t, "+++\ntitle = \"mixed\"\n+++\n")
-				id := strings.TrimSpace(c.satelle(nil, "story", "new", story))
+				id := firstLine(c.satelle(nil, "story", "new", story))
+				c.satelle(nil, "story", "confirm", id)
 				var fr frame.Frame
 				if err := json.Unmarshal([]byte(c.satelle(nil, "status", "--json")), &fr); err != nil {
 					t.Fatal(err)

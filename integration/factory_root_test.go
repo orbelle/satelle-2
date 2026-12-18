@@ -129,7 +129,7 @@ func TestAC5AWriteFromAMemberCheckoutActsOnTheResolvedFactoryAndAReadSeesIt(t *t
 	c := newCLI(t)
 	repo, _, _, _ := worktreeRepoWith(t, c, nil)
 	docs := memberBeside(t, c, repo)
-	id := strings.TrimSpace(c.expect(0, filepath.Join(docs, "guide"), "story", "new", writeTemp(t, "+++\ntitle = \"Raised from the member\"\nmember = \"docs\"\n+++\n")))
+	id := firstLine(c.expect(0, filepath.Join(docs, "guide"), "story", "new", writeTemp(t, "+++\ntitle = \"Raised from the member\"\nmember = \"docs\"\n+++\n")))
 	if !strings.HasPrefix(id, "sto_") {
 		t.Fatalf("story new from the member checkout: %q", id)
 	}

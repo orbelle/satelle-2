@@ -54,6 +54,9 @@ func (x *storyFilesFixture) raise(rel, title string, cancel bool) string {
 	if err != nil {
 		x.t.Fatal(err)
 	}
+	if _, err := x.f.ConfirmStory("bob", r.ID); err != nil {
+		x.t.Fatal(err)
+	}
 	p := filepath.Join(x.repo, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		x.t.Fatal(err)

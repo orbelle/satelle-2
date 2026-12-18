@@ -15,6 +15,9 @@ func TestAC3TheDriverTakesQueuedStoriesByPriorityThenAge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
 		return r.ID
 	}
 	lowOld := raise("low and oldest", factory.PriorityLow)
@@ -45,6 +48,9 @@ func TestAC2AC3TheDriverClaimsByTheHighestOfAStorysOwnAndItsTagsPriorityThenAge(
 		t.Helper()
 		r, err := f.NewStory("bob", factory.StoryFile{Title: title, Tags: tags, Body: "## Description\n" + title + "\n"})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 			t.Fatal(err)
 		}
 		return r.ID

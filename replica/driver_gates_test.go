@@ -64,6 +64,8 @@ func newGatedLedger(t *testing.T) *gatedLedger {
 	for _, title := range []string{"rebased", "conflicting"} {
 		r, err := f.NewStory("bob", factory.StoryFile{Title: title, Workflow: "gated"})
 		check(t, err)
+		_, err = f.ConfirmStory("bob", r.ID)
+		check(t, err)
 		ids = append(ids, r.ID)
 		claimed, err := f.Claim("agent", factory.Claim{Item: r.ID})
 		check(t, err)

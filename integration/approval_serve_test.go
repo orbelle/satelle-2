@@ -147,9 +147,7 @@ As an operator, I want %s, so that I can see it.
 1. Given a leased story, when I run status, then the holder is shown.
 2. Given a free story, when I run status, then no holder is shown.
 `, title, title))
-	out := x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file)
-	id, _, _ := strings.Cut(out, "\n")
-	return strings.TrimSpace(id)
+	return x.c.confirm(x.repo, x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
 }
 
 func TestApprovalAC8AC9AnAndonAnsweredApprovedOpensThePullRequest(t *testing.T) {

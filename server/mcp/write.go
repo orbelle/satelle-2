@@ -196,7 +196,7 @@ func CreateStory() Tool {
 		Title: "Create story",
 		Description: "Raise a story in a factory (story.new) as the principal your account is bound to there; needs scope satelle.write and role intake. " +
 			"sections maps each heading story_template returns to its text; a section may not hold a ## heading outside a fence or an unclosed fence. " +
-			"The kernel places the story and its start gate runs; the answer names id, state, station and any shape findings. Nothing links a replacement to the story it replaces: the owner cancels the old one with satelle story cancel OLD --superseded-by NEW.",
+			"Raising never queues a story: it waits unconfirmed in the inbox, and no driver claims it, until confirm_story (role orchestrator, operator or owner) confirms it; the answer names id, state, inbox state and any shape findings. Nothing links a replacement to the story it replaces: the owner cancels the old one with satelle story cancel OLD --superseded-by NEW.",
 		Write: true,
 		InputSchema: object(map[string]any{
 			"factory":  factoryArg,
@@ -318,8 +318,8 @@ func ConfirmStory() Tool {
 	return Tool{
 		Name:  "confirm_story",
 		Title: "Confirm story",
-		Description: "Confirm an unconfirmed story (story.confirm) as the principal your account is bound to there; needs scope satelle.write and role operator or orchestrator. " +
-			"A story raised by a principal whose only role is intake, or by an agent as an improvement, waits in the inbox unconfirmed and no driver claims it until it is confirmed; the ledger records who confirmed it and the kernel queues it. " +
+		Description: "Confirm an unconfirmed story (story.confirm) as the principal your account is bound to there; needs scope satelle.write and role orchestrator, operator or owner. " +
+			"Raising never queues a story: every raised story, whoever raised it, waits in the inbox unconfirmed and no driver claims it until it is confirmed; confirm does: the ledger records who confirmed it, who raised it and when, and the kernel submits it to its start gates and queues it. The raiser may confirm their own story. " +
 			"Its acceptance is frozen once it is placed. The answer names id, revision, state, inbox state, station and any findings.",
 		Write: true,
 		InputSchema: object(map[string]any{

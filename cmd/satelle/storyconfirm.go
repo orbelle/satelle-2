@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const storyConfirmUse = "usage: satelle story confirm ITEM (role operator or orchestrator, outside a lease)"
+const storyConfirmUse = "usage: satelle story confirm ITEM (role orchestrator, operator or owner, outside a lease)"
 
 func storyConfirm(ctx context.Context, args []string, g globals) error {
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
@@ -16,7 +16,7 @@ func storyConfirm(ctx context.Context, args []string, g globals) error {
 	}
 	item := args[0]
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(errors.New("story confirm runs outside a lease (role operator or orchestrator); SATELLE_ITEM is set, so this session works an item, and a session does not schedule work"))
+		return refused(errors.New("story confirm runs outside a lease (role orchestrator, operator or owner); SATELLE_ITEM is set, so this session works an item, and a session does not schedule work"))
 	}
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {

@@ -95,6 +95,8 @@ func Build(t testing.TB, dir string) Fixture {
 		t.Helper()
 		r, err := f.NewStory("bob", st)
 		must(err)
+		_, err = f.ConfirmStory("bob", r.ID)
+		must(err)
 		return r.ID
 	}
 	approved := func(title, rev string) string {
@@ -232,6 +234,8 @@ func Extend(t testing.TB, x *Fixture) {
 	present := func(title string) (string, uint64) {
 		t.Helper()
 		r, err := f.NewStory("bob", factory.StoryFile{Title: title, Workflow: "checked", Category: "feature", Tags: []string{"checked"}, Body: "## Intent\nc\n"})
+		must(err)
+		_, err = f.ConfirmStory("bob", r.ID)
 		must(err)
 		it, err := f.Claim("dev", factory.Claim{Item: r.ID})
 		must(err)

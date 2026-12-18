@@ -36,6 +36,7 @@ func TestLateExitOfAnOldLaunchLeavesTheNextLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmed(t, f, st.ID)
 	first, err := f.Claim("bob", factory.Claim{Item: st.ID, Interactive: true})
 	if err != nil {
 		t.Fatal(err)

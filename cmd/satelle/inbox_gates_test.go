@@ -146,10 +146,16 @@ func TestStoryNewAC1RunsTheFieldsOnlyStartGatesAtPlacement(t *testing.T) {
 	gatedStory(t, filepath.Join(repo, "stories/ready.md"), "title = \"ready story\"\nworkflow = \"delivery\"\n", "ready to start")
 	gatedStory(t, filepath.Join(repo, "stories/draft.md"), "title = \"draft story\"\nworkflow = \"delivery\"\n", "a draft")
 	passed := submit(t, g, filepath.Join(repo, "stories/ready.md"))
+	if _, err := confirmCommand(t, f, "bob", passed); err != nil {
+		t.Fatal(err)
+	}
 	if it := stationOf(t, f, passed); it.Station != "code" {
 		t.Fatalf("a story passing its start gates did not move past backlog: %+v", it)
 	}
 	rejected := submit(t, g, filepath.Join(repo, "stories/draft.md"))
+	if _, err := confirmCommand(t, f, "bob", rejected); err != nil {
+		t.Fatal(err)
+	}
 	if it := stationOf(t, f, rejected); it.InboxState() != factory.InboxReturned {
 		t.Fatalf("a story failing its start gates in enforce was not returned to the inbox: %+v", it)
 	}
@@ -163,6 +169,7 @@ func TestUnparkAC2RunsTheStartGatesOnTheCurrentRevision(t *testing.T) {
 	path := filepath.Join(repo, "stories/parked.md")
 	gatedStory(t, path, "title = \"parked story\"\nworkflow = \"delivery\"\n", "a draft")
 	id := submit(t, g, "--park", path)
+	confirmed(t, f, id)
 	if it := stationOf(t, f, id); !it.ParkedInInbox() {
 		t.Fatalf("not parked: %+v", it)
 	}
@@ -190,6 +197,7 @@ func TestStoryReviseAC3PlacesAndRunsTheStartGates(t *testing.T) {
 	path := filepath.Join(repo, "stories/waiting.md")
 	gatedStory(t, path, "title = \"waiting story\"\n", "a draft")
 	id := submit(t, g, path)
+	confirmed(t, f, id)
 	apply()
 	if it := stationOf(t, f, id); !it.InInbox() || it.ParkedInInbox() {
 		t.Fatalf("not waiting unparked in the inbox: %+v", it)

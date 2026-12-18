@@ -404,7 +404,7 @@ As an operator, I want %s, so that I can see it.
 1. Given a leased story, when I run status, then the holder is shown.
 2. Given a free story, when I run status, then no holder is shown.
 `, title, title))
-	id := strings.TrimSpace(x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
+	id := x.c.confirm(x.repo, x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
 	if behaviour != "" {
 		writeFile(t, filepath.Join(x.agentDir, "behaviour-"+id), behaviour)
 	}

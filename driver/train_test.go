@@ -63,6 +63,9 @@ func trainAtCheckOf(t *testing.T, edit func(*kernel.Process)) (*factory.Factory,
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	it, err := f.Claim("dev", factory.Claim{Item: id})
 	if err != nil {
@@ -184,6 +187,9 @@ func TestTrainPicksOnlyFromTheNamedWorkflow(t *testing.T) {
 		for _, src := range []struct{ member, workflow string }{{"self", "delivery"}, {"lib", tc.sources[len(tc.sources)-1]}} {
 			r, err := f.NewStory("bob", factory.StoryFile{Title: src.member + " on " + src.workflow, Member: src.member, Workflow: src.workflow, Body: "## Intent\nx\n"})
 			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 				t.Fatal(err)
 			}
 			it, err := f.Claim("dev", factory.Claim{Item: r.ID})

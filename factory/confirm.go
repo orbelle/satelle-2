@@ -37,11 +37,10 @@ func (s *State) raisedUnconfirmed(actor string, st StoryFile) bool {
 	if st.FollowUpOf != "" {
 		return true
 	}
-	p, declared := s.Authority[actor]
-	if st.Origin == OriginImprovement {
-		return !declared || !p.Person || !Confirms(p)
+	if _, declared := s.Authority[actor]; declared {
+		return true
 	}
-	return declared && !Confirms(p)
+	return st.Origin == OriginImprovement
 }
 
 func (s *State) requireConfirmer(actor string, now int64) error {
@@ -72,7 +71,7 @@ func (f *Factory) ConfirmStory(actor, id string) (Result, error) {
 		case it.Finished() != "":
 			return fmt.Errorf("story %s is %s: there is nothing to confirm", id, it.Finished())
 		case it.Unconfirmed == nil:
-			return fmt.Errorf("story %s is already confirmed: it was confirmed when it was raised or by an earlier story confirm", id)
+			return fmt.Errorf("story %s is already confirmed", id)
 		}
 		raised := *it.Unconfirmed
 		it.Unconfirmed = nil

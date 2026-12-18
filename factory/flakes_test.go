@@ -29,7 +29,7 @@ func TestAC1AC4AFlakePassSpendsNoRoundAndIsCountedMostFrequentFirst(t *testing.T
 		{flake("m/auth", "TestStoreContract/postgres/refresh_concurrent"), flake("m/gate", "TestTimeoutAndQueue")},
 		{flake("m/gate", "TestTimeoutAndQueue")},
 	} {
-		story, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("story %d", i)})
+		story, err := raiseConfirmed(f, "bob", StoryFile{Title: fmt.Sprintf("story %d", i)})
 		if err != nil {
 			t.Fatal(err)
 		}

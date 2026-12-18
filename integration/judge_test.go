@@ -159,6 +159,7 @@ Record it
 ## Exclusions
 Do not publish
 `, "story", "new", "-"))
+	c.confirm(repo, id)
 	f, err := factory.Open(filepath.Join(project, "runtime"))
 	if err != nil {
 		t.Fatal(err)

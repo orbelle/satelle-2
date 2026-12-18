@@ -40,6 +40,9 @@ func raiseFiles(t *testing.T, data string, files ...factory.StoryFile) []string 
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
 		ids = append(ids, r.ID)
 	}
 	return ids
@@ -232,7 +235,13 @@ func TestCachedVerifiedSnapshotAC8(t *testing.T) {
 	if view.Loads() != loads {
 		t.Errorf("AC8: steady-state reads read state.json %d times", view.Loads()-loads)
 	}
-	raise(t, data, "written by this server's process")
+	f, err := factory.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.NewStory("bob", factory.StoryFile{Title: "written by this server's process"}); err != nil {
+		t.Fatal(err)
+	}
 	after := e.listJSON("", bobS)
 	if view.Loads() != loads || view.Own() != own+1 || after.Total != before.Total+1 || after.Seq <= before.Seq {
 		t.Errorf("AC8: an own write was not taken from its appended events (loads %d, own %d, total %d after %d)",

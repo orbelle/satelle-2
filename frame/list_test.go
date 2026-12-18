@@ -72,6 +72,9 @@ func raiseStory(t *testing.T, f *factory.Factory, actor string, st factory.Story
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory(actor, r.ID); err != nil {
+		t.Fatal(err)
+	}
 	return r.ID
 }
 

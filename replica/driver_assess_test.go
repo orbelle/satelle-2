@@ -41,6 +41,8 @@ func newAssessedLedger(t *testing.T) *drivenLedger {
 	check(t, err)
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "assessed", Workflow: "assessed"})
 	check(t, err)
+	_, err = f.ConfirmStory("bob", r.ID)
+	check(t, err)
 	x.id = r.ID
 	if it := x.item(t); !it.AwaitsAssessment() {
 		t.Fatalf("the story does not await its assessment: %+v", it)

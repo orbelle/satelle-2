@@ -20,6 +20,7 @@ func TestStoryNewAC2ParkListsInTheInboxAndUnparkPlaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strings.TrimSpace(out)
+	confirmed(t, f, id)
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +60,7 @@ func TestStoryReviseAC3AC5FromTheCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := strings.TrimSpace(out)
+	confirmed(t, f, id)
 	data, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(data), id) {
 		t.Fatalf("id not written back: %s %v", data, err)

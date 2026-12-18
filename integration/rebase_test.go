@@ -134,6 +134,9 @@ func (x *rebaseFixture) codedWith(title string, files map[string]string, actor s
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := x.f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	claimed, err := x.f.Claim(actor, factory.Claim{Item: id, Interactive: interactive})
 	if err != nil {

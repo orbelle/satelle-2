@@ -72,7 +72,7 @@ func newReconcileFixtureOn(t *testing.T, v1 kernel.Process, checks ...string) *r
 		t.Fatal(err)
 	}
 	x.apply(x.v1, polV1)
-	r, err := x.f.NewStory("bob", StoryFile{Title: "reconcile me"})
+	r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "reconcile me"})
 	if err != nil {
 		t.Fatal(err)
 	}

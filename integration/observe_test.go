@@ -26,7 +26,7 @@ func TestObserveFieldsAtIntakeAndClassify(t *testing.T) {
 	}
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
-	early := strings.TrimSpace(c.run(repo, true, "+++\ntitle='early'\n+++\n## Intent\nOK\n", "story", "new", "-"))
+	early := c.confirm(repo, c.run(repo, true, "+++\ntitle='early'\n+++\n## Intent\nOK\n", "story", "new", "-"))
 	writeFile(t, filepath.Join(repo, ".satelle", "workflows", "shape.toml"), `name="shape"
 kind="story"
 prefix="sto"
@@ -41,7 +41,8 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 `)
 	rev := commit(t, repo, "shape")
 	c.expect(0, repo, "policy", "apply", rev)
-	valid := strings.TrimSpace(c.run(repo, true, "+++\ntitle='valid'\n+++\n## Intent\nOK\n", "story", "new", "-"))
+	valid := c.confirm(repo, c.run(repo, true, "+++\ntitle='valid'\n+++\n## Intent\nOK\n", "story", "new", "-"))
+	id := strings.TrimSpace(c.run(repo, true, "+++\ntitle='no intent'\n+++\n", "story", "new", "-"))
 	lockPath, err := gate.LockPath()
 	if err != nil {
 		t.Fatal(err)
@@ -59,14 +60,11 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), gate.QueueWait/2)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.bin, "story", "new", "-")
+	cmd := exec.CommandContext(ctx, c.bin, "story", "confirm", id)
 	cmd.Dir = repo
-	cmd.Stdin = strings.NewReader("+++\ntitle='no intent'\n+++\n")
-	out, err := cmd.Output()
-	if err != nil {
+	if _, err := cmd.Output(); err != nil {
 		t.Fatalf("intake under suite contention: %v (%v)", err, ctx.Err())
 	}
-	id := strings.TrimSpace(string(out))
 	var fr frame.Frame
 	if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil {
 		t.Fatal(err)

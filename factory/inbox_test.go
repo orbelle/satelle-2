@@ -54,9 +54,9 @@ func grantPrincipal(t *testing.T, f *Factory, name string, p kernel.Principal) {
 	}
 }
 
-func TestInboxAC1StoryNewPlacesInTheSameTransactionWithCriteria(t *testing.T) {
+func TestInboxAC1StoryConfirmPlacesInTheSameTransactionWithCriteria(t *testing.T) {
 	f := inboxLedger(t)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +66,8 @@ func TestInboxAC1StoryNewPlacesInTheSameTransactionWithCriteria(t *testing.T) {
 		t.Fatalf("not placed with criteria: %+v", it)
 	}
 	n := len(s.Events)
-	if s.Events[n-2].Operation != "story.new" || s.Events[n-1].Operation != "item.place" {
-		t.Fatalf("story.new and item.place are not one transaction: %s, %s", s.Events[n-2].Operation, s.Events[n-1].Operation)
+	if s.Events[n-2].Operation != OpStoryConfirm || s.Events[n-1].Operation != "item.place" {
+		t.Fatalf("story.confirm and item.place are not one transaction: %s, %s", s.Events[n-2].Operation, s.Events[n-1].Operation)
 	}
 	var placed struct {
 		Criteria []map[string]string `json:"criteria"`
@@ -82,7 +82,7 @@ func TestInboxAC2ParkedAtSubmissionWaitsUnplacedAndUnparkPlaces(t *testing.T) {
 	f := inboxLedger(t)
 	st := inboxStory(t, "Given a, when b, then c.")
 	st.Park = true
-	r, err := f.NewStory("bob", st)
+	r, err := raiseConfirmed(f, "bob", st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestInboxAC3ReviseRecordsTheRevisionAndPlaces(t *testing.T) {
 	f := inboxLedger(t)
 	first := inboxStory(t, "Given a, when b, then c.")
 	first.Park = true
-	r, err := f.NewStory("bob", first)
+	r, err := raiseConfirmed(f, "bob", first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestInboxAC3ReviseRecordsTheRevisionAndPlaces(t *testing.T) {
 		t.Fatalf("fields not revised: %+v", it.Fields)
 	}
 	f2 := ownedLedger(t)
-	waiting, err := f2.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	waiting, err := raiseConfirmed(f2, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestInboxAC3ReviseRecordsTheRevisionAndPlaces(t *testing.T) {
 	f3 := ownedLedger(t)
 	stray := inboxStory(t, "Given a, when b, then c.")
 	stray.Member = "gone"
-	lost, err := f3.NewStory("bob", stray)
+	lost, err := raiseConfirmed(f3, "bob", stray)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestInboxAC3ReviseRecordsTheRevisionAndPlaces(t *testing.T) {
 
 func TestInboxAC4RevisingAPlacedStoryIsRefusedAndRecordsNothing(t *testing.T) {
 	f := inboxLedger(t)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,11 +217,11 @@ func TestInboxAC5ReviseRefusesAgentsAndAnotherStorysContent(t *testing.T) {
 	grantPrincipal(t, f, "driver", kernel.Principal{Roles: []string{DriverRole, IntakeRole}})
 	grantPrincipal(t, f, "reader", kernel.Principal{Roles: []string{"reviewer"}, Person: true})
 	grantPrincipal(t, f, "ops", kernel.Principal{Roles: []string{"operator"}, Person: true})
-	a, err := f.NewStory("bob", func() StoryFile { p := inboxStory(t, "Given a, when b, then c."); p.Park = true; return p }())
+	a, err := raiseConfirmed(f, "bob", func() StoryFile { p := inboxStory(t, "Given a, when b, then c."); p.Park = true; return p }())
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := f.NewStory("bob", func() StoryFile { p := inboxStory(t, "Given x, when y, then z."); p.Park = true; return p }())
+	b, err := raiseConfirmed(f, "bob", func() StoryFile { p := inboxStory(t, "Given x, when y, then z."); p.Park = true; return p }())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,28 +247,28 @@ func TestInboxAC5ReviseRefusesAgentsAndAnotherStorysContent(t *testing.T) {
 
 func TestInboxAC6StoryNewOfAnInboxStorysFileNamesRevise(t *testing.T) {
 	f := inboxLedger(t)
-	parked, err := f.NewStory("bob", func() StoryFile { p := inboxStory(t, "Given a, when b, then c."); p.Park = true; return p }())
+	parked, err := raiseConfirmed(f, "bob", func() StoryFile { p := inboxStory(t, "Given a, when b, then c."); p.Park = true; return p }())
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := inboxStory(t, "Given a, when b, then d.")
 	again.ID = parked.ID
-	if _, err := f.NewStory("bob", again); err == nil || !strings.Contains(err.Error(), parked.ID) || !strings.Contains(err.Error(), "satelle story revise FILE") {
+	if _, err := raiseConfirmed(f, "bob", again); err == nil || !strings.Contains(err.Error(), parked.ID) || !strings.Contains(err.Error(), "satelle story revise FILE") {
 		t.Fatalf("inbox duplicate: %v", err)
 	}
-	placed, err := f.NewStory("bob", inboxStory(t, "Given x, when y, then z."))
+	placed, err := raiseConfirmed(f, "bob", inboxStory(t, "Given x, when y, then z."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	again.ID = placed.ID
-	if _, err := f.NewStory("bob", again); err == nil || !strings.Contains(err.Error(), placed.ID) || strings.Contains(err.Error(), "story revise") {
+	if _, err := raiseConfirmed(f, "bob", again); err == nil || !strings.Contains(err.Error(), placed.ID) || strings.Contains(err.Error(), "story revise") {
 		t.Fatalf("placed duplicate: %v", err)
 	}
 }
 
 func TestInboxAC7CitationsResolveToThePlacedText(t *testing.T) {
 	f := inboxLedger(t)
-	r, err := f.NewStory("bob", func() StoryFile {
+	r, err := raiseConfirmed(f, "bob", func() StoryFile {
 		p := inboxStory(t, "Given a, when b, then rev1.", "Given c, when d, then rev1.")
 		p.Park = true
 		return p

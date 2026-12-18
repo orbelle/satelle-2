@@ -83,7 +83,7 @@ func (x *transitions) state() *State {
 
 func (x *transitions) story(title string) string {
 	x.t.Helper()
-	r, err := x.f.NewStory("bob", StoryFile{Title: title})
+	r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: title})
 	if err != nil {
 		x.t.Fatal(err)
 	}

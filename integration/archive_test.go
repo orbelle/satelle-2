@@ -18,10 +18,10 @@ func TestStoryArchiveAndExportThroughTheCLI(t *testing.T) {
 	repo, _, _ := appliedRepo(t, c)
 	landed := filepath.Join(repo, ".satelle", "stories", "landed.md")
 	writeFile(t, landed, "+++\ntitle = \"Landed\"\norigin = \"bootstrap\"\nstate = \"done\"\nrevision = \"abc1234\"\n+++\n## Intent\nShipped.\n")
-	done := strings.TrimSpace(c.expect(0, repo, "story", "new", landed))
+	done := firstLine(c.expect(0, repo, "story", "new", landed))
 	open := filepath.Join(repo, ".satelle", "stories", "open.md")
 	writeFile(t, open, "+++\ntitle = \"Open\"\n+++\n## Intent\nStill to do.\n")
-	active := strings.TrimSpace(c.expect(0, repo, "story", "new", open))
+	active := firstLine(c.expect(0, repo, "story", "new", open))
 
 	if out := c.expect(0, repo, "doctor"); !strings.Contains(out, "advisory: 1 done or cancelled stories' files") || !strings.Contains(out, "satelle story archive") {
 		t.Fatalf("AC7: doctor: %s", out)

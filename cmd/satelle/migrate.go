@@ -216,6 +216,6 @@ func carryStories(f *replica.Store, actor string, s *factory.State, p *migrate.R
 		raised++
 		fmt.Printf("raised 1.x story %s (status %s) as %s, unconfirmed in the inbox: %s\n", st.ID, dash(st.Status), out[0].ID, st.History)
 	}
-	fmt.Printf("raised %d, %d already carried, %d not carried; satelle story confirm ID (role operator or orchestrator) queues each raised story\n", raised, already, skipped)
+	fmt.Printf("raised %d, %d already carried, %d not carried; satelle story confirm ID (role orchestrator, operator or owner) queues each raised story\n", raised, already, skipped)
 	return nil
 }

@@ -149,6 +149,15 @@ func (a actor) raise(form url.Values) (string, string) {
 	return m[1], body
 }
 
+func (a actor) confirm(id string) string {
+	a.e.t.Helper()
+	status, body := a.send(confirmPath(id), "", nil)
+	if status != 303 {
+		a.e.t.Fatalf("confirm %s: %d\n%s", id, status, body)
+	}
+	return body
+}
+
 func TestNewStoryFormShowsTheShapeAndRaisesAsOrdinaryTextAC1(t *testing.T) {
 	data := actionVolume(t, twoMembers())
 	e := newEnv(t, data, nil)
@@ -189,10 +198,17 @@ func TestNewStoryFormShowsTheShapeAndRaisesAsOrdinaryTextAC1(t *testing.T) {
 		t.Errorf("AC1: body is not the composed sections:\n%q\nwant\n%q", it.Fields["body"], want)
 	}
 	for _, line := range []string{"<tr><th>Id</th><td><a href=\"" + storiesPath + "/" + id + "\">" + id + "</a></td></tr>",
-		"<tr><th>State</th><td>" + stateOf(t, s, id) + "</td></tr>", "<tr><th>Station</th><td>code</td></tr>", "No shape findings."} {
+		"<tr><th>State</th><td>" + stateOf(t, s, id) + "</td></tr>"} {
 		if !strings.Contains(result, line) {
 			t.Errorf("AC1: the result page lacks %q:\n%s", line, result)
 		}
+	}
+	if !it.AwaitsConfirmation() || it.Station != "" {
+		t.Errorf("AC1: a raised story is not waiting unconfirmed: %+v", it)
+	}
+	bobS.confirm(id)
+	if it := snapshot(t, data).Items[id]; it.Station != "code" {
+		t.Errorf("AC1: the confirmed story is not placed: %+v", it)
 	}
 }
 
@@ -306,17 +322,16 @@ func TestStartGateRunsAtTheHubAC5(t *testing.T) {
 	data := actionVolume(t, twoMembers())
 	e := newEnv(t, data, nil)
 	bobS := actor{e, e.session(bob)}
-	good, body := bobS.raise(storyForm("Complete story", "satelle-2", goodSections()))
+	good, _ := bobS.raise(storyForm("Complete story", "satelle-2", goodSections()))
+	bobS.confirm(good)
 	s := snapshot(t, data)
-	if it := s.Items[good]; it.Station != "code" || it.Done || !strings.Contains(body, "No shape findings.") {
-		t.Errorf("AC5: a complete story is not placed without findings: %+v\n%s", it, body)
+	if it := s.Items[good]; it.Station != "code" || it.Done || it.Returned != nil {
+		t.Errorf("AC5: a complete story is not placed without findings: %+v", it)
 	}
 	missing := goodSections()
 	delete(missing, "Acceptance criteria")
-	held, body := bobS.raise(storyForm("Missing criteria", "satelle-2", missing))
-	if !strings.Contains(body, "<h2>Shape findings</h2>\n<ul class=\"findings\">") || !strings.Contains(strings.ToLower(body), "acceptance-criteria") {
-		t.Errorf("AC5: the empty required section's finding is not shown:\n%s", body)
-	}
+	held, _ := bobS.raise(storyForm("Missing criteria", "satelle-2", missing))
+	bobS.confirm(held)
 	s = snapshot(t, data)
 	flagged := false
 	for _, ev := range s.Events {
@@ -519,6 +534,7 @@ func TestItemPageOffersNoMovingControlAC10(t *testing.T) {
 	e := newEnv(t, data, nil)
 	bobS := actor{e, e.session(bob)}
 	id, _ := bobS.raise(storyForm("No controls", "satelle-2", goodSections()))
+	bobS.confirm(id)
 	_, page := e.get(itemPath(id), nil, bobS.session)
 	_, main, _ := strings.Cut(page, "<main")
 	main, _, _ = strings.Cut(main, "</main>")

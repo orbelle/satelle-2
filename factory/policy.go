@@ -650,7 +650,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				continue
 			}
 			if it.Unconfirmed != nil {
-				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed: satelle story confirm " + id + " (role operator or orchestrator)"})
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed: satelle story confirm " + id + " (role orchestrator, operator or owner)"})
 				continue
 			}
 			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Category, it.Workflow)

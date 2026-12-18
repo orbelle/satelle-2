@@ -11,7 +11,7 @@ import (
 func TestAFollowUpNamesItsParentAndItsParentsStateAC3(t *testing.T) {
 	f, _ := listFactory(t)
 	parent := raiseStory(t, f, "bob", factory.StoryFile{Title: "the parent"})
-	child := raiseStory(t, f, "bob", factory.StoryFile{Title: "the follow-up", FollowUpOf: parent})
+	child := raiseFollowUp(t, f, parent)
 	x := &Index{}
 	x.Sync(snapshot(t, f), time.Now())
 	rowOf := func() Row {
@@ -56,7 +56,7 @@ func TestAFollowUpNamesItsParentAndItsParentsStateAC3(t *testing.T) {
 func TestAFollowUpRowFollowsItsParentsLeaseExpiryAC3(t *testing.T) {
 	f, _ := listFactory(t)
 	parent := raiseStory(t, f, "bob", factory.StoryFile{Title: "the parent"})
-	child := raiseStory(t, f, "bob", factory.StoryFile{Title: "the follow-up", FollowUpOf: parent})
+	child := raiseFollowUp(t, f, parent)
 	if _, err := f.Claim("dave", factory.Claim{Item: parent, Interactive: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,4 +82,13 @@ func TestAFollowUpRowFollowsItsParentsLeaseExpiryAC3(t *testing.T) {
 	if got := parentState(until.Add(time.Second)); got != Queued {
 		t.Fatalf("AC3: after the parent's lease expired the row names it %q, want %s", got, Queued)
 	}
+}
+
+func raiseFollowUp(t *testing.T, f *factory.Factory, parent string) string {
+	t.Helper()
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "the follow-up", FollowUpOf: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
 }

@@ -30,6 +30,8 @@ func TestTransitionsAC8ALocalFileHubAppliesTheSameRulesToEveryCommand(t *testing
 	raise := func(title string) string {
 		r, err := store.NewStory("bob", factory.StoryFile{Title: title})
 		check(t, err)
+		r, err = store.ConfirmStory("bob", r.ID)
+		check(t, err)
 		return r.ID
 	}
 	item := func(id string) *factory.Item {

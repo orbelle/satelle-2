@@ -64,6 +64,12 @@ func (e *env) create(token string, args map[string]any) map[string]any {
 	return e.ok(token, "create_story", args)
 }
 
+func (e *env) confirmed(token string, args map[string]any) map[string]any {
+	e.t.Helper()
+	raised := e.create(token, args)
+	return e.ok(token, "confirm_story", map[string]any{"factory": readFactory, "id": raised["id"]})
+}
+
 func (e *env) refusedCreate(t *testing.T, data, token string, args map[string]any, want string) {
 	t.Helper()
 	before := snapshot(t, data).Sequence
@@ -209,7 +215,7 @@ func TestMCPCreateStoryMemberRulesAC3(t *testing.T) {
 func TestMCPCreateStoryRunsTheStartGateAC4(t *testing.T) {
 	e, data := writeEnv(t, twoMembers())
 	token := e.writeToken(bob.Subject)
-	good := e.create(token, createArgs("Complete", "satelle-2", goodSections()))
+	good := e.confirmed(token, createArgs("Complete", "satelle-2", goodSections()))
 	s := snapshot(t, data)
 	id := good["id"].(string)
 	if good["station"] != "code" || good["state"] != stateOf(t, s, id) || len(good["findings"].([]any)) != 0 || s.Items[id].Station != "code" {
@@ -217,7 +223,7 @@ func TestMCPCreateStoryRunsTheStartGateAC4(t *testing.T) {
 	}
 	missing := goodSections()
 	delete(missing, "Acceptance criteria")
-	held := e.create(token, createArgs("Missing criteria", "satelle-2", missing))
+	held := e.confirmed(token, createArgs("Missing criteria", "satelle-2", missing))
 	findings, _ := json.Marshal(held["findings"])
 	if len(held["findings"].([]any)) == 0 || !strings.Contains(strings.ToLower(string(findings)), "acceptance-criteria") || held["station"] == "" {
 		t.Errorf("AC4: the empty required section's finding is not named: %v", held)

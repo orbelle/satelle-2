@@ -188,7 +188,7 @@ func TestAC3AnchorsCarryTheRunningTotalPerOperation(t *testing.T) {
 		}
 		story := func(title string) {
 			t.Helper()
-			if _, err := f.NewStory("bob", StoryFile{Title: title}); err != nil {
+			if _, err := raiseConfirmed(f, "bob", StoryFile{Title: title}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -232,7 +232,7 @@ func TestAC8AnAnchorAfterOneWithoutTotalsCountsFromTheFirstLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Add(16 * time.Minute)
-	if _, err := f.NewStory("bob", StoryFile{Title: "anchor"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "anchor"}); err != nil {
 		t.Fatal(err)
 	}
 	a := anchors(t, mustState(t, f))
@@ -258,7 +258,7 @@ func TestAC3AReplicaCountsSessionsFromTheChainAndTheLatestAnchor(t *testing.T) {
 	}
 	seen("new-1")
 	seen("new-2")
-	if _, err := f.NewStory("bob", StoryFile{Title: "anchors"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "anchors"}); err != nil {
 		t.Fatal(err)
 	}
 	hub := mustState(t, f)
@@ -280,7 +280,7 @@ func TestAC3AReplicaCountsSessionsFromTheChainAndTheLatestAnchor(t *testing.T) {
 		t.Fatalf("replica %d sessions before the next anchor, want 3 (the count at the latest anchor)", n)
 	}
 	clock.Add(16 * time.Minute)
-	if _, err := f.NewStory("bob", StoryFile{Title: "next anchor"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "next anchor"}); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := Reduce(mustState(t, f)).SessionsRecorded(); n != 4 {
@@ -302,7 +302,7 @@ func leasedLedger(t *testing.T, store string) (*Factory, string) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(flow), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("bob", StoryFile{Title: "leased"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "leased"})
 	check(t, err)
 	if _, err := f.Claim("claude", Claim{Item: r.ID}); err != nil {
 		t.Fatal(err)

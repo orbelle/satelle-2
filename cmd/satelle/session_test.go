@@ -118,6 +118,13 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 		}
 		s, _ := f.Snapshot()
 		ids = append(ids, s.Stories()[len(s.Stories())-1].ID)
+		t.Setenv("SATELLE_ITEM", "")
+		if _, err := stdout(t, func() error { return storyCommand(context.Background(), []string{"confirm", ids[len(ids)-1]}, g) }); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastActor(t, f, factory.OpStoryConfirm); got != "orc/agent" {
+			t.Fatalf("story confirm recorded by %s", got)
+		}
 	}
 	for _, step := range []struct {
 		name, op string

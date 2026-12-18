@@ -52,7 +52,7 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='fixture'\n+++\n", "story", "new", "-"))
+	id := c.confirm(root, c.run(root, true, "+++\ntitle='fixture'\n+++\n", "story", "new", "-"))
 	if _, err := f.Do("agent", factory.Command{ID: id, Op: "gate.result", Evidence: "pass"}); err == nil {
 		t.Fatal("accepted an agent result")
 	}
@@ -187,7 +187,7 @@ end={terminal=true}
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='fixture'\nmember='app'\n+++\n", "story", "new", "-"))
+	id := c.confirm(root, c.run(root, true, "+++\ntitle='fixture'\nmember='app'\n+++\n", "story", "new", "-"))
 	writeFile(t, filepath.Join(member, "start"), "start")
 	base := commit(t, member, "not ready")
 	run := func(rev, cause string) *factory.Item {
@@ -273,7 +273,7 @@ end={terminal=true}
 	}
 
 	// An isolated SATELLE_GATE_LOCK runs gate.Run without waiting for outerLock.
-	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='isolated'\n+++\n", "story", "new", "-"))
+	id := c.confirm(root, c.run(root, true, "+++\ntitle='isolated'\n+++\n", "story", "new", "-"))
 	results, err := gate.Run(t.Context(), f, root, id, base, rev)
 	if err != nil || len(results) != 1 || results[0].Result != "pass" {
 		t.Fatalf("isolated gate.Run under held host lock: %+v %v", results, err)
@@ -285,7 +285,7 @@ end={terminal=true}
 	gate.QueueWait = 60 * time.Millisecond
 	t.Cleanup(func() { gate.QueueWait = prev })
 
-	waiting := strings.TrimSpace(c.run(root, true, "+++\ntitle='queued'\n+++\n", "story", "new", "-"))
+	waiting := c.confirm(root, c.run(root, true, "+++\ntitle='queued'\n+++\n", "story", "new", "-"))
 	start := time.Now()
 	results, err = gate.Run(t.Context(), f, root, waiting, base, rev)
 	elapsed := time.Since(start)

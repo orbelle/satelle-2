@@ -134,7 +134,7 @@ func TestARecoveringReviewersVerdictRecordsRecovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "reviewed"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "reviewed"})
 	if err != nil {
 		t.Fatal(err)
 	}

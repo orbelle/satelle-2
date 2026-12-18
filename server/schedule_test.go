@@ -56,7 +56,7 @@ func scheduleArgs(id, why string) map[string]any {
 func TestMCPParkAndUnparkRecordWhatTheCommandLineRecordsAC2(t *testing.T) {
 	e, data := inboxEnv(t)
 	pair := e.grantFor(bob, writeScope, readFactory)
-	id := e.create(pair.AccessToken, createArgs("Placed then parked", "satelle-2", goodSections()))["id"].(string)
+	id := e.confirmed(pair.AccessToken, createArgs("Placed then parked", "satelle-2", goodSections()))["id"].(string)
 	if it := snapshot(t, data).Items[id]; it.Station != "code" {
 		t.Fatalf("AC2: the story is not placed: %+v", it)
 	}
@@ -99,7 +99,7 @@ func TestMCPParkAndUnparkRecordWhatTheCommandLineRecordsAC2(t *testing.T) {
 func TestMCPParkAndUnparkInTheInboxAC2(t *testing.T) {
 	e, data := inboxEnv(t)
 	token := e.writeToken(bob.Subject)
-	id := e.create(token, createArgs("Returned then parked", "satelle-2", missingCriteria()))["id"].(string)
+	id := e.confirmed(token, createArgs("Returned then parked", "satelle-2", missingCriteria()))["id"].(string)
 	out := e.ok(token, "park_story", scheduleArgs(id, "not yet"))
 	if it := snapshot(t, data).Items[id]; !it.ParkedInInbox() || out["inbox"] != factory.Parked {
 		t.Fatalf("AC2: parking in the inbox: %+v %v", it, out)
@@ -274,7 +274,7 @@ func TestMCPGuideSaysTagsGroupStoriesAndNamesTheThreeToolsAC5(t *testing.T) {
 func TestMCPParkUnderALiveLeaseAnswersAsTheCommandLineAC6(t *testing.T) {
 	e, data := inboxEnv(t)
 	token := e.writeToken(bob.Subject)
-	id := e.create(token, createArgs("Leased", "satelle-2", goodSections()))["id"].(string)
+	id := e.confirmed(token, createArgs("Leased", "satelle-2", goodSections()))["id"].(string)
 	lease(t, data, id, "claude")
 	f, err := factory.Open(data)
 	if err != nil {

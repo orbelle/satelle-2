@@ -41,7 +41,11 @@ func raise(t *testing.T, data string, titles ...string) {
 		t.Fatal(err)
 	}
 	for _, title := range titles {
-		if _, err := f.NewStory("bob", factory.StoryFile{Title: title}); err != nil {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

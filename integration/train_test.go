@@ -175,6 +175,9 @@ func (x *trainFixture) approveOn(f *factory.Factory, workflow, title string, fil
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	claimed, err := f.Claim("dev", factory.Claim{Item: id})
 	if err != nil {

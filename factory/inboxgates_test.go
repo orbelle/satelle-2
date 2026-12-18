@@ -35,7 +35,7 @@ func revise(t *testing.T, f *Factory, id string, criteria ...string) (Result, er
 
 func TestInboxReturnAC1EnforceFailureStaysInTheInboxWithOrdinalFindings(t *testing.T) {
 	f := gatedInbox(t, kernel.Enforce, 3)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c.", badCriterion))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c.", badCriterion))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestInboxReturnAC2SpentRoundsHoldUntilAnOperatorResumes(t *testing.T) {
 	f := gatedInbox(t, kernel.Enforce, 2)
 	grantPrincipal(t, f, "olive", kernel.Principal{Person: true, Roles: []string{"operator"}})
 	grantPrincipal(t, f, "ian", kernel.Principal{Person: true, Roles: []string{IntakeRole}})
-	r, err := f.NewStory("bob", inboxStory(t, badCriterion))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, badCriterion))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestInboxReturnAC2SpentRoundsHoldUntilAnOperatorResumes(t *testing.T) {
 
 func TestInboxReturnAC3ObserveRecordsWouldRefuseAndWouldHoldAndPlaces(t *testing.T) {
 	f := gatedInbox(t, kernel.Observe, 1)
-	r, err := f.NewStory("bob", inboxStory(t, badCriterion))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, badCriterion))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,11 +151,11 @@ func TestInboxReturnAC4ApplyGivingTheKindAWorkflowRunsTheStartGates(t *testing.T
 	if _, err := f.ApplyPolicy("bob", "", source(empty, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	good, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	good, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad, err := f.NewStory("bob", inboxStory(t, badCriterion))
+	bad, err := raiseConfirmed(f, "bob", inboxStory(t, badCriterion))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestAC1OrchestratorResumesAStoryHeldInTheInboxRecordedAsItself(t *testing.T
 	f := gatedInbox(t, kernel.Enforce, 1)
 	grantPrincipal(t, f, "orc", kernel.Principal{Roles: []string{OrchestratorRole}})
 	grantPrincipal(t, f, "dev", kernel.Principal{Roles: []string{IntakeRole}})
-	r, err := f.NewStory("bob", inboxStory(t, badCriterion))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, badCriterion))
 	if err != nil {
 		t.Fatal(err)
 	}

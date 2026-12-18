@@ -262,7 +262,7 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{if .ConfirmNote}}<p>{{.ConfirmNote}}</p>
 {{end}}{{if .Message}}<p>{{.Message}}</p>
 {{end}}{{with .Confirm}}<h3>Confirm</h3>
-<p>This story waits unconfirmed: no driver claims it until a principal with role operator or orchestrator confirms it.</p>
+<p>Raising never queues a story; confirm does. This story waits unconfirmed: no driver claims it until a principal with role orchestrator, operator or owner confirms it.</p>
 <form method="post" action="{{.Action}}" class="confirm">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button type="submit">Confirm</button>

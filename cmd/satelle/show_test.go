@@ -40,6 +40,7 @@ func showLedger(t *testing.T) (*factory.Factory, map[string]string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		confirmed(t, f, r.ID)
 		ids[title] = r.ID
 	}
 	if err := f.Park("bob", ids["Parked"], "waiting on the design review"); err != nil {

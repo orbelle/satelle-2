@@ -97,24 +97,6 @@ func TestStoryConfirmAC1IntakeOnlyAndAgentImprovementStoriesWaitUnconfirmedAndAr
 	}
 }
 
-func TestStoryConfirmAC2OperatorAndOrchestratorStoriesAreConfirmedByRaisingThem(t *testing.T) {
-	f := confirmingRepo(t)
-	for _, by := range []string{"bob", "op", "orch"} {
-		id := raiseAs(t, f, by, "Raised by "+by, "")
-		it := itemOf(t, f, id)
-		if it.Unconfirmed != nil || it.Station != "backlog" {
-			t.Errorf("AC2: %s raised by %s is not queued: %+v", id, by, it)
-		}
-		if news := eventsNamed(t, f, "story.new", id); len(news) != 1 || strings.Contains(news[0].Evidence, "unconfirmed") {
-			t.Errorf("AC2: story.new of %s: %+v", id, news)
-		}
-	}
-	id := raiseAs(t, f, "op", "An operator's improvement", factory.OriginImprovement)
-	if it := itemOf(t, f, id); it.Unconfirmed != nil || it.Station != "backlog" {
-		t.Errorf("AC2: an improvement raised by a person with role operator is not queued: %+v", it)
-	}
-}
-
 func TestStoryConfirmAC3ConfirmRecordsWhoAndQueuesForOperatorOrOrchestratorOnly(t *testing.T) {
 	f := confirmingRepo(t)
 	first := raiseAs(t, f, "carol", "First", "")
@@ -183,6 +165,9 @@ func TestStoryConfirmAC6ListAndTUIShowWhoRaisedAnUnconfirmedStoryAndWhen(t *test
 	f := confirmingRepo(t)
 	waiting := raiseAs(t, f, "carol", "Waits for a go-ahead", "")
 	queued := raiseAs(t, f, "bob", "Already queued", "")
+	if _, err := f.ConfirmStory("bob", queued); err != nil {
+		t.Fatal(err)
+	}
 	rows := listedRows(t, f, "--state", frame.Unconfirmed)
 	if len(rows) != 1 || rows[0].ID != waiting || rows[0].State != frame.Unconfirmed || rows[0].RaisedBy != "carol" || rows[0].Raised == "" ||
 		rows[0].Unconfirmed == nil || rows[0].Unconfirmed.RaisedBy != "carol" {

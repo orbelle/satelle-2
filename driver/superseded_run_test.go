@@ -30,6 +30,9 @@ func TestAC6ARunSupersededWhileItsStopWasRecordedIsStillKnownSupersededAfterward
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	on := func(host string) *factory.Factory {
 		g := *f

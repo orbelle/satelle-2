@@ -73,7 +73,7 @@ func approvedStory(t *testing.T, f *Factory, rev string) string {
 func approvedStoryOn(t *testing.T, f *Factory, rev, workflow string) string {
 	t.Helper()
 	raised++
-	r, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Workflow: workflow, Body: "## Intent\ns\n"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Workflow: workflow, Body: "## Intent\ns\n"})
 	if err != nil {
 		t.Fatal(err)
 	}

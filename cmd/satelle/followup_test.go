@@ -24,6 +24,7 @@ func TestFollowUpAC1StoryNewInASessionFollowsUpTheLeasedStory(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := raiseAs(t, f, "bob", "The leased story", "")
+	confirmed(t, f, parent)
 	it, err := f.Claim("worker", factory.Claim{Item: parent})
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestFollowUpAC4StoryNewFollowUpOfOutsideALease(t *testing.T) {
 func TestFollowUpAC3ShowListAndTUINameTheParentAndItsState(t *testing.T) {
 	f, _, _ := flowRepo(t, 10)
 	parent := raiseAs(t, f, "bob", "The parent", "")
+	confirmed(t, f, parent)
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "The follow-up", FollowUpOf: parent,
 		Body: "## Description\nfollow\n\n## Acceptance criteria\n1. Given a, when b, then c."})
 	if err != nil {

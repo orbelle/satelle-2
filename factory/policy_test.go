@@ -45,7 +45,7 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	f := ownedLedger(t)
 	raise := func(st StoryFile) string {
 		t.Helper()
-		r, err := f.NewStory("bob", st)
+		r, err := raiseConfirmed(f, "bob", st)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,18 +96,18 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 			t.Fatalf("apply event: %+v", e)
 		}
 	}
-	if got := strings.Join(ops[3:], ","); got != "story.new,story.new,story.new,story.done,story.new,policy.apply,item.place" {
+	if got := strings.Join(ops[3:], ","); got != "story.new,story.confirm,story.new,story.confirm,story.new,story.done,story.new,story.confirm,policy.apply,item.place" {
 		t.Fatalf("events: %s", got)
 	}
 
 	// Once a policy is applied, story new places at once.
-	if r, err := f.NewStory("bob", StoryFile{Title: "after"}); err != nil || r.Item.Station != "backlog" {
+	if r, err := raiseConfirmed(f, "bob", StoryFile{Title: "after"}); err != nil || r.Item.Station != "backlog" {
 		t.Fatalf("story new after apply: %+v %v", r.Item, err)
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "ghost member", Member: "ghost"}); err == nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "ghost member", Member: "ghost"}); err == nil {
 		t.Fatal("story for a member the applied policy lacks")
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "ghost workflow", Workflow: "ghost"}); err == nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "ghost workflow", Workflow: "ghost"}); err == nil {
 		t.Fatal("story naming an undeclared workflow")
 	}
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); !errors.Is(err, ErrPolicyUnchanged) {
@@ -118,10 +118,10 @@ func TestApplyPlacesUnplacedStories(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(two, revB, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "ambiguous"}); err == nil || !strings.Contains(err.Error(), "several workflows") {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "ambiguous"}); err == nil || !strings.Contains(err.Error(), "several workflows") {
 		t.Fatalf("ambiguous workflow: %v", err)
 	}
-	if r, err := f.NewStory("bob", StoryFile{Title: "docs", Workflow: "docs"}); err != nil || r.Item.Workflow != "docs" {
+	if r, err := raiseConfirmed(f, "bob", StoryFile{Title: "docs", Workflow: "docs"}); err != nil || r.Item.Workflow != "docs" {
 		t.Fatalf("named workflow: %+v %v", r.Item, err)
 	}
 	// Removing a station items stand on, or re-prefixing a kind with items, is a migration.
@@ -177,7 +177,7 @@ func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "on satelle-2", Member: "satelle-2"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "on satelle-2", Member: "satelle-2"}); err != nil {
 		t.Fatal(err)
 	}
 	onlySelf := process(storyFlow("delivery", "sto"))
@@ -193,7 +193,7 @@ func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	none := process(storyFlow("delivery", "sto"))
 	none.Members = nil
 	g := ownedLedger(t)
-	waiting, err := g.NewStory("bob", StoryFile{Title: "waiting"})
+	waiting, err := raiseConfirmed(g, "bob", StoryFile{Title: "waiting"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestReapplyKeepsMembersOfWorkInFlight(t *testing.T) {
 	if err != nil || len(rep.Placed) != 0 || len(rep.Unplaced) != 1 || rep.Unplaced[0].Item != waiting.ID {
 		t.Fatalf("waiting story of an undeclared member: %+v %v", rep, err)
 	}
-	if _, err := g.NewStory("bob", StoryFile{Title: "new"}); err == nil || !strings.Contains(err.Error(), "not declared") {
+	if _, err := raiseConfirmed(g, "bob", StoryFile{Title: "new"}); err == nil || !strings.Contains(err.Error(), "not declared") {
 		t.Fatalf("story for an undeclared member: %v", err)
 	}
 }
@@ -216,7 +216,7 @@ func TestPlacementPrefersMemberDefaultThenNamedWorkflow(t *testing.T) {
 	for _, c := range []struct{ member, named, want string }{
 		{"satelle-2", "", "docs"}, {"satelle-2", "delivery", "delivery"}, {"self", "docs", "docs"},
 	} {
-		r, err := f.NewStory("bob", StoryFile{Title: c.member + c.named, Member: c.member, Workflow: c.named})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: c.member + c.named, Member: c.member, Workflow: c.named})
 		if err != nil || r.Item.Workflow != c.want || r.Item.Station != "backlog" {
 			t.Fatalf("%+v: %+v %v", c, r.Item, err)
 		}
@@ -271,7 +271,7 @@ func TestDoneStoryReleasesItsWorkflow(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("bob", StoryFile{Title: "landed before satelle", Origin: OriginBootstrap})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "landed before satelle", Origin: OriginBootstrap})
 	if err != nil || r.Item.Station != "backlog" {
 		t.Fatalf("placed: %+v %v", r.Item, err)
 	}
@@ -311,7 +311,7 @@ func TestPlacementNeedsTheMembersCommands(t *testing.T) {
 	p.Members = map[string]kernel.Member{"self": {Commands: map[string]string{"test": "go test ./..."}}, "docs": {}}
 
 	f := ownedLedger(t)
-	waiting, err := f.NewStory("bob", StoryFile{Title: "docs, sole workflow", Member: "docs"})
+	waiting, err := raiseConfirmed(f, "bob", StoryFile{Title: "docs, sole workflow", Member: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,10 +322,10 @@ func TestPlacementNeedsTheMembersCommands(t *testing.T) {
 		t.Fatalf("sole workflow, member without its command: %+v %v", rep, err)
 	}
 	before := ledgerBytes(t, f)
-	if _, err := f.NewStory("bob", StoryFile{Title: "docs again", Member: "docs"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "docs again", Member: "docs"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
 		t.Fatalf("sole-workflow placement: %v", err)
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "docs named", Member: "docs", Workflow: "delivery"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "docs named", Member: "docs", Workflow: "delivery"}); err == nil || !strings.Contains(err.Error(), "cannot run workflow") {
 		t.Fatalf("named placement: %v", err)
 	}
 	if ledgerBytes(t, f) != before {
@@ -334,11 +334,11 @@ func TestPlacementNeedsTheMembersCommands(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(p, revB, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := f.NewStory("bob", StoryFile{Title: "docs on notes", Member: "docs", Workflow: "notes"}); err != nil || r.Item.Workflow != "notes" {
+	if r, err := raiseConfirmed(f, "bob", StoryFile{Title: "docs on notes", Member: "docs", Workflow: "notes"}); err != nil || r.Item.Workflow != "notes" {
 		t.Fatalf("runnable named workflow: %+v %v", r.Item, err)
 	}
 	// self loses test while one of its stories is on delivery.
-	inFlight, err := f.NewStory("bob", StoryFile{Title: "self", Workflow: "delivery"})
+	inFlight, err := raiseConfirmed(f, "bob", StoryFile{Title: "self", Workflow: "delivery"})
 	if err != nil || inFlight.Item.Workflow != "delivery" {
 		t.Fatalf("self on delivery: %+v %v", inFlight.Item, err)
 	}
@@ -424,7 +424,7 @@ func TestApplyChecksKindsAndPerson(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "usr")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("claude", StoryFile{Title: "agent intake"})
+	r, err := raiseConfirmed(f, "claude", StoryFile{Title: "agent intake"})
 	if err != nil || !strings.HasPrefix(r.ID, "usr_") {
 		t.Fatalf("policy prefix: %q %v", r.ID, err)
 	}
@@ -529,7 +529,7 @@ func TestNewStoryChecksLikeAFile(t *testing.T) {
 		"bad member":        {Title: "x", Member: "../x"},
 		"no title":          {Title: " "},
 	} {
-		if _, err := f.NewStory("bob", st); err == nil {
+		if _, err := raiseConfirmed(f, "bob", st); err == nil {
 			t.Errorf("%s: raised", name)
 		}
 	}
@@ -559,7 +559,7 @@ func TestStoryFileRaisedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Source = "stories/lease.md"
-	r, err := f.NewStory("bob", st)
+	r, err := raiseConfirmed(f, "bob", st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,13 +580,13 @@ func TestStoryFileRaisedOnce(t *testing.T) {
 		"same path":    {Title: "changed", Source: "stories/lease.md"},
 		"same content": func() StoryFile { c := st; c.Source = "copy.md"; return c }(),
 	} {
-		if _, err := f.NewStory("bob", dup); err == nil || !strings.Contains(err.Error(), "already raised") {
+		if _, err := raiseConfirmed(f, "bob", dup); err == nil || !strings.Contains(err.Error(), "already raised") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// A ledger that lacks the ID the file carries refuses it: ids are minted.
 	other := ownedLedger(t)
-	if r2, err := other.NewStory("bob", again); !errors.Is(err, ErrIDNotMinted) {
+	if r2, err := raiseConfirmed(other, "bob", again); !errors.Is(err, ErrIDNotMinted) {
 		t.Fatalf("id carried to a new ledger: %+v %v", r2, err)
 	}
 	if _, err := WithID([]byte("no front matter"), r.ID); err == nil {
@@ -600,14 +600,14 @@ func TestBootstrapDoneIsTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := StoryFile{Title: "merged earlier", Origin: OriginBootstrap, State: StateDone, Revision: "0123abcd"}
-	if _, err := f.NewStory("claude", done); err == nil || !strings.Contains(err.Error(), "agent") {
+	if _, err := raiseConfirmed(f, "claude", done); err == nil || !strings.Contains(err.Error(), "agent") {
 		t.Fatalf("an agent recorded landed work: %v", err)
 	}
-	r, err := f.NewStory("claude", StoryFile{Title: "bootstrap", Origin: OriginBootstrap})
+	r, err := raiseConfirmed(f, "claude", StoryFile{Title: "bootstrap", Origin: OriginBootstrap})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := f.NewStory("bob", StoryFile{Title: "new work"})
+	plain, err := raiseConfirmed(f, "bob", StoryFile{Title: "new work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,15 +677,15 @@ func TestMigrationMapMovesStationsAtomically(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(deliveryLine(1, true)), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	stay, err := f.NewStory("bob", StoryFile{Title: "stays on backlog"})
+	stay, err := raiseConfirmed(f, "bob", StoryFile{Title: "stays on backlog"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	move, err := f.NewStory("bob", StoryFile{Title: "leaves side"})
+	move, err := raiseConfirmed(f, "bob", StoryFile{Title: "leaves side"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := f.NewStory("bob", StoryFile{Title: "leaves other"})
+	other, err := raiseConfirmed(f, "bob", StoryFile{Title: "leaves other"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,11 +791,11 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	if err := f.AddPrincipal("bob", "ada", kernel.Principal{Roles: []string{"developer"}}); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("bob", StoryFile{Title: "process change", Workflow: "substrate"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "process change", Workflow: "substrate"})
 	if err != nil || r.Item.Station != "land" {
 		t.Fatalf("placed: %+v %v", r.Item, err)
 	}
-	plain, err := f.NewStory("bob", StoryFile{Title: "ordinary", Workflow: "delivery"})
+	plain, err := raiseConfirmed(f, "bob", StoryFile{Title: "ordinary", Workflow: "delivery"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -858,7 +858,7 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	}
 	// Until the driver performs land and apply, the owner does, with no lease.
 	// An agent without one is still refused.
-	owner, err := f.NewStory("bob", StoryFile{Title: "owner lands", Workflow: "substrate"})
+	owner, err := raiseConfirmed(f, "bob", StoryFile{Title: "owner lands", Workflow: "substrate"})
 	if err != nil || owner.Item.Station != "land" {
 		t.Fatalf("owner story: %+v %v", owner.Item, err)
 	}
@@ -891,7 +891,7 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 // with none, the sole workflow of kind story); a named workflow wins.
 func TestPlacementRoutesByCategory(t *testing.T) {
 	f := ownedLedger(t)
-	waiting, err := f.NewStory("bob", StoryFile{Title: "unplaced docs", Member: "satelle-2", Category: "docs"})
+	waiting, err := raiseConfirmed(f, "bob", StoryFile{Title: "unplaced docs", Member: "satelle-2", Category: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -915,7 +915,7 @@ func TestPlacementRoutesByCategory(t *testing.T) {
 		{"AC3 named wins", "docs", "delivery", "delivery"},
 		{"AC3 named wins over default", "fix", "substrate", "substrate"},
 	} {
-		r, err := f.NewStory("bob", StoryFile{Title: c.name, Member: "satelle-2", Category: c.category, Workflow: c.named})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: c.name, Member: "satelle-2", Category: c.category, Workflow: c.named})
 		if err != nil || r.Item.Workflow != c.want || r.Item.Station != "backlog" {
 			t.Fatalf("%s: %+v %v", c.name, r.Item, err)
 		}
@@ -928,17 +928,17 @@ func TestPlacementRoutesByCategory(t *testing.T) {
 	if _, err := g.ApplyPolicy("bob", "", source(sole, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := g.NewStory("bob", StoryFile{Title: "sole", Member: "satelle-2", Category: "fix"}); err != nil || r.Item.Workflow != "delivery" {
+	if r, err := raiseConfirmed(g, "bob", StoryFile{Title: "sole", Member: "satelle-2", Category: "fix"}); err != nil || r.Item.Workflow != "delivery" {
 		t.Fatalf("sole fallback: %+v %v", r.Item, err)
 	}
 	p.Members["satelle-2"] = kernel.Member{Workflows: map[string]string{"docs": "docs"}}
 	if _, err := f.ApplyPolicy("bob", "", source(p, revB, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := f.NewStory("bob", StoryFile{Title: "routed without default", Member: "satelle-2", Category: "docs"}); err != nil || r.Item.Workflow != "docs" {
+	if r, err := raiseConfirmed(f, "bob", StoryFile{Title: "routed without default", Member: "satelle-2", Category: "docs"}); err != nil || r.Item.Workflow != "docs" {
 		t.Fatalf("routed without a default: %+v %v", r.Item, err)
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "ambiguous", Member: "satelle-2", Category: "fix"}); err == nil ||
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "ambiguous", Member: "satelle-2", Category: "fix"}); err == nil ||
 		!strings.Contains(err.Error(), "members.satelle-2.workflows") {
 		t.Fatalf("unrouted category among several workflows: %v", err)
 	}

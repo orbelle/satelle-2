@@ -68,6 +68,8 @@ func newDrivenLedger(t *testing.T) *drivenLedger {
 	check(t, err)
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "driven"})
 	check(t, err)
+	_, err = f.ConfirmStory("bob", r.ID)
+	check(t, err)
 	x := &drivenLedger{f: f, now: &atomic.Int64{}, id: r.ID}
 	x.now.Store(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC).UnixMilli())
 	f.Clock = func() time.Time { return time.UnixMilli(x.now.Load()) }
@@ -438,6 +440,8 @@ func reviewedLedger(t *testing.T) (*factory.Factory, []string) {
 	var ids []string
 	for _, title := range []string{"reviewed", "failed"} {
 		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		check(t, err)
+		_, err = f.ConfirmStory("bob", r.ID)
 		check(t, err)
 		s, err := f.Snapshot()
 		check(t, err)

@@ -45,6 +45,7 @@ func TestAC4StatusListsEachTestsFlakesMostFrequentFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		confirmed(t, f, story.ID)
 		var findings []factory.Finding
 		for _, name := range tests {
 			findings = append(findings, factory.Finding{ID: "unit:flake", Location: "example.org/m/x", Test: name, Flake: true, Text: name + " flaked"})

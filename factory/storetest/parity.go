@@ -267,6 +267,7 @@ func (r *run) story(title string, st factory.StoryFile) string {
 	r.t.Helper()
 	st.Title = title
 	res := do(r, "story.new "+title, true, func(f *factory.Factory) (factory.Result, error) { return f.NewStory("bob", st) })
+	do(r, "story.confirm "+title, true, func(f *factory.Factory) (factory.Result, error) { return f.ConfirmStory("bob", res.ID) })
 	return res.ID
 }
 
@@ -338,6 +339,7 @@ func Parity(t *testing.T, a, b Harness) {
 				id = sid
 			}
 		}
+		ok(r, "story.confirm process change", func(f *factory.Factory) error { _, err := f.ConfirmStory("bob", id); return err })
 		ship.Version = 2
 		ok(r, "satelle land", func(f *factory.Factory) error { return f.RecordLanding("bob", id, 0, revC) })
 		ok(r, "policy apply from the station", func(f *factory.Factory) error {

@@ -47,7 +47,7 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 		t.Fatal(err)
 	}
 	for _, title := range []string{"one", "two"} {
-		r, err := x.f.NewStory("bob", StoryFile{Title: title})
+		r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: title})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestKernelLeaseFencing(t *testing.T) {
 	if it := x.state().Items[id]; it.Lease != nil {
 		t.Fatalf("release kept the lease: %+v", it.Lease)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,agent.selected,claim,renew,lease.lapse,claim,release" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,story.confirm,item.place,agent.selected,claim,renew,lease.lapse,claim,release" {
 		t.Fatalf("history: %s", got)
 	}
 }
@@ -188,7 +188,7 @@ func TestPersonsOpenButDoNotClaim(t *testing.T) {
 
 func TestUnplacedAndDriverStationsAreNotClaimed(t *testing.T) {
 	f := ownedLedger(t)
-	r, err := f.NewStory("bob", StoryFile{Title: "waiting"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "waiting"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestPushThenDonePresentsTheRecordedTip(t *testing.T) {
 	if _, err := x.f.Claim("claude", Claim{Item: id}); err == nil || !strings.Contains(err.Error(), "waits for its gates") {
 		t.Fatalf("claimed a presented story: %v", err)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,worktree,push,push.confirm,present" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,story.confirm,item.place,claim,worktree,push,push.confirm,present" {
 		t.Fatalf("history: %s", got)
 	}
 }
@@ -349,7 +349,7 @@ func TestRewrittenSnapshotIsRefused(t *testing.T) {
 		if _, err := Open(x.f.Dir); err == nil || !strings.Contains(err.Error(), "tampering") {
 			t.Fatalf("%s: accepted a rewritten snapshot: %v", name, err)
 		}
-		if _, err := x.f.NewStory("bob", StoryFile{Title: "after " + name}); err == nil {
+		if _, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "after " + name}); err == nil {
 			t.Fatalf("%s: wrote over a rewritten snapshot", name)
 		}
 	}
@@ -388,7 +388,7 @@ func TestPreIntegrityLedgerIsSealedOnWrite(t *testing.T) {
 	if _, err := Open(x.f.Dir); err != nil {
 		t.Fatalf("a pre-integrity ledger must stay readable: %v", err)
 	}
-	if _, err := x.f.NewStory("bob", StoryFile{Title: "three"}); err != nil {
+	if _, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "three"}); err != nil {
 		t.Fatal(err)
 	}
 	after := x.state()
@@ -466,7 +466,7 @@ func TestDriverNonWritingAndAgentInteractiveStations(t *testing.T) {
 		if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
 			t.Fatal(err)
 		}
-		r, err := f.NewStory("bob", StoryFile{Title: start})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: start})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,7 +547,7 @@ func TestChecksRecordOnlyThePresentation(t *testing.T) {
 	if _, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
 		t.Fatal(err)
 	}
-	r, err := x.f.NewStory("bob", StoryFile{Title: "one"})
+	r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}

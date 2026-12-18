@@ -39,6 +39,9 @@ func ledger(t *testing.T, st kernel.Station, gates map[string]kernel.Gate, title
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	return f, r.ID
 }
 
