@@ -3641,7 +3641,8 @@ forever for repositories, tags and the export files.
 every host: satelle migrate host (stops and removes the 1.x user services, removes only the 1.x entries from the
 global agent settings with a backup, deletes the 1.x caches, replaces the 1.x binaries so that satelle is Satelle 2,
 stubs each checkout's 1.x hooks so they allow and print the migrate command, and moves ~/.satelle to a dated archive,
-never deleting it; it stops before any change while a registered 1.x factory has unsynced changes), then satelle
+never deleting it, whatever the 1.x ledgers' sync state, and names each ledger whose unsynced changes are kept only in
+the archive; the owner's ruling of 2026-12-18, sto_7137731c), then satelle
 migrate repo in each repository (the Satelle 2 substrate from the reference packs, members and their commands,
 constitutions carried from the 1.x principles and open 1.x stories as inbox drafts, on a branch with a pull request;
 the default branch is never written). Each has a --plan form that changes nothing. satelle factory doctor reports a

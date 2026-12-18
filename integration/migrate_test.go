@@ -96,7 +96,7 @@ func TestMigrateHostPlanThroughTheCLIChangesNothingAC1(t *testing.T) {
 	out := h.expect(0, h.control, "migrate", "host", "--plan")
 	for _, want := range []string{filepath.Join(h.local, "satelle") + "   satelle 1.0.332", filepath.Join(h.local, "satelled"), "satelle-follow.service",
 		filepath.Join(h.home, ".claude", "settings.json"), "hook: satelle hook stopcheck --harness claude", filepath.Join(h.home, ".cache", "satelle-tmp-sto_1"),
-		filepath.Join(h.home, ".satelle") + " -> ", "factory acme (" + h.control + "): synced", h.control + ": .claude/settings.json, .cursor/hooks.json",
+		filepath.Join(h.home, ".satelle") + " -> ", "synced with their store (1):\n    factory acme (" + h.control + ")\n", h.control + ": .claude/settings.json, .cursor/hooks.json",
 		h.app + ": .claude/settings.json", "Nothing was changed (--plan)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan lacks %q:\n%s", want, out)
@@ -215,5 +215,39 @@ func TestMigratedHostAndRepositoryPassSetupAndDoctorAC6AC7(t *testing.T) {
 	}
 	if c := report.find("binary", ""); len(c) != 1 || c[0].Status != "pass" {
 		t.Errorf("binary check: %+v", c)
+	}
+}
+
+func TestMigrateHostJSONListsEveryLedgerWithItsGroupAndPathAC4(t *testing.T) {
+	h := newV1Host(t)
+	orphan := filepath.Join(h.home, ".satelle", "tmp-sto_1-9", "ledger")
+	writeFile(t, filepath.Join(orphan, "sto_9.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(h.home, ".satelle", "tmp-sto_1-9", "repo.path"), filepath.Join(h.root, "tmp", "gone"))
+	cmd := exec.Command(h.bin, "migrate", "host", "--json")
+	cmd.Dir, cmd.Env = h.control, cleanEnv(h.env...)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("migrate host --json: %v\n%s\n%s", err, stdout.String(), stderr.String())
+	}
+	var rec struct {
+		Projects []struct{ Name, Path, Group, Archived string }
+		State    string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &rec); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, stdout.String())
+	}
+	got := map[string]string{}
+	for _, p := range rec.Projects {
+		got[p.Path] = p.Group
+	}
+	if got[h.control] != "synced" || got[orphan] != "orphaned" || len(got) != 2 {
+		t.Fatalf("ledgers in --json: %v", got)
+	}
+	if !strings.Contains(stderr.String(), "state: moved") || !strings.Contains(stderr.String(), "orphaned (1)") {
+		t.Errorf("progress is not on stderr:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(h.home, ".satelle")); !os.IsNotExist(err) {
+		t.Error("the state directory is still in place")
 	}
 }

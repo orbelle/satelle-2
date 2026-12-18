@@ -566,11 +566,15 @@ satelle migrate repo             # a branch and a pull request; nothing is writt
 # satelle factory setup --clone and satelle factory doctor
 ```
 
-`satelle migrate host` first checks every factory registered in
-`~/.satelle/config.toml` with the 1.x binary (`ledger status --json`) and
-stops before changing anything while one has unsynced 1.x changes, naming the
-factory and the 1.x command that syncs it (`cd PATH && satelle ledger push`
-with the 1.x binary). Then it stops, disables and removes the 1.x user
+`satelle migrate host` reads each 1.x ledger's sync state with the 1.x binary
+(`ledger status --json`) and archives the host whatever that state, grouping
+the ledgers: synced; ahead of their store (unsynced 1.x changes, kept only in
+the archive) or behind it, each named with the 1.x command that syncs it from
+the archive (`cd PATH && SATELLE_HOME=ARCHIVE/state ARCHIVE/bin/satelle ledger
+push`, or `ledger pull`); unreadable by 1.x, with the reason's first line;
+Satelle 2 factories registered with 1.x, left as they are; and orphaned
+ledgers naming a checkout no longer on the host, shown as a count. The record
+(and `--json`) lists every ledger with its group and path. Then it stops, disables and removes the 1.x user
 services (`satelle.service`, `satelle-sync.service`, `satelle-sync.timer`,
 `satelle-follow.service`), removes only the 1.x entries from
 `~/.claude/settings.json` (its `satelle hook ... --harness` hooks and the
