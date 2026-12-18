@@ -342,6 +342,10 @@ func run(ctx context.Context) error {
 	}
 	switch op {
 	case "tui":
+		monitor.Answer = hubReadAnswerer
+		if *server == "" {
+			monitor.Answer = requestAnswerer(*dir, interactiveStdin, runAct)
+		}
 		return tuiCommand(ctx, a, project, member, *actor, monitor)
 	case "do":
 		path := flag.Arg(1)
