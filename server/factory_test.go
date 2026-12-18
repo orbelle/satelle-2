@@ -365,3 +365,12 @@ func (e *env) boundPrincipal(session *http.Cookie) string {
 	req.AddCookie(session)
 	return e.srv.SignIn.Principal(req)
 }
+
+func TestAPrincipalWithoutRolesLeavesTheCellToTheMutedDashAC4(t *testing.T) {
+	if got := server.Roles(kernel.Principal{}); got != "" {
+		t.Errorf("AC4: no roles render as %q, not as the value template's muted dash", got)
+	}
+	if got := server.Roles(kernel.Principal{Roles: []string{"owner", "operator"}}); got != "owner, operator" {
+		t.Errorf("AC4: roles = %q", got)
+	}
+}

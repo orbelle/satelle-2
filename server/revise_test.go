@@ -148,7 +148,7 @@ func TestReviseFromTheWebAfterConfirmationAC2(t *testing.T) {
 	}
 	form.Set("why", "add the criteria")
 	status, confirm := bobS.send(revisePath(id), "review", form)
-	if status != 200 || !strings.Contains(confirm, "Record the revision") || !strings.Contains(confirm, "<tr><th>Why</th><td>add the criteria</td></tr>") {
+	if status != 200 || !strings.Contains(confirm, "Record the revision") || !strings.Contains(confirm, "<tr><th>Why</th><td class=\"wrap\">add the criteria</td></tr>") {
 		t.Fatalf("AC2: the review step is not a confirmation: %d\n%s", status, mainOf(confirm))
 	}
 	if snapshot(t, data).Sequence != before {
@@ -230,7 +230,7 @@ func TestParkAtSubmissionFromTheWebAndMCPAC4(t *testing.T) {
 	form := storyForm("Parked from the web", "satelle-2", goodSections())
 	form.Set("park", "on")
 	_, confirm := bobS.send(newStoryPath, "review", form)
-	if !strings.Contains(confirm, `<input type="hidden" name="park" value="on">`) || !strings.Contains(confirm, "<tr><th>Parked</th><td>yes") {
+	if !strings.Contains(confirm, `<input type="hidden" name="park" value="on">`) || !strings.Contains(confirm, "<tr><th>Parked</th><td class=\"wrap\">yes") {
 		t.Errorf("AC4: the confirmation does not carry park:\n%s", mainOf(confirm))
 	}
 	web, done := bobS.raise(form)

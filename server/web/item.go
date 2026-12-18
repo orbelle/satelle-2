@@ -225,7 +225,7 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 <tr><th>Member</th><td>{{template "value" .Member}}</td></tr>
 <tr><th>Workflow</th><td>{{template "value" .Workflow}}{{if .Version}} version {{.Version}}{{end}}</td></tr>
 <tr><th>State</th><td>{{.State}}</td></tr>
-{{with .FollowUpOf}}<tr><th>Follow-up of</th><td class="follow-up-of"><a href="{{$.ParentHref}}">{{.ID}}</a> ({{.State}}){{if .Title}} {{.Title}}{{end}}</td></tr>
+{{with .FollowUpOf}}<tr><th>Follow-up of</th><td class="follow-up-of wrap"><a href="{{$.ParentHref}}">{{.ID}}</a> ({{.State}}){{if .Title}} {{.Title}}{{end}}</td></tr>
 {{end}}
 <tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
 <tr><th>Route</th><td class="route">{{range $i, $s := .Steps}}{{if $i}} → {{end}}{{if $s.Current}}<strong aria-current="step">{{$s.Station}}</strong>{{else}}{{$s.Station}}{{end}}{{else}}{{template "value" ""}}{{end}}</td></tr>
@@ -241,7 +241,7 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 <tr><th>Inbox state</th><td>{{.State}}</td></tr>
 <tr><th>Current revision</th><td>{{.Revision}}</td></tr>
 {{if .RaisedBy}}<tr><th>Raised by</th><td>{{.RaisedBy}} at {{.RaisedAt}}</td></tr>
-{{end}}{{if .Reason}}<tr><th>Why</th><td>{{.Reason}}</td></tr>
+{{end}}{{if .Reason}}<tr><th>Why</th><td class="wrap">{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{if .Findings}}<h3>Findings on revision {{.FindingsRevision}}</h3>
@@ -281,9 +281,9 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 <tbody>
 <tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
 <tr><th>Obligation</th><td>{{template "value" .Obligation}}</td></tr>
-<tr><th>Reason</th><td>{{template "value" .Reason}}</td></tr>
+<tr><th>Reason</th><td class="wrap">{{template "value" .Reason}}</td></tr>
 <tr><th>Recovery role</th><td>{{template "value" .Role}}</td></tr>
-<tr><th>Recovery</th><td>{{template "value" .Recovery}}</td></tr>
+<tr><th>Recovery</th><td class="wrap">{{template "value" .Recovery}}</td></tr>
 </tbody>
 </table></div>
 {{else}}<p>Not held.</p>

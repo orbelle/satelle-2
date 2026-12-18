@@ -171,8 +171,8 @@ func TestItemPageShowsTheFrameItemAC1(t *testing.T) {
 	}
 	_, held := e.get(itemPath(x.self), nil, bobS)
 	for _, want := range []string{"<tr><th>State</th><td>held</td></tr>", "<tr><th>Station</th><td>backlog</td></tr>",
-		"<tr><th>Obligation</th><td>gate-failed</td></tr>", "<tr><th>Reason</th><td>unit rejected twice</td></tr>",
-		"<tr><th>Recovery role</th><td>developer</td></tr>", "<tr><th>Recovery</th><td>rework it</td></tr>"} {
+		"<tr><th>Obligation</th><td>gate-failed</td></tr>", "<tr><th>Reason</th><td class=\"wrap\">unit rejected twice</td></tr>",
+		"<tr><th>Recovery role</th><td>developer</td></tr>", "<tr><th>Recovery</th><td class=\"wrap\">rework it</td></tr>"} {
 		if !strings.Contains(html.UnescapeString(held), want) {
 			t.Errorf("AC1: the held item's page lacks %q", want)
 		}

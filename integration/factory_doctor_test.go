@@ -23,7 +23,7 @@ import (
 
 // hostFixture is a factory whose control repository and members are bare
 // repositories under one temporary root, and hosts that clone them. Every
-// command runs with a temporary HOME, XDG_CONFIG_HOME and XDG_DATA_HOME, no display or
+// command runs with a temporary HOME and XDG_CONFIG_HOME, no display or
 // browser, stdin closed and a PATH holding git and a stand-in claude CLI.
 type hostFixture struct {
 	t       *testing.T
@@ -60,8 +60,7 @@ func newHostFixture(t *testing.T) *hostFixture {
 		t.Fatal(err)
 	}
 	f.env = append(gitEnv(home), "PATH="+tools+string(os.PathListSeparator)+filepath.Dir(gitPath)+string(os.PathListSeparator)+"/usr/bin:/bin",
-		"DISPLAY=", "WAYLAND_DISPLAY=", "BROWSER=", "SSH_AUTH_SOCK=", "GIT_SSH_COMMAND=", "GIT_ASKPASS=", "SSH_ASKPASS=", "TERM=dumb",
-		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"))
+		"DISPLAY=", "WAYLAND_DISPLAY=", "BROWSER=", "SSH_AUTH_SOCK=", "GIT_SSH_COMMAND=", "GIT_ASKPASS=", "SSH_ASKPASS=", "TERM=dumb")
 	f.libOrigin = filepath.Join(f.remotes, "lib.git")
 	return f
 }

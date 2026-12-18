@@ -81,13 +81,13 @@ var storyForm = page("story-new", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a hre
 {{end}}{{else if eq .Step "confirm"}}<p>{{if .Revise}}Revise {{.ID}}?{{else}}Raise this story?{{end}} Nothing is recorded until you confirm.</p>
 <div class="table-scroll"><table class="item">
 <tbody>
-<tr><th>Title</th><td>{{.Title}}</td></tr>
+<tr><th>Title</th><td class="wrap">{{.Title}}</td></tr>
 <tr><th>Member</th><td>{{or .Member "self"}}</td></tr>
 <tr><th>Workflow</th><td>{{template "value" .Workflow}}</td></tr>
 <tr><th>Tags</th><td>{{template "value" .Tags}}</td></tr>
 <tr><th>Category</th><td>{{template "value" .Category}}</td></tr>
-{{if .Revise}}<tr><th>Why</th><td>{{.Why}}</td></tr>
-{{else}}<tr><th>Parked</th><td>{{if .Park}}yes: it waits in the inbox until a person unparks it{{else}}no{{end}}</td></tr>
+{{if .Revise}}<tr><th>Why</th><td class="wrap">{{.Why}}</td></tr>
+{{else}}<tr><th>Parked</th><td class="wrap">{{if .Park}}yes: it waits in the inbox until a person unparks it{{else}}no{{end}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{template "rendered" .Body}}
@@ -144,8 +144,8 @@ var requestForm = page("request", `<h1><a href="{{.Home}}">{{.Slug}}</a>: reques
 <tr><th>Policy</th><td>{{template "value" .Policy}}</td></tr>
 <tr><th>Mode</th><td>{{.Mode}}</td></tr>
 <tr><th>Role</th><td>{{.Role}}</td></tr>
-<tr><th>Question</th><td>{{.Question}}</td></tr>
-<tr><th>Why unsettled</th><td>{{template "value" .Why}}</td></tr>
+<tr><th>Question</th><td class="wrap">{{.Question}}</td></tr>
+<tr><th>Why unsettled</th><td class="wrap">{{template "value" .Why}}</td></tr>
 <tr><th>Status</th><td>{{.Status}}</td></tr>
 {{if .AnsweredBy}}<tr><th>Answer</th><td>{{.Answer}} by {{.AnsweredBy}}</td></tr>
 {{end}}</tbody>

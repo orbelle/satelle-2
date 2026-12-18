@@ -3,6 +3,7 @@ package web
 import (
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -40,14 +41,16 @@ func renderEveryPage(t *testing.T) []rendered {
 		Judges: []frame.JudgeDigests{{Agent: "gemini"}}, Findings: []factory.Finding{{ID: "F1", Text: "a finding"}}}
 	item := ItemView{Slug: "home", Home: "/f/home", Stories: "/f/home/stories", Events: "/f/home/stories/sto_1/events", RequestBase: "/f/home/requests/",
 		Item: frame.Item{ID: "sto_1", Title: "A long story title that is free text and may wrap", State: "held",
-			Lease: &frame.ItemLease{Owner: longPrincipal, Epoch: 1, Until: fullDate},
-			Hold:  &frame.ItemHold{Obligation: "gate-failed"},
+			Lease:      &frame.ItemLease{Owner: longPrincipal, Epoch: 1, Until: fullDate},
+			Hold:       &frame.ItemHold{Station: "code", Obligation: "gate-failed", Reason: "the unit gate failed on a long free-text reason", Role: "operator", Recovery: "rework the story and present it again"},
+			FollowUpOf: &frame.Parent{ID: "sto_0", Title: "The parent story's free-text title", State: "done"},
+			Branch:     "story/sto_1", Revision: "0123456789abcdef0123456789abcdef01234567",
 			Waits: []frame.Wait{{Seq: 3, Cause: "quota", Since: fullDate}, {Current: true, Gate: "review", Cause: "quota", Reset: laterDate, Since: fullDate}},
 			Presentations: []frame.Presentation{{Seq: 4, At: fullDate, Station: "code", Revision: "abc", Round: 1, By: longPrincipal,
 				Gates: []frame.ItemGate{gate, {Seq: 6, Gate: "review", Kind: "judge", Mode: "observe", Result: "pass"}}}},
 			Unpresented: []frame.ItemGate{gate},
 			Requests:    []frame.ItemRequest{{ID: "req_1", Kind: "decision", Question: "Ship it?", Status: "open"}}},
-		Inbox: &InboxView{State: "returned", Revision: 1, RaisedBy: longPrincipal, RaisedAt: fullDate,
+		Inbox: &InboxView{State: "returned", Revision: 1, RaisedBy: longPrincipal, RaisedAt: fullDate, Reason: "returned because its acceptance needs another criterion",
 			Revisions: []RevisionRow{{Seq: 2, Number: 1, Op: "story.new", At: fullDate, Actor: longPrincipal, Host: longHost, Why: "raised"},
 				{Seq: 9, Number: 2, Op: "story.revise", Actor: longPrincipal}}},
 		V1: &V1View{V1History: frame.V1History{ID: "PRJ-1", Loaded: true, Events: []frame.V1Event{{Seq: 1, At: fullDate, Actor: longPrincipal, Kind: "item.created"}, {Seq: 2, Kind: "note"}}}},
@@ -98,7 +101,7 @@ func renderEveryPage(t *testing.T) []rendered {
 				{ID: "sto_2", Href: "/f/home/stories/sto_2", Title: "Queued", State: "queued", Progress: "-/-"},
 			}})
 		})},
-		{name: "item", long: []string{longHost, longPrincipal, fullDate, laterDate}, body: render(func(r *httptest.ResponseRecorder) { ItemPage(r, 200, item) })},
+		{name: "item", long: []string{longHost, longPrincipal, fullDate, laterDate, "story/sto_1", "0123456789abcdef0123456789abcdef01234567"}, body: render(func(r *httptest.ResponseRecorder) { ItemPage(r, 200, item) })},
 		{name: "events", long: []string{longHost, longPrincipal, fullDate}, body: render(func(r *httptest.ResponseRecorder) {
 			Events(r, 200, EventsView{Slug: "home", Title: "ledger", Rows: []EventRow{
 				{Seq: 1, At: fullDate, Actor: longPrincipal, ActorKind: "person", Host: longHost, Op: "story.new", Item: "sto_1", ItemHref: "/f/home/stories/sto_1", Hash: "sha256:aa"},
@@ -106,13 +109,17 @@ func renderEveryPage(t *testing.T) []rendered {
 			}})
 		})},
 		{name: "new story confirm", body: render(func(r *httptest.ResponseRecorder) {
-			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Title: "A title"})
+			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Title: "A title", Member: "satelle-2", Workflow: "delivery", Tags: "server, web", Category: "fix"})
+		})},
+		{name: "revise story confirm", body: render(func(r *httptest.ResponseRecorder) {
+			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Revise: true, ID: "sto_1", Title: "A title", Why: "the criteria were unclear"})
 		})},
 		{name: "new story done", body: render(func(r *httptest.ResponseRecorder) {
 			NewStory(r, 200, StoryForm{Slug: "home", Step: StepDone, ID: "sto_1", State: "queued"})
 		})},
-		{name: "request", body: render(func(r *httptest.ResponseRecorder) {
-			Request(r, 200, RequestForm{Slug: "home", ID: "req_1", Mode: "decision", Role: "owner", Question: "Ship it?", Status: "open"})
+		{name: "request", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
+			Request(r, 200, RequestForm{Slug: "home", ID: "req_1", Item: "sto_1", Mode: "decision", Role: "owner", Question: "Ship it?", Why: "two policies disagree", Status: "open", Policy: "aa6b9258adef",
+				Answer: "yes", AnsweredBy: longPrincipal})
 		})},
 	}
 }
@@ -232,14 +239,11 @@ func TestLongValuesSitInCellsThatDoNotWrapAC2AC6(t *testing.T) {
 		for _, v := range p.long {
 			found := false
 			for _, table := range tablePattern.FindAllString(p.body, -1) {
-				if !strings.Contains(table, "<thead>") {
-					continue
-				}
 				for _, r := range rowsOf(table) {
 					for _, c := range r {
 						if strings.Contains(c.text, v) {
 							found = true
-							if c.class == "wrap" {
+							if wraps(c) {
 								t.Errorf("AC2: %s: %q sits in a wrapping column", p.name, v)
 							}
 						}
@@ -249,6 +253,37 @@ func TestLongValuesSitInCellsThatDoNotWrapAC2AC6(t *testing.T) {
 			if !found {
 				t.Errorf("AC6: %s does not show %q in a table", p.name, v)
 			}
+		}
+	}
+}
+
+func wraps(c cell) bool {
+	return slices.Contains(strings.Fields(c.class), "wrap")
+}
+
+func TestKeyValueTablesWrapOnlyTheirFreeTextRowsAC2AC6(t *testing.T) {
+	free := map[string]bool{"Title": true, "Why": true, "Parked": true, "Question": true, "Why unsettled": true, "Follow-up of": true, "Reason": true, "Recovery": true}
+	seen := map[string]bool{}
+	for _, p := range renderEveryPage(t) {
+		for _, table := range tablePattern.FindAllString(p.body, -1) {
+			if !strings.HasPrefix(table, `<table class="item">`) {
+				continue
+			}
+			for _, r := range rowsOf(table) {
+				if len(r) != 2 || r[0].tag != "th" || r[1].tag != "td" {
+					t.Errorf("AC2: %s: a key-value row is not one heading and one value: %+v", p.name, r)
+					continue
+				}
+				seen[r[0].text] = true
+				if wraps(r[1]) != free[r[0].text] {
+					t.Errorf("AC2: %s: %q wraps %v, want %v", p.name, r[0].text, wraps(r[1]), free[r[0].text])
+				}
+			}
+		}
+	}
+	for _, h := range []string{"Title", "Why", "Question", "Why unsettled", "Follow-up of", "Reason", "Recovery", "Lease", "Raised by", "Branch", "Revision", "Role", "Policy", "Answer"} {
+		if !seen[h] {
+			t.Errorf("AC6: no rendered key-value table has a %q row", h)
 		}
 	}
 }
@@ -386,6 +421,11 @@ func TestStylesheetKeepsCellsOnOneLineAndScrollsTablesAC2AC3AC4AC6(t *testing.T)
 			if r[sel][k] != v {
 				t.Errorf("%s %s = %q, want %q", sel, k, r[sel][k], v)
 			}
+		}
+	}
+	for sel, decls := range r {
+		if decls["white-space"] == "normal" && strings.Contains(sel, "td") && !strings.Contains(sel, ".wrap") && !strings.Contains(sel, "[colspan]") && !strings.Contains(sel, ".markdown") {
+			t.Errorf("AC2: %s lets every value cell it selects wrap", sel)
 		}
 	}
 }
