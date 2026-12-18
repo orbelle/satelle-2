@@ -258,7 +258,7 @@ func TestAC6ServeReleasesTheDriverLeaseOnSIGTERMAndOnDrainAndAStandbyTakesIt(t *
 	serve = a.serve(t)
 	primaryOn(a.name, 3, serve.out.String)
 	drain := exec.Command(a.bin, "serve", "--drain")
-	drain.Dir, drain.Env = a.dir, cleanEnv(a.env...)
+	drain.Dir, drain.Env = a.dir, commandEnv(t, a.env...)
 	if out, err := drain.CombinedOutput(); err != nil {
 		t.Fatalf("serve --drain: %v\n%s", err, out)
 	}
