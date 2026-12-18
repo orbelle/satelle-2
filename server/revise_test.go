@@ -72,8 +72,8 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	e, data := inboxEnv(t)
 	bobS := actor{e, e.session(bob)}
 	id, raised := bobS.raise(storyForm("Returned story", "satelle-2", missingCriteria()))
-	if !strings.Contains(raised, "<tr><th>Inbox</th><td>unconfirmed</td></tr>") {
-		t.Fatalf("AC1: the raised story does not wait unconfirmed:\n%s", raised)
+	if raised["inbox"] != factory.InboxUnconfirmed {
+		t.Fatalf("AC1: the raised story does not wait unconfirmed: %v", raised)
 	}
 	bobS.confirm(id)
 	if it := snapshot(t, data).Items[id]; it.InboxState() != factory.InboxReturned {
@@ -87,7 +87,7 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	for _, want := range []string{
 		"<tr><th>Inbox state</th><td>returned</td></tr>", "<tr><th>Current revision</th><td>1</td></tr>",
 		"<h3>Findings on revision 1</h3>", "acceptance-criteria",
-		"<h3>Revision history</h3>", `<td class="num">1</td><td>#`, " story.new</td>", `<td>bob</td><td>web</td><td class="wrap">raised</td>`,
+		"<h3>Revision history</h3>", `<td class="num">1</td><td>#`, " story.new</td>", `<td>bob</td><td>mcp</td><td class="wrap">raised</td>`,
 		`<form method="post" action="` + revisePath(id) + `" class="story">`, `name="title" value="Returned story"`,
 		`<option value="satelle-2" selected>`, `<option value="feature" selected>`,
 		`name="section:Description" rows="8" placeholder="As a ..., I want ..., so that ...">` + goodIntent + `</textarea>`,
@@ -220,31 +220,15 @@ func TestMCPReviseStoryInTheInboxAndRefusedOncePlacedAC3(t *testing.T) {
 	}
 }
 
-func TestParkAtSubmissionFromTheWebAndMCPAC4(t *testing.T) {
+func TestParkAtSubmissionThroughMCPAC4(t *testing.T) {
 	e, data := inboxEnv(t)
-	bobS := actor{e, e.session(bob)}
-	_, page := e.get(newStoryPath, nil, bobS.session)
-	if !strings.Contains(page, `<input type="checkbox" name="park" value="on">`) {
-		t.Errorf("AC4: the new-story form offers no park")
-	}
-	form := storyForm("Parked from the web", "satelle-2", goodSections())
-	form.Set("park", "on")
-	_, confirm := bobS.send(newStoryPath, "review", form)
-	if !strings.Contains(confirm, `<input type="hidden" name="park" value="on">`) || !strings.Contains(confirm, "<tr><th>Parked</th><td class=\"wrap\">yes") {
-		t.Errorf("AC4: the confirmation does not carry park:\n%s", mainOf(confirm))
-	}
-	web, done := bobS.raise(form)
-	bobS.confirm(web)
 	mcpID := e.confirmed(e.writeToken(bob.Subject), map[string]any{"factory": readFactory, "title": "Parked from MCP", "member": "satelle-2",
 		"sections": goodSections(), "category": "feature", "park": true})
-	s := snapshot(t, data)
-	for _, id := range []string{web, mcpID["id"].(string)} {
-		if it := s.Items[id]; !it.ParkedInInbox() || it.Station != "" {
-			t.Errorf("AC4: %s is not parked in the inbox: %+v", id, it)
-		}
+	if it := snapshot(t, data).Items[mcpID["id"].(string)]; !it.ParkedInInbox() || it.Station != "" {
+		t.Errorf("AC4: %s is not parked in the inbox: %+v", mcpID["id"], it)
 	}
-	if !strings.Contains(done, "<tr><th>Inbox</th><td>unconfirmed</td></tr>") || mcpID["inbox"] != factory.Parked {
-		t.Errorf("AC4: the answers do not say parked: %v\n%s", mcpID, mainOf(done))
+	if mcpID["inbox"] != factory.Parked {
+		t.Errorf("AC4: the answer does not say parked: %v", mcpID)
 	}
 	placed := e.confirmed(e.writeToken(bob.Subject), createArgs("Not parked", "satelle-2", goodSections()))
 	if it := snapshot(t, data).Items[placed["id"].(string)]; it.Station != "code" {

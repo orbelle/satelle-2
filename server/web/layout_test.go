@@ -124,14 +124,11 @@ func renderEveryPageOf(t *testing.T, b Build) []rendered {
 				{Seq: 2, Op: "policy.apply", Hash: "sha256:bb", Prev: "sha256:aa"},
 			}})
 		})},
-		{name: "new story confirm", body: render(func(r http.ResponseWriter) {
-			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Title: "A title", Member: "satelle-2", Workflow: "delivery", Tags: "server, web", Category: "fix"})
-		})},
 		{name: "revise story confirm", body: render(func(r http.ResponseWriter) {
-			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Revise: true, ID: "sto_1", Title: "A title", Why: "the criteria were unclear"})
+			ReviseStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, ID: "sto_1", Title: "A title", Member: "satelle-2", Workflow: "delivery", Tags: "server, web", Category: "fix", Why: "the criteria were unclear"})
 		})},
-		{name: "new story done", body: render(func(r http.ResponseWriter) {
-			NewStory(r, 200, StoryForm{Slug: "home", Step: StepDone, ID: "sto_1", State: "queued"})
+		{name: "revise story done", body: render(func(r http.ResponseWriter) {
+			ReviseStory(r, 200, StoryForm{Slug: "home", Step: StepDone, ID: "sto_1", State: "queued"})
 		})},
 		{name: "request", long: []string{longPrincipal}, body: render(func(r http.ResponseWriter) {
 			Request(r, 200, RequestForm{Slug: "home", ID: "req_1", Item: "sto_1", Mode: "decision", Role: "owner", Question: "Ship it?", Why: "two policies disagree", Status: "open", Policy: "aa6b9258adef",
@@ -289,7 +286,7 @@ func wraps(c cell) bool {
 }
 
 func TestKeyValueTablesWrapOnlyTheirFreeTextRowsAC2AC6(t *testing.T) {
-	free := map[string]bool{"Title": true, "Why": true, "Parked": true, "Question": true, "Why unsettled": true, "Follow-up of": true, "Reason": true, "Recovery": true}
+	free := map[string]bool{"Title": true, "Why": true, "Question": true, "Why unsettled": true, "Follow-up of": true, "Reason": true, "Recovery": true}
 	seen := map[string]bool{}
 	for _, p := range renderEveryPage(t) {
 		for _, table := range tablePattern.FindAllString(p.body, -1) {

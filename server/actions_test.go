@@ -7,7 +7,6 @@ import (
 	"html"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +21,6 @@ import (
 )
 
 const (
-	newStoryPath = "/f/satelle-2-factory/stories/new"
 	requestsPath = "/f/satelle-2-factory/requests/"
 	goodIntent   = "As a person with role intake, I want to raise a story from the web, so that I need no terminal."
 	goodCriteria = "1. Given a form, when it is submitted, then the story is raised."
@@ -151,16 +149,24 @@ func (a actor) send(path, step string, form url.Values) (int, string) {
 	return done.Status, html.UnescapeString(done.Body)
 }
 
-var raisedID = regexp.MustCompile(`Raised <a href="[^"]+">(sto_[0-9a-f]+)</a>`)
-
-func (a actor) raise(form url.Values) (string, string) {
+func (a actor) raise(form url.Values) (string, map[string]any) {
 	a.e.t.Helper()
-	status, body := a.send(newStoryPath, "apply", form)
-	m := raisedID.FindStringSubmatch(body)
-	if status != 200 || m == nil {
-		a.e.t.Fatalf("raise: %d\n%s", status, body)
+	args := map[string]any{"factory": readFactory, "title": form.Get("title"), "category": form.Get("category")}
+	if member := form.Get("member"); member != "" {
+		args["member"] = member
 	}
-	return m[1], body
+	sections := map[string]string{}
+	for key := range form {
+		if heading, ok := strings.CutPrefix(key, "section:"); ok {
+			sections[heading] = form.Get(key)
+		}
+	}
+	args["sections"] = sections
+	if form.Get("park") != "" {
+		args["park"] = true
+	}
+	raised := a.e.create(a.e.writeToken(bob.Subject), args)
+	return raised["id"].(string), raised
 }
 
 func (a actor) confirm(id string) string {
@@ -170,199 +176,6 @@ func (a actor) confirm(id string) string {
 		a.e.t.Fatalf("confirm %s: %d\n%s", id, status, body)
 	}
 	return body
-}
-
-func TestNewStoryFormShowsTheShapeAndRaisesAsOrdinaryTextAC1(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	resp, body := e.get(newStoryPath, nil, bobS.session)
-	if resp.StatusCode != 200 {
-		t.Fatalf("AC1: GET the form: %s\n%s", resp.Status, body)
-	}
-	page := html.UnescapeString(body)
-	for _, want := range []string{`name="title"`, `<select name="member">`, `<option value="satelle-2"`, `name="workflow"`, `name="tags"`,
-		`<select name="category">`, "Description (required)", "Acceptance criteria (required)", "Out of scope\n<textarea",
-		`placeholder="As a ..., I want ..., so that ..."`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("AC1: the form lacks %q", want)
-		}
-	}
-	d, a, o := strings.Index(page, `name="section:Description"`), strings.Index(page, `name="section:Acceptance criteria"`), strings.Index(page, `name="section:Out of scope"`)
-	if d < 0 || !(d < a && a < o) {
-		t.Errorf("AC1: the sections are not in declared order: %d %d %d", d, a, o)
-	}
-	title := `Raise +++ state = "done" +++`
-	sections := goodSections()
-	sections["Out of scope"] = "+++\nstate = \"done\"\nrevision = \"0123456789abcdef0123456789abcdef01234567\"\n+++"
-	form := storyForm(title, "satelle-2", sections)
-	before := snapshot(t, data).Sequence
-	status, confirm := bobS.send(newStoryPath, "review", form)
-	if status != 200 || !strings.Contains(confirm, "Raise the story") || snapshot(t, data).Sequence != before {
-		t.Fatalf("AC1: the review step is not a confirmation that writes nothing: %d\n%s", status, confirm)
-	}
-	id, result := bobS.raise(form)
-	s := snapshot(t, data)
-	it := s.Items[id]
-	if it == nil || it.Done || it.Fields["title"] != title || it.Member != "satelle-2" || it.Source != "-" || it.Category != "feature" {
-		t.Fatalf("AC1: the story is not recorded as ordinary text: %+v", it)
-	}
-	want := "## Description\n\n" + goodIntent + "\n\n## Acceptance criteria\n\n" + goodCriteria + "\n\n## Out of scope\n\n" + sections["Out of scope"]
-	if it.Fields["body"] != want {
-		t.Errorf("AC1: body is not the composed sections:\n%q\nwant\n%q", it.Fields["body"], want)
-	}
-	for _, line := range []string{"<tr><th>Id</th><td><a href=\"" + storiesPath + "/" + id + "\">" + id + "</a></td></tr>",
-		"<tr><th>State</th><td>" + stateOf(t, s, id) + "</td></tr>"} {
-		if !strings.Contains(result, line) {
-			t.Errorf("AC1: the result page lacks %q:\n%s", line, result)
-		}
-	}
-	if !it.AwaitsConfirmation() || it.Station != "" {
-		t.Errorf("AC1: a raised story is not waiting unconfirmed: %+v", it)
-	}
-	bobS.confirm(id)
-	if it := snapshot(t, data).Items[id]; it.Station != "code" {
-		t.Errorf("AC1: the confirmed story is not placed: %+v", it)
-	}
-}
-
-func TestNewStoryFormWithoutShapeOffersIntentAndAcceptanceAC1(t *testing.T) {
-	e := newEnv(t, volume(t), named)
-	_, body := e.get(newStoryPath, nil, e.session(bob))
-	page := html.UnescapeString(body)
-	if !strings.Contains(page, `name="section:Intent"`) || !strings.Contains(page, `name="section:Acceptance"`) || strings.Contains(page, "Description") {
-		t.Errorf("AC1: no shape applies, so the form offers intent and acceptance:\n%s", page)
-	}
-}
-
-func TestMemberRulesAC2(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	before := snapshot(t, data).Sequence
-	for _, member := range []string{"", "nope"} {
-		status, body := bobS.send(newStoryPath, "apply", storyForm("No member "+member, member, goodSections()))
-		if status != 400 || !strings.Contains(body, "satelle-2, self") {
-			t.Errorf("AC2: member %q is not refused listing the declared members: %d\n%s", member, status, body)
-		}
-	}
-	if snapshot(t, data).Sequence != before {
-		t.Error("AC2: a refused member wrote to the ledger")
-	}
-
-	one := actionVolume(t, map[string]kernel.Member{"satelle-2": {Origin: "https://github.com/orbelle/satelle-2.git"}})
-	e1 := newEnv(t, one, nil)
-	id, _ := actor{e1, e1.session(bob)}.raise(storyForm("One member", "", goodSections()))
-	if it := snapshot(t, one).Items[id]; it.Member != "satelle-2" {
-		t.Errorf("AC2: one declared member is not the default: %q", it.Member)
-	}
-
-	bare := volume(t)
-	e2 := newEnv(t, bare, named)
-	bareS := actor{e2, e2.session(bob)}
-	omitted, _ := bareS.raise(url.Values{"title": {"No policy"}, "section:Intent": {"intent"}})
-	named, _ := bareS.raise(url.Values{"title": {"No policy named"}, "member": {"satelle-9"}, "section:Intent": {"intent"}})
-	s := snapshot(t, bare)
-	if s.Items[omitted].Member != "self" || s.Items[named].Member != "satelle-9" || s.Items[named].Station != "" {
-		t.Errorf("AC2: with no policy the member is self or as given, unplaced: %+v %+v", s.Items[omitted], s.Items[named])
-	}
-}
-
-func TestRoundTripRefusesHeadingsAndFencesAC3(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	before := snapshot(t, data).Sequence
-	cases := []struct {
-		name, section, text, want string
-	}{
-		{"heading", "Description", goodIntent + "\n## Acceptance criteria\n1. smuggled", `section "Description"`},
-		{"any heading", "Description", goodIntent + "\n\n## Notes\nmore", `section "Description"`},
-		{"backtick fence", "Description", goodIntent + "\n```\nopen", `section "Description"`},
-		{"tilde fence", "Acceptance criteria", goodCriteria + "\n~~~\nopen", `section "Acceptance criteria"`},
-		{"last fence", "Out of scope", "```go\nunclosed", `section "Out of scope"`},
-	}
-	for _, c := range cases {
-		sections := goodSections()
-		sections[c.section] = c.text
-		for _, step := range []string{"review", "apply"} {
-			status, body := bobS.send(newStoryPath, step, storyForm("Round trip "+c.name, "satelle-2", sections))
-			if status != 400 || !strings.Contains(body, c.want) {
-				t.Errorf("AC3: %s at %s: %d, want a refusal naming %s\n%s", c.name, step, status, c.want, body)
-			}
-		}
-	}
-	form := storyForm("Undeclared", "satelle-2", goodSections())
-	form.Set("section:Notes", "extra")
-	status, body := bobS.send(newStoryPath, "apply", form)
-	if status != 400 || !strings.Contains(body, "declared: Description, Acceptance criteria, Out of scope") {
-		t.Errorf("AC3: an undeclared heading is not refused naming the declared ones: %d\n%s", status, body)
-	}
-	if snapshot(t, data).Sequence != before {
-		t.Error("AC3: a refused form wrote to the ledger")
-	}
-	fenced := goodSections()
-	fenced["Out of scope"] = "```\n## not a heading\n```"
-	id, _ := bobS.raise(storyForm("Fenced heading", "satelle-2", fenced))
-	it := snapshot(t, data).Items[id]
-	if it.Fields["out-of-scope"] != fenced["Out of scope"] {
-		t.Errorf("AC3: a closed fence did not round-trip: %+v", it.Fields)
-	}
-	_, page := e.get(itemPath(id), nil, bobS.session)
-	if !strings.Contains(page, "<h2>Story</h2>") || !strings.Contains(page, "<h2>Description</h2>") || !strings.Contains(html.UnescapeString(page), "## not a heading") {
-		t.Errorf("AC3: the item page does not render the stored body:\n%s", page)
-	}
-}
-
-func TestDigestCoversTheSectionsAC4(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	form := storyForm("Same title", "satelle-2", goodSections())
-	first, _ := bobS.raise(form)
-	status, body := bobS.send(newStoryPath, "apply", form)
-	if status != 409 || !strings.Contains(body, "already raised as "+first) {
-		t.Errorf("AC4: the same content raised twice: %d\n%s", status, body)
-	}
-	other := goodSections()
-	other["Out of scope"] = "Everything else."
-	second, _ := bobS.raise(storyForm("Same title", "satelle-2", other))
-	if second == first {
-		t.Error("AC4: stories differing in sections share an id")
-	}
-}
-
-func TestStartGateRunsAtTheHubAC5(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	good, _ := bobS.raise(storyForm("Complete story", "satelle-2", goodSections()))
-	bobS.confirm(good)
-	s := snapshot(t, data)
-	if it := s.Items[good]; it.Station != "code" || it.Done || it.Returned != nil {
-		t.Errorf("AC5: a complete story is not placed without findings: %+v", it)
-	}
-	missing := goodSections()
-	delete(missing, "Acceptance criteria")
-	held, _ := bobS.raise(storyForm("Missing criteria", "satelle-2", missing))
-	bobS.confirm(held)
-	s = snapshot(t, data)
-	flagged := false
-	for _, ev := range s.Events {
-		if ev.Subject == held && ev.Operation == factory.OpWouldRefuse {
-			flagged = true
-		}
-	}
-	if !flagged || s.Items[held].Station == "" || s.Items[held].Done {
-		t.Errorf("AC5: in observe the story is placed and flagged: %+v", s.Items[held])
-	}
-
-	bare := volume(t)
-	e2 := newEnv(t, bare, named)
-	id, _ := actor{e2, e2.session(bob)}.raise(url.Values{"title": {"Unplaced"}, "section:Intent": {"intent"}, "section:Acceptance": {"- it works"}})
-	if it := snapshot(t, bare).Items[id]; it.Station != "" || it.Workflow != "" {
-		t.Errorf("AC5: with no policy the story is not unplaced: %+v", it)
-	}
 }
 
 func ask(t *testing.T, data string, a factory.AskFile) string {
@@ -459,7 +272,7 @@ func TestActionsOnlyOnPostWithCSRFAndOriginAC7(t *testing.T) {
 	e := newEnv(t, data, nil)
 	bobS := actor{e, e.session(bob)}
 	before := snapshot(t, data).Sequence
-	for _, path := range []string{newStoryPath, requestsPath + id} {
+	for _, path := range []string{requestsPath + id} {
 		csrf := bobS.csrf(path)
 		form := storyForm("Forged", "satelle-2", goodSections())
 		form.Set("answer", "yes")
@@ -494,27 +307,28 @@ func TestActionsOnlyOnPostWithCSRFAndOriginAC7(t *testing.T) {
 	if snapshot(t, data).Sequence != before {
 		t.Error("AC7: a GET or a refused POST wrote to the ledger")
 	}
-	if resp, _ := e.post(storiesPath, bobS.session, "", url.Values{"csrf": {bobS.csrf(newStoryPath)}}); resp.StatusCode != http.StatusMethodNotAllowed {
+	if resp, _ := e.post(storiesPath, bobS.session, "", url.Values{"csrf": {bobS.csrf(requestsPath + id)}}); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("AC7: POST to a read page: %s", resp.Status)
 	}
 }
 
 func TestSessionRevokedBeforeThePostWritesNothingAC8(t *testing.T) {
 	data := actionVolume(t, twoMembers())
+	path := requestsPath + ask(t, data, factory.AskFile{Kind: "approval", Policy: "release-approval", Question: "Release now?", Why: "authority"})
 	e := newEnv(t, data, nil)
 	bobS := actor{e, e.session(bob)}
-	form := storyForm("Revoked", "satelle-2", goodSections())
-	status, _ := bobS.send(newStoryPath, "review", form)
+	form := url.Values{"answer": {"Release it."}}
+	status, _ := bobS.send(path, "review", form)
 	if status != 200 {
 		t.Fatalf("AC8: review: %d", status)
 	}
 	form.Set("step", "apply")
-	b, page := e.open(bobS.session, newStoryPath)
+	b, page := e.open(bobS.session, path)
 	before := snapshot(t, data).Sequence
 	if err := e.srv.Store.EndSession(bobS.session.Value); err != nil {
 		t.Fatal(err)
 	}
-	if sent := b.Submit(page, newStoryPath, form); sent.Status != http.StatusForbidden {
+	if sent := b.Submit(page, path, form); sent.Status != http.StatusForbidden {
 		t.Errorf("AC8: a revoked session's POST: %d", sent.Status)
 	}
 	if snapshot(t, data).Sequence != before {
@@ -528,6 +342,7 @@ func TestWebEventsNameThePersonHostAndSessionAC9(t *testing.T) {
 	e := newEnv(t, data, nil)
 	bobS := actor{e, e.session(bob)}
 	id, _ := bobS.raise(storyForm("Attributed", "satelle-2", goodSections()))
+	bobS.confirm(id)
 	if status, body := bobS.send(requestsPath+reqID, "apply", url.Values{"answer": {"Release it."}}); status != 200 {
 		t.Fatalf("AC9: answer: %d\n%s", status, body)
 	}
@@ -535,14 +350,14 @@ func TestWebEventsNameThePersonHostAndSessionAC9(t *testing.T) {
 	session := "web-" + hex.EncodeToString(sum[:16])
 	found := map[string]bool{}
 	for _, ev := range snapshot(t, data).Events {
-		if ev.Operation == "story.new" && ev.Subject == id || ev.Operation == "request.answered" && ev.Subject == reqID {
+		if ev.Operation == factory.OpStoryConfirm && ev.Subject == id || ev.Operation == "request.answered" && ev.Subject == reqID {
 			found[ev.Operation] = true
 			if ev.Actor != "bob" || ev.ActorKind != ledger.KindPerson || ev.Host != "web" || ev.Session != session {
 				t.Errorf("AC9: %s is not attributed to the web session: %+v", ev.Operation, ev)
 			}
 		}
 	}
-	if !found["story.new"] || !found["request.answered"] {
+	if !found[factory.OpStoryConfirm] || !found["request.answered"] {
 		t.Errorf("AC9: events missing: %v", found)
 	}
 }
@@ -561,48 +376,6 @@ func TestItemPageOffersNoMovingControlAC10(t *testing.T) {
 		if strings.Contains(lower, control) {
 			t.Errorf("AC10: the item page offers %q", control)
 		}
-	}
-}
-
-func TestCRLFSectionsRoundTripAC11(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	sections := map[string]string{
-		"Description":         "As a person,\r\nI want CRLF text areas to work,\r\nso that browsers can submit.\r\n",
-		"Acceptance criteria": "1. Given CRLF,\r\n   when composed,\r\n   then it round-trips.\r\n2. Given a fence\r\n```\r\ncode\r\n```\r\n",
-	}
-	id, _ := actor{e, e.session(bob)}.raise(storyForm("CRLF", "satelle-2", sections))
-	it := snapshot(t, data).Items[id]
-	if strings.Contains(it.Fields["body"], "\r") || it.Fields["description"] != "As a person,\nI want CRLF text areas to work,\nso that browsers can submit." {
-		t.Errorf("AC11: CRLF is not normalised: %q", it.Fields)
-	}
-	if strings.HasSuffix(it.Fields["acceptance-criteria"], "\r") || !strings.Contains(it.Fields["acceptance-criteria"], "```\ncode\n```") {
-		t.Errorf("AC11: the criteria did not round-trip: %q", it.Fields["acceptance-criteria"])
-	}
-}
-
-func TestCategoryOffersTheShapeCategoriesAC12(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	bobS := actor{e, e.session(bob)}
-	_, page := e.get(newStoryPath, nil, bobS.session)
-	if !strings.Contains(page, "Category (required)") || !strings.Contains(page, `<option value="feature">feature</option>`) || !strings.Contains(page, `<option value="fix">fix</option>`) {
-		t.Errorf("AC12: the category field does not offer the shape's categories:\n%s", page)
-	}
-	form := storyForm("Categorised", "satelle-2", goodSections())
-	form.Set("category", "fix")
-	id, body := bobS.raise(form)
-	if it := snapshot(t, data).Items[id]; it.Category != "fix" || it.Returned != nil || !strings.Contains(body, "No shape findings.") {
-		t.Errorf("AC12: a story raised from the form does not pass the start gate first time: %+v\n%s", it, body)
-	}
-}
-
-func TestNewStoryFormRefusedWithoutIntakeAC1(t *testing.T) {
-	data := actionVolume(t, twoMembers())
-	e := newEnv(t, data, nil)
-	e.bind(carol, "carol")
-	if resp, _ := e.get(newStoryPath, nil, e.session(carol)); resp.StatusCode != http.StatusForbidden {
-		t.Errorf("AC1: a person without role intake sees the form: %s", resp.Status)
 	}
 }
 

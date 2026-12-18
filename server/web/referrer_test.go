@@ -10,21 +10,21 @@ import (
 
 func TestEveryPageSendsReferrerPolicySameOriginAC1(t *testing.T) {
 	pages := map[string]func(*httptest.ResponseRecorder){
-		"home":        func(r *httptest.ResponseRecorder) { Home(r, 200, HomeView{}) },
-		"sign-out":    func(r *httptest.ResponseRecorder) { SignOut(r, 200, SignOutView{}) },
-		"connections": func(r *httptest.ResponseRecorder) { Connections(r, 200, ConnectionsView{}) },
-		"device":      func(r *httptest.ResponseRecorder) { Device(r, 200, DeviceView{Step: DeviceEnter}) },
-		"invite":      func(r *httptest.ResponseRecorder) { Invite(r, 200, InviteView{}) },
-		"consent":     func(r *httptest.ResponseRecorder) { Consent(r, 200, "https://client.example", ConsentView{}) },
-		"oauth error": func(r *httptest.ResponseRecorder) { OAuthError(r, 400, "bad") },
-		"new story":   func(r *httptest.ResponseRecorder) { NewStory(r, 200, StoryForm{}) },
-		"request":     func(r *httptest.ResponseRecorder) { Request(r, 200, RequestForm{}) },
-		"factories":   func(r *httptest.ResponseRecorder) { Factories(r, 200, FactoriesView{}) },
-		"factory":     func(r *httptest.ResponseRecorder) { Factory(r, 200, FactoryView{}) },
-		"members":     func(r *httptest.ResponseRecorder) { Members(r, 200, MembersView{}) },
-		"stories":     func(r *httptest.ResponseRecorder) { Stories(r, 200, StoriesView{}) },
-		"item":        func(r *httptest.ResponseRecorder) { ItemPage(r, 200, ItemView{}) },
-		"events":      func(r *httptest.ResponseRecorder) { Events(r, 200, EventsView{}) },
+		"home":         func(r *httptest.ResponseRecorder) { Home(r, 200, HomeView{}) },
+		"sign-out":     func(r *httptest.ResponseRecorder) { SignOut(r, 200, SignOutView{}) },
+		"connections":  func(r *httptest.ResponseRecorder) { Connections(r, 200, ConnectionsView{}) },
+		"device":       func(r *httptest.ResponseRecorder) { Device(r, 200, DeviceView{Step: DeviceEnter}) },
+		"invite":       func(r *httptest.ResponseRecorder) { Invite(r, 200, InviteView{}) },
+		"consent":      func(r *httptest.ResponseRecorder) { Consent(r, 200, "https://client.example", ConsentView{}) },
+		"oauth error":  func(r *httptest.ResponseRecorder) { OAuthError(r, 400, "bad") },
+		"revise story": func(r *httptest.ResponseRecorder) { ReviseStory(r, 200, StoryForm{}) },
+		"request":      func(r *httptest.ResponseRecorder) { Request(r, 200, RequestForm{}) },
+		"factories":    func(r *httptest.ResponseRecorder) { Factories(r, 200, FactoriesView{}) },
+		"factory":      func(r *httptest.ResponseRecorder) { Factory(r, 200, FactoryView{}) },
+		"members":      func(r *httptest.ResponseRecorder) { Members(r, 200, MembersView{}) },
+		"stories":      func(r *httptest.ResponseRecorder) { Stories(r, 200, StoriesView{}) },
+		"item":         func(r *httptest.ResponseRecorder) { ItemPage(r, 200, ItemView{}) },
+		"events":       func(r *httptest.ResponseRecorder) { Events(r, 200, EventsView{}) },
 	}
 	for name, render := range pages {
 		rec := httptest.NewRecorder()

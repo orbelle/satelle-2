@@ -161,7 +161,6 @@ type Filter struct {
 
 type StoriesView struct {
 	Slug, Home, Action string
-	New                string
 	Filters            []Filter
 	Tags               []string
 	Mine               bool
@@ -177,7 +176,6 @@ type StoriesView struct {
 }
 
 var stories = page("stories", `<h1><a href="{{.Home}}">{{.Slug}}</a>: stories</h1>
-<p><a href="{{.New}}">New story</a></p>
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
 {{end}}<form method="get" action="{{.Action}}" class="filters">
 {{range .Filters}}<label>{{.Label}} <input name="{{.Name}}" value="{{.Value}}"></label>
@@ -217,7 +215,7 @@ func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesVi
 		}
 		return base + "?" + v.Encode()
 	}
-	v := StoriesView{Slug: slug, Home: FactoryPath(slug), Action: base, New: NewStoryPath(slug), Tags: q.Tags, Mine: q.Mine != "",
+	v := StoriesView{Slug: slug, Home: FactoryPath(slug), Action: base, Tags: q.Tags, Mine: q.Mine != "",
 		Total: p.Total, Seq: p.Seq, Stale: stale}
 	if q.Sort != frame.SortActivity {
 		v.Sort = q.Sort

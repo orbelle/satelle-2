@@ -271,8 +271,6 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.verifyNow(w, r, slug, s, stale)
 	case "ledger.jsonl":
 		p.export(w, r, s)
-	case "stories/new":
-		p.newStory(w, r, slug, s, principal, browser)
 	default:
 		if id, ok := strings.CutPrefix(page, "requests/"); ok && id != "" && !strings.Contains(id, "/") {
 			p.request(w, r, slug, s, principal, browser, id)
