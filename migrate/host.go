@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 var v1Units = []string{"satelle.service", "satelle-sync.service", "satelle-sync.timer", "satelle-follow.service"}
@@ -79,12 +81,25 @@ type SettingsEdit struct {
 	body    []byte
 }
 
+const (
+	LedgerSynced     = "synced"
+	LedgerBehind     = "behind"
+	LedgerAhead      = "ahead"
+	LedgerUnreadable = "unreadable"
+	LedgerOrphaned   = "orphaned"
+	LedgerSatelle2   = "satelle-2"
+)
+
 type Project struct {
 	Name     string   `json:"name"`
 	Path     string   `json:"path"`
+	Group    string   `json:"group"`
+	Ledger   string   `json:"ledger,omitempty"`
+	Archived string   `json:"archived,omitempty"`
 	Unsynced []string `json:"unsynced,omitempty"`
+	Behind   []string `json:"behind,omitempty"`
+	Sync     string   `json:"sync,omitempty"`
 	Err      string   `json:"error,omitempty"`
-	Orphan   bool     `json:"orphan,omitempty"`
 }
 
 type Checkout struct {
@@ -134,7 +149,7 @@ func (h Host) Plan() (*HostPlan, error) {
 			p.Services = append(p.Services, Service{Unit: unit, File: file})
 		}
 	}
-	projects, orphans := h.projects()
+	projects, ledgers, orphans := h.projects()
 	edits, err := h.settingsEdits(projects)
 	if err != nil {
 		return nil, err
@@ -149,23 +164,120 @@ func (h Host) Plan() (*HostPlan, error) {
 			p.Notes = append(p.Notes, fmt.Sprintf("the archive %s is on another filesystem than %s, so the state directory moves beside it instead", p.Archive, h.StateDir))
 		}
 	}
+	p.planBinaryArchives()
 	for _, path := range projects {
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		if !isDir(path) {
 			continue
 		}
-		pr := Project{Name: filepath.Base(path), Path: path}
-		if p.V1 == "" {
-			pr.Err = "no Satelle 1.x binary to read its sync state with (pass --v1-bin PATH)"
-		} else if unsynced, err := syncState(p.V1, path); err != nil {
-			pr.Err = err.Error()
-		} else {
-			pr.Unsynced = unsynced
+		pr := Project{Name: filepath.Base(path), Path: path, Ledger: ledgers[path]}
+		switch {
+		case IsSatelle2Repo(path):
+			pr.Group = LedgerSatelle2
+		case p.V1 == "":
+			pr.Group, pr.Err = LedgerUnreadable, "no Satelle 1.x binary to read its sync state with (pass --v1-bin PATH)"
+		default:
+			rows, err := syncState(p.V1, path)
+			if err != nil {
+				pr.Group, pr.Err = LedgerUnreadable, err.Error()
+				break
+			}
+			pr.Group, pr.Unsynced, pr.Behind = classify(rows)
 		}
 		p.Projects = append(p.Projects, pr)
 	}
 	p.Projects = append(p.Projects, orphans...)
+	for i := range p.Projects {
+		pr := &p.Projects[i]
+		pr.Archived = h.archivedPath(p, pr.Ledger)
+		switch pr.Group {
+		case LedgerAhead:
+			pr.Sync = p.syncFromArchive(pr.Path, "push")
+		case LedgerBehind:
+			pr.Sync = p.syncFromArchive(pr.Path, "pull")
+		}
+	}
 	p.Checkouts = h.checkouts(projects)
 	return p, nil
+}
+
+func IsSatelle2Repo(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, ".satelle", "satelle.toml"))
+	if err != nil || IsLegacySettings(data) {
+		return false
+	}
+	var top map[string]any
+	if toml.Unmarshal(data, &top) != nil {
+		return false
+	}
+	_, named := top["name"]
+	_, members := top["members"]
+	return named || members
+}
+
+type ledgerRow struct {
+	Item  string `json:"item"`
+	State string `json:"state"`
+}
+
+func classify(rows []ledgerRow) (string, []string, []string) {
+	var ahead, behind []string
+	for _, r := range rows {
+		switch {
+		case r.State == "ahead" || r.State == "local only" || strings.HasPrefix(r.State, "diverged"):
+			ahead = append(ahead, r.Item+" ("+r.State+")")
+		case r.State == "behind" || r.State == "store only":
+			behind = append(behind, r.Item+" ("+r.State+")")
+		}
+	}
+	switch {
+	case len(ahead) > 0:
+		return LedgerAhead, ahead, behind
+	case len(behind) > 0:
+		return LedgerBehind, nil, behind
+	}
+	return LedgerSynced, nil, nil
+}
+
+func (h Host) archivedPath(p *HostPlan, ledger string) string {
+	if ledger == "" || p.State == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(p.State, ledger)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.Join(p.StateTo, rel)
+}
+
+func (p *HostPlan) planBinaryArchives() {
+	used := map[string]int{}
+	for i := range p.Binaries {
+		b := &p.Binaries[i]
+		name := filepath.Base(b.Path)
+		used[name]++
+		if used[name] > 1 {
+			name = fmt.Sprintf("%s.%d", name, used[name])
+		}
+		b.Archive = filepath.Join(p.Archive, "bin", name)
+	}
+}
+
+func (p *HostPlan) archivedV1() string {
+	for _, b := range p.Binaries {
+		if b.Path == p.V1 && b.Archive != "" {
+			return b.Archive
+		}
+	}
+	return p.V1
+}
+
+func (p *HostPlan) syncFromArchive(checkout, verb string) string {
+	v1 := p.archivedV1()
+	home := ""
+	if p.StateTo != "" {
+		home = "SATELLE_HOME=" + ShellQuote(p.StateTo) + " "
+	}
+	return fmt.Sprintf("cd %s && %s%s ledger %s", ShellQuote(checkout), home, ShellQuote(v1), verb)
 }
 
 func (h Host) findBinaries(p *HostPlan) {
@@ -220,9 +332,10 @@ type v1Config struct {
 	} `toml:"projects"`
 }
 
-func (h Host) projects() ([]string, []Project) {
+func (h Host) projects() ([]string, map[string]string, []Project) {
 	var c v1Config
 	var out []string
+	ledgers := map[string]string{}
 	add := func(p string) {
 		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, filepath.Clean(p)) {
 			out = append(out, filepath.Clean(p))
@@ -244,14 +357,17 @@ func (h Host) projects() ([]string, []Project) {
 		path := strings.TrimSpace(string(data))
 		if err == nil && filepath.IsAbs(path) && isDir(path) {
 			add(path)
+			if _, ok := ledgers[filepath.Clean(path)]; !ok {
+				ledgers[filepath.Clean(path)] = ledger
+			}
 			continue
 		}
-		orphans = append(orphans, Project{Name: e.Name(), Path: ledger, Orphan: true, Err: fmt.Sprintf("the 1.x ledger %s names no checkout on this host (repo.path %q), so its sync state cannot be read; restore the checkout at that path, or move %s out of %s", ledger, path, filepath.Dir(ledger), h.StateDir)})
+		orphans = append(orphans, Project{Name: e.Name(), Path: ledger, Ledger: ledger, Group: LedgerOrphaned, Err: fmt.Sprintf("names no checkout on this host (repo.path %q)", path)})
 	}
-	return out, orphans
+	return out, ledgers, orphans
 }
 
-func syncState(v1, dir string) ([]string, error) {
+func syncState(v1, dir string) ([]ledgerRow, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, v1, "ledger", "status", "--json")
@@ -261,20 +377,11 @@ func syncState(v1, dir string) ([]string, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("%s ledger status --json failed: %v %s", v1, err, firstLine(stderr.String()))
 	}
-	var rows []struct {
-		Item  string `json:"item"`
-		State string `json:"state"`
-	}
+	var rows []ledgerRow
 	if err := json.Unmarshal(stdout.Bytes(), &rows); err != nil {
 		return nil, fmt.Errorf("%s ledger status --json printed no status rows: %v", v1, err)
 	}
-	var out []string
-	for _, r := range rows {
-		if r.State == "ahead" || r.State == "local only" || strings.HasPrefix(r.State, "diverged") {
-			out = append(out, r.Item+" ("+r.State+")")
-		}
-	}
-	return out, nil
+	return rows, nil
 }
 
 func firstLine(s string) string {
@@ -533,19 +640,7 @@ func (p *HostPlan) Print(w io.Writer) {
 		fmt.Fprintln(w, "state directory (moved to the dated archive, never deleted):")
 		fmt.Fprintf(w, "  %s -> %s\n", p.State, p.StateTo)
 	}
-	if len(p.Projects) > 0 {
-		fmt.Fprintln(w, "1.x ledgers (each must be synced before the state directory is archived):")
-		for _, pr := range p.Projects {
-			switch {
-			case pr.Err != "":
-				fmt.Fprintf(w, "  factory %s (%s): sync state unknown: %s\n", pr.Name, pr.Path, pr.Err)
-			case len(pr.Unsynced) > 0:
-				fmt.Fprintf(w, "  factory %s (%s): unsynced %s; sync it with: %s\n", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), syncCommand(p.V1, pr.Path))
-			default:
-				fmt.Fprintf(w, "  factory %s (%s): synced\n", pr.Name, pr.Path)
-			}
-		}
-	}
+	p.printLedgers(w)
 	if len(p.Checkouts) > 0 {
 		fmt.Fprintln(w, "checkouts carrying 1.x hook files (each hook is replaced by a stub that allows the action and prints satelle migrate repo):")
 		for _, c := range p.Checkouts {
@@ -574,27 +669,67 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func (p *HostPlan) blockers() error {
-	var lines []string
+func (p *HostPlan) group(name string) []Project {
+	var out []Project
 	for _, pr := range p.Projects {
-		switch {
-		case pr.Orphan:
-			lines = append(lines, fmt.Sprintf("factory %s (%s): %s, then run satelle migrate host again", pr.Name, pr.Path, pr.Err))
-		case pr.Err != "":
-			lines = append(lines, fmt.Sprintf("factory %s (%s): its 1.x sync state could not be read: %s; fix it, or remove the project from 1.x (%s project remove %s), then run satelle migrate host again", pr.Name, pr.Path, pr.Err, ShellQuote(p.V1), ShellQuote(pr.Path)))
-		case len(pr.Unsynced) > 0:
-			lines = append(lines, fmt.Sprintf("factory %s (%s) has unsynced 1.x changes: %s; sync it with: %s", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), syncCommand(p.V1, pr.Path)))
+		if pr.Group == name {
+			out = append(out, pr)
 		}
 	}
-	if len(lines) == 0 {
-		return nil
+	return out
+}
+
+func (p *HostPlan) printLedgers(w io.Writer) {
+	if len(p.Projects) == 0 {
+		return
 	}
-	return &Refusal{Reason: "satelle migrate host stopped before changing anything, so the 1.x state directory is not archived:\n  " + strings.Join(lines, "\n  ")}
+	fmt.Fprintln(w, "1.x ledgers (the state directory is archived whatever their sync state; nothing in it is deleted):")
+	if g := p.group(LedgerSynced); len(g) > 0 {
+		fmt.Fprintf(w, "  synced with their store (%d):\n", len(g))
+		for _, pr := range g {
+			fmt.Fprintf(w, "    factory %s (%s)\n", pr.Name, pr.Path)
+		}
+	}
+	if g := p.group(LedgerAhead); len(g) > 0 {
+		fmt.Fprintf(w, "  ahead of their store (%d), with unsynced 1.x changes kept only in the archive:\n", len(g))
+		for _, pr := range g {
+			fmt.Fprintf(w, "    factory %s (%s): %s; %s; sync it from the archive with: %s\n", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), keptAt(pr), pr.Sync)
+		}
+	}
+	if g := p.group(LedgerBehind); len(g) > 0 {
+		fmt.Fprintf(w, "  behind their store (%d), the store holds what they lack:\n", len(g))
+		for _, pr := range g {
+			fmt.Fprintf(w, "    factory %s (%s): %s; sync it from the archive with: %s\n", pr.Name, pr.Path, strings.Join(pr.Behind, ", "), pr.Sync)
+		}
+	}
+	if g := p.group(LedgerUnreadable); len(g) > 0 {
+		fmt.Fprintf(w, "  unreadable by 1.x (%d), archived as they are:\n", len(g))
+		for _, pr := range g {
+			fmt.Fprintf(w, "    factory %s (%s): %s\n", pr.Name, pr.Path, firstLine(pr.Err))
+		}
+	}
+	if g := p.group(LedgerSatelle2); len(g) > 0 {
+		fmt.Fprintf(w, "  Satelle 2 factories registered with 1.x (%d), left as they are:\n", len(g))
+		for _, pr := range g {
+			fmt.Fprintf(w, "    factory %s (%s): a Satelle 2 factory\n", pr.Name, pr.Path)
+		}
+	}
+	if g := p.group(LedgerOrphaned); len(g) > 0 {
+		fmt.Fprintf(w, "  orphaned (%d): ledgers naming a checkout no longer on this host, archived with the rest; --json and the record list every path\n", len(g))
+	}
+}
+
+func keptAt(pr Project) string {
+	if pr.Archived == "" {
+		return "kept only in the 1.x state directory"
+	}
+	return "kept only in the archive at " + pr.Archived
 }
 
 type HostRecord struct {
 	*HostPlan
-	Installed string `json:"installed,omitempty"`
+	Installed         string   `json:"installed,omitempty"`
+	KeptOnlyInArchive []string `json:"kept_only_in_archive,omitempty"`
 }
 
 func RecordPath(archive string) string { return filepath.Join(archive, "record.json") }
@@ -603,11 +738,6 @@ func (h Host) Apply(p *HostPlan, w io.Writer) (*HostRecord, error) {
 	if p.Empty() {
 		p.Print(w)
 		return nil, nil
-	}
-	if p.State != "" {
-		if err := p.blockers(); err != nil {
-			return nil, err
-		}
 	}
 	if err := os.MkdirAll(p.Archive, 0o700); err != nil {
 		return nil, err
@@ -651,6 +781,10 @@ func (h Host) Apply(p *HostPlan, w io.Writer) (*HostRecord, error) {
 		}
 		fmt.Fprintf(w, "state: moved %s to %s\n", p.State, p.StateTo)
 	}
+	for _, pr := range p.group(LedgerAhead) {
+		rec.KeptOnlyInArchive = append(rec.KeptOnlyInArchive, fmt.Sprintf("factory %s (%s) has unsynced 1.x changes kept only in the archive at %s: %s; sync it from the archive with: %s", pr.Name, pr.Path, cmpOr(pr.Archived, p.StateTo), strings.Join(pr.Unsynced, ", "), pr.Sync))
+	}
+	p.printLedgers(w)
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return rec, err
@@ -747,15 +881,11 @@ func (h Host) stubCheckout(c *Checkout, w io.Writer) {
 }
 
 func (h Host) replaceBinaries(p *HostPlan, rec *HostRecord, w io.Writer) error {
-	used := map[string]int{}
 	for i := range p.Binaries {
 		b := &p.Binaries[i]
-		name := filepath.Base(b.Path)
-		used[name]++
-		if used[name] > 1 {
-			name = fmt.Sprintf("%s.%d", name, used[name])
+		if b.Archive == "" {
+			b.Archive = filepath.Join(p.Archive, "bin", filepath.Base(b.Path))
 		}
-		b.Archive = filepath.Join(p.Archive, "bin", name)
 		if err := moveFile(b.Path, b.Archive); err != nil {
 			return fmt.Errorf("archive %s: %w", b.Path, err)
 		}

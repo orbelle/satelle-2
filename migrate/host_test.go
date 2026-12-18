@@ -3,7 +3,6 @@ package migrate
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +28,7 @@ func TestHostPlanListsEveryLeftoverAndChangesNothingAC1(t *testing.T) {
 		filepath.Join(f.home, ".cache", "satelle-tmp-sto_1"), filepath.Join(f.home, ".cache", "satelle-buildtmp"),
 		filepath.Join(f.home, ".satelle", "acme-factory-1234", "cache.db"),
 		filepath.Join(f.home, ".satelle")+" -> "+filepath.Join(f.home, ".local", "share", "satelle", "1x-archive", "20261217T100000Z", "state"),
-		"factory acme-factory ("+f.control+"): synced",
+		"synced with their store (1):\n    factory acme-factory ("+f.control+")\n",
 		f.control+": .claude/settings.json, .cursor/hooks.json, .pi/extensions/satelle.ts",
 		f.app+": .claude/settings.json")
 	for _, kept := range []string{"satelle-serve-acme.service", "other.service", "satelle-2-tmp", filepath.Join(".cache", "satelle") + "\n", userAutoLine, "notify-send", "secret-value"} {
@@ -134,32 +133,6 @@ func TestHostApplyReplacesStopsAndArchivesAC2(t *testing.T) {
 	}
 	if len(again.Binaries)+len(again.Services)+len(again.Settings)+len(again.Caches) != 0 || again.State != "" {
 		t.Errorf("a second plan still finds 1.x: %+v", again)
-	}
-}
-
-func TestHostStopsBeforeArchivingUnsyncedLedgerAC3(t *testing.T) {
-	f := newFixture(t)
-	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_1","local":4,"store":4,"state":"in sync"},{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
-	before := tree(t, f.home)
-	p, err := f.host.Plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with an unsynced ledger: %v", err)
-	}
-	contains(t, "refusal", err.Error(), "factory acme-factory", f.control, "sto_2 (ahead)", "cd "+f.control+" && "+filepath.Join(f.bin, "satelle")+" ledger push", "before changing anything")
-	if strings.Contains(err.Error(), "sto_1") {
-		t.Errorf("a synced item named: %v", err)
-	}
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed before archiving: %v", d)
-	}
-	if _, err := os.Stat(f.sysLog); err == nil {
-		t.Fatal("services were stopped")
 	}
 }
 
@@ -295,50 +268,5 @@ func TestHostReplacesOnlyTheFirstOfTwoV1BinariesAC1AC2(t *testing.T) {
 	contains(t, "plan", out.String(), filepath.Join(f.bin, "satelle")+"   satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z): replaced by Satelle 2", filepath.Join(other, "satelle")+"   satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z): removed")
 	if strings.Count(out.String(), "replaced by Satelle 2") != 1 {
 		t.Fatalf("more than one binary is replaced:\n%s", out.String())
-	}
-}
-
-func TestHostStopsForAnUnsyncedLedgerNotInConfigAC3(t *testing.T) {
-	f := newFixture(t)
-	state := filepath.Join(f.home, ".satelle")
-	if err := os.Remove(filepath.Join(state, "config.toml")); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
-	before := tree(t, f.home)
-	p, err := f.host.Plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with an unsynced ledger not in config.toml: %v", err)
-	}
-	contains(t, "refusal", err.Error(), "factory acme-factory", "sto_2 (ahead)", "cd "+f.control+" && "+filepath.Join(f.bin, "satelle")+" ledger push")
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed: %v", d)
-	}
-}
-
-func TestHostStopsForALedgerWithoutItsCheckoutAC3(t *testing.T) {
-	f := newFixture(t)
-	orphan := filepath.Join(f.home, ".satelle", "gone-9", "ledger")
-	writeFile(t, filepath.Join(orphan, "sto_9.jsonl"), "{}\n")
-	before := tree(t, f.home)
-	p, err := f.host.Plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with a ledger whose checkout is gone: %v", err)
-	}
-	contains(t, "refusal", err.Error(), "factory gone-9", orphan, "restore the checkout")
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed: %v", d)
 	}
 }
