@@ -60,9 +60,12 @@ const OpHubRetired = "hub.retired"
 var ErrHostedRetired = errors.New("the hub retired this factory")
 
 type Seeded struct {
-	Hub  string `json:"archived_hub"`
-	Seq  uint64 `json:"archived_seq"`
-	Hash string `json:"archived_hash"`
+	Hub       string `json:"archived_hub"`
+	Seq       uint64 `json:"archived_seq"`
+	Hash      string `json:"archived_hash"`
+	Principal string `json:"principal,omitempty"`
+	GrantKind string `json:"grant_kind,omitempty"`
+	Host      string `json:"host,omitempty"`
 }
 
 type Retirement struct {

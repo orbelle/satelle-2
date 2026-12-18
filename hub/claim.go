@@ -153,11 +153,16 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply.Principal = actor
+	_, credential, _, _ := authenticate(c.auth, token)
+	grant := seedGrant(c.auth, token)
 	switch {
 	case doInfo:
 		reply.Info = c.info(owner)
-		_, reply.Info.Credential, _, _ = authenticate(c.auth, token)
+		reply.Info.Credential, reply.Info.Grant = credential, grant
 		send(http.StatusOK, "")
+		return
+	case credential == KindDevice && (seedGet || seedPost) && !grant.SeedsAsOwner(credential):
+		send(http.StatusForbidden, SeedCredentialRefusal(ErrNotPendingOwner, credential, grant))
 		return
 	case c.create != nil && (seedGet || seedPost):
 		send(http.StatusConflict, ErrSeedIntoStore.Error())

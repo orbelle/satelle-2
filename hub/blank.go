@@ -56,14 +56,15 @@ var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", 
 	factory.OpGateResult}
 
 type HubInfo struct {
-	Commands   []string `json:"commands"`
-	Features   []string `json:"features,omitempty"`
-	Ledger     string   `json:"ledger"`
-	Blobs      string   `json:"blobs"`
-	State      string   `json:"state"`
-	Detail     string   `json:"detail,omitempty"`
-	Owner      string   `json:"owner,omitempty"`
-	Credential string   `json:"credential,omitempty"`
+	Commands   []string   `json:"commands"`
+	Features   []string   `json:"features,omitempty"`
+	Ledger     string     `json:"ledger"`
+	Blobs      string     `json:"blobs"`
+	State      string     `json:"state"`
+	Detail     string     `json:"detail,omitempty"`
+	Owner      string     `json:"owner,omitempty"`
+	Credential string     `json:"credential,omitempty"`
+	Grant      *SeedGrant `json:"grant,omitempty"`
 }
 
 type Storage struct {
@@ -116,16 +117,12 @@ func (h Server) boundOwner() string {
 	return owner
 }
 
-func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply) (int, string) {
+func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, credential string, grant *SeedGrant, rep *Reply) (int, string) {
 	if h.Blank == nil || h.Blank.Owner == nil || h.Blank.Publish == nil {
 		return http.StatusNotFound, "this hub does not accept a seed over its blank ledger"
 	}
-	if credential != KindPerson {
-		kind := credential
-		if kind == "" {
-			kind = "unknown"
-		}
-		return http.StatusForbidden, fmt.Sprintf("%v: it needs the owner's own sign-in, not a %s credential", ErrNotBoundOwner, kind)
+	if !grant.SeedsAsOwner(credential) {
+		return http.StatusForbidden, SeedCredentialRefusal(ErrNotBoundOwner, credential, grant)
 	}
 	owner, err := h.Blank.Owner()
 	if err != nil {
@@ -157,7 +154,11 @@ func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, cred
 		}
 		archived := At(blank)
 		seeded := &factory.Factory{Dir: tmp}
-		if err := seeded.RecordSeeded(actor, factory.Seeded{Hub: archived.Hub, Seq: archived.Head.Seq, Hash: archived.Head.Hash}); err != nil {
+		record := factory.Seeded{Hub: archived.Hub, Seq: archived.Head.Seq, Hash: archived.Head.Hash, Principal: actor, GrantKind: credential}
+		if grant != nil {
+			record.Host = grant.Host
+		}
+		if err := seeded.RecordSeeded(actor, record); err != nil {
 			return err
 		}
 		after, err := seeded.Snapshot()

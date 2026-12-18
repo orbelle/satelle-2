@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
@@ -306,16 +307,29 @@ func (c *seedCheck) ownerPrincipal() precondition {
 			detail = c.reached.Error()
 		}
 		p.Detail, p.Repair = c.owner+" is signed in, but the hub did not say whose sign-in it holds: "+detail, "reach the hub, then run the check again"
-	case !c.tokenFile && c.info.Credential != hub.KindPerson:
-		p.Detail, p.Repair = fmt.Sprintf("the hub sees a %s credential, not %s's own sign-in", cmp.Or(c.info.Credential, "unknown"), c.owner), "satelle login URL as "+c.owner+" (a person's sign-in, not a device login)"
+	case !c.tokenFile && !c.info.Grant.SeedsAsOwner(c.info.Credential):
+		p.Detail = fmt.Sprintf("the hub sees a %s credential, not %s's own sign-in", cmp.Or(c.info.Credential, "unknown"), c.owner)
+		if g := c.info.Grant; g != nil && g.Refused != "" {
+			p.Detail += ": " + g.Refused
+		}
+		p.Repair = fmt.Sprintf("satelle login URL as %s (a person's sign-in), or satelle login URL --device approved at /device by %s's own account within %s of a fresh sign-in, then seed within %s of the approval",
+			c.owner, c.owner, hub.SeedWindow(), hub.SeedWindow())
 	case c.info.Owner != "" && c.info.Owner != c.owner:
 		p.Detail, p.Repair = fmt.Sprintf("the hub's owner is %s, the local owner %s", c.info.Owner, c.owner), "sign in as the owner the hub's SATELLE_SERVER_OWNER_PRINCIPAL names"
 	case c.info.Owner == c.owner:
-		p.Met, p.Detail = true, c.owner+" is a person with role owner here and the hub's owner"
+		p.Met, p.Detail = true, c.owner+" is a person with role owner here and the hub's owner"+c.deviceGrant()
 	default:
-		p.Met, p.Detail = true, c.owner+" is a person with role owner here; the hub names no owner, so its seed carries the owner's token"
+		p.Met, p.Detail = true, c.owner+" is a person with role owner here; the hub names no owner, so its seed carries the owner's token"+c.deviceGrant()
 	}
 	return p
+}
+
+func (c *seedCheck) deviceGrant() string {
+	g := c.info.Grant
+	if c.tokenFile || c.info.Credential != hub.KindDevice || g == nil {
+		return ""
+	}
+	return fmt.Sprintf("; signed in by device grant %s on host %s, approved at %s by %s's own sign-in", g.ID, g.Host, g.Approved.UTC().Format(time.RFC3339), g.Approver)
 }
 
 func isPersonOwner(a kernel.Authority, name string) bool {

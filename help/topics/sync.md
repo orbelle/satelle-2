@@ -55,7 +55,7 @@ Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when 
 with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
 blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
 accepts the seed (with a blob bucket, its blobs go to the bucket, indexed under the seeded factory) and records
-hub.seeded naming the archived head. Any other event, or any blob already at the hub, refuses it with 409 naming it; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
+hub.seeded naming the archived head and the seeding principal, its grant kind (person or device) and host label. Any other event, or any blob already at the hub, refuses it with 409 naming it; another principal, a lease credential or a device grant that does not meet the rule below gets 403. Every seed first copies .satelle/runtime/ to
 .satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
 hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
 later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined
@@ -67,6 +67,13 @@ satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code an
 in at that page in any browser, enters the code and approves. A person approves only their own principal (no
 --as); only an owner approves an agent principal; nobody approves another person. The device grant is the
 hubs.toml entry of kind device for that principal, beside any other entry on the machine.
+
+A person may seed from a machine signed in by their own device grant: satelle hub seed URL (and --replace-blank)
+accepts the owner's device grant as the owner's credential when the owner's own account approved it at /device for
+their own principal within 1h of a fresh sign-in, and the seed runs within 1h of that approval. satelle hub seed URL
+--check then reports owner principal as met, naming the device grant, its host and its approval time. A device grant
+for an agent principal, approved by another account, approved more than 1h after the sign-in or older than 1h is
+refused, naming why and the repair: sign in as the owner, or approve a new device grant and seed within the hour.
 
 A colleague joins by invitation: the owner runs satelle hub invite PRINCIPAL --person --roles R,..., which records
 the principal and roles on the ledger and prints a one-time code (valid 7 days, stored only as a digest) and

@@ -183,8 +183,8 @@ func (s *Store) ImportFiles(dir string) (ImportCounts, error) {
 		if !grantID.MatchString(g.ID) {
 			return n, fmt.Errorf("grant record %q is not a grant id", g.ID)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-			g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope, nullTS(g.SignedIn), nullTS(g.Approved)); err != nil {
 			return n, fmt.Errorf("import grant: %w", err)
 		}
 	}
