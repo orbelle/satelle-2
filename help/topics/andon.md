@@ -16,7 +16,9 @@ not perform or review. A held or
 superseded story never waits for the owner to type a command. What stays with the owner (a person with role
 owner) is trust: principal add and any other grant, policy apply with no item at its apply station, story
 cancel with no superseding story, story close and done, and advisory accept. An orchestrator refused one of
-these asks for it through the cord. satelle help commands names each command's least role.
+these raises an action request that carries the act, instead of asking a person to type a command: the owner
+reads a plain question with brief evidence in the Requests tab of satelle tui and approves it, and the kernel
+runs the act as that person and records it. satelle help commands names each command's least role.
 
 FORMAT (.satelle/requests.toml; the screener roster lives in agents.toml)
 
@@ -47,7 +49,26 @@ screener = ["grok"]
 ~~~
 
 A request file: kind (decision | approval | action), policy, question, why_unsettled, checked, evidence and, for a
-decision, two or more [[options]] with id, label and consequence.
+decision, two or more [[options]] with id, label and consequence. An action may carry act, one person's act as the
+words after satelle; a decision's option may carry its own act. A request with an act needs why_unsettled and at
+most five short lines of evidence; ask refuses an act that is not a satelle command or not a person's act
+(principal add, story cancel without --superseded-by, story close, story done, advisory accept, policy apply,
+policy apply --cancel, hub seed, hub token, hub invite, hub members, hub grants).
+
+~~~toml
+kind = "action"
+policy = "grant"
+question = "Add the driver principal so satelle serve can claim work?"
+why_unsettled = "a grant is a person's act; the orchestrator was refused principal add"
+evidence = ["satelle hub seed --check: no principal holds role driver"]
+act = ["principal", "add", "driver", "--kind", "agent", "--roles", "driver"]
+~~~
+
+satelle ask --file F records the request with its act and forwards it. The owner selects it in the Requests tab
+of satelle tui: a approves, d denies, and o steps through a decision's options before a chooses one. Approving
+runs satelle with the act as the OS user's person, records request.answered, then request.acted with the act's
+result and the events it appended; the request is answered and its item stops waiting. A failing act records
+the answer and the failure, shows it, and leaves the request open.
 
 RECOVERY
 
@@ -68,9 +89,12 @@ Advisory no-andon: no request policy, so agents cannot ask and will guess. Error
 no role or no version; a screening roster that is unknown or empty; screening without positive rounds.
 
 STATUS IN THIS BUILD: satelle ask --file F raises a request and satelle answer REQ ANSWER resolves a forwarded
-one (a person with the policy's role, and only when SATELLE_ITEM is unset). Decision, approval and person
+one (a person with the policy's role, and only when SATELLE_ITEM is unset); an answer whose act the request
+carries is approved in satelle tui, or answered with --receipt by a person who ran the act. Answering in the
+Requests tab is refused in an agent session (SATELLE_PRINCIPAL, CLAUDECODE or another agent variable set), when
+SATELLE_ITEM is set, without an interactive terminal and on a --hub read. Decision, approval and person
 requests are forwarded unscreened — the screener roster is declared and is not launched — so they show in the
-frame's approvals and in satelle tui. The open cap counts one item's open requests (or one asker's, when the
+frame's approvals and in the Requests tab of satelle tui. The open cap counts one item's open requests (or one asker's, when the
 request names no item). A forwarded request ends the item's lease only when the asker holds that live lease
 at its epoch (SATELLE_EPOCH); it cannot fence another session. Linking an item with no live lease needs a
 person who holds the request policy's role. When SATELLE_ITEM is set, --item must equal it. A delegated

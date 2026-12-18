@@ -248,7 +248,7 @@ func TestAC3RowsShareTheHeaderOffsetsTruncateOnceAndIndentWrappedDetail(t *testi
 			if line == "" || line[0] == ' ' || line[0] == '>' {
 				continue
 			}
-			if !regexp.MustCompile(`^(In progress|Held|Approvals waiting|Next|Inbox|Candidates)\b`).MatchString(line) {
+			if !regexp.MustCompile(`^(In progress|Held|Requests waiting|Next|Inbox|Candidates)\b`).MatchString(line) {
 				t.Fatalf("AC3: width %d: %q starts at column 0", width, line)
 			}
 		}
@@ -267,7 +267,7 @@ func TestAC3RowsShareTheHeaderOffsetsTruncateOnceAndIndentWrappedDetail(t *testi
 
 func TestAC4OneBlankLineSeparatesEachSectionAndNoneTrails(t *testing.T) {
 	for _, width := range []int{80, 120} {
-		for _, v := range []View{{}, {Detail: true}, {Approvals: true}} {
+		for _, v := range []View{{}, {Detail: true}, {Requests: true}} {
 			lines := Render(board(), v, width, 0)
 			if lines[len(lines)-1] == "" {
 				t.Fatalf("AC4: width %d view %+v ends with a blank line", width, v)
@@ -282,14 +282,14 @@ func TestAC4OneBlankLineSeparatesEachSectionAndNoneTrails(t *testing.T) {
 			}
 		}
 		lines := Render(board(), View{}, width, 0)
-		for _, heading := range []string{"[Activity] Approvals", "In progress (2)", "Held (1)", "Approvals waiting (1)", "Next (1 of 1 queued)", "Candidates"} {
+		for _, heading := range []string{"[Activity] Requests", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"} {
 			i := slices.Index(lines, heading)
 			if i < 1 || lines[i-1] != "" {
 				t.Fatalf("AC4: width %d: %q is not one blank line after the section above it:\n%s", width, heading, strings.Join(lines, "\n"))
 			}
 		}
 		for i, line := range lines[:len(lines)-1] {
-			if line == "" && !slices.Contains([]string{"[Activity] Approvals", "In progress (2)", "Held (1)", "Approvals waiting (1)", "Next (1 of 1 queued)", "Candidates"}, lines[i+1]) {
+			if line == "" && !slices.Contains([]string{"[Activity] Requests", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"}, lines[i+1]) {
 				t.Fatalf("AC4: width %d: a blank line inside a section, before %q", width, lines[i+1])
 			}
 		}
@@ -300,7 +300,7 @@ func TestAC5NoLineIsWiderThanEightyColumns(t *testing.T) {
 	f := board()
 	f.Stories[0].Title = strings.Repeat("a long title ", 10)
 	f.Stories[0].Station = "integration-tests"
-	for _, v := range []View{{}, {Detail: true}, {Approvals: true}, {Selected: 3}} {
+	for _, v := range []View{{}, {Detail: true}, {Requests: true}, {Selected: 3}} {
 		for _, colour := range []bool{false, true} {
 			lines, _ := draw(f, v, 80, 0, colour)
 			for _, line := range lines {

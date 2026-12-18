@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +13,22 @@ import (
 // real user manager (AC10, as satelle 1.x's internal/cli guard).
 var guardDir string
 
-func TestMain(m *testing.M) { os.Exit(runGuarded(m)) }
+const actChild = "SATELLE_TEST_ACT_CHILD"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(actChild) == "1" {
+		os.Exit(runAsSatelle())
+	}
+	os.Exit(runGuarded(m))
+}
+
+func runAsSatelle() int {
+	if err := run(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "satelle:", err)
+		return 1
+	}
+	return 0
+}
 
 func runGuarded(m *testing.M) int {
 	os.Unsetenv("XDG_RUNTIME_DIR")

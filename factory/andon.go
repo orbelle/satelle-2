@@ -23,6 +23,7 @@ type AskFile struct {
 	Checked  []string      `toml:"checked"`
 	Evidence []string      `toml:"evidence"`
 	Options  []AndonOption `toml:"options"`
+	Act      []string      `toml:"act"`
 	Item     string        `toml:"-"`
 	// Epoch is the lease epoch when Item has a live lease. The CLI sets it
 	// from SATELLE_EPOCH; a request file cannot.
@@ -80,6 +81,9 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		if err := ask.matches(pol.Mode); err != nil {
 			return err
 		}
+		if err := ask.acts(); err != nil {
+			return err
+		}
 		var linked *Item
 		if ask.Item != "" {
 			linked = s.Items[ask.Item]
@@ -113,6 +117,7 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		it := &Item{ID: id, Kind: RequestKind, Fields: map[string]string{"title": ask.Question}, Andon: &Andon{
 			Policy: ask.Policy, Mode: pol.Mode, Role: pol.Role, Kind: ask.Kind,
 			Question: ask.Question, Why: ask.Why, Options: slices.Clone(ask.Options),
+			Evidence: slices.Clone(ask.Evidence), Act: slices.Clone(ask.Act),
 			Item: ask.Item, Asker: actor, Status: status, Verdict: verdict, Screener: screener, Unscreened: forward,
 		}}
 		s.Items[id] = it
@@ -123,6 +128,12 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		evidence := map[string]any{
 			"policy": ask.Policy, "mode": pol.Mode, "kind": ask.Kind, "question": ask.Question,
 			"why_unsettled": ask.Why, "item": ask.Item, "asker": actor, "checked": ask.Checked, "evidence": ask.Evidence,
+		}
+		if len(ask.Act) > 0 {
+			evidence["act"] = ask.Act
+		}
+		if slices.ContainsFunc(ask.Options, func(o AndonOption) bool { return len(o.Act) > 0 }) {
+			evidence["options"] = ask.Options
 		}
 		if fenced != 0 {
 			evidence["fenced_epoch"] = fenced
@@ -202,61 +213,31 @@ func (ask AskFile) capacity(s *State, asker string) error {
 	return nil
 }
 
-// Answer resolves a forwarded request. The actor is a person holding the
-// policy's role. A decision answer is an option id; a person action needs a
-// receipt; an approval is any non-blank answer. The linked item stops waiting.
 func (f *Factory) Answer(actor, id, answer, receipt string) error {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
 		return errors.New("an answer is required")
 	}
 	return f.update(func(s *State) error {
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; answer needs a ledger created by satelle init")
-		}
-		it := s.Items[id]
-		if it == nil || it.Kind != RequestKind || it.Andon == nil {
-			return fmt.Errorf("no request %s", id)
+		it, err := s.openForAnswer(actor, id, answer, "answer")
+		if err != nil {
+			return err
 		}
 		a := it.Andon
 		switch {
-		case a.Status == "answered":
-			return fmt.Errorf("%s is already answered", id)
-		case a.Status != "forwarded":
-			// Delegated requests are done without an operator. Say so before
-			// the role check: the caller may not hold that role.
-			return fmt.Errorf("%s was settled by its policy and is not waiting for an operator", id)
-		case it.Done:
-			return fmt.Errorf("%s is already answered", id)
-		}
-		if err := requirePerson(s.Authority, actor, a.Role, "answering "+id); err != nil {
-			return err
-		}
-		switch {
+		case answer == Denied:
+		case strings.TrimSpace(receipt) == "" && len(a.ActFor(answer)) > 0:
+			return fmt.Errorf("%s carries the act satelle %s; approve it in satelle tui, which runs it, or run it and answer with --receipt", id, strings.Join(a.ActFor(answer), " "))
 		case a.Mode == "person" && strings.TrimSpace(receipt) == "":
 			return fmt.Errorf("policy %q is a person action; the answer needs a receipt", a.Policy)
-		case a.Mode == "decision" && !slices.ContainsFunc(a.Options, func(o AndonOption) bool { return o.ID == answer }):
-			ids := make([]string, len(a.Options))
-			for i, o := range a.Options {
-				ids[i] = o.ID
-			}
-			return fmt.Errorf("%q is not an option of %s (%s)", answer, id, strings.Join(ids, ", "))
 		}
-		a.Status, a.Answer, a.AnsweredBy, a.Receipt = "answered", answer, actor, strings.TrimSpace(receipt)
+		a.Status, a.Answer, a.AnsweredBy, a.Receipt, a.Acting, a.Failure = "answered", answer, actor, strings.TrimSpace(receipt), 0, ""
 		it.Done = true
-		waiting := false
-		if linked := s.Items[a.Item]; linked != nil && linked.CheckWait != nil && linked.CheckWait.Gate == "andon" && linked.CheckWait.Cause == id {
-			linked.CheckWait = nil
-			waiting = true
-		}
 		answered := map[string]any{"answer": answer, "receipt": a.Receipt, "policy": a.Policy, "item": a.Item}
 		if a.Revision != "" {
 			answered["revision"], answered["station"] = a.Revision, a.Station
 		}
 		s.record(actor, "request.answered", id, "", mustJSON(answered))
-		if waiting && a.Revision != "" {
-			return s.answerRiskAndon(actor, it, answer)
-		}
-		return nil
+		return s.releaseAnswered(actor, it, answer)
 	})
 }

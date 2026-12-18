@@ -440,6 +440,17 @@ type Approval struct {
 	Options   []string   `json:"options"`
 	Role      string     `json:"role,omitempty"`
 	Screening *Screening `json:"screening,omitempty"`
+	Why       string     `json:"why,omitempty"`
+	Evidence  []string   `json:"evidence,omitempty"`
+	Act       []string   `json:"act,omitempty"`
+	Choices   []Choice   `json:"choices,omitempty"`
+	Failure   string     `json:"failure,omitempty"`
+}
+
+type Choice struct {
+	ID    string   `json:"id"`
+	Label string   `json:"label,omitempty"`
+	Act   []string `json:"act,omitempty"`
 }
 
 type Screening struct {
@@ -802,9 +813,11 @@ func approvals(s *factory.State) []Approval {
 	out := make([]Approval, 0, len(rows))
 	for _, r := range rows {
 		a := r.it.Andon
-		row := Approval{ID: r.it.ID, Kind: a.Kind, Item: a.Item, Question: a.Question, Role: a.Role}
+		row := Approval{ID: r.it.ID, Kind: a.Kind, Item: a.Item, Question: a.Question, Role: a.Role,
+			Why: a.Why, Evidence: a.Evidence, Act: a.Act, Failure: a.Failure}
 		for _, o := range a.Options {
 			row.Options = append(row.Options, o.ID)
+			row.Choices = append(row.Choices, Choice{ID: o.ID, Label: o.Label, Act: o.Act})
 		}
 		if a.Verdict != "" || a.Screener != "" {
 			row.Screening = &Screening{Verdict: a.Verdict, Screener: a.Screener, Family: a.Family}

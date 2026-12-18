@@ -39,7 +39,7 @@ func TestApprovalsViewShowsTheAnswerCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := Render(frame.Build(s, frame.Settings{}), View{Approvals: true, Detail: true}, 80, 24)
+	lines := Render(frame.Build(s, frame.Settings{}), View{Requests: true, Detail: true}, 80, 24)
 	text := strings.Join(lines, "\n")
 	for _, want := range []string{asked.ID, "Pay for the API?", "satelle answer " + asked.ID + " ANSWER", "pay | stop", "forward unscreened"} {
 		if !strings.Contains(text, want) {

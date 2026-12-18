@@ -15,10 +15,12 @@ import (
 )
 
 type View struct {
-	Approvals bool
-	Selected  int
-	Detail    bool
-	Scroll    int
+	Requests bool
+	Selected int
+	Detail   bool
+	Scroll   int
+	Option   int
+	Notice   string
 }
 
 // Preview is how many queued stories the activity view lists; the rest of
@@ -29,7 +31,7 @@ const Preview = 5
 const (
 	inProgress = "Running"
 	attention  = "Held"
-	approvals  = "Approvals"
+	approvals  = "Requests"
 	next       = "Next"
 	inbox      = "Inbox"
 )
@@ -158,9 +160,9 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		factory += "  member " + clip(f.Member, 30)
 	}
 	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
-	tabs := "[Activity] Approvals"
-	if v.Approvals {
-		tabs = "Activity [Approvals]"
+	tabs := "[Activity] Requests"
+	if v.Requests {
+		tabs = "Activity [Requests]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
 	var lines []row
@@ -187,20 +189,33 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	var body []row
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
-	case v.Approvals:
+	case v.Requests:
 		lines = append(lines, row{})
+		footer = "Tab views  arrows select  Enter details  a approve  d deny  o option  m mine/all  q quit"
 		v.Selected = max(0, min(v.Selected, len(f.Approvals)-1))
+		selected := 0
 		for i, a := range f.Approvals {
+			if i == v.Selected {
+				selected = len(body)
+			}
 			body = append(body, row{text: cursor(i == v.Selected) + a.ID + " " + a.Kind + " " + a.Item + " " + a.Question})
+			for _, e := range a.Evidence {
+				body = append(body, plain(indentWrap("    "+e, width, detailIndent)...)...)
+			}
+		}
+		var notice []row
+		if v.Notice != "" {
+			notice = plain(wordWrap(v.Notice, width, "  ")...)
 		}
 		if len(body) == 0 {
-			body = append(body, row{text: "No pending approvals"})
+			body = append(body, row{text: "No pending requests"})
 		} else if v.Detail {
-			body = plain(approvalDetail(f.Approvals[v.Selected], width)...)
+			body = plain(requestDetail(f.Approvals[v.Selected], v.Option, width)...)
 		} else {
-			extra := plain(approvalExtra(f.Approvals[v.Selected])...)
-			body = append(window(body, v.Selected, height, len(lines)+1+len(extra)), extra...)
+			extra := plain(requestExtra(f.Approvals[v.Selected], v.Option)...)
+			body = append(window(body, selected, height, len(lines)+1+len(extra)+len(notice)), extra...)
 		}
+		body = append(body, notice...)
 	case v.Detail && v.Selected >= 0 && v.Selected < len(entries):
 		lines = append(lines, row{})
 		if e := entries[v.Selected]; e.story != nil {
@@ -419,7 +434,7 @@ func heading(section string, c frame.Counts, more int) string {
 	case attention:
 		return fmt.Sprintf("Held (%d)", c.Held)
 	case approvals:
-		return fmt.Sprintf("Approvals waiting (%d)", c.Approvals)
+		return fmt.Sprintf("Requests waiting (%d)", c.Approvals)
 	case inbox:
 		if c.Inbox == nil {
 			return "Inbox (0)"
@@ -438,6 +453,70 @@ func approvalExtra(a frame.Approval) []string {
 		extra = append(extra, "Screening: "+s.Verdict+" "+s.Screener+" "+s.Family)
 	}
 	return extra
+}
+
+func requestExtra(a frame.Approval, option int) []string {
+	var extra []string
+	if a.Why != "" {
+		extra = append(extra, "Why: "+a.Why)
+	}
+	if len(a.Act) > 0 {
+		extra = append(extra, "Act: satelle "+strings.Join(a.Act, " "))
+	}
+	if choices := Choices(a); a.Kind == "decision" && len(choices) > 0 {
+		option = optionIndex(a, option)
+		for i, c := range choices {
+			line := "  [ ] " + c.ID
+			if i == option {
+				line = "  [x] " + c.ID
+			}
+			if c.Label != "" {
+				line += " (" + c.Label + ")"
+			}
+			if len(c.Act) > 0 {
+				line += ": satelle " + strings.Join(c.Act, " ")
+			}
+			extra = append(extra, line)
+		}
+		extra = append(extra, "Keys: o next option  a choose "+choices[option].ID+"  d deny")
+	} else {
+		extra = append(extra, "Keys: a approve  d deny")
+	}
+	if a.Failure != "" {
+		extra = append(extra, "Last act failed: "+a.Failure)
+	}
+	return append(extra, approvalExtra(a)...)
+}
+
+func Choices(a frame.Approval) []frame.Choice {
+	if len(a.Choices) > 0 {
+		return a.Choices
+	}
+	out := make([]frame.Choice, len(a.Options))
+	for i, id := range a.Options {
+		out[i] = frame.Choice{ID: id}
+	}
+	return out
+}
+
+func optionIndex(a frame.Approval, option int) int {
+	n := len(Choices(a))
+	if n == 0 {
+		return 0
+	}
+	return ((option % n) + n) % n
+}
+
+func requestDetail(a frame.Approval, option, width int) []string {
+	body := wrap(a.ID+"  "+a.Kind+"  "+a.Item, width)
+	body = append(body, wrap(a.Question, width)...)
+	for _, e := range a.Evidence {
+		body = append(body, wrap("  "+e, width)...)
+	}
+	for _, line := range requestExtra(a, option) {
+		body = append(body, wrap(line, width)...)
+	}
+	return body
 }
 
 func approvalDetail(a frame.Approval, width int) []string {
