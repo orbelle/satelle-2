@@ -169,7 +169,7 @@ func TestAC2TheDriverLeaseKeepsTheDriversLastReport(t *testing.T) {
 	f, _ := trainLedger(t)
 	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	f.Clock = func() time.Time { return at }
-	report := &DriverReport{Build: "release", Agents: []ReportedAgent{{Agent: "claude", Availability: "available"}, {Agent: "gemini", Availability: "cooling", Until: "2026-12-18T10:00:00Z", Cause: "quota"}}}
+	report := &DriverStatus{Build: "release", Agents: []ReportedAgent{{Agent: "claude", Availability: "available"}, {Agent: "gemini", Availability: "cooling", Until: "2026-12-18T10:00:00Z", Cause: "quota"}}}
 	l, err := f.ClaimDriver("m1", DriverClaim{Host: "machine-a", Version: "2.1.0", Commit: "abc123", Report: report})
 	if err != nil {
 		t.Fatal(err)

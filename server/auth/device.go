@@ -217,7 +217,7 @@ func (s *SignIn) deviceToken(w http.ResponseWriter, form map[string][]string) {
 		return
 	}
 	account, principal, host := d.Account, d.Granted, d.Host
-	token, err := s.Store.IssueDeviceToken(account, principal, host, DeviceGrantTTL)
+	token, err := s.Store.IssueApprovedDevice(account, principal, host, DeviceGrantTTL, d.SignedIn, d.Approved)
 	if err != nil {
 		s.logf("device token failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -256,8 +256,11 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := r.Cookie(SessionCookie)
 	var account string
+	var signedIn time.Time
 	if err == nil {
-		account, err = s.Store.Session(c.Value)
+		var session Grant
+		session, err = s.Store.grant(bucketSessions, SessionPrefix, c.Value)
+		account, signedIn = session.Account, session.Created
 	}
 	if err != nil {
 		if r.Method == http.MethodPost {
@@ -318,7 +321,7 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 			if refused = s.mayApprove(b.Principal, target); refused != nil {
 				return false
 			}
-			d.State, d.Account, d.Granted = deviceApproved, account, target
+			d.State, d.Account, d.Granted, d.SignedIn, d.Approved = deviceApproved, account, target, signedIn, s.Store.now().UTC()
 			return true
 		}
 		return false

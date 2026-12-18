@@ -389,7 +389,7 @@ func TestAC3AC8TheHeadPollUpdatesTheDriverPanel(t *testing.T) {
 	}
 	start := time.Now()
 	if _, err := f.ClaimDriver("satelle", factory.DriverClaim{Host: "nuc", Version: "2.1.0", Commit: strings.Repeat("ab", 20),
-		Report: &factory.DriverReport{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"}}}}); err != nil {
+		Report: &factory.DriverStatus{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	h := <-moved

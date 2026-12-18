@@ -378,6 +378,7 @@ func run(ctx context.Context) error {
 			}
 			return printJSON(s)
 		}
+		refreshLatest(ctx, project)
 		f, err := monitorFrame(s, project, "")
 		if err != nil {
 			return err

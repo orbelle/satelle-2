@@ -359,6 +359,7 @@ type FactoryView struct {
 	Seq                      uint64
 	Head                     string
 	Counts                   []Badge
+	Hosts                    string
 	Driver                   DriverPanel
 	Agents                   []AgentRow
 	AgentSource              string
@@ -376,6 +377,9 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
+	if len(f.Hosts) > 0 {
+		v.Hosts = frame.HostsLine(f.Hosts)
+	}
 	return v
 }
 
@@ -387,7 +391,8 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 <h1>{{.Slug}}</h1>
 <p class="meta">{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · <span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{template "badges" .Counts}}</p>
-</div>
+{{if .Hosts}}<p class="hosts meta">{{.Hosts}}</p>
+{{end}}</div>
 <div class="panels">
 <section class="panel" id="driver"><h2>Driver</h2>
 {{with .Driver}}{{if .Warning}}<p class="warning" role="status">{{.Warning}}</p>

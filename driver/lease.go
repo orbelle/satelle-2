@@ -38,11 +38,11 @@ func (d *Driver) reportedClaim(s *factory.State, epoch uint64) factory.DriverCla
 	last, declared := d.reported, d.declared
 	d.mu.Unlock()
 	now := d.Factory.Now()
-	if !last.IsZero() && now.Sub(last) < factory.DriverReportEvery {
+	if !last.IsZero() && now.Sub(last) < factory.DriverStatusEvery {
 		return c
 	}
 	fr := frame.Build(s, frame.Settings{Agents: declared, Host: d.host(), Now: now})
-	c.Report = &factory.DriverReport{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents)}
+	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents)}
 	return c
 }
 

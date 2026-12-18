@@ -179,6 +179,12 @@ var migrations = []string{
 		created     timestamptz NOT NULL,
 		revoked     timestamptz NOT NULL
 	);`,
+	`ALTER TABLE auth_signin_grants
+		ADD COLUMN signed_in timestamptz,
+		ADD COLUMN approved  timestamptz;
+	ALTER TABLE auth_device_requests
+		ADD COLUMN signed_in timestamptz,
+		ADD COLUMN approved  timestamptz;`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -453,10 +459,10 @@ func (p *pg) deleteGrant(bucket, id string) (bool, error) {
 func (p *pg) putSignIn(g GrantRecord) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (id) DO UPDATE SET principal = EXCLUDED.principal, last_used = EXCLUDED.last_used, factories = EXCLUDED.factories`,
-		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope)
+		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope, nullTS(g.SignedIn), nullTS(g.Approved))
 	return err
 }
 
@@ -474,15 +480,16 @@ func list(v []string) []string {
 	return v
 }
 
-const signInColumns = `id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope`
+const signInColumns = `id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved`
 
 func scanSignIn(row pgx.Row) (GrantRecord, error) {
 	var (
-		g       GrantRecord
-		expires *time.Time
+		g                           GrantRecord
+		expires, signedIn, approved *time.Time
 	)
-	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires, &g.ClientID, &g.ClientName, &g.Factories, &g.Scope)
+	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires, &g.ClientID, &g.ClientName, &g.Factories, &g.Scope, &signedIn, &approved)
 	g.Created, g.LastUsed, g.Expires, g.Factories = g.Created.UTC(), g.LastUsed.UTC(), fromNull(expires), list(g.Factories)
+	g.SignedIn, g.Approved = fromNull(signedIn), fromNull(approved)
 	return g, err
 }
 
@@ -685,7 +692,7 @@ func (d *pgDevices) count() (int, error) {
 	return n, err
 }
 
-const deviceColumns = `digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted`
+const deviceColumns = `digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved`
 
 func scanDevice(row pgx.Row) (string, deviceRequest, error) {
 	var (
@@ -694,9 +701,12 @@ func scanDevice(row pgx.Row) (string, deviceRequest, error) {
 		interval int64
 		lastPoll *time.Time
 		state    int16
+		signedIn *time.Time
+		approved *time.Time
 	)
-	err := row.Scan(&key, &r.UserCode, &r.Principal, &r.Host, &r.Expires, &interval, &lastPoll, &state, &r.Account, &r.Granted)
+	err := row.Scan(&key, &r.UserCode, &r.Principal, &r.Host, &r.Expires, &interval, &lastPoll, &state, &r.Account, &r.Granted, &signedIn, &approved)
 	r.Expires, r.Interval, r.LastPoll, r.State = r.Expires.UTC(), time.Duration(interval), fromNull(lastPoll), deviceState(state)
+	r.SignedIn, r.Approved = fromNull(signedIn), fromNull(approved)
 	return key, r, err
 }
 
@@ -723,12 +733,13 @@ func (d *pgDevices) byUserCode(code string, now time.Time) (string, deviceReques
 }
 
 func (d *pgDevices) put(key string, r deviceRequest) error {
-	_, err := d.tx.Exec(d.ctx, `INSERT INTO auth_device_requests (digest, user_code_digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+	_, err := d.tx.Exec(d.ctx, `INSERT INTO auth_device_requests (digest, user_code_digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (digest) DO UPDATE SET user_code_digest = EXCLUDED.user_code_digest, user_code = EXCLUDED.user_code,
 			principal = EXCLUDED.principal, host = EXCLUDED.host, expires = EXCLUDED.expires, interval_ns = EXCLUDED.interval_ns,
-			last_poll = EXCLUDED.last_poll, state = EXCLUDED.state, account = EXCLUDED.account, granted = EXCLUDED.granted`,
-		key, digest(r.UserCode), r.UserCode, r.Principal, r.Host, ts(r.Expires), int64(r.Interval), nullTS(r.LastPoll), int16(r.State), r.Account, r.Granted)
+			last_poll = EXCLUDED.last_poll, state = EXCLUDED.state, account = EXCLUDED.account, granted = EXCLUDED.granted,
+			signed_in = EXCLUDED.signed_in, approved = EXCLUDED.approved`,
+		key, digest(r.UserCode), r.UserCode, r.Principal, r.Host, ts(r.Expires), int64(r.Interval), nullTS(r.LastPoll), int16(r.State), r.Account, r.Granted, nullTS(r.SignedIn), nullTS(r.Approved))
 	return err
 }
 

@@ -90,7 +90,7 @@ func dashLedger(t *testing.T) dashFixture {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
-	report := &factory.DriverReport{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"},
+	report := &factory.DriverStatus{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"},
 		{Agent: "gemini", Availability: "cooling", Until: "2026-12-18T10:00:00Z", Cause: "quota"}}}
 	if _, err := f.ClaimDriver("satelle", factory.DriverClaim{Host: "nuc", Version: "2.1.0", Commit: "0123456789abcdef0123", Report: report}); err != nil {
 		t.Fatal(err)

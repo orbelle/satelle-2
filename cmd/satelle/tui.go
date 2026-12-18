@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/tui"
 )
@@ -35,8 +36,23 @@ func tuiCommand(ctx context.Context, a interface {
 		j.stale.Store(!ok || age >= 2*time.Second)
 		go j.Follow(watch, func(f replica.Followed) { j.stale.Store(f.Err != nil) })
 	}
+	if opts.Once {
+		refreshLatest(ctx, project)
+	} else {
+		look, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go lookForReleases(look, project, time.Minute)
+	}
+	var changed <-chan struct{}
+	if !opts.Once {
+		changed = ledgerChanges(ctx, a, headProbe)
+	}
+	snapshot := a.Snapshot
+	if j, ok := a.(*joinedReader); ok && !opts.Once {
+		snapshot = j.current
+	}
 	return tui.Run(ctx, func(mine bool) (frame.Frame, error) {
-		s, err := a.Snapshot()
+		s, err := snapshot()
 		if err != nil {
 			return frame.Frame{}, err
 		}
@@ -70,7 +86,90 @@ func tuiCommand(ctx context.Context, a interface {
 			}
 		}
 		return build(principal)
-	}, opts)
+	}, changed, opts)
+}
+
+const headProbe = time.Second
+
+type ledgerMark struct {
+	At       hub.Position
+	Sessions uint64
+	OK       bool
+	Since    string
+	Err      string
+}
+
+func (j *joinedReader) mark() ledgerMark {
+	at, err := j.Store.Head()
+	h := j.health()
+	m := ledgerMark{At: at, OK: h.OK, Since: h.UnreachableSince}
+	if j.Local != nil {
+		seen, obsErr := j.sessions.probe(factory.ObservationLogOf(j.Local.LedgerStore()))
+		m.Sessions, err = seen, errors.Join(err, obsErr)
+	}
+	if err != nil {
+		m.Err = err.Error()
+	}
+	return m
+}
+
+func ledgerChanges(ctx context.Context, a any, every time.Duration) <-chan struct{} {
+	changed := make(chan struct{}, 1)
+	signal := func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+	switch r := a.(type) {
+	case *joinedReader:
+		go watchMark(ctx, every, r.mark(), r.mark, signal)
+	case *directReader:
+		go r.follow(ctx, signal)
+	default:
+		go func() {
+			tick := time.NewTicker(every)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					signal()
+				}
+			}
+		}()
+	}
+	return changed
+}
+
+func watchMark[M comparable](ctx context.Context, every time.Duration, last M, mark func() M, changed func()) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if m := mark(); m != last {
+			last = m
+			changed()
+		}
+	}
+}
+
+func lookForReleases(ctx context.Context, project string, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		refreshLatest(ctx, project)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // Both status --json and tui use working-tree settings only before first apply.
@@ -88,6 +187,7 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	set.Agents = appliedAgents(s, project)
 	fr := frame.Build(s, set)
 	fr.Driver = cachedDriverBuild(s, project)
+	compareRelease(fr.Driver, cachedLatest())
 	fr.Reload = appliedReload(s, project)
 	fr.Invalid = appliedInvalid(s, project)
 	if fr.Flow != nil {

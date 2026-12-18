@@ -121,7 +121,7 @@ func TestAC1SeedCheckReportsEveryPreconditionAndChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = runSeedCheck(t.Context(), &out, x.ts.URL, x.ca, x.secretFile, x.runtime)
+	err = runSeedCheck(t.Context(), &out, x.ts.URL, x.ca, x.secretFile, x.runtime, false)
 	if err == nil {
 		t.Fatalf("AC1: the check passed with unmet preconditions:\n%s", out.String())
 	}
@@ -133,7 +133,7 @@ func TestAC1SeedCheckReportsEveryPreconditionAndChangesNothing(t *testing.T) {
 			t.Errorf("AC1: %q not reported:\n%s", name, out.String())
 		}
 	}
-	for _, want := range []string{"NOT MET  hub protocol and commands", "missing agent.selected", "NOT MET  hub storage: ledger on volume, blobs on volume",
+	for _, want := range []string{"NOT MET  hub protocol and commands", "missing device-login, lease-credentials", "NOT MET  hub storage: ledger on volume, blobs on volume",
 		"met      hub ledger: awaits its owner", "NOT MET  driver principal", "repair: satelle principal add driver"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("AC1: missing %q:\n%s", want, out.String())
@@ -389,6 +389,38 @@ func TestAC1SeedCheckHubPreconditionsNameTheirRepair(t *testing.T) {
 	}
 }
 
+func TestAC2SeedCheckMeetsUnseededWorkWithReplaceUnseededAndListsTheStoriesArchived(t *testing.T) {
+	all := append(slices.Clone(hub.DriverCommands), hub.Commands...)
+	features := []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials, hub.FeatureReplaceBlank, hub.FeatureReplaceUnseeded}
+	work := &factory.Unseeded{Events: 4, Stories: []factory.UnseededStory{{ID: "sto_dda00121", Title: "stray"}}}
+	in := &hub.HubInfo{Commands: all, Features: features, State: hub.HubUnseeded, Detail: work.Summary(), Unseeded: work}
+	ledger := func(c *seedCheck) precondition {
+		for _, p := range c.hubPreconditions() {
+			if p.Name == "hub ledger" {
+				return p
+			}
+		}
+		t.Fatal("no hub ledger precondition")
+		return precondition{}
+	}
+	c := &seedCheck{protocol: hub.Protocol, info: in}
+	if p := ledger(c); p.Met || !strings.Contains(p.Repair, "--replace-unseeded") || !strings.Contains(p.Repair, `sto_dda00121 "stray"`) {
+		t.Errorf("AC2: unseeded work without --replace-unseeded: %+v", p)
+	}
+	c.replaceUnseeded = true
+	if p := ledger(c); !p.Met || !strings.Contains(p.Detail, `sto_dda00121 "stray"`) || !strings.Contains(p.Detail, "4 events") {
+		t.Errorf("AC2: unseeded work with --replace-unseeded: %+v", p)
+	}
+	in.Features = features[:3]
+	if p := ledger(c); p.Met || !strings.Contains(p.Repair, hub.FeatureReplaceUnseeded) {
+		t.Errorf("AC2: a build without %s: %+v", hub.FeatureReplaceUnseeded, p)
+	}
+	c.info = &hub.HubInfo{Commands: all, Features: features, State: hub.HubWork, Detail: "event 6 is driver.claim"}
+	if p := ledger(c); p.Met {
+		t.Errorf("AC3: a hub holding a driver's event with --replace-unseeded: %+v", p)
+	}
+}
+
 func TestAC1SeedCheckOwnerPrincipalNeedsTheHubsAnswerAndAPersonsSignIn(t *testing.T) {
 	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
 	c := &seedCheck{state: s, owner: "bob", signedIn: true, reached: errors.New("connection refused")}
@@ -405,19 +437,80 @@ func TestAC1SeedCheckOwnerPrincipalNeedsTheHubsAnswerAndAPersonsSignIn(t *testin
 	}
 }
 
-func TestAC3ReplaceBlankWithADeviceCredentialRefusedBeforeTheLocalWriterRetires(t *testing.T) {
+func TestAC2ReplaceBlankWithADeviceCredentialTheHubDoesNotVouchForRefusedBeforeTheLocalWriterRetires(t *testing.T) {
 	x := newSeedFixture(t)
 	if err := hub.SaveCredential(hub.Credential{Resource: hub.ResourceOf(x.ts.URL), Principal: x.owner, Kind: hub.KindDevice, Host: "nuc", AccessToken: x.ownerToken, Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, true)
-	if err == nil || !strings.Contains(err.Error(), "device") {
-		t.Fatalf("AC3: replace-blank with a device credential: %v", err)
+	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, hub.SeedOptions{ReplaceBlank: true})
+	if err == nil {
+		t.Fatal("AC2: replace-blank with a device credential the hub does not vouch for was accepted")
 	}
 	if target, err := x.f.RetiredTo(); err != nil || target != "" {
-		t.Fatalf("AC3: the refused seed retired the local writer to %q: %v", target, err)
+		t.Fatalf("AC2: the refused seed retired the local writer to %q: %v", target, err)
 	}
 	if _, err := os.Lstat(filepath.Join(x.project, backupDir)); !os.IsNotExist(err) {
-		t.Errorf("AC3: the refused seed took a backup")
+		t.Errorf("AC2: the refused seed took a backup")
+	}
+}
+
+func TestAC1SeedCheckOwnerPrincipalMetByTheOwnersFreshDeviceGrant(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
+	approved := time.Date(2026, 12, 18, 7, 30, 0, 0, time.UTC)
+	grant := &hub.SeedGrant{ID: "grt_0123456789abcdef", Kind: hub.KindDevice, Principal: "bob", Host: "home-box", Approver: "bob",
+		SignedIn: approved.Add(-time.Minute), Approved: approved}
+	c := &seedCheck{state: s, owner: "bob", signedIn: true, info: &hub.HubInfo{Owner: "bob", Credential: hub.KindDevice, Grant: grant}}
+	p := c.ownerPrincipal()
+	if !p.Met || !strings.Contains(p.Detail, "device grant grt_0123456789abcdef") || !strings.Contains(p.Detail, "home-box") || !strings.Contains(p.Detail, "2026-12-18T07:30:00Z") {
+		t.Fatalf("AC1: the owner's fresh device grant: %+v", p)
+	}
+	var out strings.Builder
+	if failed := printPreconditions(&out, []precondition{p}); failed != 0 || !strings.HasPrefix(out.String(), "met      owner principal: ") {
+		t.Fatalf("AC1: printed %q", out.String())
+	}
+	c.info.Owner = ""
+	if p := c.ownerPrincipal(); !p.Met || !strings.Contains(p.Detail, "approved at 2026-12-18T07:30:00Z") {
+		t.Fatalf("AC1: the owner's fresh device grant on a hub naming no owner: %+v", p)
+	}
+}
+
+func TestAC2SeedCheckOwnerPrincipalRefusesADeviceGrantTheHubRefusesNamingTheRepair(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
+	for name, refused := range map[string]string{
+		"older":         "device grant grt_0123456789abcdef was approved at 2026-12-18T05:00:00Z, older than the 1h window",
+		"another":       "device grant grt_0123456789abcdef acts as bob but was approved by carol, not by bob's own account",
+		"agent":         "device grant grt_0123456789abcdef acts as driver but was approved by bob, not by driver's own account",
+		"no approval":   "device grant grt_0123456789abcdef records no approval by a fresh sign-in",
+		"late approval": "device grant grt_0123456789abcdef was approved 2h0m0s after its approver signed in, beyond the 1h window",
+	} {
+		grant := &hub.SeedGrant{ID: "grt_0123456789abcdef", Kind: hub.KindDevice, Principal: "bob", Refused: refused}
+		c := &seedCheck{state: s, owner: "bob", signedIn: true, info: &hub.HubInfo{Owner: "bob", Credential: hub.KindDevice, Grant: grant}}
+		p := c.ownerPrincipal()
+		if p.Met || !strings.Contains(p.Detail, refused) || !strings.Contains(p.Repair, "satelle login URL as bob") || !strings.Contains(p.Repair, "--device") || !strings.Contains(p.Repair, "1h") {
+			t.Errorf("AC2: %s: %+v", name, p)
+		}
+	}
+}
+
+func TestAC4SeedCheckMeetsNoCandidateBetweenMergeAndLandWhenTheOnlyCandidateWasAbandoned(t *testing.T) {
+	rev := strings.Repeat("a", 40)
+	ref := factory.TrainBranch("candidate", "cnd_89ff488c", rev)
+	s := &factory.State{Items: map[string]*factory.Item{
+		"cnd_89ff488c": {ID: "cnd_89ff488c", Kind: "candidate", Station: "smoke", Cancelled: true, Train: &factory.Train{
+			Stories: []string{"sto_24d8fbfd"}, Revision: rev, Base: strings.Repeat("b", 40), Branch: ref,
+			Refs: map[string]string{ref: rev}, Abandoned: "its smoke check migrates the live ledger"}},
+		"sto_24d8fbfd": {ID: "sto_24d8fbfd", Kind: "story", Station: "approved", Cancelled: true},
+	}}
+	c := &seedCheck{runtime: t.TempDir(), state: s, now: 1}
+	for _, p := range c.quiet() {
+		if p.Name == "no candidate between merge and land" && (!p.Met || strings.Contains(p.Detail, "cnd_89ff488c")) {
+			t.Fatalf("AC4: an abandoned candidate is reported between merge and land: %+v", p)
+		}
+	}
+	s.Items["cnd_89ff488c"].Cancelled = false
+	for _, p := range c.quiet() {
+		if p.Name == "no candidate between merge and land" && p.Met {
+			t.Fatalf("AC4: the same candidate held is not reported: %+v", p)
+		}
 	}
 }

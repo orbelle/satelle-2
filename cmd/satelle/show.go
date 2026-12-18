@@ -177,6 +177,9 @@ func writeShow(w io.Writer, v frame.Item) {
 		if c.Branch != "" {
 			p("  ref:       %s\n", c.Branch)
 		}
+		if c.Abandoned != "" {
+			p("  abandoned: %s\n", c.Abandoned)
+		}
 		p("  carries:\n")
 		for _, m := range c.Stories {
 			p("    %s approved %s\n", m.ID, cmp.Or(m.Approved, "-"))

@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
@@ -118,33 +119,15 @@ func (e *env) csrf(session *http.Cookie) string {
 	return m[1]
 }
 
-// devicePost posts form to /device with the session and Origin origin
-// ("" for none).
-func (e *env) devicePost(session *http.Cookie, origin string, form url.Values) (int, string) {
-	e.t.Helper()
-	req, _ := http.NewRequest("POST", e.ts.URL+auth.DevicePath, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if origin != "" {
-		req.Header.Set("Origin", origin)
-	}
-	if session != nil {
-		req.AddCookie(session)
-	}
-	resp := e.do(req)
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode, string(body)
-}
-
-// decide posts a code with a decision ("" only looks it up) as a browser
-// on <base> would.
 func (e *env) decide(session *http.Cookie, code, decision string) (int, string) {
 	e.t.Helper()
-	form := url.Values{"csrf": {e.csrf(session)}, "user_code": {code}}
-	if decision != "" {
-		form.Set("decision", decision)
+	b, page := e.open(session, auth.DevicePath)
+	confirm := b.Submit(page, auth.DevicePath, url.Values{"user_code": {code}})
+	if decision == "" || confirm.Status != http.StatusOK {
+		return confirm.Status, confirm.Body
 	}
-	return e.devicePost(session, e.ts.URL, form)
+	done := b.Submit(confirm, auth.DevicePath, url.Values{"decision": {decision}})
+	return done.Status, done.Body
 }
 
 func errorOf(out map[string]any) string { s, _ := out["error"].(string); return s }
@@ -225,21 +208,15 @@ func TestDevicePage(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `href="/auth/login?next=/device"`) {
 		t.Fatalf("AC2: anonymous /device: %s %s", resp.Status, body)
 	}
-	// Sign-in from the device page returns to it.
-	callback, flow := e.beginNext(bob, auth.DevicePath)
-	resp, _ = e.get(callback, nil, flow)
-	session := cookie(resp, auth.SessionCookie)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != auth.DevicePath || session == nil {
-		t.Fatalf("AC2: sign-in from /device returned to %q (%s)", resp.Header.Get("Location"), resp.Status)
-	}
+	b, page, session := e.signInAt(bob, auth.DevicePath)
 	other, unbound := e.session(bob), e.session(alice)
 	device, code := e.deviceRequest("worker", "nuc-agents")
 	csrf := e.csrf(session)
 
 	// GET never acts, whatever its query.
 	for _, q := range []string{"?user_code=" + code + "&decision=approve&csrf=" + csrf, "?user_code=" + code + "&decision=deny"} {
-		if resp, body := e.get(auth.DevicePath+q, map[string]string{"Origin": e.ts.URL}, session); resp.StatusCode != 200 || strings.Contains(body, "nuc-agents") {
-			t.Errorf("AC2: GET %s: %s %s", q, resp.Status, body)
+		if got := b.Open(e.ts.URL + auth.DevicePath + q); got.Status != 200 || strings.Contains(got.Body, "nuc-agents") {
+			t.Errorf("AC2: GET %s: %d %s", q, got.Status, got.Body)
 		}
 	}
 	if status, out := e.poll(device); status != 400 || errorOf(out) != "authorization_pending" {
@@ -247,24 +224,25 @@ func TestDevicePage(t *testing.T) {
 	}
 	e.offset.Add(int64(6 * time.Second)) // poll at the interval
 	approve := url.Values{"csrf": {csrf}, "user_code": {code}, "decision": {"approve"}}
+	for name, origin := range map[string]string{"no Origin": "", "other Origin": "https://evil.test", "null Origin": "null"} {
+		if resp, body := e.post(auth.DevicePath, session, origin, approve); resp.StatusCode != 403 {
+			t.Errorf("AC2: %s: %s, want 403: %s", name, resp.Status, body)
+		}
+	}
 	for name, c := range map[string]struct {
-		origin string
+		from   *browsertest.Browser
 		form   url.Values
-		ses    *http.Cookie
 		status int
 	}{
-		"no Origin":      {"", approve, session, 403},
-		"other Origin":   {"https://evil.test", approve, session, 403},
-		"null Origin":    {"null", approve, session, 403},
-		"no CSRF token":  {e.ts.URL, url.Values{"user_code": {code}, "decision": {"approve"}}, session, 403},
-		"wrong CSRF":     {e.ts.URL, url.Values{"csrf": {"x" + csrf}, "user_code": {code}, "decision": {"approve"}}, session, 403},
-		"no session":     {e.ts.URL, approve, nil, 401},
-		"other session":  {e.ts.URL, approve, other, 403},
-		"repeated CSRF":  {e.ts.URL, url.Values{"csrf": {csrf, csrf}, "user_code": {code}, "decision": {"approve"}}, session, 403},
-		"unknown action": {e.ts.URL, url.Values{"csrf": {csrf}, "user_code": {code}, "decision": {"maybe"}}, session, 400},
+		"no CSRF token":  {b, url.Values{"csrf": nil, "user_code": {code}, "decision": {"approve"}}, 403},
+		"wrong CSRF":     {b, url.Values{"csrf": {"x" + csrf}, "user_code": {code}, "decision": {"approve"}}, 403},
+		"no session":     {e.browser(nil), approve, 401},
+		"other session":  {e.browser(other), approve, 403},
+		"repeated CSRF":  {b, url.Values{"csrf": {csrf, csrf}, "user_code": {code}, "decision": {"approve"}}, 403},
+		"unknown action": {b, url.Values{"user_code": {code}, "decision": {"maybe"}}, 400},
 	} {
-		if status, body := e.devicePost(c.ses, c.origin, c.form); status != c.status {
-			t.Errorf("AC2: %s: %d, want %d: %s", name, status, c.status, body)
+		if sent := c.from.Submit(page, auth.DevicePath, c.form); sent.Status != c.status {
+			t.Errorf("AC2: %s: %d, want %d: %s", name, sent.Status, c.status, sent.Body)
 		}
 	}
 	if status, out := e.poll(device); status != 400 || errorOf(out) != "authorization_pending" {
@@ -306,7 +284,7 @@ func (e *env) beginNext(id oidctest.Identity, next string) (string, *http.Cookie
 	e.t.Helper()
 	e.iss.SignIn(id)
 	resp, _ := e.get(auth.LoginPath+"?next="+url.QueryEscape(next), nil)
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if resp.StatusCode != http.StatusFound || flow == nil {
 		e.t.Fatalf("login: %s", resp.Status)
 	}

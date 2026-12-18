@@ -47,7 +47,7 @@ package, which ran its tests one at a time, set the total.
 | 8.38 s | integration.TestRestartedDriverSettlesTheDeadAndLeavesAloneWhatItCannotAdopt |
 | 7.40 s | integration.TestAFastAgentUnderASlowManagerAcknowledgement |
 | 6.82 s | integration.TestRestartedDriverAdoptsLiveSessions |
-| 6.18 s | integration.TestDeviceLoginCLI |
+| 6.18 s | integration.TestDeviceLoginCLIFromASignedOutBrowserAC2 |
 | 6.05 s | integration.TestARestartedDriverStopsASurvivingWorker |
 | 5.89 s | server.TestClerkFreshness |
 

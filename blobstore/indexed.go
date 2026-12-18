@@ -13,6 +13,10 @@ type Index interface {
 	Holds(ctx context.Context, factory string) (bool, error)
 }
 
+type IndexLister interface {
+	Listed(ctx context.Context, factory string) ([]string, error)
+}
+
 var ErrNoFactory = errors.New("blob store: no factory to index blobs under yet")
 
 type Indexed struct {
@@ -79,4 +83,20 @@ func (s Indexed) HoldsAny(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("look up blobs of factory %s: %w: %w", id, ErrUnavailable, err)
 	}
 	return ok, nil
+}
+
+func (s Indexed) Digests(ctx context.Context) ([]string, error) {
+	id := s.Factory()
+	if id == "" {
+		return nil, nil
+	}
+	l, ok := s.Index.(IndexLister)
+	if !ok {
+		return nil, fmt.Errorf("the blob index %T cannot list the blobs of factory %s", s.Index, id)
+	}
+	held, err := l.Listed(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("list blobs of factory %s: %w: %w", id, ErrUnavailable, err)
+	}
+	return held, nil
 }

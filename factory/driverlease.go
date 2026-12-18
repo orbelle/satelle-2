@@ -29,7 +29,7 @@ type DriverLease struct {
 	Since    int64
 	Until    int64
 	Released bool          `json:",omitempty"`
-	Report   *DriverReport `json:",omitempty"`
+	Report   *DriverStatus `json:",omitempty"`
 }
 
 type DriverClaim struct {
@@ -37,12 +37,15 @@ type DriverClaim struct {
 	Version string        `json:"version,omitempty"`
 	Commit  string        `json:"commit,omitempty"`
 	Epoch   uint64        `json:"epoch,omitempty"`
-	Report  *DriverReport `json:"report,omitempty"`
+	Report  *DriverStatus `json:"report,omitempty"`
+
+	MaxParallel int  `json:"max_parallel,omitempty"`
+	Ready       bool `json:"ready,omitempty"`
 }
 
-const DriverReportEvery = time.Minute
+const DriverStatusEvery = time.Minute
 
-type DriverReport struct {
+type DriverStatus struct {
 	Build  string          `json:"build,omitempty"`
 	Agents []ReportedAgent `json:"agents"`
 	At     int64           `json:"at,omitempty"`
@@ -59,7 +62,7 @@ type ReportedAgent struct {
 	Recovering   bool     `json:"recovering,omitempty"`
 }
 
-func (c DriverClaim) report(now int64, prev *DriverReport) *DriverReport {
+func (c DriverClaim) report(now int64, prev *DriverStatus) *DriverStatus {
 	if c.Report == nil {
 		return prev
 	}
@@ -138,7 +141,7 @@ func (f *Factory) ClaimDriver(actor string, c DriverClaim) (DriverLease, error) 
 			return fmt.Errorf("%w by %s on host %s at epoch %d until %s", ErrDriverHeld, prev.Holder, prev.Host, prev.Epoch,
 				time.UnixMilli(prev.Until).UTC().Format(time.RFC3339))
 		}
-		var carried *DriverReport
+		var carried *DriverStatus
 		if prev != nil && prev.Host == c.Host {
 			carried = prev.Report
 		}
