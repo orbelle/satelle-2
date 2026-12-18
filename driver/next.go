@@ -27,6 +27,9 @@ func (d *Driver) Next() time.Time {
 	if d.Train != nil {
 		due(d.Train.Next())
 	}
+	if d.HeldBack() {
+		due(time.Now())
+	}
 	s, err := d.Factory.Snapshot()
 	if err != nil || s.Policy == nil {
 		return next
