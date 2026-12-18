@@ -319,13 +319,25 @@ func serviceTool(name string, args ...string) (string, error) {
 		return "", err
 	}
 	if testing.Testing() {
-		rel, rerr := filepath.Rel(os.TempDir(), path)
-		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || rerr != nil || strings.HasPrefix(rel, "..") {
-			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, name))
+		if why := realServiceTool(path); why != "" {
+			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable (%s); put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, why, name))
 		}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+func realServiceTool(path string) string {
+	for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := os.Getenv(k); v != "" {
+			return fmt.Sprintf("%s=%q", k, v)
+		}
+	}
+	tmp := os.TempDir()
+	if rel, err := filepath.Rel(tmp, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Sprintf("not under the temporary directory %s", tmp)
+	}
+	return ""
 }
 
 func systemctl(args ...string) (string, error) {
