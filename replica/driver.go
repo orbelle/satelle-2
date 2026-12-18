@@ -204,6 +204,11 @@ func (s *Store) SetRunState(id string, epoch uint64, state string, group int, wh
 	return r.Wrote, err
 }
 
+func (s *Store) EndRun(id string, epoch uint64, why string, usage *factory.Usage) (bool, error) {
+	r, err := s.dispatched(hub.OpDispatchedRunState, id, epoch, hub.Act{State: factory.RunStopped, Cause: why, Usage: usage})
+	return r.Wrote, err
+}
+
 func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
 	return s.send(hub.Command{Op: op, Item: id, Epoch: epoch, Dispatched: true, Act: &a})
 }

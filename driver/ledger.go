@@ -18,6 +18,7 @@ type Ledger interface {
 	RecordWorktree(actor, id string, epoch uint64, branch, base string) error
 	RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error
 	SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error)
+	EndRun(id string, epoch uint64, why string, usage *factory.Usage) (bool, error)
 	AdoptRun(id string, epoch uint64, driver, why string) error
 	RecordOrphan(actor, id string, epoch uint64, rev, branch string) error
 	Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error)

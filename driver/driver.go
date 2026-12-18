@@ -1051,7 +1051,16 @@ type launched struct {
 
 // setRun records a session state change, logging a failure.
 func (d *Driver) setRun(id string, epoch uint64, state string, group int, why string) bool {
-	_, err := d.Factory.SetRunState(id, epoch, state, group, why)
+	var usage *factory.Usage
+	if state == factory.RunStopped && group == 0 {
+		usage = d.sessionUsage(id, epoch)
+	}
+	var err error
+	if usage != nil {
+		_, err = d.Factory.EndRun(id, epoch, why, usage)
+	} else {
+		_, err = d.Factory.SetRunState(id, epoch, state, group, why)
+	}
 	if err != nil {
 		d.logf("%s: session of epoch %d to %s: %v", id, epoch, state, err)
 		return false

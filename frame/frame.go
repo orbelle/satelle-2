@@ -340,16 +340,17 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold        *Hold                `json:"hold,omitempty"`
-	Inbox       string               `json:"inbox,omitempty"`
-	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
-	FollowUpOf  *Parent              `json:"follow_up_of,omitempty"`
-	Revision    int                  `json:"revision,omitempty"`
-	Findings    []string             `json:"findings,omitempty"`
-	Risk        []string             `json:"risk,omitempty"`
-	Candidate   string               `json:"candidate,omitempty"` // the unfinished candidate carrying it
-	Queue       string               `json:"queue,omitempty"`
-	Events      []Event              `json:"events,omitempty"`
+	Hold        *Hold                 `json:"hold,omitempty"`
+	Inbox       string                `json:"inbox,omitempty"`
+	Unconfirmed *factory.Unconfirmed  `json:"unconfirmed,omitempty"`
+	FollowUpOf  *Parent               `json:"follow_up_of,omitempty"`
+	Revision    int                   `json:"revision,omitempty"`
+	Findings    []string              `json:"findings,omitempty"`
+	Risk        []string              `json:"risk,omitempty"`
+	Candidate   string                `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue       string                `json:"queue,omitempty"`
+	Events      []Event               `json:"events,omitempty"`
+	Sessions    *factory.SessionUsage `json:"sessions,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -538,8 +539,10 @@ func Build(s *factory.State, set Settings) Frame {
 			f.Sessions = append(f.Sessions, e.Session)
 		}
 	}
+	usages := s.SessionUsages(set.Now)
 	for _, it := range s.Stories() {
 		row := story(s, it, claims[it.ID], set.Now)
+		row.Sessions = usages[it.ID]
 		if sel, ok := selected[it.ID]; ok && row.Who != nil && row.Who.Agent != "" &&
 			(row.Who.Agent == sel.Principal || row.Who.Agent == sel.Chosen) {
 			row.Who.InsteadOf, row.Who.Spend = sel.InsteadOf, sel.Spend
