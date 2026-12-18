@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -39,7 +41,7 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 		return nil
 	}
 	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: r.Alive(), PID: r.PID,
-		Started: r.Started, State: frame.DriverUnknown}
+		Started: r.Started, State: frame.DriverUnknown, Build: r.Kind}
 	if r.ReloadHold != nil {
 		d.ReloadHold = r.ReloadHold.Describe()
 	}
@@ -134,8 +136,41 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 	return d
 }
 
-// driverCache keeps the last driver build a few seconds: satelle tui builds
-// a frame every second, and the comparison reads the policy and runs git.
+func compareRelease(d *frame.Driver, c release.Check) {
+	if d == nil {
+		return
+	}
+	d.Latest, d.Releases, d.LatestWhy = "", 0, ""
+	latest, ok := release.Parse(c.Latest)
+	if !ok || latest.Dev {
+		d.LatestWhy = cmp.Or(c.Error, "no release check has answered yet")
+		return
+	}
+	d.Latest = latest.String()
+	v, ok := release.Parse(d.Version)
+	if !ok {
+		d.LatestWhy = fmt.Sprintf("the driver's version %q cannot be compared", d.Version)
+		return
+	}
+	d.Releases = release.Behind(v, latest)
+}
+
+func cachedLatest() release.Check {
+	return release.NewSource().Cached(context.Background(), false, time.Now())
+}
+
+func refreshLatest(ctx context.Context, project string) {
+	if project == "" {
+		return
+	}
+	if r, err := driver.ReadRuntime(filepath.Dir(project)); err != nil || !r.Alive() {
+		return
+	}
+	release.NewSource().Cached(ctx, true, time.Now())
+}
+
+// driverCache keeps the last driver build a few seconds: the comparison
+// reads the policy and runs git.
 var driverCache struct {
 	sync.Mutex
 	key string
@@ -180,8 +215,7 @@ func driverCacheKey(s *factory.State, project string) string {
 }
 
 // reloadCache keeps the effective reload and the declared agents of the
-// last applied revision read: a committed revision never changes, and
-// satelle tui builds a frame every second.
+// last applied revision read: a committed revision never changes.
 var reloadCache struct {
 	sync.Mutex
 	key, summary string

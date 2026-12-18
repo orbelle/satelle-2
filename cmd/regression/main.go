@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	IssueTitle   = "Regression: the full suite fails on main"
-	workflowFile = "regression.yml"
-	maxListed    = 200
+	IssueTitle     = "Regression: the full suite fails on main"
+	workflowFile   = "regression.yml"
+	runTitlePrefix = "Regression on "
+	maxListed      = 200
 )
 
 func main() {
@@ -26,13 +27,13 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: regression passed -commit SHA | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL]")
+		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL]")
 		return 2
 	}
 	var err error
 	switch args[0] {
-	case "passed":
-		err = passed(args[1:], stdout)
+	case "nightly":
+		err = nightly(args[1:], stdout)
 	case "report":
 		err = report(args[1:], stdout)
 	default:
@@ -46,14 +47,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-type workflowRuns struct {
-	Runs []struct {
-		HeadSHA    string `json:"head_sha"`
-		Conclusion string `json:"conclusion"`
-	} `json:"workflow_runs"`
+type workflowRun struct {
+	ID           int64  `json:"id"`
+	HeadSHA      string `json:"head_sha"`
+	DisplayTitle string `json:"display_title"`
+	Conclusion   string `json:"conclusion"`
+	HTMLURL      string `json:"html_url"`
 }
 
-func successfulRuns(query string) (workflowRuns, error) {
+type workflowRuns struct {
+	Runs []workflowRun `json:"workflow_runs"`
+}
+
+func (r workflowRun) TestedCommit() string {
+	if commit, ok := strings.CutPrefix(r.DisplayTitle, runTitlePrefix); ok && strings.TrimSpace(commit) != "" {
+		return strings.TrimSpace(commit)
+	}
+	return r.HeadSHA
+}
+
+func listRuns(query string) (workflowRuns, error) {
 	var runs workflowRuns
 	out, err := command("gh", "api", "repos/{owner}/{repo}/actions/workflows/"+workflowFile+"/runs?"+query)
 	if err != nil {
@@ -65,37 +78,53 @@ func successfulRuns(query string) (workflowRuns, error) {
 	return runs, nil
 }
 
-func passed(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("passed", flag.ContinueOnError)
-	commit := fs.String("commit", "", "the commit a regression run must have passed on")
+var failedConclusions = map[string]bool{"failure": true, "timed_out": true, "startup_failure": true}
+
+func LatestResult(runs []workflowRun) (workflowRun, bool) {
+	for _, r := range runs {
+		if r.Conclusion == "success" || failedConclusions[r.Conclusion] {
+			return r, true
+		}
+	}
+	return workflowRun{}, false
+}
+
+func nightly(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("nightly", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *commit == "" {
-		return errors.New("passed needs -commit")
-	}
-	runs, err := successfulRuns("head_sha=" + *commit + "&status=success&per_page=100")
+	runs, err := listRuns("branch=main&status=completed&per_page=50")
 	if err != nil {
 		return err
 	}
-	for _, r := range runs.Runs {
-		if r.HeadSHA == *commit && r.Conclusion == "success" {
-			fmt.Fprintln(stdout, "passed=true")
-			return nil
-		}
+	latest, ok := LatestResult(runs.Runs)
+	if !ok {
+		fmt.Fprintln(stdout, "run=")
+		fmt.Fprintln(stdout, "commit=")
+		fmt.Fprintln(stdout, "result=none")
+		fmt.Fprintln(stdout, "notes=Nightly regression (go test -race): none has run on main yet.")
+		return nil
 	}
-	fmt.Fprintln(stdout, "passed=false")
+	if latest.Conclusion != "success" {
+		return fmt.Errorf("release refused: the latest nightly regression run %d (%s) on commit %s of main failed (%s); fix main and dispatch regression.yml on main, or wait for the next nightly run",
+			latest.ID, latest.HTMLURL, latest.TestedCommit(), latest.Conclusion)
+	}
+	fmt.Fprintf(stdout, "run=%d\n", latest.ID)
+	fmt.Fprintf(stdout, "commit=%s\n", latest.TestedCommit())
+	fmt.Fprintln(stdout, "result=success")
+	fmt.Fprintf(stdout, "notes=Nightly regression (go test -race): run %d (%s) on commit %s of main: success.\n", latest.ID, latest.HTMLURL, latest.TestedCommit())
 	return nil
 }
 
 func lastPassingCommit() (string, error) {
-	runs, err := successfulRuns("branch=main&status=success&per_page=20")
+	runs, err := listRuns("branch=main&status=success&per_page=20")
 	if err != nil {
 		return "", err
 	}
 	for _, r := range runs.Runs {
-		if r.Conclusion == "success" && r.HeadSHA != "" {
-			return r.HeadSHA, nil
+		if r.Conclusion == "success" && r.TestedCommit() != "" {
+			return r.TestedCommit(), nil
 		}
 	}
 	return "", nil

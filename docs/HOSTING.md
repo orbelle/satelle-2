@@ -699,7 +699,9 @@ init recorded.
    - whether it keeps the ledger in Postgres and blobs in Tigris (SPEC 22.4) or
      on its volume;
    - whether it awaits its owner, holds a blank ledger (then seed with
-     `--replace-blank`) or holds work (never merged: use another hub);
+     `--replace-blank`), holds unseeded work (never seeded, only people's
+     events: seed with `--replace-unseeded`, and the check lists the stories it
+     archives) or holds work (never merged: use another hub);
    - serve stopped and drained, no live lease, no candidate between merge and
      land, no queued gate run, an empty outbox;
    - chain and store integrity (as `satelle doctor` checks);
@@ -728,7 +730,18 @@ init recorded.
    bucket and are indexed in `hub_blobs` under the seeded factory in the same
    transaction. Only the bound owner's own sign-in may do this: another
    principal, a device or a lease credential is refused with 403, and a hub
-   holding any other event, or any blob, refuses with 409 naming it.
+   holding any other event, or any blob, refuses with 409 naming it. A hub
+   never seeded that holds only events people recorded (a stray story raised
+   before the seed) reports `unseeded work`; `satelle hub seed "$URL"
+   --replace-unseeded` archives its ledger the same way, keeping the blobs its
+   stories attach, and `hub.seeded` lists the archived stories. A driver,
+   lease, session, gate or train event, an event recorded by an agent, a
+   blob no story attaches, or an earlier seed refuses it with 409. A seed
+   imported directly onto the empty volume leaves `authority/SEEDED` (the
+   seeded head), so that hub counts as seeded too, even when its ledger holds
+   only its init events: `GET /v1/hub` reports it as work, and both
+   `--replace-blank` and `--replace-unseeded` refuse it. An anonymous `GET /v1/hub`
+   names only the state, never the events or stories.
 5. **Device logins.** On the factory host, `satelle login "$URL" --device
    --as driver`, approved by the owner in a browser: the host's only device
    grant (agents act through the lease credentials the driver mints).

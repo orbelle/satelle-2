@@ -59,6 +59,8 @@ versions and satelle update; the latest version is cached for an hour and a refr
 [driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
 satelle serve updates itself between sweeps by the same steps, records driver.updated with the old and new version
 and re-executes in place without stopping a running session; without the key it never updates itself.
+satelle update names each satelle serve running on this host and the step that moves it onto the updated binary; a
+serve started from that binary reloads onto it by itself (satelle help release, A PUBLISHED RELEASE AND THE DRIVER).
 
 MECHANISM
 

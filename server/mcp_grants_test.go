@@ -37,7 +37,7 @@ func TestMCPClaudeShapedMetadataDocumentCompletesFlowAC1AC5(t *testing.T) {
 	if !strings.Contains(page2, "Claude") {
 		t.Errorf("AC5: consent does not name the client")
 	}
-	resp, _ = e.post(auth.ConsentPath, session, e.ts.URL, form)
+	resp, _ = e.submit(session, page, auth.ConsentPath, form)
 	back, _ := url.Parse(resp.Header.Get("Location"))
 	if resp.StatusCode != http.StatusSeeOther || back.Query().Get("code") == "" {
 		t.Fatalf("AC5: consent: %s\n%s", resp.Status, e.logs.String())

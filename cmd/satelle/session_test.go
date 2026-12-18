@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -240,7 +241,9 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 		"classify": func() error { return classifyCommand([]string{"1", "fp"}, g) },
 		"open":     func() error { return openCommand([]string{id, "--no-launch"}, g) },
 		"answer":   func() error { return answerCommand([]string{"req_1", "yes"}, g) },
-		"hub seed": func() error { return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir, false) },
+		"hub seed": func() error {
+			return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir, hub.SeedOptions{})
+		},
 		"hub seed --token-file": func() error {
 			return hubCommand(context.Background(), "hub", []string{"seed", "https://hub.invalid", "--token-file", ask}, g)
 		},
@@ -264,7 +267,9 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 			return inviteCommand(context.Background(), []string{"bob2", "--person", "--roles", "owner"}, g)
 		},
 		"hub members": func() error { return membersCommand(context.Background(), []string{"rm", "bob"}, g) },
-		"hub seed":    func() error { return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir, false) },
+		"hub seed": func() error {
+			return seedSignedIn(context.Background(), "https://hub.invalid", "", g.dir, hub.SeedOptions{})
+		},
 		"hub init": func() error {
 			return hubCommand(context.Background(), "hub", []string{"init", "https://hub.invalid"}, g)
 		},
