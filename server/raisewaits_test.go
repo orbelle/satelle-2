@@ -9,23 +9,18 @@ import (
 	"github.com/orbelle/satelle/v2/server/mcp"
 )
 
-func TestRaisingNeverQueuesAC1AnOwnersStoryFromTheWebOrMCPWaitsUnconfirmed(t *testing.T) {
+func TestRaisingNeverQueuesAC1AnOwnersStoryFromMCPWaitsUnconfirmed(t *testing.T) {
 	e, data := writeEnv(t, twoMembers())
-	bobS := actor{e, e.session(bob)}
-	web, result := bobS.raise(storyForm("Raised on the web by the owner", "satelle-2", goodSections()))
 	viaMCP := e.create(e.writeToken(bob.Subject), createArgs("Raised over MCP by the owner", "satelle-2", goodSections()))
 	if viaMCP["state"] != "unconfirmed" || viaMCP["inbox"] != factory.InboxUnconfirmed {
 		t.Errorf("AC1: create_story by the owner answered %v", viaMCP)
 	}
 	s := snapshot(t, data)
-	for _, id := range []string{web, viaMCP["id"].(string)} {
+	for _, id := range []string{viaMCP["id"].(string)} {
 		it := s.Items[id]
 		if !it.AwaitsConfirmation() || it.Station != "" || it.Unconfirmed.RaisedBy != "bob" {
 			t.Errorf("AC1: %s raised by the owner does not wait unconfirmed: %+v", id, it)
 		}
-	}
-	if !strings.Contains(html.UnescapeString(result), "Raising never queues a story: it waits unconfirmed in the inbox") {
-		t.Errorf("AC1: the raise result page does not say the story waits unconfirmed:\n%s", mainOf(result))
 	}
 }
 

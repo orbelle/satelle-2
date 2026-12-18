@@ -25,12 +25,12 @@ func actionPage(page string) bool {
 	if id, sub, ok := storyPage(page); ok && id != "" && (sub == "revise" || sub == "confirm") {
 		return true
 	}
-	return page == "stories/new" || strings.HasPrefix(page, "requests/") && len(page) > len("requests/")
+	return strings.HasPrefix(page, "requests/") && len(page) > len("requests/")
 }
 
 func (p *factoryPages) storyForm(slug string, s *factory.State, b auth.Browser) web.StoryForm {
 	sections, shape := intake.Sections(s)
-	v := web.StoryForm{Slug: slug, Home: web.FactoryPath(slug), Stories: web.StoriesPath(slug), Action: web.NewStoryPath(slug),
+	v := web.StoryForm{Slug: slug, Home: web.FactoryPath(slug), Stories: web.StoriesPath(slug),
 		CSRF: b.CSRF, Step: web.StepForm, Shaped: shape != nil && len(shape.Sections) > 0}
 	if s.Policy != nil {
 		v.Members = intake.Members(s)
@@ -53,7 +53,7 @@ func formText(raw string) string { return intake.Normal(raw) }
 func fillStoryForm(v *web.StoryForm, form url.Values) {
 	v.Title, v.Member, v.Workflow = formText(form.Get("title")), formText(form.Get("member")), formText(form.Get("workflow"))
 	v.Tags, v.Category = formText(form.Get("tags")), formText(form.Get("category"))
-	v.Park, v.Why = !v.Revise && form.Get("park") != "", formText(form.Get("why"))
+	v.Why = formText(form.Get("why"))
 	for i := range v.Sections {
 		v.Sections[i].Text = formText(form.Get(v.Sections[i].Name))
 	}
@@ -80,7 +80,7 @@ func checkStoryForm(v web.StoryForm, form url.Values) error {
 			return fmt.Errorf("section %q is given more than once", heading)
 		}
 	}
-	for _, key := range []string{"title", "member", "workflow", "tags", "category", "park", "why"} {
+	for _, key := range []string{"title", "member", "workflow", "tags", "category", "why"} {
 		if len(form[key]) > 1 {
 			return fmt.Errorf("%s is given more than once", key)
 		}
@@ -107,18 +107,7 @@ func storyFile(s *factory.State, v *web.StoryForm) (factory.StoryFile, error) {
 		return factory.StoryFile{}, err
 	}
 	return factory.StoryFile{Title: v.Title, Member: v.Member, Workflow: v.Workflow, Tags: splitTags(v.Tags), Category: v.Category,
-		Source: "-", Body: body, Park: v.Park}, nil
-}
-
-func mayRaise(s *factory.State, principal string) error {
-	pr, ok := s.Authority[principal]
-	switch {
-	case !ok || !pr.Person:
-		return fmt.Errorf("principal %q is not a person: raising a story from the web is a person's act", principal)
-	case !slices.Contains(pr.Roles, factory.IntakeRole) && !slices.Contains(pr.Roles, factory.OrchestratorRole):
-		return fmt.Errorf("principal %q lacks role intake, which raising a story needs", principal)
-	}
-	return nil
+		Source: "-", Body: body}, nil
 }
 
 func (p *factoryPages) caller(b auth.Browser, principal string) hub.Caller {
@@ -134,55 +123,6 @@ func (p *factoryPages) refused(err error) int {
 	return http.StatusConflict
 }
 
-func (p *factoryPages) newStory(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, b auth.Browser) {
-	v := p.storyForm(slug, s, b)
-	if r.Method != http.MethodPost {
-		if err := mayRaise(s, principal); err != nil {
-			http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
-			return
-		}
-		web.NewStory(w, http.StatusOK, v)
-		return
-	}
-	form := r.PostForm
-	fillStoryForm(&v, form)
-	step := form.Get("step")
-	if step == "edit" {
-		web.NewStory(w, http.StatusOK, v)
-		return
-	}
-	if step != web.ReviewAction && step != web.ApplyAction {
-		http.Error(w, "malformed form: step must be review or apply", http.StatusBadRequest)
-		return
-	}
-	if err := checkStoryForm(v, form); err != nil {
-		v.Message = err.Error()
-		web.NewStory(w, http.StatusBadRequest, v)
-		return
-	}
-	st, err := storyFile(s, &v)
-	if err != nil {
-		v.Message = err.Error()
-		web.NewStory(w, http.StatusBadRequest, v)
-		return
-	}
-	if step == web.ReviewAction {
-		v.Step, v.Body = web.StepConfirm, web.RenderText(st.Body)
-		web.NewStory(w, http.StatusOK, v)
-		return
-	}
-	result, err := p.cmd.Local(r.Context(), p.caller(b, principal), hub.Command{Op: "story.new", Story: &st})
-	if err != nil {
-		v.Message = "refused by the hub: " + err.Error()
-		web.NewStory(w, p.refused(err), v)
-		return
-	}
-	p.signIn.Log.Printf("web: %s raised %s", principal, result.ID)
-	v.Step, v.ID, v.Href, v.Warning = web.StepDone, result.ID, web.ItemPath(slug, result.ID), result.Warning
-	p.outcome(&v)
-	web.NewStory(w, http.StatusOK, v)
-}
-
 func (p *factoryPages) outcome(v *web.StoryForm) {
 	if after, err := p.hub.Current(); err == nil {
 		o := intake.Outcome(after, v.ID)
@@ -194,7 +134,7 @@ func tagsText(tags []string) string { return strings.Join(tags, ", ") }
 
 func (p *factoryPages) reviseForm(slug string, s *factory.State, it *factory.Item, b auth.Browser) web.StoryForm {
 	v := p.storyForm(slug, s, b)
-	v.Revise, v.ID, v.Href, v.Action = true, it.ID, web.ItemPath(slug, it.ID), web.RevisePath(slug, it.ID)
+	v.ID, v.Href, v.Action = it.ID, web.ItemPath(slug, it.ID), web.RevisePath(slug, it.ID)
 	st := intake.Current(s, it)
 	v.Title, v.Member, v.Workflow, v.Tags, v.Category = st.Title, st.Member, st.Workflow, tagsText(st.Tags), st.Category
 	for i := range v.Sections {
@@ -260,7 +200,7 @@ func (p *factoryPages) revise(w http.ResponseWriter, r *http.Request, slug strin
 	fillStoryForm(&v, form)
 	step := form.Get("step")
 	if step == "edit" {
-		web.NewStory(w, http.StatusOK, v)
+		web.ReviseStory(w, http.StatusOK, v)
 		return
 	}
 	if step != web.ReviewAction && step != web.ApplyAction {
@@ -269,36 +209,36 @@ func (p *factoryPages) revise(w http.ResponseWriter, r *http.Request, slug strin
 	}
 	if err := checkStoryForm(v, form); err != nil {
 		v.Message = err.Error()
-		web.NewStory(w, http.StatusBadRequest, v)
+		web.ReviseStory(w, http.StatusBadRequest, v)
 		return
 	}
 	if v.Why == "" {
 		v.Message = "say why: every revision records why it was made"
-		web.NewStory(w, http.StatusBadRequest, v)
+		web.ReviseStory(w, http.StatusBadRequest, v)
 		return
 	}
 	st, err := storyFile(s, &v)
 	if err != nil {
 		v.Message = err.Error()
-		web.NewStory(w, http.StatusBadRequest, v)
+		web.ReviseStory(w, http.StatusBadRequest, v)
 		return
 	}
 	st.ID = id
 	if step == web.ReviewAction {
 		v.Step, v.Body = web.StepConfirm, web.RenderText(st.Body)
-		web.NewStory(w, http.StatusOK, v)
+		web.ReviseStory(w, http.StatusOK, v)
 		return
 	}
 	result, err := p.cmd.Local(r.Context(), p.caller(b, principal), hub.Command{Op: factory.OpStoryRevise, Item: id, Evidence: v.Why, Story: &st})
 	if err != nil {
 		v.Message = "refused by the hub: " + err.Error()
-		web.NewStory(w, p.refused(err), v)
+		web.ReviseStory(w, p.refused(err), v)
 		return
 	}
 	p.signIn.Log.Printf("web: %s revised %s", principal, id)
 	v.Step, v.Warning = web.StepDone, result.Warning
 	p.outcome(&v)
-	web.NewStory(w, http.StatusOK, v)
+	web.ReviseStory(w, http.StatusOK, v)
 }
 
 func (p *factoryPages) confirm(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, b auth.Browser, id string) {

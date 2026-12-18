@@ -178,6 +178,11 @@ skip fsync. A production build never takes that tag, opens with
 gives each test its satelle as a reflink clone (`testutil.CloneFile`) where
 the filesystem allows one.
 Put unit tests beside the code and integration tests under `integration/`.
+An integration test starts a command with `commandEnv` (`integration/env_test.go`):
+an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and
+`GOTMPDIR` under the test's root, plus the variables the test names. The host's
+environment never reaches it, and a test fails any use of `os.Environ` there;
+Go toolchain commands take `toolchainEnv`, the host's Go variables only.
 Each [original release outcome](docs/GOALS.md) has a top-level test in
 `acceptance/`. Use real product interfaces with local fixtures
 at external boundaries. No manual pass file, skipped scenarios or stubs.

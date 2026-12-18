@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,7 +54,7 @@ func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T)
 	t.Parallel()
 	root := repoRoot(t)
 	for _, flag := range []string{"--database-url", "--database", "--db"} {
-		cmd := exec.Command("go", "run", "./cmd/satelle-server", "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle")
+		cmd := toolchainCommand("go", "run", "./cmd/satelle-server", "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle")
 		cmd.Dir = root
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {

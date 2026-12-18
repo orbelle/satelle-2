@@ -138,6 +138,9 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 				// Sampling time alone is not a change. A lease may expire
 				// without advancing the ledger, so compare more than head.
 				f.At = u.f.At
+				if f.Phases != nil && u.f.Phases != nil {
+					f.Phases.From, f.Phases.To = u.f.Phases.From, u.f.Phases.To
+				}
 				f.Hub.AgeMS = u.f.Hub.AgeMS // elapsed sampling time alone is not a ledger change
 				if !reflect.DeepEqual(f, u.f) {
 					if err := json.NewEncoder(out).Encode(u.f); err != nil {
@@ -171,6 +174,9 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 
 func (v View) ids(f frame.Frame) []string {
 	var ids []string
+	if v.Flow {
+		return nil
+	}
 	if v.Requests {
 		for _, a := range f.Approvals {
 			ids = append(ids, a.ID)
@@ -186,6 +192,9 @@ func (v View) ids(f frame.Frame) []string {
 
 // Keep detail attached to an ID, never the next story to occupy its row.
 func (v *View) reselect(old, next frame.Frame) {
+	if v.Flow {
+		return
+	}
 	before, after := v.ids(old), v.ids(next)
 	if v.Selected < len(before) {
 		if i := slices.Index(after, before[v.Selected]); i >= 0 {
@@ -241,7 +250,14 @@ const (
 func (v *View) key(f frame.Frame, k byte) {
 	switch k {
 	case '\t':
-		*v = View{Requests: !v.Requests}
+		switch {
+		case v.Requests:
+			*v = View{Flow: true}
+		case v.Flow:
+			*v = View{}
+		default:
+			*v = View{Requests: true}
+		}
 	case '\r', '\n':
 		v.Detail, v.Scroll = !v.Detail && len(v.ids(f)) > 0, 0
 	case up, down:
@@ -249,7 +265,7 @@ func (v *View) key(f frame.Frame, k byte) {
 		if k == up {
 			delta = -1
 		}
-		if v.Detail {
+		if v.Detail || v.Flow {
 			v.Scroll = max(0, v.Scroll+delta)
 		} else {
 			v.Selected = max(0, min(v.Selected+delta, len(v.ids(f))-1))

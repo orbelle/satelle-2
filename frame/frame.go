@@ -55,10 +55,12 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow    *Flow              `json:"flow,omitempty"`
-	Invalid *InvalidPolicy     `json:"invalid,omitempty"`
-	Primary *Primary           `json:"primary,omitempty"`
-	Hosts   []factory.HostLoad `json:"hosts,omitempty"`
+	Flow       *Flow                `json:"flow,omitempty"`
+	Invalid    *InvalidPolicy       `json:"invalid,omitempty"`
+	Primary    *Primary             `json:"primary,omitempty"`
+	Hosts      []factory.HostLoad   `json:"hosts,omitempty"`
+	FlowLimits []factory.FlowBreach `json:"flow_limits,omitempty"`
+	Phases     *factory.Phases      `json:"phases,omitempty"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -347,17 +349,18 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold        *Hold                `json:"hold,omitempty"`
-	Inbox       string               `json:"inbox,omitempty"`
-	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
-	Since       string               `json:"since,omitempty"`
-	FollowUpOf  *Parent              `json:"follow_up_of,omitempty"`
-	Revision    int                  `json:"revision,omitempty"`
-	Findings    []string             `json:"findings,omitempty"`
-	Risk        []string             `json:"risk,omitempty"`
-	Candidate   string               `json:"candidate,omitempty"` // the unfinished candidate carrying it
-	Queue       string               `json:"queue,omitempty"`
-	Events      []Event              `json:"events,omitempty"`
+	Hold        *Hold                 `json:"hold,omitempty"`
+	Inbox       string                `json:"inbox,omitempty"`
+	Unconfirmed *factory.Unconfirmed  `json:"unconfirmed,omitempty"`
+	Since       string                `json:"since,omitempty"`
+	FollowUpOf  *Parent               `json:"follow_up_of,omitempty"`
+	Revision    int                   `json:"revision,omitempty"`
+	Findings    []string              `json:"findings,omitempty"`
+	Risk        []string              `json:"risk,omitempty"`
+	Candidate   string                `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue       string                `json:"queue,omitempty"`
+	Events      []Event               `json:"events,omitempty"`
+	Sessions    *factory.SessionUsage `json:"sessions,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -479,6 +482,7 @@ type Settings struct {
 	// host-scoped cooling is shown (default this host).
 	Agents map[string]kernel.Agent
 	Host   string
+	Phases bool
 }
 
 // Build folds one frame from a snapshot. Kernel stories come first in the
@@ -562,8 +566,10 @@ func Build(s *factory.State, set Settings) Frame {
 			f.Sessions = append(f.Sessions, e.Session)
 		}
 	}
+	usages := s.SessionUsages(set.Now)
 	for _, it := range s.Stories() {
 		row := story(s, it, claims[it.ID], set.Now)
+		row.Sessions = usages[it.ID]
 		if sel, ok := selected[it.ID]; ok && row.Who != nil && row.Who.Agent != "" &&
 			(row.Who.Agent == sel.Principal || row.Who.Agent == sel.Chosen) {
 			row.Who.InsteadOf, row.Who.Spend = sel.InsteadOf, sel.Spend
@@ -588,6 +594,11 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	f.Agents = agents(s, set, f.Backups)
 	f.Flow = FlowOf(s, set.Now)
+	f.FlowLimits = s.FlowLimitEvents()
+	if set.Phases {
+		p := s.PhasesOf(set.Now.Add(-factory.DefaultPhaseWindow), set.Now, factory.DefaultPhaseWindowText)
+		f.Phases = &p
+	}
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
 	carrying := map[string]string{}
@@ -605,6 +616,7 @@ func Build(s *factory.State, set Settings) Frame {
 		f.Candidates = slices.DeleteFunc(f.Candidates, func(c Candidate) bool {
 			return !slices.ContainsFunc(c.Stories, func(id string) bool { return mine[id] })
 		})
+		f.FlowLimits = slices.DeleteFunc(f.FlowLimits, func(b factory.FlowBreach) bool { return !mine[b.Item] })
 		roles := s.Authority[set.Mine].Roles
 		f.Approvals = slices.DeleteFunc(f.Approvals, func(a Approval) bool { return !slices.Contains(roles, a.Role) })
 	}

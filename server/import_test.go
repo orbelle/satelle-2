@@ -60,7 +60,7 @@ func TestItemPageShowsReadOnly1xHistoryAC6(t *testing.T) {
 		t.Fatalf("AC6: %s", resp.Status)
 	}
 	for _, want := range []string{"1.x history (read-only)", "Imported from 1.x item <code>PRJ-77</code> (status in_progress, recorded open)",
-		"Its 1.x hash chain verified.", "<td>item.created</td>", "<td>ada@1x</td>", "<td>2026-03-01T11:00:00Z</td>",
+		"Its 1.x hash chain verified.", "<td>item.created</td>", "<td>ada@1x</td>", `<td class="num">2026-03-01T11:00:00Z</td>`,
 		`review.md (text/markdown) <a href="` + blobsPath + blobSum(noteSum) + `">`, `<a href="` + blobsPath + blobSum(historySum) + `">The 1.x events</a>`,
 		"story.import history", "story.import attachments"} {
 		if !strings.Contains(page, want) {

@@ -42,7 +42,7 @@ func TestTUIAC1AC2IdleUsesUnderOnePercentOfACoreAndAChangeRedrawsWithinTwoSecond
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, "tui", "--json")
-	cmd.Dir, cmd.Env = root, cleanEnv(c.env...)
+	cmd.Dir, cmd.Env = root, commandEnv(t, c.env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

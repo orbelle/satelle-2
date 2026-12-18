@@ -21,7 +21,7 @@ func (c *cli) exec(dir, input string, env []string, args ...string) (int, string
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = cleanEnv(append(append([]string(nil), c.env...), env...)...)
+	cmd.Env = commandEnv(c.t, append(append([]string(nil), c.env...), env...)...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -438,8 +438,7 @@ func TestStartExampleSessionRuns(t *testing.T) {
 		t.Fatalf("no example session: %s", topic)
 	}
 	comment := regexp.MustCompile(`\s+#\s.*$`)
-	env := append(os.Environ(), "PATH="+filepath.Dir(c.bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
+	env := []string{"PATH=" + filepath.Dir(c.bin) + string(os.PathListSeparator) + os.Getenv("PATH")}
 	ran := 0
 	for _, line := range strings.Split(session, "\n") {
 		line = comment.ReplaceAllString(strings.TrimSpace(line), "")
@@ -447,7 +446,7 @@ func TestStartExampleSessionRuns(t *testing.T) {
 			continue
 		}
 		cmd := exec.Command("sh", "-c", line)
-		cmd.Dir, cmd.Env = repo, append(env, c.env...)
+		cmd.Dir, cmd.Env = repo, commandEnv(t, append(env, c.env...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", line, err, out)
 		}

@@ -28,6 +28,17 @@ var Platforms = []Platform{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "a
 // install.sh asks for: satelle-<os>-<arch>.
 func Asset(p Platform) string { return "satelle-" + p.OS + "-" + p.Arch }
 
+// Guard is the upgrade guard's name beside an installed satelle; GuardScript
+// is its source in the repository's scripts directory.
+const (
+	Guard       = "satelle-upgrade-guard"
+	GuardScript = "upgrade-guard.sh"
+)
+
+// GuardAsset is the release asset name of the upgrade guard for p:
+// satelle-upgrade-guard-<os>-<arch>.
+func GuardAsset(p Platform) string { return Guard + "-" + p.OS + "-" + p.Arch }
+
 // Sums is the checksum file over every asset of a release.
 const Sums = "SHA256SUMS"
 

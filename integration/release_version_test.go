@@ -48,7 +48,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	}
 	wantFiles := []string{release.Installer, release.Sums}
 	for _, p := range release.Platforms {
-		wantFiles = append(wantFiles, release.Asset(p))
+		wantFiles = append(wantFiles, release.Asset(p), release.GuardAsset(p))
 	}
 	sort.Strings(wantFiles)
 	entries, err := os.ReadDir(out)
@@ -67,6 +67,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	}
 	check := exec.Command("sha256sum", "-c", release.Sums)
 	check.Dir = out
+	check.Env = commandEnv(t)
 	if b, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("AC1: sha256sum -c SHA256SUMS: %v\n%s", err, b)
 	}
@@ -80,7 +81,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	if b, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("AC1: make build: %v\n%s", err, b)
 	}
-	v, err := exec.Command(filepath.Join(src, "bin", "satelle"), "version").Output()
+	v, err := fixtureCommand(t, filepath.Join(src, "bin", "satelle"), "version").Output()
 	if err != nil || !strings.HasPrefix(string(v), "satelle "+want+" (schema 3) commit "+commit) {
 		t.Fatalf("AC1: satelle version %q (%v), want %s and commit %s", v, err, want, commit)
 	}

@@ -222,7 +222,9 @@ Setup
                                                    exit 0 when current, 1 when behind; changes nothing
     satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
                                                    host, verify it against SHA256SUMS, run its self-test, replace the installed
-                                                   file keeping the old one as NAME.prev, print both versions; any failure
+                                                   file keeping the old one as NAME.prev, install the release's verified
+                                                   satelle-upgrade-guard beside it (the old one kept as .prev), print
+                                                   both versions; any failure
                                                    changes nothing and exits non-zero naming the cause. Then
                                                    names each satelle serve running on this host and what moves
                                                    it onto the updated binary: its binary reload when it runs
@@ -506,6 +508,9 @@ Agent commands (run in a story worktree; they act on its lease)
     satelle context                                print the station context again, as the driven prompt carries it:
                                                    the constitution (the factory's, then the story's member's), the
                                                    principles, the skill, the story, the station and how to finish
+    satelle lease check [--json]                   the session's meter: its lease (holder, epoch, until, live), the
+                                                   station and round (the Nth session launched at the station), the
+                                                   time elapsed since the session launched and the lease time left
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -552,7 +557,11 @@ Read
                                                    release candidate also its stories with approved revisions,
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
-                                                   the blob is on this machine). An unknown ITEM exits 1
+                                                   the blob is on this machine); sessions: each driver-launched
+                                                   session with its station, epoch, agent, duration, and the input,
+                                                   output and cached tokens and cost its harness reported (claude
+                                                   stream-json; none recorded for a harness that reports none), with
+                                                   a total per station and for the story. An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
                                                    running, latest, releases_behind, latest_why, member, main,
                                                    ahead, state current|behind|unknown, why); flow:
@@ -561,14 +570,27 @@ Read
                                                    window (done and raised per day, median raise to done) with
                                                    complexity per done story (rework rounds, stations revisited,
                                                    files and lines), stale items past [flow] stale_age with their
-                                                   recovery, and the substrate bytes every session receives
-    satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
+                                                   recovery, and the substrate bytes every session receives;
+                                                   each story's sessions and usage totals as satelle show lists them
+    satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]
+                                                   the orchestrator's live flow report: open work, velocity, and
                                                    per station the items waiting and the oldest wait, median dwell
                                                    and visits over [flow] window (all time without one) and returns
                                                    to rework by the gate that caused them; for each host slot its
                                                    holder and every waiter with how long it has waited. --since
                                                    (a time such as 2026-12-17 or RFC 3339, or an applied policy
-                                                   revision) shows each measure before and after that point
+                                                   revision) shows each measure before and after that point.
+                                                   Over --window (default 7d; d, h or m), from the ledger: per
+                                                   station the median, p90 and total minutes of waiting and of
+                                                   work (a performer station: waiting for a slot, then agent; a
+                                                   gate station: waiting for the gate, then the gate's own ms; a
+                                                   review station: waiting for review, then review), the done
+                                                   stories' lead time and rounds, the ten longest lead times with
+                                                   minutes per phase (slot_wait, agent, gate_wait, gate, review,
+                                                   candidate_wait, train, wait) and rounds, and the returns to a
+                                                   performer station by gate and finding id with counts; --json
+                                                   gives the same figures under phases. satelle tui shows them in
+                                                   its Flow view (Tab), over the last 7d
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]

@@ -229,3 +229,20 @@ func TestAC2ServeStartsOnServerSettingsAndRefusesRetiredOnes(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpSaysStoriesAreRaisedFromTheTerminalOrMCPAC4(t *testing.T) {
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"help"}, nil, func(string) string { return "" }, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "Stories are raised from the terminal (satelle story new, over /v1) or through MCP (create_story)") {
+		t.Errorf("AC4: the help text does not say stories are raised from the terminal or through MCP: %v", err)
+	}
+}
+
+func TestTheStampedCommitIsTheServersCommitAC1AC3(t *testing.T) {
+	before := Commit
+	t.Cleanup(func() { Commit = before })
+	Commit = "d542f57c0ffee0123456789abcdef0123456789a"
+	if got := commit(); got != Commit {
+		t.Errorf("AC1: the server's commit is %q, not the stamped %q", got, Commit)
+	}
+}

@@ -45,7 +45,7 @@ func (h *updateHost) run(args ...string) (int, string) {
 	h.t.Helper()
 	cmd := exec.Command(h.bin, args...)
 	cmd.Dir = h.dir
-	cmd.Env = cleanEnv(h.env...)
+	cmd.Env = commandEnv(h.t, h.env...)
 	out, err := cmd.CombinedOutput()
 	if _, ok := err.(*exec.ExitError); err != nil && !ok {
 		h.t.Fatal(err)
@@ -68,7 +68,7 @@ func (h *updateHost) files() []string {
 
 func (h *updateHost) version(path string) string {
 	h.t.Helper()
-	out, err := exec.Command(path, "version").Output()
+	out, err := fixtureCommand(h.t, path, "version").Output()
 	if err != nil {
 		h.t.Fatalf("%s version: %v", path, err)
 	}
@@ -136,7 +136,7 @@ func TestAC4UpdateVerifiesSelfTestsAndKeepsThePreviousBuild(t *testing.T) {
 	if got := h.version(h.bin); got != releaseLine(fixtureVersion, releaseCommit) {
 		t.Fatalf("AC4: installed %q", got)
 	}
-	if !bytes.Equal(readBytes(t, h.bin+".prev"), older) || !slices.Equal(h.files(), []string{"satelle", "satelle.prev"}) {
+	if !bytes.Equal(readBytes(t, h.bin+".prev"), older) || !slices.Equal(h.files(), []string{"satelle", release.Guard, "satelle.prev"}) {
 		t.Fatalf("AC4: the old build is not kept as .prev: %v", h.files())
 	}
 	if code, out := h.run("update"); code != 0 || !strings.Contains(out, "nothing to do") {
@@ -163,6 +163,57 @@ func TestAC4UpdateVerifiesSelfTestsAndKeepsThePreviousBuild(t *testing.T) {
 				t.Fatalf("AC4: %s changed the install: %v", tc.name, h.files())
 			}
 		})
+	}
+}
+
+func hostGuardAsset() string {
+	return release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+}
+
+func TestAC2AC5UpdateInstallsTheVerifiedGuardAndKeepsThePrevious(t *testing.T) {
+	srv := bothReleases(t)
+	h := newUpdateHost(t, olderAssets, srv.URL+"/releases")
+	guard := filepath.Join(h.dir, release.Guard)
+	writeFile(t, guard, "#!/bin/sh\n# the older guard\nexit 0\n")
+	older := readBytes(t, guard)
+	code, out := h.run("update")
+	if code != 0 {
+		t.Fatalf("AC2: update: exit %d\n%s", code, out)
+	}
+	for _, want := range []string{
+		"downloaded " + hostGuardAsset() + " of v" + fixtureVersion + ", verified against SHA256SUMS",
+		"installed the upgrade guard " + guard,
+		"the previous guard is kept as " + guard + ".prev",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AC2: output lacks %q:\n%s", want, out)
+		}
+	}
+	if !bytes.Equal(readBytes(t, guard), readBytes(t, filepath.Join(releaseAssets, hostGuardAsset()))) {
+		t.Fatal("AC2: the installed guard is not the release's guard")
+	}
+	if fi, err := os.Stat(guard); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("AC2: the guard is not executable: %v", err)
+	}
+	if !bytes.Equal(readBytes(t, guard+".prev"), older) {
+		t.Fatal("AC2: the previous guard is not kept as .prev")
+	}
+	if want := []string{"satelle", release.Guard, release.Guard + ".prev", "satelle.prev"}; !slices.Equal(h.files(), want) {
+		t.Fatalf("AC2: files %v, want %v", h.files(), want)
+	}
+	code, out = h.run("update", "--rollback")
+	if code != 0 || !strings.Contains(out, "restored "+guard+" from "+guard+".prev") || !bytes.Equal(readBytes(t, guard), older) {
+		t.Fatalf("AC2: --rollback did not restore the guard with the build: exit %d\n%s", code, out)
+	}
+
+	tampered := newUpdateHost(t, olderAssets, srv.URL+"/guard-tampered/releases")
+	before := readBytes(t, tampered.bin)
+	code, out = tampered.run("update")
+	if code == 0 || !strings.Contains(out, "checksum mismatch for "+hostGuardAsset()) || !strings.Contains(out, "nothing changed") {
+		t.Fatalf("AC2: a tampered guard: exit %d\n%s", code, out)
+	}
+	if !bytes.Equal(readBytes(t, tampered.bin), before) || !slices.Equal(tampered.files(), []string{"satelle"}) {
+		t.Fatalf("AC2: a tampered guard changed the install: %v", tampered.files())
 	}
 }
 

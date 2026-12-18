@@ -114,20 +114,27 @@ func (j *joinedReader) mark() ledgerMark {
 }
 
 func ledgerChanges(ctx context.Context, a any, every time.Duration) <-chan struct{} {
+	changed, _ := watchLedger(ctx, a, every)
+	return changed
+}
+
+func watchLedger(ctx context.Context, a any, every time.Duration) (<-chan struct{}, <-chan struct{}) {
 	changed := make(chan struct{}, 1)
+	stopped := make(chan struct{})
 	signal := func() {
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
 	}
-	switch r := a.(type) {
-	case *joinedReader:
-		go watchMark(ctx, every, r.mark(), r.mark, signal)
-	case *directReader:
-		go r.follow(ctx, signal)
-	default:
-		go func() {
+	go func() {
+		defer close(stopped)
+		switch r := a.(type) {
+		case *joinedReader:
+			watchMark(ctx, every, r.mark(), r.mark, signal)
+		case *directReader:
+			r.follow(ctx, signal)
+		default:
 			tick := time.NewTicker(every)
 			defer tick.Stop()
 			for {
@@ -138,9 +145,9 @@ func ledgerChanges(ctx context.Context, a any, every time.Duration) <-chan struc
 					signal()
 				}
 			}
-		}()
-	}
-	return changed
+		}
+	}()
+	return changed, stopped
 }
 
 func watchMark[M comparable](ctx context.Context, every time.Duration, last M, mark func() M, changed func()) {
@@ -174,7 +181,7 @@ func lookForReleases(ctx context.Context, project string, every time.Duration) {
 
 // Both status --json and tui use working-tree settings only before first apply.
 func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
-	set := frame.Settings{Mine: mine}
+	set := frame.Settings{Mine: mine, Phases: true}
 	if project != "" && s.Policy == nil {
 		cfg, err := readSettings(project)
 		if err != nil {

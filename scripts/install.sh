@@ -7,7 +7,10 @@
 # against the release's SHA256SUMS, installs it and prints what it installed.
 # A Satelle 1.x "satelle" on PATH is never touched: Satelle 2 then goes beside
 # it as "satelle-2". Otherwise it installs (or replaces) "satelle", keeping a
-# replaced file as "<name>.prev".
+# replaced file as "<name>.prev". The release's upgrade guard
+# (satelle-upgrade-guard-<os>-<arch>, verified the same way) goes beside it as
+# satelle-upgrade-guard, keeping a replaced guard as satelle-upgrade-guard.prev,
+# so satelle service install writes a guarded unit.
 #
 # Environment, set in front of sh:
 #   SATELLE_VERSION       a release to install (2.2.0 or v2.2.0); default latest
@@ -80,6 +83,15 @@ got=$(sha256 "$tmp/$asset")
 [ "$want" = "$got" ] || die "checksum mismatch for $asset (SHA256SUMS $want, downloaded $got); nothing installed"
 say "verified $asset against SHA256SUMS ($got)"
 
+guard_asset="satelle-upgrade-guard-$os-$arch"
+guard_want=$(awk -v a="$guard_asset" '$2 == a || $2 == "*" a { print $1; exit }' "$tmp/SHA256SUMS")
+if [ -n "$guard_want" ]; then
+	fetch "$url/$guard_asset" "$tmp/$guard_asset" || die "could not download $guard_asset from $url; nothing installed"
+	guard_got=$(sha256 "$tmp/$guard_asset")
+	[ "$guard_want" = "$guard_got" ] || die "checksum mismatch for $guard_asset (SHA256SUMS $guard_want, downloaded $guard_got); nothing installed"
+	say "verified $guard_asset against SHA256SUMS ($guard_got)"
+fi
+
 chmod 0755 "$tmp/$asset"
 line=$("$tmp/$asset" version 2>/dev/null | head -n 1) || line=
 case "$line" in
@@ -125,6 +137,25 @@ if [ -e "$target" ]; then
 	prev="$target.prev"
 fi
 mv -f "$staged" "$target"
+
+guard="$dir/satelle-upgrade-guard"
+if [ -n "$guard_want" ]; then
+	staged_guard="$dir/.satelle-upgrade-guard.new.$$"
+	if cp "$tmp/$guard_asset" "$staged_guard" 2>/dev/null && chmod 0755 "$staged_guard"; then
+		if [ -e "$guard" ]; then
+			mv -f "$guard" "$guard.prev"
+		else
+			rm -f "$guard.prev"
+		fi
+		mv -f "$staged_guard" "$guard"
+		say "installed the upgrade guard $guard"
+	else
+		rm -f "$staged_guard"
+		say "could not install the upgrade guard $guard: satelle service install warns that rollback is best effort until it stands there"
+	fi
+else
+	say "this release lists no $guard_asset: the upgrade guard beside $target is unchanged"
+fi
 
 installed=$("$target" version 2>/dev/null | head -n 1) || installed=
 say "installed $target"

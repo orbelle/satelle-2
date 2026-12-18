@@ -1,0 +1,117 @@
+.server {
+  --unit: 20px;
+  --page-max: 1400px;
+  --line-height: 1.5;
+  --content-max: calc(var(--page-max) + 2 * var(--unit));
+  --gutter: var(--unit);
+  min-width: 360px;
+  line-height: var(--line-height);
+}
+
+.server .site-header-inner,
+.server main.page,
+.server .site-footer {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding-left: var(--unit);
+  padding-right: var(--unit);
+}
+.server .site-header-inner {
+  padding-top: calc(var(--unit) * 0.5);
+  padding-bottom: calc(var(--unit) * 0.5);
+  gap: calc(var(--unit) * 0.5) var(--unit);
+}
+.server main.page {
+  padding-top: calc(var(--unit) * 2);
+  padding-bottom: calc(var(--unit) * 2);
+}
+.server .site-footer {
+  padding-top: var(--unit);
+  padding-bottom: calc(var(--unit) * 2);
+  gap: calc(var(--unit) * 0.5) var(--unit);
+}
+
+.server :is(h1, h2, h3, h4, p, li, dt, dd, th, td, label, legend, small, pre, code, input, button, select, textarea, .brand) {
+  line-height: var(--line-height);
+}
+.server h1 {
+  font-size: calc(var(--text-base) * 2);
+  margin: 0 0 var(--unit);
+}
+.server h2 {
+  font-size: calc(var(--text-base) * 1.5);
+  margin: calc(var(--unit) * 2) 0 calc(var(--unit) * 0.5);
+}
+.server h3 {
+  font-size: calc(var(--text-base) * 1.25);
+  margin: var(--unit) 0 calc(var(--unit) * 0.5);
+}
+.server main.page :is(p, ul, ol, form, fieldset, .table-scroll, .markdown) {
+  margin: 0 0 var(--unit);
+}
+.server main.page :is(ul, ol) {
+  padding-left: calc(var(--unit) * 1.5);
+}
+.server main.page input {
+  margin: 0 calc(var(--unit) * 0.25);
+}
+
+.server .empty {
+  color: var(--muted);
+}
+
+.server .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.server .markdown {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.server table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.server table.item {
+  width: auto;
+}
+.server th,
+.server td {
+  padding: calc(var(--unit) * 0.25) calc(var(--unit) * 0.5);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.server thead th {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+.server tbody tr:hover {
+  background: var(--row-hover);
+}
+.server table.item th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.server th.num,
+.server td.num {
+  text-align: right;
+}
+.server th.wrap,
+.server td.wrap,
+.server td[colspan],
+.server .markdown th,
+.server .markdown td {
+  white-space: normal;
+}
+.server th.wrap,
+.server td.wrap {
+  min-width: 24ch;
+  overflow-wrap: anywhere;
+}

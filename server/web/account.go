@@ -24,8 +24,8 @@ func Nav(signedIn bool, active string) []assets.Link {
 	}
 }
 
-func layout(title string, signedIn bool, active string) assets.Layout {
-	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active)}
+func layout(w http.ResponseWriter, title string, signedIn bool, active string) assets.Layout {
+	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active), Build: BuildOf(w).Stamp(), Styles: []string{ServerStyles}}
 }
 
 type HomeView struct {
@@ -33,18 +33,10 @@ type HomeView struct {
 	SignIn string
 }
 
-var home = assets.Page("home", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Satelle</h1>
+var home = page("home", `<h1>Satelle</h1>
 <p>This server is the hub of a Satelle factory: people sign in here to see and act on its work.</p>
 {{if .Site}}<p><a href="{{.Site}}">About Satelle</a></p>
 {{end}}<p><a href="{{.SignIn}}">Sign in</a></p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
 `)
 
 func Home(w http.ResponseWriter, status int, v HomeView) {
@@ -53,7 +45,7 @@ func Home(w http.ResponseWriter, status int, v HomeView) {
 	_ = home.Execute(w, struct {
 		Layout assets.Layout
 		HomeView
-	}{layout("Satelle", false, ""), v})
+	}{layout(w, "Satelle", false, ""), v})
 }
 
 type SignOutView struct {
@@ -63,11 +55,7 @@ type SignOutView struct {
 	SignIn   string
 }
 
-var signOut = assets.Page("sign-out", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Sign out</h1>
+var signOut = page("sign-out", `<h1>Sign out</h1>
 {{if .SignedIn}}<p>Sign this browser out of the server?</p>
 <form method="post" action="{{.Action}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -75,11 +63,7 @@ var signOut = assets.Page("sign-out", `{{template "head" .Layout}}
 </form>
 {{else}}<p>This browser is not signed in.</p>
 <p><a href="{{.SignIn}}">Sign in</a></p>
-{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}`)
 
 func SignOut(w http.ResponseWriter, status int, v SignOutView) {
 	headers(w, assets.CSP+"; form-action 'self'")
@@ -87,7 +71,7 @@ func SignOut(w http.ResponseWriter, status int, v SignOutView) {
 	_ = signOut.Execute(w, struct {
 		Layout assets.Layout
 		SignOutView
-	}{layout("Satelle: sign out", v.SignedIn, SignOutPath), v})
+	}{layout(w, "Satelle: sign out", v.SignedIn, SignOutPath), v})
 }
 
 type Connection struct {
@@ -110,11 +94,7 @@ type ConnectionsView struct {
 	Message     string
 }
 
-var connections = assets.Page("connections", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Your connections</h1>
+var connections = page("connections", `<h1>Your connections</h1>
 {{if .Message}}<p role="status">{{.Message}}</p>
 {{end}}{{with .Confirm}}<p>Revoke the {{.Kind}} connection of <strong>{{if .Client}}{{.Client}}{{else if .Host}}{{.Host}}{{else}}an unnamed host{{end}}</strong>, created {{.Created}}? Its next call is refused.</p>
 <form method="post" action="{{$.Action}}">
@@ -124,18 +104,14 @@ var connections = assets.Page("connections", `{{template "head" .Layout}}
 </form>
 <p><a href="{{$.Action}}">Keep it</a></p>
 {{else}}<p>The command-line, device and AI client sign-ins of this account. Revoking one refuses its next call.</p>
-{{if .Connections}}<table>
-<thead><tr><th>Kind</th><th>Host</th><th>Client</th><th>Factories</th><th>Scope</th><th>Acts as</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+{{if .Connections}}<div class="table-scroll"><table class="connections">
+<thead><tr><th>Kind</th><th>Host</th><th>Client</th><th>Factories</th><th>Scope</th><th>Acts as</th><th class="num">Created</th><th class="num">Last used</th><th>Action</th></tr></thead>
 <tbody>
-{{range .Connections}}<tr><td>{{.Kind}}</td><td>{{.Host}}</td><td>{{.Client}}</td><td>{{.Factories}}</td><td>{{.Scope}}</td><td>{{.Principal}}</td><td>{{.Created}}</td><td>{{.LastUsed}}</td><td><a href="{{$.Action}}?revoke={{.ID}}">Revoke</a></td></tr>
+{{range .Connections}}<tr><td>{{template "value" .Kind}}</td><td>{{template "value" .Host}}</td><td>{{template "value" .Client}}</td><td>{{template "value" .Factories}}</td><td>{{template "value" .Scope}}</td><td>{{template "value" .Principal}}</td><td class="num">{{template "value" .Created}}</td><td class="num">{{template "value" .LastUsed}}</td><td><a href="{{$.Action}}?revoke={{.ID}}">Revoke</a></td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>This account has no connections.</p>
-{{end}}{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}{{end}}`)
 
 func Connections(w http.ResponseWriter, status int, v ConnectionsView) {
 	headers(w, assets.CSP+"; form-action 'self'")
@@ -143,5 +119,5 @@ func Connections(w http.ResponseWriter, status int, v ConnectionsView) {
 	_ = connections.Execute(w, struct {
 		Layout assets.Layout
 		ConnectionsView
-	}{layout("Satelle: your connections", true, ConnectionsPath), v})
+	}{layout(w, "Satelle: your connections", true, ConnectionsPath), v})
 }
