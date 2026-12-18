@@ -82,12 +82,41 @@ func TestLocalRefusesAgentsAndOtherCommandsAC6(t *testing.T) {
 	if _, err := h.Local(context.Background(), hub.Caller{Principal: "robot", Live: live}, story("Agent")); !errors.Is(err, hub.ErrNotPerson) {
 		t.Fatalf("AC6: an agent's page command: %v", err)
 	}
-	for _, op := range []string{"story.cancel", "park", "policy.apply", "claim"} {
+	for _, op := range []string{"story.cancel", "story.done", "policy.apply", "claim"} {
 		if _, err := h.Local(context.Background(), hub.Caller{Principal: "bob", Live: live}, hub.Command{Op: op, Item: "sto_00000000"}); err == nil || !strings.Contains(err.Error(), "not a command a page applies") {
 			t.Fatalf("AC10: %s from a page: %v", op, err)
 		}
 	}
 	if sequence(t, f) != before {
 		t.Fatal("a refused page command wrote to the ledger")
+	}
+}
+
+func TestLocalRefusesAPersonWithoutTheCallersRolesAC3(t *testing.T) {
+	h, f := localHub(t)
+	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{"reviewer"}}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.Local(context.Background(), hub.Caller{Principal: "bob", Live: func() error { return nil }}, story("To park"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := sequence(t, f)
+	carol := hub.Caller{Principal: "carol", Live: func() error { return nil }, Roles: []string{factory.OrchestratorRole, "operator"}}
+	for _, op := range []string{factory.OpPark, factory.OpUnpark} {
+		_, err := h.Local(context.Background(), carol, hub.Command{Op: op, Item: r.ID, Evidence: "mine"})
+		if err == nil || !strings.Contains(err.Error(), `principal "carol" lacks role orchestrator or operator, which `+op+" needs") {
+			t.Errorf("AC3: carol's %s: %v", op, err)
+		}
+	}
+	if sequence(t, f) != before {
+		t.Fatal("AC3: a refused page command wrote to the ledger")
+	}
+	bob := hub.Caller{Principal: "bob", Live: func() error { return nil }, Roles: []string{factory.OrchestratorRole, "operator"}}
+	if _, err := h.Local(context.Background(), bob, hub.Command{Op: factory.OpPark, Item: r.ID, Evidence: "held back"}); err != nil {
+		t.Fatalf("AC2: the owner's park: %v", err)
+	}
+	if s, _ := f.Snapshot(); !s.Items[r.ID].ParkedInInbox() {
+		t.Errorf("AC2: the story is not parked: %+v", s.Items[r.ID])
 	}
 }
