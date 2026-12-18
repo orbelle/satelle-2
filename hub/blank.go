@@ -3,6 +3,7 @@ package hub
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,10 +14,11 @@ import (
 )
 
 const (
-	InfoPath         = "/v1/hub"
-	ReplaceBlankPath = "/v1/seed/replace-blank/"
-	ArchivedPrefix   = "archived-"
-	OpHubRetire      = "hub.retire"
+	InfoPath            = "/v1/hub"
+	ReplaceBlankPath    = "/v1/seed/replace-blank/"
+	ReplaceUnseededPath = "/v1/seed/replace-unseeded/"
+	ArchivedPrefix      = "archived-"
+	OpHubRetire         = "hub.retire"
 )
 
 const (
@@ -29,6 +31,7 @@ const (
 	HubAwaitingOwner = "awaiting-owner"
 	HubBlank         = "blank"
 	HubWork          = "work"
+	HubUnseeded      = "unseeded work"
 	HubRetired       = "retired"
 )
 
@@ -37,10 +40,11 @@ const (
 	FeatureDeviceLogin      = "device-login"
 	FeatureLeaseCredentials = "lease-credentials"
 	FeatureReplaceBlank     = "replace-blank"
+	FeatureReplaceUnseeded  = "replace-unseeded"
 	FeatureRetire           = "hub-retire"
 )
 
-var ErrNotBoundOwner = errors.New("only the hub's bound owner may seed over its blank ledger")
+var ErrNotBoundOwner = errors.New("only the hub's bound owner may seed over its ledger")
 
 var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "story.new", factory.OpStoryRevise, "story.done",
 	factory.OpStoryClose, factory.OpStoryCancel, factory.OpClaim, factory.OpRenew, factory.OpRelease, "lease.check",
@@ -56,14 +60,15 @@ var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", 
 	factory.OpGateResult}
 
 type HubInfo struct {
-	Commands   []string `json:"commands"`
-	Features   []string `json:"features,omitempty"`
-	Ledger     string   `json:"ledger"`
-	Blobs      string   `json:"blobs"`
-	State      string   `json:"state"`
-	Detail     string   `json:"detail,omitempty"`
-	Owner      string   `json:"owner,omitempty"`
-	Credential string   `json:"credential,omitempty"`
+	Commands   []string          `json:"commands"`
+	Features   []string          `json:"features,omitempty"`
+	Ledger     string            `json:"ledger"`
+	Blobs      string            `json:"blobs"`
+	State      string            `json:"state"`
+	Detail     string            `json:"detail,omitempty"`
+	Owner      string            `json:"owner,omitempty"`
+	Credential string            `json:"credential,omitempty"`
+	Unseeded   *factory.Unseeded `json:"unseeded,omitempty"`
 }
 
 type Storage struct {
@@ -74,7 +79,7 @@ type BlankSeed struct {
 	Owner      func() (string, error)
 	TokenFiles bool
 	Volume     string
-	Publish    func(blank *factory.State, seeded string) error
+	Publish    func(archived *factory.State, kept []string, seeded string) error
 }
 
 func (h Server) info(s *factory.State, owner string) *HubInfo {
@@ -88,7 +93,7 @@ func (h Server) info(s *factory.State, owner string) *HubInfo {
 	}
 	in.Features = append(in.Features, FeatureRetire)
 	if h.Blank != nil {
-		in.Features = append(in.Features, FeatureReplaceBlank)
+		in.Features = append(in.Features, FeatureReplaceBlank, FeatureReplaceUnseeded)
 	}
 	if s == nil {
 		return in
@@ -100,6 +105,11 @@ func (h Server) info(s *factory.State, owner string) *HubInfo {
 	in.State = HubBlank
 	if err := factory.InitOnly(s); err != nil {
 		in.State, in.Detail = HubWork, err.Error()
+		if u, uerr := h.Factory.Unseeded(s); uerr == nil {
+			in.State, in.Detail, in.Unseeded = HubUnseeded, u.Summary(), &u
+		} else {
+			in.Detail += "; not unseeded work: " + uerr.Error()
+		}
 	} else if held, err := h.Factory.HoldsBlobs(); err != nil {
 		in.State, in.Detail = HubWork, "cannot tell whether the hub holds blobs: "+err.Error()
 	} else if held {
@@ -117,8 +127,23 @@ func (h Server) boundOwner() string {
 }
 
 func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply) (int, string) {
+	return h.replaceArchived(w, r, actor, credential, rep, ReplaceBlankPath, func(swap func(*factory.State, []string) error) error {
+		return h.Factory.ReplaceBlank(func(blank *factory.State) error { return swap(blank, nil) })
+	})
+}
+
+func (h Server) replaceUnseeded(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply) (int, string) {
+	return h.replaceArchived(w, r, actor, credential, rep, ReplaceUnseededPath, func(swap func(*factory.State, []string) error) error {
+		return h.Factory.ReplaceUnseeded(func(unseeded *factory.State, work factory.Unseeded) error {
+			return swap(unseeded, work.Blobs)
+		})
+	})
+}
+
+func (h Server) replaceArchived(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply, prefix string,
+	replace func(swap func(archived *factory.State, kept []string) error) error) (int, string) {
 	if h.Blank == nil || h.Blank.Owner == nil || h.Blank.Publish == nil {
-		return http.StatusNotFound, "this hub does not accept a seed over its blank ledger"
+		return http.StatusNotFound, "this hub does not accept a seed over its ledger"
 	}
 	if credential != KindPerson {
 		kind := credential
@@ -134,12 +159,12 @@ func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, cred
 	if owner == "" || actor != owner {
 		return http.StatusForbidden, ErrNotBoundOwner.Error()
 	}
-	sum := strings.TrimPrefix(r.URL.Path, ReplaceBlankPath)
+	sum := strings.TrimPrefix(r.URL.Path, prefix)
 	if !factory.ValidBlobDigest(sum) {
 		return http.StatusNotFound, "expected a seed archive"
 	}
 	var pos Position
-	err = h.Factory.ReplaceBlank(func(blank *factory.State) error {
+	err = replace(func(archived *factory.State, kept []string) error {
 		tmp, err := os.MkdirTemp(h.Blank.Volume, ".incoming-seed-")
 		if err != nil {
 			return err
@@ -149,22 +174,22 @@ func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, cred
 		if err != nil {
 			return err
 		}
-		if state.HubID == blank.HubID {
-			return errors.New("the seed carries the blank ledger's own hub ID")
+		if state.HubID == archived.HubID {
+			return errors.New("the seed carries the archived ledger's own hub ID")
 		}
 		if err := os.WriteFile(filepath.Join(tmp, "lock"), nil, 0600); err != nil {
 			return err
 		}
-		archived := At(blank)
+		at := At(archived)
 		seeded := &factory.Factory{Dir: tmp}
-		if err := seeded.RecordSeeded(actor, factory.Seeded{Hub: archived.Hub, Seq: archived.Head.Seq, Hash: archived.Head.Hash}); err != nil {
+		if err := seeded.RecordSeeded(actor, factory.Seeded{Hub: at.Hub, Seq: at.Head.Seq, Hash: at.Head.Hash, Stories: archivedStories(archived)}); err != nil {
 			return err
 		}
 		after, err := seeded.Snapshot()
 		if err != nil {
 			return err
 		}
-		if err := h.Blank.Publish(blank, tmp); err != nil {
+		if err := h.Blank.Publish(archived, kept, tmp); err != nil {
 			return err
 		}
 		pos = At(after)
@@ -177,8 +202,18 @@ func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, cred
 	return http.StatusOK, ""
 }
 
-func VolumePublish(data string) func(blank *factory.State, seeded string) error {
-	return func(blank *factory.State, seeded string) error {
+func archivedStories(s *factory.State) []string {
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		if s.Items[id].Kind == factory.StoryKind {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func VolumePublish(data string) func(blank *factory.State, kept []string, seeded string) error {
+	return func(blank *factory.State, _ []string, seeded string) error {
 		authority := filepath.Join(data, "authority")
 		aside := filepath.Join(data, fmt.Sprintf("%s%s-%d", ArchivedPrefix, blank.HubID, blank.Sequence))
 		if err := os.Rename(authority, aside); err != nil {

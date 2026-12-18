@@ -156,6 +156,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(status, message)
 			return
 		}
+	case strings.HasPrefix(r.URL.Path, ReplaceUnseededPath) && r.Method == "POST":
+		if status, message := h.replaceUnseeded(w, r, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
 		rep.State = watch.snapshot(s, proto)
 	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":

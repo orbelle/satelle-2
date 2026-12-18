@@ -1,0 +1,50 @@
+package hub
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+func replaceUnseededStatus(t *testing.T, h http.Handler, bearer string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", ReplaceUnseededPath+"sha256:"+strings.Repeat("0", 64), strings.NewReader("x"))
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	var rep Reply
+	_ = json.NewDecoder(w.Body).Decode(&rep)
+	return w.Code, rep.Error
+}
+
+func TestAC4ReplaceUnseededRefusesALeaseDeviceTokenFileAndAnotherPrincipal(t *testing.T) {
+	data, f := blankVolume(t)
+	if _, err := f.NewStory("bob", factory.StoryFile{Title: "stray"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "carol", kernel.Principal{Person: true, Roles: []string{"owner"}}); err != nil {
+		t.Fatal(err)
+	}
+	auth := kindAuth{"bob-lease": {"bob", KindLease}, "bob-device": {"bob", KindDevice}, "carol": {"carol", KindPerson}, "bob-file": {"bob", CredentialTokenFile}}
+	h := Server{Factory: f, Auth: auth, Blank: &BlankSeed{Owner: func() (string, error) { return "bob", nil }, Volume: data, Publish: VolumePublish(data)}}
+	for bearer, want := range map[string]string{"bob-lease": "lease", "bob-device": "device", "bob-file": "token-file", "carol": ErrNotBoundOwner.Error()} {
+		if code, msg := replaceUnseededStatus(t, h, bearer); code != http.StatusForbidden || !strings.Contains(msg, want) {
+			t.Errorf("AC4: %s = %d %q", bearer, code, msg)
+		}
+	}
+}
+
+func TestAC4ReplaceUnseededIsNotOfferedWithoutABoundOwner(t *testing.T) {
+	_, f := blankVolume(t)
+	h := Server{Factory: f, Auth: kindAuth{"bob": {"bob", KindPerson}}}
+	if code, _ := replaceUnseededStatus(t, h, "bob"); code != http.StatusNotFound {
+		t.Fatalf("AC4: replace-unseeded on a hub without a bound owner = %d", code)
+	}
+}

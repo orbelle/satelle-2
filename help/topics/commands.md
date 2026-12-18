@@ -242,6 +242,9 @@ Hub (satelle help sync)
                                                    the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
+                                                   people's events, archiving its ledger and stories;
+                                                   with --check, lists the stories it will archive
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
                                                    runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank

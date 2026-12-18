@@ -49,3 +49,25 @@ func (b Blobs) Holds(ctx context.Context, factory string) (bool, error) {
 	}
 	return ok, nil
 }
+
+func (b Blobs) Listed(ctx context.Context, factory string) ([]string, error) {
+	c, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	rows, err := b.db.pool.Query(c, `SELECT sha256 FROM hub_blobs WHERE factory = $1 ORDER BY sha256`, factory)
+	if err != nil {
+		return nil, b.db.fail("list the blobs of factory "+factory, err)
+	}
+	defer rows.Close()
+	var held []string
+	for rows.Next() {
+		var hex string
+		if err := rows.Scan(&hex); err != nil {
+			return nil, b.db.fail("list the blobs of factory "+factory, err)
+		}
+		held = append(held, "sha256:"+hex)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, b.db.fail("list the blobs of factory "+factory, err)
+	}
+	return held, nil
+}
