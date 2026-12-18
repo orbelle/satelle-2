@@ -55,9 +55,25 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow    *Flow          `json:"flow,omitempty"`
-	Invalid *InvalidPolicy `json:"invalid,omitempty"`
-	Primary *Primary       `json:"primary,omitempty"`
+	Flow    *Flow              `json:"flow,omitempty"`
+	Invalid *InvalidPolicy     `json:"invalid,omitempty"`
+	Primary *Primary           `json:"primary,omitempty"`
+	Hosts   []factory.HostLoad `json:"hosts,omitempty"`
+}
+
+func HostsLine(hosts []factory.HostLoad) string {
+	parts := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		part := fmt.Sprintf("%s %d/%d sessions", h.Host, h.Running, h.MaxParallel)
+		if h.Primary {
+			part += " (primary)"
+		}
+		if !h.Ready {
+			part += " (can start none of the queued stories)"
+		}
+		parts = append(parts, part)
+	}
+	return "hosts: " + strings.Join(parts, ", ")
 }
 
 type Primary struct {
@@ -479,6 +495,7 @@ func Build(s *factory.State, set Settings) Frame {
 		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
+		Hosts:       s.Hosts(set.Now.UnixMilli()),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}

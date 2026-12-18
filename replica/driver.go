@@ -309,6 +309,14 @@ func (s *Store) ReleaseDriver(actor string, c factory.DriverClaim) error {
 	return err
 }
 
+func (s *Store) ReportDriver(actor string, c factory.DriverClaim) error {
+	if s.Local != nil {
+		return s.Local.ReportDriver(actor, c)
+	}
+	_, err := s.driverLease(factory.OpDriverReport, 0, c)
+	return err
+}
+
 func (s *Store) Reach() error {
 	if s.remote == nil {
 		return nil
