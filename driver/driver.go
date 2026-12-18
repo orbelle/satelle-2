@@ -123,6 +123,7 @@ type Driver struct {
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried         map[string]time.Time
+	opening       map[string]bool
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
@@ -490,6 +491,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	d.openPullRequests(ctx, s, pol)
 	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never

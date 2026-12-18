@@ -293,7 +293,7 @@ func ActiveSet(s *State) map[string]bool {
 			set[id] = true
 		}
 	}
-	for _, id := range lastLandedCandidates(s) {
+	for _, id := range lastTraceableCandidates(s) {
 		set[id] = true
 	}
 	name := func(id string) {
@@ -340,14 +340,20 @@ func ActiveSet(s *State) map[string]bool {
 	return set
 }
 
-func lastLandedCandidates(s *State) map[string]string {
+func lastTraceableCandidates(s *State) map[string]string {
 	out := map[string]string{}
 	for _, e := range s.Events {
 		if e.Operation != OpTrainStep {
 			continue
 		}
-		var step struct{ Step, Revision string }
-		if json.Unmarshal([]byte(e.Evidence), &step) != nil || step.Step != StepLanded || step.Revision == "" {
+		var step struct {
+			Step, Revision string
+			Accepted       bool
+		}
+		if json.Unmarshal([]byte(e.Evidence), &step) != nil {
+			continue
+		}
+		if !(step.Step == StepLanded && step.Revision != "" || step.Step == StepUntraceable && step.Accepted) {
 			continue
 		}
 		if it := s.Items[e.Subject]; it != nil && it.Member != "" {

@@ -249,9 +249,11 @@ func (f *Factory) Answer(actor, id, answer, receipt string) error {
 			linked.CheckWait = nil
 			waiting = true
 		}
-		s.record(actor, "request.answered", id, "", mustJSON(map[string]any{
-			"answer": answer, "receipt": a.Receipt, "policy": a.Policy, "item": a.Item,
-		}))
+		answered := map[string]any{"answer": answer, "receipt": a.Receipt, "policy": a.Policy, "item": a.Item}
+		if a.Revision != "" {
+			answered["revision"], answered["station"] = a.Revision, a.Station
+		}
+		s.record(actor, "request.answered", id, "", mustJSON(answered))
 		if waiting && a.Revision != "" {
 			return s.answerRiskAndon(actor, it, answer)
 		}

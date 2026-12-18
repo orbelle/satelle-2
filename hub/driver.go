@@ -41,12 +41,13 @@ const (
 	OpImprovementFailed  = factory.OpImprovementFailed
 	OpDispatchedLaunch   = factory.OpLaunch
 	OpDispatchedRunState = factory.OpRunState
+	OpPullRequest        = factory.OpPullRequest
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed}
+	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -77,6 +78,7 @@ type Act struct {
 	Reason       string                           `json:"reason,omitempty"`
 	Improvement  *factory.ImprovementReport       `json:"improvement,omitempty"`
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
+	PullRequest  *factory.PullRequest             `json:"pull_request,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -249,6 +251,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing improvement failure", c.Op)
 		}
 		err = f.RecordImprovementFailure(id, *a.Failure)
+	case OpPullRequest:
+		if a.PullRequest == nil {
+			return r, fmt.Errorf("%s: missing pull request", c.Op)
+		}
+		err = f.RecordPullRequest(id, *a.PullRequest)
 	case OpDispatchedLaunch:
 		if a.Run == nil {
 			return r, fmt.Errorf("%s: missing run", c.Op)
@@ -329,6 +336,9 @@ func (c Command) actBlobs() []string {
 	}
 	if a.Failure != nil {
 		add(a.Failure.Output)
+	}
+	if a.PullRequest != nil {
+		add(a.PullRequest.Body, a.PullRequest.Output)
 	}
 	if a.Verdict != nil && factory.ValidBlobDigest(a.Verdict.Evidence) {
 		add(a.Verdict.Evidence)

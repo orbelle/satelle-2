@@ -69,7 +69,8 @@ func TestJudgeLargePromptLaunchesThroughAFile(t *testing.T) {
 				t.Fatalf("%s: the prompt evidence is not the full prompt (%d bytes, %v)", a.Session, len(prompt), err)
 			}
 			arg, err := os.ReadFile(filepath.Join(x.capture, a.Session))
-			if err != nil || len(arg) > 4096 || !strings.Contains(string(arg), "Prompt file: ") || !strings.Contains(string(arg), "APPROVED alone") {
+			if err != nil || len(arg) > 4096 || !strings.Contains(string(arg), "Prompt file: ") ||
+				!strings.Contains(string(arg), "APPROVED alone") && !strings.Contains(string(arg), "APPROVED followed by one line per frozen criterion") {
 				t.Fatalf("%s: the argument is not a short pointer prompt (%d bytes): %.300s", a.Session, len(arg), arg)
 			}
 			size, mode, path := x.promptFile(t, a.Session)

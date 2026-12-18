@@ -109,6 +109,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	for _, line := range factory.AssessmentLines(v.Assessed) {
 		p("%s\n", line)
 	}
+	for _, line := range factory.ApprovalLines(v.Approvals) {
+		p("%s\n", line)
+	}
 	for _, c := range v.Criteria {
 		p("  %s %s\n", c.ID, c.Text)
 	}
