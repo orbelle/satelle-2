@@ -306,7 +306,7 @@ func (e *env) beginNext(id oidctest.Identity, next string) (string, *http.Cookie
 	e.t.Helper()
 	e.iss.SignIn(id)
 	resp, _ := e.get(auth.LoginPath+"?next="+url.QueryEscape(next), nil)
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if resp.StatusCode != http.StatusFound || flow == nil {
 		e.t.Fatalf("login: %s", resp.Status)
 	}

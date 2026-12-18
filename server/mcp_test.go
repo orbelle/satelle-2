@@ -330,13 +330,13 @@ func TestMCPAuthorizeRefusalsAC5(t *testing.T) {
 			if name != "client registered as cli" && (!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "Authorization refused")) {
 				t.Errorf("AC5: %s did not answer an error page: %s", name, body)
 			}
-			if cookie(resp, auth.FlowCookie) != nil || e.iss.LastAuthorize().Encode() != before.Encode() {
+			if flowCookieOf(resp) != nil || e.iss.LastAuthorize().Encode() != before.Encode() {
 				t.Errorf("AC5: %s started a sign-in", name)
 			}
 		})
 	}
 	resp, _ := e.get(auth.AuthorizePath+"?"+e.mcpQuery(client).Encode(), nil)
-	if resp.StatusCode != http.StatusFound || cookie(resp, auth.FlowCookie) == nil {
+	if resp.StatusCode != http.StatusFound || flowCookieOf(resp) == nil {
 		t.Errorf("AC5: a valid request did not start the sign-in: %s", resp.Status)
 	}
 }

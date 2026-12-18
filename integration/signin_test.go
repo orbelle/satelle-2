@@ -126,7 +126,7 @@ func (d *devHub) browse(authorize string, id oidctest.Identity) {
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		for _, ck := range resp.Cookies() {
-			if ck.Name == auth.FlowCookie && ck.Value != "" {
+			if auth.IsFlowCookie(ck.Name) && ck.Value != "" {
 				flow = ck
 			}
 		}

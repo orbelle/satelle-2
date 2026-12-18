@@ -48,7 +48,7 @@ func (d *devHub) deviceSession(id oidctest.Identity) *http.Cookie {
 		resp.Body.Close()
 		for _, ck := range resp.Cookies() {
 			switch {
-			case ck.Name == auth.FlowCookie && ck.Value != "":
+			case auth.IsFlowCookie(ck.Name) && ck.Value != "":
 				flow = ck
 			case ck.Name == auth.SessionCookie && ck.Value != "":
 				if loc := resp.Header.Get("Location"); loc != auth.DevicePath {

@@ -92,7 +92,7 @@ func (e *env) browse(authorize string, id oidctest.Identity) {
 		resp := e.do(req)
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		if c := cookie(resp, auth.FlowCookie); c != nil && c.Value != "" {
+		if c := flowCookieOf(resp); c != nil && c.Value != "" {
 			flow = c
 		}
 		if resp.StatusCode != http.StatusFound {
