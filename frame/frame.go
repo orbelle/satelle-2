@@ -77,13 +77,16 @@ func HostsLine(hosts []factory.HostLoad) string {
 }
 
 type Primary struct {
-	Holder  string `json:"holder"`
-	Host    string `json:"host"`
-	Epoch   uint64 `json:"epoch"`
-	Version string `json:"version,omitempty"`
-	Commit  string `json:"commit,omitempty"`
-	Until   string `json:"until"`
-	Live    bool   `json:"live"`
+	Holder   string  `json:"holder"`
+	Host     string  `json:"host"`
+	Epoch    uint64  `json:"epoch"`
+	Version  string  `json:"version,omitempty"`
+	Commit   string  `json:"commit,omitempty"`
+	Until    string  `json:"until"`
+	Live     bool    `json:"live"`
+	Build    string  `json:"build,omitempty"`
+	Reported string  `json:"reported,omitempty"`
+	Agents   []Agent `json:"agents,omitempty"`
 }
 
 func PrimaryOf(s *factory.State, now time.Time) *Primary {
@@ -91,8 +94,12 @@ func PrimaryOf(s *factory.State, now time.Time) *Primary {
 	if l == nil {
 		return nil
 	}
-	return &Primary{Holder: l.Holder, Host: l.Host, Epoch: l.Epoch, Version: l.Version, Commit: l.Commit,
+	p := &Primary{Holder: l.Holder, Host: l.Host, Epoch: l.Epoch, Version: l.Version, Commit: l.Commit,
 		Until: time.UnixMilli(l.Until).UTC().Format(time.RFC3339), Live: l.Live(now.UnixMilli())}
+	if r := l.Report; r != nil {
+		p.Build, p.Reported, p.Agents = r.Build, time.UnixMilli(r.At).UTC().Format(time.RFC3339), AgentsReported(r.Agents)
+	}
+	return p
 }
 
 func (p Primary) Line() string {
@@ -343,6 +350,7 @@ type Story struct {
 	Hold        *Hold                `json:"hold,omitempty"`
 	Inbox       string               `json:"inbox,omitempty"`
 	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
+	Since       string               `json:"since,omitempty"`
 	FollowUpOf  *Parent              `json:"follow_up_of,omitempty"`
 	Revision    int                  `json:"revision,omitempty"`
 	Findings    []string             `json:"findings,omitempty"`
@@ -540,8 +548,13 @@ func Build(s *factory.State, set Settings) Frame {
 			}
 		}
 	}
-	for _, r := range s.IndexByOperation(factory.OpWouldRefuse) {
-		refusals[r.Item]++
+	last := map[string]string{}
+	for _, r := range s.IndexSince(0) {
+		if r.Operation == factory.OpWouldRefuse {
+			refusals[r.Item]++
+		} else if r.Item != "" {
+			last[r.Item] = r.At
+		}
 	}
 	if f.NoWorkflows {
 		obs, _ := s.Observations(factory.OpSessionSeen)
@@ -557,6 +570,7 @@ func Build(s *factory.State, set Settings) Frame {
 			f.Backups = append(f.Backups, Backup{Agent: sel.Chosen, Item: it.ID, Station: row.Station, InsteadOf: sel.InsteadOf, Spend: sel.Spend})
 		}
 		row.WouldRefuse = refusals[it.ID]
+		row.Since = since(row, claims[it.ID], last[it.ID])
 		if it.Assessed != nil {
 			row.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 		}
@@ -851,6 +865,20 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 		}
 	}
 	return out, progress
+}
+
+func since(st Story, claim factory.Event, last string) string {
+	if st.State == Done || st.State == Cancelled {
+		return ""
+	}
+	at := last
+	if st.Who != nil && claim.At != "" {
+		at = claim.At
+	}
+	if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return at
 }
 
 func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
