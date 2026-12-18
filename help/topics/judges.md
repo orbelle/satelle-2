@@ -126,7 +126,7 @@ FORMAT: [rosters] in agents.toml; the gate names roster, skill, panel and combin
 [agents.claude]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.gemini]
 harness = "agy"
