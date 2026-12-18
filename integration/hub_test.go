@@ -256,6 +256,11 @@ func sameFrame(t *testing.T, isJSON bool, a, b string) bool {
 		t.Fatalf("status --json: %v\n%s", err, b)
 	}
 	fa.At, fb.At = "", ""
+	for _, f := range []*frame.Frame{&fa, &fb} {
+		if f.Phases != nil {
+			f.Phases.From, f.Phases.To = "", ""
+		}
+	}
 	return reflect.DeepEqual(fa, fb)
 }
 
