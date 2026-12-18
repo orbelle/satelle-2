@@ -117,7 +117,7 @@ func headRows(f frame.Frame, header string, width int, agents []row) []row {
 		lines = append(lines, plain(wrap(f.Primary.Line(), width)...)...)
 	}
 	if f.Driver != nil {
-		lines = append(lines, row{text: driverLine(*f.Driver)})
+		lines = append(lines, plain(segments(driverLine(*f.Driver), width, "  ")...)...)
 		if f.Driver.ReloadHold != "" {
 			lines = append(lines, plain(wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)...)
 		}
@@ -307,7 +307,7 @@ func driverLine(d frame.Driver) string {
 	if !d.Running {
 		running = "not running"
 	}
-	line := fmt.Sprintf("driver %s %s (%s)", cmp.Or(d.Version, "?"), commit, running)
+	line := fmt.Sprintf("driver %s %s %s (%s)  %s", cmp.Or(d.Version, "?"), commit, buildKind(d.Build), running, releaseStanding(d))
 	member := cmp.Or(d.Member, "member")
 	switch d.State {
 	case frame.DriverCurrent:
@@ -318,6 +318,27 @@ func driverLine(d frame.Driver) string {
 		line += "  main ? (" + cmp.Or(d.Why, "unknown") + ")"
 	}
 	return line
+}
+
+func buildKind(kind string) string {
+	if kind == "" {
+		return "unknown build"
+	}
+	return kind + " build"
+}
+
+func releaseStanding(d frame.Driver) string {
+	switch {
+	case d.Latest == "":
+		return "latest release unknown"
+	case d.Releases > 0:
+		n := "releases"
+		if d.Releases == 1 {
+			n = "release"
+		}
+		return fmt.Sprintf("%d %s behind release %s", d.Releases, n, d.Latest)
+	}
+	return "latest release " + d.Latest
 }
 
 // backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
@@ -579,6 +600,24 @@ func wrapList(s string, width int, indent string) []string {
 		line += ", " + p
 	}
 	return append(lines, indentWrap(line, width, indent)...)
+}
+
+func segments(line string, width int, indent string) []string {
+	if width <= 0 || len(line) <= width {
+		return []string{line}
+	}
+	parts := strings.Split(line, "  ")
+	var out []string
+	current := parts[0]
+	for _, p := range parts[1:] {
+		if len(current)+2+len(p) > width {
+			out = append(out, current)
+			current = indent + p
+			continue
+		}
+		current += "  " + p
+	}
+	return append(out, current)
 }
 
 func wrap(s string, width int) []string {
