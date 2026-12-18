@@ -108,6 +108,7 @@ type Result struct {
 	Results     []factory.CheckResult       `json:"results,omitempty"`
 	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
 	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
+	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
 }
 
 type Command struct {
@@ -147,18 +148,20 @@ type Command struct {
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
-	SupersededBy string    `json:"superseded_by,omitempty"`
-	WhenClear    bool      `json:"when_clear,omitempty"`
-	Selection    string    `json:"selection,omitempty"`
-	Dispatched   bool      `json:"dispatched,omitempty"`
-	Act          *Act      `json:"act,omitempty"`
-	Main         string    `json:"main,omitempty"`
-	Seeded       *Position `json:"seeded,omitempty"`
-	Host         string    `json:"host,omitempty"`
-	Add          []string  `json:"add,omitempty"`
-	Remove       []string  `json:"remove,omitempty"`
-	Tag          string    `json:"tag,omitempty"`
-	Level        string    `json:"level,omitempty"`
+	SupersededBy string               `json:"superseded_by,omitempty"`
+	WhenClear    bool                 `json:"when_clear,omitempty"`
+	Selection    string               `json:"selection,omitempty"`
+	Dispatched   bool                 `json:"dispatched,omitempty"`
+	Act          *Act                 `json:"act,omitempty"`
+	Main         string               `json:"main,omitempty"`
+	Seeded       *Position            `json:"seeded,omitempty"`
+	Host         string               `json:"host,omitempty"`
+	DriverEpoch  uint64               `json:"driver_epoch,omitempty"`
+	Driver       *factory.DriverClaim `json:"driver,omitempty"`
+	Add          []string             `json:"add,omitempty"`
+	Remove       []string             `json:"remove,omitempty"`
+	Tag          string               `json:"tag,omitempty"`
+	Level        string               `json:"level,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -195,8 +198,11 @@ func (c Command) Blobs() []string {
 // compiled delivery commands in Factory.Do. There is no generic event append.
 func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	f.Origin = c.Origin
+	f.DriverEpoch = c.DriverEpoch
 	id, n := c.Item, c.Epoch
 	switch c.Op {
+	case factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease:
+		return c.applyDriverLease(f, actor)
 	case "principal.add":
 		if c.Grant == nil {
 			return r, errors.New("missing principal grant")
@@ -373,5 +379,30 @@ func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err e
 		return r, fmt.Errorf("session.state: %w", err)
 	}
 	_, err = f.SetOwnRunState(actor, c.Item, c.Epoch, st.State, st.Pid, st.Why)
+	return r, err
+}
+
+func DriverLeaseOp(op string) bool {
+	return op == factory.OpDriverClaim || op == factory.OpDriverRenew || op == factory.OpDriverRelease
+}
+
+func (c Command) applyDriverLease(f factory.Factory, actor string) (r Result, err error) {
+	if c.Driver == nil {
+		return r, fmt.Errorf("%s: missing host and build", c.Op)
+	}
+	claim := *c.Driver
+	claim.Epoch = c.Epoch
+	var l factory.DriverLease
+	switch c.Op {
+	case factory.OpDriverClaim:
+		l, err = f.ClaimDriver(actor, claim)
+	case factory.OpDriverRenew:
+		l, err = f.RenewDriver(actor, claim)
+	default:
+		return r, f.ReleaseDriver(actor, claim)
+	}
+	if err == nil {
+		r.DriverLease = &l
+	}
 	return r, err
 }

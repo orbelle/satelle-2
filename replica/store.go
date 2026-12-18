@@ -20,16 +20,17 @@ import (
 // Store routes existing CLI and hook operations. A joined machine has no
 // local writer, even if its network or credential becomes unavailable.
 type Store struct {
-	Local     *factory.Factory
-	remote    *remote
-	Principal string
-	Origin    factory.Origin
-	LeaseItem string
-	Epoch     uint64
-	Clock     func() time.Time
-	Timeout   time.Duration
-	Poll      time.Duration
-	after     func(time.Duration) <-chan time.Time
+	Local       *factory.Factory
+	remote      *remote
+	Principal   string
+	Origin      factory.Origin
+	LeaseItem   string
+	Epoch       uint64
+	Clock       func() time.Time
+	Timeout     time.Duration
+	Poll        time.Duration
+	DriverEpoch uint64
+	after       func(time.Duration) <-chan time.Time
 }
 
 func Open(dir string) (*Store, error) { return open(dir, false) }
@@ -174,6 +175,9 @@ func (s *Store) Refresh(budget time.Duration, force bool) error {
 
 func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 	c.Origin = s.Origin
+	if c.DriverEpoch == 0 && !hub.DriverLeaseOp(c.Op) {
+		c.DriverEpoch = s.DriverEpoch
+	}
 	if s.Local != nil {
 		return c.Apply(*s.local(), actor)
 	}

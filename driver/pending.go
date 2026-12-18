@@ -12,7 +12,7 @@ import (
 )
 
 func (d *Driver) applyPending(pol *policy.Policy) bool {
-	f := d.Factory
+	f := d.primaryLedger()
 	s, err := f.Snapshot()
 	if err != nil || s.Pending == nil {
 		return false
@@ -68,7 +68,7 @@ func (d *Driver) checksRunning() int {
 }
 
 func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on string) {
-	f := d.Factory
+	f := d.primaryLedger()
 	limit := pol.Driver.ApplyLimit()
 	wrote, err := f.RecordApplyOverdue(p.Seq, limit, on)
 	if err != nil {

@@ -83,8 +83,8 @@ func TestAC1CommandsListsOnlyOperationsTheHubServes(t *testing.T) {
 			t.Errorf("AC1: %s is listed but not served", op)
 		}
 	}
-	if _, err := (Command{Op: "driver.claim"}).Apply(*f, "bob"); err == nil || !strings.Contains(err.Error(), "not allowed at the hub") {
-		t.Errorf("AC1: driver.claim: %v", err)
+	if _, err := (Command{Op: "event.append"}).Apply(*f, "bob"); err == nil || !strings.Contains(err.Error(), "not allowed at the hub") {
+		t.Errorf("AC1: event.append: %v", err)
 	}
 }
 
