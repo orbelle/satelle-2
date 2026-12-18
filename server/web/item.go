@@ -216,49 +216,45 @@ func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	return v
 }
 
-var itemPage = assets.Page("item", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: {{.ID}}</h1>
+var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: {{.ID}}</h1>
 <p><strong>{{.Title}}</strong></p>
-<table class="item">
+<div class="table-scroll"><table class="item">
 <tbody>
 <tr><th>Id</th><td>{{.ID}}</td></tr>
-<tr><th>Kind</th><td>{{or .Kind "-"}}</td></tr>
-<tr><th>Member</th><td>{{or .Member "-"}}</td></tr>
-<tr><th>Workflow</th><td>{{or .Workflow "-"}}{{if .Version}} version {{.Version}}{{end}}</td></tr>
+<tr><th>Kind</th><td>{{template "value" .Kind}}</td></tr>
+<tr><th>Member</th><td>{{template "value" .Member}}</td></tr>
+<tr><th>Workflow</th><td>{{template "value" .Workflow}}{{if .Version}} version {{.Version}}{{end}}</td></tr>
 <tr><th>State</th><td>{{.State}}</td></tr>
 {{with .FollowUpOf}}<tr><th>Follow-up of</th><td class="follow-up-of"><a href="{{$.ParentHref}}">{{.ID}}</a> ({{.State}}){{if .Title}} {{.Title}}{{end}}</td></tr>
 {{end}}
-<tr><th>Station</th><td>{{or .Station "-"}}</td></tr>
-<tr><th>Route</th><td class="route">{{range $i, $s := .Steps}}{{if $i}} → {{end}}{{if $s.Current}}<strong aria-current="step">{{$s.Station}}</strong>{{else}}{{$s.Station}}{{end}}{{else}}-{{end}}</td></tr>
+<tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
+<tr><th>Route</th><td class="route">{{range $i, $s := .Steps}}{{if $i}} → {{end}}{{if $s.Current}}<strong aria-current="step">{{$s.Station}}</strong>{{else}}{{$s.Station}}{{end}}{{else}}{{template "value" ""}}{{end}}</td></tr>
 <tr><th>Lease</th><td>{{with .Lease}}{{.Owner}} epoch {{.Epoch}} until {{.Until}} ({{if .Live}}live{{else}}expired{{end}}){{else}}none{{end}}</td></tr>
-<tr><th>Branch</th><td>{{if .Branch}}{{if .BranchHref}}<a href="{{.BranchHref}}" rel="noreferrer">{{.Branch}}</a>{{else}}{{.Branch}}{{end}}{{else}}-{{end}}{{if .Pushed}} at {{if .PushedHref}}<a href="{{.PushedHref}}" rel="noreferrer">{{.Pushed}}</a>{{else}}{{.Pushed}}{{end}}{{end}}</td></tr>
-<tr><th>Revision</th><td>{{if .Revision}}{{if .RevisionHref}}<a href="{{.RevisionHref}}" rel="noreferrer">{{.Revision}}</a>{{else}}{{.Revision}}{{end}}{{else}}-{{end}}</td></tr>
+<tr><th>Branch</th><td>{{if .Branch}}{{if .BranchHref}}<a href="{{.BranchHref}}" rel="noreferrer">{{.Branch}}</a>{{else}}{{.Branch}}{{end}}{{else}}{{template "value" ""}}{{end}}{{if .Pushed}} at {{if .PushedHref}}<a href="{{.PushedHref}}" rel="noreferrer">{{.Pushed}}</a>{{else}}{{.Pushed}}{{end}}{{end}}</td></tr>
+<tr><th>Revision</th><td>{{if .Revision}}{{if .RevisionHref}}<a href="{{.RevisionHref}}" rel="noreferrer">{{.Revision}}</a>{{else}}{{.Revision}}{{end}}{{else}}{{template "value" ""}}{{end}}</td></tr>
 </tbody>
-</table>
+</table></div>
 {{with .Inbox}}<section class="inbox">
 <h2>Inbox</h2>
-<table class="item">
+<div class="table-scroll"><table class="item">
 <tbody>
 <tr><th>Inbox state</th><td>{{.State}}</td></tr>
 <tr><th>Current revision</th><td>{{.Revision}}</td></tr>
 {{if .RaisedBy}}<tr><th>Raised by</th><td>{{.RaisedBy}} at {{.RaisedAt}}</td></tr>
 {{end}}{{if .Reason}}<tr><th>Why</th><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{if .Findings}}<h3>Findings on revision {{.FindingsRevision}}</h3>
 <ul class="findings">
 {{range .Findings}}<li>{{.}}</li>
 {{end}}</ul>
 {{end}}<h3>Revision history</h3>
-<table class="revisions">
-<thead><tr><th>Revision</th><th>Event</th><th>Time</th><th>By</th><th>Host</th><th>Why</th></tr></thead>
+<div class="table-scroll"><table class="revisions">
+<thead><tr><th class="num">Revision</th><th>Event</th><th class="num">Time</th><th>By</th><th>Host</th><th class="wrap">Why</th></tr></thead>
 <tbody>
-{{range .Revisions}}<tr><td>{{.Number}}</td><td>#{{.Seq}} {{.Op}}</td><td>{{or .At "-"}}</td><td>{{.Actor}}</td><td>{{or .Host "-"}}</td><td>{{or .Why "-"}}</td></tr>
+{{range .Revisions}}<tr><td class="num">{{.Number}}</td><td>#{{.Seq}} {{.Op}}</td><td class="num">{{template "value" .At}}</td><td>{{template "value" .Actor}}</td><td>{{template "value" .Host}}</td><td class="wrap">{{template "value" .Why}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{if .ConfirmNote}}<p>{{.ConfirmNote}}</p>
 {{end}}{{if .Message}}<p>{{.Message}}</p>
 {{end}}{{with .Confirm}}<h3>Confirm</h3>
@@ -281,65 +277,65 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{end}}</ul>
 {{else}}<p>No acceptance criteria.</p>
 {{end}}<h2>Hold</h2>
-{{with .Hold}}<table>
+{{with .Hold}}<div class="table-scroll"><table class="item">
 <tbody>
-<tr><th>Station</th><td>{{or .Station "-"}}</td></tr>
-<tr><th>Obligation</th><td>{{.Obligation}}</td></tr>
-<tr><th>Reason</th><td>{{or .Reason "-"}}</td></tr>
-<tr><th>Recovery role</th><td>{{or .Role "-"}}</td></tr>
-<tr><th>Recovery</th><td>{{or .Recovery "-"}}</td></tr>
+<tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
+<tr><th>Obligation</th><td>{{template "value" .Obligation}}</td></tr>
+<tr><th>Reason</th><td>{{template "value" .Reason}}</td></tr>
+<tr><th>Recovery role</th><td>{{template "value" .Role}}</td></tr>
+<tr><th>Recovery</th><td>{{template "value" .Recovery}}</td></tr>
 </tbody>
-</table>
+</table></div>
 {{else}}<p>Not held.</p>
 {{end}}<h2>Waits</h2>
-{{if .Waits}}<table>
-<thead><tr><th>Event</th><th>Gate</th><th>Cause</th><th>Resets</th><th>Since</th></tr></thead>
+{{if .Waits}}<div class="table-scroll"><table class="waits">
+<thead><tr><th>Event</th><th>Gate</th><th class="wrap">Cause</th><th class="num">Resets</th><th class="num">Since</th></tr></thead>
 <tbody>
-{{range .Waits}}<tr><td>{{if .Current}}now{{else}}#{{.Seq}}{{end}}</td><td>{{or .Gate "-"}}</td><td>{{.Cause}}</td><td>{{or .Reset "-"}}</td><td>{{or .Since "-"}}</td></tr>
+{{range .Waits}}<tr><td>{{if .Current}}now{{else}}#{{.Seq}}{{end}}</td><td>{{template "value" .Gate}}</td><td class="wrap">{{template "value" .Cause}}</td><td class="num">{{template "value" .Reset}}</td><td class="num">{{template "value" .Since}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No waits.</p>
 {{end}}<h2>Presentations</h2>
 {{range .Presentations}}<section class="presentation">
 <h3>#{{.Seq}} at {{.Station}}, round {{.Round}}</h3>
 <p>Revision <code>{{.Revision}}</code> on base <code>{{or .Base "-"}}</code>{{if .By}} by {{.By}}{{end}}{{if .At}} at {{.At}}{{end}}</p>
-{{if .Gates}}<table>
-<thead><tr><th>Result</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th>Cause</th><th>Queued ms</th><th>Run ms</th><th>Evidence</th></tr></thead>
+{{if .Gates}}<div class="table-scroll"><table class="gates">
+<thead><tr><th>Result</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th class="wrap">Cause</th><th class="num">Queued ms</th><th class="num">Run ms</th><th>Evidence</th></tr></thead>
 <tbody>
-{{range .Gates}}<tr><td>#{{.Seq}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td>{{or .Cause "-"}}{{if .Reset}} until {{.Reset}}{{end}}</td><td>{{.QueuedMS}}</td><td>{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}-{{end}}</td></tr>
+{{range .Gates}}<tr><td>#{{.Seq}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td class="wrap">{{template "value" .Cause}}{{if .Reset}} until {{.Reset}}{{end}}</td><td class="num">{{.QueuedMS}}</td><td class="num">{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}{{template "value" ""}}{{end}}</td></tr>
 {{range .Judges}}<tr class="judge"><td></td><td colspan="8">judge {{or .Agent "-"}}: prompt <code>{{or .Prompt "-"}}</code> context <code>{{or .Context "-"}}</code>{{if .Output}} output <code>{{.Output}}</code>{{end}}</td></tr>
 {{end}}{{range .Findings}}<tr class="finding"><td></td><td colspan="8">finding <strong>{{.ID}}</strong> [{{or .Scope "-"}}] {{.Text}}</td></tr>
 {{end}}{{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No gate results yet.</p>
 {{end}}</section>
 {{else}}<p>Not presented.</p>
 {{end}}{{if .Unpresented}}<h3>Gate results outside a presentation</h3>
-<table class="unpresented">
-<thead><tr><th>Result</th><th>Station</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th>Revision</th><th>Cause</th><th>Queued ms</th><th>Run ms</th><th>Evidence</th></tr></thead>
+<div class="table-scroll"><table class="unpresented">
+<thead><tr><th>Result</th><th>Station</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th>Revision</th><th class="wrap">Cause</th><th class="num">Queued ms</th><th class="num">Run ms</th><th>Evidence</th></tr></thead>
 <tbody>
-{{range .Unpresented}}<tr><td>#{{.Seq}}</td><td>{{or .Station "-"}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td>{{if .Revision}}<code>{{.Revision}}</code>{{else}}-{{end}}{{if .Base}} on <code>{{.Base}}</code>{{end}}</td><td>{{or .Cause "-"}}{{if .Reset}} until {{.Reset}}{{end}}</td><td>{{.QueuedMS}}</td><td>{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}-{{end}}</td></tr>
+{{range .Unpresented}}<tr><td>#{{.Seq}}</td><td>{{template "value" .Station}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td>{{if .Revision}}<code>{{.Revision}}</code>{{else}}{{template "value" ""}}{{end}}{{if .Base}} on <code>{{.Base}}</code>{{end}}</td><td class="wrap">{{template "value" .Cause}}{{if .Reset}} until {{.Reset}}{{end}}</td><td class="num">{{.QueuedMS}}</td><td class="num">{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}{{template "value" ""}}{{end}}</td></tr>
 {{range .Judges}}<tr class="judge"><td></td><td colspan="10">judge {{or .Agent "-"}}: prompt <code>{{or .Prompt "-"}}</code> context <code>{{or .Context "-"}}</code>{{if .Output}} output <code>{{.Output}}</code>{{end}}</td></tr>
 {{end}}{{range .Findings}}<tr class="finding"><td></td><td colspan="10">finding <strong>{{.ID}}</strong> [{{or .Scope "-"}}] {{.Text}}</td></tr>
 {{end}}{{end}}</tbody>
-</table>
+</table></div>
 {{end}}<h2>Requests</h2>
-{{if .Requests}}<table>
-<thead><tr><th>Request</th><th>Kind</th><th>Question</th><th>Options</th><th>Screening</th><th>Status</th><th>Answer</th><th>Answered by</th></tr></thead>
+{{if .Requests}}<div class="table-scroll"><table class="requests">
+<thead><tr><th>Request</th><th>Kind</th><th class="wrap">Question</th><th class="wrap">Options</th><th>Screening</th><th>Status</th><th class="wrap">Answer</th><th>Answered by</th></tr></thead>
 <tbody>
-{{range .Requests}}<tr><td><a href="{{$.RequestBase}}{{.ID}}">{{.ID}}</a></td><td>{{.Kind}}</td><td>{{.Question}}</td><td>{{range $i, $o := .Choices}}{{if $i}}; {{end}}{{$o.ID}}{{if $o.Label}} ({{$o.Label}}){{end}}{{else}}-{{end}}</td><td>{{if .Verdict}}{{.Verdict}}{{if .Screener}} by {{.Screener}}{{end}}{{else if .Unscreened}}unscreened{{else}}-{{end}}</td><td>{{.Status}}</td><td>{{or .Answer "-"}}</td><td>{{or .AnsweredBy "-"}}</td></tr>
+{{range .Requests}}<tr><td><a href="{{$.RequestBase}}{{.ID}}">{{.ID}}</a></td><td>{{.Kind}}</td><td class="wrap">{{.Question}}</td><td class="wrap">{{range $i, $o := .Choices}}{{if $i}}; {{end}}{{$o.ID}}{{if $o.Label}} ({{$o.Label}}){{end}}{{else}}{{template "value" ""}}{{end}}</td><td>{{if .Verdict}}{{.Verdict}}{{if .Screener}} by {{.Screener}}{{end}}{{else if .Unscreened}}unscreened{{else}}{{template "value" ""}}{{end}}</td><td>{{.Status}}</td><td class="wrap">{{template "value" .Answer}}</td><td>{{template "value" .AnsweredBy}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No requests raised on this item.</p>
 {{end}}{{with .V1}}<section class="v1-history">
 <h2>1.x history (read-only)</h2>
 <p>Imported from 1.x item <code>{{.ID}}</code> (status {{or .Status "-"}}, recorded {{.State}}) at #{{.Seq}}.{{if .Unverified}} <strong>Unverified:</strong> its 1.x hash chain did not verify.{{else}} Its 1.x hash chain verified.{{end}} <a href="{{.HistoryHref}}">The 1.x events</a>.</p>
-{{if .Loaded}}{{if .Events}}<table class="v1-events">
-<thead><tr><th>Seq</th><th>At</th><th>Actor</th><th>Kind</th><th>Payload</th></tr></thead>
+{{if .Loaded}}{{if .Events}}<div class="table-scroll"><table class="v1-events">
+<thead><tr><th class="num">Seq</th><th class="num">At</th><th>Actor</th><th>Kind</th><th class="wrap">Payload</th></tr></thead>
 <tbody>
-{{range .Events}}<tr><td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Actor}}</td><td>{{.Kind}}</td><td>{{if .Payload}}<code>{{.Payload}}</code>{{else}}-{{end}}</td></tr>
+{{range .Events}}<tr><td class="num">{{.Seq}}</td><td class="num">{{template "value" .At}}</td><td>{{template "value" .Actor}}</td><td>{{.Kind}}</td><td class="wrap">{{if .Payload}}<code>{{.Payload}}</code>{{else}}{{template "value" ""}}{{end}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No 1.x events.</p>
 {{end}}{{else}}<p>The 1.x events are not held here.</p>
 {{end}}<h3>1.x attachments</h3>
@@ -355,10 +351,6 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 {{else}}<p>No evidence blobs cited.</p>
 {{end}}<p><a href="{{.Events}}">Events of {{.ID}}</a></p>
 <p class="head">Shown at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>.</p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
 {{define "rendered"}}{{if .Large}}<p class="large">Over 256 KiB ({{.Size}} bytes), not shown here: <a href="{{.Href}}">download it</a>.</p>{{else}}<div class="markdown">
 {{.HTML}}</div>{{end}}{{end}}`+storyInputs)
 
@@ -407,11 +399,7 @@ type EventsView struct {
 	Chain                     *Chain
 }
 
-var eventsPage = assets.Page("events", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: {{.Title}}</h1>
+var eventsPage = page("events", `<h1><a href="{{.Home}}">{{.Slug}}</a>: {{.Title}}</h1>
 {{with .Chain}}<section class="chain">
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
 {{end}}<p>chain verified from 1 to {{.Seq}}, head <code>{{.Head}}</code></p>
@@ -425,20 +413,16 @@ var eventsPage = assets.Page("events", `{{template "head" .Layout}}
 {{if .ItemFilter}}<label>Item <input name="item" value="{{.Item}}"></label>
 {{end}}<button type="submit">Filter</button> <a href="{{.Action}}">Clear</a>
 </form>
-{{if .Rows}}<table class="events">
-<thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Actor kind</th><th>Host</th><th>Session</th><th>Op</th><th>Item</th><th>Station</th><th>Epoch</th><th>Evidence digest</th><th>Previous hash</th><th>Hash</th></tr></thead>
+{{if .Rows}}<div class="table-scroll"><table class="events">
+<thead><tr><th class="num">Seq</th><th class="num">Time</th><th>Actor</th><th>Actor kind</th><th>Host</th><th>Session</th><th>Op</th><th>Item</th><th>Station</th><th class="num">Epoch</th><th>Evidence digest</th><th>Previous hash</th><th>Hash</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Seq}}</td><td>{{.At}}</td><td>{{.Actor}}</td><td>{{.ActorKind}}</td><td>{{.Host}}</td><td>{{.Session}}</td><td>{{.Op}}</td><td>{{if .ItemHref}}<a href="{{.ItemHref}}">{{.Item}}</a>{{else}}{{.Item}}{{end}}</td><td>{{.Station}}</td><td>{{.Epoch}}</td><td><code>{{.Evidence}}</code></td><td><code>{{.Prev}}</code></td><td><code>{{.Hash}}</code></td></tr>
+{{range .Rows}}<tr><td class="num">{{.Seq}}</td><td class="num">{{template "value" .At}}</td><td>{{template "value" .Actor}}</td><td>{{template "value" .ActorKind}}</td><td>{{template "value" .Host}}</td><td>{{template "value" .Session}}</td><td>{{template "value" .Op}}</td><td>{{if .ItemHref}}<a href="{{.ItemHref}}">{{.Item}}</a>{{else}}{{template "value" .Item}}{{end}}</td><td>{{template "value" .Station}}</td><td class="num">{{.Epoch}}</td><td>{{if .Evidence}}<code>{{.Evidence}}</code>{{else}}{{template "value" ""}}{{end}}</td><td>{{if .Prev}}<code>{{.Prev}}</code>{{else}}{{template "value" ""}}{{end}}</td><td><code>{{.Hash}}</code></td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No event matches.</p>
 {{end}}{{if .Next}}<p><a href="{{.Next}}" rel="next">Next page</a></p>
 {{end}}{{if .Export}}<p><a href="{{.Export}}">Canonical events (JSON lines)</a></p>
-{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}`)
 
 func Events(w http.ResponseWriter, status int, v EventsView) {
 	headers(w, assets.CSP+"; form-action 'self'")

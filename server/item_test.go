@@ -162,8 +162,8 @@ func TestItemPageShowsTheFrameItemAC1(t *testing.T) {
 		`<strong aria-current="step">backlog</strong> → done`,
 		"claude epoch 2 until " + it.Lease.Until, it.Intent,
 		"<li><strong>AC1</strong> the page shows the item</li>", "<li><strong>AC2</strong> the page lists presentations</li>",
-		"<td>now</td><td>review</td><td>quota</td><td>2026-12-18T20:00:00Z</td>",
-		fmt.Sprintf("<td>#%d</td><td>review</td><td>quota</td><td>2026-12-18T20:00:00Z</td>", x.wait),
+		`<td>now</td><td>review</td><td class="wrap">quota</td><td class="num">2026-12-18T20:00:00Z</td>`,
+		fmt.Sprintf(`<td>#%d</td><td>review</td><td class="wrap">quota</td><td class="num">2026-12-18T20:00:00Z</td>`, x.wait),
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("AC1: the item page lacks %q", want)
@@ -190,17 +190,17 @@ func TestItemPageListsPresentationsAndGatesAC2(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf("<h3>#%d at backlog, round 1</h3>", x.present),
 		"Revision <code>" + itemRevision + "</code> on base <code>" + itemBase + "</code> by claude",
-		fmt.Sprintf("<td>#%d</td><td>unit</td><td>check</td><td>enforce</td><td>reject</td><td>tests failed</td><td>1500</td><td>42000</td><td><code>%s</code></td>", x.check, x.output),
+		fmt.Sprintf(`<td>#%d</td><td>unit</td><td>check</td><td>enforce</td><td>reject</td><td class="wrap">tests failed</td><td class="num">1500</td><td class="num">42000</td><td><code>%s</code></td>`, x.check, x.output),
 		"finding <strong>F1</strong> [in-scope] TestItemPage fails",
-		fmt.Sprintf("<td>#%d</td><td>review</td><td>judge</td><td>observe</td><td>pass</td><td>-</td><td>10</td><td>90000</td>", x.judge),
+		fmt.Sprintf(`<td>#%d</td><td>review</td><td>judge</td><td>observe</td><td>pass</td><td class="wrap"><span class="empty">-</span></td><td class="num">10</td><td class="num">90000</td>`, x.judge),
 		"judge gemini: prompt <code>" + x.prompt + "</code> context <code>" + x.context + "</code> output <code>" + x.out + "</code>",
-		fmt.Sprintf("<td>#%d</td><td>review</td><td>judge</td><td>enforce</td><td>wait</td><td>quota until 2026-12-18T20:00:00Z</td>", x.wait),
+		fmt.Sprintf(`<td>#%d</td><td>review</td><td>judge</td><td>enforce</td><td>wait</td><td class="wrap">quota until 2026-12-18T20:00:00Z</td>`, x.wait),
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("AC2: the item page lacks %q", want)
 		}
 	}
-	unpresented := fmt.Sprintf("<td>#%d</td><td>intake</td><td>story-shape</td><td>check</td><td>enforce</td><td>pass</td><td><code>%s</code></td><td>-</td><td>5</td><td>700</td><td>-</td>", x.shape, itemBase)
+	unpresented := fmt.Sprintf(`<td>#%d</td><td>intake</td><td>story-shape</td><td>check</td><td>enforce</td><td>pass</td><td><code>%s</code></td><td class="wrap"><span class="empty">-</span></td><td class="num">5</td><td class="num">700</td><td><span class="empty">-</span></td>`, x.shape, itemBase)
 	if i := strings.Index(page, "<h3>Gate results outside a presentation</h3>"); i < 0 || !strings.Contains(page[i:], unpresented) ||
 		!strings.Contains(page[i:], "finding <strong>S1</strong> [in-scope] criteria are testable") {
 		t.Errorf("AC2: the check gate recorded with no presentation is not on the item page:\n%s", page)
@@ -220,8 +220,8 @@ func TestItemPageShowsRequestsAC3(t *testing.T) {
 	x := itemVolume(t, 0)
 	e := newEnv(t, x.data, nil)
 	_, body := e.get(itemPath(x.story), nil, e.session(bob))
-	want := "<tr><td><a href=\"/f/satelle-2-factory/requests/" + requestID + "\">" + requestID + "</a></td><td>decision</td><td>Ship the item page?</td><td>yes (Ship); no (Hold)</td>" +
-		"<td>needs-person by gemini</td><td>answered</td><td>yes</td><td>bob</td></tr>"
+	want := "<tr><td><a href=\"/f/satelle-2-factory/requests/" + requestID + "\">" + requestID + `</a></td><td>decision</td><td class="wrap">Ship the item page?</td><td class="wrap">yes (Ship); no (Hold)</td>` +
+		`<td>needs-person by gemini</td><td>answered</td><td class="wrap">yes</td><td>bob</td></tr>`
 	if !strings.Contains(html.UnescapeString(body), want) {
 		t.Errorf("AC3: the item page lacks the request row %q:\n%s", want, body)
 	}
@@ -261,10 +261,10 @@ func TestItemPageLinksOnlyAllowlistedForgesAC4(t *testing.T) {
 	}
 }
 
-var eventRow = regexp.MustCompile(`<tr><td>(\d+)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<a href="[^"]*">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td>(\d+)</td><td><code>([^<]*)</code></td><td><code>([^<]*)</code></td><td><code>([^<]*)</code></td></tr>`)
+var eventRow = regexp.MustCompile(`<tr><td class="num">(\d+)</td><td class="num">([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td><td>(?:<a href="[^"]*">)?([^<]*)(?:</a>)?</td><td>([^<]*)</td><td class="num">(\d+)</td><td>(?:<code>)?([^<]*)(?:</code>)?</td><td>(?:<code>)?([^<]*)(?:</code>)?</td><td><code>([^<]*)</code></td></tr>`)
 
 func eventRows(body string) [][]string {
-	return eventRow.FindAllStringSubmatch(html.UnescapeString(body), -1)
+	return eventRow.FindAllStringSubmatch(strings.ReplaceAll(html.UnescapeString(body), `<span class="empty">-</span>`, ""), -1)
 }
 
 func TestEventsPagesShowEveryFieldPageAndFilterAC5(t *testing.T) {

@@ -41,27 +41,19 @@ type FactoriesView struct {
 	Factories []FactoryLink
 }
 
-var factories = assets.Page("factories", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Your factories</h1>
+var factories = page("factories", `<h1>Your factories</h1>
 {{if .Waiting}}<p role="status">This server's factory is {{.Waiting}}.</p>
 <p>{{.Next}}</p>
 {{else if .Factories}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
-<table>
+<div class="table-scroll"><table class="factories">
 <thead><tr><th>Factory</th><th>Your principal</th><th>Roles</th><th>Counts</th></tr></thead>
 <tbody>
-{{range .Factories}}<tr><td><a href="{{.Href}}">{{.Slug}}</a></td><td>{{.Principal}}</td><td>{{.Roles}}</td><td>{{.Counts}}</td></tr>
+{{range .Factories}}<tr><td><a href="{{.Href}}">{{.Slug}}</a></td><td>{{template "value" .Principal}}</td><td>{{template "value" .Roles}}</td><td>{{template "value" .Counts}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>This account is bound to no principal of any factory on this server.</p>
 <p>A person is added by a factory's owner with <code>satelle hub invite PRINCIPAL --person --roles R,...</code>, which gives an invitation to redeem here.</p>
-{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}`)
 
 func Factories(w http.ResponseWriter, status int, v FactoriesView) {
 	headers(w, assets.CSP)
@@ -164,7 +156,7 @@ func progress(s frame.Story) string {
 
 func who(s frame.Story) string {
 	if s.Who == nil {
-		return "-"
+		return ""
 	}
 	name := cmp.Or(s.Who.Person, s.Who.Agent)
 	if s.Who.Host != "" {
@@ -183,11 +175,7 @@ type FactoryView struct {
 	Stories                  string
 }
 
-var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose" data-live="{{.Poll}}" data-seq="{{.Seq}}">
-<h1>{{.Slug}}</h1>
+var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<h1>{{.Slug}}</h1>
 <p>{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · {{.Mode}} · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{.Counts}}</p>
 {{with .Activity}}<h2>In progress ({{len .InProgress}})</h2>
@@ -195,27 +183,23 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 {{end}}<h2>Held ({{len .Held}})</h2>
 {{if .Held}}{{template "stories" .Held}}{{else}}<p>Nothing held.</p>
 {{end}}<h2>Approvals waiting ({{len .Approvals}})</h2>
-{{if .Approvals}}<table>
-<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th>Question</th></tr></thead>
+{{if .Approvals}}<div class="table-scroll"><table class="approvals">
+<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th class="wrap">Question</th></tr></thead>
 <tbody>
-{{range .Approvals}}<tr><td>{{.ID}}</td><td>{{.Kind}}</td><td>{{.Item}}</td><td>{{.Question}}</td></tr>
+{{range .Approvals}}<tr><td>{{.ID}}</td><td>{{template "value" .Kind}}</td><td>{{template "value" .Item}}</td><td class="wrap">{{template "value" .Question}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No approvals waiting.</p>
 {{end}}<h2>Next ({{len .Next}} of {{.Queued}} queued)</h2>
 {{if .Next}}{{template "stories" .Next}}{{else}}<p>Nothing queued.</p>
 {{end}}{{if .More}}<p>+{{.More}} more queued</p>
 {{end}}{{end}}<p class="head">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-{{define "stories"}}<table>
-<thead><tr><th>Story</th><th>Member</th><th>Progress</th><th>Station</th><th>State</th><th>r:round/rej</th><th>!:would-refuse</th><th>Who</th><th>Title</th></tr></thead>
+{{define "stories"}}<div class="table-scroll"><table class="stories">
+<thead><tr><th>Story</th><th>Member</th><th class="num">Progress</th><th>Station</th><th>State</th><th class="num">r:round/rej</th><th class="num">!:would-refuse</th><th>Who</th><th class="wrap">Title</th></tr></thead>
 <tbody>
-{{range .}}<tr><td>{{.ID}}</td><td>{{.Member}}</td><td>{{.Progress}}</td><td>{{.Station}}</td><td>{{.State}}</td><td>r{{.Round}}/{{.Rejections}}</td><td>!{{.WouldRefuse}}</td><td>{{.Who}}</td><td>{{.Title}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td></tr>
+{{range .}}<tr><td>{{.ID}}</td><td>{{template "value" .Member}}</td><td class="num">{{.Progress}}</td><td>{{template "value" .Station}}</td><td>{{template "value" .State}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="num">!{{.WouldRefuse}}</td><td>{{template "value" .Who}}</td><td class="wrap">{{.Title}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{end}}`)
 
 func Factory(w http.ResponseWriter, status int, v FactoryView) {
@@ -247,30 +231,22 @@ type MembersView struct {
 
 const NotRecorded = "not recorded (applied before origins were kept)"
 
-var members = assets.Page("members", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: members</h1>
+var members = page("members", `<h1><a href="{{.Home}}">{{.Slug}}</a>: members</h1>
 <h2>Repositories</h2>
 {{if .NoPolicy}}<p>No policy applied yet: the members are the applied policy's.</p>
-{{else}}<table>
+{{else}}<div class="table-scroll"><table class="members">
 <thead><tr><th>Member</th><th>Origin</th><th>Control repository</th></tr></thead>
 <tbody>
-{{range .Members}}<tr><td>{{.Name}}</td><td>{{.Origin}}</td><td>{{if .Control}}yes{{else}}no{{end}}</td></tr>
+{{range .Members}}<tr><td>{{.Name}}</td><td>{{template "value" .Origin}}</td><td>{{if .Control}}yes{{else}}no{{end}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{end}}<h2>Principals</h2>
-<table>
+<div class="table-scroll"><table class="principals">
 <thead><tr><th>Principal</th><th>Kind</th><th>Roles</th>{{if .Owner}}<th>Bound</th>{{end}}</tr></thead>
 <tbody>
-{{range .Principals}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Roles}}</td>{{if $.Owner}}<td>{{if eq .Kind "person"}}{{if .Bound}}bound{{else}}not bound{{end}}{{else}}-{{end}}</td>{{end}}</tr>
+{{range .Principals}}<tr><td>{{.Name}}</td><td>{{template "value" .Kind}}</td><td>{{template "value" .Roles}}</td>{{if $.Owner}}<td>{{if eq .Kind "person"}}{{if .Bound}}bound{{else}}not bound{{end}}{{else}}{{template "value" ""}}{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
-</table>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
+</table></div>
 `)
 
 func Members(w http.ResponseWriter, status int, v MembersView) {
@@ -326,11 +302,7 @@ type StoriesView struct {
 	Stale              string
 }
 
-var stories = assets.Page("stories", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: stories</h1>
+var stories = page("stories", `<h1><a href="{{.Home}}">{{.Slug}}</a>: stories</h1>
 <p><a href="{{.New}}">New story</a></p>
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
 {{end}}<form method="get" action="{{.Action}}" class="filters">
@@ -343,19 +315,15 @@ var stories = assets.Page("stories", `{{template "head" .Layout}}
 </form>
 <p class="chips">{{with .All}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>all {{.Count}}</a>{{end}}{{range .Chips}} <a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.State}} {{.Count}}</a>{{end}}</p>
 <p>Sort: {{range .Sorts}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Sort}}</a> {{end}}· {{.Total}} matching</p>
-{{if .Rows}}<table>
-<thead><tr><th>Story</th><th>Title</th><th>Member</th><th>State</th><th>Station</th><th>Progress</th><th>r:round/rej</th><th>Who</th><th>Last activity</th></tr></thead>
+{{if .Rows}}<div class="table-scroll"><table class="stories">
+<thead><tr><th>Story</th><th class="wrap">Title</th><th>Member</th><th>State</th><th>Station</th><th class="num">Progress</th><th class="num">r:round/rej</th><th>Who</th><th class="num">Last activity</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><td><a href="{{.Href}}">{{.ID}}</a></td><td>{{.Title}}</td><td>{{.Member}}</td><td>{{.State}}</td><td>{{.Station}}</td><td>{{.Progress}}</td><td>r{{.Round}}/{{.Rejections}}</td><td>{{.Who}}</td><td>{{.Activity}}</td></tr>
+{{range .Rows}}<tr><td><a href="{{.Href}}">{{.ID}}</a></td><td class="wrap">{{.Title}}</td><td>{{template "value" .Member}}</td><td>{{template "value" .State}}</td><td>{{template "value" .Station}}</td><td class="num">{{.Progress}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td>{{template "value" .Who}}</td><td class="num">{{template "value" .Activity}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p>No story matches.</p>
 {{end}}{{if .Next}}<p><a href="{{.Next}}" rel="next">Next page</a></p>
 {{end}}<p class="head">Listed at ledger sequence {{.Seq}}.</p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
 `)
 
 func Stories(w http.ResponseWriter, status int, v StoriesView) {
@@ -404,8 +372,8 @@ func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesVi
 	}
 	for _, r := range p.Rows {
 		v.Rows = append(v.Rows, ListRow{ID: r.ID, Href: base + "/" + url.PathEscape(r.ID), Title: r.Title, Member: r.Member,
-			State: r.State, Station: cmp.Or(r.Station, "-"), Progress: progress(r.Story), Who: who(r.Story),
-			Activity: cmp.Or(r.Activity, "-"), Round: r.Round, Rejections: r.Rejections})
+			State: r.State, Station: r.Station, Progress: progress(r.Story), Who: who(r.Story),
+			Activity: r.Activity, Round: r.Round, Rejections: r.Rejections})
 	}
 	if p.Next != "" {
 		next := q.Values()
