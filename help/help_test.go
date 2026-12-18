@@ -138,7 +138,7 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 	if strings.Contains(packs, "Packs: reference processes shipped in the binary as files you copy and own.") {
 		t.Fatal("help packs still presents pack add as available")
 	}
-	for _, want := range []string{"not built yet", "jidoka-delivery", "release-train", "plan and pr are not built yet", "Planned (not embedded in this build): starter"} {
+	for _, want := range []string{"not built yet", "jidoka-delivery", "release-train", "plan is not built yet", "Planned (not embedded in this build): starter"} {
 		if !strings.Contains(packs, want) {
 			t.Errorf("help packs missing %q", want)
 		}
@@ -747,6 +747,29 @@ func TestAC5HooksAndSpecDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *
 		for _, banned := range []string{"allowUnsandboxedCommands", "sandbox.enabled", "bubblewrap", "Shell containment is reported enforced"} {
 			if strings.Contains(c.body, banned) {
 				t.Errorf("%s still describes a generated sandbox (%q)", where, banned)
+			}
+		}
+	}
+}
+
+func TestRiskelleAC12HelpStatesTheRiskDefaultAndHowToRemoveIt(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	topics := map[string][]string{
+		"jidoka": {"RISK BY DEFAULT", "on by default", "A high story waits in the inbox returned", "no person is asked",
+			"riskelle's Low and High are its own words", "To drop the riskelle check", "To drop the assessment, remove risk from the start station's gates",
+			"The kernel requires none of them"},
+		"kaikaku": {"Risk by default", "intake -> propose", "To remove the check, drop riskelle from validate's gates",
+			"to remove the assessment, drop risk from intake's gates", "A weakening finding still needs its second approval at either level"},
+		"gates": {`report = "whole"`, "sets no item level and opens no request"},
+	}
+	for name, wants := range topics {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("no topic %s", name)
+		}
+		for _, want := range wants {
+			if !strings.Contains(flat(topic.Body), want) {
+				t.Errorf("help %s lacks %q", name, want)
 			}
 		}
 	}

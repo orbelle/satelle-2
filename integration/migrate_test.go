@@ -154,6 +154,7 @@ default_workflow = "substrate"
 [members.self.commands]
 validate = "satelle validate --rev"
 land = "sh .satelle/scripts/land.sh"
+riskelle = "true"
 
 [members.app]
 origin = %q

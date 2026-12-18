@@ -1,9 +1,11 @@
 [gates]
 scope = { kind = "check", builtin = "scope" }
+risk = { kind = "assess", skill = "riskelle", roster = "risk", panel = 1, mode = "enforce" }
 # satelle validate --rev on the story branch: errors fail the gate, advisories are listed.
 validate = { kind = "check", command = "validate" }
 # Compares the gate sets and modes per station of every workflow with the applied policy's. It passes with its report;
 # a gate removed, weakened or demoted makes process-approve need a second reviewer of another family than the author's.
 weakening = { kind = "check", builtin = "weakening" }
+riskelle = { kind = "check", command = "riskelle", mode = "enforce", report = "whole" }
 constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
-process-approve = { kind = "approval", role = "reviewer" }
+process-approve = { kind = "approval", role = "reviewer", skill = "approve" }

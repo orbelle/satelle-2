@@ -16,3 +16,4 @@ read_only = true
 
 [rosters]
 constitution = ["grok"]
+risk = ["grok"]

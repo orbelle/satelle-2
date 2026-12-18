@@ -80,7 +80,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 		t.Fatalf("process story at %s", station(t, c, repo, change))
 	}
 	flow = filepath.Join(project, "workflows", "substrate.toml")
-	writeFile(t, flow, strings.Replace(read(t, flow), "version = 2", "version = 3", 1))
+	writeFile(t, flow, strings.Replace(read(t, flow), "version = 3", "version = 4", 1))
 	commit(t, repo, "substrate v3")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "apply station") {
 		t.Fatal(out)
@@ -218,9 +218,34 @@ func copyPackFile(t *testing.T, pack, name, dest string) {
 	writeFile(t, dest, string(data))
 }
 
+func substrateWithoutRisk(t *testing.T) string {
+	t.Helper()
+	data, err := fs.ReadFile(policy.Packs, "packs/kaikaku/workflows/substrate.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for old, now := range map[string]string{
+		`start = "intake"`: `start = "propose"`,
+		"[stations.intake]\ngates = [\"risk\"]\nreturn = \"intake\"\nrounds = 2\nnext = \"propose\"\n\n": "",
+		`"weakening", "riskelle"]`: `"weakening"]`,
+	} {
+		if !strings.Contains(text, old) {
+			t.Fatalf("the kaikaku substrate lacks %q", old)
+		}
+		text = strings.Replace(text, old, now, 1)
+	}
+	levels := strings.Index(text, "[risk.levels.normal]")
+	migrate := strings.Index(text, "[migrate.from.2]")
+	if levels < 0 || migrate < levels {
+		t.Fatal("the kaikaku substrate's levels are not before its migration")
+	}
+	return text[:levels] + text[migrate:]
+}
+
 func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
-	copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
+	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateWithoutRisk(t))
 	copyPackFile(t, "andon", "requests.toml", filepath.Join(project, "requests.toml"))
 	copyPackFile(t, "kaikaku", "constitution.md", filepath.Join(project, "constitution.md"))
 	gates := read(t, filepath.Join(project, "gates.toml"))
@@ -238,8 +263,8 @@ process-approve = { kind = "approval", role = "reviewer" }
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
 	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"substrate\"\n", 1)
-	settings = strings.Replace(settings, "pr = \"sh .satelle/scripts/pr.sh\"\n",
-		"pr = \"sh .satelle/scripts/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n", 1)
+	settings = strings.Replace(settings, "pr = \"sh {scripts}/pr.sh\"\n",
+		"pr = \"sh {scripts}/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n", 1)
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings)
 }
 
@@ -447,7 +472,7 @@ func substrateRepoWith(t *testing.T, c *cli, reviewers map[string]string, edit f
 		names = append(names, "gemini")
 	}
 	repo, project, root, _ = worktreeRepoWith(t, c, func(project string) {
-		copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
+		writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateWithoutRisk(t))
 		copyPackFile(t, "kaikaku", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
 		writeFile(t, filepath.Join(project, "gates.toml"), read(t, filepath.Join(project, "gates.toml"))+kaikakuGates)
 		settings := read(t, filepath.Join(project, "satelle.toml"))
@@ -622,7 +647,7 @@ func TestWeakeningNeedsASecondApproval(t *testing.T) {
 	wt := filepath.Join(root, weak)
 	flow := filepath.Join(wt, ".satelle", "workflows", "substrate.toml")
 	text := read(t, flow)
-	text = strings.Replace(text, "version = 2", "version = 3", 1)
+	text = strings.Replace(text, "version = 3", "version = 4", 1)
 	text = strings.Replace(text, `gates = ["scope", "validate", "weakening"]`, `gates = ["validate", "weakening"]`, 1)
 	writeFile(t, flow, text)
 	git(t, wt, "add", filepath.Join(".satelle", "workflows", "substrate.toml"))
