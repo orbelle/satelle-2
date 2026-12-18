@@ -509,11 +509,11 @@ func (h *factoryHost) selfCheck() hostCheck {
 	const c, name = "member", "self"
 	entry := h.local.Members[name]
 	co := cmp.Or(entry.Checkout, h.control)
-	fix := fmt.Sprintf("satelle member add self --checkout %s --worktrees %s-wt (or satelle factory setup)", co, co)
 	why := fmt.Sprintf("; workflow %s runs on member self, so its stories' worktrees cannot be prepared on this host", selfWorkflow(h.decl))
 	if info, err := os.Stat(co); !filepath.IsAbs(co) || err != nil || !info.IsDir() {
-		return fail(c, name, fmt.Sprintf("checkout %s is not a directory on this host", co)+why, fix)
+		return fail(c, name, fmt.Sprintf("checkout %s is not a directory on this host", co)+why, selfFix(h.control, false))
 	}
+	fix := selfFix(co, entry.Worktrees == "")
 	if problem := worktreeRootProblem(co, entry.Worktrees); problem != "" {
 		return fail(c, name, problem+why, fix)
 	}
@@ -521,6 +521,14 @@ func (h *factoryHost) selfCheck() hostCheck {
 		return fail(c, name, problem+why, fix)
 	}
 	return pass(c, name, fmt.Sprintf("checkout %s, worktrees under %s", co, entry.Worktrees))
+}
+
+func selfFix(checkout string, setupRegisters bool) string {
+	fix := fmt.Sprintf("satelle member add self --checkout %s --worktrees %s-wt", checkout, checkout)
+	if setupRegisters {
+		fix += " (or satelle factory setup)"
+	}
+	return fix
 }
 
 func worktreeRootProblem(co, wt string) string {
