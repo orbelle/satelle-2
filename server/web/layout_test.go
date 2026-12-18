@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
@@ -18,6 +19,7 @@ const (
 	longPrincipal = "bob.mcallan-operator-principal"
 	fullDate      = "2026-12-18T07:52:09Z"
 	laterDate     = "2026-12-18T19:04:31Z"
+	longAgent     = "gemini-reviewer-long-name"
 	emptyCell     = `<span class="empty">-</span>`
 )
 
@@ -60,6 +62,13 @@ func renderEveryPage(t *testing.T) []rendered {
 		Held:       []StoryRow{{ID: "sto_held", Title: "Held", Station: "unit", State: "held", Progress: "3/4", Reason: "rounds"}},
 		Approvals:  []ApprovalRow{{ID: "req_1", Kind: "approval", Item: "sto_run", Question: "Approve the plan?"}, {ID: "req_2"}},
 	}
+	route := []string{"backlog", "code", "unit", "done"}
+	dashboard := frame.Frame{
+		Stories: []frame.Story{{ID: "sto_run", State: "running", Station: "code", Route: route}},
+		Candidates: []frame.Candidate{{ID: "rc_1", Workflow: "release", Station: "merge", State: "queued", Stories: []string{"sto_1"}},
+			{ID: "rc_2", Workflow: "release", Station: "land", State: "running", Stories: []string{"sto_2"}, Holder: longPrincipal + "@" + longHost, Revision: "0123456789abcdef"}},
+	}
+	agents, _ := AgentsOf(frame.Frame{Agents: []frame.Agent{{Agent: longAgent, State: frame.AgentCooling, Until: fullDate, Cause: "quota"}, {Agent: "claude", State: frame.AgentAvailable}}}, time.Time{})
 	return []rendered{
 		{name: "home", body: render(func(r *httptest.ResponseRecorder) { Home(r, 200, HomeView{SignIn: SignInPath}) })},
 		{name: "sign-out", body: render(func(r *httptest.ResponseRecorder) { SignOut(r, 200, SignOutView{SignedIn: true, Action: SignOutPath}) })},
@@ -88,8 +97,9 @@ func renderEveryPage(t *testing.T) []rendered {
 				{Slug: "away", Href: "/f/away"},
 			}})
 		})},
-		{name: "factory", long: []string{longPrincipal + "@" + longHost}, body: render(func(r *httptest.ResponseRecorder) {
-			Factory(r, 200, FactoryView{Slug: "home", Mode: "observe", Seq: 7, Poll: "/f/home/head", Activity: activity})
+		{name: "factory", long: []string{longPrincipal + "@" + longHost, longAgent}, body: render(func(r *httptest.ResponseRecorder) {
+			Factory(r, 200, FactoryView{Slug: "home", Mode: "observe", Seq: 7, Poll: "/f/home/head", Activity: activity,
+				Agents: agents, AgentSource: "as the driver reported them", Flow: FlowOf(dashboard), Candidates: CandidatesOf(dashboard.Candidates)})
 		})},
 		{name: "members", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
 			Members(r, 200, MembersView{Slug: "home", Owner: true, Members: []MemberRow{{Name: "self", Origin: "https://github.com/orbelle/satelle-2-factory.git", Control: true}, {Name: "x"}},
@@ -303,12 +313,12 @@ func TestDatesAndCountsAlignRightAC2(t *testing.T) {
 	want := map[string][]string{
 		"connections": {"Created", "Last used"},
 		"stories":     {"Progress", "r:round/rej", "Last activity"},
-		"factory":     {"Progress", "Round/rej", "Would refuse", "Since"},
+		"factory":     {"Items", "Progress", "Round/rej", "Would refuse", "Since"},
 		"events":      {"Seq", "Time", "Epoch"},
 		"item":        {"Revision", "Time", "Resets", "Since", "Queued ms", "Run ms", "Seq", "At"},
 	}
 	free := map[string][]string{
-		"stories": {"Title"}, "factory": {"Title", "Question", "Reason"}, "item": {"Why", "Cause", "Question", "Answer", "Payload"},
+		"stories": {"Title"}, "factory": {"Detail", "Title", "Question", "Reason"}, "item": {"Why", "Cause", "Question", "Answer", "Payload"},
 	}
 	for _, p := range renderEveryPage(t) {
 		for _, h := range want[p.name] {
@@ -499,5 +509,59 @@ func TestStylesheetUsesOneScaleAC5(t *testing.T) {
 	}
 	if !strings.Contains(css, ".server :is(h1, h2, h3,") {
 		t.Errorf("AC5: headings do not share the uniform line height")
+	}
+}
+
+func TestTheDashboardTablesShowAMutedDashForEmptyValuesAC4AC6(t *testing.T) {
+	var factory string
+	for _, p := range renderEveryPage(t) {
+		if p.name == "factory" {
+			factory = p.body
+		}
+	}
+	section := func(id string) string {
+		start := strings.Index(factory, `<section class="panel" id="`+id+`">`)
+		if start < 0 {
+			t.Fatalf("AC6: the factory page has no %s panel:\n%s", id, factory)
+		}
+		end := strings.Index(factory[start:], "</section>")
+		return factory[start : start+end]
+	}
+	for _, c := range []struct{ panel, row string }{
+		{"agents", `<tr><td class="name">claude</td><td class="name tone-` + StateTone(frame.AgentAvailable) + `">available</td><td class="wrap">` + emptyCell + `</td></tr>`},
+		{"flow", `<tr><td class="name">backlog</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
+		{"flow", `<tr><td class="name">unit</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
+		{"candidates", `<td>` + emptyCell + `</td></tr>`},
+		{"candidates", `<td>` + longPrincipal + "@" + longHost + `</td></tr>`},
+	} {
+		if !strings.Contains(section(c.panel), c.row) {
+			t.Errorf("AC4: the %s panel lacks %q:\n%s", c.panel, c.row, section(c.panel))
+		}
+	}
+	for _, id := range []string{"agents", "flow", "candidates"} {
+		if s := section(id); strings.Contains(s, "<td>-</td>") || strings.Contains(s, ">-<br>") {
+			t.Errorf("AC4: the %s panel shows an unmuted dash:\n%s", id, s)
+		}
+	}
+}
+
+func TestWhoOrWaitJoinsOnlyTheValuesPresentAC4(t *testing.T) {
+	quota := "unit: quota"
+	route := []string{"backlog", "code", "unit", "done"}
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		story frame.Story
+		want  string
+	}{
+		{frame.Story{ID: "sto_wait", State: "waiting", Station: "unit", Route: route, Waiting: &quota}, "<td>unit: quota</td>"},
+		{frame.Story{ID: "sto_both", State: "waiting", Station: "unit", Route: route, Waiting: &quota, Who: &frame.Who{Agent: "claude", Host: "nuc"}}, "<td>claude@nuc; unit: quota</td>"},
+		{frame.Story{ID: "sto_queue", State: "queued", Station: "code", Route: route, Queue: "unit"}, "<td>queued: unit</td>"},
+		{frame.Story{ID: "sto_idle", State: "queued", Station: "code", Route: route}, "<td>" + emptyCell + "</td>"},
+	} {
+		rec := httptest.NewRecorder()
+		Factory(rec, 200, FactoryView{Slug: "home", Activity: Activity{InProgress: []StoryRow{row(c.story, "home", now)}}})
+		if body := rec.Body.String(); !strings.Contains(body, c.want) {
+			t.Errorf("AC4: %s's who or wait cell is not %q:\n%s", c.story.ID, c.want, body)
+		}
 	}
 }

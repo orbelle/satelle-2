@@ -206,7 +206,7 @@ func FlowOf(f frame.Frame) []StationRow {
 	for _, station := range order {
 		t := at[station]
 		if t == nil {
-			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral, Detail: "-"})
+			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral})
 			continue
 		}
 		var parts []string
@@ -329,9 +329,10 @@ func row(s frame.Story, slug string, now time.Time) StoryRow {
 	if s.Who == nil && s.Obligation != "" && s.Hold == nil {
 		wait = append(wait, s.Obligation)
 	}
-	if len(wait) > 0 {
-		r.Who = strings.TrimPrefix(r.Who+"; "+strings.Join(wait, "; "), "-; ")
+	if r.Who != "" {
+		wait = append([]string{r.Who}, wait...)
 	}
+	r.Who = strings.Join(wait, "; ")
 	if s.Hold != nil {
 		r.Reason = cmp.Or(s.Hold.Reason, s.Obligation)
 	}
@@ -342,7 +343,7 @@ func CandidatesOf(cs []frame.Candidate) []CandidateRow {
 	var out []CandidateRow
 	for _, c := range cs {
 		r := CandidateRow{ID: c.ID, Workflow: c.Workflow, Station: cmp.Or(c.Station, "unplaced"), State: c.State, Tone: StateTone(c.State),
-			Stories: c.Stories, Who: cmp.Or(c.Holder, c.Waiting, "-")}
+			Stories: c.Stories, Who: cmp.Or(c.Holder, c.Waiting)}
 		if c.Revision != "" {
 			r.Revision = fmt.Sprintf("%.7s", c.Revision)
 		}
