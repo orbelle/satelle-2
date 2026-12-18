@@ -15,6 +15,9 @@ const (
 	OpStoryImport  = "story.import"
 	OriginV1       = "v1"
 	FieldV1ID      = "v1-id"
+	FieldV1Status  = "v1-status"
+	FieldV1History = "v1-history"
+	TagV1Prefix    = "v1:"
 	StateCancelled = "cancelled"
 	StateOpen      = "open"
 )
@@ -36,6 +39,10 @@ type Import struct {
 	History     string             `json:"history"`
 	Attachments []ImportAttachment `json:"attachments,omitempty"`
 	Unverified  bool               `json:"unverified,omitempty"`
+	Unconfirmed bool               `json:"unconfirmed,omitempty"`
+	Summary     string             `json:"history_summary,omitempty"`
+	Category    string             `json:"category,omitempty"`
+	Tags        []string           `json:"tags,omitempty"`
 }
 
 type ImportedError struct{ V1ID, ID string }
@@ -57,7 +64,7 @@ func ImportedState(status string) string {
 func (s *State) ImportedAs(v1id string) string {
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
-		if it.Kind == StoryKind && it.Fields["origin"] == OriginV1 && it.Fields[FieldV1ID] == v1id {
+		if it.Kind == StoryKind && (it.Fields["origin"] == OriginV1 && it.Fields[FieldV1ID] == v1id || slices.Contains(it.Tags, TagV1Prefix+v1id)) {
 			return id
 		}
 	}
@@ -103,6 +110,13 @@ func (in Import) check() error {
 		return fmt.Errorf("member %q must be a plain name", in.Member)
 	case !ValidBlobDigest(in.History):
 		return fmt.Errorf("1.x item %s: history %q is not a blob digest", in.V1ID, in.History)
+	case in.Category != "" && !kernel.ValidLabel(in.Category):
+		return fmt.Errorf("1.x item %s: category %q must be a plain name", in.V1ID, in.Category)
+	}
+	for i, tag := range in.Tags {
+		if !kernel.ValidLabel(tag) || slices.Contains(in.Tags[:i], tag) {
+			return fmt.Errorf("1.x item %s: tag %q must be a plain name, given once", in.V1ID, tag)
+		}
 	}
 	for _, a := range in.Attachments {
 		if !ValidBlobDigest(a.SHA256) {
@@ -199,8 +213,9 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 	if id := s.ImportedAs(in.V1ID); id != "" {
 		return ImportOutcome{V1ID: in.V1ID, ID: id, State: state, Already: true}, nil
 	}
+	inbox := in.Unconfirmed && state == StateOpen
 	workflow := ""
-	if state == StateOpen {
+	if state == StateOpen && !inbox {
 		var err error
 		if workflow, _, err = s.ImportStart(in.Member); err != nil {
 			return ImportOutcome{}, err
@@ -218,7 +233,13 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 	st.DeriveSections()
 	fields := st.Fields()
 	fields[FieldV1ID] = in.V1ID
-	it := &Item{ID: id, Kind: StoryKind, Member: in.Member, Fields: fields}
+	if in.Status != "" {
+		fields[FieldV1Status] = in.Status
+	}
+	if in.Summary != "" {
+		fields[FieldV1History] = in.Summary
+	}
+	it := &Item{ID: id, Kind: StoryKind, Member: in.Member, Fields: fields, Category: in.Category, Tags: slices.Clone(in.Tags)}
 	s.Items[id] = it
 	attachments := in.Attachments
 	if attachments == nil {
@@ -229,7 +250,17 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 	if in.Unverified {
 		evidence["unverified"] = true
 	}
+	if inbox {
+		evidence["state"], evidence["unconfirmed"] = InboxUnconfirmed, true
+	}
+	if in.Summary != "" {
+		evidence["history_summary"] = in.Summary
+	}
 	s.record(actor, OpStoryImport, id, "", mustJSON(evidence))
+	if inbox {
+		s.markUnconfirmed(actor, it)
+		return ImportOutcome{V1ID: in.V1ID, ID: id, State: InboxUnconfirmed}, nil
+	}
 	it.Criteria = Criteria(shape, fields)
 	switch state {
 	case StateDone:

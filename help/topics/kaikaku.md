@@ -18,7 +18,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
   performs the agent-less land and apply stations, a person with role owner does, or an agent principal with
   role orchestrator for an item that passed every gate and that it did not perform or review: satelle land
-  ITEM, then satelle policy apply with SATELLE_ITEM. Any other agent is refused.
+  ITEM, then satelle policy apply with SATELLE_ITEM. Any other agent is refused. The driver's own wait at the
+  apply station (the apply action is not built yet, naming SATELLE_ITEM=ITEM satelle policy apply REV
+  --when-clear) does not stop that apply; a wait on a gate, the andon cord or a hold does, and is named.
 - Weakening: the validate station's weakening check compares, per station of every workflow, the applied
   policy's gate sets and modes with the revision's, and reports each gate removed (also when its station is
   still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,
