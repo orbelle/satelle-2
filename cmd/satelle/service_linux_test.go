@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // systemctlFake records its arguments and keeps each unit's state in files:
@@ -488,11 +489,13 @@ func TestServiceTestsNeverReachTheUserManager(t *testing.T) {
 	if err := userManager(); err == nil || !strings.Contains(err.Error(), "refused in tests") {
 		t.Fatalf("userManager with only the guard on PATH: %v", err)
 	}
-	panics := func(name string) {
+	panics := func(name, why string) {
 		t.Helper()
 		defer func() {
-			if recover() == nil {
+			if r := recover(); r == nil {
 				t.Errorf("%s: serviceTool did not panic", name)
+			} else if msg := fmt.Sprint(r); !strings.Contains(msg, why) {
+				t.Errorf("%s: the panic does not name %q: %s", name, why, msg)
 			}
 		}()
 		serviceTool("systemctl", "--user", "show-environment")
@@ -500,15 +503,31 @@ func TestServiceTestsNeverReachTheUserManager(t *testing.T) {
 	h := newServiceHost(t)
 	t.Run("user manager reachable", func(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-		panics("XDG_RUNTIME_DIR")
+		panics("XDG_RUNTIME_DIR", "XDG_RUNTIME_DIR=")
 	})
 	if b, _ := os.ReadFile(h.systemctlLog); len(b) != 0 {
 		t.Errorf("the fake ran under a reachable user manager: %s", b)
 	}
+	t.Run("a fake under GOTMPDIR, apart from TMPDIR", func(t *testing.T) {
+		gotmp, tmp := testutil.TempDir(t), testutil.TempDir(t)
+		t.Setenv("GOTMPDIR", gotmp)
+		t.Setenv("TMPDIR", tmp)
+		fake := filepath.Join(gotmp, "TestX1", "001", "systemctl")
+		if err := os.MkdirAll(filepath.Dir(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeScript(t, fake, "#!/bin/sh\nexit 0\n")
+		if why := realServiceTool(fake); why != "" {
+			t.Errorf("a fake under GOTMPDIR is refused: %s", why)
+		}
+		if why := realServiceTool(filepath.Join(gotmp, "..")); !strings.Contains(why, "not under the temporary directory "+tmp+" or GOTMPDIR "+gotmp) {
+			t.Errorf("a path outside TMPDIR and GOTMPDIR: %q", why)
+		}
+	})
 	for _, dir := range []string{"/usr/bin", "/bin"} {
 		if _, err := os.Stat(filepath.Join(dir, "systemctl")); err == nil {
 			t.Setenv("PATH", dir)
-			panics(dir + "/systemctl")
+			panics(dir+"/systemctl", "not under the temporary directory "+os.TempDir())
 			break
 		}
 	}

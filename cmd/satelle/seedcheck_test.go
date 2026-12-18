@@ -437,19 +437,57 @@ func TestAC1SeedCheckOwnerPrincipalNeedsTheHubsAnswerAndAPersonsSignIn(t *testin
 	}
 }
 
-func TestAC3ReplaceBlankWithADeviceCredentialRefusedBeforeTheLocalWriterRetires(t *testing.T) {
+func TestAC2ReplaceBlankWithADeviceCredentialTheHubDoesNotVouchForRefusedBeforeTheLocalWriterRetires(t *testing.T) {
 	x := newSeedFixture(t)
 	if err := hub.SaveCredential(hub.Credential{Resource: hub.ResourceOf(x.ts.URL), Principal: x.owner, Kind: hub.KindDevice, Host: "nuc", AccessToken: x.ownerToken, Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, hub.SeedOptions{ReplaceBlank: true})
-	if err == nil || !strings.Contains(err.Error(), "device") {
-		t.Fatalf("AC3: replace-blank with a device credential: %v", err)
+	if err == nil {
+		t.Fatal("AC2: replace-blank with a device credential the hub does not vouch for was accepted")
 	}
 	if target, err := x.f.RetiredTo(); err != nil || target != "" {
-		t.Fatalf("AC3: the refused seed retired the local writer to %q: %v", target, err)
+		t.Fatalf("AC2: the refused seed retired the local writer to %q: %v", target, err)
 	}
 	if _, err := os.Lstat(filepath.Join(x.project, backupDir)); !os.IsNotExist(err) {
-		t.Errorf("AC3: the refused seed took a backup")
+		t.Errorf("AC2: the refused seed took a backup")
+	}
+}
+
+func TestAC1SeedCheckOwnerPrincipalMetByTheOwnersFreshDeviceGrant(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
+	approved := time.Date(2026, 12, 18, 7, 30, 0, 0, time.UTC)
+	grant := &hub.SeedGrant{ID: "grt_0123456789abcdef", Kind: hub.KindDevice, Principal: "bob", Host: "home-box", Approver: "bob",
+		SignedIn: approved.Add(-time.Minute), Approved: approved}
+	c := &seedCheck{state: s, owner: "bob", signedIn: true, info: &hub.HubInfo{Owner: "bob", Credential: hub.KindDevice, Grant: grant}}
+	p := c.ownerPrincipal()
+	if !p.Met || !strings.Contains(p.Detail, "device grant grt_0123456789abcdef") || !strings.Contains(p.Detail, "home-box") || !strings.Contains(p.Detail, "2026-12-18T07:30:00Z") {
+		t.Fatalf("AC1: the owner's fresh device grant: %+v", p)
+	}
+	var out strings.Builder
+	if failed := printPreconditions(&out, []precondition{p}); failed != 0 || !strings.HasPrefix(out.String(), "met      owner principal: ") {
+		t.Fatalf("AC1: printed %q", out.String())
+	}
+	c.info.Owner = ""
+	if p := c.ownerPrincipal(); !p.Met || !strings.Contains(p.Detail, "approved at 2026-12-18T07:30:00Z") {
+		t.Fatalf("AC1: the owner's fresh device grant on a hub naming no owner: %+v", p)
+	}
+}
+
+func TestAC2SeedCheckOwnerPrincipalRefusesADeviceGrantTheHubRefusesNamingTheRepair(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
+	for name, refused := range map[string]string{
+		"older":         "device grant grt_0123456789abcdef was approved at 2026-12-18T05:00:00Z, older than the 1h window",
+		"another":       "device grant grt_0123456789abcdef acts as bob but was approved by carol, not by bob's own account",
+		"agent":         "device grant grt_0123456789abcdef acts as driver but was approved by bob, not by driver's own account",
+		"no approval":   "device grant grt_0123456789abcdef records no approval by a fresh sign-in",
+		"late approval": "device grant grt_0123456789abcdef was approved 2h0m0s after its approver signed in, beyond the 1h window",
+	} {
+		grant := &hub.SeedGrant{ID: "grt_0123456789abcdef", Kind: hub.KindDevice, Principal: "bob", Refused: refused}
+		c := &seedCheck{state: s, owner: "bob", signedIn: true, info: &hub.HubInfo{Owner: "bob", Credential: hub.KindDevice, Grant: grant}}
+		p := c.ownerPrincipal()
+		if p.Met || !strings.Contains(p.Detail, refused) || !strings.Contains(p.Repair, "satelle login URL as bob") || !strings.Contains(p.Repair, "--device") || !strings.Contains(p.Repair, "1h") {
+			t.Errorf("AC2: %s: %+v", name, p)
+		}
 	}
 }

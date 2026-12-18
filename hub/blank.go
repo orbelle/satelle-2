@@ -76,6 +76,7 @@ type HubInfo struct {
 	Detail     string            `json:"detail,omitempty"`
 	Owner      string            `json:"owner,omitempty"`
 	Credential string            `json:"credential,omitempty"`
+	Grant      *SeedGrant        `json:"grant,omitempty"`
 	Unseeded   *factory.Unseeded `json:"unseeded,omitempty"`
 }
 
@@ -136,31 +137,27 @@ func (h Server) boundOwner() string {
 	return owner
 }
 
-func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply) (int, string) {
-	return h.replaceArchived(w, r, actor, credential, rep, ReplaceBlankPath, func(swap func(*factory.State, []string) error) error {
+func (h Server) replaceBlank(w http.ResponseWriter, r *http.Request, actor, credential string, grant *SeedGrant, rep *Reply) (int, string) {
+	return h.replaceArchived(w, r, actor, credential, grant, rep, ReplaceBlankPath, func(swap func(*factory.State, []string) error) error {
 		return h.Factory.ReplaceBlank(func(blank *factory.State) error { return swap(blank, nil) })
 	})
 }
 
-func (h Server) replaceUnseeded(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply) (int, string) {
-	return h.replaceArchived(w, r, actor, credential, rep, ReplaceUnseededPath, func(swap func(*factory.State, []string) error) error {
+func (h Server) replaceUnseeded(w http.ResponseWriter, r *http.Request, actor, credential string, grant *SeedGrant, rep *Reply) (int, string) {
+	return h.replaceArchived(w, r, actor, credential, grant, rep, ReplaceUnseededPath, func(swap func(*factory.State, []string) error) error {
 		return h.Factory.ReplaceUnseeded(func(unseeded *factory.State, work factory.Unseeded) error {
 			return swap(unseeded, work.Blobs)
 		})
 	})
 }
 
-func (h Server) replaceArchived(w http.ResponseWriter, r *http.Request, actor, credential string, rep *Reply, prefix string,
+func (h Server) replaceArchived(w http.ResponseWriter, r *http.Request, actor, credential string, grant *SeedGrant, rep *Reply, prefix string,
 	replace func(swap func(archived *factory.State, kept []string) error) error) (int, string) {
 	if h.Blank == nil || h.Blank.Owner == nil || h.Blank.Publish == nil {
 		return http.StatusNotFound, "this hub does not accept a seed over its ledger"
 	}
-	if credential != KindPerson {
-		kind := credential
-		if kind == "" {
-			kind = "unknown"
-		}
-		return http.StatusForbidden, fmt.Sprintf("%v: it needs the owner's own sign-in, not a %s credential", ErrNotBoundOwner, kind)
+	if !grant.SeedsAsOwner(credential) {
+		return http.StatusForbidden, SeedCredentialRefusal(ErrNotBoundOwner, credential, grant)
 	}
 	owner, err := h.Blank.Owner()
 	if err != nil {
@@ -192,7 +189,11 @@ func (h Server) replaceArchived(w http.ResponseWriter, r *http.Request, actor, c
 		}
 		at := At(archived)
 		seeded := &factory.Factory{Dir: tmp}
-		if err := seeded.RecordSeeded(actor, factory.Seeded{Hub: at.Hub, Seq: at.Head.Seq, Hash: at.Head.Hash, Stories: archivedStories(archived)}); err != nil {
+		record := factory.Seeded{Hub: at.Hub, Seq: at.Head.Seq, Hash: at.Head.Hash, Stories: archivedStories(archived), Principal: actor, GrantKind: credential}
+		if grant != nil {
+			record.Host = grant.Host
+		}
+		if err := seeded.RecordSeeded(actor, record); err != nil {
 			return err
 		}
 		after, err := seeded.Snapshot()
