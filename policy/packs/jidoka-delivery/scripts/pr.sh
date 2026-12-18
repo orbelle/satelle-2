@@ -1,14 +1,4 @@
 #!/bin/sh
-# Keeps the story's pull request on GitHub as a record, never as a vote.
-# satelle serve runs it in the member checkout with SATELLE_PR_ACTION:
-#   open   after the approve gate passed: opens or updates the pull request
-#          for SATELLE_BRANCH with the approval record (SATELLE_PR_BODY) as
-#          its body and posts the SATELLE_STATUS_CONTEXT commit status
-#          (satelle/approval) on the exact approved revision SATELLE_SHA.
-#   close  after the release train landed the candidate SATELLE_CANDIDATE
-#          holding SATELLE_SHA: closes it as landed through that candidate.
-# It requests no review, and Satelle reads no review or comment posted on the
-# pull request. Replace the command if your host is not GitHub.
 set -eu
 case "${SATELLE_PR_ACTION:-}" in
 open)

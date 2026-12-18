@@ -86,6 +86,10 @@ func TestApprovalAC5AnUntraceableChangeOnMainAsksAPersonBeforeTheCandidateLands(
 	if err := x.f.Answer("op", req.ID, "approved", ""); err != nil {
 		t.Fatal(err)
 	}
+	s = x.state(x.f)
+	if got, want := factory.Reduce(s).TraceableMain("self"), s.TraceableMain("self"); got != outside || want != outside {
+		t.Fatalf("once a person accepted main, a reduced replica's traceable main %q and the full ledger's %q, want %q", got, want, outside)
+	}
 	x.sweep(tr)
 	s = x.state(x.f)
 	if it := s.Items[second]; !it.Done {

@@ -43,20 +43,21 @@ const DriverRole = "driver"
 
 // Train steps (TrainStep.Step).
 const (
-	StepSelect      = "select"  // the stories the candidate carries
-	StepMerged      = "merged"  // the candidate revision merged onto main
-	StepTested      = "tested"  // the station's check gate results on the candidate revision
-	StepExtract     = "extract" // one story leaves the candidate for its extract station
-	StepRebuild     = "rebuild" // the candidate returns to its merge station (main moved, revision lost)
-	StepLanded      = "landed"  // main is at (or contains) the candidate revision
-	StepRan         = "ran"     // a post-land station's command exited 0 after the landing
-	StepFailed      = "failed"  // a land attempt failed; counts a round, holds past the rounds
-	StepHold        = "hold"    // the candidate stops (interaction, infrastructure, not built)
-	StepWait        = "wait"    // the step cannot run yet; recorded once per cause
-	StepProbed      = "probed"  // one isolation probe's gate results on its rebuilt revision
-	StepStarved     = "starved" // an isolation probe waited past its gates' timeout for the slot
-	StepUntraceable = "untraceable"
+	StepSelect  = "select"  // the stories the candidate carries
+	StepMerged  = "merged"  // the candidate revision merged onto main
+	StepTested  = "tested"  // the station's check gate results on the candidate revision
+	StepExtract = "extract" // one story leaves the candidate for its extract station
+	StepRebuild = "rebuild" // the candidate returns to its merge station (main moved, revision lost)
+	StepLanded  = "landed"  // main is at (or contains) the candidate revision
+	StepRan     = "ran"     // a post-land station's command exited 0 after the landing
+	StepFailed  = "failed"  // a land attempt failed; counts a round, holds past the rounds
+	StepHold    = "hold"    // the candidate stops (interaction, infrastructure, not built)
+	StepWait    = "wait"    // the step cannot run yet; recorded once per cause
+	StepProbed  = "probed"  // one isolation probe's gate results on its rebuilt revision
+	StepStarved = "starved" // an isolation probe waited past its gates' timeout for the slot
 )
+
+const StepUntraceable = "untraceable"
 
 // TrainActions are the station actions the train performs.
 var TrainActions = []string{"select", "merge", "isolate", "land", "run"}
