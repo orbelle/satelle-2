@@ -82,10 +82,10 @@ func TestAssessAC8AGarbledApprovalRiskLineIsHighestAndTheVerdictStillParses(t *t
 }
 
 func TestAssessAC8ThePointerContractAsksForTheRiskLine(t *testing.T) {
-	if c := approvalContract(riskSkill); !strings.Contains(c, "RISK LEVEL REASON") || !strings.Contains(c, "normal, high") {
+	if c := approvalContract("approval", riskSkill); !strings.Contains(c, "RISK LEVEL REASON") || !strings.Contains(c, "normal, high") {
 		t.Fatalf("%s", c)
 	}
-	if approvalContract(kernel.SkillRisk{}) != verdictContract {
+	if approvalContract("judge", kernel.SkillRisk{}) != verdictContract {
 		t.Fatal("a skill without levels changed the contract")
 	}
 }

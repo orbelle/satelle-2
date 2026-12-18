@@ -34,6 +34,7 @@ type RiskVerdict struct {
 	Factors []RiskFactor `json:"factors,omitempty"`
 	Defect  string       `json:"defect,omitempty"`
 	Rank    int          `json:"rank,omitempty"`
+	Highest string       `json:"highest,omitempty"`
 }
 
 type Assessment struct {
@@ -327,8 +328,18 @@ func (s *State) approvalRecorded(id string, a Assessment) bool {
 	return false
 }
 
-func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckResult, refused bool) string {
+func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckResult, refused bool, forced string, rec *ApprovalRecord) string {
 	vote, r := approvalRisk(results)
+	if forced != "" && rec != nil {
+		r, vote = approvalVote(results)
+		risk := RiskVerdict{Level: forced, Defect: "process failure: " + failureText(rec.ProcessFailures)}
+		if v, _ := approvalRisk(results); v != nil && v.Risk != nil {
+			risk.Reason, risk.Factors = v.Risk.Reason, v.Risk.Factors
+		}
+		copied := *vote
+		copied.Risk = &risk
+		vote = &copied
+	}
 	if vote == nil {
 		return ""
 	}
@@ -351,6 +362,9 @@ func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckRe
 	if a.Defect != "" {
 		a.Failure = WorkflowFailure
 	}
+	if forced != "" {
+		a.Failure = ResumeProcess
+	}
 	for _, f := range r.Findings {
 		a.Findings = append(a.Findings, f.Text)
 	}
@@ -360,7 +374,7 @@ func (s *State) recordApprovalRisk(it *Item, flow kernel.Flow, results []CheckRe
 	return action
 }
 
-func (s *State) openRiskAndon(it *Item, flow kernel.Flow, revision, policy, approver string) error {
+func (s *State) openRiskAndon(it *Item, flow kernel.Flow, revision, policy, approver string, rec *ApprovalRecord) error {
 	level, _ := flow.Level(it.Assessed.Level)
 	pol, ok := s.Policy.Requests.Policies[level.Request]
 	if !ok || pol.Mode != "approval" {
@@ -372,6 +386,11 @@ func (s *State) openRiskAndon(it *Item, flow kernel.Flow, revision, policy, appr
 	}
 	question := fmt.Sprintf("Approve %s at revision %.12s, assessed %s at approval by %s?", it.ID, revision, it.Assessed.Level, approver)
 	why := fmt.Sprintf("workflow %s declares at_approval = \"andon\" for risk level %s", it.Workflow, it.Assessed.Level)
+	if rec != nil && len(rec.ProcessFailures) > 0 {
+		question = fmt.Sprintf("Approve %s at revision %.12s after a process failure (%s), rated %s by %s?", it.ID, revision,
+			failureText(rec.ProcessFailures), it.Assessed.Level, approver)
+		why = fmt.Sprintf("process failure: %s; the highest declared level %s applies, whose at_approval is andon", failureText(rec.ProcessFailures), it.Assessed.Level)
+	}
 	s.Items[id] = &Item{ID: id, Kind: RequestKind, Fields: map[string]string{"title": question}, Andon: &Andon{
 		Policy: level.Request, Mode: pol.Mode, Role: pol.Role, Kind: "approval", Question: question, Why: why,
 		Item: it.ID, Asker: "satelle", Status: "forwarded", Verdict: "forward", Screener: "unscreened", Unscreened: true,
@@ -390,6 +409,12 @@ func (s *State) openRiskAndon(it *Item, flow kernel.Flow, revision, policy, appr
 func (s *State) answerRiskAndon(actor string, req *Item, answer string) error {
 	a := req.Andon
 	it := s.Items[a.Item]
+	if a.Cause == FailureUntraceable {
+		if it == nil || !active(it) || it.Hold != nil || approvedAnswer(answer) {
+			return nil
+		}
+		return s.trainHold(it, ResumeProcess, TrainStep{Why: fmt.Sprintf("%s answered %s: %s", actor, req.ID, answer)})
+	}
 	if it == nil || !active(it) || it.Station != a.Station || it.Revision != a.Revision || it.Hold != nil {
 		return nil
 	}

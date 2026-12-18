@@ -913,11 +913,25 @@ checks on the clean revision. **The pr station rebases** the branch onto the mem
 rebase), records that as the base, reruns the checks on the new revision and opens or updates the story's pull
 request with the pack's pr command; a conflict returns the item to code with the conflict output and counts no
 round. At approval a judge and a reviewer agent of another family than the author's see base..revision on a current
-base; the approval binds the exact revision and is posted to the pull request under the reviewer agent's own forge
-identity, which branch protection counts. A new commit invalidates it. Any rejection returns the item to code
-(rework) with findings, within rounds. Approval is not landing: story pull requests land only through a release
-candidate (14), merged by the landing step, never by a person. For a member whose landing is forge-pr (25) the driver
-opens and updates the story's pull request itself and the land station completes it with the forge's merge.
+base. **The approval is the approve gate's ledger record, and the pull request is a record of it, never the deciding
+vote.** An approving verdict is APPROVED followed by one line per frozen criterion in order, each naming its evidence (a
+gate result of the presented revision, a test, or a FILE:LINE within base..revision), after the RISK line a skill with
+levels asks for; a verdict missing a criterion or citing evidence that does not exist is invalid and asked again. The
+kernel records approval.recorded binding the exact revision: each criterion's evidence, the level and its action, the
+approver's agent and family, and workflow_followed, every gate the workflow declares on the stations since the item's
+last worktree station with its result for the presented revision (before a rebase station, for the revision it merged
+from). A process failure (a gate on that path missing, stale for another revision, policy or gate digest, or failed in
+enforce mode; a station skipped by a command; a missing or garbled RISK line; on the train, commits on main that no
+recorded landing produced) sets the highest declared level, whose approval action applies (an Andon request, 15, scoped
+to the item and the exact revision); a policy with no [risk.levels] refuses the approval and holds the item naming the
+cause. Otherwise the agent's approval advances the item with no person asked. A new commit invalidates the approval
+and any answer given for it. When the member declares a pr command the driver opens or updates the story's pull
+request with the approval record as its body and posts a satelle/approval commit status on the exact revision,
+requesting no forge review; once the release train lands the candidate holding that revision it closes the pull
+request as landed through that candidate. No gate result, level or landing reads a review or comment a person posted
+on it. Any rejection returns the item to code (rework) with findings, within rounds. Approval is not landing: story
+pull requests land only through a release candidate (14), merged by the landing step, never by a person. For a member
+whose landing is forge-pr (25) the land station completes the candidate with the forge's merge.
 
 Each item with a worktree station owns one worktree and branch, so many run at once within max_parallel; leases are
 per item, so a hold never blocks another item. doctor --fix removes worktrees of done or cancelled items.

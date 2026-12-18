@@ -16,42 +16,43 @@ import (
 var ErrNoItem = errors.New("no such item in the ledger")
 
 type Item struct {
-	ID            string               `json:"id"`
-	Kind          string               `json:"kind"`
-	Title         string               `json:"title"`
-	Member        string               `json:"member"`
-	Origin        string               `json:"origin,omitempty"`
-	Workflow      string               `json:"workflow"`
-	Version       int                  `json:"version,omitempty"`
-	State         string               `json:"state"`
-	Station       string               `json:"station"`
-	Route         []string             `json:"route"`
-	Intent        string               `json:"intent,omitempty"`
-	Body          string               `json:"body,omitempty"`
-	Category      string               `json:"category,omitempty"`
-	Tags          []string             `json:"tags,omitempty"`
-	Risk          string               `json:"risk,omitempty"`
-	Criteria      []factory.Criterion  `json:"criteria,omitempty"`
-	Revision      string               `json:"revision,omitempty"`
-	Branch        string               `json:"branch,omitempty"`
-	Pushed        string               `json:"pushed,omitempty"`
-	Lease         *ItemLease           `json:"lease,omitempty"`
-	Waiting       string               `json:"waiting,omitempty"`
-	Waits         []Wait               `json:"waits,omitempty"`
-	Pending       *Pending             `json:"pending_apply,omitempty"`
-	Hold          *ItemHold            `json:"hold"`
-	Gates         []ItemGate           `json:"gates"`
-	Presentations []Presentation       `json:"presentations"`
-	Unpresented   []ItemGate           `json:"unpresented"`
-	Requests      []ItemRequest        `json:"requests"`
-	Evidence      []ItemEvidence       `json:"evidence"`
-	CarriedBy     string               `json:"carried_by,omitempty"`
-	Candidate     *ItemCandidate       `json:"candidate,omitempty"`
-	Request       *ItemRequest         `json:"request,omitempty"`
-	Assessed      []factory.Assessment `json:"assessments,omitempty"`
-	Held          string               `json:"held,omitempty"`
-	Digest        string               `json:"digest,omitempty"`
-	V1            *V1History           `json:"v1,omitempty"`
+	ID            string                   `json:"id"`
+	Kind          string                   `json:"kind"`
+	Title         string                   `json:"title"`
+	Member        string                   `json:"member"`
+	Origin        string                   `json:"origin,omitempty"`
+	Workflow      string                   `json:"workflow"`
+	Version       int                      `json:"version,omitempty"`
+	State         string                   `json:"state"`
+	Station       string                   `json:"station"`
+	Route         []string                 `json:"route"`
+	Intent        string                   `json:"intent,omitempty"`
+	Body          string                   `json:"body,omitempty"`
+	Category      string                   `json:"category,omitempty"`
+	Tags          []string                 `json:"tags,omitempty"`
+	Risk          string                   `json:"risk,omitempty"`
+	Criteria      []factory.Criterion      `json:"criteria,omitempty"`
+	Revision      string                   `json:"revision,omitempty"`
+	Branch        string                   `json:"branch,omitempty"`
+	Pushed        string                   `json:"pushed,omitempty"`
+	Lease         *ItemLease               `json:"lease,omitempty"`
+	Waiting       string                   `json:"waiting,omitempty"`
+	Waits         []Wait                   `json:"waits,omitempty"`
+	Pending       *Pending                 `json:"pending_apply,omitempty"`
+	Hold          *ItemHold                `json:"hold"`
+	Gates         []ItemGate               `json:"gates"`
+	Presentations []Presentation           `json:"presentations"`
+	Unpresented   []ItemGate               `json:"unpresented"`
+	Requests      []ItemRequest            `json:"requests"`
+	Evidence      []ItemEvidence           `json:"evidence"`
+	CarriedBy     string                   `json:"carried_by,omitempty"`
+	Candidate     *ItemCandidate           `json:"candidate,omitempty"`
+	Request       *ItemRequest             `json:"request,omitempty"`
+	Assessed      []factory.Assessment     `json:"assessments,omitempty"`
+	Approvals     []factory.ApprovalRecord `json:"approvals,omitempty"`
+	Held          string                   `json:"held,omitempty"`
+	Digest        string                   `json:"digest,omitempty"`
+	V1            *V1History               `json:"v1,omitempty"`
 }
 
 type V1History struct {
@@ -351,6 +352,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	}
 	v.Requests = RequestsOn(s, it.ID)
 	v.Assessed = s.Assessments(it.ID)
+	v.Approvals = s.Approvals(it.ID)
 	if it.Train != nil {
 		v.Candidate = candidateOf(s, it, now, blob)
 	}

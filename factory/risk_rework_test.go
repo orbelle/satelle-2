@@ -91,7 +91,7 @@ func TestRiskAC8TheHighestPanelVoteDecidesTheApprovalLevel(t *testing.T) {
 				{Agent: "gemini", Family: "google", Session: "s1", Result: "pass", Risk: &RiskVerdict{Level: "high", Reason: "kernel", Rank: 1}},
 				{Agent: "grok", Family: "xai", Session: "s2", Result: "pass", Risk: &RiskVerdict{Level: "normal", Reason: "fine", Rank: 0}},
 			}}}
-		if action := s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, false); action != ActionAndon {
+		if action := s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, false, "", nil); action != ActionAndon {
 			t.Fatalf("a later lower vote overrode the higher one: %q", action)
 		}
 		return nil
@@ -116,7 +116,7 @@ func TestRiskAC9ASiblingRejectionRecordsTheApprovalAsRejected(t *testing.T) {
 		it.Station = "review"
 		results := []CheckResult{{Gate: "approve", Kind: "approval", Result: "pass", Policy: s.Policy.Revision, Revision: "33",
 			Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Session: "s1", Result: "pass", Risk: &RiskVerdict{Level: "high", Reason: "kernel", Rank: 1}}}}}
-		if action := s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, true); action != ActionRejected {
+		if action := s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, true, "", nil); action != ActionRejected {
 			t.Fatalf("action %q while a sibling gate refused", action)
 		}
 		return nil
@@ -142,7 +142,7 @@ func TestRiskAC11AReusedApprovalVoteIsRecordedOnce(t *testing.T) {
 			it.Station = "review"
 			results := []CheckResult{{Gate: "approve", Kind: "approval", Result: "pass", Policy: s.Policy.Revision, Revision: "44",
 				Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Session: "s1", Result: "pass", Reused: true, Risk: &RiskVerdict{Level: "normal", Reason: "ok"}}}}}
-			s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, false)
+			s.recordApprovalRisk(it, s.Policy.Workflows[it.Workflow], results, false, "", nil)
 			return nil
 		}); err != nil {
 			t.Fatal(err)

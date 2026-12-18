@@ -661,6 +661,10 @@ func (x *step) run() (bool, error) {
 	x.t.mu.Lock()
 	delete(x.t.waited, x.it.ID)
 	x.t.mu.Unlock()
+	if w := x.it.CheckWait; w != nil && w.Gate == "andon" {
+		x.t.logf("%s: waits at %s on request %s", x.it.ID, x.it.Station, w.Cause)
+		return false, nil
+	}
 	if x.st.Action != "select" && x.st.Action != "" || len(x.st.Gates) > 0 {
 		checkout, root, err := trainPlace(x.t.Control, x.it.Member)
 		if err != nil {
@@ -836,6 +840,16 @@ func (x *step) merge() (bool, error) {
 	if err != nil {
 		return x.wait("fetch", fmt.Sprintf("the member main %s cannot be fetched from %s: %v", x.main, x.t.remote(), err))
 	}
+	if baseline := x.s.TraceableMain(x.it.Member); baseline != "" && baseline != base {
+		commits, err := x.untraceable(baseline, base)
+		if err != nil {
+			return x.wait("trace", fmt.Sprintf("the commits on %s since the last recorded landing %s cannot be listed: %v", x.main, short(baseline), err))
+		}
+		if len(commits) > 0 {
+			x.t.logf("%s: main %s holds %d commit(s) no recorded landing produced", x.it.ID, short(base), len(commits))
+			return true, x.record(factory.TrainStep{Step: factory.StepUntraceable, Base: base, Revision: baseline, Commits: commits})
+		}
+	}
 	dir := filepath.Join(x.root, x.it.ID)
 	rev, bad, why, conflict, err := x.build(dir, base, t.Stories, t.Revisions)
 	switch {
@@ -865,6 +879,17 @@ func (x *step) merge() (bool, error) {
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
+}
+
+func (x *step) untraceable(baseline, main string) ([]string, error) {
+	if !gitx.HasCommit(x.checkout, baseline) {
+		return nil, fmt.Errorf("the last recorded landing %s is not in %s", short(baseline), x.checkout)
+	}
+	out, err := gitx.Run(x.checkout, "rev-list", "--reverse", main, "^"+baseline)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(out, "\n"), nil
 }
 
 // gates runs the station's check gates on revision (built on base). They
@@ -1330,6 +1355,7 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	if err := x.record(factory.TrainStep{Step: factory.StepLanded, Revision: t.Revision, Repaired: repaired, Why: why, Evidence: blob}); err != nil {
 		return false, err
 	}
+	x.closePullRequests(tip)
 	return true, nil
 }
 

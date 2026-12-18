@@ -479,3 +479,32 @@ var (
 	reject     = intake.Reject
 	citedOnly  = intake.CitedOnly
 )
+
+func CheckDigests(p *policy.Policy, it *factory.Item, flow kernel.Flow, stations []string) map[string]string {
+	out := map[string]string{}
+	for _, station := range stations {
+		for _, name := range flow.Stations[station].Gates {
+			g := p.Gates[name]
+			if g.Kind != "check" {
+				continue
+			}
+			c := check{name: name, definition: g}
+			if g.Shape {
+				if shape, ok := p.Shapes[it.Kind]; ok {
+					c.shape = &shape
+				}
+			}
+			switch g.Builtin {
+			case "scope":
+				c.scope = writerScope(flow, station)
+			case "":
+				c.command = p.Members[it.Member].Commands[g.Command]
+				if g.Rerun != "" {
+					c.rerunCommand = p.Members[it.Member].Commands[g.Rerun]
+				}
+			}
+			out[station+"/"+name] = c.digest()
+		}
+	}
+	return out
+}

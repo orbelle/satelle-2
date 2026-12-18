@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -179,7 +180,7 @@ func splitApprovalRisk(raw []byte, sr kernel.SkillRisk) ([]byte, *factory.RiskVe
 	if !sr.Declares() {
 		return raw, nil
 	}
-	v := &factory.RiskVerdict{Level: sr.Highest(), Rank: sr.Rank(sr.Highest())}
+	v := &factory.RiskVerdict{Level: sr.Highest(), Rank: sr.Rank(sr.Highest()), Highest: sr.Highest()}
 	text := strings.TrimLeft(strings.ReplaceAll(string(raw), "\r\n", "\n"), " \t\n")
 	first, rest, _ := strings.Cut(text, "\n")
 	first = strings.TrimSpace(first)
@@ -204,13 +205,21 @@ func splitApprovalRisk(raw []byte, sr kernel.SkillRisk) ([]byte, *factory.RiskVe
 	return []byte(rest), v
 }
 
-func approvalContract(sr kernel.SkillRisk) string {
-	if !sr.Declares() {
+func approvalContract(kind string, sr kernel.SkillRisk) string {
+	approved := "exactly APPROVED alone"
+	if kind == "approval" {
+		approved = "APPROVED followed by one line per frozen criterion in order (AC1 EVIDENCE TEXT)"
+	}
+	if !sr.Declares() && kind != "approval" {
 		return verdictContract
 	}
+	if !sr.Declares() {
+		return "Print only the verdict in the format that file defines: " + approved + ", or CHANGES_REQUESTED " +
+			"followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). Print nothing else, no Markdown or commentary, and write no verdict file."
+	}
 	return fmt.Sprintf("Print only the verdict in the format that file defines: first one line RISK LEVEL REASON, LEVEL one of %s, "+
-		"then exactly APPROVED alone, or CHANGES_REQUESTED followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). "+
-		"Print nothing else, no Markdown or commentary, and write no verdict file.", strings.Join(sr.Levels, ", "))
+		"then %s, or CHANGES_REQUESTED followed by one line per finding (ID FILE:LINE AC1,AC2 SCOPE TEXT). "+
+		"Print nothing else, no Markdown or commentary, and write no verdict file.", strings.Join(sr.Levels, ", "), approved)
 }
 
 func approvalRiskInstructions(sr kernel.SkillRisk) string {
@@ -219,4 +228,56 @@ func approvalRiskInstructions(sr kernel.SkillRisk) string {
 	}
 	return fmt.Sprintf("Begin the reply with one line RISK LEVEL REASON, LEVEL one of %s (ascending): the risk of this revision as the evidence shows it, "+
 		"where a risky change that the workflow tested and validated in depth is not high. Then the verdict on the following lines.\n", strings.Join(sr.Levels, ", "))
+}
+
+const approvalInstructions = `As the approver, approve only with APPROVED followed by one line per frozen criterion, in order:
+AC1 EVIDENCE TEXT
+EVIDENCE names what shows the criterion met: gate:NAME (a gate result of this revision), test:NAME (a test in this revision) or FILE:LINE (a line within the diff base..revision).
+`
+
+var evidenceLine = regexp.MustCompile(`^(AC[0-9]+) (\S+)(?: (\S.*))?$`)
+
+type evidenceCheck func(ref string) error
+
+func parseApproval(raw []byte, rubric []string, item *factory.Item, check evidenceCheck) ([]factory.Finding, []factory.CriterionEvidence, error) {
+	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return nil, nil, errors.New("invalid verdict encoding")
+	}
+	text := strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	head, body, _ := strings.Cut(text, "\n")
+	if head != "APPROVED" {
+		findings, err := parseVerdict(raw, rubric)
+		return findings, nil, err
+	}
+	var lines []string
+	if body != "" {
+		lines = strings.Split(body, "\n")
+	}
+	if len(lines) != len(item.Criteria) {
+		return nil, nil, fmt.Errorf("an approval needs one evidence line per frozen criterion (%d), got %d", len(item.Criteria), len(lines))
+	}
+	evidence := make([]factory.CriterionEvidence, 0, len(lines))
+	for i, line := range lines {
+		m := evidenceLine.FindStringSubmatch(line)
+		if m == nil || m[1] != item.Criteria[i].ID {
+			return nil, nil, fmt.Errorf("evidence line %d must begin with %s", i+1, item.Criteria[i].ID)
+		}
+		if err := check(m[2]); err != nil {
+			return nil, nil, fmt.Errorf("%s cites %s: %w", m[1], m[2], err)
+		}
+		evidence = append(evidence, factory.CriterionEvidence{ID: m[1], Evidence: strings.TrimSpace(m[2] + " " + m[3])})
+	}
+	return nil, evidence, nil
+}
+
+func splitLocation(ref string) (string, int, bool) {
+	i := strings.LastIndexByte(ref, ':')
+	if i <= 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(ref[i+1:])
+	if err != nil || n < 1 {
+		return "", 0, false
+	}
+	return ref[:i], n, true
 }

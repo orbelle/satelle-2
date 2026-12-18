@@ -77,6 +77,7 @@ type review struct {
 	skill    string
 	rubric   []string
 	risk     kernel.SkillRisk
+	checks   []factory.CheckResult
 	timeout  time.Duration
 	result   factory.CheckResult
 	parts    kernel.Start
@@ -197,6 +198,12 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 			results, checked = append(results, checked[0]), checked[1:]
 		} else {
 			results, reviews = append(results, reviews[0].result), reviews[1:]
+		}
+	}
+	digests := gate.CheckDigests(p, it, flow, factory.Route(flow))
+	for i := range results {
+		if results[i].Kind == "approval" {
+			results[i].Digests = digests
 		}
 	}
 	if err := f.RecordReviews(s, id, results); err != nil {

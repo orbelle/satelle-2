@@ -53,7 +53,8 @@ type CheckResult struct {
 	Members map[string]string `json:"members,omitempty"`
 	// Slots is, on a queue wait, the resource the check waited on and how
 	// many of its slots were busy when it gave up.
-	Slots *Slots `json:"slots,omitempty"`
+	Slots   *Slots            `json:"slots,omitempty"`
+	Digests map[string]string `json:"digests,omitempty"`
 }
 
 // Slots names a check resource and how many of its slots are busy.
@@ -334,8 +335,21 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			it.Git.Presented = nil
 		}
 		action := ""
+		var rec *ApprovalRecord
+		failed := false
+		if reviews && len(enforced) == 0 {
+			rec, failed = s.approvalFailures(it, flow, results)
+		}
+		if failed && len(flow.Risk.Levels) == 0 {
+			s.refuseApproval(it, st, rec)
+			return nil
+		}
 		if reviews {
-			action = s.recordApprovalRisk(it, flow, results, len(enforced) > 0)
+			forced := ""
+			if failed {
+				forced = highestLevel(flow, results)
+			}
+			action = s.recordApprovalRisk(it, flow, results, len(enforced) > 0, forced, rec)
 		}
 		if len(enforced) > 0 {
 			enforced = withDeferred(enforced, results, resultEvents, returns(st, rejected && !exhausted, round))
@@ -346,8 +360,14 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			it.Revision = first.Revision
 			it.ApprovedBy = approver
 		}
+		if rec != nil {
+			if it.Assessed != nil && it.Assessed.Moment == kernel.MomentApproval {
+				rec.Level, rec.Action = it.Assessed.Level, it.Assessed.Action
+			}
+			s.recordApproval(it, rec)
+		}
 		if action == ActionAndon && approver != "" {
-			return s.openRiskAndon(it, flow, first.Revision, first.Policy, approver)
+			return s.openRiskAndon(it, flow, first.Revision, first.Policy, approver, rec)
 		}
 		// A check station downstream of the tree checked the recorded tip
 		// under the applied policy. When the last presentation was made

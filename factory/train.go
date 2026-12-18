@@ -43,18 +43,19 @@ const DriverRole = "driver"
 
 // Train steps (TrainStep.Step).
 const (
-	StepSelect  = "select"  // the stories the candidate carries
-	StepMerged  = "merged"  // the candidate revision merged onto main
-	StepTested  = "tested"  // the station's check gate results on the candidate revision
-	StepExtract = "extract" // one story leaves the candidate for its extract station
-	StepRebuild = "rebuild" // the candidate returns to its merge station (main moved, revision lost)
-	StepLanded  = "landed"  // main is at (or contains) the candidate revision
-	StepRan     = "ran"     // a post-land station's command exited 0 after the landing
-	StepFailed  = "failed"  // a land attempt failed; counts a round, holds past the rounds
-	StepHold    = "hold"    // the candidate stops (interaction, infrastructure, not built)
-	StepWait    = "wait"    // the step cannot run yet; recorded once per cause
-	StepProbed  = "probed"  // one isolation probe's gate results on its rebuilt revision
-	StepStarved = "starved" // an isolation probe waited past its gates' timeout for the slot
+	StepSelect      = "select"  // the stories the candidate carries
+	StepMerged      = "merged"  // the candidate revision merged onto main
+	StepTested      = "tested"  // the station's check gate results on the candidate revision
+	StepExtract     = "extract" // one story leaves the candidate for its extract station
+	StepRebuild     = "rebuild" // the candidate returns to its merge station (main moved, revision lost)
+	StepLanded      = "landed"  // main is at (or contains) the candidate revision
+	StepRan         = "ran"     // a post-land station's command exited 0 after the landing
+	StepFailed      = "failed"  // a land attempt failed; counts a round, holds past the rounds
+	StepHold        = "hold"    // the candidate stops (interaction, infrastructure, not built)
+	StepWait        = "wait"    // the step cannot run yet; recorded once per cause
+	StepProbed      = "probed"  // one isolation probe's gate results on its rebuilt revision
+	StepStarved     = "starved" // an isolation probe waited past its gates' timeout for the slot
+	StepUntraceable = "untraceable"
 )
 
 // TrainActions are the station actions the train performs.
@@ -206,7 +207,8 @@ type TrainStep struct {
 	// stories and revision it built and what its gates said.
 	Probe *TrainProbe `json:"probe,omitempty"`
 	// Holder names who holds the gate slot a starved probe waits for.
-	Holder string `json:"holder,omitempty"`
+	Holder  string   `json:"holder,omitempty"`
+	Commits []string `json:"commits,omitempty"`
 }
 
 // IsTrain reports whether flow is a train: its start station
@@ -696,6 +698,8 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		}
 		record(map[string]any{"revision": t.Revision, "stories": t.Stories})
 		return s.trainHold(it, step.Cause, step)
+	case StepUntraceable:
+		return s.trainUntraceable(it, st, step, record)
 	case StepWait:
 		if step.Cause == "" {
 			return errors.New("a wait names its cause")

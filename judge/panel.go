@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -194,6 +196,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	if err := gate.VerifyReviewWiring(ctx, x.control, r.Policy, repo, r.Revision); err != nil {
 		return x.wait(r, "launch", err)
 	}
+	review.checks = checks
 	input, err := x.inputs(ctx, repo, review, previous, checks)
 	if err != nil {
 		return x.wait(r, "launch", err)
@@ -364,7 +367,11 @@ const verdictContract = "Print only the verdict in the format that file defines:
 func (x *suite) prompt(session, agent, input string, r *review, retry int) (prompt, contextText string, start kernel.Start) {
 	a := x.p.Agents[agent]
 	contextText = fmt.Sprintf("Session %s agent %s family %s launcher %q\n%s", session, agent, a.Family, a.Launch, input)
-	prompt = instructions + approvalRiskInstructions(r.risk) + "Return the verdict on stdout only. Do not write any verdict file.\n"
+	prompt = instructions + approvalRiskInstructions(r.risk)
+	if r.def.Kind == "approval" {
+		prompt += approvalInstructions
+	}
+	prompt += "Return the verdict on stdout only. Do not write any verdict file.\n"
 	if retry > 0 {
 		prompt += "The previous reply was malformed. Follow the exact verdict format.\n"
 	}
@@ -426,7 +433,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		// A prompt file goes beside the read-only checkout, in the private
 		// directory gate.Detached removes, never into the reviewed tree.
 		s := Session{Name: v.Session, Agent: agent, Dir: dir, Launch: slices.Clone(a.Launch), Prompt: prompt,
-			PromptDir: filepath.Dir(dir), Contract: approvalContract(r.risk), MaxArgBytes: a.ArgLimit().Bytes}
+			PromptDir: filepath.Dir(dir), Contract: approvalContract(r.def.Kind, r.risk), MaxArgBytes: a.ArgLimit().Bytes}
 		if a.Harness == "claude" {
 			settings, err := hook.ReviewSettings(x.p, x.p.Members["self"].Origin)
 			if err != nil {
@@ -476,11 +483,18 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		if r.def.Kind == "approval" {
 			body, risk = splitApprovalRisk(raw, r.risk)
 		}
-		findings, parseErr := parseVerdict(body, r.rubric)
+		var findings []factory.Finding
+		var evidence []factory.CriterionEvidence
+		var parseErr error
+		if r.def.Kind == "approval" {
+			findings, evidence, parseErr = parseApproval(body, r.rubric, x.item, x.evidence(repo, r))
+		} else {
+			findings, parseErr = parseVerdict(body, r.rubric)
+		}
 		if parseErr != nil || !validCitations(x.item, findings) {
 			v.Cause = "verdict"
 		} else {
-			v.Result, v.Findings, v.Risk = "pass", findings, risk
+			v.Result, v.Findings, v.Risk, v.Evidence = "pass", findings, risk, evidence
 			if len(findings) > 0 {
 				v.Result = "reject"
 			}
@@ -504,4 +518,69 @@ func quota(raw []byte) (cause, reset string) {
 		return cause, reset
 	}
 	return kernel.CauseQuota, ""
+}
+
+func (x *suite) evidence(repo string, r *review) evidenceCheck {
+	var changed map[string]bool
+	return func(ref string) error {
+		kind, name, _ := strings.Cut(ref, ":")
+		switch kind {
+		case "gate":
+			if x.gateResultOn(name, r) {
+				return nil
+			}
+			return fmt.Errorf("no result of gate %q on revision %.12s", name, r.result.Revision)
+		case "test":
+			if name == "" {
+				return errors.New("no test named")
+			}
+			if out, err := gitx.Run(repo, "grep", "-l", "-w", "-F", "-e", name, r.result.Revision, "--"); err != nil || out == "" {
+				return fmt.Errorf("no test %q in revision %.12s", name, r.result.Revision)
+			}
+			return nil
+		}
+		file, line, ok := splitLocation(ref)
+		if !ok || path.IsAbs(file) || path.Clean(file) != file || strings.HasPrefix(file, "../") {
+			return errors.New("evidence is gate:NAME, test:NAME or FILE:LINE")
+		}
+		if changed == nil {
+			changed = map[string]bool{}
+			out, err := gitx.Run(repo, "diff", "--name-only", "--no-renames", r.result.Base, r.result.Revision, "--")
+			if err != nil {
+				return err
+			}
+			for f := range strings.SplitSeq(out, "\n") {
+				changed[f] = true
+			}
+		}
+		if !changed[file] {
+			return fmt.Errorf("%s is not changed within %.12s..%.12s", file, r.result.Base, r.result.Revision)
+		}
+		body, err := gitx.Run(repo, "show", r.result.Revision+":"+file)
+		if err != nil || strings.Count(body, "\n")+1 < line {
+			return fmt.Errorf("%s has no line %d at %.12s", file, line, r.result.Revision)
+		}
+		return nil
+	}
+}
+
+func (x *suite) gateResultOn(name string, r *review) bool {
+	for _, c := range r.checks {
+		if c.Gate == name && c.Revision == r.result.Revision {
+			return true
+		}
+	}
+	if slices.Contains(x.p.Workflows[x.item.Workflow].Stations[x.item.Station].Gates, name) {
+		return true
+	}
+	for _, e := range x.state.ItemEvents(x.item.ID) {
+		if e.Operation != factory.OpGateResult {
+			continue
+		}
+		var past factory.CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &past) == nil && past.Gate == name && past.Revision == r.result.Revision {
+			return true
+		}
+	}
+	return false
 }
