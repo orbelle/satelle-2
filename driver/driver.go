@@ -40,6 +40,7 @@ import (
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -150,6 +151,10 @@ type Driver struct {
 	lastEpoch  uint64
 	standing   string
 	trimmed    time.Time
+	outage     *outage
+	revoked    error
+	stranded   map[string]uint64
+	held       map[string]heldResults
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -203,6 +208,9 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 	}
 	for {
 		err := d.Sweep(run)
+		if errors.Is(err, ErrRevoked) {
+			return err
+		}
 		if err != nil && run.Err() == nil {
 			d.logf("sweep: %v", err)
 		}
@@ -388,7 +396,8 @@ func (d *Driver) reviewingNow(id string) bool {
 func (d *Driver) checkingNow(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.checking[id]
+	_, held := d.held[id]
+	return d.checking[id] || held
 }
 
 func (d *Driver) nudge() {
@@ -457,7 +466,18 @@ func (d *Driver) id() string {
 // judge station, an agent station to dispatch, or a station the driver
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
+	err := d.sweep(ctx)
+	if revoked := d.revocation(); revoked != nil {
+		return revoked
+	}
+	return err
+}
+
+func (d *Driver) sweep(ctx context.Context) error {
 	ctx = gate.WithSlotDir(ctx, d.SlotDir)
+	if ok, err := d.reachable(ctx); !ok {
+		return err
+	}
 	f := d.Factory
 	s, err := f.Snapshot()
 	if err != nil {
@@ -475,6 +495,10 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)
 	primary := d.lead(s)
+	if d.offline() || d.revocation() != nil {
+		return nil
+	}
+	d.settleOutage()
 	if primary {
 		d.dropFinishedStoryFiles(s)
 		defer d.train(ctx)
@@ -493,6 +517,8 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 		held, err := d.primaryLedger().Lapse(it.ID, l.Epoch, factory.LapseExpired, redispatch, map[string]any{"until": l.Until})
 		switch {
+		case d.noteHub(err):
+			return nil
 		case d.fencedOut(err):
 			primary = false
 		case err != nil:
@@ -574,6 +600,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			return ctx.Err()
 		}
 		primary = primary && d.Primary()
+		if d.offline() || d.revocation() != nil {
+			return nil
+		}
 		if d.drainingNow() {
 			return nil // drained mid-sweep: no item after this point is started
 		}
@@ -836,7 +865,7 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
-	l := d.primaryLedger()
+	l := &holdingLedger{Ledger: d.primaryLedger(), d: d, station: it.Station}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -863,6 +892,18 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 func (d *Driver) runChecks(ctx context.Context, l Ledger, it *factory.Item, expect gate.Expect) {
 	results, err := gate.RunExpect(ctx, l, d.Control, it.ID, expect)
 	if err != nil {
+		if errors.Is(err, errHeld) {
+			d.logf("%s: gate results at %s held: the hub did not answer their record; they are sent when it answers", it.ID, it.Station)
+			return
+		}
+		if hub.Revoked(err) && d.noteHub(err) {
+			d.logf("%s: gate results at %s discarded: the hub refused them with 403", it.ID, it.Station)
+			return
+		}
+		if hub.Unreachable(err) && d.noteHub(err) {
+			d.logf("%s: checks at %s not run: the hub did not answer; the next sweep after it answers runs them", it.ID, it.Station)
+			return
+		}
 		if d.fencedOut(err) {
 			d.logf("%s: gate results at %s discarded: refused as fenced; the primary runs them again on the same revision", it.ID, it.Station)
 			return
@@ -1156,6 +1197,7 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 		return false
 	}
 	if err != nil {
+		d.noteHub(err)
 		d.logf("%s: claim for %s: %v", it.ID, sel.Chosen, err)
 		return false
 	}
@@ -1189,9 +1231,10 @@ func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.La
 // and the session, until stopped; gone is closed when a renewal is refused
 // (the lease expired, was settled by someone else, or ended by satelle done).
 type keeper struct {
-	gone chan struct{}
-	quit chan struct{}
-	once sync.Once
+	gone    chan struct{}
+	quit    chan struct{}
+	expired chan struct{}
+	once    sync.Once
 	// The lease it renews: its holder, item and epoch.
 	principal, id string
 	epoch         uint64
@@ -1215,12 +1258,15 @@ func (d *Driver) keep(ctx context.Context, principal, id string, epoch uint64) *
 // keeping is keep; with now the first renewal is made at once (an adopted
 // session's lease, renewed as soon as it is adopted), not a tick later.
 func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64, now bool) *keeper {
-	k := &keeper{gone: make(chan struct{}), quit: make(chan struct{}), principal: principal, id: id, epoch: epoch}
+	k := &keeper{gone: make(chan struct{}), quit: make(chan struct{}), expired: make(chan struct{}), principal: principal, id: id, epoch: epoch}
+	until := d.cachedUntil(id, epoch)
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
 		t := time.NewTicker(d.tick())
 		defer t.Stop()
+		expiry := time.NewTimer(d.untilIn(until))
+		defer expiry.Stop()
 		for first := now; ; first = false {
 			if !first {
 				select {
@@ -1229,21 +1275,47 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 				case <-k.quit:
 					return
 				case <-t.C:
+				case <-expiry.C:
 				}
 			}
 			renewed, err := d.Factory.Renew(principal, id, epoch)
 			switch {
 			case err == nil:
-				_ = worktree.Update(d.runtime(), id, epoch, func(l *worktree.Lease) { l.Until = renewed.Lease.Until })
+				until = renewed.Lease.Until
+				expiry.Reset(d.untilIn(until))
+				_ = worktree.Update(d.runtime(), id, epoch, func(l *worktree.Lease) { l.Until = until })
 			case errors.Is(err, factory.ErrFenced):
 				close(k.gone)
 				return
+			case hub.Unreachable(err) && until > 0 && d.Factory.Now().UnixMilli() >= until:
+				close(k.expired)
+				return
+			case hub.Unreachable(err):
+				d.noteHub(err)
+				expiry.Reset(d.untilIn(until))
+				d.logf("%s: renewal of epoch %d: the hub did not answer; the session runs on until its cached lease expiry %s", id, epoch, time.UnixMilli(until).UTC().Format(time.RFC3339))
 			default:
+				d.noteHub(err)
 				d.logf("%s: renewal of epoch %d failed: %v", id, epoch, err)
 			}
 		}
 	}()
 	return k
+}
+
+func (d *Driver) cachedUntil(id string, epoch uint64) int64 {
+	s, err := d.Factory.Snapshot()
+	if err != nil || s.Items[id] == nil || s.Items[id].Lease == nil || s.Items[id].Lease.Epoch != epoch {
+		return 0
+	}
+	return s.Items[id].Lease.Until
+}
+
+func (d *Driver) untilIn(until int64) time.Duration {
+	if until == 0 {
+		return time.Hour
+	}
+	return max(time.Millisecond, time.Duration(until-d.Factory.Now().UnixMilli())*time.Millisecond)
 }
 
 // handover renews a supervised session's lease once as the driver stops
@@ -1563,6 +1635,9 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 			stopped(st, "exited", proc.err)
 			return
+		case <-k.expired:
+			d.offlineExpiry(ctx, proc, k, lf, name)
+			return
 		case <-gone:
 			gone = nil
 			switch d.fate(id, epoch) {
@@ -1619,6 +1694,14 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 		}
 	}
+}
+
+func (d *Driver) offlineExpiry(ctx context.Context, proc *process, k *keeper, lf worktree.Lease, name string) {
+	k.stop()
+	st := proc.terminate(ctx)
+	d.strand(lf.Item, lf.Epoch)
+	d.logf("%s: lease epoch %d reached its cached expiry while the hub is unreachable; stopped session %s through its launcher (%s) and kept its worktree %s until the hub answers",
+		lf.Item, lf.Epoch, name, st, lf.Worktree)
 }
 
 // memberPlace is where member's checkout and worktree root are on this

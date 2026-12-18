@@ -31,7 +31,7 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 		name = s.Policy.Name
 	}
 	b := Brief{Factory: name, Policy: pol, Control: control, Item: it, Station: it.Station, Risk: st.Risk,
-		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures}
+		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures, Orphans: orphansOf(s, it.ID)}
 	if b.Situation == Resume && epoch >= 2 {
 		b.LogTail = logTail(filepath.Join(control, ".satelle", "runtime", "logs", fmt.Sprintf("%s-%d.log", it.ID, epoch-1)))
 	}

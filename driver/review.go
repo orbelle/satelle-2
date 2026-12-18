@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -50,7 +52,7 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	d.reviewing[it.ID] = true
 	d.mu.Unlock()
 	d.logf("%s: reviewing at %s", it.ID, it.Station)
-	l := d.primaryLedger()
+	l := &holdingLedger{Ledger: d.primaryLedger(), d: d, station: it.Station}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -74,8 +76,15 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		}
 		d.tried[it.ID] = time.Now()
 		d.mu.Unlock()
-		if d.fencedOut(err) {
-			d.logf("%s: review at %s discarded: refused as fenced; the primary reviews it again", it.ID, it.Station)
+		switch {
+		case errors.Is(err, errHeld):
+			d.logf("%s: review results at %s held: the hub did not answer their record; they are sent when it answers", it.ID, it.Station)
+			return
+		case hub.Unreachable(err) && d.noteHub(err):
+			d.logf("%s: review at %s not finished: the hub did not answer; the next sweep after it answers reviews it", it.ID, it.Station)
+			return
+		case d.fencedOut(err):
+			d.logf("%s: review at %s discarded: refused as fenced or revoked; the primary reviews it again", it.ID, it.Station)
 			return
 		}
 		if err != nil {
