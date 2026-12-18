@@ -45,6 +45,9 @@ func (d *Driver) Next() time.Time {
 	}
 	retry := local.Add(cmp.Or(d.RetryWait, time.Minute))
 	hubDue := func(at time.Time) { due(at.Add(local.Sub(now))) }
+	if at, ok := d.reportDue(s); ok {
+		hubDue(at)
+	}
 	for _, it := range items(s) {
 		switch {
 		case it.Done || it.Cancelled || it.Station == "":

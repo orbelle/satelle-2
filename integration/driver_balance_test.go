@@ -60,9 +60,9 @@ func (m *machine) follow(t *testing.T) *follower {
 			if err := m.d.Sweep(t.Context()); err != nil && t.Context().Err() == nil {
 				m.d.Log.Write([]byte("sweep: " + err.Error() + "\n"))
 			}
-			wait := time.Until(m.d.Next())
-			if wait <= 0 || wait > balanceInterval {
-				wait = balanceInterval
+			var due <-chan time.Time
+			if next := m.d.Next(); !next.IsZero() {
+				due = time.After(time.Until(next))
 			}
 			select {
 			case <-f.stop:
@@ -70,7 +70,7 @@ func (m *machine) follow(t *testing.T) *follower {
 			case <-t.Context().Done():
 				return
 			case <-moved:
-			case <-time.After(wait):
+			case <-due:
 			}
 		}
 	}()

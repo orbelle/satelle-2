@@ -58,8 +58,21 @@ func (d *Driver) HeldBack() bool {
 	return d.heldBack
 }
 
+func (d *Driver) reports() bool { return d.AtEpoch != nil && !d.Once }
+
+func (d *Driver) reportDue(s *factory.State) (time.Time, bool) {
+	if !d.reports() || d.drainingNow() {
+		return time.Time{}, false
+	}
+	r := s.Drivers[d.host()]
+	if r == nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(r.At).Add(factory.HostReportEvery), true
+}
+
 func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
-	if d.AtEpoch == nil {
+	if !d.reports() {
 		return
 	}
 	host := d.host()

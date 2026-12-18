@@ -113,3 +113,77 @@ func TestAC1AHeldBackHostLogsTheBalanceOnceAndSweepsAgainSooner(t *testing.T) {
 		t.Fatalf("AC1: after the hold ended the next hold is not logged again:\n%s", log.String())
 	}
 }
+
+func TestAC2AFullHostRunningFewerSessionsDoesNotHoldBackAHostWithFreeSlots(t *testing.T) {
+	full := factory.HostLoad{Host: "nuc", Running: 2, MaxParallel: 2, Ready: true}
+	if _, held := lessLoaded([]factory.HostLoad{full}, 3); held {
+		t.Fatal("AC2: host nuc at its max_parallel of 2 holds back a host running 3 of 4")
+	}
+	free := factory.HostLoad{Host: "nuc", Running: 2, MaxParallel: 3, Ready: true}
+	if _, held := lessLoaded([]factory.HostLoad{free}, 3); !held {
+		t.Fatal("AC2: host nuc with a free slot and fewer sessions does not hold back a host running 3 of 4")
+	}
+}
+
+func reportingDriver(t *testing.T, once bool) (*Driver, *factory.Factory) {
+	t.Helper()
+	f, _, _, _ := trainAtCheck(t)
+	if _, err := f.ClaimDriver(driverActor, factory.DriverClaim{Host: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	d := &Driver{Factory: f, Host: "nuc", Once: once, AtEpoch: func(n uint64) Ledger { return f.AtDriverEpoch(n) }}
+	return d, f
+}
+
+func TestAC1AC2AC4AStandbySweepsAgainWhenItsDriverReportFallsDue(t *testing.T) {
+	d, f := reportingDriver(t, false)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.DriverLease.Live(f.Now().UnixMilli()) || s.DriverLease.Host != "home" {
+		t.Fatalf("the driver lease is not home's: %+v", s.DriverLease)
+	}
+	unreported := d.Next()
+	if time.Until(unreported) < factory.HostLive {
+		t.Fatalf("a standby that has not reported wakes at %v, before its primary's lease ends", unreported)
+	}
+	before := time.Now()
+	d.report(s, 4, true, f.Now().UnixMilli())
+	after := time.Now()
+	s, err = f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Drivers["nuc"]; r == nil || r.MaxParallel != 4 || !r.Ready {
+		t.Fatalf("the standby's driver report is %+v", r)
+	}
+	next := d.Next()
+	if next.Before(before.Add(factory.HostReportEvery-time.Second)) || next.After(after.Add(factory.HostReportEvery+time.Second)) {
+		t.Fatalf("AC4: a standby that reported at %v next sweeps at %v, not when its report falls due %s later", before, next, factory.HostReportEvery)
+	}
+	if factory.HostReportEvery >= factory.HostLive {
+		t.Fatalf("AC4: reports every %s keep no host live within %s", factory.HostReportEvery, factory.HostLive)
+	}
+}
+
+func TestAC1AC2AC4ServeOnceRecordsNoDriverReport(t *testing.T) {
+	d, f := reportingDriver(t, true)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.report(s, 4, true, f.Now().UnixMilli())
+	if s, err = f.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.Drivers["nuc"]; r != nil {
+		t.Fatalf("AC4: satelle serve --once left a driver report that lists its exited host as live: %+v", r)
+	}
+	if hosts := s.Hosts(f.Now().UnixMilli()); len(hosts) != 0 {
+		t.Fatalf("AC1: the hosts the others balance against include a --once sweep: %+v", hosts)
+	}
+	if _, due := d.reportDue(s); due {
+		t.Fatal("AC4: satelle serve --once schedules a driver report")
+	}
+}
