@@ -61,8 +61,12 @@ func (d *Driver) lead(s *factory.State) bool {
 	if held == nil && d.drainingNow() {
 		return false
 	}
+	if held != nil && s.DriverLease != nil && s.DriverLease.Epoch > held.Epoch {
+		d.drop(held, s.DriverFence(held.Epoch))
+		held = nil
+	}
 	if held != nil {
-		if time.Since(renewed) < d.tick() {
+		if time.Since(renewed.Round(0)) < d.tick() {
 			return true
 		}
 		l, err := d.Factory.RenewDriver(driverActor, d.leaseClaim(held.Epoch))
@@ -77,7 +81,7 @@ func (d *Driver) lead(s *factory.State) bool {
 		switch {
 		case factory.DriverFenced(err):
 			d.drop(held, err)
-		case time.Since(renewed) < factory.LeaseSeconds*time.Second:
+		case time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
 			return true
 		default:
