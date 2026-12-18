@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
 )
 
 // hostFixture is a factory whose control repository and members are bare
