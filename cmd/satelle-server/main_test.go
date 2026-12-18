@@ -229,3 +229,11 @@ func TestAC2ServeStartsOnServerSettingsAndRefusesRetiredOnes(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpSaysStoriesAreRaisedFromTheTerminalOrMCPAC4(t *testing.T) {
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"help"}, nil, func(string) string { return "" }, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "Stories are raised from the terminal (satelle story new, over /v1) or through MCP (create_story)") {
+		t.Errorf("AC4: the help text does not say stories are raised from the terminal or through MCP: %v", err)
+	}
+}
