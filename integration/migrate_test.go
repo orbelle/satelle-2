@@ -217,3 +217,41 @@ func TestMigratedHostAndRepositoryPassSetupAndDoctorAC6AC7(t *testing.T) {
 		t.Errorf("binary check: %+v", c)
 	}
 }
+
+func TestMigrateHostJSONListsEveryLedgerWithItsGroupAndPathAC4(t *testing.T) {
+	h := newV1Host(t)
+	state := filepath.Join(h.home, ".satelle")
+	gone := filepath.Join(h.root, "gone", "scratch")
+	writeFile(t, filepath.Join(state, "scratch-3", "repo.path"), gone)
+	writeFile(t, filepath.Join(state, "scratch-3", "ledger", "sto_3.jsonl"), "{}\n")
+	cmd := exec.Command(h.bin, "migrate", "host", "--json")
+	cmd.Dir, cmd.Env = h.control, cleanEnv(h.env...)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("AC4: migrate host --json: %v\n%s\n%s", err, stdout.String(), stderr.String())
+	}
+	var rec struct {
+		Archive  string `json:"archive"`
+		Projects []struct {
+			Group string `json:"group"`
+			Path  string `json:"path"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &rec); err != nil {
+		t.Fatalf("AC4: stdout is not one JSON object: %v\n%s", err, stdout.String())
+	}
+	got := map[string]string{}
+	for _, p := range rec.Projects {
+		got[p.Path] = p.Group
+	}
+	if got[h.control] != "synced" || got[gone] != "orphaned" || len(got) != 2 {
+		t.Fatalf("AC4: ledgers by path: %v\n%s", got, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "orphaned (1): 1.x ledgers naming a checkout") {
+		t.Errorf("AC4: the apply's report is not on stderr:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(rec.Archive, "record.json")); err != nil {
+		t.Errorf("AC4: no record beside the JSON: %v", err)
+	}
+}

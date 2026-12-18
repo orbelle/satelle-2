@@ -79,13 +79,26 @@ type SettingsEdit struct {
 	body    []byte
 }
 
+const (
+	GroupSynced     = "synced"
+	GroupUnsynced   = "unsynced"
+	GroupUnreadable = "unreadable"
+	GroupOrphaned   = "orphaned"
+	GroupSatelle2   = "satelle-2"
+)
+
 type Project struct {
-	Name     string   `json:"name"`
-	Path     string   `json:"path"`
-	Unsynced []string `json:"unsynced,omitempty"`
-	Err      string   `json:"error,omitempty"`
-	Orphan   bool     `json:"orphan,omitempty"`
-	Own      string   `json:"not_convertible,omitempty"`
+	Name         string   `json:"name"`
+	Path         string   `json:"path"`
+	Group        string   `json:"group"`
+	Ledger       string   `json:"ledger,omitempty"`
+	Archived     string   `json:"archived,omitempty"`
+	Unsynced     []string `json:"unsynced,omitempty"`
+	LocalChanges bool     `json:"local_changes,omitempty"`
+	Sync         string   `json:"sync,omitempty"`
+	Note         string   `json:"note,omitempty"`
+	Err          string   `json:"error,omitempty"`
+	Own          string   `json:"not_convertible,omitempty"`
 }
 
 type Checkout struct {
@@ -135,7 +148,15 @@ func (h Host) Plan() (*HostPlan, error) {
 			p.Services = append(p.Services, Service{Unit: unit, File: file})
 		}
 	}
-	projects, orphans := h.projects()
+	registered, ledgers, orphans := h.projects()
+	var projects, satelle2 []string
+	for _, path := range registered {
+		if IsSatelle2Repo(path) {
+			satelle2 = append(satelle2, path)
+		} else {
+			projects = append(projects, path)
+		}
+	}
 	edits, err := h.settingsEdits(projects)
 	if err != nil {
 		return nil, err
@@ -150,23 +171,30 @@ func (h Host) Plan() (*HostPlan, error) {
 			p.Notes = append(p.Notes, fmt.Sprintf("the archive %s is on another filesystem than %s, so the state directory moves beside it instead", p.Archive, h.StateDir))
 		}
 	}
+	h.archiveNames(p)
+	for _, path := range satelle2 {
+		p.Projects = append(p.Projects, Project{Name: filepath.Base(path), Path: path, Group: GroupSatelle2, Ledger: ledgers[path], Note: "a Satelle 2 factory registered with 1.x, left as it is"})
+	}
 	for _, path := range projects {
 		if info, err := os.Stat(path); err != nil || !info.IsDir() {
 			continue
 		}
-		pr := Project{Name: filepath.Base(path), Path: path}
+		pr := Project{Name: filepath.Base(path), Path: path, Ledger: ledgers[path]}
 		if p.V1 == "" {
-			pr.Err = "no Satelle 1.x binary to read its sync state with (pass --v1-bin PATH)"
-		} else if unsynced, err := syncState(p.V1, path); err != nil {
-			pr.Err = err.Error()
+			pr.Group, pr.Err = GroupUnreadable, "no Satelle 1.x binary to read its sync state with (pass --v1-bin PATH)"
+		} else if rows, err := syncState(p.V1, path); err != nil {
+			pr.Group, pr.Err = GroupUnreadable, firstLine(err.Error())
 		} else {
-			pr.Unsynced = unsynced
+			p.group(&pr, rows)
 		}
 		pr.Own = notConvertible(path, p.V1)
 		p.Projects = append(p.Projects, pr)
 	}
+	for i := range orphans {
+		orphans[i].Archived = p.archivedPath(orphans[i].Ledger)
+	}
 	p.Projects = append(p.Projects, orphans...)
-	p.Checkouts = h.checkouts(projects)
+	p.Checkouts = h.checkouts(projects, satelle2)
 	return p, nil
 }
 
@@ -237,9 +265,19 @@ func notConvertible(path, v1 string) string {
 	return fmt.Sprintf("its own 1.x process has no Satelle 2 counterpart (%s), so satelle migrate repo refuses it until --accept-loss names %s; cd %s && satelle migrate repo --plan lists it", strings.Join(parts, "; "), strings.Join(own.lostKinds(), ","), ShellQuote(path))
 }
 
-func (h Host) projects() ([]string, []Project) {
+func IsSatelle2Repo(root string) bool {
+	var top map[string]any
+	if readTOML(filepath.Join(root, ".satelle", "satelle.toml"), &top) != nil {
+		return false
+	}
+	_, named := top["name"]
+	return named
+}
+
+func (h Host) projects() ([]string, map[string]string, []Project) {
 	var c v1Config
 	var out []string
+	ledgers := map[string]string{}
 	add := func(p string) {
 		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, filepath.Clean(p)) {
 			out = append(out, filepath.Clean(p))
@@ -261,14 +299,22 @@ func (h Host) projects() ([]string, []Project) {
 		path := strings.TrimSpace(string(data))
 		if err == nil && filepath.IsAbs(path) && isDir(path) {
 			add(path)
+			if _, ok := ledgers[filepath.Clean(path)]; !ok {
+				ledgers[filepath.Clean(path)] = ledger
+			}
 			continue
 		}
-		orphans = append(orphans, Project{Name: e.Name(), Path: ledger, Orphan: true, Err: fmt.Sprintf("the 1.x ledger %s names no checkout on this host (repo.path %q), so its sync state cannot be read; restore the checkout at that path, or move %s out of %s", ledger, path, filepath.Dir(ledger), h.StateDir)})
+		orphans = append(orphans, Project{Name: e.Name(), Path: path, Group: GroupOrphaned, Ledger: ledger, Err: fmt.Sprintf("the 1.x ledger %s names no checkout on this host (repo.path %q)", ledger, path)})
 	}
-	return out, orphans
+	return out, ledgers, orphans
 }
 
-func syncState(v1, dir string) ([]string, error) {
+type syncRow struct {
+	Item  string `json:"item"`
+	State string `json:"state"`
+}
+
+func syncState(v1, dir string) ([]syncRow, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, v1, "ledger", "status", "--json")
@@ -278,20 +324,91 @@ func syncState(v1, dir string) ([]string, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("%s ledger status --json failed: %v %s", v1, err, firstLine(stderr.String()))
 	}
-	var rows []struct {
-		Item  string `json:"item"`
-		State string `json:"state"`
-	}
+	var rows []syncRow
 	if err := json.Unmarshal(stdout.Bytes(), &rows); err != nil {
 		return nil, fmt.Errorf("%s ledger status --json printed no status rows: %v", v1, err)
 	}
-	var out []string
+	return rows, nil
+}
+
+func (p *HostPlan) group(pr *Project, rows []syncRow) {
+	pull, push := false, false
 	for _, r := range rows {
-		if r.State == "ahead" || r.State == "local only" || strings.HasPrefix(r.State, "diverged") {
-			out = append(out, r.Item+" ("+r.State+")")
+		switch {
+		case r.State == "in sync":
+			continue
+		case r.State == "behind" || r.State == "store only":
+			pull = true
+		default:
+			push = true
+		}
+		pr.Unsynced = append(pr.Unsynced, r.Item+" ("+r.State+")")
+	}
+	if len(pr.Unsynced) == 0 {
+		pr.Group = GroupSynced
+		return
+	}
+	pr.Group = GroupUnsynced
+	pr.Archived = p.archivedPath(pr.Ledger)
+	var verbs []string
+	if pull {
+		verbs = append(verbs, "pull")
+	}
+	if push {
+		verbs = append(verbs, "push")
+		pr.LocalChanges = true
+		where := pr.Archived
+		if where == "" {
+			where = p.StateTo
+		}
+		pr.Note = "unsynced 1.x changes kept only in the archive at " + where
+	}
+	pr.Sync = p.archiveSyncCommand(pr.Path, verbs)
+}
+
+func (p *HostPlan) archivedPath(ledger string) string {
+	if ledger == "" || p.State == "" || p.StateTo == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(p.State, ledger)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.Join(p.StateTo, rel)
+}
+
+func (p *HostPlan) archivedV1() string {
+	for _, b := range p.Binaries {
+		if b.Path == p.V1 && b.Archive != "" {
+			return b.Archive
 		}
 	}
-	return out, nil
+	return p.V1
+}
+
+func (p *HostPlan) archiveSyncCommand(path string, verbs []string) string {
+	env := ""
+	if p.StateTo != "" {
+		env = "SATELLE_HOME=" + ShellQuote(p.StateTo) + " "
+	}
+	runs := make([]string, len(verbs))
+	for i, v := range verbs {
+		runs[i] = env + ShellQuote(p.archivedV1()) + " ledger " + v
+	}
+	return "cd " + ShellQuote(path) + " && " + strings.Join(runs, " && ")
+}
+
+func (h Host) archiveNames(p *HostPlan) {
+	used := map[string]int{}
+	for i := range p.Binaries {
+		b := &p.Binaries[i]
+		name := filepath.Base(b.Path)
+		used[name]++
+		if used[name] > 1 {
+			name = fmt.Sprintf("%s.%d", name, used[name])
+		}
+		b.Archive = filepath.Join(p.Archive, "bin", name)
+	}
 }
 
 func firstLine(s string) string {
@@ -325,7 +442,7 @@ func (h Host) caches() []string {
 	return out
 }
 
-func (h Host) checkouts(projects []string) []Checkout {
+func (h Host) checkouts(projects, leave []string) []Checkout {
 	candidates := slices.Clone(projects)
 	for _, path := range projects {
 		var local v1Repos
@@ -351,7 +468,7 @@ func (h Host) checkouts(projects []string) []Checkout {
 	for _, c := range candidates {
 		c = filepath.Clean(c)
 		real, err := filepath.EvalSymlinks(c)
-		if err != nil || seen[real] {
+		if err != nil || seen[real] || slices.Contains(leave, c) {
 			continue
 		}
 		seen[real] = true
@@ -550,22 +667,7 @@ func (p *HostPlan) Print(w io.Writer) {
 		fmt.Fprintln(w, "state directory (moved to the dated archive, never deleted):")
 		fmt.Fprintf(w, "  %s -> %s\n", p.State, p.StateTo)
 	}
-	if len(p.Projects) > 0 {
-		fmt.Fprintln(w, "1.x ledgers (each must be synced before the state directory is archived):")
-		for _, pr := range p.Projects {
-			switch {
-			case pr.Err != "":
-				fmt.Fprintf(w, "  factory %s (%s): sync state unknown: %s\n", pr.Name, pr.Path, pr.Err)
-			case len(pr.Unsynced) > 0:
-				fmt.Fprintf(w, "  factory %s (%s): unsynced %s; sync it with: %s\n", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), syncCommand(p.V1, pr.Path))
-			default:
-				fmt.Fprintf(w, "  factory %s (%s): synced\n", pr.Name, pr.Path)
-			}
-			if pr.Own != "" {
-				fmt.Fprintf(w, "  factory %s (%s): not convertible by satelle migrate repo: %s\n", pr.Name, pr.Path, pr.Own)
-			}
-		}
-	}
+	p.PrintLedgers(w)
 	if len(p.Checkouts) > 0 {
 		fmt.Fprintln(w, "checkouts carrying 1.x hook files (each hook is replaced by a stub that allows the action and prints satelle migrate repo):")
 		for _, c := range p.Checkouts {
@@ -583,8 +685,57 @@ func (p *HostPlan) Print(w io.Writer) {
 	fmt.Fprintf(w, "archive: %s\n", p.Archive)
 }
 
-func syncCommand(v1, path string) string {
-	return fmt.Sprintf("cd %s && %s ledger push", ShellQuote(path), ShellQuote(v1))
+func (p *HostPlan) inGroup(group string) []Project {
+	var out []Project
+	for _, pr := range p.Projects {
+		if pr.Group == group {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+func (p *HostPlan) PrintLedgers(w io.Writer) {
+	if len(p.Projects) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "1.x ledgers (the state directory is archived whatever their sync state, and nothing in it is deleted):")
+	if prs := p.inGroup(GroupSynced); len(prs) > 0 {
+		fmt.Fprintf(w, "  synced (%d):\n", len(prs))
+		for _, pr := range prs {
+			fmt.Fprintf(w, "    factory %s (%s): synced\n", pr.Name, pr.Path)
+		}
+	}
+	if prs := p.inGroup(GroupUnsynced); len(prs) > 0 {
+		fmt.Fprintf(w, "  behind or ahead of their store (%d; each syncs from the archive with the 1.x command shown):\n", len(prs))
+		for _, pr := range prs {
+			line := fmt.Sprintf("    factory %s (%s): %s", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "))
+			if pr.Note != "" {
+				line += "; " + pr.Note
+			}
+			fmt.Fprintf(w, "%s; sync it with: %s\n", line, pr.Sync)
+		}
+	}
+	if prs := p.inGroup(GroupUnreadable); len(prs) > 0 {
+		fmt.Fprintf(w, "  unreadable by 1.x (%d):\n", len(prs))
+		for _, pr := range prs {
+			fmt.Fprintf(w, "    factory %s (%s): %s\n", pr.Name, pr.Path, pr.Err)
+		}
+	}
+	if prs := p.inGroup(GroupSatelle2); len(prs) > 0 {
+		fmt.Fprintf(w, "  Satelle 2 factories registered with 1.x (%d, left as they are):\n", len(prs))
+		for _, pr := range prs {
+			fmt.Fprintf(w, "    factory %s (%s)\n", pr.Name, pr.Path)
+		}
+	}
+	if prs := p.inGroup(GroupOrphaned); len(prs) > 0 {
+		fmt.Fprintf(w, "  orphaned (%d): 1.x ledgers naming a checkout that no longer exists; the record (%s) holds every path\n", len(prs), RecordPath(p.Archive))
+	}
+	for _, pr := range p.Projects {
+		if pr.Own != "" {
+			fmt.Fprintf(w, "  factory %s (%s): not convertible by satelle migrate repo: %s\n", pr.Name, pr.Path, pr.Own)
+		}
+	}
 }
 
 func ShellQuote(s string) string {
@@ -592,24 +743,6 @@ func ShellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func (p *HostPlan) blockers() error {
-	var lines []string
-	for _, pr := range p.Projects {
-		switch {
-		case pr.Orphan:
-			lines = append(lines, fmt.Sprintf("factory %s (%s): %s, then run satelle migrate host again", pr.Name, pr.Path, pr.Err))
-		case pr.Err != "":
-			lines = append(lines, fmt.Sprintf("factory %s (%s): its 1.x sync state could not be read: %s; fix it, or remove the project from 1.x (%s project remove %s), then run satelle migrate host again", pr.Name, pr.Path, pr.Err, ShellQuote(p.V1), ShellQuote(pr.Path)))
-		case len(pr.Unsynced) > 0:
-			lines = append(lines, fmt.Sprintf("factory %s (%s) has unsynced 1.x changes: %s; sync it with: %s", pr.Name, pr.Path, strings.Join(pr.Unsynced, ", "), syncCommand(p.V1, pr.Path)))
-		}
-	}
-	if len(lines) == 0 {
-		return nil
-	}
-	return &Refusal{Reason: "satelle migrate host stopped before changing anything, so the 1.x state directory is not archived:\n  " + strings.Join(lines, "\n  ")}
 }
 
 type HostRecord struct {
@@ -623,11 +756,6 @@ func (h Host) Apply(p *HostPlan, w io.Writer) (*HostRecord, error) {
 	if p.Empty() {
 		p.Print(w)
 		return nil, nil
-	}
-	if p.State != "" {
-		if err := p.blockers(); err != nil {
-			return nil, err
-		}
 	}
 	if err := os.MkdirAll(p.Archive, 0o700); err != nil {
 		return nil, err
@@ -678,6 +806,7 @@ func (h Host) Apply(p *HostPlan, w io.Writer) (*HostRecord, error) {
 	if err := os.WriteFile(RecordPath(p.Archive), append(data, '\n'), 0o600); err != nil {
 		return rec, err
 	}
+	p.PrintLedgers(w)
 	for _, n := range p.Notes {
 		fmt.Fprintf(w, "note: %s\n", n)
 	}
@@ -767,15 +896,8 @@ func (h Host) stubCheckout(c *Checkout, w io.Writer) {
 }
 
 func (h Host) replaceBinaries(p *HostPlan, rec *HostRecord, w io.Writer) error {
-	used := map[string]int{}
 	for i := range p.Binaries {
 		b := &p.Binaries[i]
-		name := filepath.Base(b.Path)
-		used[name]++
-		if used[name] > 1 {
-			name = fmt.Sprintf("%s.%d", name, used[name])
-		}
-		b.Archive = filepath.Join(p.Archive, "bin", name)
 		if err := moveFile(b.Path, b.Archive); err != nil {
 			return fmt.Errorf("archive %s: %w", b.Path, err)
 		}

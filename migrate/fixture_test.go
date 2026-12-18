@@ -107,7 +107,7 @@ func newFixture(t *testing.T) *fixture {
 	writeExec(t, filepath.Join(f.bin, "satelle"), `#!/bin/sh
 case "$1" in
 version) echo "satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z)" ;;
-ledger) cat "`+root+`/status-$(basename "$PWD").json" 2>/dev/null || echo '[]' ;;
+ledger) [ -f "`+root+`/fail-$(basename "$PWD")" ] && { cat "`+root+`/fail-$(basename "$PWD")" >&2; exit 1; }; cat "`+root+`/status-$(basename "$PWD").json" 2>/dev/null || echo '[]' ;;
 story) cat "`+root+`/stories.json" 2>/dev/null || echo '[]' ;;
 init) [ "$2" = "--print" ] && [ "$3" = ".satelle/workflows/default.toml" ] && printf 'name = "default"\n' && exit 0; exit 1 ;;
 *) exit 1 ;;

@@ -218,8 +218,11 @@ Moving to Satelle 2 is two steps on every host: update the host, then migrate ea
     satelle migrate repo --plan      # in each repository: the substrate it writes, the 1.x files it removes, what it cannot convert
     satelle migrate repo             # a branch and a pull request; the default branch is not written
 
-migrate host stops before changing anything while a registered 1.x factory has unsynced changes, naming it and the 1.x
-command that syncs it. Then it stops and removes the 1.x user services, removes only the 1.x entries from the global
+migrate host archives the host whatever its 1.x ledgers' sync state. It groups them: synced; behind or ahead of their
+store, each with the 1.x command that syncs it from the archive, and those whose unsynced changes are kept only in the
+archive named with their archived path; unreadable by 1.x, with the reason's first line; Satelle 2 factories
+registered with 1.x, left as they are; and orphaned, as one count, the record holding every path (--json lists every
+ledger with its group and path). It stops and removes the 1.x user services, removes only the 1.x entries from the global
 agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
 installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
 checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle

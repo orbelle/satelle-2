@@ -135,19 +135,25 @@ Setup
                                                    (satelle, satelled), user service (satelle.service,
                                                    satelle-sync.service, satelle-sync.timer, satelle-follow.service),
                                                    global hook entry and autoMode line, cache and state directory,
-                                                   each registered 1.x factory's sync state, each factory satelle
-                                                   migrate repo would refuse as not convertible (its own process has
-                                                   no Satelle 2 counterpart) and each checkout with 1.x hook files,
-                                                   and changes nothing (--json: one object). Without
-                                                   --plan it refuses (exit 2) before any change while a 1.x factory
-                                                   has unsynced changes, naming it and the 1.x ledger push that syncs
-                                                   it; otherwise it stops and removes the services, removes only the
+                                                   each factory satelle migrate repo would refuse as not convertible
+                                                   (its own process has no Satelle 2 counterpart), each checkout with
+                                                   1.x hook files, and the 1.x ledgers in groups: synced, behind or
+                                                   ahead of their store (each named with the 1.x ledger pull or push
+                                                   that syncs it from the archive), unreadable by 1.x (with the
+                                                   reason's first line), Satelle 2 factories registered with 1.x
+                                                   (left as they are) and orphaned (a count; the record holds every
+                                                   path); it changes nothing. Without --plan it archives whatever the
+                                                   ledgers' sync state: it stops and removes the services, removes only the
                                                    1.x entries from the global agent settings (backup in the
                                                    archive), deletes the caches, moves the 1.x binaries to the archive
                                                    and installs this binary as satelle in their place, stubs each
                                                    checkout's 1.x hooks (allow, and print satelle migrate repo) and
                                                    moves ~/.satelle to $XDG_DATA_HOME/satelle/1x-archive/STAMP/ with
-                                                   record.json. Never deletes the state. Refused under an item's lease
+                                                   record.json, and prints the same groups, naming each ledger whose
+                                                   unsynced 1.x changes are kept only in the archive with its archived
+                                                   path. --json prints the plan, or the record, as one object with
+                                                   every ledger's group and path (the apply's report goes to stderr).
+                                                   Never deletes the state. Refused under an item's lease
     satelle migrate repo [--plan] [--json] [--v1-bin PATH] [--accept-loss KINDS] [DIR]
                                                    turn a repository governed by Satelle 1.x into a Satelle 2 factory.
                                                    --plan first states, per member, how many workflows, queues,

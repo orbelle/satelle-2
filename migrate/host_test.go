@@ -3,7 +3,6 @@ package migrate
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,32 +133,6 @@ func TestHostApplyReplacesStopsAndArchivesAC2(t *testing.T) {
 	}
 	if len(again.Binaries)+len(again.Services)+len(again.Settings)+len(again.Caches) != 0 || again.State != "" {
 		t.Errorf("a second plan still finds 1.x: %+v", again)
-	}
-}
-
-func TestHostStopsBeforeArchivingUnsyncedLedgerAC3(t *testing.T) {
-	f := newFixture(t)
-	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_1","local":4,"store":4,"state":"in sync"},{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
-	before := tree(t, f.home)
-	p, err := f.host.Plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with an unsynced ledger: %v", err)
-	}
-	contains(t, "refusal", err.Error(), "factory acme-factory", f.control, "sto_2 (ahead)", "cd "+f.control+" && "+filepath.Join(f.bin, "satelle")+" ledger push", "before changing anything")
-	if strings.Contains(err.Error(), "sto_1") {
-		t.Errorf("a synced item named: %v", err)
-	}
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed before archiving: %v", d)
-	}
-	if _, err := os.Stat(f.sysLog); err == nil {
-		t.Fatal("services were stopped")
 	}
 }
 
@@ -298,47 +271,244 @@ func TestHostReplacesOnlyTheFirstOfTwoV1BinariesAC1AC2(t *testing.T) {
 	}
 }
 
-func TestHostStopsForAnUnsyncedLedgerNotInConfigAC3(t *testing.T) {
+type mixedHost struct {
+	*fixture
+	behind, broken, v2 string
+	orphans            []string
+}
+
+func newMixedHost(t *testing.T) *mixedHost {
+	t.Helper()
 	f := newFixture(t)
+	m := &mixedHost{fixture: f}
 	state := filepath.Join(f.home, ".satelle")
-	if err := os.Remove(filepath.Join(state, "config.toml")); err != nil {
-		t.Fatal(err)
+	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_1","local":4,"store":4,"state":"in sync"},{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
+	writeFile(t, filepath.Join(state, "app-5678", "ledger", "sto_5.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(f.root, "status-app.json"), `[{"item":"sto_5","local":2,"store":4,"state":"behind"}]`)
+	m.behind = f.app
+	m.broken = filepath.Join(f.root, "work", "target-tree")
+	writeFile(t, filepath.Join(m.broken, "README.md"), "target\n")
+	writeFile(t, filepath.Join(state, "target-tree-77", "repo.path"), m.broken)
+	writeFile(t, filepath.Join(state, "target-tree-77", "ledger", "sto_7.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(f.root, "fail-target-tree"), "error: not a satelle project: no .satelle/satelle.toml\nsecond line of detail\n")
+	m.v2 = filepath.Join(f.root, "work", "v2-factory")
+	writeFile(t, filepath.Join(m.v2, ".satelle", "satelle.toml"), "name = \"v2-factory\"\nmode = \"observe\"\n")
+	writeFile(t, filepath.Join(m.v2, ".claude", "settings.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle-2 hook stop"}]}]}}`)
+	writeFile(t, filepath.Join(state, "v2-factory-88", "repo.path"), m.v2)
+	writeFile(t, filepath.Join(state, "v2-factory-88", "ledger", "sto_8.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(f.root, "fail-v2-factory"), "error: unknown satelle.toml key name\n")
+	for i, name := range []string{"tmp-a-1", "tmp-b-2", "tmp-c-3"} {
+		gone := filepath.Join(f.root, "gone", name)
+		writeFile(t, filepath.Join(state, name, "repo.path"), gone)
+		writeFile(t, filepath.Join(state, name, "ledger", "sto_"+string(rune('a'+i))+".jsonl"), "{}\n")
+		m.orphans = append(m.orphans, gone)
 	}
-	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_2","local":5,"store":3,"state":"ahead"}]`)
-	before := tree(t, f.home)
-	p, err := f.host.Plan()
+	return m
+}
+
+func (m *mixedHost) project(t *testing.T, p *HostPlan, path string) Project {
+	t.Helper()
+	for _, pr := range p.Projects {
+		if pr.Path == path {
+			return pr
+		}
+	}
+	t.Fatalf("no ledger for %s among %+v", path, p.Projects)
+	return Project{}
+}
+
+func TestHostArchivesWhateverTheLedgersSyncStateAC1(t *testing.T) {
+	m := newMixedHost(t)
+	p, err := m.host.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with an unsynced ledger not in config.toml: %v", err)
+	rec, err := m.host.Apply(p, &out)
+	if err != nil {
+		t.Fatalf("AC1: apply refused a host with unsynced, unreadable and orphaned ledgers: %v\n%s", err, out.String())
 	}
-	contains(t, "refusal", err.Error(), "factory acme-factory", "sto_2 (ahead)", "cd "+f.control+" && "+filepath.Join(f.bin, "satelle")+" ledger push")
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed: %v", d)
+	log, _ := os.ReadFile(m.sysLog)
+	if !strings.Contains(string(log), "--user disable --now satelle.service") {
+		t.Errorf("AC1: services not stopped: %s", log)
+	}
+	got, err := exec.Command(filepath.Join(m.bin, "satelle"), "version").Output()
+	if err != nil || !strings.HasPrefix(string(got), "satelle 2.") {
+		t.Errorf("AC1: satelle is not Satelle 2: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.home, ".satelle")); !os.IsNotExist(err) {
+		t.Error("AC1: the state directory is still in place")
+	}
+	for _, rel := range []string{"acme-factory-1234/ledger/sto_1.jsonl", "app-5678/ledger/sto_5.jsonl", "target-tree-77/ledger/sto_7.jsonl", "v2-factory-88/ledger/sto_8.jsonl", "tmp-a-1/ledger/sto_a.jsonl"} {
+		if _, err := os.Stat(filepath.Join(p.StateTo, rel)); err != nil {
+			t.Errorf("AC1: %s not in the archive: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(RecordPath(p.Archive)); err != nil || rec == nil {
+		t.Errorf("AC1: no record: %v", err)
 	}
 }
 
-func TestHostStopsForALedgerWithoutItsCheckoutAC3(t *testing.T) {
+func TestHostGroupsLedgersInThePlanAndTheApplyAC2(t *testing.T) {
+	m := newMixedHost(t)
+	p, err := m.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan bytes.Buffer
+	p.Print(&plan)
+	var applied bytes.Buffer
+	if _, err := m.host.Apply(p, &applied); err != nil {
+		t.Fatalf("apply: %v\n%s", err, applied.String())
+	}
+	archivedV1 := filepath.Join(p.Archive, "bin", "satelle")
+	home := "SATELLE_HOME=" + p.StateTo + " "
+	for what, text := range map[string]string{"plan": plan.String(), "apply": applied.String()} {
+		contains(t, "AC2 "+what, text,
+			"behind or ahead of their store (2;",
+			"factory acme-factory ("+m.control+"): sto_2 (ahead)",
+			"sync it with: cd "+m.control+" && "+home+archivedV1+" ledger push",
+			"factory app ("+m.behind+"): sto_5 (behind)",
+			"sync it with: cd "+m.behind+" && "+home+archivedV1+" ledger pull",
+			"unreadable by 1.x (1):",
+			"factory target-tree ("+m.broken+"): ",
+			"error: not a satelle project: no .satelle/satelle.toml",
+			"orphaned (3): 1.x ledgers naming a checkout that no longer exists; the record ("+RecordPath(p.Archive)+") holds every path")
+		if strings.Contains(text, "second line of detail") {
+			t.Errorf("AC2 %s: an unreadable ledger's reason is more than its first line:\n%s", what, text)
+		}
+		if strings.Contains(text, "sto_1 (in sync)") || strings.Contains(text, "factory tmp-a-1") {
+			t.Errorf("AC2 %s: a synced item or an orphaned ledger is named:\n%s", what, text)
+		}
+		for _, gone := range m.orphans {
+			if strings.Contains(text, gone) {
+				t.Errorf("AC2 %s: an orphaned path is printed, not counted:\n%s", what, text)
+			}
+		}
+	}
+	data, err := os.ReadFile(RecordPath(p.Archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range m.orphans {
+		if !strings.Contains(string(data), gone) {
+			t.Errorf("AC2: the record lacks the orphaned path %s", gone)
+		}
+	}
+}
+
+func TestHostSyncedLedgersAreGroupedAsSyncedAC2(t *testing.T) {
 	f := newFixture(t)
-	orphan := filepath.Join(f.home, ".satelle", "gone-9", "ledger")
-	writeFile(t, filepath.Join(orphan, "sto_9.jsonl"), "{}\n")
-	before := tree(t, f.home)
+	writeFile(t, filepath.Join(f.root, "status-acme-factory.json"), `[{"item":"sto_1","local":4,"store":4,"state":"in sync"}]`)
 	p, err := f.host.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	_, err = f.host.Apply(p, &out)
-	var refusal *Refusal
-	if !errors.As(err, &refusal) {
-		t.Fatalf("apply with a ledger whose checkout is gone: %v", err)
+	p.Print(&out)
+	contains(t, "AC2 plan", out.String(), "  synced (1):\n    factory acme-factory ("+f.control+"): synced")
+	if strings.Contains(out.String(), "behind or ahead") {
+		t.Errorf("AC2: a synced host lists unsynced ledgers:\n%s", out.String())
 	}
-	contains(t, "refusal", err.Error(), "factory gone-9", orphan, "restore the checkout")
-	if d := diff(before, tree(t, f.home)); len(d) != 0 {
-		t.Fatalf("host changed: %v", d)
+}
+
+func TestHostNamesLocalChangesKeptOnlyInTheArchiveAC3(t *testing.T) {
+	m := newMixedHost(t)
+	p, err := m.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := m.host.Apply(p, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	archived := filepath.Join(p.StateTo, "acme-factory-1234", "ledger")
+	if _, err := os.Stat(filepath.Join(archived, "sto_1.jsonl")); err != nil {
+		t.Fatalf("AC3: the archived ledger path %s does not hold the ledger: %v", archived, err)
+	}
+	want := "unsynced 1.x changes kept only in the archive at " + archived
+	contains(t, "AC3 output", out.String(), "factory acme-factory ("+m.control+"): sto_2 (ahead); "+want)
+	var rec HostRecord
+	data, _ := os.ReadFile(RecordPath(p.Archive))
+	if err := json.Unmarshal(data, &rec); err != nil || rec.HostPlan == nil {
+		t.Fatalf("record: %v\n%s", err, data)
+	}
+	acme := m.project(t, rec.HostPlan, m.control)
+	if !acme.LocalChanges || acme.Archived != archived || acme.Note != want || acme.Group != GroupUnsynced {
+		t.Errorf("AC3: the record's acme-factory ledger: %+v", acme)
+	}
+	if behind := m.project(t, rec.HostPlan, m.behind); behind.LocalChanges || strings.Contains(behind.Note, "kept only in the archive") {
+		t.Errorf("AC3: a ledger only behind its store is named as having local changes: %+v", behind)
+	}
+}
+
+func TestHostJSONListsEveryLedgerWithItsGroupAndPathAC4(t *testing.T) {
+	m := newMixedHost(t)
+	p, err := m.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Projects []struct {
+			Group  string `json:"group"`
+			Path   string `json:"path"`
+			Ledger string `json:"ledger"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, pr := range doc.Projects {
+		if pr.Group == "" || pr.Path == "" || pr.Ledger == "" {
+			t.Errorf("AC4: a ledger without its group, path or ledger: %+v", pr)
+		}
+		got[pr.Path] = pr.Group
+	}
+	want := map[string]string{m.control: GroupUnsynced, m.behind: GroupUnsynced, m.broken: GroupUnreadable, m.v2: GroupSatelle2}
+	for _, gone := range m.orphans {
+		want[gone] = GroupOrphaned
+	}
+	for path, group := range want {
+		if got[path] != group {
+			t.Errorf("AC4: %s is %q, want %q (all: %v)", path, got[path], group, got)
+		}
+	}
+	if len(doc.Projects) != len(want) {
+		t.Errorf("AC4: %d ledgers, want %d: %v", len(doc.Projects), len(want), got)
+	}
+}
+
+func TestHostLeavesASatelle2FactoryAsItIsAC5(t *testing.T) {
+	m := newMixedHost(t)
+	before := tree(t, m.v2)
+	p, err := m.host.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2 := m.project(t, p, m.v2)
+	if v2.Group != GroupSatelle2 || v2.Err != "" {
+		t.Fatalf("AC5: the Satelle 2 factory: %+v", v2)
+	}
+	var out bytes.Buffer
+	p.Print(&out)
+	contains(t, "AC5 plan", out.String(), "Satelle 2 factories registered with 1.x (1, left as they are):\n    factory v2-factory ("+m.v2+")")
+	if strings.Contains(out.String(), "unknown satelle.toml key") {
+		t.Errorf("AC5: the Satelle 2 factory is listed as unreadable:\n%s", out.String())
+	}
+	for _, c := range p.Checkouts {
+		if c.Path == m.v2 {
+			t.Errorf("AC5: the Satelle 2 factory is a checkout to stub: %+v", c)
+		}
+	}
+	if _, err := m.host.Apply(p, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	if d := diff(before, tree(t, m.v2)); len(d) != 0 {
+		t.Errorf("AC5: the Satelle 2 factory changed: %v", d)
 	}
 }
