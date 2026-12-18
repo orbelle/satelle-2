@@ -194,7 +194,10 @@ func (s *State) recordReview(it *Item, r *CheckResult, now time.Time) (uint64, e
 	if r.Result != "wait" && judge == nil {
 		return 0, errors.New("missing reviewer verdict")
 	}
-	if r.Kind == "approval" && r.Result == "pass" && len(s.WeakeningFindings(it.ID, r.Revision)) > 0 {
+	if err := s.legalReviewers(it, r); err != nil {
+		return 0, err
+	}
+	if s.Policy.Gates[r.Gate].Kind == "approval" && r.Result == "pass" && len(s.WeakeningFindings(it.ID, r.Revision)) > 0 {
 		// A weakened, removed or demoted gate never passes on one
 		// reviewer's word: two different reviewers, of distinct agents,
 		// each approved this revision.
@@ -371,4 +374,64 @@ func reviewFollowUp(shape kernel.Shape, it *Item, revision string, fu FollowUp) 
 	return StoryFile{Title: "Follow up " + it.ID + " review: " + f.ID + " at " + f.Location, Origin: "review",
 		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags, FollowUpOf: it.ID,
 		Body: text, Sections: parseSections(text)}
+}
+
+var ErrIllegalReviewer = errors.New("illegal reviewer")
+
+func (s *State) legalReviewers(it *Item, r *CheckResult) error {
+	authors := s.authorFamilies(it)
+	gate := s.Policy.Gates[r.Gate]
+	for _, a := range r.Reviews {
+		if a.Result != "pass" && a.Result != "reject" {
+			continue
+		}
+		declared, pooled := s.Policy.Families[a.Agent]
+		switch {
+		case !pooled && s.Policy.Families != nil:
+			return fmt.Errorf("%w: gate %s: %s is not an agent of the applied pool", ErrIllegalReviewer, r.Gate, a.Agent)
+		case pooled && declared != a.Family:
+			return fmt.Errorf("%w: gate %s: %s is of family %s in the applied pool, not %s", ErrIllegalReviewer, r.Gate, a.Agent, declared, a.Family)
+		case authors[a.Family]:
+			return fmt.Errorf("%w: gate %s: %s is of family %s, an author's family of %s", ErrIllegalReviewer, r.Gate, a.Agent, a.Family, it.ID)
+		}
+		if gate.Kind == "approval" && gate.Role != "" && !s.reviewerHolds(a.Agent, gate.Role) {
+			return fmt.Errorf("%w: gate %s: %s does not hold role %s, which the approval needs", ErrIllegalReviewer, r.Gate, a.Agent, gate.Role)
+		}
+	}
+	return nil
+}
+
+func (s *State) reviewerHolds(agent, role string) bool {
+	for _, name := range []string{agent, "agent:" + agent} {
+		if p, ok := s.Authority[name]; ok && !p.Person && slices.Contains(p.Roles, role) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) authorFamilies(it *Item) map[string]bool {
+	families := map[string]bool{}
+	flow, _ := s.Policy.Workflow(it.Workflow)
+	add := func(agent string) {
+		if f := s.Policy.Families[strings.TrimPrefix(agent, "agent:")]; f != "" {
+			families[f] = true
+		}
+	}
+	for _, e := range s.ItemEvents(it.ID) {
+		if e.Subject != it.ID || e.Operation != OpClaim {
+			continue
+		}
+		add(flow.Stations[e.Station].Agent)
+		var claim struct {
+			For string `json:"for"`
+		}
+		switch {
+		case json.Unmarshal([]byte(e.Evidence), &claim) == nil && claim.For != "":
+			add(claim.For)
+		case e.ActorKind == ledger.KindAgent:
+			add(e.Actor)
+		}
+	}
+	return families
 }

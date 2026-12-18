@@ -299,31 +299,30 @@ read_only = true
 
 	// AC6: refusals, then the owner's return.
 	for _, args := range [][]string{
-		{"-actor", "dev", "return", id, "--to", "unit", "--why", "agent"},
-		{"-actor", "bob", "return", id, "--to", "unit", "--why", ""},
-		{"-actor", "bob", "return", id, "--to", "unit"},
-		{"-actor", "bob", "return", id, "--to", "done", "--why", "later"},
-		{"-actor", "bob", "return", id, "--to", "approval", "--why", "itself"},
+		{"-actor", "dev", "return", id, "--why", "agent"},
+		{"-actor", "bob", "return", id, "--why", ""},
+		{"-actor", "bob", "return", id},
+		{"-actor", "bob", "return", id, "--to", "unit", "--why", "names a station"},
 	} {
 		c.expect(2, x.repo, args...)
 	}
-	if code, out, errOut := c.exec(x.repo, "", []string{"SATELLE_ITEM=" + id}, "-actor", "bob", "return", id, "--to", "unit", "--why", "session"); code != 2 {
+	if code, out, errOut := c.exec(x.repo, "", []string{"SATELLE_ITEM=" + id}, "-actor", "bob", "return", id, "--why", "session"); code != 2 {
 		t.Fatalf("a session returned an item: exit %d\n%s%s", code, out, errOut)
 	}
 	if n := len(events(x.state(), id, factory.OpReturn)); n != 0 {
 		t.Fatalf("a refused return recorded %d returns", n)
 	}
-	out := c.expect(0, x.repo, "-actor", "bob", "return", id, "--to", "unit", "--why", "stranded by policy 96c78b8")
-	if !strings.Contains(out, id+" returned from approval to unit by bob") {
+	out := c.expect(0, x.repo, "-actor", "bob", "return", id, "--why", "stranded by policy 96c78b8")
+	if !strings.Contains(out, id+" returned from approval to code by bob") {
 		t.Fatal(out)
 	}
 	s := x.state()
 	it := s.Items[id]
 	returns := events(s, id, factory.OpReturn)
 	var ev map[string]any
-	if it.Station != "unit" || it.CheckWait != nil || len(it.Rejections) != 0 || len(returns) != 1 || returns[0].Actor != "bob" ||
+	if it.Station != "code" || it.CheckWait != nil || len(it.Rejections) != 0 || len(returns) != 1 || returns[0].Actor != "bob" ||
 		json.Unmarshal([]byte(returns[0].Evidence), &ev) != nil || ev["why"] != "stranded by policy 96c78b8" || ev["round"] != float64(0) ||
-		ev["from"] != "approval" || ev["to"] != "unit" {
+		ev["from"] != "approval" || ev["to"] != "code" {
 		t.Fatalf("after return: %+v, returns %+v", it, returns)
 	}
 }

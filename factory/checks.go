@@ -214,7 +214,8 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		var wait *CheckWait
 		rejected := false
 		for i, r := range results {
-			validKind := r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval")
+			declared := s.Policy.Gates[r.Gate].Kind
+			validKind := r.Kind == declared && (r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval"))
 			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {

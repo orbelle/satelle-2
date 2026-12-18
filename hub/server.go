@@ -269,6 +269,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, err.Error())
 			return
 		}
+		if field := c.namedTarget(); field != "" {
+			respond(400, fmt.Sprintf("%v: %s carries no target, and this one names %s", ErrMalformed, c.Op, field))
+			return
+		}
 		if c.Expected != "" && c.Expected != actor {
 			respond(403, pool.ErrActorMismatch.Error())
 			return

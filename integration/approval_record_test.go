@@ -20,8 +20,9 @@ const (
 )
 
 type approvalLedger struct {
-	t *testing.T
-	f *factory.Factory
+	t       *testing.T
+	f       *factory.Factory
+	applied map[string]kernel.Process
 }
 
 func approvalProcess(levels bool, version int, unitGates []string, migrate map[string]string) kernel.Process {
@@ -65,8 +66,9 @@ func newApprovalLedger(t *testing.T, proc kernel.Process) *approvalLedger {
 	if err != nil {
 		t.Fatal(err)
 	}
-	x := &approvalLedger{t: t, f: f}
+	x := &approvalLedger{t: t, f: f, applied: map[string]kernel.Process{}}
 	x.must(f.AddPrincipal("bob", "dev", kernel.Principal{Roles: []string{"developer"}}))
+	x.must(f.AddPrincipal("bob", "gem", kernel.Principal{Roles: []string{"reviewer"}}))
 	x.must(f.AddPrincipal("bob", "op", kernel.Principal{Roles: []string{"operator"}, Person: true}))
 	x.apply(proc, apRevA)
 	return x
@@ -90,6 +92,7 @@ func (x *approvalLedger) apply(proc kernel.Process, rev string) {
 	x.t.Helper()
 	_, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, rev, nil })
 	x.must(err)
+	x.applied[rev] = proc
 }
 
 func (x *approvalLedger) story(title string) string {
@@ -128,8 +131,9 @@ func (x *approvalLedger) reconcile(id string) {
 		x.t.Fatalf("%s has no presentation", id)
 	}
 	it := s.Items[id]
+	prior := factory.DefsOf(p.Policy, x.applied[p.Policy])
 	x.must(x.f.RecordReconcile(s, factory.Reconcile{Item: id, Workflow: it.Workflow, Station: it.Station, Policy: s.Policy.Revision,
-		Previous: p.Policy, Presented: p.Seq, Revision: it.Git.Pushed, Base: it.Git.Base}))
+		Previous: p.Policy, Presented: p.Seq, Revision: it.Git.Pushed, Base: it.Git.Base, Prior: &prior}))
 }
 
 func (x *approvalLedger) approve(id string, risk *factory.RiskVerdict, digests map[string]string) {
@@ -194,17 +198,19 @@ func (x *approvalLedger) failedAndAsked(id, cause, station, gate string) (*facto
 	return s, rec
 }
 
-func TestApprovalAC3AMissingGateResultIsAProcessFailure(t *testing.T) {
+func TestApprovalAC3AMissingGateResultIsRoutedBackByTheKernel(t *testing.T) {
 	t.Parallel()
 	x := newApprovalLedger(t, approvalProcess(true, 1, []string{"unit"}, nil))
 	id := x.story("missing lint result")
 	x.unit(id, "pass", "unit")
 	x.apply(approvalProcess(true, 2, []string{"unit", "lint"}, nil), apRevB)
 	x.reconcile(id)
-	x.approve(id, normalRisk(), nil)
-	_, rec := x.failedAndAsked(id, factory.FailureMissing, "unit", "lint")
-	if len(rec.WorkflowFollowed) == 0 || rec.WorkflowFollowed[0].Gate != "unit" || rec.WorkflowFollowed[0].Policy != apRevA {
-		t.Fatalf("workflow_followed: %+v", rec.WorkflowFollowed)
+	if it := x.snap().Items[id]; it.Station != "unit" || it.Git.Presented != nil {
+		t.Fatalf("the kernel did not route the item back to the station whose gates changed: %+v", it)
+	}
+	x.unit(id, "pass", "unit", "lint")
+	if it := x.snap().Items[id]; it.Station != "approval" {
+		t.Fatalf("both gates passed and the item is at %s", it.Station)
 	}
 }
 
@@ -232,7 +238,7 @@ func TestApprovalAC3AFailedGateResultIsAProcessFailure(t *testing.T) {
 	x.failedAndAsked(id, factory.FailureFailed, "unit", "unit")
 }
 
-func TestApprovalAC4AStationSkippedByACommandIsAProcessFailure(t *testing.T) {
+func TestApprovalAC4AStationSkippedByAMigrationIsRoutedBackByTheKernel(t *testing.T) {
 	t.Parallel()
 	x := newApprovalLedger(t, approvalProcess(true, 1, []string{"unit"}, nil))
 	id := x.story("unit skipped by a migration")
@@ -241,8 +247,15 @@ func TestApprovalAC4AStationSkippedByACommandIsAProcessFailure(t *testing.T) {
 		t.Fatalf("not migrated to approval: %+v", it)
 	}
 	x.reconcile(id)
-	x.approve(id, normalRisk(), nil)
-	x.failedAndAsked(id, factory.FailureSkipped, "check", "")
+	s := x.snap()
+	if it := s.Items[id]; it.Station != "check" || it.Git.Presented != nil {
+		t.Fatalf("the kernel did not route the item back to the station the migration skipped: %+v", it)
+	}
+	var back struct{ To, Cause string }
+	returns := events(s, id, factory.OpReturn)
+	if len(returns) != 1 || json.Unmarshal([]byte(returns[0].Evidence), &back) != nil || back.To != "check" || back.Cause != factory.CausePolicy {
+		t.Fatalf("returns %+v", returns)
+	}
 }
 
 func TestApprovalAC6AGarbledRatingIsAProcessFailure(t *testing.T) {
@@ -318,7 +331,7 @@ func TestApprovalAC8AnAnswerIsScopedToTheItemAndRevision(t *testing.T) {
 	x.approve(voided, normalRisk(), map[string]string{"unit/unit": apOther})
 	s, _ = x.failedAndAsked(voided, factory.FailureStale, "unit", "unit")
 	req = s.Items[voided].CheckWait.Cause
-	x.must(x.f.Return("bob", voided, "code", "a new revision is coming"))
+	x.must(x.f.Return("bob", voided, "a new revision is coming"))
 	it, err := x.f.Claim("dev", factory.Claim{Item: voided})
 	x.must(err)
 	x.must(x.f.Push("dev", voided, it.Lease.Epoch, apWork, apRevC))
@@ -377,6 +390,9 @@ func TestApprovalAC2ARebaseStationRunTwiceUnwindsEveryRebase(t *testing.T) {
 		u.Next = "rebase"
 		st["unit"] = u
 		st["rebase"] = kernel.Station{Action: "rebase", Failure: "code", Rounds: 3, Next: "approval"}
+		a := st["approval"]
+		a.Failure = "rebase"
+		st["approval"] = a
 	})
 	x := newApprovalLedger(t, proc)
 	id := x.story("rebased twice")
@@ -385,7 +401,7 @@ func TestApprovalAC2ARebaseStationRunTwiceUnwindsEveryRebase(t *testing.T) {
 	if it := x.snap().Items[id]; it.Station != "approval" {
 		t.Fatalf("not past the first rebase: %+v", it)
 	}
-	x.must(x.f.Return("bob", id, "rebase", "main moved again"))
+	x.must(x.f.Return("bob", id, "main moved again"))
 	x.must(x.f.RecordRebase(x.snap(), id, factory.Rebase{Station: "rebase", From: apRevB, Main: apRevC, Revision: apRevC, Base: apRevC, Merged: true}))
 	if it := x.snap().Items[id]; it.Station != "approval" || it.Git.Pushed != apRevC {
 		t.Fatalf("not past the second rebase: %+v", it)

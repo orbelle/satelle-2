@@ -95,7 +95,7 @@ func TestAC1AReturnedStoryPresentedAgainAfterThePendingApplyIsPaused(t *testing.
 	}
 	x.pass(id, polA)
 	x.at(id, "unit")
-	if err := x.f.Return("bob", id, "code", "rework"); err != nil {
+	if err := x.f.Return("bob", id, "rework"); err != nil {
 		t.Fatal(err)
 	}
 	if s := x.state(); len(s.ApplyBlockers()) != 0 {

@@ -16,6 +16,25 @@ shape from .satelle/kinds/, satelle help stories), scope (git diff base..revisio
 policy-validate, migration-preview, weakening, coverage. A fields gate reads the item's fields, its category, its
 tags (one per line) and each acceptance criterion under its ID (AC1, AC2, ...).
 
+TRANSITIONS
+
+Only the kernel moves an item, and it computes every move from recorded facts (SPEC 22.5); no command, the
+driver's included, names a target station or state. satelle done records the presentation (revision, base,
+policy, epoch) and ends the lease; the item stays at its station. The driver submits the results of a station in
+one submission holding a result for every gate the station declares, for the item's current presentation and
+the station it is at: an incomplete set, a stale presentation, another station or an undeclared gate is refused
+and the item is unchanged. When all pass, the item moves to the station's next in the same transaction; a
+rejection within rounds returns it by the station's declared return; with rounds spent it holds. A verdict is
+recorded only when every reviewer's family, as the applied pool declares it, differs from every performer's and
+an approval's reviewer holds the gate's role. satelle ask on a leased item records the request, sets the item
+waiting on it and ends the lease in one transaction: no claim takes it and the sweep skips it until the request
+is answered. satelle fault in enforce holds the item at its station and ends the lease in one transaction (satelle
+resume releases it); in observe it is recorded and the lease stays. A body that names a target on ask, fault,
+present, return or resume is refused as malformed (400). satelle return and satelle resume --return go back by the
+station's declared return; a reconciliation after a policy apply carries the earlier policy, which the hub checks
+against the apply it recorded, and the hub computes the route-back. A local file hub applies the same commands
+through the same transactions.
+
 A check command that names {scripts} or SATELLE_SCRIPTS gets the applied policy revision's .satelle/scripts in a
 private directory, read from the control repository's Git objects and removed afterwards: {scripts} is replaced
 (shell-quoted) and SATELLE_SCRIPTS set, so the member checkout under test needs no .satelle/ of its own.

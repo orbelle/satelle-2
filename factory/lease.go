@@ -143,6 +143,8 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return fmt.Sprintf("%s is unplaced: no applied workflow carries it yet", it.ID)
 	case it.Hold != nil:
 		return fmt.Sprintf("%s is held at %s", it.ID, it.Hold.Station)
+	case it.CheckWait != nil && it.CheckWait.Gate == "andon":
+		return fmt.Sprintf("%s waits on request %s until a person answers it", it.ID, it.CheckWait.Cause)
 	case it.Lease != nil && it.Lease.Until > now:
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
@@ -236,7 +238,9 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		if c.Selection != "" {
 			s.record("satelle", OpSelected, it.ID, it.Station, c.Selection)
 		}
-		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
+		if it.CheckWait != nil && it.CheckWait.Gate == "" {
+			it.CheckWait = nil
+		}
 		if r := it.Run; r.Unresolved() {
 			s.recordEpoch("satelle", OpSuperseded, it.ID, it.Station, r.Epoch, mustJSON(map[string]any{
 				"session": r.Session, "epoch": r.Epoch, "state": r.State, "host": r.Host(), "driver": r.Driver, "by": s.origin.Host}))
