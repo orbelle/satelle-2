@@ -748,9 +748,11 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 	}
 }
 
-// gitEnv isolates Git's user-level configuration under home, whatever the
-// machine sets (HOME, XDG_CONFIG_HOME, a global or system config).
+// gitEnv isolates Git's and Satelle's user-level configuration and data under
+// home, whatever the machine sets (HOME, XDG_CONFIG_HOME, XDG_DATA_HOME,
+// XDG_STATE_HOME, a global or system config).
 func gitEnv(home string) []string {
 	return []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1"}
 }
