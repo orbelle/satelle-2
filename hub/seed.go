@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -310,7 +311,7 @@ func copyFile(src, dst string, perm os.FileMode) error {
 		return err
 	}
 	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Sync(), out.Close())
+	return errors.Join(err, hostfs.Sync(out), out.Close())
 }
 
 func seedLimit(name string, format int) int64 {
