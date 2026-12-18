@@ -124,7 +124,7 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(http.StatusUnauthorized, ErrUnauthenticated.Error())
 		return
 	}
-	actor, err := c.auth.Authenticate(token)
+	actor, credential, _, err := authenticate(c.auth, token)
 	if errors.Is(err, ErrNotMember) {
 		send(http.StatusForbidden, ErrNotPendingOwner.Error())
 		return
@@ -153,7 +153,6 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply.Principal = actor
-	_, credential, _, _ := authenticate(c.auth, token)
 	grant := seedGrant(c.auth, token)
 	switch {
 	case doInfo:
