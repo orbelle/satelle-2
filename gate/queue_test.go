@@ -16,6 +16,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if err := testutil.DisableGitFsync(); err != nil {
+		panic(err)
+	}
 	dir, err := os.MkdirTemp("", "satelle-gate-test-lock-")
 	if err != nil {
 		panic(err)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -26,7 +27,7 @@ func Command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
 	cmd.Dir = dir
 	env := cmd.Environ()
 	for _, v := range env {
-		if !strings.HasPrefix(v, "GIT_") && !strings.HasPrefix(v, "SATELLE_") {
+		if (!strings.HasPrefix(v, "GIT_") || gitx.ConfigEntry(v)) && !strings.HasPrefix(v, "SATELLE_") {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}

@@ -17,6 +17,10 @@ var guardDir string
 func TestMain(m *testing.M) { os.Exit(runGuarded(m)) }
 
 func runGuarded(m *testing.M) int {
+	if err := testutil.DisableGitFsync(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	os.Unsetenv("XDG_RUNTIME_DIR")
 	os.Unsetenv("DBUS_SESSION_BUS_ADDRESS")
 	for _, marker := range agentSessionMarkers {

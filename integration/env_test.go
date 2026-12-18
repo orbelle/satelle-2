@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	if err := testutil.DisableGitFsync(); err != nil {
+		panic(err)
+	}
 	// Every fixture commits as Fixture. The identity is set once for the
 	// process, not per test, so tests can run in parallel (t.Setenv refuses
 	// a parallel test); the driver still commits under its own identity.
@@ -78,7 +81,7 @@ var (
 func buildSatelle(t *testing.T, bin string) {
 	t.Helper()
 	buildOnce.Do(func() {
-		cmd := exec.Command("go", "build", "-o", builtSatelle, "../cmd/satelle")
+		cmd := exec.Command("go", "build", "-tags", "satelle_testfixture", "-o", builtSatelle, "../cmd/satelle")
 		cmd.Env = buildEnv
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("%v %s", err, out)
