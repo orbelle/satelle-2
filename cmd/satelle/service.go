@@ -319,13 +319,24 @@ func serviceTool(name string, args ...string) (string, error) {
 		return "", err
 	}
 	if testing.Testing() {
-		rel, rerr := filepath.Rel(os.TempDir(), path)
-		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || rerr != nil || strings.HasPrefix(rel, "..") {
+		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || !underTestTemp(path) {
 			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, name))
 		}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+func underTestTemp(path string) bool {
+	for _, root := range []string{os.TempDir(), os.Getenv("GOTMPDIR")} {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func systemctl(args ...string) (string, error) {
