@@ -128,6 +128,9 @@ func writeShow(w io.Writer, v frame.Item) {
 		}
 		p("lease:     %s epoch %d until %s (%s) %s\n", l.Owner, l.Epoch, l.Until, live, l.Session)
 	}
+	for _, m := range v.Modes {
+		p("mode:      %s\n", m.Line())
+	}
 	if v.Waiting != "" {
 		p("waiting:   %s\n", v.Waiting)
 	}
