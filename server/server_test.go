@@ -152,6 +152,15 @@ func (e *env) get(path string, header map[string]string, cookies ...*http.Cookie
 	return resp, string(body)
 }
 
+func flowCookieOf(resp *http.Response) *http.Cookie {
+	for _, c := range resp.Cookies() {
+		if auth.IsFlowCookie(c.Name) && c.Value != "" {
+			return c
+		}
+	}
+	return nil
+}
+
 func cookie(resp *http.Response, name string) *http.Cookie {
 	for _, c := range resp.Cookies() {
 		if c.Name == name {
@@ -170,7 +179,7 @@ func (e *env) begin(id oidctest.Identity) (string, *http.Cookie) {
 	if resp.StatusCode != http.StatusFound {
 		e.t.Fatalf("login: %s", resp.Status)
 	}
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if flow == nil {
 		e.t.Fatal("login set no flow cookie")
 	}
@@ -306,7 +315,7 @@ func TestCallbackRefusals(t *testing.T) {
 	e := newEnv(t, volume(t), nil)
 
 	resp, _ := e.get(auth.LoginPath, nil)
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if flow == nil || !flow.HttpOnly || !flow.Secure || flow.SameSite != http.SameSiteLaxMode || flow.Path != "/auth/callback" {
 		t.Fatalf("AC2: flow cookie %+v", flow)
 	}
@@ -408,7 +417,8 @@ func TestCallbackRefusals(t *testing.T) {
 		{"state differs from the flow cookie", "state differs from the flow cookie", func() *http.Response {
 			_, flowA := e.begin(bob)
 			callbackB, _ := e.begin(bob)
-			r, _ := e.get(callbackB, nil, flowA)
+			u, _ := url.Parse(callbackB)
+			r, _ := e.get(callbackB, nil, &http.Cookie{Name: auth.FlowCookieName(u.Query().Get("state")), Value: flowA.Value})
 			return r
 		}},
 		{"expired state", "expired state", func() *http.Response {
@@ -420,7 +430,7 @@ func TestCallbackRefusals(t *testing.T) {
 		}},
 		{"unknown state", "unknown or already used state", func() *http.Response {
 			callback, _ := e.begin(bob)
-			forged := &http.Cookie{Name: auth.FlowCookie, Value: "forged.verifier"}
+			forged := &http.Cookie{Name: auth.FlowCookieName("forged"), Value: "forged.verifier"}
 			u, _ := url.Parse(callback)
 			q := u.Query()
 			q.Set("state", "forged")

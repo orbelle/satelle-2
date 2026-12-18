@@ -18,6 +18,7 @@ type Ledger interface {
 	RecordWorktree(actor, id string, epoch uint64, branch, base string) error
 	RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error
 	SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error)
+	EndRun(id string, epoch uint64, why string, usage *factory.Usage) (bool, error)
 	AdoptRun(id string, epoch uint64, driver, why string) error
 	RecordOrphan(actor, id string, epoch uint64, rev, branch string) error
 	Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error)
@@ -40,6 +41,7 @@ type Ledger interface {
 	DropPendingApply(seq uint64, why string) error
 	RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error)
 	RecordStoryFileRemoved(id, path string) error
+	RecordFlowLimits(id string) ([]factory.FlowBreach, error)
 	RecordDriverUpdated(u factory.DriverUpdated) error
 	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)
 	RecordImprovementWait(id, cause, reason string) (bool, error)
@@ -47,4 +49,5 @@ type Ledger interface {
 	ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
 	RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
 	ReleaseDriver(actor string, c factory.DriverClaim) error
+	ReportDriver(actor string, c factory.DriverClaim) error
 }

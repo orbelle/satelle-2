@@ -3,7 +3,6 @@ package integration
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,7 +25,7 @@ func TestGlobalCLIAndProjectConfiguration(t *testing.T) {
 	}
 	run := func(dir string, ok bool, input, command string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command(command, args...)
+		cmd := fixtureCommand(t, command, args...)
 		cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != ok {

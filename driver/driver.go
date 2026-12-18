@@ -147,6 +147,8 @@ type Driver struct {
 	deferred   string // why the last due re-execution waited, logged once
 	lease      *factory.DriverLease
 	renewed    time.Time
+	reported   time.Time
+	declared   map[string]kernel.Agent
 	leading    Ledger
 	lastEpoch  uint64
 	standing   string
@@ -155,6 +157,10 @@ type Driver struct {
 	revoked    error
 	stranded   map[string]uint64
 	held       map[string]heldResults
+
+	heldBack      bool
+	balancing     string
+	reportRefused string
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -248,11 +254,15 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 				}
 			}
 		}
+		wait := every
+		if d.HeldBack() {
+			wait = balanceWait(every)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-wake:
-		case <-time.After(every):
+		case <-time.After(wait):
 		}
 	}
 }
@@ -491,6 +501,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.setDeclared(pol.Agents)
 	d.setAppliedRevision(s.Policy.Revision)
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)
@@ -510,6 +521,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// counted or lapsed.
 	d.adoptLeft(ctx, s, pol, now)
 	d.settleSuperseded(ctx, s)
+	d.settleStale(ctx, s, now)
 	for _, it := range items(s) {
 		l := it.Lease
 		if !primary || l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
@@ -540,6 +552,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 	}
 	if primary {
 		d.openPullRequests(ctx, s, pol)
+		switch d.recordFlowLimits(s) {
+		case flowLimitsOffline:
+			return nil
+		case flowLimitsFenced:
+			primary = false
+		}
 	}
 	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
@@ -549,18 +567,31 @@ func (d *Driver) sweep(ctx context.Context) error {
 	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
 	live := 0
+	host := d.host()
 	counted := map[string]string{} // item -> the agent whose session takes a slot
+	mine := map[string]bool{}
 	for _, it := range s.Items {
+		if it.Finished() != "" {
+			continue
+		}
 		if o, ok := d.owned(it.ID); ok {
 			counted[it.ID] = o.agent
+			mine[it.ID] = true
 		} else if takesSlot(it, now) {
 			counted[it.ID] = strings.TrimPrefix(it.Lease.Owner, "agent:")
+			if h := it.SessionHost(); h == "" || h == host {
+				mine[it.ID] = true
+			}
 		}
 	}
-	for _, agent := range counted {
+	for id, agent := range counted {
 		running[agent]++
-		live++
+		if mine[id] {
+			live++
+		}
 	}
+	others := otherHosts(s.Hosts(now), host)
+	weighed, startable, heldBack := false, false, false
 	// yield stops the item's own session, still running after it
 	// presented, when every performer slot is taken: the story has moved
 	// on and its slot is needed. It reports why when it cannot.
@@ -574,7 +605,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 		delete(counted, it.ID)
 		running[agent]--
-		live--
+		if mine[it.ID] {
+			delete(mine, it.ID)
+			live--
+		}
 		return true, ""
 	}
 	// slot reports whether the item may start a performer session. When
@@ -594,7 +628,6 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
-	host := d.host()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -679,6 +712,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
 			if _, _, err := d.memberPlace(it.Member); err != nil {
+				weighed = true
 				if primary {
 					d.holdUnplaced(pol, it, err)
 				}
@@ -686,6 +720,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 			}
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
+			}
+			if heldBack {
+				continue
 			}
 			if setErr != nil {
 				d.wait(it, "the launchers cannot be read: "+setErr.Error())
@@ -716,6 +753,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			sp := d.planStart(pol, s, it, risked)
 			sel, st := SelectSized(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()), d.fitter(pol, set, it, sp))
 			sp.record(&sel)
+			weighed = true
 			if sel.Chosen == "" {
 				if !primary {
 					continue
@@ -732,6 +770,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 			}
 			if d.halted(ctx) {
 				return nil // a drain or stop came while this item was prepared
+			}
+			startable = true
+			if least, ok := lessLoaded(others, live); ok {
+				heldBack = true
+				d.noteBalance(it.ID, host, live, least)
+				continue
 			}
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
@@ -752,6 +796,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.wait(it, "waits for "+st.Wait)
 		}
 	}
+	d.setHeldBack(heldBack)
+	d.report(s, limit, live >= limit || !weighed || startable, now)
 	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
 		d.applyPending(pol)
@@ -1014,7 +1060,16 @@ type launched struct {
 
 // setRun records a session state change, logging a failure.
 func (d *Driver) setRun(id string, epoch uint64, state string, group int, why string) bool {
-	_, err := d.Factory.SetRunState(id, epoch, state, group, why)
+	var usage *factory.Usage
+	if state == factory.RunStopped && group == 0 {
+		usage = d.sessionUsage(id, epoch)
+	}
+	var err error
+	if usage != nil {
+		_, err = d.Factory.EndRun(id, epoch, why, usage)
+	} else {
+		_, err = d.Factory.SetRunState(id, epoch, state, group, why)
+	}
 	if err != nil {
 		d.logf("%s: session of epoch %d to %s: %v", id, epoch, state, err)
 		return false
@@ -1744,5 +1799,5 @@ func (d *Driver) holdUnplaced(pol *policy.Policy, it *factory.Item, err error) {
 // agent). Reviewers hold no lease and never take a performer slot: their
 // runs and sessions count against max_reviewers (d.reviews, d.sessions).
 func takesSlot(it *factory.Item, now int64) bool {
-	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
+	return it.HoldsPerformerSlot(now)
 }

@@ -310,7 +310,7 @@ func dashboard(f frame.Frame, v View, termWidth, height int, lk look) (string, i
 	g := lk.glyphs()
 	work, held, more := boardEntries(f)
 	ordered := slices.Concat(work, held)
-	focus := v.Approvals || v.Detail && v.Selected >= 0 && v.Selected < len(ordered)
+	focus := v.Requests || v.Flow || v.Detail && v.Selected >= 0 && v.Selected < len(ordered)
 	grid := arrange(w, focus)
 	for _, r := range grid {
 		for i := range r {
@@ -369,16 +369,24 @@ func dashboard(f frame.Frame, v View, termWidth, height int, lk look) (string, i
 
 func (lk look) footer(v View, w int, g glyphs) string {
 	var r row
-	if v.Approvals {
-		r.add("", "Activity ")
-		r.add(bold, "[Approvals]")
-	} else {
-		r.add(bold, "[Activity]")
-		r.add("", " Approvals")
+	for i, tab := range []string{"Activity", "Requests", "Flow"} {
+		if i > 0 {
+			r.add("", " ")
+		}
+		if i == 1 && v.Requests || i == 2 && v.Flow || i == 0 && !v.Requests && !v.Flow {
+			r.add(bold, "["+tab+"]")
+		} else {
+			r.add("", tab)
+		}
 	}
 	keys := "Tab views  arrows select  Enter details  m mine/all  q quit"
-	if v.Detail {
+	switch {
+	case v.Detail:
 		keys = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
+	case v.Flow:
+		keys = "arrows scroll  Tab views  m mine/all  q quit"
+	case v.Requests:
+		keys = "Tab views  arrows select  Enter details  a approve  d deny  o option  m mine/all  q quit"
 	}
 	r.add(dim, "  "+keys)
 	return lk.line(r, w, g)
@@ -453,6 +461,9 @@ func headPanel(f frame.Frame, inner int) *panel {
 	rows = append(rows, kv("hub", hub, style, inner)...)
 	if f.View != "" {
 		rows = append(rows, kv("view", f.View, "", inner)...)
+	}
+	if len(f.Hosts) > 0 {
+		rows = append(rows, kv("hosts", strings.TrimPrefix(frame.HostsLine(f.Hosts), "hosts: "), "", inner)...)
 	}
 	if p := f.Primary; p != nil {
 		style := yellow
@@ -883,10 +894,19 @@ func heldPanel(f frame.Frame, entries []entry, selected string, inner int, g gly
 		idW = max(idW, width(clean(s.ID)))
 	}
 	idW, stationW = min(idW, 12), min(stationW, 14)
+	if n := len(f.FlowLimits); n > 0 {
+		p.rows = append(p.rows, styled(bold, fmt.Sprintf("Over flow limits (%d)", n)))
+		for _, b := range f.FlowLimits[:min(n, limitPreview)] {
+			p.rows = append(p.rows, plain(indentWrap("  "+frame.FlowLimitLine(b), inner, detailIndent)...)...)
+		}
+		if more := n - limitPreview; more > 0 {
+			p.rows = append(p.rows, styled(dim, fmt.Sprintf("  +%d more (satelle status --json, flow_limits)", more)))
+		}
+	}
 	section := ""
 	for _, e := range entries {
 		if e.section != section {
-			if section != "" {
+			if len(p.rows) > 0 {
 				p.rows = append(p.rows, row{})
 			}
 			if e.section == approvals {
@@ -939,25 +959,33 @@ func heldPanel(f frame.Frame, entries []entry, selected string, inner int, g gly
 
 func focusPanel(f frame.Frame, v View, ordered []entry, inner int) *panel {
 	p := &panel{sel: -1, shrink: true, noun: "lines"}
-	if v.Approvals {
-		p.title = fmt.Sprintf("Approvals (%d)", len(f.Approvals))
+	if v.Flow {
+		p.title = "Flow"
+		p.rows = flowViewRows(f, inner)
+		return p
+	}
+	if v.Requests {
+		p.title = fmt.Sprintf("Requests (%d)", len(f.Approvals))
 		if len(f.Approvals) == 0 {
-			p.rows = []row{{text: "No pending approvals"}}
-			return p
-		}
-		sel := max(0, min(v.Selected, len(f.Approvals)-1))
-		if v.Detail {
-			p.rows = plain(approvalDetail(f.Approvals[sel], inner)...)
-			return p
-		}
-		for i, a := range f.Approvals {
-			if i == sel {
-				p.sel = len(p.rows)
+			p.rows = []row{{text: "No pending requests"}}
+		} else if sel := max(0, min(v.Selected, len(f.Approvals)-1)); v.Detail {
+			p.rows = plain(requestDetail(f.Approvals[sel], v.Option, inner)...)
+		} else {
+			for i, a := range f.Approvals {
+				if i == sel {
+					p.sel = len(p.rows)
+				}
+				p.rows = append(p.rows, row{text: cursor(i == sel) + a.ID + " " + a.Kind + " " + a.Item + " " + a.Question, item: true})
+				for _, e := range a.Evidence {
+					p.rows = append(p.rows, plain(indentWrap("    "+e, inner, detailIndent)...)...)
+				}
 			}
-			p.rows = append(p.rows, row{text: cursor(i == sel) + a.ID + " " + a.Kind + " " + a.Item + " " + a.Question, item: true})
+			for _, line := range requestExtra(f.Approvals[sel], v.Option) {
+				p.rows = append(p.rows, plain(wordWrap(line, inner, "  ")...)...)
+			}
 		}
-		for _, line := range approvalExtra(f.Approvals[sel]) {
-			p.rows = append(p.rows, plain(indentWrap(line, inner, "  ")...)...)
+		if v.Notice != "" {
+			p.rows = append(p.rows, plain(wordWrap(v.Notice, inner, "  ")...)...)
 		}
 		return p
 	}

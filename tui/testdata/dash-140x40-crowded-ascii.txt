@@ -21,7 +21,7 @@
 |   cnd_00000000 release land queued 0 stories                       ||   sto_held0001 unit tests Gate hold                                |
 |   cnd_00000001 release land queued 0 stories                       ||     why: rounds; failed tests; round 3/3                           |
 |   cnd_00000002 release land queued 0 stories                       ||                                                                    |
-|   cnd_00000003 release land queued 0 stories                       || Approvals waiting (1)                                              |
+|   cnd_00000003 release land queued 0 stories                       || Requests waiting (1)                                               |
 |   cnd_00000004 release land queued 0 stories                       ||   req_appr0001 decision sto_run00001 Pay for the API?              |
 |   cnd_00000005 release land queued 0 stories                       ||                                                                    |
 |   cnd_00000006 release land queued 0 stories                       || Parked (22)                                                        |
@@ -37,4 +37,4 @@
 |   cnd_00000016 release land queued 0 stories                       ||     why: later                                                     |
 | ~ 13 more candidates                                               ||   +17 more parked (satelle story list)                             |
 +--------------------------------------------------------------------++--------------------------------------------------------------------+
-[Activity] Approvals  Tab views  arrows select  Enter details  m mine/all  q quit
+[Activity] Requests Flow  Tab views  arrows select  Enter details  m mine/all  q quit

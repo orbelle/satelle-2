@@ -200,7 +200,7 @@ func TestMigrateRepoCarriesStoriesAfterAnAgentPortsTheProcessAC1AC2AC3AC4AC6(t *
 
 	out := h.expect(0, h.control, "migrate", "host")
 	t.Logf("migrate host:\n%s", out)
-	if got, err := exec.Command(filepath.Join(h.local, "satelle"), "version").Output(); err != nil || !strings.HasPrefix(string(got), "satelle 2.") {
+	if got, err := fixtureCommand(t, filepath.Join(h.local, "satelle"), "version").Output(); err != nil || !strings.HasPrefix(string(got), "satelle 2.") {
 		t.Fatalf("satelle is not Satelle 2: %q %v", got, err)
 	}
 	doctor := h.expect(1, h.control, "factory", "doctor")
@@ -264,7 +264,7 @@ func TestMigrateHostJSONListsEveryLedgerWithItsGroupAndPathAC4(t *testing.T) {
 	writeFile(t, filepath.Join(orphan, "sto_9.jsonl"), "{}\n")
 	writeFile(t, filepath.Join(h.home, ".satelle", "tmp-sto_1-9", "repo.path"), filepath.Join(h.root, "tmp", "gone"))
 	cmd := exec.Command(h.bin, "migrate", "host", "--json")
-	cmd.Dir, cmd.Env = h.control, cleanEnv(h.env...)
+	cmd.Dir, cmd.Env = h.control, commandEnv(t, h.env...)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

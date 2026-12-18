@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -62,7 +63,7 @@ func (o *outageMachine) answer() {
 func (o *outageMachine) status(t *testing.T) string {
 	t.Helper()
 	cmd := exec.Command(o.bin, "status")
-	cmd.Dir, cmd.Env = o.dir, cleanEnv(o.env...)
+	cmd.Dir, cmd.Env = o.dir, commandEnv(t, o.env...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
@@ -250,6 +251,9 @@ func TestAC3AnOutageBeyondTheCachedExpiryStopsTheSessionKeepsItsTreeAndNamesItsO
 	if !strings.Contains(string(b), branch) {
 		t.Fatalf("AC3: the next dispatch's context does not name %s:\n%s", branch, b)
 	}
+	within(t, 60*time.Second, id+"'s second session to end before its checkout is removed", m.log.String, func() bool {
+		return !slices.Contains(m.d.Supervised(), id)
+	})
 }
 
 func (j *joinedHub) gateInFlight(t *testing.T, m *outageMachine) string {

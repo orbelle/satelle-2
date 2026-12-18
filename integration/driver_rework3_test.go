@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,16 +108,28 @@ func TestADetachedStartInFlightFencesItsReplacement(t *testing.T) {
 	}
 	os.Remove(block)
 	pidFile := filepath.Join(x.agentDir, "pid-"+id+"-1")
-	waitFor(t, "the first session", a.log.String, func() bool { return exists(pidFile) })
-	pid := pidOf(t, pidFile)
+	stoppedFirst := func() bool {
+		return strings.Contains(a.log.String(), "stopped session "+id+"-1 (absent)")
+	}
+	waitFor(t, "the first session, or its stop", a.log.String, func() bool { return exists(pidFile) || stoppedFirst() })
 	b.sweepUntil(t, ctxB, "the second dispatch", 30*time.Second, func(s *factory.State) bool { return claimsOf(s, id) == 2 })
-	if running(pid) {
+	if exists(pidFile) && running(pidOf(t, pidFile)) {
 		t.Fatal("the first session runs beside the second dispatch")
 	}
-	watched := filepath.Join(x.agentDir, "watched-"+id+"-2")
-	waitFor(t, "the second session", b.log.String, func() bool { return exists(watched) })
-	if out, _ := os.ReadFile(watched); strings.TrimSpace(string(out)) != "dead" {
-		t.Fatalf("two writers (%s)", out)
+	pastItsWatch := filepath.Join(x.agentDir, "prompt-"+id+"-2.txt")
+	waitFor(t, "the second session", b.log.String, func() bool { return exists(pastItsWatch) })
+	for _, line := range x.writers(t, id) {
+		var item string
+		var epoch, pid int
+		if n, _ := fmt.Sscan(line, &item, &epoch, &pid); n == 3 && epoch == 1 && running(pid) {
+			t.Fatalf("two writers: the first session (pid %d) runs beside the second\n%s", pid, a.log.String())
+		}
+	}
+	if exists(pidFile) {
+		watched := filepath.Join(x.agentDir, "watched-"+id+"-2")
+		if out, _ := os.ReadFile(watched); strings.TrimSpace(string(out)) != "dead" {
+			t.Fatalf("two writers (%s)", out)
+		}
 	}
 	next := filepath.Join(x.agentDir, "pid-"+id+"-2")
 	waitFor(t, "the second session's pid", b.log.String, func() bool { return exists(next) })
@@ -151,7 +164,7 @@ func TestALaunchedInteractiveSessionFencesTheDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := exec.Command(x.c.bin, "open", id, "--", harness, x.agentDir)
-	open.Dir, open.Env = x.repo, append(os.Environ(), x.c.env...)
+	open.Dir, open.Env = x.repo, commandEnv(t, x.c.env...)
 	if err := open.Start(); err != nil {
 		t.Fatal(err)
 	}

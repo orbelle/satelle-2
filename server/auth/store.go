@@ -335,6 +335,10 @@ func (s *Store) StartSession(account string) (string, error) {
 // access token, lasting ttl: it acts as principal, on the machine labelled
 // host, approved by account. The grant is listed and revoked like any other.
 func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Duration) (string, error) {
+	return s.IssueApprovedDevice(account, principal, host, ttl, time.Time{}, time.Time{})
+}
+
+func (s *Store) IssueApprovedDevice(account, principal, host string, ttl time.Duration, signedIn, approved time.Time) (string, error) {
 	if principal == "" {
 		return "", errors.New("a device grant needs a principal")
 	}
@@ -342,6 +346,7 @@ func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Durat
 	if err != nil {
 		return "", err
 	}
+	g.SignedIn, g.Approved = signedIn.UTC(), approved.UTC()
 	access, err := s.issueAccess(g, ttl)
 	if err != nil {
 		return "", err
@@ -464,6 +469,37 @@ func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, err
 	}
 	principal, err := s.principal(g)
 	return principal, g.Kind, nil, err
+}
+
+func (s *Store) AuthenticateGrant(bearer string) (hub.SeedGrant, error) {
+	principal, kind, scope, err := s.AuthenticateKind(bearer)
+	if err != nil {
+		return hub.SeedGrant{}, err
+	}
+	out := hub.SeedGrant{Kind: kind, Principal: principal}
+	if scope != nil {
+		return out, nil
+	}
+	g, err := s.AccessGrant(bearer)
+	if err != nil {
+		return hub.SeedGrant{}, err
+	}
+	out.ID, out.Host = g.GrantID, g.Host
+	if g.GrantID != "" {
+		rec, err := s.readGrant(g.GrantID)
+		if err != nil {
+			return hub.SeedGrant{}, hub.ErrUnauthenticated
+		}
+		out.Host, out.SignedIn, out.Approved = rec.Host, rec.SignedIn, rec.Approved
+	}
+	b, ok, err := s.Binding(g.Account)
+	if err != nil {
+		return hub.SeedGrant{}, fmt.Errorf("read binding: %w", err)
+	}
+	if ok {
+		out.Approver = b.Principal
+	}
+	return out.Judged(s.now()), nil
 }
 
 func (s *Store) principal(g Grant) (string, error) {

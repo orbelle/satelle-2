@@ -54,7 +54,7 @@
 |     why: diff touched cmd/satelle and docs/SPEC.md, both |
 |       outside the story's declared scope of tui/**       |
 |                                                          |
-| Approvals waiting (1)                                    |
+| Requests waiting (1)                                     |
 |   req_12345678 decision sto_00000001 Which plan?         |
 |                                                          |
 | Parked (1)                                               |

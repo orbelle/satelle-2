@@ -54,7 +54,7 @@
 [90m│[m     why: diff touched cmd/satelle and docs/SPEC.md, both [90m│[m
 [90m│[m       outside the story's declared scope of tui/**       [90m│[m
 [90m│[m                                                          [90m│[m
-[90m│[m [1mApprovals waiting (1)[m                                    [90m│[m
+[90m│[m [1mRequests waiting (1)[m                                     [90m│[m
 [90m│[m   req_12345678 decision sto_00000001 Which plan?         [90m│[m
 [90m│[m                                                          [90m│[m
 [90m│[m [1mParked (1)[m                                               [90m│[m

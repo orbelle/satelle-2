@@ -693,7 +693,7 @@ func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
 	}
 	topics := map[string][]string{
 		"workflows": {"[kaizen]", "improvement.due", "improvement.finding", "improvement.dropped", "improvement.merged", "improvement.deferred", "stale_age", "window"},
-		"commands":  {"satelle flow [--json] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
+		"commands":  {"satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
 		"stories":   {"origin = \"improvement\"", "never refuse anything"},
 	}
 	for name, wants := range topics {
@@ -771,6 +771,25 @@ func TestRiskelleAC12HelpStatesTheRiskDefaultAndHowToRemoveIt(t *testing.T) {
 			if !strings.Contains(flat(topic.Body), want) {
 				t.Errorf("help %s lacks %q", name, want)
 			}
+		}
+	}
+}
+
+func TestAC4SyncSaysAPersonMaySeedFromAMachineSignedInByTheirOwnDeviceGrant(t *testing.T) {
+	topic, ok := Lookup("sync")
+	if !ok {
+		t.Fatal("AC4: no sync topic")
+	}
+	body := strings.Join(strings.Fields(topic.Body), " ")
+	for _, want := range []string{
+		"A person may seed from a machine signed in by their own device grant",
+		"approved it at /device for their own principal within 1h of a fresh sign-in",
+		"naming the device grant, its host and its approval time",
+		"approved by another account",
+		"hub.seeded naming the archived head and the seeding principal, its grant kind (person or device) and host label",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC4: satelle help sync does not say %q", want)
 		}
 	}
 }

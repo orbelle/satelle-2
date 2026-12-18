@@ -56,6 +56,7 @@ type Item struct {
 	Held          string                   `json:"held,omitempty"`
 	Digest        string                   `json:"digest,omitempty"`
 	V1            *V1History               `json:"v1,omitempty"`
+	Sessions      *factory.SessionUsage    `json:"sessions,omitempty"`
 }
 
 type V1History struct {
@@ -210,6 +211,7 @@ type ItemCandidate struct {
 	Probes    []factory.TrainProbe `json:"probes,omitempty"`
 	Probe     *ItemProbe           `json:"probe,omitempty"`
 	Land      ItemLand             `json:"land"`
+	Abandoned string               `json:"abandoned,omitempty"`
 }
 
 type ItemProbe struct {
@@ -287,7 +289,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
-		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now)}
+		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
+		Sessions: s.SessionUsage(it.ID, now)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}
@@ -451,7 +454,7 @@ func candidateOf(s *factory.State, it *factory.Item, now time.Time, blob func(st
 	t := it.Train
 	c := &ItemCandidate{Base: t.Base, Revision: t.Revision, Branch: t.Branch, Stories: []ItemMember{},
 		Extracted: append([]string{}, t.Extracted...), Refs: map[string]string{}, Passed: []ItemPass{}, Failed: t.Failed,
-		Probes: t.ProbesOf()}
+		Probes: t.ProbesOf(), Abandoned: t.Abandoned}
 	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
 		c.Probe = &ItemProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
 			Waited: now.Sub(w.Since).Round(time.Second).String()}

@@ -31,7 +31,7 @@
 │     carries sto_1a2b3c4d sto_00000001                              ││     why: diff touched cmd/satelle and docs/SPEC.md, both outside   │
 │     held: gate-failed: integration failed on abababa:              ││       the story's declared scope of tui/**                         │
 │       TestTUIReadsStatusFrame timed out after 10m waiting for the  ││                                                                    │
-│       hub                                                          ││ Approvals waiting (1)                                              │
+│       hub                                                          ││ Requests waiting (1)                                               │
 │   cnd_5e6f7a8b release merge-candidate   running 0 stories       … ││   req_12345678 decision sto_00000001 Which plan?                   │
 │                                                                    ││                                                                    │
 │                                                                    ││ Parked (1)                                                         │

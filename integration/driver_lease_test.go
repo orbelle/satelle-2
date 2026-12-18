@@ -43,7 +43,7 @@ func gateResults(t *testing.T, s *factory.State, id, gate string) []factory.Even
 func eventsFromHost(s *factory.State, after uint64, host string) []factory.Event {
 	var out []factory.Event
 	for _, e := range s.Events[after:] {
-		if e.Host == host {
+		if e.Host == host && e.Operation != factory.OpDriverReport {
 			out = append(out, e)
 		}
 	}
@@ -258,7 +258,7 @@ func TestAC6ServeReleasesTheDriverLeaseOnSIGTERMAndOnDrainAndAStandbyTakesIt(t *
 	serve = a.serve(t)
 	primaryOn(a.name, 3, serve.out.String)
 	drain := exec.Command(a.bin, "serve", "--drain")
-	drain.Dir, drain.Env = a.dir, cleanEnv(a.env...)
+	drain.Dir, drain.Env = a.dir, commandEnv(t, a.env...)
 	if out, err := drain.CombinedOutput(); err != nil {
 		t.Fatalf("serve --drain: %v\n%s", err, out)
 	}

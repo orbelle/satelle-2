@@ -104,11 +104,18 @@ type SQLiteStore struct {
 var errNoSQLiteLedger = errors.New("ledger.db: no ledger yet")
 
 func SQLiteDSN(path string, wal bool) string {
-	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(FULL)&_pragma=foreign_keys(1)"
+	q := "?_pragma=busy_timeout(10000)&_pragma=synchronous(" + ledgerSynchronous(hostfs.Throwaway()) + ")&_pragma=foreign_keys(1)"
 	if wal {
 		q += "&_pragma=journal_mode(WAL)"
 	}
 	return path + q
+}
+
+func ledgerSynchronous(throwaway bool) string {
+	if throwaway {
+		return "OFF"
+	}
+	return "FULL"
 }
 
 func OpenSQLite(dir string) (*SQLiteStore, error) {
@@ -332,6 +339,21 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 		return Event{}, fmt.Errorf("ledger: event %d: its columns do not match its canonical bytes: changed outside Satelle", col.Sequence)
 	}
 	return e, nil
+}
+
+func (s *SQLiteStore) probeHead() (Head, error) {
+	var head Head
+	err := s.read(func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(context.Background(), "SELECT seq, hash FROM head WHERE id = 1").Scan(&head.Seq, &head.Hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoSQLiteLedger
+		}
+		if err != nil {
+			return fmt.Errorf("ledger.db: %w", err)
+		}
+		return nil
+	})
+	return head, err
 }
 
 func (s *SQLiteStore) LoadHead() (Head, *State, error) {
@@ -788,7 +810,7 @@ func syncFile(path string) error {
 		return err
 	}
 	defer f.Close()
-	return f.Sync()
+	return hostfs.Sync(f)
 }
 
 func HasLedger(dir string) (bool, error) {

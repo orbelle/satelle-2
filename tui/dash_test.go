@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -429,13 +430,24 @@ func run(t *testing.T, m *model, cmd tea.Cmd) {
 		if queue[0] == nil {
 			continue
 		}
-		switch msg := queue[0]().(type) {
+		switch msg := settle(queue[0]).(type) {
 		case tea.BatchMsg:
 			queue = append(queue, msg...)
-		case frameMsg:
+		case frameMsg, changedMsg:
 			_, next := m.Update(msg)
 			queue = append(queue, next)
 		}
+	}
+}
+
+func settle(cmd tea.Cmd) tea.Msg {
+	got := make(chan tea.Msg, 1)
+	go func() { got <- cmd() }()
+	select {
+	case msg := <-got:
+		return msg
+	case <-time.After(200 * time.Millisecond):
+		return nil
 	}
 }
 
@@ -484,15 +496,28 @@ func TestAC9TheBubbleTeaModelDrivesTheKeysAResizeARefreshAndQuitting(t *testing.
 	}
 	m.Update(key(tea.KeyEnter))
 	m.Update(key(tea.KeyTab))
-	if view := m.View().Content; !strings.Contains(view, "Approvals (1)") || !strings.Contains(view, "Activity [Approvals]") ||
-		!strings.Contains(view, "> req_12345678 decision sto_00000001 Which plan?") {
-		t.Fatalf("AC9: Tab does not switch to approvals:\n%s", view)
+	if view := m.View().Content; !strings.Contains(view, "Requests (1)") || !strings.Contains(view, "Activity [Requests] Flow") ||
+		!strings.Contains(view, "> req_12345678 decision sto_00000001 Which plan?") || !strings.Contains(view, "[x] free") {
+		t.Fatalf("AC9: Tab does not switch to requests:\n%s", view)
+	}
+	m.Update(key('o'))
+	if view := m.View().Content; !strings.Contains(view, "[x] paid") {
+		t.Fatalf("AC9: o does not step the decision's options:\n%s", view)
+	}
+	_, cmd := m.Update(key('a'))
+	run(t, m, cmd)
+	if view := m.View().Content; !strings.Contains(view, "answering is refused") {
+		t.Fatalf("AC9: a without a ledger to answer in is not refused:\n%s", view)
 	}
 	m.Update(key(tea.KeyTab))
-	if view := m.View().Content; !strings.Contains(view, "[Activity] Approvals") || !strings.Contains(view, "In progress (2)") {
+	if view := m.View().Content; !strings.Contains(view, "Activity Requests [Flow]") || !strings.Contains(view, "No flow figures in this frame") {
+		t.Fatalf("AC9: Tab does not switch to flow:\n%s", view)
+	}
+	m.Update(key(tea.KeyTab))
+	if view := m.View().Content; !strings.Contains(view, "[Activity] Requests Flow") || !strings.Contains(view, "In progress (2)") {
 		t.Fatalf("AC9: Tab does not switch back:\n%s", view)
 	}
-	_, cmd := m.Update(key('m'))
+	_, cmd = m.Update(key('m'))
 	run(t, m, cmd)
 	if !m.mine || asked[len(asked)-1] != true || !strings.Contains(m.View().Content, "view    mine") {
 		t.Fatalf("AC9: m does not toggle mine: %v\n%s", asked, m.View().Content)

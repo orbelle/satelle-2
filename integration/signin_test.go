@@ -118,7 +118,7 @@ func (d *devHub) login(c *cli, dir string, id *oidctest.Identity, args ...string
 		args = []string{"login", d.ts.URL, "--no-browser", "--ca", d.ca}
 	}
 	cmd := exec.Command(c.bin, args...)
-	cmd.Dir, cmd.Env = dir, cleanEnv(c.env...)
+	cmd.Dir, cmd.Env = dir, commandEnv(c.t, c.env...)
 	var stdout bytes.Buffer
 	var stderr lockedBuffer
 	cmd.Stdout = &stdout

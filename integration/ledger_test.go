@@ -40,7 +40,7 @@ func (c *cli) run(dir string, ok bool, input string, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = cleanEnv(c.env...)
+	cmd.Env = commandEnv(c.t, c.env...)
 	out, err := cmd.Output()
 	if (err == nil) != ok {
 		stderr := ""
@@ -54,7 +54,7 @@ func (c *cli) run(dir string, ok bool, input string, args ...string) string {
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	out, err := fixtureCommand(t, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v %s", args, err, out)
 	}

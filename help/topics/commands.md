@@ -247,6 +247,9 @@ Hub (satelle help sync)
                                                    the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
+                                                   people's events, archiving its ledger and stories;
+                                                   with --check, lists the stories it will archive
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
                                                    runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
@@ -343,7 +346,10 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    commits kept as orphan/<id>-<epoch> and its tree removed.
                                                    One serve per factory is the primary: it holds the driver lease
                                                    at the hub (driver.claim at an epoch, recording its build's
-                                                   version and commit; driver.renew at a third of the 300s lease)
+                                                   version and commit; driver.renew at a third of the 300s lease,
+                                                   carrying at most once a minute a report of its build kind and
+                                                   each agent's availability, which status --json and the
+                                                   factory web page show with its age)
                                                    and logs "primary"; it runs the gates, judges, approvals, lapse
                                                    and wait sweeps and trains. Every other serve logs "standby",
                                                    dispatches agent stations only and claims the lease once it is
@@ -357,6 +363,13 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    machine's serve is always the primary. --once holds no lease:
                                                    its sweep is the primary's unless another host's serve holds
                                                    the lease live, then a standby's.
+                                                   Joined serves share the work list: each reports its
+                                                   max_parallel to the hub (driver.report), and a serve claims a
+                                                   new story only while it runs no more sessions than every other
+                                                   live host (reported within two minutes) that has a free slot
+                                                   and can start the queued stories. Gate runs and reviews are
+                                                   not sessions. status and tui show a hosts line with each live
+                                                   host's sessions, max_parallel and which is primary.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -447,6 +460,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
+    satelle candidate abandon CANDIDATE --why REASON
+                                                   least role orchestrator (or owner) ends a held, unlanded release
+                                                   candidate whose check must not run: train.abandon records it
+                                                   cancelled with the reason, nothing of it runs again and its
+                                                   candidate refs stay on the remote for inspection; each story it
+                                                   carried waits at its approved station, carried by no train
+                                                   (train.release names the candidate and the reason), so it can be
+                                                   cancelled, superseded or carried by a later train. Refused (exit 2):
+                                                   a running candidate (satelle park it first), a landed one, an empty
+                                                   --why, SATELLE_ITEM set, or neither role
     satelle return ITEM --why REASON               least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back by its station's declared return (the kernel computes it; no
                                                    command names a station, SPEC 22.5): its wait and
@@ -483,6 +506,9 @@ Agent commands (run in a story worktree; they act on its lease)
     satelle context                                print the station context again, as the driven prompt carries it:
                                                    the constitution (the factory's, then the story's member's), the
                                                    principles, the skill, the story, the station and how to finish
+    satelle lease check [--json]                   the session's meter: its lease (holder, epoch, until, live), the
+                                                   station and round (the Nth session launched at the station), the
+                                                   time elapsed since the session launched and the lease time left
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -494,7 +520,9 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    Linking an item with no live lease needs a person who holds
                                                    the request policy's role. When SATELLE_ITEM is set, --item
                                                    must equal it. A decision, approval or person action is forwarded
-                                                   unscreened; a delegated policy is settled without the operator
+                                                   unscreened; a delegated policy is settled without the operator.
+                                                   act (an action's, or a decision option's) is one person's act as
+                                                   the words after satelle; ask refuses any other (help andon)
     satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
@@ -503,7 +531,8 @@ Operator
                                                    observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
-                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt
+                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt,
+                                                   as does an answer whose act the request carries (satelle tui runs it)
 Read
     satelle status                                 the human monitor frame (satelle tui draws it as panels); lists
                                                    active and held release candidates below the stories. A primary
@@ -526,7 +555,11 @@ Read
                                                    release candidate also its stories with approved revisions,
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
-                                                   the blob is on this machine). An unknown ITEM exits 1
+                                                   the blob is on this machine); sessions: each driver-launched
+                                                   session with its station, epoch, agent, duration, and the input,
+                                                   output and cached tokens and cost its harness reported (claude
+                                                   stream-json; none recorded for a harness that reports none), with
+                                                   a total per station and for the story. An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
                                                    running, latest, releases_behind, latest_why, member, main,
                                                    ahead, state current|behind|unknown, why); flow:
@@ -535,14 +568,27 @@ Read
                                                    window (done and raised per day, median raise to done) with
                                                    complexity per done story (rework rounds, stations revisited,
                                                    files and lines), stale items past [flow] stale_age with their
-                                                   recovery, and the substrate bytes every session receives
-    satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
+                                                   recovery, and the substrate bytes every session receives;
+                                                   each story's sessions and usage totals as satelle show lists them
+    satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]
+                                                   the orchestrator's live flow report: open work, velocity, and
                                                    per station the items waiting and the oldest wait, median dwell
                                                    and visits over [flow] window (all time without one) and returns
                                                    to rework by the gate that caused them; for each host slot its
                                                    holder and every waiter with how long it has waited. --since
                                                    (a time such as 2026-12-17 or RFC 3339, or an applied policy
-                                                   revision) shows each measure before and after that point
+                                                   revision) shows each measure before and after that point.
+                                                   Over --window (default 7d; d, h or m), from the ledger: per
+                                                   station the median, p90 and total minutes of waiting and of
+                                                   work (a performer station: waiting for a slot, then agent; a
+                                                   gate station: waiting for the gate, then the gate's own ms; a
+                                                   review station: waiting for review, then review), the done
+                                                   stories' lead time and rounds, the ten longest lead times with
+                                                   minutes per phase (slot_wait, agent, gate_wait, gate, review,
+                                                   candidate_wait, train, wait) and rounds, and the returns to a
+                                                   performer station by gate and finding id with counts; --json
+                                                   gives the same figures under phases. satelle tui shows them in
+                                                   its Flow view (Tab), over the last 7d
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]
@@ -583,7 +629,7 @@ Read
                                                    version, commit and whether it runs; build kind
                                                    (release or dev) and its standing against the latest
                                                    release, yellow when behind or unknown; main, policy
-                                                   revision and mode, hub), the flow and the agents side
+                                                   revision and mode, hub, hosts), the flow and the agents side
                                                    by side;
                                                    in progress runs full width below them, then candidates
                                                    beside held and parked. From 80 columns the panels
@@ -599,7 +645,7 @@ Read
                                                    rejections, who or what it waits for and its title cut
                                                    to the panel with one marker; then the next 5 queued
                                                    stories and the inbox. Held and parked lists held items
-                                                   with their reason, waiting approvals and the first 5
+                                                   with their reason, waiting requests and the first 5
                                                    parked. On a short terminal in progress and candidates
                                                    show the rows that fit and end with how many more there
                                                    are. Values are green when healthy, yellow when behind
@@ -610,12 +656,21 @@ Read
                                                    --once prints the board once at the terminal's width
                                                    (80 when piped), --json streams changes, neither enters
                                                    the program; remote: --hub URL [--token-file PATH].
-                                                   Tab switches views, arrows select, Enter opens/closes
-                                                   details, m toggles mine/all, q quits; a resize re-lays
-                                                   the board at once and it refreshes as the ledger moves.
-                                                   Approvals lists forwarded requests; answer them with
-                                                   satelle answer. Parked, done and the rest of the queue
-                                                   are counts (browse them with satelle story list).
+                                                   Tab switches views (Activity, Requests, Flow), arrows
+                                                   select, Enter opens/closes details, m toggles mine/all,
+                                                   q quits. Requests lists forwarded requests with question
+                                                   and evidence; the selected one shows its act. a approves
+                                                   (running the act as the OS user's person, recorded with
+                                                   the answer), d denies, o steps a decision's options;
+                                                   refused in an agent session, without a terminal and on
+                                                   a --hub read (help andon). Flow gives the time per
+                                                   station from the ledger. Flow limit events head the
+                                                   held panel. Parked, done and the rest of the queue are
+                                                   counts (browse them with satelle story list).
+                                                   It reads the ledger only when its head moves (checked
+                                                   each second) or a session is seen, and every 30s for
+                                                   ages; a key or a resize re-lays the board at once
+                                                   without reading; otherwise it sleeps.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.

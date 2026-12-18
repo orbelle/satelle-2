@@ -1,13 +1,12 @@
 package tui
 
 import (
+	"context"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/orbelle/satelle/v2/frame"
 )
-
-const refreshEvery = time.Second
 
 type frameMsg struct {
 	f   frame.Frame
@@ -16,27 +15,33 @@ type frameMsg struct {
 
 type tickMsg struct{}
 
+type changedMsg struct{}
+
 type model struct {
+	ctx           context.Context
 	read          func(bool) (frame.Frame, error)
+	changed       <-chan struct{}
+	answer        Answerer
 	mine          bool
 	look          look
 	f             frame.Frame
 	ready         bool
 	v             View
 	width, height int
-	busy          bool
+	busy, again   bool
 	err           error
 }
 
 func newModel(read func(bool) (frame.Frame, error), opts Options, lk look) *model {
-	return &model{read: read, mine: opts.Mine, look: lk}
+	return &model{ctx: context.Background(), read: read, answer: opts.Answer, mine: opts.Mine, look: lk}
 }
 
 func (m *model) fetch() tea.Cmd {
 	if m.busy {
+		m.again = true
 		return nil
 	}
-	m.busy = true
+	m.busy, m.again = true, false
 	read, mine := m.read, m.mine
 	return func() tea.Msg {
 		f, err := read(mine)
@@ -45,34 +50,54 @@ func (m *model) fetch() tea.Cmd {
 }
 
 func tick() tea.Cmd {
-	return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return tickMsg{} })
+	return tea.Tick(Refresh, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func (m *model) watch() tea.Cmd {
+	changed := m.changed
+	if changed == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if _, ok := <-changed; !ok {
+			return nil
+		}
+		return changedMsg{}
+	}
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.fetch(), tick())
+	return tea.Batch(m.fetch(), tick(), m.watch())
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
 		return m, tea.Batch(m.fetch(), tick())
+	case changedMsg:
+		return m, tea.Batch(m.fetch(), m.watch())
 	case frameMsg:
 		m.busy = false
 		if msg.err != nil {
 			m.err = msg.err
 			return m, tea.Quit
 		}
-		if (msg.f.View == "mine") != m.mine {
-			return m, m.fetch()
+		mismatch := (msg.f.View == "mine") != m.mine
+		if m.again || mismatch {
+			cmd = m.fetch()
+		}
+		if mismatch {
+			return m, cmd
 		}
 		if m.ready {
 			m.v.reselect(m.f, msg.f)
 		}
 		m.f, m.ready = msg.f, true
 	case tea.KeyPressMsg:
-		switch msg.String() {
+		switch k := msg.String(); k {
 		case "q", "ctrl+c", "ctrl+d":
 			return m, tea.Quit
 		case "m":
@@ -86,12 +111,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.v.key(m.f, up)
 		case "down", "right":
 			m.v.key(m.f, down)
+		case "a", "d", "o":
+			if !m.ready {
+				break
+			}
+			m.v.Press(m.ctx, m.f, k[0], m.answer)
+			if k != "o" {
+				cmd = m.fetch()
+			}
 		}
 	}
 	if m.ready {
 		_, m.v.Scroll = dashboard(m.f, m.v, m.width, m.height, m.look)
 	}
-	return m, nil
+	return m, cmd
 }
 
 func (m *model) View() tea.View {

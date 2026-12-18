@@ -81,6 +81,7 @@ type AppliedPolicy struct {
 	OpenLimit      int                    `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
+	FlowLimits     *kernel.FlowLimits     `json:",omitempty"`
 	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
 	DropStoryFiles bool                   `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
@@ -129,9 +130,10 @@ type State struct {
 	// so that a replica verifies the items it holds without the rest.
 	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
-	Accepted      map[string]Acceptance  `json:",omitempty"`
-	DriverLease   *DriverLease           `json:",omitempty"`
-	TagPriorities map[string]TagPriority `json:",omitempty"`
+	Accepted      map[string]Acceptance    `json:",omitempty"`
+	DriverLease   *DriverLease             `json:",omitempty"`
+	Drivers       map[string]*DriverReport `json:",omitempty"`
+	TagPriorities map[string]TagPriority   `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
@@ -225,17 +227,22 @@ type Andon struct {
 	Answer, AnsweredBy, Receipt             string
 	Verdict, Screener, Family               string
 	Unscreened                              bool
-	Revision                                string `json:",omitempty"`
-	Station                                 string `json:",omitempty"`
-	Risk                                    string `json:",omitempty"`
-	Cause                                   string `json:",omitempty"`
+	Revision                                string   `json:",omitempty"`
+	Station                                 string   `json:",omitempty"`
+	Risk                                    string   `json:",omitempty"`
+	Cause                                   string   `json:",omitempty"`
+	Evidence                                []string `json:",omitempty"`
+	Act                                     []string `json:",omitempty"`
+	Acting                                  uint64   `json:",omitempty"`
+	Failure                                 string   `json:",omitempty"`
 }
 
 // AndonOption is one answer a decision request accepts.
 type AndonOption struct {
-	ID          string `toml:"id"`
-	Label       string `toml:"label"`
-	Consequence string `toml:"consequence"`
+	ID          string   `toml:"id"`
+	Label       string   `toml:"label"`
+	Consequence string   `toml:"consequence"`
+	Act         []string `toml:"act" json:",omitempty"`
 }
 
 // Criterion is one acceptance criterion: its ledger address and text.

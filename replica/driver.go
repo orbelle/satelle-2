@@ -204,6 +204,11 @@ func (s *Store) SetRunState(id string, epoch uint64, state string, group int, wh
 	return r.Wrote, err
 }
 
+func (s *Store) EndRun(id string, epoch uint64, why string, usage *factory.Usage) (bool, error) {
+	r, err := s.dispatched(hub.OpDispatchedRunState, id, epoch, hub.Act{State: factory.RunStopped, Cause: why, Usage: usage})
+	return r.Wrote, err
+}
+
 func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
 	return s.send(hub.Command{Op: op, Item: id, Epoch: epoch, Dispatched: true, Act: &a})
 }
@@ -211,6 +216,11 @@ func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, 
 func (s *Store) RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error) {
 	r, err := s.drive(hub.OpApplyOverdue, "", 0, hub.Act{Seq: seq, Limit: limit, Cause: stalled})
 	return r.Wrote, err
+}
+
+func (s *Store) RecordFlowLimits(id string) ([]factory.FlowBreach, error) {
+	r, err := s.driveItem(hub.OpFlowLimit, id, hub.Act{})
+	return r.FlowLimits, err
 }
 
 func (s *Store) DropPendingApply(seq uint64, why string) error {
@@ -306,6 +316,14 @@ func (s *Store) ReleaseDriver(actor string, c factory.DriverClaim) error {
 		return s.Local.ReleaseDriver(actor, c)
 	}
 	_, err := s.driverLease(factory.OpDriverRelease, c.Epoch, c)
+	return err
+}
+
+func (s *Store) ReportDriver(actor string, c factory.DriverClaim) error {
+	if s.Local != nil {
+		return s.Local.ReportDriver(actor, c)
+	}
+	_, err := s.driverLease(factory.OpDriverReport, 0, c)
 	return err
 }
 

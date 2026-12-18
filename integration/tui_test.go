@@ -65,6 +65,9 @@ done={terminal=true}
 			t.Fatal(err)
 		}
 		f.At = ""
+		if f.Phases != nil {
+			f.Phases.From, f.Phases.To = "", ""
+		}
 		return f
 	}
 	want := read("status", "--json")

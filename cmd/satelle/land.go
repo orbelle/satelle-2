@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -174,7 +175,7 @@ func gitCmd(repo string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = repo
 	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "GIT_") {
+		if !strings.HasPrefix(v, "GIT_") || gitx.ConfigEntry(v) {
 			cmd.Env = append(cmd.Env, v)
 		}
 	}

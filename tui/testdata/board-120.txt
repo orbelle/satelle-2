@@ -4,7 +4,7 @@ driver 2.0.0 0123456 release build (running)                         claude cool
 open work: 4 of 8 ([flow] open_limit), below the limit               claude-api (paid) backup for claude on sto_1a2b3c4d
   3 active, 1 in backlog
 
-[Activity] Approvals
+[Activity] Requests Flow
 1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done
   Story        Progress       Station  State   r/rej !  Who/Wait                        Title
 
@@ -17,7 +17,7 @@ Held (1)
   sto_00000002 [####>...] 5/8 pr       held    r0/0  !0 diff                            Scope
     why: diff touched cmd/satelle and docs/SPEC.md, both outside the story's declared scope of tui/**
 
-Approvals waiting (1)
+Requests waiting (1)
   req_12345678 decision sto_00000001 Which plan?
 
 Next (1 of 1 queued)

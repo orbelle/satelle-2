@@ -14,7 +14,9 @@
 <link rel="stylesheet" href="{{asset "css/page.css"}}">
 <link rel="stylesheet" href="{{asset "css/header.css"}}">
 <link rel="stylesheet" href="{{asset "css/footer.css"}}">
-<script src="{{asset "js/site.js"}}"></script>
+<link rel="stylesheet" href="{{asset "css/dash.css"}}">
+{{range .Styles}}<link rel="stylesheet" href="{{asset .}}">
+{{end}}<script src="{{asset "js/site.js"}}"></script>
 {{range .Scripts}}<script src="{{asset .}}" defer></script>
 {{end}}</head>{{end}}
 

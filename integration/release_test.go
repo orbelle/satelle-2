@@ -17,7 +17,7 @@ func TestReleaseChecker(t *testing.T) {
 	t.Parallel()
 	root := testutil.TempDir(t)
 	bin := testutil.Executable(root, "check-goals")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/check-goals").CombinedOutput(); err != nil {
+	if out, err := toolchainCommand("go", "build", "-o", bin, "../cmd/check-goals").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	write := func(name, content string) {
@@ -41,7 +41,7 @@ func TestReleaseChecker(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(bin, args...)
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOWORK=off")
+		cmd.Env = toolchainEnv("GOWORK=off")
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != wantPass || !strings.Contains(string(out), message) {
 			t.Fatalf("expected pass=%v and %q, got %v\n%s", wantPass, message, err, out)
@@ -64,7 +64,7 @@ func TestReleaseChecker(t *testing.T) {
 	// without re-running go test (even when PATH has no go binary).
 	capture := exec.Command("go", "test", "-count=1", "-json", "./...")
 	capture.Dir = root
-	capture.Env = append(os.Environ(), "GOWORK=off")
+	capture.Env = toolchainEnv("GOWORK=off")
 	jsonOut, err := capture.Output()
 	if err != nil {
 		t.Fatalf("capture go test -json: %v", err)

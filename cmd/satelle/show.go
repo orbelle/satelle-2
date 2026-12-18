@@ -177,6 +177,9 @@ func writeShow(w io.Writer, v frame.Item) {
 		if c.Branch != "" {
 			p("  ref:       %s\n", c.Branch)
 		}
+		if c.Abandoned != "" {
+			p("  abandoned: %s\n", c.Abandoned)
+		}
 		p("  carries:\n")
 		for _, m := range c.Stories {
 			p("    %s approved %s\n", m.ID, cmp.Or(m.Approved, "-"))
@@ -236,6 +239,7 @@ func writeShow(w io.Writer, v frame.Item) {
 			}
 		}
 	}
+	writeSessions(w, v.Sessions)
 	p("gate results:\n")
 	for _, g := range v.Gates {
 		p("  #%d %s %s %s %s %s", g.Seq, g.Station, g.Gate, g.Kind, g.Mode, g.Result)
@@ -267,4 +271,28 @@ func writeShow(w io.Writer, v frame.Item) {
 	if len(v.Evidence) == 0 {
 		p("  none\n")
 	}
+}
+
+func writeSessions(w io.Writer, u *factory.SessionUsage) {
+	fmt.Fprintf(w, "sessions:\n")
+	if u == nil {
+		fmt.Fprintf(w, "  none\n")
+		return
+	}
+	for _, r := range u.Sessions {
+		ended := ""
+		if r.Ended == "" {
+			ended = " (running)"
+		}
+		who := cmp.Or(r.Agent, "-")
+		if r.Harness != "" {
+			who += " (" + r.Harness + ")"
+		}
+		fmt.Fprintf(w, "  %s epoch %d %s %s %s%s: %s\n", plain(r.Station, false), r.Epoch, plain(cmp.Or(r.Session, "-"), false), plain(who, false),
+			seconds(r.Seconds), ended, factory.UsageText(r.Usage))
+	}
+	for _, t := range u.Stations {
+		fmt.Fprintf(w, "  total %s: %d sessions %s: %s\n", plain(t.Station, false), t.Sessions, seconds(t.Seconds), factory.UsageText(t.Usage))
+	}
+	fmt.Fprintf(w, "  total story: %d sessions %s: %s\n", u.Total.Sessions, seconds(u.Total.Seconds), factory.UsageText(u.Total.Usage))
 }

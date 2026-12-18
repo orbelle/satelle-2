@@ -146,7 +146,7 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 		t.Errorf("AC4: the parked chip does not set the state filter:\n%s", body)
 	}
 	_, body = e.get(storiesPath+"?q=login", nil, bobS)
-	row := fmt.Sprintf(`<tr><td><a href="%s/%s">%s</a></td><td>Fix the login page</td><td>self</td><td>queued</td><td>backlog</td><td>1/2</td><td>r0/0</td><td>-</td><td>`, storiesPath, ids[0], ids[0])
+	row := fmt.Sprintf(`<tr><td><a href="%s/%s">%s</a></td><td class="wrap">Fix the login page</td><td>self</td><td>queued</td><td>backlog</td><td class="num">1/2</td><td class="num">r0/0</td><td><span class="empty">-</span></td><td class="num">`, storiesPath, ids[0], ids[0])
 	if !strings.Contains(body, row) {
 		t.Errorf("AC7: the row lacks id (linked), title, member, state, station, progress, round and rejections or who:\n%s", body)
 	}

@@ -251,6 +251,11 @@ type driverFixture struct {
 // missing (headless is the fallback).
 func driverRepo(t *testing.T, manager bool) *driverFixture {
 	t.Helper()
+	return driverRepoTuned(t, manager, nil)
+}
+
+func driverRepoTuned(t *testing.T, manager bool, tune func(project string)) *driverFixture {
+	t.Helper()
 	// The fixture identity is the process's (TestMain); the cache travels in
 	// the command environment so the test may run in parallel.
 	c := newCLI(t)
@@ -380,6 +385,9 @@ next = "unit"
 	writeFile(t, filepath.Join(x.project, "skills", "code-review.md"), "+++\nrubric = [\"acceptance-unmet\"]\n+++\nReview.\n")
 	c.expect(0, x.repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake,operator")
 	c.expect(0, x.repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
+	if tune != nil {
+		tune(x.project)
+	}
 	commit(t, x.repo, "delivery policy")
 	c.expect(0, x.repo, "policy", "apply", "main")
 	origin := filepath.Join(filepath.Dir(x.repo), "origin.git")

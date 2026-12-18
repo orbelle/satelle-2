@@ -26,7 +26,7 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	run := func(ok bool, input, path string, args ...string) []byte {
 		t.Helper()
 		cmd := exec.Command(path, args...)
-		cmd.Env = append(os.Environ(), "HOME="+repo, "SATELLE_ACTOR=machine")
+		cmd.Env = commandEnv(t, "HOME="+repo, "SATELLE_ACTOR=machine")
 		cmd.Dir, cmd.Stdin = repo, strings.NewReader(input)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != ok {

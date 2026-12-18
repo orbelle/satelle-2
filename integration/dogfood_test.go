@@ -287,11 +287,7 @@ func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
 // open, so it runs at once).
 func copyExecutable(t *testing.T, src, dst string) {
 	t.Helper()
-	b, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeLocked(dst, b, 0o755); err != nil {
+	if err := testutil.CloneFile(src, dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -536,6 +532,7 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	run := func(cmd string) (int, string) {
 		c := exec.Command("sh", "-c", cmd)
 		c.Dir = work
+		c.Env = commandEnv(t)
 		out, err := c.CombinedOutput()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -594,6 +591,7 @@ func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 	git(t, work, "add", "c.txt")
 	git(t, work, "commit", "-q", "-m", "candidate on the old main")
 	candidate := strings.TrimSpace(git(t, work, "rev-parse", "HEAD"))
+	fetchEnv := commandEnv(t)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 3 {
@@ -606,7 +604,9 @@ func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 					return
 				default:
 				}
-				_ = exec.Command("git", "-C", work, "fetch", "-q", "--no-tags", "origin", "refs/heads/story").Run()
+				fetch := exec.Command("git", "-C", work, "fetch", "-q", "--no-tags", "origin", "refs/heads/story")
+				fetch.Env = fetchEnv
+				_ = fetch.Run()
 			}
 		}()
 	}
@@ -614,6 +614,7 @@ func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 	for i := range 25 {
 		c := exec.Command("sh", ".satelle/scripts/land.sh", candidate, "main", "origin")
 		c.Dir = work
+		c.Env = commandEnv(t)
 		out, err := c.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "land: "+candidate+" is not a fast-forward of origin/main ("+moved+")") {
 			bad = append(bad, fmt.Sprintf("run %d: %v %s", i, err, out))

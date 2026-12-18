@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 const MaxSize = 16 << 20
@@ -37,6 +39,10 @@ type Store interface {
 
 type Holder interface {
 	HoldsAny(ctx context.Context) (bool, error)
+}
+
+type Lister interface {
+	Digests(ctx context.Context) ([]string, error)
 }
 
 var digestShape = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -95,7 +101,7 @@ func Spool(dir string, body io.Reader, want string, limit int64) (*Spooled, erro
 	s := &Spooled{File: f}
 	b, err := copyHashed(f, body, limit)
 	if err == nil {
-		err = f.Sync()
+		err = hostfs.Sync(f)
 	}
 	if err == nil && want != "" && b.Digest != want {
 		err = ErrMismatch

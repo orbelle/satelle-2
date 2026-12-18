@@ -309,23 +309,46 @@ func serviceEnvPath(name string) (string, error) {
 	return filepath.Join(cfg, "satelle", "service", name+".env"), err
 }
 
-// serviceTool runs systemctl or loginctl. Under go test it panics unless the
-// command resolves to a fake under the temporary directory and the user
-// manager is unreachable (TestMain unsets XDG_RUNTIME_DIR and
-// DBUS_SESSION_BUS_ADDRESS), so no test ever reaches the real one.
 func serviceTool(name string, args ...string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return "", err
 	}
 	if testing.Testing() {
-		rel, rerr := filepath.Rel(os.TempDir(), path)
-		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || rerr != nil || strings.HasPrefix(rel, "..") {
-			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, name))
+		if why := realServiceTool(path); why != "" {
+			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable (%s); put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, why, name))
 		}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+func realServiceTool(path string) string {
+	for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := os.Getenv(k); v != "" {
+			return fmt.Sprintf("%s=%q", k, v)
+		}
+	}
+	if underTestTemp(path) {
+		return ""
+	}
+	roots := []string{os.TempDir()}
+	if gotmp := os.Getenv("GOTMPDIR"); gotmp != "" {
+		roots = append(roots, gotmp)
+	}
+	return fmt.Sprintf("not under the temporary directory %s", strings.Join(roots, " or GOTMPDIR "))
+}
+
+func underTestTemp(path string) bool {
+	for _, root := range []string{os.TempDir(), os.Getenv("GOTMPDIR")} {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func systemctl(args ...string) (string, error) {

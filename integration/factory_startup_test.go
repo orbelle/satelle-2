@@ -20,7 +20,7 @@ func (f *hostFixture) sessionStart(dir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, f.bin, "hook-v2", "claude", "SessionStart")
-	cmd.Dir, cmd.Env = dir, cleanEnv(append(f.env, "CLAUDE_PROJECT_DIR="+dir)...)
+	cmd.Dir, cmd.Env = dir, commandEnv(f.t, append(f.env, "CLAUDE_PROJECT_DIR="+dir)...)
 	cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(input), "__CWD__", jsonEscaped(dir)))
 	out, err := cmd.Output()
 	if err != nil {

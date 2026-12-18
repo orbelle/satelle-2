@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -296,5 +297,87 @@ func TestTokenFileEmptinessUnchanged(t *testing.T) {
 	}
 	if err := Empty(volume); err == nil {
 		t.Error("a stray file counted as empty")
+	}
+}
+
+type lapsingDevice struct{ lookups atomic.Int32 }
+
+func (l *lapsingDevice) lapsed() bool { return l.lookups.Add(1) > 1 }
+
+func (l *lapsingDevice) Authenticate(bearer string) (string, error) {
+	if l.lapsed() {
+		return "", ErrUnauthenticated
+	}
+	return "bob", nil
+}
+
+func (l *lapsingDevice) AuthenticateKind(bearer string) (string, string, *Scope, error) {
+	if l.lapsed() {
+		return "", "", nil, ErrUnauthenticated
+	}
+	return "bob", KindDevice, nil, nil
+}
+
+func (l *lapsingDevice) AuthenticateGrant(bearer string) (SeedGrant, error) {
+	if l.lapsed() {
+		return SeedGrant{}, ErrUnauthenticated
+	}
+	return SeedGrant{ID: "dev_1", Kind: KindDevice, Principal: "bob", Approver: "bob"}, nil
+}
+
+func TestAC2ClaimRefusesADeviceGrantThatLapsesAfterItsOneLookup(t *testing.T) {
+	volume := t.TempDir()
+	auth := &lapsingDevice{}
+	c, err := NewClaim(volume, auth, func() (string, error) { return "bob", nil }, false, Server{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(c)
+	t.Cleanup(srv.Close)
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/seed", nil)
+	req.Header.Set("Authorization", "Bearer device-token")
+	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var rep Reply
+	_ = json.NewDecoder(resp.Body).Decode(&rep)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(rep.Error, "device credential") {
+		t.Fatalf("a device grant lapsing between lookups was not refused: %d %q", resp.StatusCode, rep.Error)
+	}
+}
+
+func TestAC2ClaimRefusesTheOwnersLeaseCredentialOnEverySeedRoute(t *testing.T) {
+	auth := scopedBearers{bearers: claimBearers, scopes: map[string]Scope{"owner-token": {Item: "sto_1", Epoch: 1}}}
+	c, err := NewClaim(t.TempDir(), auth, func() (string, error) { return "bob", nil }, false, Server{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(c)
+	t.Cleanup(srv.Close)
+	for _, route := range []struct{ method, path string }{
+		{"GET", InfoPath},
+		{"GET", "/v1/seed"},
+		{"POST", "/v1/seed/sha256:" + strings.Repeat("0", 64)},
+		{"POST", InitPath},
+	} {
+		req, _ := http.NewRequest(route.method, srv.URL+route.path, strings.NewReader(`{"name":"test"}`))
+		req.Header.Set("Authorization", "Bearer owner-token")
+		req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep Reply
+		_ = json.NewDecoder(resp.Body).Decode(&rep)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || rep.Error != ErrScoped.Error() {
+			t.Fatalf("%s %s accepted the owner's lease credential: %d %q", route.method, route.path, resp.StatusCode, rep.Error)
+		}
+	}
+	if c.ready.Load() {
+		t.Fatal("a lease credential claimed the volume")
 	}
 }

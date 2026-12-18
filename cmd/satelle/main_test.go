@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // guardDir holds the systemctl and loginctl every test finds first on PATH
@@ -12,9 +15,28 @@ import (
 // real user manager (AC10, as satelle 1.x's internal/cli guard).
 var guardDir string
 
-func TestMain(m *testing.M) { os.Exit(runGuarded(m)) }
+const actChild = "SATELLE_TEST_ACT_CHILD"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(actChild) == "1" {
+		os.Exit(runAsSatelle())
+	}
+	os.Exit(runGuarded(m))
+}
+
+func runAsSatelle() int {
+	if err := run(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "satelle:", err)
+		return 1
+	}
+	return 0
+}
 
 func runGuarded(m *testing.M) int {
+	if err := testutil.DisableGitFsync(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	os.Unsetenv("XDG_RUNTIME_DIR")
 	os.Unsetenv("DBUS_SESSION_BUS_ADDRESS")
 	for _, marker := range agentSessionMarkers {

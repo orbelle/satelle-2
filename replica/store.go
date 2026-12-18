@@ -103,6 +103,14 @@ func (s *Store) Snapshot() (*factory.State, error) {
 	return v.state, nil
 }
 
+func (s *Store) Head() (hub.Position, error) {
+	if s.Local != nil {
+		h, err := s.Local.Head()
+		return hub.Position{Head: hub.Head{Seq: h.Seq, Hash: h.Hash}}, err
+	}
+	return s.remote.position()
+}
+
 var ErrHubUnreachable = errors.New("the hub is unreachable")
 
 func (s *Store) HubSnapshot(ctx context.Context) (*factory.State, error) {
@@ -530,9 +538,28 @@ func (s *Store) Answer(actor, id, answer, receipt string) error {
 	return err
 }
 
+func (s *Store) AnswerAct(actor, id, answer string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpRequestAct, Item: id, Answer: answer})
+	return err
+}
+
+func (s *Store) RecordAct(actor, id string, out factory.ActOutcome) error {
+	data, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpRequestActed, Item: id, Evidence: string(data)})
+	return err
+}
+
 func (s *Store) Park(actor, id, why string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpPark, Item: id, Evidence: why})
 	return err
+}
+
+func (s *Store) AbandonTrain(actor, id, why string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpTrainAbandon, Item: id, Evidence: why})
+	return r.Item, err
 }
 
 func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, error) {

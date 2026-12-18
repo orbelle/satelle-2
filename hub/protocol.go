@@ -109,6 +109,7 @@ type Result struct {
 	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
 	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
 	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
+	FlowLimits  []factory.FlowBreach        `json:"flow_limits,omitempty"`
 }
 
 type Command struct {
@@ -205,7 +206,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		return r, fmt.Errorf("%w: %s carries no target, and this one names %s", ErrMalformed, c.Op, field)
 	}
 	switch c.Op {
-	case factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease:
+	case factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpDriverReport:
 		return c.applyDriverLease(f, actor)
 	case "principal.add":
 		if c.Grant == nil {
@@ -306,6 +307,14 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.Ask(actor, ask)
 	case "request.answer":
 		err = f.Answer(actor, id, c.Answer, c.Receipt)
+	case factory.OpRequestAct:
+		err = f.AnswerAct(actor, id, c.Answer)
+	case factory.OpRequestActed:
+		var out factory.ActOutcome
+		if err := json.Unmarshal([]byte(c.Evidence), &out); err != nil {
+			return r, fmt.Errorf("%s: %w", c.Op, err)
+		}
+		_, err = f.RecordAct(actor, id, out)
 	case "fault.record":
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence, Epoch: n})
 	case "item.land":
@@ -326,6 +335,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		_, err = f.ClearTagPriority(actor, c.Tag)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
+	case factory.OpTrainAbandon:
+		r.Item, err = f.AbandonTrain(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.Evidence)
 	case factory.OpResume:
@@ -408,7 +419,7 @@ func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err e
 }
 
 func DriverLeaseOp(op string) bool {
-	return op == factory.OpDriverClaim || op == factory.OpDriverRenew || op == factory.OpDriverRelease
+	return op == factory.OpDriverClaim || op == factory.OpDriverRenew || op == factory.OpDriverRelease || op == factory.OpDriverReport
 }
 
 func (c Command) applyDriverLease(f factory.Factory, actor string) (r Result, err error) {
@@ -423,6 +434,8 @@ func (c Command) applyDriverLease(f factory.Factory, actor string) (r Result, er
 		l, err = f.ClaimDriver(actor, claim)
 	case factory.OpDriverRenew:
 		l, err = f.RenewDriver(actor, claim)
+	case factory.OpDriverReport:
+		return r, f.ReportDriver(actor, claim)
 	default:
 		return r, f.ReleaseDriver(actor, claim)
 	}
