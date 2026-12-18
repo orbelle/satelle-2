@@ -70,10 +70,11 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       and the session lives while the probe exits 0 (a terminal manager); headless is built in
     HEADLESS CLAUDE MODE: the driver runs every headless claude performer (harness claude, a launch with -p or
       --print) in --permission-mode auto, whatever mode the launch names: acceptEdits, default, plan, another mode
-      or none becomes auto in place (added after -p when none is named), and the launch's other arguments are
-      unchanged. Why: a headless claude session runs no command in any other mode, so a launcher mistake would
-      leave every session unable to run git, satelle commit, push or done, including the substrate story that
-      must fix that launcher; in mode auto the autoMode rules of the launch settings ({settings}) decide. A
+      or none becomes auto in place (appended, before any --, when none is named), and the launch's other
+      arguments are unchanged; satelle doctor --agents shows and probes the performer argv the driver runs.
+      Why: a headless claude session runs no command in any other mode, so a launcher mistake would leave
+      every session unable to run git, satelle commit, push or done, including the substrate story that must
+      fix that launcher; in mode auto the autoMode rules of the launch settings ({settings}) decide. A
       launch naming auto or bypassPermissions, or with --dangerously-skip-permissions, and a claude launch without
       -p run as declared. session.launch records mode = { flag, policy (the named mode, "" for none), used }, and
       satelle show (mode:) and the session log say the driver replaced it. Other harnesses and satelle open are

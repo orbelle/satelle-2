@@ -33,9 +33,9 @@ func TestAC1HeadlessClaudeEqualsFormAndPrintFlag(t *testing.T) {
 	}
 }
 
-func TestAC1HeadlessClaudeWithoutModeGetsAutoAfterPrint(t *testing.T) {
+func TestAC1HeadlessClaudeWithoutModeGetsAutoAtTheEnd(t *testing.T) {
 	got, change := claudeAgent("claude", "-p", "{prompt}", "--settings", "{settings}").HeadlessLaunch()
-	if want := []string{"claude", "-p", "--permission-mode", "auto", "{prompt}", "--settings", "{settings}"}; !slices.Equal(got, want) {
+	if want := []string{"claude", "-p", "{prompt}", "--settings", "{settings}", "--permission-mode", "auto"}; !slices.Equal(got, want) {
 		t.Fatalf("argv %q, want %q", got, want)
 	}
 	if change == nil || change.Policy != "" || change.Used != "auto" {
@@ -43,6 +43,13 @@ func TestAC1HeadlessClaudeWithoutModeGetsAutoAfterPrint(t *testing.T) {
 	}
 	if line := change.Line(); !strings.Contains(line, "the driver replaced --permission-mode default (the launch names no mode) with auto") {
 		t.Fatalf("line: %s", line)
+	}
+}
+
+func TestAC1HeadlessClaudeWithoutModeGetsAutoBeforeTheOptionsEnd(t *testing.T) {
+	got, _ := claudeAgent("claude", "-p", "--settings", "{settings}", "--", "{prompt}").HeadlessLaunch()
+	if want := []string{"claude", "-p", "--settings", "{settings}", "--permission-mode", "auto", "--", "{prompt}"}; !slices.Equal(got, want) {
+		t.Fatalf("argv %q, want %q", got, want)
 	}
 }
 

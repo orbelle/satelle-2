@@ -53,8 +53,11 @@ func (m HeadlessMode) Enforce(argv []string) ([]string, *ModeChange) {
 		out[i] = m.Mode
 	}
 	if len(at) == 0 {
-		p := 1 + slices.IndexFunc(tail, func(a string) bool { return slices.Contains(m.Print, a) })
-		out = slices.Insert(out, p+1, m.Flag, m.Mode)
+		end := len(out)
+		if i := slices.Index(out, "--"); i > 0 {
+			end = i
+		}
+		out = slices.Insert(out, end, m.Flag, m.Mode)
 	}
 	return out, &ModeChange{Flag: m.Flag, Policy: named, Used: m.Mode}
 }

@@ -100,7 +100,7 @@ func TestCheckWithFakeCLIs(t *testing.T) {
 		t.Errorf("AC2: unregistered harness:\n%s", out)
 	}
 	// AC3: the expanded argv, with the applied revision's settings file.
-	if !strings.Contains(out, `performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--model" "opus" "--settings" "`+settings+`"]`) {
+	if !strings.Contains(out, `performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--model" "opus" "--settings" "`+settings+`" "--permission-mode" "auto"]`) {
 		t.Errorf("AC3: claude argv:\n%s", out)
 	}
 	// AC1: no model was called, nothing installed.
@@ -210,7 +210,7 @@ func TestCheckUnusedAgentTemplate(t *testing.T) {
 	out := w.String()
 	for _, want := range []string{
 		"role=none uses=unused",
-		`performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--settings" "` + missing + `" "--x" "{nonsense}"]`,
+		`performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--settings" "` + missing + `" "--x" "{nonsense}" "--permission-mode" "auto"]`,
 		"placeholder {nonsense} is left unexpanded in the performer launch",
 		"{settings} names " + missing + ", which does not exist for the applied revision rev3; run satelle install --harness claude",
 		"summary: 0 pass, 0 fail, 0 unavailable, 1 unused",
