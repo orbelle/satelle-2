@@ -14,6 +14,7 @@ type Harness struct {
 	SignIn        string
 	Hooks         bool
 	Orchestrator  OrchestratorMechanism
+	Headless      HeadlessMode
 }
 
 type OrchestratorMechanism struct {
@@ -36,6 +37,8 @@ var Harnesses = []Harness{
 	{Name: "claude", Program: "claude", IdentityFlag: "--version", Identity: regexp.MustCompile(`\(Claude Code\)`),
 		Install: "curl -fsSL https://claude.ai/install.sh | bash (https://docs.anthropic.com/en/docs/claude-code/setup)",
 		SignIn:  "claude auth login", Hooks: true,
+		Headless: HeadlessMode{Print: []string{"-p", "--print"}, Flag: "--permission-mode", Mode: "auto",
+			Keep: []string{"auto", "bypassPermissions"}, KeepFlags: []string{"--dangerously-skip-permissions"}},
 		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Syntax: ClaudeSyntax, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}}},
 	{Name: "agy", Program: "agy", IdentityFlag: "--help", Identity: regexp.MustCompile(`^Usage of agy:`),
 		Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash (https://antigravity.google/docs/cli/install)",

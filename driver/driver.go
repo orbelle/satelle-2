@@ -945,23 +945,24 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 
 // launched is the session.launch evidence.
 type launched struct {
-	Agent     string        `json:"agent"`
-	Principal string        `json:"principal,omitempty"`
-	Harness   string        `json:"harness,omitempty"`
-	Model     string        `json:"model,omitempty"`
-	Session   string        `json:"session"`
-	Launcher  string        `json:"launcher"`
-	Fallback  string        `json:"fallback,omitempty"`
-	Alive     []string      `json:"alive,omitempty"`
-	Stop      []string      `json:"stop,omitempty"`
-	Prompt    string        `json:"prompt"`
-	Context   string        `json:"context"`
-	Log       string        `json:"log"`
-	Situation string        `json:"situation"`
-	Worktree  string        `json:"worktree"`
-	Branch    string        `json:"branch"`
-	Base      string        `json:"base"`
-	Start     *kernel.Start `json:"start,omitempty"`
+	Agent     string             `json:"agent"`
+	Principal string             `json:"principal,omitempty"`
+	Harness   string             `json:"harness,omitempty"`
+	Model     string             `json:"model,omitempty"`
+	Session   string             `json:"session"`
+	Launcher  string             `json:"launcher"`
+	Fallback  string             `json:"fallback,omitempty"`
+	Alive     []string           `json:"alive,omitempty"`
+	Stop      []string           `json:"stop,omitempty"`
+	Prompt    string             `json:"prompt"`
+	Context   string             `json:"context"`
+	Log       string             `json:"log"`
+	Situation string             `json:"situation"`
+	Worktree  string             `json:"worktree"`
+	Branch    string             `json:"branch"`
+	Base      string             `json:"base"`
+	Start     *kernel.Start      `json:"start,omitempty"`
+	Mode      *kernel.ModeChange `json:"mode,omitempty"`
 }
 
 // setRun records a session state change, logging a failure.
@@ -1421,12 +1422,15 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base,
 		Start: &start}
 	record := func(p Plan) error {
-		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop = p.Launcher, p.Fallback, p.Alive, p.Stop
+		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop, rec.Mode = p.Launcher, p.Fallback, p.Alive, p.Stop, p.Mode
 		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
 	}
 	register := func(group int) error {
 		_, err := f.SetRunState(id, epoch, factory.RunLive, group, "")
 		return err
+	}
+	if plan.Mode != nil {
+		fmt.Fprintf(logFile, "satelle: %s\n", plan.Mode.Line())
 	}
 	proc, plan, out, err := launch(ctx, plan, &fb, w.Path, env, logFile, func(p Plan) error {
 		// A plan that definitely did not start is confirmed stopped before

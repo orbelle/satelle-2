@@ -96,7 +96,8 @@ type Plan struct {
 	Alive    []string `json:"alive,omitempty"`
 	Stop     []string `json:"stop,omitempty"`
 	// Fallback says why the default launcher was not used.
-	Fallback string `json:"fallback,omitempty"`
+	Fallback string             `json:"fallback,omitempty"`
+	Mode     *kernel.ModeChange `json:"mode,omitempty"`
 }
 
 // Resolve expands the agent's launch command and the launcher's start
@@ -104,11 +105,12 @@ type Plan struct {
 // the driver; a declared launcher may start the program elsewhere (a
 // terminal manager's server), so there the launch command is wrapped in env.
 func Resolve(l kernel.Launcher, agent kernel.Agent, v Vars, env []string) Plan {
-	launch := make([]string, 0, len(agent.Launch))
-	for _, a := range agent.Launch {
+	template, mode := agent.HeadlessLaunch()
+	launch := make([]string, 0, len(template))
+	for _, a := range template {
 		launch = append(launch, v.expand(a))
 	}
-	p := Plan{Launcher: l.Name}
+	p := Plan{Launcher: l.Name, Mode: mode}
 	if l.Name == kernel.Headless {
 		p.Start = launch
 		return p
