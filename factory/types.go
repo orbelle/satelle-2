@@ -129,6 +129,7 @@ type State struct {
 	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
 	Accepted      map[string]Acceptance  `json:",omitempty"`
+	DriverLease   *DriverLease           `json:",omitempty"`
 	TagPriorities map[string]TagPriority `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
@@ -300,7 +301,8 @@ type Factory struct {
 	// Clock is the hub's clock for kernel leases; nil means time.Now.
 	Clock func() time.Time
 	// Guard checks a remote command against the current history under the store lock.
-	Guard func(*State) error
+	Guard       func(*State) error
+	DriverEpoch uint64
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

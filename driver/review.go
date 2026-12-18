@@ -30,7 +30,8 @@ import (
 // sessions (d.sessions), so at most max_reviewers reviewer sessions run
 // at once across the driver, whatever their stations' gates.
 func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Policy, it *factory.Item) {
-	if _, ok := s.ReviewPresentation(it.ID); !ok {
+	presented, ok := s.ReviewPresentation(it.ID)
+	if !ok {
 		d.wait(it, "a judge station reviews a presentation; nothing current was presented for review")
 		return
 	}
@@ -49,6 +50,7 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 	d.reviewing[it.ID] = true
 	d.mu.Unlock()
 	d.logf("%s: reviewing at %s", it.ID, it.Station)
+	l := d.primaryLedger()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -57,7 +59,8 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		if flow, ok := pol.Workflows[it.Workflow]; ok {
 			d.recoverAgents(ctx, pol, s, it, wantedAgents(&pol.Process, flow.Stations[it.Station]))
 		}
-		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, d.Factory, d.Control, it.ID)
+		d.fetchPresented(it, presented.Revision)
+		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, l, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)
 		}
@@ -68,6 +71,10 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		}
 		d.tried[it.ID] = time.Now()
 		d.mu.Unlock()
+		if d.fencedOut(err) {
+			d.logf("%s: review at %s discarded: refused as fenced; the primary reviews it again", it.ID, it.Station)
+			return
+		}
 		if err != nil {
 			d.logf("%s: review at %s: %v", it.ID, it.Station, err)
 			return
@@ -122,9 +129,10 @@ func (d *Driver) holdUnlaunchable(pol *policy.Policy, it *factory.Item, res judg
 			each = append(each, a+": "+reasons[a])
 		}
 		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), strings.Join(each, "; "))
-		wrote, err := d.Factory.LaunchHold(it.ID, it.Station, why, map[string]any{
+		wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, map[string]any{
 			"gate": r.Gate, "agents": agents, "depends": d.launchDepends(pol, agents)})
 		switch {
+		case d.fencedOut(err):
 		case err != nil:
 			d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 		case wrote:
@@ -179,8 +187,9 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 	if now == ev.Depends {
 		return
 	}
-	wrote, err := d.Factory.ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
+	wrote, err := d.primaryLedger().ReleaseLaunchHold(it.ID, "what the launch depended on changed: "+now)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: release at %s: %v", it.ID, it.Hold.Station, err)
 	case wrote:
@@ -280,7 +289,7 @@ func (d *Driver) reconcilePolicy(s *factory.State, it *factory.Item) bool {
 	if !ok {
 		return false
 	}
-	if err := d.Factory.RecordReconcile(s, r); err != nil {
+	if err := d.primaryLedger().RecordReconcile(s, r); err != nil {
 		d.logf("%s: reconcile at %s deferred to the next sweep: %v", it.ID, it.Station, err)
 		return true
 	}

@@ -30,6 +30,13 @@ func (d *Driver) Next() time.Time {
 	}
 	now := d.Factory.Now()
 	local := time.Now()
+	if at, ok := d.renewDue(); ok {
+		due(at)
+	} else if d.AtEpoch != nil && s.DriverLease.Live(now.UnixMilli()) {
+		due(time.UnixMilli(s.DriverLease.Until).Add(local.Sub(now)).Add(time.Second))
+	} else if d.AtEpoch != nil {
+		due(local)
+	}
 	retry := local.Add(cmp.Or(d.RetryWait, time.Minute))
 	hubDue := func(at time.Time) { due(at.Add(local.Sub(now))) }
 	for _, it := range items(s) {

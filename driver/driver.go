@@ -113,6 +113,8 @@ type Driver struct {
 	ProbeTimeout time.Duration
 	Host         string
 	Pull         func(context.Context) error
+	AtEpoch      func(epoch uint64) Ledger
+	Once         bool
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -139,6 +141,11 @@ type Driver struct {
 	health     *health
 	unrecorded bool
 	deferred   string // why the last due re-execution waited, logged once
+	lease      *factory.DriverLease
+	renewed    time.Time
+	leading    Ledger
+	lastEpoch  uint64
+	standing   string
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -307,6 +314,10 @@ func (d *Driver) drained() bool {
 	return d.draining && len(d.own) == 0 && len(d.reviewing) == 0 && len(d.checking) == 0 && !d.training
 }
 
+func (d *Driver) Drained() bool { return d.drained() }
+
+func (d *Driver) Woken() <-chan struct{} { return d.wakeup() }
+
 // Supervised lists the items whose sessions this driver supervises (it
 // started or adopted them), sorted.
 func (d *Driver) Supervised() []string {
@@ -415,7 +426,11 @@ func (d *Driver) dropFinishedStoryFiles(s *factory.State) {
 			d.logf("%s: story file: %v", h.Item.ID, err)
 			continue
 		}
-		if err := d.Factory.RecordStoryFileRemoved(h.Item.ID, h.Path); err != nil {
+		err := d.primaryLedger().RecordStoryFileRemoved(h.Item.ID, h.Path)
+		if d.fencedOut(err) {
+			return
+		}
+		if err != nil {
 			d.logf("%s: removed %s but did not record it: %v", h.Item.ID, h.Path, err)
 			continue
 		}
@@ -453,12 +468,11 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	}
 	d.setSettings(pol.Driver)
 	d.setAppliedRevision(s.Policy.Revision)
-	d.dropFinishedStoryFiles(s)
-	// A drain or a stop may arrive at any point of the sweep: every place
-	// that starts work (the item loop, a dispatch, a review, the train
-	// pass deferred here) asks again (halted) instead of trusting a
-	// snapshot taken at the start.
-	defer d.train(ctx)
+	primary := d.lead(s)
+	if primary {
+		d.dropFinishedStoryFiles(s)
+		defer d.train(ctx)
+	}
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()
 	// Sessions an earlier driver on this host left running under a live
@@ -468,11 +482,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	d.settleSuperseded(ctx, s)
 	for _, it := range items(s) {
 		l := it.Lease
-		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
-			continue // a supervised session's expiry is settled by its supervisor; a train's is claimed again
+		if !primary || l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
+			continue
 		}
-		held, err := f.Lapse(it.ID, l.Epoch, factory.LapseExpired, redispatch, map[string]any{"until": l.Until})
+		held, err := d.primaryLedger().Lapse(it.ID, l.Epoch, factory.LapseExpired, redispatch, map[string]any{"until": l.Until})
 		switch {
+		case d.fencedOut(err):
+			primary = false
 		case err != nil:
 			d.logf("%s: lapse of epoch %d: %v", it.ID, l.Epoch, err)
 		case held:
@@ -484,7 +500,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
-	if d.applyPending(pol) {
+	if primary && d.applyPending(pol) {
 		return nil
 	}
 	if s, err = f.Snapshot(); err != nil {
@@ -548,6 +564,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		primary = primary && d.Primary()
 		if d.drainingNow() {
 			return nil // drained mid-sweep: no item after this point is started
 		}
@@ -556,11 +573,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		// replaced once its tree is safe. A session still running after
 		// satelle done blocks only the tree's reuse, not the gates.
 		if it.Hold != nil && it.Hold.Obligation == factory.LaunchFailed {
-			d.releaseLaunchHold(pol, it)
+			if primary {
+				d.releaseLaunchHold(pol, it)
+			}
 			continue // worked from the next sweep, once released
 		}
 		if it.AwaitsAssessment() {
-			if !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
+			if primary && !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
 				d.assess(ctx, pol, it)
 			}
 			continue
@@ -582,6 +601,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+			continue
+		}
 		switch {
 		case len(st.Outputs) > 0:
 			// Declared outputs are presented with satelle attach: until it
@@ -651,6 +673,9 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			sel, st := SelectSized(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()), d.fitter(pol, set, it, sp))
 			sp.record(&sel)
 			if sel.Chosen == "" {
+				if !primary {
+					continue
+				}
 				if d.holdOverLimit(pol, it, st, sel, sp) {
 					continue
 				}
@@ -683,7 +708,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			d.wait(it, "waits for "+st.Wait)
 		}
 	}
-	if !d.halted(ctx) {
+	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
 		d.applyPending(pol)
 	}
@@ -701,7 +726,7 @@ func ApplyWaitCause(id, landed string) string {
 // train starts a pass of the trains unless one still runs, the driver
 // drains or its context has ended.
 func (d *Driver) train(ctx context.Context) {
-	if d.Train == nil {
+	if d.Train == nil || !d.Primary() {
 		return
 	}
 	d.mu.Lock()
@@ -741,8 +766,12 @@ func judgeStation(p *kernel.Process, st kernel.Station) bool {
 // unpark once the build or the workflow changes, instead of a wait the
 // sweep repeats forever.
 func (d *Driver) hold(it *factory.Item, cause string) {
-	wrote, err := d.Factory.DriverHold(it.ID, it.Station, cause)
+	if !d.Primary() {
+		return
+	}
+	wrote, err := d.primaryLedger().DriverHold(it.ID, it.Station, cause)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 	case wrote:
@@ -751,8 +780,12 @@ func (d *Driver) hold(it *factory.Item, cause string) {
 }
 
 func (d *Driver) wait(it *factory.Item, cause string) {
-	wrote, err := d.Factory.DriverWait(it.ID, it.Station, cause)
+	if !d.Primary() {
+		return
+	}
+	wrote, err := d.primaryLedger().DriverWait(it.ID, it.Station, cause)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: wait at %s: %v", it.ID, it.Station, err)
 	case wrote:
@@ -788,11 +821,13 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	l := d.primaryLedger()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
 		defer close(finished)
-		d.runChecks(run, it, expect)
+		d.fetchPresented(it, expect.Revision)
+		d.runChecks(run, l, it, expect)
 		d.mu.Lock()
 		delete(d.checking, it.ID)
 		if d.tried == nil {
@@ -810,9 +845,13 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	}
 }
 
-func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Expect) {
-	results, err := gate.RunExpect(ctx, d.Factory, d.Control, it.ID, expect)
+func (d *Driver) runChecks(ctx context.Context, l Ledger, it *factory.Item, expect gate.Expect) {
+	results, err := gate.RunExpect(ctx, l, d.Control, it.ID, expect)
 	if err != nil {
+		if d.fencedOut(err) {
+			d.logf("%s: gate results at %s discarded: refused as fenced; the primary runs them again on the same revision", it.ID, it.Station)
+			return
+		}
 		if ctx.Err() != nil {
 			d.logf("%s: checks at %s interrupted; nothing is recorded and the next sweep runs them again", it.ID, it.Station)
 			return
@@ -884,8 +923,10 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 		d.logf("%s: judge at %s named %q, which is not a judge or approval gate there", it.ID, it.Station, v.Gate)
 		return
 	}
-	wrote, err := d.Factory.RecordVerdict(it.ID, it.Station, v)
+	wrote, err := d.primaryLedger().RecordVerdict(it.ID, it.Station, v)
 	switch {
+	case d.fencedOut(err):
+		d.logf("%s: verdict at %s discarded: refused as fenced", it.ID, it.Station)
 	case err != nil:
 		d.logf("%s: verdict at %s: %v", it.ID, it.Station, err)
 	case wrote:

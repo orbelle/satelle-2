@@ -126,9 +126,10 @@ func (d *Driver) holdOverLimit(pol *policy.Policy, it *factory.Item, st kernel.S
 	}
 	why := fmt.Sprintf("no agent can take a start of %d bytes: %s; largest parts: %s; it is never cut to fit",
 		sp.start.Total, strings.Join(each, "; "), kernel.DescribeParts(sp.start.Largest(3)))
-	wrote, err := d.Factory.LaunchHold(it.ID, it.Station, why, map[string]any{
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, map[string]any{
 		"agents": agents, "start": sp.start, "depends": d.launchDepends(pol, agents)})
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 	case wrote:
