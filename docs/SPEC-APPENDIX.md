@@ -412,7 +412,7 @@ wait at landed until the last of them passes:
 
     # workflows/release.toml, post-land stations
     release = { gates = ["release-approve"], action = "land", command = "land", unproven = 1, next = "deploy" }
-    deploy = { action = "run", command = "deploy", environment = "fly-satelle-dev", rounds = 1,
+    deploy = { action = "run", command = "deploy", environment = "fly-staging", rounds = 1,
                recover = "deploy-failed", next = "break-glass" }
     break-glass = { action = "request", policy = "break-glass", environment = "azure-prd",
                     act = "Run scripts/breakglass/{candidate}.sh from main at {sha} with your one-time code.",

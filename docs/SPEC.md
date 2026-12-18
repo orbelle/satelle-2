@@ -5201,7 +5201,7 @@ station, a decide recovery or a request station, or held as a fault, is. A candi
 with its revert candidate in the same place, and while it is there no other candidate of the member lands (26.3).
 
 **One candidate in an environment at a time.** A post-land station may name an environment, a name the factory
-chooses (fly-satelle-dev, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
+chooses (fly-staging, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
 member and environment, recorded as environment.entered and environment.left on the candidate: a candidate takes it
 when it reaches the first station naming the environment and keeps it until it leaves the last station naming it on
 its path, or reaches a follow-up recovery; at a revert recovery its environments pass to its revert candidate in one
