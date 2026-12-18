@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const OpResume = "item.resume"
@@ -20,7 +22,8 @@ const (
 var ErrResume = errors.New("resume is refused")
 
 type Resume struct {
-	To, Why, Tip, Main string
+	Why, Tip, Main string
+	Rework         bool
 }
 
 func ResumeCause(it *Item) string {
@@ -56,19 +59,21 @@ func holdCause(h *Hold) string {
 		return ResumeInfrastructure
 	case ResumeProcess:
 		return ResumeProcess
+	case FaultHold:
+		return FaultHold
 	}
 	return ""
 }
 
 func resumeRecovery(id, cause string) string {
-	then := "then satelle resume " + id + " --why REASON (role orchestrator, or a person with role owner; --to STATION queues it at an earlier station)"
+	then := "then satelle resume " + id + " --why REASON (role orchestrator, or a person with role owner; --return queues it at the station's declared return)"
 	switch cause {
 	case ResumeRebase:
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
 	case ResumeAbandoned:
 		return "find why the sessions ended without satelle done (runtime/logs), " + then
 	case ResumeProcess:
-		return "the approval was refused for a process failure (satelle show " + id + "); run the skipped, stale or failed stations again with --to STATION, " + then
+		return "the approval was refused for a process failure (satelle show " + id + "); run the stations again from the declared return with --return, " + then
 	}
 	return "fix the cause, " + then
 }
@@ -123,11 +128,18 @@ func (f *Factory) Resume(actor, id string, r Resume) error {
 			return fmt.Errorf("%w: %s is held at %s, which is not on %s's route", ErrResume, id, h.Station, it.Workflow)
 		}
 		to := h.Station
-		if r.To != "" {
-			if back := slices.Index(route, r.To); back < 0 || back > at {
-				return fmt.Errorf("%w: %s is not a station on %s's route up to %s (%s)", ErrResume, r.To, it.Workflow, h.Station, strings.Join(route[:at+1], ", "))
+		if r.Rework {
+			if flow.Stations[h.Station].Failure == "" {
+				return fmt.Errorf("%w: station %s of %s declares no return, so %s resumes only there", ErrResume, h.Station, it.Workflow, id)
 			}
-			to = r.To
+			back, err := kernel.NextStation(it.Workflow, flow, h.Station, kernel.RouteFailure)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrResume, err)
+			}
+			if i := slices.Index(route, back); i < 0 || i > at {
+				return fmt.Errorf("%w: station %s returns to %s, which is not on %s's route up to it", ErrResume, h.Station, back, it.Workflow)
+			}
+			to = back
 		}
 		ev := map[string]any{"hold": h.Obligation, "cause": cause, "station": h.Station, "to": to,
 			"person": actor, "why": why, "policy": s.Policy.Revision, "evidence": h.Evidence}

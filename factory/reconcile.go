@@ -53,7 +53,9 @@ type DefsLookup func(rev string) (PolicyDefs, error)
 // item's tip is re-presented under Policy at its station.
 type Reconcile struct {
 	Item, Workflow, Station string
-	To, Reason              string
+	To                      string `json:"-"`
+	Reason                  string
+	Prior                   *PolicyDefs `json:",omitempty"`
 	// Policy is the policy the item is reconciled to; Previous the one
 	// its stale presentation (sequence Presented) was made under.
 	Policy, Previous string
@@ -161,6 +163,7 @@ func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Recon
 	if err != nil {
 		return Reconcile{}, false, fmt.Errorf("%s: the policy %s its presentation was made under cannot be read: %w", id, short(p.Policy), err)
 	}
+	r.Prior = &was
 	if to, why := changedOnTheWay(was, now, it.Workflow, p.Station, it.Station); to != "" {
 		r.To, r.Reason = to, why
 		return r, true, nil
@@ -307,30 +310,26 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 	return f.RecordReconcileAt(PreconditionOf(before, r.Item), r)
 }
 
-func (f *Factory) RecordReconcileAt(pre Precondition, r Reconcile) error {
+func (f *Factory) RecordReconcileAt(pre Precondition, given Reconcile) error {
 	return f.update(func(s *State) error {
-		it := s.Items[r.Item]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != r.Station || !s.Blank ||
-			s.Policy == nil || s.Policy.Revision != r.Policy {
+		it := s.Items[given.Item]
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != given.Station || !s.Blank ||
+			s.Policy == nil || s.Policy.Revision != given.Policy {
 			return errChanged
 		}
-		if err := pre.Check(s, r.Item); err != nil {
+		if err := pre.Check(s, given.Item); err != nil {
 			return err
 		}
-		p, ok := s.LastPresentation(r.Item)
-		if !ok || p.Seq != r.Presented || p.Policy == s.Policy.Revision || !currentButPolicy(it, p) ||
-			it.Git.Pushed != r.Revision || it.Git.Base != r.Base {
+		r, ok, err := PlanReconcile(s, given.Item, s.Policy.Defs(), s.recordedDefs(given.Prior))
+		if err != nil {
+			return err
+		}
+		if !ok || r.Presented != given.Presented || r.Previous != given.Previous || r.Revision != given.Revision || r.Base != given.Base {
 			return errChanged
 		}
+		p, _ := s.LastPresentation(r.Item)
 		flow, _ := s.Policy.Workflow(it.Workflow)
 		if r.To != "" {
-			route := Route(flow)
-			if to, at := slices.Index(route, r.To), slices.Index(route, it.Station); to < 0 || at < 0 || to >= at {
-				return fmt.Errorf("%s is not a station before %s on %s", r.To, it.Station, it.Workflow)
-			}
-			if s.reconciled(r.Item, p.Seq, s.Policy.Revision) {
-				return errChanged
-			}
 			from := it.Station
 			it.Station, it.CheckWait = r.To, nil
 			it.Git.Presented = nil
@@ -349,6 +348,26 @@ func (f *Factory) RecordReconcileAt(pre Precondition, r Reconcile) error {
 		}
 		return nil
 	})
+}
+
+var ErrPriorPolicy = errors.New("the earlier policy is not the one applied")
+
+func (s *State) recordedDefs(given *PolicyDefs) DefsLookup {
+	return func(rev string) (PolicyDefs, error) {
+		if given == nil || given.Revision != rev {
+			return PolicyDefs{}, fmt.Errorf("%w: the reconciliation carries no policy %s", ErrPriorPolicy, short(rev))
+		}
+		for _, e := range s.Events {
+			if e.Operation != "policy.apply" || e.Subject != rev {
+				continue
+			}
+			var applied struct{ Defs string }
+			if json.Unmarshal([]byte(e.Evidence), &applied) == nil && applied.Defs != "" && applied.Defs != digestJSON(given) {
+				return PolicyDefs{}, fmt.Errorf("%w: policy %s was applied with other workflows or gates", ErrPriorPolicy, short(rev))
+			}
+		}
+		return *given, nil
+	}
 }
 
 // represent records a presentation by satelle of the item's confirmed tip
@@ -399,7 +418,7 @@ func (s *State) ReconciledPolicies(id, policy string) map[string]bool {
 // ErrReturn refuses satelle return.
 var ErrReturn = errors.New("return is refused")
 
-func (f *Factory) Return(actor, id, to, why string) error {
+func (f *Factory) Return(actor, id, why string) error {
 	why = strings.TrimSpace(why)
 	return f.update(func(s *State) error {
 		if err := s.orchestrates(actor, "return", "", false); err != nil {
@@ -420,10 +439,17 @@ func (f *Factory) Return(actor, id, to, why string) error {
 			return fmt.Errorf("%w: %s holds a live lease (epoch %d, %s); return it once the lease ends", ErrReturn, id, it.Lease.Epoch, it.Lease.Owner)
 		}
 		flow, ok := s.Policy.Workflow(it.Workflow)
+		st, declared := flow.Stations[it.Station]
+		if !ok || !declared || st.Failure == "" {
+			return fmt.Errorf("%w: station %s of %s declares no return", ErrReturn, it.Station, it.Workflow)
+		}
+		to, err := kernel.NextStation(it.Workflow, flow, it.Station, kernel.RouteFailure)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrReturn, err)
+		}
 		route := Route(flow)
-		at, back := slices.Index(route, it.Station), slices.Index(route, to)
-		if !ok || at < 0 || back < 0 || back >= at {
-			return fmt.Errorf("%w: %s is not a station before %s on %s's route (%s)", ErrReturn, to, it.Station, it.Workflow, strings.Join(route[:max(at, 0)], ", "))
+		if at, back := slices.Index(route, it.Station), slices.Index(route, to); at < 0 || back < 0 || back >= at {
+			return fmt.Errorf("%w: station %s returns to %s, which is not a station before it on %s's route", ErrReturn, it.Station, to, it.Workflow)
 		}
 		from := it.Station
 		ev := map[string]any{"from": from, "to": to, "return": to, "why": why, "round": 0, "cause": "owner", "policy": s.Policy.Revision}

@@ -578,7 +578,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
@@ -593,7 +593,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			versions[name] = flow.Version
 		}
 		evidence := map[string]any{
-			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc)}
+			"previous": rep.Previous, "branch": control, "workflows": versions, "kinds": kinds, "digest": digest(proc),
+			"defs": digestJSON(DefsOf(rev, proc))}
 		if via != "" {
 			evidence["via"] = via
 		}
@@ -813,4 +814,18 @@ func migrateItems(s *State, actor, rev string, moves []Migration) {
 func checkPresentations(s *State, rev string, blockers []string) error {
 	return fmt.Errorf("%s waits for its gates on its presentation; applying %s now would strand it: run satelle policy apply %s --when-clear to apply it at the first moment none waits (new gate runs pause until then), or let its gates advance it first",
 		s.describeWaiting(blockers), short(rev), short(rev))
+}
+
+func agentFamilies(proc kernel.Process) map[string]string {
+	var out map[string]string
+	for name, a := range proc.Agents {
+		if a.Family == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = a.Family
+	}
+	return out
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -249,8 +250,37 @@ func TestRiskellePackAC9AMissingRiskelleReportIsAProcessFailure(t *testing.T) {
 	x := newApprovalLedger(t, riskellePrProcess(t, 1, "code", []string{"unit"}))
 	id := x.story("no riskelle report for the presented revision")
 	x.unit(id, "pass", "unit")
-	x.apply(riskellePrProcess(t, 2, "code", []string{"unit", "riskelle"}), apRevB)
+	v2 := riskellePrProcess(t, 2, "code", []string{"unit", "riskelle"})
+	riskelle := v2.Gates["riskelle"]
+	riskelle.Mode = kernel.Observe
+	v2.Gates["riskelle"] = riskelle
+	x.apply(v2, apRevB)
 	x.reconcile(id)
+	if it := x.snap().Items[id]; it.Station != "pr" {
+		t.Fatalf("the hub did not route the item back to pr, whose gates the policy changed: %+v", it)
+	}
+	riskelleNeverReports := func() {
+		s := x.snap()
+		var results []factory.CheckResult
+		for _, g := range []string{"unit", "riskelle"} {
+			r := factory.CheckResult{Gate: g, Kind: "check", Mode: v2.Gates[g].Mode, Result: "pass", Revision: apWork, Base: apBase,
+				Policy: s.Policy.Revision, GateDigest: apDigest, Command: "true", Output: apDigest}
+			if g == "riskelle" {
+				r.Result, r.Cause = "wait", "riskelle is unavailable"
+			}
+			results = append(results, r)
+		}
+		x.must(x.f.RecordChecks(s, id, results))
+	}
+	riskelleNeverReports()
+	if it := x.snap().Items[id]; it.Station != "pr" || it.CheckWait == nil || it.CheckWait.Gate != "riskelle" {
+		t.Fatalf("the item did not wait on riskelle's report at pr: %+v", it)
+	}
+	x.f.Clock = func() time.Time { return time.Now().Add(factory.WaitBound + time.Hour) }
+	riskelleNeverReports()
+	if it := x.snap().Items[id]; it.Station != "approval" {
+		t.Fatalf("an observed riskelle wait past its bound did not let the item reach approval: %+v", it)
+	}
 	x.approve(id, normalRisk(), nil)
 	s, _ := x.failedAndAsked(id, factory.FailureMissing, "pr", "riskelle")
 	if req := s.Items[s.Items[id].CheckWait.Cause]; req.Andon.Policy != "risk-approval" {

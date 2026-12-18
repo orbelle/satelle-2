@@ -14,15 +14,23 @@ import (
 )
 
 func resumeCommand(args []string, g globals) error {
-	const use = "usage: satelle resume ITEM --why REASON [--to STATION]"
+	const use = "usage: satelle resume ITEM --why REASON [--return]"
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(errors.New("resume runs outside a lease (role orchestrator, or a person with role owner); SATELLE_ITEM is set, so this session works an item"))
 	}
-	var item, to, why string
+	var item, why string
+	rework := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		name, value, inline := strings.Cut(arg, "=")
-		if key := strings.TrimLeft(name, "-"); strings.HasPrefix(arg, "-") && (key == "to" || key == "why") {
+		key := strings.TrimLeft(name, "-")
+		switch {
+		case strings.HasPrefix(arg, "-") && key == "to":
+			return refused(errors.New("a resume names no station: --return queues the item at its held station's declared return"))
+		case strings.HasPrefix(arg, "-") && key == "return" && !inline:
+			rework = true
+			continue
+		case strings.HasPrefix(arg, "-") && key == "why":
 			if !inline {
 				if i+1 >= len(args) {
 					return errors.New(use)
@@ -30,11 +38,7 @@ func resumeCommand(args []string, g globals) error {
 				i++
 				value = args[i]
 			}
-			if key == "to" {
-				to = value
-			} else {
-				why = value
-			}
+			why = value
 			continue
 		}
 		if strings.HasPrefix(arg, "-") || item != "" {
@@ -60,7 +64,7 @@ func resumeCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	r := factory.Resume{To: to, Why: why}
+	r := factory.Resume{Rework: rework, Why: why}
 	it := s.Items[item]
 	if factory.ResumeCause(it) == factory.ResumeRebase && s.Policy != nil {
 		if project == "" {
