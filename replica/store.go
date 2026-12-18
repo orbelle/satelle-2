@@ -286,6 +286,11 @@ func (s *Store) CancelStory(actor, id, why, supersededBy string) error {
 	return err
 }
 
+func (s *Store) CancelLandedStory(actor, id, why, landedAt string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpStoryCancel, Item: id, Evidence: why, Revision: landedAt})
+	return err
+}
+
 func (s *Store) Classify(actor string, seq uint64, class string) error {
 	_, err := s.run(actor, hub.Command{Op: "classify", Event: seq, Evidence: class})
 	return err

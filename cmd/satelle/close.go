@@ -13,11 +13,12 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 const (
 	storyCloseUse  = "usage: satelle story close ID --landed REV --why REASON (the owner, for a parked or waiting story whose work reached its member's main outside the factory)"
-	storyCancelUse = "usage: satelle story cancel ID --why REASON [--superseded-by OTHER] (the owner)"
+	storyCancelUse = "usage: satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT] (an orchestrator with --superseded-by or --landed-at, else the owner)"
 )
 
 // storyFlags parses ID followed by the named string flags. A missing or
@@ -132,22 +133,30 @@ func landedOnMain(control string, s *factory.State, member, rev string) (string,
 	return "", "", fmt.Errorf("%s (%s) has not reached member %s's %s or origin/%s in %s; close only work that landed", rev, sha, member, main, main, checkout)
 }
 
-// storyCancel is satelle story cancel ID --why REASON [--superseded-by OTHER].
+// storyCancel is satelle story cancel ID --why REASON [--superseded-by
+// OTHER | --landed-at COMMIT]. COMMIT must be an ancestor of the story's
+// member's main, local or at origin, and is recorded as its full commit ID.
 func storyCancel(args []string, g globals) error {
-	id, v, err := storyFlags(args, storyCancelUse, "why", "superseded-by")
+	id, v, err := storyFlags(args, storyCancelUse, "why", "superseded-by", "landed-at")
 	if err != nil {
 		return err
+	}
+	if v["superseded-by"] != "" && v["landed-at"] != "" {
+		return refused(errors.New("--superseded-by and --landed-at are not given together: a cancel names one piece of evidence; " + storyCancelUse))
 	}
 	if err := personOnly("story cancel"); err != nil {
 		return err
 	}
-	dir, _, err := ledgerPaths(g.dir)
+	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
 	}
 	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
+	}
+	if rev := v["landed-at"]; rev != "" {
+		return cancelLanded(f, actor, project, id, rev, v["why"])
 	}
 	if err := f.CancelStory(actor, id, v["why"], v["superseded-by"]); err != nil {
 		return refused(err)
@@ -157,5 +166,28 @@ func storyCancel(args []string, g globals) error {
 	} else {
 		fmt.Printf("%s cancelled (recorded by %s)\n", id, actor)
 	}
+	return nil
+}
+
+func cancelLanded(f *replica.Store, actor, project, id, rev, why string) error {
+	if project == "" {
+		return refused(errors.New("story cancel --landed-at needs the control repository, to find the member's checkout: run it inside the repository whose .satelle/ holds satelle.toml"))
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return err
+	}
+	it := s.Items[id]
+	if it == nil || it.Kind != factory.StoryKind {
+		return refused(fmt.Errorf("no story %s", id))
+	}
+	sha, main, err := landedOnMain(filepath.Dir(project), s, it.Member, rev)
+	if err != nil {
+		return refused(err)
+	}
+	if err := f.CancelLandedStory(actor, id, why, sha); err != nil {
+		return refused(err)
+	}
+	fmt.Printf("%s cancelled, landed at %s on %s's %s (recorded by %s)\n", id, sha, it.Member, main, actor)
 	return nil
 }

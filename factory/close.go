@@ -44,18 +44,32 @@ func (f *Factory) CloseStory(actor, id, revision, why string) error {
 }
 
 func (f *Factory) CancelStory(actor, id, why, supersededBy string) error {
+	return f.cancelStory(actor, id, why, supersededBy, "")
+}
+
+func (f *Factory) CancelLandedStory(actor, id, why, landedAt string) error {
+	return f.cancelStory(actor, id, why, "", landedAt)
+}
+
+func (f *Factory) cancelStory(actor, id, why, supersededBy, landedAt string) error {
 	why, supersededBy = strings.TrimSpace(why), strings.TrimSpace(supersededBy)
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
 		authorise := func() error {
-			return requirePerson(s.Authority, actor, OwnerRole, "cancelling a story without a superseding story")
+			return requirePerson(s.Authority, actor, OwnerRole, "cancelling a story without a superseding story or a landed commit")
 		}
-		if supersededBy != "" {
+		switch {
+		case supersededBy != "":
 			authorise = func() error { return s.orchestrates(actor, "cancelling a superseded story", id, false) }
+		case landedAt != "":
+			authorise = func() error { return s.orchestrates(actor, "cancelling a story that landed elsewhere", id, false) }
 		}
 		it, err := s.closable(authorise, id, why, "cancelling a story", now)
 		if err != nil {
 			return err
+		}
+		if landedAt != "" && !commitShape.MatchString(landedAt) {
+			return fmt.Errorf("landed commit %q must be a full commit ID", landedAt)
 		}
 		evidence := map[string]string{"why": why}
 		if supersededBy != "" {
@@ -66,6 +80,9 @@ func (f *Factory) CancelStory(actor, id, why, supersededBy string) error {
 				return fmt.Errorf("no item %s in the ledger to supersede %s", supersededBy, id)
 			}
 			evidence["superseded_by"] = supersededBy
+		}
+		if landedAt != "" {
+			evidence["landed_at"] = landedAt
 		}
 		it.Hold, it.CheckWait, it.Lease = nil, nil, nil
 		it.Cancelled = true

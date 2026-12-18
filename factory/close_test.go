@@ -193,3 +193,48 @@ func TestCancelStory(t *testing.T) {
 		t.Fatal("closed a cancelled story")
 	}
 }
+
+func TestAC1AC3OrchestratorCancelsAStoryLandedElsewhere(t *testing.T) {
+	f := closeFixture(t)
+	if err := f.AddPrincipal("bob", "orc", kernel.Principal{Roles: []string{OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	duplicate := raiseStory(t, f, "duplicate")
+	plain := raiseStory(t, f, "plain")
+	if err := f.Park("bob", duplicate, "moved to the second host"); err != nil {
+		t.Fatal(err)
+	}
+
+	before, _ := f.Snapshot()
+	for name, try := range map[string]func() error{
+		"AC3 orchestrator with neither": func() error { return f.CancelStory("orc", plain, "not wanted", "") },
+		"abbreviated commit":            func() error { return f.CancelLandedStory("orc", duplicate, "landed", "0123abc") },
+		"developer":                     func() error { return f.CancelLandedStory("dev", duplicate, "landed", landedSHA) },
+		"no why":                        func() error { return f.CancelLandedStory("orc", duplicate, " ", landedSHA) },
+	} {
+		if err := try(); err == nil {
+			t.Errorf("%s: not refused", name)
+		} else if name == "AC3 orchestrator with neither" && !strings.Contains(err.Error(), "role owner") {
+			t.Errorf("%s: not refused as a person's act: %v", name, err)
+		}
+	}
+	if after, _ := f.Snapshot(); after.Sequence != before.Sequence {
+		t.Fatalf("a refusal recorded %d events", after.Sequence-before.Sequence)
+	}
+
+	if err := f.CancelLandedStory("orc", duplicate, "  landed on the second host  ", landedSHA); err != nil {
+		t.Fatalf("AC1: %v", err)
+	}
+	e := lastEvent(t, f)
+	var ev map[string]string
+	if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if e.Operation != OpStoryCancel || e.Subject != duplicate || e.Actor != "orc" || ev["landed_at"] != landedSHA || ev["why"] != "landed on the second host" || ev["superseded_by"] != "" {
+		t.Fatalf("AC1 story.cancel event: %+v", e)
+	}
+	s, _ := f.Snapshot()
+	if it := s.Items[duplicate]; !it.Cancelled || it.Done || it.Hold != nil {
+		t.Fatalf("AC1 cancelled story: %+v", it)
+	}
+}

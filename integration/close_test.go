@@ -151,3 +151,78 @@ func TestStoryCloseAndCancel(t *testing.T) {
 		t.Fatalf("serve worked a cancelled story: %+v", s.Items[obsolete])
 	}
 }
+
+func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
+	t.Parallel()
+	x := driverRepo(t, false)
+	c := x.c
+	duplicate := x.story(t, "landed on the second host", "")
+	plain := x.story(t, "still wanted", "")
+	c.expect(0, x.repo, "park", duplicate, "--why", "moved to the second host")
+	c.expect(0, x.repo, "principal", "add", "orc", "--kind", "agent", "--roles", "orchestrator")
+	orc := []string{"SATELLE_PRINCIPAL=orc", "CLAUDECODE=1"}
+
+	writeFile(t, filepath.Join(x.repo, "landed.txt"), "landed\n")
+	onMain := commit(t, x.repo, "landed elsewhere")
+	git(t, x.repo, "checkout", "-q", "-b", "side")
+	writeFile(t, filepath.Join(x.repo, "stray.txt"), "stray\n")
+	stray := commit(t, x.repo, "never merged")
+	git(t, x.repo, "checkout", "-q", "main")
+
+	run := func(want int, args ...string) string {
+		t.Helper()
+		code, out, errOut := c.exec(x.repo, "", orc, args...)
+		if code != want {
+			t.Fatalf("satelle %v as orc: exit %d, want %d\n%s%s", args, code, want, out, errOut)
+		}
+		return out + errOut
+	}
+	unchanged := func(what string, fn func()) {
+		t.Helper()
+		before := snapshotOf(t, x.project).Sequence
+		fn()
+		if after := snapshotOf(t, x.project).Sequence; after != before {
+			t.Fatalf("%s recorded %d events", what, after-before)
+		}
+	}
+
+	unchanged("AC2", func() {
+		if out := run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", stray); !strings.Contains(out, "has not reached") {
+			t.Fatalf("AC2 refusal: %s", out)
+		}
+		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", "no-such-ref")
+		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", onMain, "--superseded-by", plain)
+	})
+	unchanged("AC3", func() {
+		if out := run(2, "story", "cancel", plain, "--why", "not wanted"); !strings.Contains(out, "role owner") {
+			t.Fatalf("AC3 refusal: %s", out)
+		}
+	})
+	if s := snapshotOf(t, x.project); s.Items[duplicate].Cancelled || s.Items[plain].Cancelled {
+		t.Fatal("a refused cancel cancelled a story")
+	}
+
+	out := run(0, "story", "cancel", duplicate, "--why", "landed on the second host as b49f240", "--landed-at", onMain[:10])
+	if !strings.Contains(out, duplicate+" cancelled, landed at "+onMain) {
+		t.Fatalf("AC1 cancel: %s", out)
+	}
+	s := snapshotOf(t, x.project)
+	if it := s.Items[duplicate]; !it.Cancelled || it.Done || it.Hold != nil {
+		t.Fatalf("AC1 cancelled story: %+v", it)
+	}
+	ev := evidenceOf[map[string]string](t, s, factory.OpStoryCancel, duplicate)
+	if len(ev) != 1 || ev[0]["landed_at"] != onMain || ev[0]["why"] != "landed on the second host as b49f240" {
+		t.Fatalf("AC1 story.cancel: %v", ev)
+	}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		if e := s.Events[i]; e.Operation == factory.OpStoryCancel {
+			if e.Actor != "orc" || e.ActorKind != "agent" {
+				t.Fatalf("AC1 story.cancel recorded by %s (%s)", e.Actor, e.ActorKind)
+			}
+			break
+		}
+	}
+	if s.Items[plain].Cancelled {
+		t.Fatal("AC1 cancelled the other story")
+	}
+}

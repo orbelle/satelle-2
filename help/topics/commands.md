@@ -318,11 +318,13 @@ Intake
                                                    least role owner (a person) closes a parked or waiting story whose work reached
                                                    its member's main outside the factory (REV must be an ancestor
                                                    of main or origin/main in the member's checkout)
-    satelle story cancel ID --why REASON [--superseded-by OTHER]
-                                                   least role orchestrator with --superseded-by (on a story it did
-                                                   not perform or review); without it, a person with role owner.
-                                                   Cancels the story, naming the one that supersedes it; serve
-                                                   leaves it alone
+    satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT]
+                                                   least role orchestrator with --superseded-by or --landed-at (on
+                                                   a story it did not perform or review); without either, a person
+                                                   with role owner. Cancels the story, naming the one that
+                                                   supersedes it or the commit on its member's main where its
+                                                   work landed (COMMIT must be an ancestor of main or origin/main
+                                                   in the member's checkout); serve leaves it alone
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
