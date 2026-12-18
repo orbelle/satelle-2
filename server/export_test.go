@@ -1,3 +1,6 @@
 package server
 
-var PublishHosted = publishHosted
+var (
+	PublishHosted = publishHosted
+	Roles         = roles
+)

@@ -206,7 +206,7 @@ func FlowOf(f frame.Frame) []StationRow {
 	for _, station := range order {
 		t := at[station]
 		if t == nil {
-			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral, Detail: "-"})
+			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral})
 			continue
 		}
 		var parts []string
@@ -329,9 +329,10 @@ func row(s frame.Story, slug string, now time.Time) StoryRow {
 	if s.Who == nil && s.Obligation != "" && s.Hold == nil {
 		wait = append(wait, s.Obligation)
 	}
-	if len(wait) > 0 {
-		r.Who = strings.TrimPrefix(r.Who+"; "+strings.Join(wait, "; "), "-; ")
+	if r.Who != "" {
+		wait = append([]string{r.Who}, wait...)
 	}
+	r.Who = strings.Join(wait, "; ")
 	if s.Hold != nil {
 		r.Reason = cmp.Or(s.Hold.Reason, s.Obligation)
 	}
@@ -342,7 +343,7 @@ func CandidatesOf(cs []frame.Candidate) []CandidateRow {
 	var out []CandidateRow
 	for _, c := range cs {
 		r := CandidateRow{ID: c.ID, Workflow: c.Workflow, Station: cmp.Or(c.Station, "unplaced"), State: c.State, Tone: StateTone(c.State),
-			Stories: c.Stories, Who: cmp.Or(c.Holder, c.Waiting, "-")}
+			Stories: c.Stories, Who: cmp.Or(c.Holder, c.Waiting)}
 		if c.Revision != "" {
 			r.Revision = fmt.Sprintf("%.7s", c.Revision)
 		}
@@ -383,10 +384,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	return v
 }
 
-var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="dash" data-live="{{.Poll}}" data-seq="{{.Seq}}">
+var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<div class="dash">
 <div class="dash-head">
 <h1>{{.Slug}}</h1>
 <p class="meta">{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · <span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
@@ -402,51 +400,51 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 {{end}}{{end}}</section>
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>
-<table class="grid-table">
-<thead><tr><th>Agent</th><th>Availability</th><th>Detail</th></tr></thead>
+<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Agent</th><th>Availability</th><th class="wrap">Detail</th></tr></thead>
 <tbody>
-{{range .Agents}}<tr><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td>{{.Detail}}</td></tr>
+{{range .Agents}}<tr><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="wrap">{{template "value" .Detail}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">No agents reported.</p>
 {{end}}</section>
 <section class="panel" id="flow"><h2>Flow by station</h2>
-{{if .Flow}}<table class="grid-table">
+{{if .Flow}}<div class="table-scroll"><table class="grid-table">
 <thead><tr><th>Station</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
 <tbody>
-{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="bar tone-{{.Tone}}" aria-hidden="true">{{.Bar}}</td><td>{{.Detail}}</td></tr>
+{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="bar tone-{{.Tone}}" aria-hidden="true">{{template "value" .Bar}}</td><td>{{template "value" .Detail}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">No open work at any station.</p>
 {{end}}</section>
 {{with .Activity}}<section class="panel span-all" id="in-progress"><h2>In progress ({{len .InProgress}})</h2>
 {{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p class="empty">Nothing in progress.</p>
 {{end}}</section>
 <section class="panel" id="held"><h2>Held and parked ({{len .Held}})</h2>
-{{if .Held}}<table class="grid-table">
-<thead><tr><th>Story</th><th>Station</th><th>State</th><th class="num">Round/rej</th><th>Since</th><th>Reason</th></tr></thead>
+{{if .Held}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Story</th><th>Station</th><th>State</th><th class="num">Round/rej</th><th class="num">Since</th><th class="wrap">Reason</th></tr></thead>
 <tbody>
-{{range .Held}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="name">{{template "since" .}}</td><td>{{.Title}}<br><small>why: {{.Reason}}</small></td></tr>
+{{range .Held}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="name">{{template "value" .Station}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="name num">{{template "since" .}}</td><td class="wrap">{{.Title}}<br><small>why: {{.Reason}}</small></td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">Nothing held or parked.</p>
 {{end}}</section>
 {{end}}<section class="panel" id="candidates"><h2>Candidates ({{len .Candidates}})</h2>
-{{if .Candidates}}<table class="grid-table">
+{{if .Candidates}}<div class="table-scroll"><table class="grid-table">
 <thead><tr><th>Candidate</th><th>Station</th><th>State</th><th>Carries</th><th>Who or wait</th></tr></thead>
 <tbody>
-{{range .Candidates}}<tr><td class="id">{{.ID}}<br><small>{{.Workflow}}{{if .Revision}} rev {{.Revision}}{{end}}</small></td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td>{{len .Stories}} stories{{range .Stories}} <code>{{.}}</code>{{end}}</td><td>{{.Who}}{{if .Held}}<br><small>held: {{.Held}}</small>{{end}}</td></tr>
+{{range .Candidates}}<tr><td class="id">{{.ID}}<br><small>{{.Workflow}}{{if .Revision}} rev {{.Revision}}{{end}}</small></td><td class="name">{{template "value" .Station}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td>{{len .Stories}} stories{{range .Stories}} <code>{{.}}</code>{{end}}</td><td>{{template "value" .Who}}{{if .Held}}<br><small>held: {{.Held}}</small>{{end}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">No release candidates open.</p>
 {{end}}</section>
 {{with .Activity}}<section class="panel" id="approvals"><h2>Approvals waiting ({{len .Approvals}})</h2>
-{{if .Approvals}}<table class="grid-table">
-<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th>Question</th></tr></thead>
+{{if .Approvals}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th class="wrap">Question</th></tr></thead>
 <tbody>
-{{range .Approvals}}<tr><td class="id">{{.ID}}</td><td class="name">{{.Kind}}</td><td class="id">{{.Item}}</td><td>{{.Question}}</td></tr>
+{{range .Approvals}}<tr><td class="id">{{.ID}}</td><td class="name">{{template "value" .Kind}}</td><td class="id">{{template "value" .Item}}</td><td class="wrap">{{template "value" .Question}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{else}}<p class="empty">No approvals waiting.</p>
 {{end}}</section>
 <section class="panel span-all" id="next"><h2>Next ({{len .Next}} of {{.Queued}} queued)</h2>
@@ -455,16 +453,13 @@ var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
 {{end}}</section>
 {{end}}</div>
 <p class="live-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
+</div>
 {{define "badges"}}<span class="badges">{{range .}}<span class="badge tone-{{.Tone}}{{if not .Count}} zero{{end}}">{{.Count}} {{.Label}}</span>{{end}}</span>{{end}}
-{{define "since"}}{{if .Since}}<time datetime="{{.Since}}" title="{{.Since}}">{{.SinceAge}}</time>{{else}}-{{end}}{{end}}
+{{define "since"}}{{if .Since}}<time datetime="{{.Since}}" title="{{.Since}}">{{.SinceAge}}</time>{{else}}{{template "value" ""}}{{end}}{{end}}
 {{define "stories"}}<div class="table-scroll"><table class="grid-table">
-<thead><tr><th>Story</th><th>Title</th><th>Station</th><th>State</th><th>Progress</th><th class="num">Round/rej</th><th class="num">Would refuse</th><th>Who or wait</th><th>Since</th></tr></thead>
+<thead><tr><th>Story</th><th class="wrap">Title</th><th>Station</th><th>State</th><th class="num">Progress</th><th class="num">Round/rej</th><th class="num">Would refuse</th><th>Who or wait</th><th class="num">Since</th></tr></thead>
 <tbody>
-{{range .}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="title">{{.Title}}{{if .Member}} <small>{{.Member}}</small>{{end}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td class="name">{{if .Steps}}<progress max="{{.Steps}}" value="{{.Step}}" class="tone-{{.Tone}}">{{.Progress}}</progress> {{end}}{{.Progress}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="num">!{{.WouldRefuse}}</td><td>{{.Who}}</td><td class="name">{{template "since" .}}</td></tr>
+{{range .}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="title wrap">{{.Title}}{{if .Member}} <small>{{.Member}}</small>{{end}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td><td class="name">{{template "value" .Station}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="name num">{{if .Steps}}<progress max="{{.Steps}}" value="{{.Step}}" class="tone-{{.Tone}}">{{.Progress}}</progress> {{end}}{{.Progress}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="num">!{{.WouldRefuse}}</td><td>{{template "value" .Who}}</td><td class="name num">{{template "since" .}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{end}}`)

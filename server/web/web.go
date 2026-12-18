@@ -5,10 +5,30 @@
 package web
 
 import (
+	"html/template"
 	"net/http"
 
 	"github.com/orbelle/satelle/v2/web/assets"
 )
+
+const ServerStyles = "css/server.css"
+
+const (
+	frameStart = `{{template "head" .Layout}}
+<body class="server">
+{{template "header" .Layout}}
+<main class="page"{{template "main-data" .}}>
+`
+	frameEnd = `</main>
+{{template "footer" .Layout}}
+</body>
+</html>
+{{define "main-data"}}{{end}}{{define "value"}}{{if .}}{{.}}{{else}}<span class="empty">-</span>{{end}}{{end}}`
+)
+
+func page(name, text string) *template.Template {
+	return assets.Page(name, frameStart+text+frameEnd)
+}
 
 func headers(w http.ResponseWriter, csp string) {
 	h := w.Header()
@@ -44,11 +64,7 @@ type DeviceView struct {
 	Message   string
 }
 
-var device = assets.Page("device", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Sign in a device</h1>
+var device = page("device", `<h1>Sign in a device</h1>
 {{if eq .Step "signin"}}<p>Sign in to approve a device, then enter the code it shows.</p>
 <p><a href="{{.SignIn}}">Sign in</a></p>
 {{else}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
@@ -66,11 +82,7 @@ var device = assets.Page("device", `{{template "head" .Layout}}
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button>
 </form>
-{{end}}{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}{{end}}`)
 
 // Device renders the /device page with status.
 func Device(w http.ResponseWriter, status int, v DeviceView) {
