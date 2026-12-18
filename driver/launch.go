@@ -88,6 +88,14 @@ func (v Vars) expand(arg string) string {
 	return r.Replace(arg)
 }
 
+func memberAgent(agent kernel.Agent, member string) kernel.Agent {
+	if member == "self" || agent.Harness != "claude" {
+		return agent
+	}
+	agent.Launch = kernel.ClaudeMemberLaunch(agent.Launch)
+	return agent
+}
+
 // Plan is a resolved launch: the launcher used, the command to start and,
 // for a launcher whose sessions live on, the liveness probe.
 type Plan struct {

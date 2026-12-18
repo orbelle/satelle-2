@@ -866,3 +866,42 @@ func TestFactorySetupMembers(t *testing.T) {
 		t.Fatalf("setup changed an entry that points elsewhere:\n%s", after)
 	}
 }
+
+func TestAC5FactoryDoctorAdvisesThatAMemberMainTrackingClaudeWiringIsIgnoredAndRemovedInAStory(t *testing.T) {
+	f := newHostFixture(t)
+	f.hubHost()
+	checkout := f.freshHost("nuc")
+	host := filepath.Dir(checkout)
+	app, lib := filepath.Join(host, "app"), filepath.Join(host, "lib")
+	f.git(f.root, "clone", "-q", filepath.Join(f.remotes, "app.git"), app)
+	f.git(f.root, "clone", "-q", f.libOrigin, lib)
+	writeFile(t, filepath.Join(app, ".claude", "settings.json"), `{"model":"opus","permissions":{"defaultMode":"auto"}}`)
+	f.git(app, "add", "-f", ".claude/settings.json")
+	f.git(app, "commit", "-q", "-m", "1.x settings")
+	f.git(app, "push", "-q", "origin", "HEAD:main")
+	writeFile(t, filepath.Join(checkout, ".satelle", "members.local.toml"), fmt.Sprintf("[members.app]\ncheckout = %q\nworktrees = %q\n[members.lib]\ncheckout = %q\nworktrees = %q\n", app, app+"-wt", lib, lib+"-wt"))
+	r := f.doctorJSON(checkout, 1)
+	var advised []struct{ Check, Subject, Status, Detail, Fix string }
+	for _, c := range r.find("member", "app") {
+		if strings.Contains(c.Detail, "advisory") {
+			advised = append(advised, c)
+		}
+	}
+	if len(advised) != 1 {
+		t.Fatalf("AC5: want one advisory for app's tracked .claude file: %+v", r.find("member", "app"))
+	}
+	c := advised[0]
+	for _, want := range []string{"member app", ".claude/settings.json", "sessions ignore it"} {
+		if !strings.Contains(c.Detail, want) {
+			t.Errorf("AC5: detail lacks %q: %s", want, c.Detail)
+		}
+	}
+	if c.Status != "warn" || !strings.Contains(c.Fix, "remove .claude/settings.json in a story of member app") {
+		t.Errorf("AC5: %+v", c)
+	}
+	for _, c := range r.find("member", "lib") {
+		if strings.Contains(c.Detail, "advisory") {
+			t.Errorf("AC5: lib tracks no .claude file but was advised: %+v", c)
+		}
+	}
+}

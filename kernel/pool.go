@@ -387,3 +387,22 @@ func ClaudeReviewLaunch(launch []string) ([]string, error) {
 	}
 	return args, nil
 }
+
+func ClaudeMemberLaunch(launch []string) []string {
+	if len(launch) == 0 {
+		return launch
+	}
+	args := []string{launch[0], "--setting-sources", "user,local"}
+	for i := 1; i < len(launch); i++ {
+		switch a := launch[i]; {
+		case a == "--":
+			return append(args, launch[i:]...)
+		case a == "--setting-sources":
+			i++
+		case strings.HasPrefix(a, "--setting-sources="):
+		default:
+			args = append(args, a)
+		}
+	}
+	return args
+}

@@ -1319,7 +1319,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	agentName, principal := sel.Chosen, sel.Principal
 	abandon := d.abandoner(id, epoch, cmp.Or(pol.Driver.Redispatch, 1))
 	fail := func(why string) { abandon(factory.LapseEnded, why, nil) }
-	agent := pol.Agents[agentName]
+	agent := memberAgent(pol.Agents[agentName], it.Member)
 	checkout, root, err := d.memberPlace(it.Member)
 	if err != nil {
 		fail("the worktree cannot be prepared: " + err.Error())

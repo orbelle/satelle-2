@@ -79,6 +79,11 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       -p run as declared. session.launch records mode = { flag, policy (the named mode, "" for none), used }, and
       satelle show (mode:) and the session log say the driver replaced it. Other harnesses and satelle open are
       launched as declared
+    MEMBER SETTINGS: a claude performer the driver starts in a worktree of a member other than the control
+      repository runs with --setting-sources user,local (first, replacing any the launch names), so the member's
+      tracked .claude/settings.json is never loaded and only the generated --settings apply; claude reviewers
+      already run with --setting-sources user. Launches into the control repository are unchanged. satelle
+      factory doctor advises on each .claude file a member's main tracks; removing it in a story is the clean-up
     [driver] max_parallel = 2 (performer sessions at once on this host; reviewers never take one of these slots),
       max_reviewers = 2 (judge or approval runs holding a review slot at once on this host, and cold reviewer
       sessions at once across every review and a station's gates, which run concurrently; default 2; validate
