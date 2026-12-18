@@ -44,7 +44,7 @@ func Consent(w http.ResponseWriter, status int, redirectOrigin string, v Consent
 	_ = consent.Execute(w, struct {
 		Layout assets.Layout
 		ConsentView
-	}{layout("Satelle: allow an AI client", true, ""), v})
+	}{layout(w, "Satelle: allow an AI client", true, ""), v})
 }
 
 var oauthError = page("oauth-error", `<h1>Authorization refused</h1>
@@ -57,5 +57,5 @@ func OAuthError(w http.ResponseWriter, status int, message string) {
 	_ = oauthError.Execute(w, struct {
 		Layout  assets.Layout
 		Message string
-	}{layout("Satelle: authorization refused", false, ""), message})
+	}{layout(w, "Satelle: authorization refused", false, ""), message})
 }

@@ -24,8 +24,8 @@ func Nav(signedIn bool, active string) []assets.Link {
 	}
 }
 
-func layout(title string, signedIn bool, active string) assets.Layout {
-	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active), Styles: []string{ServerStyles}}
+func layout(w http.ResponseWriter, title string, signedIn bool, active string) assets.Layout {
+	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active), Build: BuildOf(w).Stamp(), Styles: []string{ServerStyles}}
 }
 
 type HomeView struct {
@@ -45,7 +45,7 @@ func Home(w http.ResponseWriter, status int, v HomeView) {
 	_ = home.Execute(w, struct {
 		Layout assets.Layout
 		HomeView
-	}{layout("Satelle", false, ""), v})
+	}{layout(w, "Satelle", false, ""), v})
 }
 
 type SignOutView struct {
@@ -71,7 +71,7 @@ func SignOut(w http.ResponseWriter, status int, v SignOutView) {
 	_ = signOut.Execute(w, struct {
 		Layout assets.Layout
 		SignOutView
-	}{layout("Satelle: sign out", v.SignedIn, SignOutPath), v})
+	}{layout(w, "Satelle: sign out", v.SignedIn, SignOutPath), v})
 }
 
 type Connection struct {
@@ -119,5 +119,5 @@ func Connections(w http.ResponseWriter, status int, v ConnectionsView) {
 	_ = connections.Execute(w, struct {
 		Layout assets.Layout
 		ConnectionsView
-	}{layout("Satelle: your connections", true, ConnectionsPath), v})
+	}{layout(w, "Satelle: your connections", true, ConnectionsPath), v})
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"slices"
@@ -31,12 +32,17 @@ type rendered struct {
 
 func renderEveryPage(t *testing.T) []rendered {
 	t.Helper()
+	return renderEveryPageOf(t, Build{})
+}
+
+func renderEveryPageOf(t *testing.T, b Build) []rendered {
+	t.Helper()
 	if len(longHost) != 40 || len(longPrincipal) != 30 {
 		t.Fatalf("fixture lengths: host %d, principal %d", len(longHost), len(longPrincipal))
 	}
-	render := func(f func(*httptest.ResponseRecorder)) string {
+	render := func(f func(http.ResponseWriter)) string {
 		rec := httptest.NewRecorder()
-		f(rec)
+		WithBuild(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { f(w) }), b).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 		return rec.Body.String()
 	}
 	gate := frame.ItemGate{Seq: 5, Station: "code", Gate: "unit", Kind: "check", Mode: "enforce", Result: "pass", QueuedMS: 1500, MS: 42000,
@@ -70,64 +76,64 @@ func renderEveryPage(t *testing.T) []rendered {
 	}
 	agents, _ := AgentsOf(frame.Frame{Agents: []frame.Agent{{Agent: longAgent, State: frame.AgentCooling, Until: fullDate, Cause: "quota"}, {Agent: "claude", State: frame.AgentAvailable}}}, time.Time{})
 	return []rendered{
-		{name: "home", body: render(func(r *httptest.ResponseRecorder) { Home(r, 200, HomeView{SignIn: SignInPath}) })},
-		{name: "sign-out", body: render(func(r *httptest.ResponseRecorder) { SignOut(r, 200, SignOutView{SignedIn: true, Action: SignOutPath}) })},
-		{name: "connections", long: []string{longHost, longPrincipal, fullDate, laterDate}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "home", body: render(func(r http.ResponseWriter) { Home(r, 200, HomeView{SignIn: SignInPath}) })},
+		{name: "sign-out", body: render(func(r http.ResponseWriter) { SignOut(r, 200, SignOutView{SignedIn: true, Action: SignOutPath}) })},
+		{name: "connections", long: []string{longHost, longPrincipal, fullDate, laterDate}, body: render(func(r http.ResponseWriter) {
 			Connections(r, 200, ConnectionsView{Action: ConnectionsPath, Connections: []Connection{
 				{ID: "grt_1", Kind: "device", Host: longHost, Principal: longPrincipal, Created: fullDate, LastUsed: laterDate},
 				{ID: "grt_2", Kind: "CLI", Host: longHost, Principal: longPrincipal, Created: fullDate},
 			}})
 		})},
-		{name: "connections confirm", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "connections confirm", body: render(func(r http.ResponseWriter) {
 			Connections(r, 200, ConnectionsView{Action: ConnectionsPath, Confirm: &Connection{ID: "grt_1", Kind: "device", Host: longHost, Created: fullDate}})
 		})},
-		{name: "device", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "device", body: render(func(r http.ResponseWriter) {
 			Device(r, 200, DeviceView{Step: DeviceConfirm, Principal: longPrincipal, Host: longHost, Asked: longPrincipal})
 		})},
-		{name: "invite", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "invite", body: render(func(r http.ResponseWriter) {
 			Invite(r, 200, InviteView{Step: InviteEnter, Principal: longPrincipal})
 		})},
-		{name: "consent", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "consent", body: render(func(r http.ResponseWriter) {
 			Consent(r, 200, "", ConsentView{ClientID: "client", RedirectHost: longHost, Factories: []string{"home"}})
 		})},
-		{name: "oauth error", body: render(func(r *httptest.ResponseRecorder) { OAuthError(r, 400, "refused") })},
-		{name: "factories", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "oauth error", body: render(func(r http.ResponseWriter) { OAuthError(r, 400, "refused") })},
+		{name: "factories", long: []string{longPrincipal}, body: render(func(r http.ResponseWriter) {
 			Factories(r, 200, FactoriesView{SignedIn: true, Principal: longPrincipal, Factories: []FactoryLink{
 				{Slug: "home", Href: "/f/home", Principal: longPrincipal, Roles: "owner, operator", Counts: Badges(frame.Counts{Queued: 3})},
 				{Slug: "away", Href: "/f/away"},
 			}})
 		})},
-		{name: "factory", long: []string{longPrincipal + "@" + longHost, longAgent}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "factory", long: []string{longPrincipal + "@" + longHost, longAgent}, body: render(func(r http.ResponseWriter) {
 			Factory(r, 200, FactoryView{Slug: "home", Mode: "observe", Seq: 7, Poll: "/f/home/head", Activity: activity,
 				Agents: agents, AgentSource: "as the driver reported them", Flow: FlowOf(dashboard), Candidates: CandidatesOf(dashboard.Candidates)})
 		})},
-		{name: "members", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "members", long: []string{longPrincipal}, body: render(func(r http.ResponseWriter) {
 			Members(r, 200, MembersView{Slug: "home", Owner: true, Members: []MemberRow{{Name: "self", Origin: "https://github.com/orbelle/satelle-2-factory.git", Control: true}, {Name: "x"}},
 				Principals: []PrincipalRow{{Name: longPrincipal, Kind: "person", Roles: "owner", Bound: true}, {Name: "worker", Kind: "agent"}}})
 		})},
-		{name: "stories", long: []string{longPrincipal, fullDate}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "stories", long: []string{longPrincipal, fullDate}, body: render(func(r http.ResponseWriter) {
 			Stories(r, 200, StoriesView{Slug: "home", Rows: []ListRow{
 				{ID: "sto_1", Href: "/f/home/stories/sto_1", Title: "A title that wraps when the column is narrow", Member: "satelle-2", State: "running", Station: "code", Progress: "2/4", Who: longPrincipal, Activity: fullDate},
 				{ID: "sto_2", Href: "/f/home/stories/sto_2", Title: "Queued", State: "queued", Progress: "-/-"},
 			}})
 		})},
-		{name: "item", long: []string{longHost, longPrincipal, fullDate, laterDate, "story/sto_1", "0123456789abcdef0123456789abcdef01234567"}, body: render(func(r *httptest.ResponseRecorder) { ItemPage(r, 200, item) })},
-		{name: "events", long: []string{longHost, longPrincipal, fullDate}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "item", long: []string{longHost, longPrincipal, fullDate, laterDate, "story/sto_1", "0123456789abcdef0123456789abcdef01234567"}, body: render(func(r http.ResponseWriter) { ItemPage(r, 200, item) })},
+		{name: "events", long: []string{longHost, longPrincipal, fullDate}, body: render(func(r http.ResponseWriter) {
 			Events(r, 200, EventsView{Slug: "home", Title: "ledger", Rows: []EventRow{
 				{Seq: 1, At: fullDate, Actor: longPrincipal, ActorKind: "person", Host: longHost, Op: "story.new", Item: "sto_1", ItemHref: "/f/home/stories/sto_1", Hash: "sha256:aa"},
 				{Seq: 2, Op: "policy.apply", Hash: "sha256:bb", Prev: "sha256:aa"},
 			}})
 		})},
-		{name: "new story confirm", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "new story confirm", body: render(func(r http.ResponseWriter) {
 			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Title: "A title", Member: "satelle-2", Workflow: "delivery", Tags: "server, web", Category: "fix"})
 		})},
-		{name: "revise story confirm", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "revise story confirm", body: render(func(r http.ResponseWriter) {
 			NewStory(r, 200, StoryForm{Slug: "home", Step: StepConfirm, Revise: true, ID: "sto_1", Title: "A title", Why: "the criteria were unclear"})
 		})},
-		{name: "new story done", body: render(func(r *httptest.ResponseRecorder) {
+		{name: "new story done", body: render(func(r http.ResponseWriter) {
 			NewStory(r, 200, StoryForm{Slug: "home", Step: StepDone, ID: "sto_1", State: "queued"})
 		})},
-		{name: "request", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
+		{name: "request", long: []string{longPrincipal}, body: render(func(r http.ResponseWriter) {
 			Request(r, 200, RequestForm{Slug: "home", ID: "req_1", Item: "sto_1", Mode: "decision", Role: "owner", Question: "Ship it?", Why: "two policies disagree", Status: "open", Policy: "aa6b9258adef",
 				Answer: "yes", AnsweredBy: longPrincipal})
 		})},

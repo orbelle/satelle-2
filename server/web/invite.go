@@ -42,5 +42,5 @@ func Invite(w http.ResponseWriter, status int, v InviteView) {
 	_ = invite.Execute(w, struct {
 		Layout assets.Layout
 		InviteView
-	}{layout("Satelle: join a factory", v.SignedIn, ""), v})
+	}{layout(w, "Satelle: join a factory", v.SignedIn, ""), v})
 }

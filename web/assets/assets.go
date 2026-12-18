@@ -175,6 +175,7 @@ type Layout struct {
 	Home    string // the brand link's href
 	Nav     []Link // the header's links, in order
 	Version string // the footer's version stamp; "" shows none
+	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
 	Scripts []string
 }
