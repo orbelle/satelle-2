@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 	if err := testutil.DisableGitFsync(); err != nil {
 		panic(err)
 	}
-	code := m.Run()
+	code := testutil.Main(m)
 	removeGuardFixtures()
 	os.Exit(code)
 }

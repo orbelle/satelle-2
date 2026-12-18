@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	builtSatelle = testutil.Executable(binDir, "satelle")
-	code := m.Run()
+	code := testutil.Main(m)
 	os.RemoveAll(lockDir)
 	os.RemoveAll(binDir)
 	if releaseFixture != "" {

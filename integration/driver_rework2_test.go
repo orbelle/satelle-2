@@ -171,7 +171,14 @@ func TestALingeringSessionBlocksOnlyTheReuseOfItsTree(t *testing.T) {
 // ignores TERM included, before the tree is reused.
 func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
 	t.Parallel()
+	var agentDir string
+	t.Cleanup(func() {
+		if left := agentProcesses(agentDir); agentDir != "" && len(left) != 0 {
+			t.Errorf("AC2: agent.sh processes the test started still run: %v", left)
+		}
+	})
 	x := driverRepo(t, false)
+	agentDir = x.agentDir
 	x.endsEveryAgentProcess(t)
 	id := x.story(t, "has a worker", "worker")
 	first := x.inProcess(t, nil)

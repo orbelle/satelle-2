@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -254,6 +255,7 @@ func noRegister(int) error { return nil }
 // worker that ignores TERM included).
 func TestChildSessionsRegisterBeforeWorkingAndStopAsAGroup(t *testing.T) {
 	dir := t.TempDir()
+	testutil.Reap(t, dir)
 	worked := filepath.Join(dir, "worked")
 	plan := Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "touch " + worked}}
 	p, out, err := start(context.Background(), plan, dir, nil, os.Stderr, func(group int) error {

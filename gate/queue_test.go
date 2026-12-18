@@ -15,7 +15,12 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
+const helperEnv = "SATELLE_GATE_TEST_HELPER"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) != "" {
+		os.Exit(m.Run())
+	}
 	if err := testutil.DisableGitFsync(); err != nil {
 		panic(err)
 	}
@@ -24,7 +29,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(LockDirEnv, dir)
-	code := m.Run()
+	code := testutil.Main(m)
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
