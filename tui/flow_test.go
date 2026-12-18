@@ -31,7 +31,7 @@ func TestAC5TheFlowViewShowsTheSamePerStationFigures(t *testing.T) {
 	f := fixture()
 	f.Phases = phasesFixture(4)
 	v := View{}
-	for _, want := range []string{"Activity [Approvals] Flow", "Activity Approvals [Flow]", "[Activity] Approvals Flow"} {
+	for _, want := range []string{"Activity [Requests] Flow", "Activity Requests [Flow]", "[Activity] Requests Flow"} {
 		v.key(f, '\t')
 		if got := Render(f, v, 200, 0); !slices.Contains(got, want) {
 			t.Fatalf("AC5: Tab gives %q, want %q", got[:min(len(got), 5)], want)
@@ -99,7 +99,7 @@ func TestAC5TheFlowViewIsRefreshedOnChange(t *testing.T) {
 			}
 		}
 	}
-	waitFor("[Activity] Approvals Flow")
+	waitFor("[Activity] Requests Flow")
 	input <- '\t'
 	input <- '\t'
 	waitFor("delivery/unit (gate, 4 visits)")

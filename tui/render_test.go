@@ -37,7 +37,7 @@ func fixture() frame.Frame {
 func TestGolden(t *testing.T) {
 	const header = "press  policy c03e1a  observe  hub ok  all\n\n"
 	const counts = "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done\n"
-	const stories = header + "[Activity] Approvals Flow\n" + counts
+	const stories = header + "[Activity] Requests Flow\n" + counts
 	for _, tc := range []struct {
 		name string
 		view View
@@ -53,7 +53,7 @@ Held (1)
   sto_00000002 [####>...] 5/8 pr       held    r0/0  !0 diff        Scope
     why: diff touched cmd/
 
-Approvals waiting (1)
+Requests waiting (1)
   req_12345678 decision sto_00000001 Which plan?
 
 Next (1 of 1 queued)
@@ -81,8 +81,11 @@ Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
-		{"approvals", View{Approvals: true}, header + "Activity [Approvals] Flow\n" + counts + `
+		{"approvals", View{Requests: true}, header + "Activity [Requests] Flow\n" + counts + `
 > req_12345678 decision sto_00000001 Which plan?
+  [x] free
+  [ ] paid
+Keys: o next option  a choose free  d deny
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
@@ -130,7 +133,7 @@ func TestActivityGroupsActiveWorkAndCapsTheQueue(t *testing.T) {
 		lines := Render(f, View{}, 80, height)
 		text := strings.Join(lines, "\n")
 		order := []string{"In progress (2)", "sto_run00001", "sto_run00002", "Held (1)", "sto_held0001",
-			"why: rounds; failed tests; round 3/3", "Approvals waiting (1)", "req_appr0001", "Next (5 of 22 queued)", "+17 more queued"}
+			"why: rounds; failed tests; round 3/3", "Requests waiting (1)", "req_appr0001", "Next (5 of 22 queued)", "+17 more queued"}
 		at := -1
 		for _, want := range order {
 			i := strings.Index(text, want)
@@ -247,7 +250,7 @@ func TestPaneAndPlainText(t *testing.T) {
 		}
 	}
 	f.Approvals = nil
-	if !strings.Contains(strings.Join(Render(f, View{Approvals: true}, 80, 24), "\n"), "No pending approvals") {
+	if !strings.Contains(strings.Join(Render(f, View{Requests: true}, 80, 24), "\n"), "No pending requests") {
 		t.Fatal("missing empty approvals message")
 	}
 }
@@ -307,7 +310,7 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 			"driver 2.0.0 no commit unknown build (not running)  latest release unknown  main ? (no commit)"},
 	} {
 		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
-		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Approvals Flow" {
+		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Requests Flow" {
 			t.Errorf("header %q, want %q", lines[:4], tc.want)
 		}
 	}
@@ -346,7 +349,7 @@ func TestAPaidBackupInUseShows(t *testing.T) {
 	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
 	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
 	lines := Render(f, View{}, 120, 0)
-	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Approvals Flow" {
+	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Requests Flow" {
 		t.Fatalf("header: %q", lines[:4])
 	}
 	detail := strings.Join(Render(f, View{Detail: true, Selected: 0}, 120, 0), "\n")

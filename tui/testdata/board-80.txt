@@ -8,7 +8,7 @@ agents:
 open work: 4 of 8 ([flow] open_limit), below the limit
   3 active, 1 in backlog
 
-[Activity] Approvals Flow
+[Activity] Requests Flow
 1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done
   Story        Progress       Station  State   r/rej !  Who/Wait    Title
 
@@ -22,7 +22,7 @@ Held (1)
     why: diff touched cmd/satelle and docs/SPEC.md, both outside the story's
       declared scope of tui/**
 
-Approvals waiting (1)
+Requests waiting (1)
   req_12345678 decision sto_00000001 Which plan?
 
 Next (1 of 1 queued)

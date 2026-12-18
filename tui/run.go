@@ -13,13 +13,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"golang.org/x/term"
 )
 
 type Options struct {
 	Once, JSON, Mine bool
+	Answer           Answerer
 }
+
+type Answerer func(ctx context.Context, req frame.Approval, choice string) (string, error)
 
 const Refresh = 30 * time.Second
 
@@ -114,7 +118,10 @@ func loop(ctx context.Context, read func(bool) (frame.Frame, error), opts Option
 				refresh()
 				continue
 			}
-			v.key(f, k)
+			v.Press(ctx, f, k, opts.Answer)
+			if k == 'a' || k == 'd' {
+				refresh()
+			}
 		case u := <-results:
 			busy = false
 			if u.err != nil {
@@ -170,7 +177,7 @@ func (v View) ids(f frame.Frame) []string {
 	if v.Flow {
 		return nil
 	}
-	if v.Approvals {
+	if v.Requests {
 		for _, a := range f.Approvals {
 			ids = append(ids, a.ID)
 		}
@@ -196,7 +203,43 @@ func (v *View) reselect(old, next frame.Frame) {
 		}
 	}
 	v.Selected = max(0, min(v.Selected, len(after)-1))
-	v.Detail, v.Scroll = false, 0
+	v.Detail, v.Scroll, v.Option = false, 0, 0
+}
+
+func (v *View) Press(ctx context.Context, f frame.Frame, k byte, answer Answerer) {
+	if k != 'a' && k != 'd' && k != 'o' {
+		v.key(f, k)
+		return
+	}
+	if !v.Requests || len(f.Approvals) == 0 {
+		return
+	}
+	v.Selected = max(0, min(v.Selected, len(f.Approvals)-1))
+	req := f.Approvals[v.Selected]
+	choices := Choices(req)
+	decision := req.Kind == "decision" && len(choices) > 0
+	choice := factory.Approved
+	switch {
+	case k == 'o':
+		if decision {
+			v.Option = optionIndex(req, v.Option+1)
+		}
+		return
+	case k == 'd':
+		choice = factory.Denied
+	case decision:
+		choice = choices[optionIndex(req, v.Option)].ID
+	}
+	if answer == nil {
+		v.Notice = "answering is refused: this view has no ledger to answer in"
+		return
+	}
+	msg, err := answer(ctx, req, choice)
+	if err != nil {
+		v.Notice = req.ID + " " + choice + ": " + err.Error()
+		return
+	}
+	v.Notice, v.Option = msg, 0
 }
 
 const (
@@ -208,12 +251,12 @@ func (v *View) key(f frame.Frame, k byte) {
 	switch k {
 	case '\t':
 		switch {
-		case v.Approvals:
+		case v.Requests:
 			*v = View{Flow: true}
 		case v.Flow:
 			*v = View{}
 		default:
-			*v = View{Approvals: true}
+			*v = View{Requests: true}
 		}
 	case '\r', '\n':
 		v.Detail, v.Scroll = !v.Detail && len(v.ids(f)) > 0, 0
@@ -226,6 +269,7 @@ func (v *View) key(f frame.Frame, k byte) {
 			v.Scroll = max(0, v.Scroll+delta)
 		} else {
 			v.Selected = max(0, min(v.Selected+delta, len(v.ids(f))-1))
+			v.Option = 0
 		}
 	}
 }

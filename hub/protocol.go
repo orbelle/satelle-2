@@ -307,6 +307,14 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.Ask(actor, ask)
 	case "request.answer":
 		err = f.Answer(actor, id, c.Answer, c.Receipt)
+	case factory.OpRequestAct:
+		err = f.AnswerAct(actor, id, c.Answer)
+	case factory.OpRequestActed:
+		var out factory.ActOutcome
+		if err := json.Unmarshal([]byte(c.Evidence), &out); err != nil {
+			return r, fmt.Errorf("%s: %w", c.Op, err)
+		}
+		_, err = f.RecordAct(actor, id, out)
 	case "fault.record":
 		r.ID, err = f.RecordFault(actor, id, factory.FaultReport{Gate: c.Gate, Findings: c.Findings, Cause: c.Cause, Evidence: c.Evidence, Epoch: n})
 	case "item.land":

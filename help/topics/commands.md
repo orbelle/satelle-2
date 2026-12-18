@@ -517,7 +517,9 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    Linking an item with no live lease needs a person who holds
                                                    the request policy's role. When SATELLE_ITEM is set, --item
                                                    must equal it. A decision, approval or person action is forwarded
-                                                   unscreened; a delegated policy is settled without the operator
+                                                   unscreened; a delegated policy is settled without the operator.
+                                                   act (an action's, or a decision option's) is one person's act as
+                                                   the words after satelle; ask refuses any other (help andon)
     satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
@@ -526,7 +528,8 @@ Operator
                                                    observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
-                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt
+                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt,
+                                                   as does an answer whose act the request carries (satelle tui runs it)
 Read
     satelle status                                 the human monitor frame (same as satelle tui --once); lists
                                                    active and held release candidates below the stories. A primary
@@ -607,7 +610,7 @@ Read
                                                    one priority.clear event (or story.tag); the order falls back
     satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
                                                    open stories carry it
-    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
+    satelle tui [--once] [--json] [--all|--mine]   Activity (with release candidates) and Requests,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
                                                    --json streams changes; remote: --hub URL [--token-file PATH]
@@ -616,8 +619,13 @@ Read
                                                    progress, held items with their reason, waiting
                                                    approvals and the next 5 queued stories; parked,
                                                    done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Approvals lists
-                                                   forwarded requests; answer them with satelle answer.
+                                                   them with satelle story list). Requests lists
+                                                   forwarded requests with question and evidence; the
+                                                   selected one shows its act. a approves (running the
+                                                   act as the OS user's person, recorded with the
+                                                   answer), d denies, o steps a decision's options;
+                                                   refused in an agent session, without a terminal and
+                                                   on a --hub read (help andon).
                                                    Activity is a table (Story, Progress, Station, State,
                                                    r/rej rounds and rejections, ! would-refuse, Who/Wait,
                                                    Title) whose columns line up, a cut field ending in ~;
