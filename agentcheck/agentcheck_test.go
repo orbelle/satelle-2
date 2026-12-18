@@ -18,7 +18,7 @@ func factoryProcess() kernel.Process {
 	var p kernel.Process
 	p.Agents = map[string]kernel.Agent{
 		"claude": {Harness: "claude", Family: "anthropic", Model: "opus",
-			Launch: []string{"claude", "-p", "{prompt}", "--model", "opus", "--settings", "{settings}"}},
+			Launch: []string{"claude", "-p", "{prompt}", "--model", "opus", "--permission-mode", "auto", "--settings", "{settings}"}},
 		"gemini": {Harness: "agy", Family: "google", ReadOnly: true,
 			Launch: []string{"agy", "--model", "gemini-4-neon-high", "-p", "{prompt}"}},
 		"grok": {Harness: "grok", Family: "google", ReadOnly: true,
@@ -168,5 +168,39 @@ func TestSummaryAndExit(t *testing.T) {
 	err = Summarize(&w, u, []Report{report("claude", Pass), report("gemini", Pass), report("grok", Fail)})
 	if !errors.Is(err, ErrFailed) || !strings.Contains(w.String(), "fail: grok (other agents still serve roster:code-review)") {
 		t.Errorf("AC7: covered failure: %v\n%s", err, w.String())
+	}
+}
+
+func TestAC2DoctorAgentsWarnsAtEachStationDispatchingAHeadlessClaudeWithoutACommandMode(t *testing.T) {
+	p := factoryProcess()
+	claude := p.Agents["claude"]
+	claude.Launch = []string{"claude", "-p", "{prompt}", "--settings", "{settings}"}
+	p.Agents["claude"] = claude
+	p.Workflows["substrate"] = kernel.Flow{Start: "edit", Stations: map[string]kernel.Station{
+		"edit": {Agent: "claude", Worktree: true, Terminal: true},
+	}}
+	o := Options{Process: p, LookPath: func(string) (string, error) { return "", errors.New("not found") }}
+	r := checkAgent(t.Context(), o, Inventory(p), "claude")
+	var stations []string
+	for _, w := range r.Warnings {
+		if strings.Contains(w, kernel.HeadlessPermissionCode) && strings.Contains(w, "permission-mode=default") {
+			station, _, _ := strings.Cut(strings.TrimPrefix(w, "station "), " ")
+			stations = append(stations, station)
+		}
+	}
+	if !slices.Equal(stations, []string{"delivery/code", "substrate/edit"}) {
+		t.Fatalf("AC2: warnings %q", r.Warnings)
+	}
+	var out bytes.Buffer
+	Print(&out, r)
+	if !strings.Contains(out.String(), "warning: station delivery/code dispatches it: headless-permission-mode") {
+		t.Errorf("AC2: printed %s", out.String())
+	}
+	if r := checkAgent(t.Context(), o, Inventory(p), "gemini"); len(r.Warnings) != 0 {
+		t.Errorf("AC2: a reviewer of another harness warned: %q", r.Warnings)
+	}
+	o.Accepted = func(key string) bool { return strings.HasPrefix(key, kernel.HeadlessPermissionCode+"@") }
+	if r := checkAgent(t.Context(), o, Inventory(p), "claude"); len(r.Warnings) != 0 {
+		t.Errorf("AC5: an accepted advisory still warns: %q", r.Warnings)
 	}
 }

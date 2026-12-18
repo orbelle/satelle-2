@@ -14,6 +14,16 @@ type Harness struct {
 	SignIn        string
 	Hooks         bool
 	Orchestrator  OrchestratorMechanism
+	Headless      HeadlessMechanism
+}
+
+type HeadlessMechanism struct {
+	Flags          []string
+	PermissionFlag string
+	DefaultMode    string
+	CommandModes   []string
+	BypassFlags    []string
+	Repair         string
 }
 
 type OrchestratorMechanism struct {
@@ -36,7 +46,10 @@ var Harnesses = []Harness{
 	{Name: "claude", Program: "claude", IdentityFlag: "--version", Identity: regexp.MustCompile(`\(Claude Code\)`),
 		Install: "curl -fsSL https://claude.ai/install.sh | bash (https://docs.anthropic.com/en/docs/claude-code/setup)",
 		SignIn:  "claude auth login", Hooks: true,
-		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Syntax: ClaudeSyntax, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}}},
+		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Syntax: ClaudeSyntax, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}},
+		Headless: HeadlessMechanism{Flags: []string{"-p", "--print"}, PermissionFlag: "--permission-mode", DefaultMode: "default",
+			CommandModes: []string{"auto", "bypassPermissions"}, BypassFlags: []string{"--dangerously-skip-permissions"},
+			Repair: "use --permission-mode auto with --output-format stream-json --verbose"}},
 	{Name: "agy", Program: "agy", IdentityFlag: "--help", Identity: regexp.MustCompile(`^Usage of agy:`),
 		Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash (https://antigravity.google/docs/cli/install)",
 		SignIn:  "agy login", Orchestrator: OrchestratorMechanism{File: AgyOrchestratorFile, Syntax: AgySyntax,

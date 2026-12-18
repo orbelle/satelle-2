@@ -35,6 +35,7 @@ type hostFixture struct {
 	libOrigin string
 	gates     string
 	commands  string
+	agents    func(string) string
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -189,6 +190,9 @@ func (f *hostFixture) hubHost() string {
 	writeFile(f.t, filepath.Join(project, "satelle.toml"), strings.Replace(f.settings(), "test = \"true\"\n", "test = \"true\"\n"+f.commands, 1))
 	if f.gates != "" {
 		writeFile(f.t, filepath.Join(project, "gates.toml"), read(f.t, filepath.Join(project, "gates.toml"))+f.gates)
+	}
+	if f.agents != nil {
+		writeFile(f.t, filepath.Join(project, "agents.toml"), f.agents(read(f.t, filepath.Join(project, "agents.toml"))))
 	}
 	f.git(repo, "add", ".")
 	f.git(repo, "commit", "-q", "-m", "factory")
