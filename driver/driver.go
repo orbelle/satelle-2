@@ -147,6 +147,8 @@ type Driver struct {
 	deferred   string // why the last due re-execution waited, logged once
 	lease      *factory.DriverLease
 	renewed    time.Time
+	reported   time.Time
+	declared   map[string]kernel.Agent
 	leading    Ledger
 	lastEpoch  uint64
 	standing   string
@@ -499,6 +501,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.setDeclared(pol.Agents)
 	d.setAppliedRevision(s.Policy.Revision)
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)

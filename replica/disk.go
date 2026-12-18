@@ -120,7 +120,7 @@ func writeAtomic(path string, b []byte) error {
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(b)
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+	if err = errors.Join(err, hostfs.Sync(f), f.Close()); err != nil {
 		return err
 	}
 	if err := hostfs.Replace(f.Name(), path); err != nil {
