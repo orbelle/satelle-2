@@ -372,7 +372,7 @@ func reviewFollowUp(shape kernel.Shape, it *Item, revision string, fu FollowUp) 
 		f.Location, revision, it.ID, strings.Join(f.Criteria, ","), f.ID, f.Text)
 	text := strings.TrimSpace(body.String())
 	return StoryFile{Title: "Follow up " + it.ID + " review: " + f.ID + " at " + f.Location, Origin: "review",
-		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags,
+		Workflow: it.Workflow, Member: it.Member, Category: it.Category, Tags: it.Tags, FollowUpOf: it.ID,
 		Body: text, Sections: parseSections(text)}
 }
 
