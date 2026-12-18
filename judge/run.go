@@ -189,7 +189,7 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 			x.noteReset(factory.ReviewAttempt{Agent: agent, Reset: reset})
 		}
 	}
-	if err := x.reviewAll(ctx, reviews, checked, delay, queueErr); err != nil {
+	if err := x.reviewAll(ctx, reviews, append(slices.Clip(checked), reportedChecks(s, p, flow, st, id, pres)...), delay, queueErr); err != nil {
 		return Result{}, err
 	}
 	var results []factory.CheckResult

@@ -9,8 +9,14 @@
 name = "substrate"
 kind = "story"
 prefix = "sto"
-version = 2
-start = "propose"
+version = 3
+start = "intake"
+
+[stations.intake]
+gates = ["risk"]
+return = "intake"
+rounds = 2
+next = "propose"
 
 [stations.propose]
 role = "developer"
@@ -22,7 +28,7 @@ scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 
 [stations.validate]
-gates = ["scope", "validate", "weakening"]
+gates = ["scope", "validate", "weakening", "riskelle"]
 return = "propose"
 rounds = 3
 next = "review"
@@ -43,3 +49,15 @@ next = "done"
 
 [stations.done]
 terminal = true
+
+[risk.levels.normal]
+at_raise = "proceed"
+at_approval = "proceed"
+
+[risk.levels.high]
+at_raise = "return"
+at_approval = "andon"
+request = "risk-approval"
+
+[migrate.from.2]
+stations = { propose = "propose", validate = "validate", review = "review", land = "land", apply = "apply" }

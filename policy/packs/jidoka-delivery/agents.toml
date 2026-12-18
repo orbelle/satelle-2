@@ -22,3 +22,4 @@ read_only = true
 code-review = ["gemini", "grok"]
 screener = ["grok", "gemini"]
 kaizen = ["gemini", "grok"]
+risk = ["gemini", "grok"]

@@ -275,6 +275,10 @@ func (p Process) diagnoseGate(loc string, g Gate) Diagnostics {
 			out = append(out, p.command(gateFile, loc+".rerun", g.Rerun)...)
 		}
 	}
+	if g.Report != "" && (g.Report != ReportWhole || g.Kind != "check" || g.Command == "") {
+		out = append(out, diagnostic(gateFile, loc+".report", fmt.Sprintf("report %q on a gate that is not a command check, or not whole", g.Report),
+			"no review prompt can carry the check's whole report", "set report = \"whole\" only on a command check, or remove it"))
+	}
 	if g.Resource != "" {
 		switch {
 		case g.Kind != "check" || g.Builtin != "":

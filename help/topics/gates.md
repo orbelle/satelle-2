@@ -24,6 +24,11 @@ FORMAT (.satelle/gates.toml)
 
     kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, capacity, rerun
 
+    report = "whole" on a command check gives its whole output, not only its last 4096 bytes, to every judge and
+    approval prompt built for the same revision: at its own station and at the later stations of the item's route.
+    It is for a short report the reviewers must read in full, such as riskelle's (satelle help jidoka). The
+    report is evidence only: its content sets no item level and opens no request.
+
     [needs]   GATE = ["PROGRAM", ...]: the programs a gate's command or script calls that a host must have on PATH.
               satelle factory doctor checks each one (check program) and fails naming the program and the gates
               that need it; satelle factory setup stops on the same finding before it prepares a driver.
@@ -65,7 +70,8 @@ word with no role; an invalid timeout or mode; resource on a builtin check, judg
 resource name that is blank or contains a path separator (at gates.<name>.resource); capacity on a gate that is
 not a command check, capacity without resource, a capacity outside 1 to 16, or two gates naming one resource
 with different capacities, naming both gates (at gates.<name>.capacity); rerun on anything but a command check,
-or naming a command no member declares (at gates.<name>.rerun); a [needs] entry naming a gate [gates] does not
+or naming a command no member declares (at gates.<name>.rerun); report on anything but a command check, or a
+report other than whole (at gates.<name>.report); a [needs] entry naming a gate [gates] does not
 declare, an empty needs list, or a program that is blank or more than one word (at needs.<gate>).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
 agent in the roster (error, cannot be accepted away).
