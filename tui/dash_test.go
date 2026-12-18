@@ -285,32 +285,33 @@ func header(t *testing.T, f frame.Frame) (plain, coloured string) {
 func TestAC6TheHeaderGivesDriverPolicyAndHubAsLabelledLinesColouredByHealth(t *testing.T) {
 	f := board()
 	plain, coloured := header(t, f)
-	for _, want := range []string{"driver  2.0.0 0123456 clean build, running", "main    app current", "policy  c03e1a observe", "hub     ok"} {
+	for _, want := range []string{"driver  2.0.0 0123456 running", "build   release, latest release 2.0.0", "main    app current", "policy  c03e1a observe", "hub     ok"} {
 		if !slices.Contains(strings.Split(plain, "\n"), want) {
 			t.Fatalf("AC6: no line %q:\n%s", want, plain)
 		}
 	}
-	for _, want := range []string{"\x1b[32m2.0.0 0123456 clean build, running", "\x1b[32mapp current", "\x1b[33mc03e1a observe", "\x1b[32mok"} {
+	for _, want := range []string{"\x1b[32m2.0.0 0123456 running", "\x1b[32mrelease, latest release 2.0.0", "\x1b[32mapp current", "\x1b[33mc03e1a observe", "\x1b[32mok"} {
 		if !strings.Contains(coloured, want) {
 			t.Fatalf("AC6: %q missing:\n%s", want, coloured)
 		}
 	}
-	f.Driver = &frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Modified: true, Running: false, Member: "app", Main: "fedcba9876543210", Ahead: 3, State: frame.DriverBehind}
+	f.Driver = &frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Modified: true, Build: "dev", Latest: "2.0.3", Releases: 3, Running: false, Member: "app", Main: "fedcba9876543210", Ahead: 3, State: frame.DriverBehind}
 	f.Mode, f.Hub = "enforce", frame.Hub{AgeMS: 4000}
 	plain, coloured = header(t, f)
-	if flat := strings.Join(strings.Fields(plain), " "); !strings.Contains(flat, "driver 2.0.0 0123456 modified build, not running main app fedcba9, 3 ahead of the driver") {
+	if flat := strings.Join(strings.Fields(plain), " "); !strings.Contains(flat, "driver 2.0.0 0123456+modified not running build dev, 3 releases behind release 2.0.3 main app fedcba9, 3 ahead of the driver") {
 		t.Fatalf("AC6: the driver and main lines:\n%s", plain)
 	}
-	for _, want := range []string{"\x1b[31m2.0.0 0123456 modified build", "\x1b[33mapp fedcba9, 3 ahead", "\x1b[32mc03e1a enforce", "\x1b[33mstale 4000ms"} {
+	for _, want := range []string{"\x1b[31m2.0.0 0123456+modified", "\x1b[33mdev, 3 releases behind", "\x1b[33mapp fedcba9, 3 ahead", "\x1b[32mc03e1a enforce", "\x1b[33mstale 4000ms"} {
 		if !strings.Contains(coloured, want) {
 			t.Fatalf("AC6: %q missing:\n%s", want, coloured)
 		}
 	}
 	f.Driver.Running = true
+	f.Driver.Latest, f.Driver.Releases, f.Driver.LatestWhy = "", 0, "no release check has answered yet"
 	f.Invalid = &frame.InvalidPolicy{Revision: "c03e1a1234", Build: "2.0.0"}
 	f.Hub = frame.Hub{UnreachableSince: "2026-12-18T09:00:00Z"}
 	_, coloured = header(t, f)
-	for _, want := range []string{"\x1b[33m2.0.0 0123456 modified build", "\x1b[31mc03e1a enforce", "\x1b[31munreachable since"} {
+	for _, want := range []string{"\x1b[33m2.0.0 0123456+modified", "\x1b[33mdev, latest release unknown", "\x1b[31mc03e1a enforce", "\x1b[31munreachable since"} {
 		if !strings.Contains(coloured, want) {
 			t.Fatalf("AC6: %q missing:\n%s", want, coloured)
 		}

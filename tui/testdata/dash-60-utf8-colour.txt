@@ -1,5 +1,6 @@
 [90m╭─ [m[1mpress[m[90m ──────────────────────────────────────────────────╮[m
-[90m│[m driver  [32m2.0.0 0123456 clean build, running[m               [90m│[m
+[90m│[m driver  [32m2.0.0 0123456 running[m                            [90m│[m
+[90m│[m build   [32mrelease, latest release 2.0.0[m                    [90m│[m
 [90m│[m main    [32mapp current[m                                      [90m│[m
 [90m│[m policy  [33mc03e1a observe[m                                   [90m│[m
 [90m│[m hub     [32mok[m                                               [90m│[m

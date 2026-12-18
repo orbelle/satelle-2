@@ -1,9 +1,10 @@
 ╭─ press ────────────────────────────────────────╮╭─ Agents (3) ───────────────────────────────────╮
-│ driver  2.0.0 0123456 clean build, running     ││ claude cooling until 2026-12-18T10:00:00Z      │
-│ main    app current                            ││   (quota)                                      │
-│ policy  c03e1a observe                         ││ gemini available                               │
-│ hub     ok                                     ││ claude-api (paid) backup for claude on         │
-│ view    all                                    ││   sto_1a2b3c4d                                 │
+│ driver  2.0.0 0123456 running                  ││ claude cooling until 2026-12-18T10:00:00Z      │
+│ build   release, latest release 2.0.0          ││   (quota)                                      │
+│ main    app current                            ││ gemini available                               │
+│ policy  c03e1a observe                         ││ claude-api (paid) backup for claude on         │
+│ hub     ok                                     ││   sto_1a2b3c4d                                 │
+│ view    all                                    ││                                                │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────╯
 ╭─ Flow (5) ───────────────────────────────────────────────────────────────────────────────────────╮
 │ backlog → plan → code → unit → pr → approval → approved → done                                   │

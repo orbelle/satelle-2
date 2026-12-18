@@ -1,10 +1,10 @@
 +- press -------------------------------------++- Flow (5) ----------------------------------++- Agents (3) -------------------------------+
-| driver  2.0.0 0123456 clean build, running  || backlog -> plan -> code -> unit -> pr       || claude cooling until 2026-12-18T10:00:00Z  |
-| main    app current                         || -> approval -> approved -> done             ||   (quota)                                  |
-| policy  c03e1a observe                      || backlog  0                                  || gemini available                           |
-| hub     ok                                  || plan     0                                  || claude-api (paid) backup for claude on     |
-| view    all                                 || code     2 ################################ ||   sto_1a2b3c4d                             |
-|                                             || unit     1 ################                 ||                                            |
+| driver  2.0.0 0123456 running               || backlog -> plan -> code -> unit -> pr       || claude cooling until 2026-12-18T10:00:00Z  |
+| build   release, latest release 2.0.0       || -> approval -> approved -> done             ||   (quota)                                  |
+| main    app current                         || backlog  0                                  || gemini available                           |
+| policy  c03e1a observe                      || plan     0                                  || claude-api (paid) backup for claude on     |
+| hub     ok                                  || code     2 ################################ ||   sto_1a2b3c4d                             |
+| view    all                                 || unit     1 ################                 ||                                            |
 |                                             || pr       1 ################                 ||                                            |
 |                                             || approval 0                                  ||                                            |
 |                                             || approved 0                                  ||                                            |

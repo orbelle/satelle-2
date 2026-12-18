@@ -1,10 +1,10 @@
 [90m+- [m[1mpress[m[90m -------------------------------------+[m[90m+- [m[1mFlow (5)[m[90m ----------------------------------+[m[90m+- [m[1mAgents (3)[m[90m -------------------------------+[m
-[90m|[m driver  [32m2.0.0 0123456 clean build, running[m  [90m|[m[90m|[m [1mbacklog -> plan -> code -> unit -> pr[m       [90m|[m[90m|[m [31mclaude cooling until 2026-12-18T10:00:00Z[m  [90m|[m
-[90m|[m main    [32mapp current[m                         [90m|[m[90m|[m [1m-> approval -> approved -> done[m             [90m|[m[90m|[m   [31m(quota)[m                                  [90m|[m
-[90m|[m policy  [33mc03e1a observe[m                      [90m|[m[90m|[m backlog  0                                  [90m|[m[90m|[m [32mgemini available[m                           [90m|[m
-[90m|[m hub     [32mok[m                                  [90m|[m[90m|[m plan     0                                  [90m|[m[90m|[m [33mclaude-api (paid) backup for claude on[m     [90m|[m
-[90m|[m view    all                                 [90m|[m[90m|[m code     2 [32m################################[m [90m|[m[90m|[m   [33msto_1a2b3c4d[m                             [90m|[m
-[90m|[m                                             [90m|[m[90m|[m unit     1 [33m################[m                 [90m|[m[90m|[m                                            [90m|[m
+[90m|[m driver  [32m2.0.0 0123456 running[m               [90m|[m[90m|[m [1mbacklog -> plan -> code -> unit -> pr[m       [90m|[m[90m|[m [31mclaude cooling until 2026-12-18T10:00:00Z[m  [90m|[m
+[90m|[m build   [32mrelease, latest release 2.0.0[m       [90m|[m[90m|[m [1m-> approval -> approved -> done[m             [90m|[m[90m|[m   [31m(quota)[m                                  [90m|[m
+[90m|[m main    [32mapp current[m                         [90m|[m[90m|[m backlog  0                                  [90m|[m[90m|[m [32mgemini available[m                           [90m|[m
+[90m|[m policy  [33mc03e1a observe[m                      [90m|[m[90m|[m plan     0                                  [90m|[m[90m|[m [33mclaude-api (paid) backup for claude on[m     [90m|[m
+[90m|[m hub     [32mok[m                                  [90m|[m[90m|[m code     2 [32m################################[m [90m|[m[90m|[m   [33msto_1a2b3c4d[m                             [90m|[m
+[90m|[m view    all                                 [90m|[m[90m|[m unit     1 [33m################[m                 [90m|[m[90m|[m                                            [90m|[m
 [90m|[m                                             [90m|[m[90m|[m pr       1 [31m################[m                 [90m|[m[90m|[m                                            [90m|[m
 [90m|[m                                             [90m|[m[90m|[m approval 0                                  [90m|[m[90m|[m                                            [90m|[m
 [90m|[m                                             [90m|[m[90m|[m approved 0                                  [90m|[m[90m|[m                                            [90m|[m

@@ -425,6 +425,8 @@ func headPanel(f frame.Frame, inner int) *panel {
 	var rows []row
 	if d := f.Driver; d != nil {
 		rows = append(rows, kv("driver", driverValue(*d), driverStyle(*d), inner)...)
+		build, style := buildValue(*d)
+		rows = append(rows, kv("build", build, style, inner)...)
 		main, style := mainValue(*d)
 		rows = append(rows, kv("main", main, style, inner)...)
 		if d.ReloadHold != "" {
@@ -481,18 +483,18 @@ func headPanel(f frame.Frame, inner int) *panel {
 }
 
 func driverValue(d frame.Driver) string {
-	commit, kind := "-", "no commit"
+	commit := "no commit"
 	if d.Commit != "" {
-		commit, kind = fmt.Sprintf("%.7s", d.Commit), "clean build"
+		commit = fmt.Sprintf("%.7s", d.Commit)
 		if d.Modified {
-			kind = "modified build"
+			commit += "+modified"
 		}
 	}
 	running := "running"
 	if !d.Running {
 		running = "not running"
 	}
-	return fmt.Sprintf("%s %s %s, %s", cmp.Or(d.Version, "?"), commit, kind, running)
+	return fmt.Sprintf("%s %s %s", cmp.Or(d.Version, "?"), commit, running)
 }
 
 func driverStyle(d frame.Driver) string {
@@ -503,6 +505,17 @@ func driverStyle(d frame.Driver) string {
 		return yellow
 	}
 	return green
+}
+
+func buildValue(d frame.Driver) (string, string) {
+	value := cmp.Or(d.Build, "unknown") + ", " + releaseStanding(d)
+	switch {
+	case d.Latest == "" && d.LatestWhy != "":
+		return value + " (" + clean(d.LatestWhy) + ")", yellow
+	case d.Latest == "" || d.Releases > 0:
+		return value, yellow
+	}
+	return value, green
 }
 
 func mainValue(d frame.Driver) (string, string) {

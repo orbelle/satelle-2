@@ -21,7 +21,7 @@ var escape = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func board() frame.Frame {
 	f := fixture()
-	f.Driver = &frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Running: true, Member: "app", State: frame.DriverCurrent}
+	f.Driver = &frame.Driver{Version: "2.0.0", Commit: "0123456789abcdef", Build: "release", Latest: "2.0.0", Running: true, Member: "app", State: frame.DriverCurrent}
 	f.Flow = &frame.Flow{Open: 4, Limit: 8, OpenWork: factory.OpenWork{Active: 3, Backlog: 1}}
 	f.Agents = []frame.Agent{
 		{Agent: "claude", State: frame.AgentCooling, Until: "2026-12-18T10:00:00Z", Cause: "quota"},
@@ -98,7 +98,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 				right = append(right, line[at:])
 			}
 		}
-		for _, want := range []string{"press  policy c03e1a", "driver 2.0.0 0123456 unknown build (running)", "open work: 4 of 8"} {
+		for _, want := range []string{"press  policy c03e1a", "driver 2.0.0 0123456 release build (running)", "open work: 4 of 8"} {
 			if !slices.ContainsFunc(left, func(l string) bool { return strings.HasPrefix(l, want) }) {
 				t.Fatalf("AC1: width %d: %q is not in the left column:\n%s", width, want, strings.Join(left, "\n"))
 			}

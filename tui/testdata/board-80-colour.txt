@@ -1,5 +1,5 @@
 press  policy c03e1a  observe  hub ok  all
-driver 2.0.0 0123456 unknown build (running)  latest release unknown
+driver 2.0.0 0123456 release build (running)  latest release 2.0.0
   app main current
 [1magents:[0m
   [31mclaude cooling until 2026-12-18T10:00:00Z (quota)[0m

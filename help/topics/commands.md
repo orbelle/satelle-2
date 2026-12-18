@@ -580,8 +580,11 @@ Read
                                                    centred on a wider terminal. From 120 columns the top
                                                    row holds the header (factory, the same driver build line
                                                    as satelle status as label and value lines: driver
-                                                   version, commit and build kind, main, policy revision
-                                                   and mode, hub), the flow and the agents side by side;
+                                                   version, commit and whether it runs; build kind
+                                                   (release or dev) and its standing against the latest
+                                                   release, yellow when behind or unknown; main, policy
+                                                   revision and mode, hub), the flow and the agents side
+                                                   by side;
                                                    in progress runs full width below them, then candidates
                                                    beside held and parked. From 80 columns the panels
                                                    pair in two columns; below 80 they stack in one.

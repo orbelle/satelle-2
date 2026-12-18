@@ -1,5 +1,6 @@
 +- press --------------------------------------------------+
-| driver  2.0.0 0123456 clean build, running               |
+| driver  2.0.0 0123456 running                            |
+| build   release, latest release 2.0.0                    |
 | main    app current                                      |
 | policy  c03e1a observe                                   |
 | hub     ok                                               |
