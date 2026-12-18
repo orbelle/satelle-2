@@ -51,6 +51,7 @@ func (c *claudeRepo) git(args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = c.root
+	cmd.Env = commandEnv(c.t)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.t.Fatalf("git %v: %v %s", args, err, out)
@@ -62,7 +63,7 @@ func (c *claudeRepo) satelle(stdin []byte, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = c.root, bytes.NewReader(stdin)
-	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
+	cmd.Env = commandEnv(c.t, gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.t.Fatalf("satelle %v: %v %s", args, err, out)
@@ -99,7 +100,7 @@ func (c *claudeRepo) shimRun(event, fixture string, env ...string) (string, erro
 	command := cfg["hooks"].(map[string]any)[event].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir, cmd.Stdin = c.root, strings.NewReader(in)
-	cmd.Env = append(os.Environ(), append([]string{"CLAUDE_PROJECT_DIR=" + c.root, "SATELLE_BIN=" + c.bin}, env...)...)
+	cmd.Env = commandEnv(c.t, append([]string{"CLAUDE_PROJECT_DIR=" + c.root, "SATELLE_BIN=" + c.bin}, env...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -220,7 +221,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 	// 3. Garbage on stdin.
 	cmd := exec.Command(c.bin, "hook", "claude", "PreToolUse")
 	cmd.Dir, cmd.Stdin = c.root, strings.NewReader("}{")
-	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+c.root)
+	cmd.Env = commandEnv(t, "CLAUDE_PROJECT_DIR="+c.root)
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("garbage input: %v %q", err, out)
 	}
@@ -237,7 +238,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 	}
 	cmd = exec.Command(c.bin, "hook-v2", "claude", "SessionStart")
 	cmd.Dir, cmd.Stdin = c.root, strings.NewReader(strings.ReplaceAll(string(fixture), "__CWD__", jsonEscaped(c.root)))
-	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+c.root)
+	cmd.Env = commandEnv(t, "CLAUDE_PROJECT_DIR="+c.root)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("healthy run: %v %q", err, out)
 	}
@@ -251,7 +252,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 	// 5. Outside any Satelle repository the hook is silent and succeeds.
 	cmd = exec.Command(c.bin, "hook", "claude", "SessionStart")
 	cmd.Dir, cmd.Stdin = testutil.TempDir(t), strings.NewReader("{}")
-	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR=")
+	cmd.Env = commandEnv(t, "CLAUDE_PROJECT_DIR=")
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("no project: %v %q", err, out)
 	}
@@ -414,7 +415,7 @@ func (c *claudeRepo) satelleExitIn(dir string, args ...string) (int, string) {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir = dir
-	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
+	cmd.Env = commandEnv(c.t, gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -641,7 +642,7 @@ func TestAC6SessionOutsideEveryFactoryIsNeitherRefusedNorRecorded(t *testing.T) 
 			outside, event, filepath.Join(c.root, "README.md"))
 		cmd := exec.Command(c.bin, "hook-v2", "claude", event)
 		cmd.Dir, cmd.Stdin = outside, strings.NewReader(in)
-		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR=")
+		cmd.Env = commandEnv(t, "CLAUDE_PROJECT_DIR=")
 		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 			t.Fatalf("%s outside every factory: %v %q", event, err, out)
 		}

@@ -29,7 +29,7 @@ func TestFollowUpAC3TheWebStoryPageNamesTheParentAndItsState(t *testing.T) {
 	e.bind(bob, "bob")
 	_, body := e.get(itemPath(child), nil, e.session(bob))
 	page := html.UnescapeString(body)
-	want := `<tr><th>Follow-up of</th><td class="follow-up-of"><a href="` + itemPath(parent) + `">` + parent + `</a> (`
+	want := `<tr><th>Follow-up of</th><td class="follow-up-of wrap"><a href="` + itemPath(parent) + `">` + parent + `</a> (`
 	if !strings.Contains(page, want) || !strings.Contains(page, ") The parent story</td></tr>") ||
 		!strings.Contains(page, "<tr><th>Inbox state</th><td>unconfirmed</td></tr>") {
 		t.Fatalf("AC3: the follow-up's page does not name its parent and its state:\n%s", mainOf(page))

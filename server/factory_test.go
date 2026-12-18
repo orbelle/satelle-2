@@ -281,7 +281,7 @@ func TestMembersPageAC7(t *testing.T) {
 		"<tr><td>satelle-2</td><td>https://github.com/orbelle/satelle-2.git</td><td>no</td></tr>",
 		"<tr><td>bob</td><td>person</td><td>owner, operator, intake</td><td>bound</td></tr>",
 		"<tr><td>carol</td><td>person</td><td>reviewer</td><td>bound</td></tr>",
-		"<tr><td>worker</td><td>agent</td><td>worker</td><td>-</td></tr>",
+		`<tr><td>worker</td><td>agent</td><td>worker</td><td><span class="empty">-</span></td></tr>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC7: owner's members page lacks %q:\n%s", want, body)
@@ -364,6 +364,15 @@ func (e *env) boundPrincipal(session *http.Cookie) string {
 	req, _ := http.NewRequest("GET", e.ts.URL+"/", nil)
 	req.AddCookie(session)
 	return e.srv.SignIn.Principal(req)
+}
+
+func TestAPrincipalWithoutRolesLeavesTheCellToTheMutedDashAC4(t *testing.T) {
+	if got := server.Roles(kernel.Principal{}); got != "" {
+		t.Errorf("AC4: no roles render as %q, not as the value template's muted dash", got)
+	}
+	if got := server.Roles(kernel.Principal{Roles: []string{"owner", "operator"}}); got != "owner, operator" {
+		t.Errorf("AC4: roles = %q", got)
+	}
 }
 
 func TestAC3AC8TheHeadPollUpdatesTheDriverPanel(t *testing.T) {

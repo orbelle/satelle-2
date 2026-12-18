@@ -73,7 +73,7 @@ var userCodeLine = regexp.MustCompile(`^\s*([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKL
 func (d *devHub) deviceLogin(c *cli, dir string, decide func(code string), args ...string) (int, string, string) {
 	d.t.Helper()
 	cmd := exec.Command(c.bin, args...)
-	cmd.Dir, cmd.Env = dir, cleanEnv(c.env...)
+	cmd.Dir, cmd.Env = dir, commandEnv(c.t, c.env...)
 	var stdout bytes.Buffer
 	var stderr lockedBuffer
 	cmd.Stdout = &stdout

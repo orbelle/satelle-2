@@ -80,6 +80,7 @@ type Act struct {
 	Improvement  *factory.ImprovementReport       `json:"improvement,omitempty"`
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
 	PullRequest  *factory.PullRequest             `json:"pull_request,omitempty"`
+	Usage        *factory.Usage                   `json:"usage,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -269,7 +270,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		}
 		err = f.RecordLaunch(id, n, *a.Run, a.Launch)
 	case OpDispatchedRunState:
-		r.Wrote, err = f.SetRunState(id, n, a.State, a.Group, a.Cause)
+		if a.Usage != nil && a.State == factory.RunStopped && a.Group == 0 {
+			r.Wrote, err = f.EndRun(id, n, a.Cause, a.Usage)
+		} else {
+			r.Wrote, err = f.SetRunState(id, n, a.State, a.Group, a.Cause)
+		}
 	default:
 		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
 	}

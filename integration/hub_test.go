@@ -52,6 +52,7 @@ func TestHubCLI(t *testing.T) {
 	tokenPath := filepath.Join(a, ".satelle", "runtime", "hub.token")
 	// Explicit direct reads have no joined settings.
 	t.Setenv("SSL_CERT_FILE", ca)
+	c.env = append(c.env, "SSL_CERT_FILE="+ca)
 	c.expect(0, a, "--hub", url, "--token-file", tokenPath, "status", "--json")
 	c.expect(0, a, "tui", "--hub", url, "--token-file", tokenPath, "--once", "--json")
 	c.expect(1, a, "--hub", url, "--token-file", tokenPath, "-actor", "claude", "status", "--json")
@@ -218,7 +219,7 @@ func startHub(t *testing.T, c *cli, repo, dir, secret string) (string, string, f
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	cmd := exec.CommandContext(ctx, c.bin, "hub", "serve", "--addr", "127.0.0.1:0", "--data", dir, "--tls-cert", ca, "--tls-key", private)
 	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), "SATELLE_SEED_TOKEN="+secret)
+	cmd.Env = commandEnv(t, "SATELLE_SEED_TOKEN="+secret)
 	stop := func() {
 		cancel()
 		if cmd.Process != nil && cmd.ProcessState == nil {

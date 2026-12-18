@@ -87,7 +87,7 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	for _, want := range []string{
 		"<tr><th>Inbox state</th><td>returned</td></tr>", "<tr><th>Current revision</th><td>1</td></tr>",
 		"<h3>Findings on revision 1</h3>", "acceptance-criteria",
-		"<h3>Revision history</h3>", "<td>1</td><td>#", " story.new</td>", "<td>bob</td><td>web</td><td>raised</td>",
+		"<h3>Revision history</h3>", `<td class="num">1</td><td>#`, " story.new</td>", `<td>bob</td><td>web</td><td class="wrap">raised</td>`,
 		`<form method="post" action="` + revisePath(id) + `" class="story">`, `name="title" value="Returned story"`,
 		`<option value="satelle-2" selected>`, `<option value="feature" selected>`,
 		`name="section:Description" rows="8" placeholder="As a ..., I want ..., so that ...">` + goodIntent + `</textarea>`,
@@ -124,8 +124,8 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	_, body = e.get(itemPath(held), nil, bobS.session)
 	page = html.UnescapeString(body)
 	if it.InboxState() != factory.InboxHeld || !strings.Contains(page, "<tr><th>Inbox state</th><td>held</td></tr>") ||
-		!strings.Contains(page, "<tr><th>Current revision</th><td>3</td></tr>") || !strings.Contains(page, "<td>3</td><td>#") ||
-		!strings.Contains(page, "<td>bob</td><td>web</td><td>third try</td>") || strings.Contains(mainOf(page), "<form") {
+		!strings.Contains(page, "<tr><th>Current revision</th><td>3</td></tr>") || !strings.Contains(page, `<td class="num">3</td><td>#`) ||
+		!strings.Contains(page, `<td>bob</td><td>web</td><td class="wrap">third try</td>`) || strings.Contains(mainOf(page), "<form") {
 		t.Errorf("AC1: the held story's page: %s\n%s", it.InboxState(), mainOf(page))
 	}
 }
@@ -148,7 +148,7 @@ func TestReviseFromTheWebAfterConfirmationAC2(t *testing.T) {
 	}
 	form.Set("why", "add the criteria")
 	status, confirm := bobS.send(revisePath(id), "review", form)
-	if status != 200 || !strings.Contains(confirm, "Record the revision") || !strings.Contains(confirm, "<tr><th>Why</th><td>add the criteria</td></tr>") {
+	if status != 200 || !strings.Contains(confirm, "Record the revision") || !strings.Contains(confirm, "<tr><th>Why</th><td class=\"wrap\">add the criteria</td></tr>") {
 		t.Fatalf("AC2: the review step is not a confirmation: %d\n%s", status, mainOf(confirm))
 	}
 	if snapshot(t, data).Sequence != before {
@@ -230,7 +230,7 @@ func TestParkAtSubmissionFromTheWebAndMCPAC4(t *testing.T) {
 	form := storyForm("Parked from the web", "satelle-2", goodSections())
 	form.Set("park", "on")
 	_, confirm := bobS.send(newStoryPath, "review", form)
-	if !strings.Contains(confirm, `<input type="hidden" name="park" value="on">`) || !strings.Contains(confirm, "<tr><th>Parked</th><td>yes") {
+	if !strings.Contains(confirm, `<input type="hidden" name="park" value="on">`) || !strings.Contains(confirm, "<tr><th>Parked</th><td class=\"wrap\">yes") {
 		t.Errorf("AC4: the confirmation does not carry park:\n%s", mainOf(confirm))
 	}
 	web, done := bobS.raise(form)

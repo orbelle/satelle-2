@@ -23,11 +23,7 @@ type InviteView struct {
 	Message   string
 }
 
-var invite = assets.Page("invite", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Join a factory</h1>
+var invite = page("invite", `<h1>Join a factory</h1>
 {{if eq .Step "signin"}}<p>Sign in with your own account, then enter the invitation code the owner gave you.</p>
 <p><a href="{{.SignIn}}">Sign in</a></p>
 {{else}}{{if .Principal}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
@@ -38,11 +34,7 @@ var invite = assets.Page("invite", `{{template "head" .Layout}}
 <label>Invitation code <input name="code" autocomplete="off" autofocus required></label>
 <button type="submit">Join</button>
 </form>
-{{end}}{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}{{end}}`)
 
 func Invite(w http.ResponseWriter, status int, v InviteView) {
 	headers(w, assets.CSP+"; form-action 'self'")

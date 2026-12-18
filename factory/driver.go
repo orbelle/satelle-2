@@ -265,16 +265,16 @@ var runMoves = map[string][]string{
 // zero, registers its process group). It reports whether it wrote; the
 // same state again writes nothing.
 func (f *Factory) SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error) {
-	return f.setRunState("satelle", id, epoch, state, group, why)
+	return f.setRunState("satelle", id, epoch, state, group, why, nil)
 }
 
 // SetOwnRunState is SetRunState for the harness satelle open launched for
 // actor; for it, process names the harness's pid.
 func (f *Factory) SetOwnRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
-	return f.setRunState(actor, id, epoch, state, process, why)
+	return f.setRunState(actor, id, epoch, state, process, why, nil)
 }
 
-func (f *Factory) setRunState(actor, id string, epoch uint64, state string, process int, why string) (bool, error) {
+func (f *Factory) setRunState(actor, id string, epoch uint64, state string, process int, why string, usage *Usage) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
 		wrote = false // a stale-head retry starts over (transact)
@@ -316,6 +316,9 @@ func (f *Factory) setRunState(actor, id string, epoch uint64, state string, proc
 		}
 		if r != it.Run {
 			ev["superseded"] = true
+		}
+		if usage != nil && state == RunStopped {
+			ev["usage"] = usage
 		}
 		s.recordEpoch(actor, OpRunState, id, it.Station, epoch, mustJSON(ev))
 		if r != it.Run && state == RunStopped {

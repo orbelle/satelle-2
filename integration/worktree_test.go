@@ -240,7 +240,7 @@ func TestHookFromWorktreeBindsTheSession(t *testing.T) {
 			"tool_name": tool, "tool_input": map[string]any{"file_path": path, "content": "x"}})
 		cmd := exec.Command(c.bin, "hook", "claude", event)
 		cmd.Dir, cmd.Stdin = wt, strings.NewReader(string(in))
-		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+wt)
+		cmd.Env = commandEnv(t, "CLAUDE_PROJECT_DIR="+wt)
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("hook %s: %v %s", event, err, out)
@@ -299,7 +299,7 @@ func runHook(t *testing.T, bin, dir string, env []string, session, event, tool, 
 		"tool_name": tool, "tool_input": map[string]any{"file_path": path, "content": "x", "command": "true"}})
 	cmd := exec.Command(bin, "hook", "claude", event)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(string(in))
-	cmd.Env = append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir), env...)
+	cmd.Env = commandEnv(t, append([]string{"CLAUDE_PROJECT_DIR=" + dir}, env...)...)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("hook %s must exit 0: %v %s", event, err, out)
@@ -399,7 +399,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 	open := exec.Command(c.bin, append([]string{"open", id}, extra...)...)
 	open.Dir = repo
 	// The parent names another satelle: the launch must not inherit it.
-	open.Env = append(os.Environ(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "CAPTURE="+capture,
+	open.Env = commandEnv(t, "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"), "CAPTURE="+capture,
 		"SATELLE_BIN=/nonexistent/other-checkout/satelle")
 	var openOut strings.Builder
 	open.Stdout, open.Stderr = &openOut, &openOut
@@ -461,7 +461,7 @@ func launchedHarness(t *testing.T, c *cli, self string, extra []string) {
 		}
 		cmd := exec.Command("sh", "-c", hs[0].Hooks[0].Command)
 		cmd.Dir, cmd.Stdin = wt, strings.NewReader(stdin)
-		cmd.Env = append(append(append(os.Environ(), "CLAUDE_PROJECT_DIR="+wt), launched...), extra...)
+		cmd.Env = commandEnv(t, append(append([]string{"CLAUDE_PROJECT_DIR=" + wt}, launched...), extra...)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s shim must exit 0: %v %s", event, err, out)
 		}
