@@ -68,7 +68,10 @@ func flowIndex(r *http.Request) ([]string, bool) {
 		return nil, false
 	}
 	var keys []string
-	for _, k := range strings.Split(c.Value, ".") {
+	rest := c.Value
+	for read := 0; rest != "" && read < MaxFlowCookies; read++ {
+		var k string
+		k, rest, _ = strings.Cut(rest, ".")
 		if validFlowKey(k) && !slices.Contains(keys, k) {
 			keys = append(keys, k)
 		}
@@ -77,6 +80,9 @@ func flowIndex(r *http.Request) ([]string, bool) {
 }
 
 func setFlowIndex(w http.ResponseWriter, keys []string) {
+	if len(keys) > MaxFlowCookies {
+		keys = keys[len(keys)-MaxFlowCookies:]
+	}
 	c := &http.Cookie{
 		Name: FlowIndexCookie, Value: strings.Join(keys, "."), Path: "/",
 		MaxAge: int(FlowTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,

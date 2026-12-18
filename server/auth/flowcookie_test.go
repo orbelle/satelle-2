@@ -239,3 +239,83 @@ func TestAC4AbandonedFlowsKeepAtMostMaxFlowCookiesDroppingTheOldest(t *testing.T
 		t.Errorf("AC4: %d flow cookies left", n)
 	}
 }
+
+func forgedFlowIndex(n int) *http.Cookie {
+	keys := make([]string, n)
+	for i := range keys {
+		keys[i] = flowKey(strings.Repeat("x", i+1))
+	}
+	return &http.Cookie{Name: FlowIndexCookie, Value: strings.Join(keys, ".")}
+}
+
+func (b *browser) doWithIndex(handle http.HandlerFunc, target string, index *http.Cookie) *httptest.ResponseRecorder {
+	b.t.Helper()
+	u, err := url.Parse(base + target)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", target, nil)
+	for _, c := range b.jar.Cookies(u) {
+		if c.Name != FlowIndexCookie {
+			req.AddCookie(c)
+		}
+	}
+	req.AddCookie(index)
+	rec := httptest.NewRecorder()
+	handle(rec, req)
+	b.jar.SetCookies(u, rec.Result().Cookies())
+	return rec
+}
+
+func checkBoundedSetCookies(t *testing.T, step string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	headers := rec.Result().Header.Values("Set-Cookie")
+	if len(headers) > MaxFlowCookies+2 {
+		t.Fatalf("AC4: %s set %d cookies for an oversized flow index", step, len(headers))
+	}
+	size := 0
+	for _, h := range headers {
+		size += len(h)
+	}
+	if size > 2048 {
+		t.Fatalf("AC4: %s wrote %d bytes of Set-Cookie for an oversized flow index", step, size)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == FlowIndexCookie && c.Value != "" && len(strings.Split(c.Value, ".")) > MaxFlowCookies {
+			t.Fatalf("AC4: %s wrote a flow index of %d keys", step, len(strings.Split(c.Value, ".")))
+		}
+	}
+}
+
+func TestAC4OversizedForgedFlowIndexIsReadAndWrittenBoundedAndTheFlowCompletes(t *testing.T) {
+	r := newRig(t, ownerAuthority)
+	b := newBrowser(t, r)
+	forged := forgedFlowIndex(40000)
+	if len(forged.Value) < 512*1024 {
+		t.Fatalf("forged flow index is only %d bytes", len(forged.Value))
+	}
+	keys, ok := flowIndex(&http.Request{Header: http.Header{"Cookie": {forged.String()}}})
+	if !ok || len(keys) > MaxFlowCookies {
+		t.Fatalf("AC4: %d keys read from an oversized flow index, want at most %d", len(keys), MaxFlowCookies)
+	}
+	login := b.doWithIndex(b.r.si.Login, LoginPath, forged)
+	if login.Code != http.StatusFound {
+		t.Fatalf("AC4: login with an oversized flow index: %d %s", login.Code, login.Body)
+	}
+	checkBoundedSetCookies(t, "login", login)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Get(login.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	back, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := b.doWithIndex(b.r.si.Callback, CallbackPath+"?"+back.Query().Encode(), forged)
+	if rec.Code != http.StatusSeeOther || sessionOf(rec) == nil {
+		t.Fatalf("AC4: callback with an oversized flow index: %d %s", rec.Code, rec.Body)
+	}
+	checkBoundedSetCookies(t, "callback", rec)
+}
