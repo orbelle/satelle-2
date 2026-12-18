@@ -101,7 +101,10 @@ func Render(f frame.Frame, v View, width, height int) []string {
 func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	rows, more := activity(f)
 	hub := "ok"
-	if !f.Hub.OK {
+	switch {
+	case f.Hub.UnreachableSince != "":
+		hub = "unreachable since " + f.Hub.UnreachableSince
+	case !f.Hub.OK:
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")

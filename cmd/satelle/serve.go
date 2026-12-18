@@ -299,7 +299,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	}
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
 	if !once {
@@ -380,10 +380,15 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 	moved := make(chan struct{}, 1)
 	follow, stop := context.WithCancel(ctx)
 	defer stop()
+	down := false
 	go store.Follow(follow, func(f replica.Followed) {
-		if f.Err != nil {
-			fmt.Fprintf(log, "satelle serve: %s; retrying in %s\n", unreachable(f.Age, f.Err), f.Retry)
+		switch {
+		case f.Err != nil && !down:
+			fmt.Fprintf(log, "satelle serve: %s; retrying in %s, doubling to %s\n", unreachable(f.Age, f.Err), f.Retry, replica.RetryLast)
+		case f.Err == nil && down:
+			fmt.Fprintln(log, "satelle serve: the hub answers the long poll again")
 		}
+		down = f.Err != nil
 		if f.Moved {
 			select {
 			case moved <- struct{}{}:
@@ -399,7 +404,11 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 		woken = dr.Woken()
 	}
 	for {
-		if err := t.Sweep(ctx); err != nil && ctx.Err() == nil {
+		err := t.Sweep(ctx)
+		if errors.Is(err, driver.ErrRevoked) {
+			return err
+		}
+		if err != nil && ctx.Err() == nil {
 			fmt.Fprintf(log, "sweep: %v\n", err)
 		}
 		if drains && dr.Drained() {

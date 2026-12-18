@@ -22,6 +22,13 @@ import (
 
 var ErrUnreachable = errors.New("hub unreachable")
 
+func Unreachable(err error) bool { return errors.Is(err, ErrUnreachable) }
+
+func Revoked(err error) bool {
+	var remote pool.RemoteError
+	return errors.As(err, &remote) && remote.StatusCode == http.StatusForbidden
+}
+
 type Client struct {
 	url  string
 	http *http.Client

@@ -81,6 +81,8 @@ func (d *Driver) lead(s *factory.State) bool {
 		switch {
 		case factory.DriverFenced(err):
 			d.drop(held, err)
+		case d.noteHub(err) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
+			return true
 		case time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
 			return true
@@ -89,6 +91,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		}
 	}
 	l, err := d.Factory.ClaimDriver(driverActor, d.leaseClaim(0))
+	if d.noteHub(err) {
+		return false
+	}
 	if err != nil {
 		d.standby(err)
 		return false

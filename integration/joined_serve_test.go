@@ -1,11 +1,13 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -143,9 +145,12 @@ func joinedHubOver(t *testing.T, x *driverFixture) *joinedHub {
 }
 
 type front struct {
-	srv  *httptest.Server
-	down atomic.Bool
+	srv   *httptest.Server
+	down  atomic.Bool
+	fault atomic.Pointer[fault]
 }
+
+type fault func(r *http.Request, body []byte) (int, string)
 
 type machine struct {
 	name, principal, dir, token string
@@ -233,6 +238,14 @@ func (j *joinedHub) machine(t *testing.T, name string) *machine {
 		if m.front.down.Load() {
 			cut()
 			return
+		}
+		if f := m.front.fault.Load(); f != nil {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if status, refusal := (*f)(r, body); status != 0 {
+				replyJSON(w, status, hub.Reply{Protocol: hub.Protocol, Error: refusal})
+				return
+			}
 		}
 		rec := httptest.NewRecorder()
 		if !j.exchangeAt(m, rec, r) {
