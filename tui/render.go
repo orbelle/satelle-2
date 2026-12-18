@@ -91,15 +91,51 @@ func activity(f frame.Frame) (rows []entry, more int) {
 	return append(rows, waiting...), more
 }
 
-// Render returns plain lines. A zero height means the whole list (--once).
 func Render(f frame.Frame, v View, width, height int) []string {
-	lines, _ := render(f, v, width, height)
+	lines, _ := draw(f, v, width, height, false)
 	return lines
 }
 
-// The interactive view retains the clamped scroll position across resizes.
-func render(f frame.Frame, v View, width, height int) ([]string, int) {
-	rows, more := activity(f)
+func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int) {
+	rows, scroll := render(f, v, width, height)
+	lines := make([]string, len(rows))
+	for i, r := range rows {
+		lines[i] = strings.TrimRight(clip(r.text, width), " ")
+		if colour {
+			lines[i] = paint(lines[i], r.spans)
+		}
+	}
+	return lines, scroll
+}
+
+func headRows(f frame.Frame, header string, width int, agents []row) []row {
+	lines := plain(header)
+	if f.Driver != nil {
+		lines = append(lines, row{text: driverLine(*f.Driver)})
+		if f.Driver.ReloadHold != "" {
+			lines = append(lines, plain(wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)...)
+		}
+	}
+	if len(f.Backups) > 0 {
+		lines = append(lines, row{text: backupsLine(f.Backups)})
+	}
+	if f.Pending != nil {
+		lines = append(lines, plain(f.Pending.Lines(width)...)...)
+	}
+	lines = append(lines, agents...)
+	if f.Reload != "" {
+		lines = append(lines, row{text: "reload: " + f.Reload})
+	}
+	if f.Flow != nil {
+		for _, line := range flowLines(*f.Flow) {
+			lines = append(lines, plain(wordWrap(line, width, detailIndent)...)...)
+		}
+	}
+	return lines
+}
+
+func render(f frame.Frame, v View, width, height int) ([]row, int) {
+	entries, more := activity(f)
 	hub := "ok"
 	if !f.Hub.OK {
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
@@ -115,114 +151,107 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	var lines []string
+	var lines []row
 	if f.Invalid != nil {
 		for _, line := range f.Invalid.Lines() {
-			lines = append(lines, wrap(line, width)...)
+			lines = append(lines, plain(wrap(line, width)...)...)
 		}
 	}
-	lines = append(lines, header)
-	if f.Driver != nil {
-		lines = append(lines, driverLine(*f.Driver))
-		if f.Driver.ReloadHold != "" {
-			lines = append(lines, wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)
+	if agents := agentRows(f.Agents, width); width >= panelWidth && len(agents) > 0 {
+		right := min(widest(agents), (width-gutter)/2)
+		left := width - right - gutter
+		var head []row
+		for _, r := range headRows(f, header, left, nil) {
+			head = append(head, plain(indentWrap(r.text, left, "  ")...)...)
 		}
+		lines = append(lines, beside(head, agentRows(f.Agents, right), left)...)
+	} else {
+		lines = append(lines, headRows(f, header, width, agents)...)
 	}
-	if len(f.Backups) > 0 {
-		lines = append(lines, backupsLine(f.Backups))
-	}
-	if f.Pending != nil {
-		lines = append(lines, f.Pending.Lines(width)...)
-	}
-	lines = append(lines, agentsLines(f.Agents)...)
-	if f.Reload != "" {
-		lines = append(lines, "reload: "+f.Reload)
-	}
-	if f.Flow != nil {
-		for _, line := range flowLines(*f.Flow) {
-			lines = append(lines, wordWrap(line, width, "      ")...)
-		}
-	}
-	lines = append(lines, tabs, counts(c))
+	lines = append(lines, row{}, row{text: tabs}, row{text: counts(c)})
 	if in := c.Inbox; in != nil {
-		lines = append(lines, inboxCounts(*in))
+		lines = append(lines, row{text: inboxCounts(*in)})
 	}
-	var body []string
+	var body []row
 	footer := "Tab views  arrows select  Enter details  m mine/all  q quit"
 	switch {
 	case v.Approvals:
+		lines = append(lines, row{})
 		v.Selected = max(0, min(v.Selected, len(f.Approvals)-1))
 		for i, a := range f.Approvals {
-			body = append(body, cursor(i == v.Selected)+a.ID+" "+a.Kind+" "+a.Item+" "+a.Question)
+			body = append(body, row{text: cursor(i == v.Selected) + a.ID + " " + a.Kind + " " + a.Item + " " + a.Question})
 		}
 		if len(body) == 0 {
-			body = append(body, "No pending approvals")
+			body = append(body, row{text: "No pending approvals"})
 		} else if v.Detail {
-			body = approvalDetail(f.Approvals[v.Selected], width)
+			body = plain(approvalDetail(f.Approvals[v.Selected], width)...)
 		} else {
-			extra := approvalExtra(f.Approvals[v.Selected])
+			extra := plain(approvalExtra(f.Approvals[v.Selected])...)
 			body = append(window(body, v.Selected, height, len(lines)+1+len(extra)), extra...)
 		}
-	case v.Detail && v.Selected >= 0 && v.Selected < len(rows):
-		if e := rows[v.Selected]; e.story != nil {
-			body = detail(*e.story, width)
+	case v.Detail && v.Selected >= 0 && v.Selected < len(entries):
+		lines = append(lines, row{})
+		if e := entries[v.Selected]; e.story != nil {
+			body = plain(detail(*e.story, width)...)
 		} else {
-			body = approvalDetail(*e.approval, width)
+			body = plain(approvalDetail(*e.approval, width)...)
 		}
 	default:
-		lines = append(lines, "  Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait")
+		cols := layout(entries, width)
+		lines = append(lines, cols.header())
 		selected, section := 0, ""
-		overflow := fmt.Sprintf("  +%d more queued (satelle story list)", more)
-		for i, e := range rows {
+		overflow := row{text: fmt.Sprintf("  +%d more queued (satelle story list)", more)}
+		for i, e := range entries {
 			if e.section != section {
 				if section == next && more > 0 {
 					body = append(body, overflow)
 				}
 				section = e.section
-				body = append(body, heading(section, c, more))
+				body = append(body, row{}, styled(bold, heading(section, c, more)))
 			}
 			if i == v.Selected {
 				selected = len(body)
 			}
 			if e.approval != nil {
-				a := e.approval
-				body = append(body, cursor(i == v.Selected)+a.ID+" "+a.Kind+" "+a.Item+" "+a.Question)
+				body = append(body, cols.approval(*e.approval, i == v.Selected))
 				continue
 			}
 			if e.section == inbox {
-				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
+				body = append(body, cols.inbox(*e.story, i == v.Selected))
 				if r := raisedBy(*e.story); r != "" {
-					body = append(body, wrapList("    "+r+", awaiting confirmation", width, "      ")...)
+					body = append(body, plain(wrapList("    "+r+", awaiting confirmation", width, detailIndent)...)...)
 				}
-				body = append(body, findingLines(*e.story, width)...)
+				body = append(body, plain(findingLines(*e.story, width)...)...)
 				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
-					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
+					body = append(body, plain(wrapList("    recovery: "+h.Recovery, width, detailIndent)...)...)
 				}
 				continue
 			}
-			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
+			body = append(body, cols.story(*e.story, i == v.Selected))
 			if h := e.story.Hold; h != nil && h.Reason != "" {
-				body = append(body, "    why: "+h.Reason)
+				body = append(body, plain(indentWrap("    why: "+h.Reason, width, detailIndent)...)...)
 			}
-			if w := e.story.Waiting; w != nil && clip(*w, waitClip) != clean(*w) {
-				body = append(body, wrap("    waits: "+*w, width)...)
+			if w := e.story.Waiting; w != nil && !cols.showsWait(*e.story) {
+				body = append(body, plain(indentWrap("    waits: "+*w, width, detailIndent)...)...)
 			}
 			if q := e.story.Queue; q != "" {
-				body = append(body, wrapList("    queued: "+q, width, "      ")...)
+				body = append(body, plain(wrapList("    queued: "+q, width, detailIndent)...)...)
 			}
-			body = append(body, findingLines(*e.story, width)...)
+			body = append(body, plain(findingLines(*e.story, width)...)...)
 		}
 		if section == next && more > 0 {
 			body = append(body, overflow)
 		}
-		if len(rows) == 0 {
-			body = append(body, "No active stories")
+		if len(entries) == 0 {
+			body = append(body, row{}, row{text: "No active stories"})
 		}
-		body = append(body, candidateLines(f.Candidates, width)...)
+		if cands := candidateRows(f.Candidates, width); len(cands) > 0 {
+			body = append(append(body, row{}), cands...)
+		}
 		if f.NoWorkflows {
-			body = append(body, "no workflows")
+			body = append(body, row{}, row{text: "no workflows"})
 			for _, id := range f.Sessions {
-				body = append(body, "  session "+id)
+				body = append(body, row{text: "  session " + id})
 			}
 		}
 		body = window(body, selected, height, len(lines)+1)
@@ -237,11 +266,8 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 	}
 	lines = append(lines, body...)
 	if height > 0 {
-		lines = append(lines, footer)
+		lines = append(lines, row{text: footer})
 		lines = lines[:min(len(lines), height)]
-	}
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(clip(line, width), " ")
 	}
 	return lines, v.Scroll
 }
@@ -327,37 +353,6 @@ func backupsLine(bs []frame.Backup) string {
 	return "backups in use: " + strings.Join(parts, ", ")
 }
 
-// agentsLines shows each agent's availability on a line of its own, so
-// every agent stays visible at any width (SPEC 22.3 decision 5): available
-// (recovering once its cooling has passed, until its probe or next launch
-// proves it), cooling until T with its cause, or in use as a backup for
-// another agent with the items it serves; a paid one says so.
-func agentsLines(as []frame.Agent) []string {
-	if len(as) == 0 {
-		return nil
-	}
-	out := []string{"agents:"}
-	for _, a := range as {
-		name := a.Agent
-		if a.Spend != "" {
-			name += " (" + a.Spend + ")"
-		}
-		switch a.State {
-		case frame.AgentCooling:
-			out = append(out, fmt.Sprintf("  %s cooling until %s (%s)", name, a.Until, cmp.Or(a.Cause, "?")))
-		case frame.AgentBackup:
-			out = append(out, fmt.Sprintf("  %s backup for %s on %s", name, strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", ")))
-		default:
-			if a.Recovering {
-				out = append(out, "  "+name+" available (recovering)")
-			} else {
-				out = append(out, "  "+name+" available")
-			}
-		}
-	}
-	return out
-}
-
 // counts is the summary line: active work first, then the totals that stand
 // in for rows (parked, queued, done). Gates and waits show when present.
 func counts(c frame.Counts) string {
@@ -417,7 +412,7 @@ func cursor(selected bool) string {
 	return "  "
 }
 
-func window(lines []string, selected, height, reserved int) []string {
+func window[T any](lines []T, selected, height, reserved int) []T {
 	if height <= 0 {
 		return lines
 	}
@@ -449,61 +444,6 @@ func who(s frame.Story) string {
 		name += "@" + s.Who.Host
 	}
 	return name
-}
-
-// waitClip is the width of a story line's waiting reason; a longer one is
-// given whole on a waits line below it.
-const waitClip = 16
-
-func storyLine(s frame.Story) string {
-	info := clip(who(s), 12)
-	if s.Who != nil && s.Who.Session != "" {
-		info += fmt.Sprintf(" %.4s", s.Who.Session)
-	}
-	if s.Waiting != nil {
-		info += " " + clip(*s.Waiting, waitClip)
-	}
-	if s.Obligation != "" {
-		info += " " + clip(s.Obligation, 16)
-	}
-	return fmt.Sprintf("%s %s %s %s r%d/%d !%d %s %s", s.ID, progress(s),
-		clip(cmp.Or(s.Station, "unplaced"), 10), s.State, s.Round, s.Rejections, s.WouldRefuse, info, s.Title)
-}
-
-// candidateLines lists the unfinished release candidates below the
-// stories: each with its station, state, stories and revision, and a held
-// one's cause and reason, so an unattended train is never invisible.
-const candidateWaitClip = 24
-
-func candidateLines(cs []frame.Candidate, width int) []string {
-	if len(cs) == 0 {
-		return nil
-	}
-	lines := []string{"Candidates"}
-	for _, c := range cs {
-		line := fmt.Sprintf("  %s %s %s %s %d stories", c.ID, clip(c.Workflow, 12),
-			clip(cmp.Or(c.Station, "unplaced"), 18), c.State, len(c.Stories))
-		if c.Revision != "" {
-			line += fmt.Sprintf(" rev %.7s", c.Revision)
-		}
-		switch {
-		case c.Holder != "":
-			line += " " + clip(c.Holder, 12)
-		case c.Waiting != "":
-			line += " " + clip(c.Waiting, candidateWaitClip)
-		}
-		lines = append(lines, line)
-		if c.Holder == "" && c.Waiting != "" && clip(c.Waiting, candidateWaitClip) != clean(c.Waiting) {
-			lines = append(lines, wrap("    waits: "+c.Waiting, width)...)
-		}
-		if len(c.Stories) > 0 {
-			lines = append(lines, wrap("    carries "+strings.Join(c.Stories, " "), width)...)
-		}
-		if c.Obligation != "" {
-			lines = append(lines, wrap("    held: "+strings.TrimSuffix(c.Obligation+": "+c.Reason, ": "), width)...)
-		}
-	}
-	return lines
 }
 
 func detail(s frame.Story, width int) []string {
@@ -609,13 +549,13 @@ func wrapList(s string, width int, indent string) []string {
 	var lines []string
 	for _, p := range parts[1:] {
 		if fit(line+", "+p, width) < len(line)+2+len(p) {
-			lines = append(lines, wrap(line+",", width)...)
+			lines = append(lines, indentWrap(line+",", width, indent)...)
 			line = indent + p
 			continue
 		}
 		line += ", " + p
 	}
-	return append(lines, wrap(line, width)...)
+	return append(lines, indentWrap(line, width, indent)...)
 }
 
 func wrap(s string, width int) []string {
@@ -636,10 +576,6 @@ func inboxCounts(in frame.Inbox) string {
 	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted%s)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted, unconfirmed)
 }
 
-func inboxLine(s frame.Story) string {
-	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
-}
-
 func raisedBy(s frame.Story) string {
 	u := s.Unconfirmed
 	if u == nil {
@@ -655,10 +591,10 @@ func raisedBy(s frame.Story) string {
 func findingLines(s frame.Story, width int) []string {
 	var lines []string
 	for _, finding := range s.Findings {
-		lines = append(lines, wrapList("    finding: "+finding, width, "      ")...)
+		lines = append(lines, wrapList("    finding: "+finding, width, detailIndent)...)
 	}
 	for _, risk := range s.Risk {
-		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, "      ")...)
+		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, detailIndent)...)
 	}
 	return lines
 }

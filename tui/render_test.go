@@ -35,7 +35,7 @@ func fixture() frame.Frame {
 }
 
 func TestGolden(t *testing.T) {
-	const header = "press  policy c03e1a  observe  hub ok  all\n"
+	const header = "press  policy c03e1a  observe  hub ok  all\n\n"
 	const counts = "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done\n"
 	const stories = header + "[Activity] Approvals\n" + counts
 	for _, tc := range []struct {
@@ -43,18 +43,23 @@ func TestGolden(t *testing.T) {
 		view View
 		want string
 	}{
-		{"stories", View{}, stories + `  Story        Progress   i/n Station State r:round/rej !:would-refuse Who/Wait
+		{"stories", View{}, stories + `  Story        Progress       Station  State   r/rej !  Who/Wait    Title
+
 In progress (2)
-> sto_1a2b3c4d [##>.....] 3/8 code running r2/3 !1 claude@nuc 7f3a Lease holder
-  sto_00000001 [###>....] 4/8 unit waiting r0/0 !0 - unit: quota Retry
+> sto_1a2b3c4d [##>.....] 3/8 code     running r2/3  !1 claude@nuc~ Lease holder
+  sto_00000001 [###>....] 4/8 unit     waiting r0/0  !0 unit: quota Retry
+
 Held (1)
-  sto_00000002 [####>...] 5/8 pr held r0/0 !0 - diff Scope
+  sto_00000002 [####>...] 5/8 pr       held    r0/0  !0 diff        Scope
     why: diff touched cmd/
+
 Approvals waiting (1)
   req_12345678 decision sto_00000001 Which plan?
+
 Next (1 of 1 queued)
-  sto_00000003 [........] -/- unplaced queued r0/0 !0 - Queued`},
-		{"detail", View{Detail: true}, stories + `sto_1a2b3c4d  Lease holder
+  sto_00000003 [........] -/- unplaced queued  r0/0  !0 -           Queued`},
+		{"detail", View{Detail: true}, stories + `
+sto_1a2b3c4d  Lease holder
 running  code  round 2  rejections 3  would-refuse 1
 Route: backlog -> plan -> code -> unit -> pr -> approval -> approved -> done
 Holder: claude@nuc 7f3abcde
@@ -62,19 +67,22 @@ Last events (newest first)
 #42 gate.result satelle unit tests reject
   sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 #41 claim claude code`},
-		{"held detail", View{Detail: true, Selected: 2}, stories + `sto_00000002  Scope
+		{"held detail", View{Detail: true, Selected: 2}, stories + `
+sto_00000002  Scope
 held  pr  round 0  rejections 0  would-refuse 0
 Route: backlog -> plan -> code -> unit -> pr -> approval -> approved -> done
 Held (needs attention) at pr: diff
 Reason: diff touched cmd/
 Recovery: fix the cause
 Last events (newest first)`},
-		{"approval detail from activity", View{Detail: true, Selected: 3}, stories + `req_12345678  decision  sto_00000001
+		{"approval detail from activity", View{Detail: true, Selected: 3}, stories + `
+req_12345678  decision  sto_00000001
 Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
-		{"approvals", View{Approvals: true}, header + "Activity [Approvals]\n" + counts + `> req_12345678 decision sto_00000001 Which plan?
+		{"approvals", View{Approvals: true}, header + "Activity [Approvals]\n" + counts + `
+> req_12345678 decision sto_00000001 Which plan?
 satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
@@ -118,7 +126,7 @@ func backlog(n int) frame.Frame {
 // and no done, parked or excess backlog rows.
 func TestActivityGroupsActiveWorkAndCapsTheQueue(t *testing.T) {
 	f := backlog(66) // 22 done, 22 parked, 22 queued
-	for _, height := range []int{24, 0} {
+	for _, height := range []int{25, 0} {
 		lines := Render(f, View{}, 80, height)
 		text := strings.Join(lines, "\n")
 		order := []string{"In progress (2)", "sto_run00001", "sto_run00002", "Held (1)", "sto_held0001",
@@ -133,6 +141,7 @@ func TestActivityGroupsActiveWorkAndCapsTheQueue(t *testing.T) {
 		}
 		queued := 0
 		for _, line := range lines {
+			line = squeeze(line)
 			if strings.Contains(line, " queued r") {
 				queued++
 			}
@@ -177,8 +186,8 @@ func TestLargeBacklogKeepsActiveWorkOnScreen(t *testing.T) {
 // queued and done stories.
 func TestSummaryCounts(t *testing.T) {
 	lines := Render(fixture(), View{}, 80, 24)
-	if lines[2] != "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done" {
-		t.Fatalf("summary: %q", lines[2])
+	if lines[3] != "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done" {
+		t.Fatalf("summary: %q", lines[3])
 	}
 }
 
@@ -208,7 +217,7 @@ func TestReturnedStoryKeepsRejectionsAndState(t *testing.T) {
 		{ID: "sto_live0001", State: "running", Station: "code", Route: route, Progress: 0.25, Round: 0, Rejections: 2},
 	}}
 	lines := Render(f, View{}, 80, 0)
-	text := strings.Join(lines, "\n")
+	text := squeeze(strings.Join(lines, "\n"))
 	if !strings.Contains(text, "sto_return01 [##>.....] 2/4 code queued r0/1") || !strings.Contains(text, "sto_live0001 [##>.....] 2/4 code running r0/2") {
 		t.Fatal(text)
 	}
@@ -226,7 +235,7 @@ func TestPaneAndPlainText(t *testing.T) {
 	f.Stories[3].Hold.Reason = "\x1b]0;evil\a" + strings.Repeat("界", 60)
 	for _, width := range []int{1, 40, 80, 100} {
 		lines := Render(f, View{Selected: 4}, width, 6)
-		if len(lines) != 6 || !strings.HasPrefix(lines[4], ">") {
+		if len(lines) != 6 || !strings.HasPrefix(lines[5], ">") {
 			t.Fatalf("selected row lost: %q", lines)
 		}
 		lines = append(lines, Render(f, View{}, width, 0)...)
@@ -256,12 +265,13 @@ func TestCandidatesRender(t *testing.T) {
 		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle"},
 	}
 	got := strings.Join(Render(f, View{}, 80, 0), "\n")
-	want := `  sto_00000003 [........] -/- unplaced queued r0/0 !0 - Queued
+	want := `  sto_00000003 [........] -/- unplaced queued  r0/0  !0 -           Queued
+
 Candidates
-  cnd_1a2b3c4d release integration-tests held 2 stories rev abababa
+  cnd_1a2b3c4d release integration-tests held    2 stories rev abababa
     carries sto_1a2b3c4d sto_00000001
     held: gate-failed: integration failed on abababa
-  cnd_5e6f7a8b release merge-candidate running 0 stories satelle`
+  cnd_5e6f7a8b release merge-candidate   running 0 stories             satelle`
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("got:\n%s\nwant suffix:\n%s", got, want)
 	}
@@ -297,8 +307,8 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 			"driver 2.0.0 no commit (not running)  main ? (no commit)"},
 	} {
 		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
-		if len(lines) < 3 || lines[1] != tc.want || lines[2] != "[Activity] Approvals" {
-			t.Errorf("header %q, want %q", lines[:3], tc.want)
+		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Approvals" {
+			t.Errorf("header %q, want %q", lines[:4], tc.want)
 		}
 	}
 }
@@ -310,8 +320,8 @@ func TestAPaidBackupInUseShows(t *testing.T) {
 	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
 	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
 	lines := Render(f, View{}, 120, 0)
-	if len(lines) < 3 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[2] != "[Activity] Approvals" {
-		t.Fatalf("header: %q", lines[:3])
+	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Approvals" {
+		t.Fatalf("header: %q", lines[:4])
 	}
 	detail := strings.Join(Render(f, View{Detail: true, Selected: 0}, 120, 0), "\n")
 	if !strings.Contains(detail, "Holder: claude-api@nuc 7f3abcde (backup for claude, paid)") {
@@ -379,4 +389,13 @@ func TestAC1TheHeaderNamesTheMemberAfterTheFactoryWhenAMemberCheckoutResolvedIt(
 	if got := Render(base, View{}, 120, 0)[0]; got != "press  member docs  policy abcdef  observe  hub ok  all" {
 		t.Fatalf("member checkout header: %q", got)
 	}
+}
+
+func squeeze(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lead := line[:len(line)-len(strings.TrimLeft(line, " "))]
+		lines[i] = lead + strings.Join(strings.Fields(line), " ")
+	}
+	return strings.Join(lines, "\n")
 }
