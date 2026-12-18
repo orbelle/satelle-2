@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/pem"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -102,43 +101,13 @@ func (d *devHub) serve(tokenFiles bool) {
 	d.handler.Store(&h)
 }
 
-// browse is the person's browser: it opens the authorization URL, signs in
-// at the fixture issuer as id and follows the redirects back to the CLI's
-// loopback listener. The flow cookie is carried by hand (it is Secure).
 func (d *devHub) browse(authorize string, id oidctest.Identity) {
 	d.t.Helper()
 	d.iss.SignIn(id)
-	c := &http.Client{Transport: d.ts.Client().Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	var flow *http.Cookie
-	next := authorize
-	for range 4 {
-		req, err := http.NewRequest("GET", next, nil)
-		if err != nil {
-			d.t.Fatal(err)
-		}
-		if flow != nil && strings.HasPrefix(next, d.ts.URL+auth.CallbackPath) {
-			req.AddCookie(flow)
-		}
-		resp, err := c.Do(req)
-		if err != nil {
-			d.t.Fatal(err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		for _, ck := range resp.Cookies() {
-			if ck.Name == auth.FlowCookie && ck.Value != "" {
-				flow = ck
-			}
-		}
-		if resp.StatusCode != http.StatusFound {
-			if resp.StatusCode != http.StatusOK {
-				d.t.Fatalf("browser: GET %s: %s %s", next, resp.Status, body)
-			}
-			return
-		}
-		next = resp.Header.Get("Location")
+	b := d.browser()
+	if end := b.Follow(b.Open(authorize)); end.Status != http.StatusOK {
+		d.t.Fatalf("browser: %s: %d %s", end.URL, end.Status, end.Body)
 	}
-	d.t.Fatal("browser: too many redirects")
 }
 
 // login runs satelle login URL --no-browser --ca CA in dir and, when id is

@@ -53,22 +53,6 @@ func (e *env) redeemCode(bearer, code string) (int, map[string]any) {
 	return resp.StatusCode, out
 }
 
-func (e *env) invitePost(session *http.Cookie, origin string, form url.Values) (int, string) {
-	e.t.Helper()
-	req, _ := http.NewRequest("POST", e.ts.URL+auth.InvitePath, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if origin != "" {
-		req.Header.Set("Origin", origin)
-	}
-	if session != nil {
-		req.AddCookie(session)
-	}
-	resp := e.do(req)
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode, string(body)
-}
-
 func (e *env) inviteCSRF(session *http.Cookie) string {
 	e.t.Helper()
 	resp, body := e.get(auth.InvitePath, nil, session)
@@ -242,47 +226,40 @@ func TestInvitePageAC2AC3(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, auth.LoginPath+"?next=/invite") || strings.Contains(body, `name="code"`) {
 		t.Fatalf("AC2: signed out: %s %s", resp.Status, body)
 	}
-	callback, flow := e.beginNext(ada, auth.InvitePath)
-	back, _ := e.get(callback, nil, flow)
-	session := cookie(back, auth.SessionCookie)
-	if back.Header.Get("Location") != auth.InvitePath || session == nil {
-		t.Fatalf("AC2: sign-in returned to %q", back.Header.Get("Location"))
-	}
+	b, page, session := e.signInAt(ada, auth.InvitePath)
 	csrf := e.inviteCSRF(session)
 
-	resp, _ = e.get(auth.InvitePath+"?code="+url.QueryEscape(inv.Code)+"&csrf="+url.QueryEscape(csrf), map[string]string{"Origin": e.ts.URL}, session)
-	if resp.StatusCode != 200 || len(e.bindings()) != 1 {
-		t.Errorf("AC2: a GET bound: %s %v", resp.Status, e.bindings())
+	if got := b.Open(e.ts.URL + auth.InvitePath + "?code=" + url.QueryEscape(inv.Code) + "&csrf=" + url.QueryEscape(csrf)); got.Status != 200 || len(e.bindings()) != 1 {
+		t.Errorf("AC2: a GET bound: %d %v", got.Status, e.bindings())
 	}
-	for name, try := range map[string]struct {
-		origin string
-		form   url.Values
-	}{
-		"missing csrf":   {e.ts.URL, url.Values{"code": {inv.Code}}},
-		"wrong csrf":     {e.ts.URL, url.Values{"code": {inv.Code}, "csrf": {"x" + csrf}}},
-		"foreign origin": {"https://evil.example", url.Values{"code": {inv.Code}, "csrf": {csrf}}},
-		"no origin":      {"", url.Values{"code": {inv.Code}, "csrf": {csrf}}},
-	} {
-		if status, _ := e.invitePost(session, try.origin, try.form); status != http.StatusForbidden {
-			t.Errorf("AC2: %s: %d", name, status)
+	for name, origin := range map[string]string{"foreign origin": "https://evil.example", "no origin": ""} {
+		if resp, _ := e.post(auth.InvitePath, session, origin, url.Values{"code": {inv.Code}, "csrf": {csrf}}); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("AC2: %s: %s", name, resp.Status)
 		}
 	}
-	if status, _ := e.invitePost(nil, e.ts.URL, url.Values{"code": {inv.Code}, "csrf": {csrf}}); status != http.StatusUnauthorized {
-		t.Errorf("AC2: no session: %d", status)
+	for name, form := range map[string]url.Values{"missing csrf": {"code": {inv.Code}, "csrf": nil}, "wrong csrf": {"code": {inv.Code}, "csrf": {"x" + csrf}}} {
+		if sent := b.Submit(page, auth.InvitePath, form); sent.Status != http.StatusForbidden {
+			t.Errorf("AC2: %s: %d", name, sent.Status)
+		}
+	}
+	if sent := e.browser(nil).Submit(page, auth.InvitePath, url.Values{"code": {inv.Code}}); sent.Status != http.StatusUnauthorized {
+		t.Errorf("AC2: no session: %d", sent.Status)
 	}
 	other := e.session(eve)
-	if status, _ := e.invitePost(other, e.ts.URL, url.Values{"code": {inv.Code}, "csrf": {csrf}}); status != http.StatusForbidden {
-		t.Errorf("AC2: another session's CSRF token: %d", status)
+	if sent := e.browser(other).Submit(page, auth.InvitePath, url.Values{"code": {inv.Code}}); sent.Status != http.StatusForbidden {
+		t.Errorf("AC2: another session's CSRF token: %d", sent.Status)
 	}
 	if len(e.bindings()) != 1 {
 		t.Fatalf("AC2: a refused POST bound: %v", e.bindings())
 	}
 
-	status, body := e.invitePost(session, e.ts.URL, url.Values{"code": {"sdiv_" + strings.Repeat("1", 64)}, "csrf": {csrf}})
+	resp, body = e.submit(session, auth.InvitePath, auth.InvitePath, url.Values{"code": {"sdiv_" + strings.Repeat("1", 64)}})
+	status := resp.StatusCode
 	if status != http.StatusBadRequest || !strings.Contains(body, "not valid") || len(e.bindings()) != 1 {
 		t.Errorf("AC3: unknown code at the page: %d %s", status, body)
 	}
-	status, body = e.invitePost(session, e.ts.URL, url.Values{"code": {inv.Code}, "csrf": {csrf}})
+	resp, body = e.submit(session, auth.InvitePath, auth.InvitePath, url.Values{"code": {inv.Code}})
+	status = resp.StatusCode
 	if status != 200 || !strings.Contains(body, "You joined this factory as ada") {
 		t.Fatalf("AC2: redemption at the page: %d %s", status, body)
 	}
@@ -296,8 +273,8 @@ func TestInvitePageAC2AC3(t *testing.T) {
 	if code, rep := e.bearer("/v1/snapshot", access); code != 200 || rep.Principal != "ada" {
 		t.Errorf("AC2: ada at /v1: %d", code)
 	}
-	otherCSRF := e.inviteCSRF(other)
-	status, body = e.invitePost(other, e.ts.URL, url.Values{"code": {inv.Code}, "csrf": {otherCSRF}})
+	resp, body = e.submit(other, auth.InvitePath, auth.InvitePath, url.Values{"code": {inv.Code}})
+	status = resp.StatusCode
 	if status != http.StatusBadRequest || !strings.Contains(body, "not valid") || len(e.bindings()) != 2 {
 		t.Errorf("AC3: a spent code at the page: %d %s", status, body)
 	}
