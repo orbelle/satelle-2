@@ -76,3 +76,32 @@ func TestAC5A403OnAnyCommandStopsEverySweepAfterIt(t *testing.T) {
 		t.Fatalf("AC5: the stop is not said once:\n%s", got)
 	}
 }
+
+type blobRefusingLedger struct {
+	Ledger
+	err error
+}
+
+func (l blobRefusingLedger) PutBlob([]byte) (string, error) { return "", l.err }
+
+func TestAC5A403OnABlobIsReturnedNotHeld(t *testing.T) {
+	d := &Driver{Control: t.TempDir(), Log: &bytes.Buffer{}, Hub: func() error { return nil }}
+	refused := fmt.Errorf("blob: %w", remote.RemoteError{StatusCode: http.StatusForbidden, Message: "principal lacks role driver"})
+	h := &holdingLedger{Ledger: blobRefusingLedger{err: refused}, d: d}
+	if _, err := h.PutBlob([]byte("prompt")); err == nil {
+		t.Fatal("AC5: a 403 on a blob was swallowed as held")
+	}
+	if len(h.blobs) != 0 {
+		t.Fatalf("AC5: a refused blob was held for reconnection: %d", len(h.blobs))
+	}
+	if d.revocation() == nil {
+		t.Fatal("AC5: a 403 on a blob does not stop serve")
+	}
+
+	down := fmt.Errorf("%w: connection refused", hub.ErrUnreachable)
+	o := &Driver{Control: t.TempDir(), Log: &bytes.Buffer{}, Hub: func() error { return nil }}
+	held := &holdingLedger{Ledger: blobRefusingLedger{err: down}, d: o}
+	if _, err := held.PutBlob([]byte("prompt")); err != nil || len(held.blobs) != 1 {
+		t.Fatalf("AC4: a blob put while the hub is unreachable is not held: %v %d", err, len(held.blobs))
+	}
+}

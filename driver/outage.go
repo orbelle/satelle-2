@@ -269,7 +269,7 @@ type holdingLedger struct {
 
 func (h *holdingLedger) PutBlob(data []byte) (string, error) {
 	sum, err := h.Ledger.PutBlob(data)
-	if !h.d.noteHub(err) {
+	if !h.d.noteHub(err) || !hub.Unreachable(err) {
 		return sum, err
 	}
 	h.mu.Lock()

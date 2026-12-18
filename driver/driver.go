@@ -600,7 +600,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			return ctx.Err()
 		}
 		primary = primary && d.Primary()
-		if d.offline() {
+		if d.offline() || d.revocation() != nil {
 			return nil
 		}
 		if d.drainingNow() {
