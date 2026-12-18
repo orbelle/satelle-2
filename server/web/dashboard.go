@@ -1,0 +1,479 @@
+package web
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/web/assets"
+)
+
+const (
+	ToneRunning = "running"
+	ToneWaiting = "waiting"
+	ToneHeld    = "held"
+	ToneParked  = "parked"
+	ToneDone    = "done"
+	ToneNeutral = "neutral"
+)
+
+const NoReportAfter = 5 * time.Minute
+
+const flowBar = 16
+
+type Badge struct {
+	Label string
+	Count int
+	Tone  string
+}
+
+func Badges(c frame.Counts) []Badge {
+	out := []Badge{{"running", c.Running, ToneRunning}}
+	if c.Gates > 0 {
+		out = append(out, Badge{"gates", c.Gates, ToneRunning})
+	}
+	if c.Waiting > 0 {
+		out = append(out, Badge{"waiting", c.Waiting, ToneWaiting})
+	}
+	out = append(out, Badge{"held", c.Held, ToneHeld}, Badge{"approvals", c.Approvals, ToneWaiting},
+		Badge{"parked", c.Parked, ToneParked}, Badge{"queued", c.Queued, ToneWaiting})
+	if c.Unplaced > 0 {
+		out = append(out, Badge{"unplaced", c.Unplaced, ToneNeutral})
+	}
+	return append(out, Badge{"done", c.Done, ToneDone})
+}
+
+func StateTone(state string) string {
+	switch state {
+	case "running", "gates", frame.AgentAvailable:
+		return ToneRunning
+	case "waiting", "queued", "starved", frame.AgentBackup:
+		return ToneWaiting
+	case "held", frame.AgentCooling:
+		return ToneHeld
+	case "parked", "cancelled":
+		return ToneParked
+	case "done":
+		return ToneDone
+	}
+	return ToneNeutral
+}
+
+func ModeLabel(mode string) string {
+	switch mode {
+	case "observe":
+		return "policy mode: observe (hooks record, refuse nothing)"
+	case "":
+		return "policy mode: -"
+	}
+	return "policy mode: " + mode
+}
+
+func Ago(d time.Duration) string {
+	switch d = max(d, 0); {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds ago", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+type Field struct {
+	Label, Value, Tone string
+}
+
+type DriverPanel struct {
+	Reporting bool
+	Warning   string
+	Fields    []Field
+}
+
+func DriverOf(p *frame.Primary, now time.Time) DriverPanel {
+	if p == nil {
+		return DriverPanel{Warning: "No driver is reporting: no satelle serve has joined this hub and held the driver lease."}
+	}
+	running := Field{"running", fmt.Sprintf("yes, primary on %s at epoch %d until %s", p.Host, p.Epoch, p.Until), ToneRunning}
+	if !p.Live {
+		running = Field{"running", fmt.Sprintf("no: the lease of epoch %d on %s is released or lapsed", p.Epoch, p.Host), ToneHeld}
+	}
+	commit := "-"
+	if p.Commit != "" {
+		commit = fmt.Sprintf("%.12s", p.Commit)
+	}
+	last := Field{"last report", "never", ToneHeld}
+	at, err := time.Parse(time.RFC3339, p.Reported)
+	reporting := err == nil && now.Sub(at) < NoReportAfter
+	if err == nil {
+		last = Field{"last report", p.Reported + " (" + Ago(now.Sub(at)) + ")", ToneRunning}
+		if !reporting {
+			last.Tone = ToneWaiting
+		}
+	}
+	d := DriverPanel{Reporting: reporting, Fields: []Field{{"version", cmp.Or(p.Version, "-"), ""}, {"commit", commit, ""},
+		{"build", cmp.Or(p.Build, "-"), ""}, running, last}}
+	if !reporting {
+		d.Warning = "No driver is reporting: no report in the last five minutes."
+	}
+	return d
+}
+
+type AgentRow struct {
+	Name, State, Detail, Tone string
+}
+
+func AgentsOf(f frame.Frame, now time.Time) ([]AgentRow, string) {
+	agents, source := f.Agents, "as this hub's ledger records them"
+	if p := f.Primary; p != nil && p.Reported != "" {
+		agents, source = p.Agents, "as the driver reported them"
+		if at, err := time.Parse(time.RFC3339, p.Reported); err == nil {
+			source += " " + Ago(now.Sub(at))
+		}
+	}
+	var rows []AgentRow
+	for _, a := range agents {
+		name := a.Agent
+		if a.Spend != "" {
+			name += " (" + a.Spend + ")"
+		}
+		r := AgentRow{Name: name, State: a.State, Tone: StateTone(a.State)}
+		switch a.State {
+		case frame.AgentCooling:
+			r.Detail = fmt.Sprintf("until %s (%s)", a.Until, cmp.Or(a.Cause, "?"))
+		case frame.AgentBackup:
+			r.Detail = fmt.Sprintf("for %s on %s", strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", "))
+		default:
+			if a.Recovering {
+				r.State, r.Tone, r.Detail = "recovering", ToneWaiting, cmp.Or(a.Cause, "its cooling has passed")
+			}
+		}
+		rows = append(rows, r)
+	}
+	return rows, source
+}
+
+type StationRow struct {
+	Station, Bar, Detail, Tone string
+	Count                      int
+}
+
+func FlowOf(f frame.Frame) []StationRow {
+	var order []string
+	type tally struct{ total, running, waiting, held, parked, queued int }
+	at := map[string]*tally{}
+	for _, s := range f.Stories {
+		if s.Inbox != "" || s.State == "done" || s.State == "cancelled" {
+			continue
+		}
+		station := cmp.Or(s.Station, "unplaced")
+		order = merge(order, s.Route)
+		if !slices.Contains(order, station) {
+			order = append(order, station)
+		}
+		t := at[station]
+		if t == nil {
+			t = &tally{}
+			at[station] = t
+		}
+		t.total++
+		switch StateTone(s.State) {
+		case ToneRunning:
+			t.running++
+		case ToneHeld:
+			t.held++
+		case ToneParked:
+			t.parked++
+		default:
+			if s.State == "waiting" {
+				t.waiting++
+			} else {
+				t.queued++
+			}
+		}
+	}
+	most := 0
+	for _, t := range at {
+		most = max(most, t.total)
+	}
+	var rows []StationRow
+	for _, station := range order {
+		t := at[station]
+		if t == nil {
+			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral, Detail: "-"})
+			continue
+		}
+		var parts []string
+		for _, p := range []struct {
+			n    int
+			name string
+		}{{t.running, "running"}, {t.waiting, "waiting"}, {t.held, "held"}, {t.parked, "parked"}, {t.queued, "queued"}} {
+			if p.n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", p.n, p.name))
+			}
+		}
+		tone := ToneWaiting
+		switch {
+		case t.held > 0:
+			tone = ToneHeld
+		case t.running > 0:
+			tone = ToneRunning
+		case t.parked == t.total:
+			tone = ToneParked
+		}
+		rows = append(rows, StationRow{Station: station, Count: t.total, Tone: tone, Detail: strings.Join(parts, ", "),
+			Bar: strings.Repeat("█", max(1, t.total*flowBar/most))})
+	}
+	return rows
+}
+
+func merge(order, route []string) []string {
+	at := 0
+	for _, station := range route {
+		if i := slices.Index(order, station); i >= 0 {
+			at = i + 1
+			continue
+		}
+		order = slices.Insert(order, at, station)
+		at++
+	}
+	return order
+}
+
+type StoryRow struct {
+	ID, Href, Title, Member, Station, State, Tone, Progress, Who, Reason, Since, SinceAge string
+	Step, Steps, Round, Rejections, WouldRefuse                                           int
+}
+
+type ApprovalRow struct {
+	ID, Kind, Item, Question string
+}
+
+type CandidateRow struct {
+	ID, Workflow, Station, State, Tone, Revision, Who, Held string
+	Stories                                                 []string
+}
+
+type Activity struct {
+	InProgress []StoryRow
+	Held       []StoryRow
+	Parked     int
+	Approvals  []ApprovalRow
+	Next       []StoryRow
+	More       int
+	Queued     int
+}
+
+func ActivityOf(f frame.Frame, slug string, now time.Time) Activity {
+	var a Activity
+	var inFlight, backlog []StoryRow
+	for _, s := range f.Stories {
+		if s.Inbox != "" {
+			continue
+		}
+		switch s.State {
+		case "running", "gates", "waiting":
+			a.InProgress = append(a.InProgress, row(s, slug, now))
+		case "held", "parked":
+			a.Held = append(a.Held, row(s, slug, now))
+			if s.State == "parked" || s.Hold != nil && s.Hold.Parked {
+				a.Parked++
+			}
+		case "done", "cancelled":
+		default:
+			if s.Progress > 0 || s.Rejections > 0 {
+				inFlight = append(inFlight, row(s, slug, now))
+			} else {
+				backlog = append(backlog, row(s, slug, now))
+			}
+		}
+	}
+	queued := append(inFlight, backlog...)
+	if len(queued) > Preview {
+		a.More = len(queued) - Preview
+		queued = queued[:Preview]
+	}
+	a.Next, a.Queued = queued, f.Counts.Queued
+	for _, ap := range f.Approvals {
+		a.Approvals = append(a.Approvals, ApprovalRow{ID: ap.ID, Kind: ap.Kind, Item: ap.Item, Question: ap.Question})
+	}
+	return a
+}
+
+func row(s frame.Story, slug string, now time.Time) StoryRow {
+	r := StoryRow{ID: s.ID, Href: StoriesPath(slug) + "/" + url.PathEscape(s.ID), Title: s.Title, Member: s.Member,
+		Station: cmp.Or(s.Station, "unplaced"), State: s.State, Tone: StateTone(s.State), Progress: progress(s), Who: who(s),
+		Round: s.Round, Rejections: s.Rejections, WouldRefuse: s.WouldRefuse, Since: s.Since, Steps: len(s.Route)}
+	if s.Hold != nil && s.Hold.Parked {
+		r.State, r.Tone = "parked", ToneParked
+	}
+	if i := slices.Index(s.Route, s.Station); i >= 0 && s.Station != "" {
+		r.Step = i + 1
+	}
+	if at, err := time.Parse(time.RFC3339, s.Since); err == nil {
+		r.SinceAge = Ago(now.Sub(at))
+	}
+	var wait []string
+	if s.Waiting != nil {
+		wait = append(wait, *s.Waiting)
+	}
+	if s.Queue != "" {
+		wait = append(wait, "queued: "+s.Queue)
+	}
+	if s.Who == nil && s.Obligation != "" && s.Hold == nil {
+		wait = append(wait, s.Obligation)
+	}
+	if len(wait) > 0 {
+		r.Who = strings.TrimPrefix(r.Who+"; "+strings.Join(wait, "; "), "-; ")
+	}
+	if s.Hold != nil {
+		r.Reason = cmp.Or(s.Hold.Reason, s.Obligation)
+	}
+	return r
+}
+
+func CandidatesOf(cs []frame.Candidate) []CandidateRow {
+	var out []CandidateRow
+	for _, c := range cs {
+		r := CandidateRow{ID: c.ID, Workflow: c.Workflow, Station: cmp.Or(c.Station, "unplaced"), State: c.State, Tone: StateTone(c.State),
+			Stories: c.Stories, Who: cmp.Or(c.Holder, c.Waiting, "-")}
+		if c.Revision != "" {
+			r.Revision = fmt.Sprintf("%.7s", c.Revision)
+		}
+		if c.Obligation != "" {
+			r.Held = strings.TrimSuffix(c.Obligation+": "+c.Reason, ": ")
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+type FactoryView struct {
+	Slug, Name, Policy, Mode string
+	Seq                      uint64
+	Head                     string
+	Counts                   []Badge
+	Hosts                    string
+	Driver                   DriverPanel
+	Agents                   []AgentRow
+	AgentSource              string
+	Flow                     []StationRow
+	Activity                 Activity
+	Candidates               []CandidateRow
+	Members, Reload, Poll    string
+	Stories                  string
+}
+
+func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
+	home := FactoryPath(slug)
+	v := FactoryView{Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: ModeLabel(f.Mode),
+		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: Badges(f.Counts), Driver: DriverOf(f.Primary, now),
+		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
+		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
+	v.Agents, v.AgentSource = AgentsOf(f, now)
+	if len(f.Hosts) > 0 {
+		v.Hosts = frame.HostsLine(f.Hosts)
+	}
+	return v
+}
+
+var factoryHome = assets.Page("factory", `{{template "head" .Layout}}
+<body>
+{{template "header" .Layout}}
+<main class="dash" data-live="{{.Poll}}" data-seq="{{.Seq}}">
+<div class="dash-head">
+<h1>{{.Slug}}</h1>
+<p class="meta">{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · <span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
+<p class="counts">{{template "badges" .Counts}}</p>
+{{if .Hosts}}<p class="hosts meta">{{.Hosts}}</p>
+{{end}}</div>
+<div class="panels">
+<section class="panel" id="driver"><h2>Driver</h2>
+{{with .Driver}}{{if .Warning}}<p class="warning" role="status">{{.Warning}}</p>
+{{end}}{{if .Fields}}<dl class="fields">
+{{range .Fields}}<dt>{{.Label}}</dt><dd{{if .Tone}} class="tone-{{.Tone}}"{{end}}>{{.Value}}</dd>
+{{end}}</dl>
+{{end}}{{end}}</section>
+<section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
+{{if .Agents}}<p class="meta">{{.AgentSource}}</p>
+<table class="grid-table">
+<thead><tr><th>Agent</th><th>Availability</th><th>Detail</th></tr></thead>
+<tbody>
+{{range .Agents}}<tr><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td>{{.Detail}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">No agents reported.</p>
+{{end}}</section>
+<section class="panel" id="flow"><h2>Flow by station</h2>
+{{if .Flow}}<table class="grid-table">
+<thead><tr><th>Station</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
+<tbody>
+{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="bar tone-{{.Tone}}" aria-hidden="true">{{.Bar}}</td><td>{{.Detail}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">No open work at any station.</p>
+{{end}}</section>
+{{with .Activity}}<section class="panel span-all" id="in-progress"><h2>In progress ({{len .InProgress}})</h2>
+{{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p class="empty">Nothing in progress.</p>
+{{end}}</section>
+<section class="panel" id="held"><h2>Held and parked ({{len .Held}})</h2>
+{{if .Held}}<table class="grid-table">
+<thead><tr><th>Story</th><th>Station</th><th>State</th><th class="num">Round/rej</th><th>Since</th><th>Reason</th></tr></thead>
+<tbody>
+{{range .Held}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="name">{{template "since" .}}</td><td>{{.Title}}<br><small>why: {{.Reason}}</small></td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">Nothing held or parked.</p>
+{{end}}</section>
+{{end}}<section class="panel" id="candidates"><h2>Candidates ({{len .Candidates}})</h2>
+{{if .Candidates}}<table class="grid-table">
+<thead><tr><th>Candidate</th><th>Station</th><th>State</th><th>Carries</th><th>Who or wait</th></tr></thead>
+<tbody>
+{{range .Candidates}}<tr><td class="id">{{.ID}}<br><small>{{.Workflow}}{{if .Revision}} rev {{.Revision}}{{end}}</small></td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td>{{len .Stories}} stories{{range .Stories}} <code>{{.}}</code>{{end}}</td><td>{{.Who}}{{if .Held}}<br><small>held: {{.Held}}</small>{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">No release candidates open.</p>
+{{end}}</section>
+{{with .Activity}}<section class="panel" id="approvals"><h2>Approvals waiting ({{len .Approvals}})</h2>
+{{if .Approvals}}<table class="grid-table">
+<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th>Question</th></tr></thead>
+<tbody>
+{{range .Approvals}}<tr><td class="id">{{.ID}}</td><td class="name">{{.Kind}}</td><td class="id">{{.Item}}</td><td>{{.Question}}</td></tr>
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">No approvals waiting.</p>
+{{end}}</section>
+<section class="panel span-all" id="next"><h2>Next ({{len .Next}} of {{.Queued}} queued)</h2>
+{{if .Next}}{{template "stories" .Next}}{{else}}<p class="empty">Nothing queued.</p>
+{{end}}{{if .More}}<p class="meta">+{{.More}} more queued</p>
+{{end}}</section>
+{{end}}</div>
+<p class="live-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
+</main>
+{{template "footer" .Layout}}
+</body>
+</html>
+{{define "badges"}}<span class="badges">{{range .}}<span class="badge tone-{{.Tone}}{{if not .Count}} zero{{end}}">{{.Count}} {{.Label}}</span>{{end}}</span>{{end}}
+{{define "since"}}{{if .Since}}<time datetime="{{.Since}}" title="{{.Since}}">{{.SinceAge}}</time>{{else}}-{{end}}{{end}}
+{{define "stories"}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Story</th><th>Title</th><th>Station</th><th>State</th><th>Progress</th><th class="num">Round/rej</th><th class="num">Would refuse</th><th>Who or wait</th><th>Since</th></tr></thead>
+<tbody>
+{{range .}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="title">{{.Title}}{{if .Member}} <small>{{.Member}}</small>{{end}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td><td class="name">{{.Station}}</td><td class="name tone-{{.Tone}}">{{.State}}</td><td class="name">{{if .Steps}}<progress max="{{.Steps}}" value="{{.Step}}" class="tone-{{.Tone}}">{{.Progress}}</progress> {{end}}{{.Progress}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="num">!{{.WouldRefuse}}</td><td>{{.Who}}</td><td class="name">{{template "since" .}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}`)
+
+func Factory(w http.ResponseWriter, status int, v FactoryView) {
+	headers(w, assets.CSP+"; connect-src 'self'")
+	w.WriteHeader(status)
+	_ = factoryHome.Execute(w, struct {
+		Layout assets.Layout
+		FactoryView
+	}{live(layout("Satelle: "+v.Slug, true, "")), v})
+}
