@@ -940,6 +940,7 @@ the role); satelle on the hub host may hold it.
 | driver.claim | driver {host, version, commit} | ClaimDriver: refused (409, the driver lease is held) while another host's serve holds it live; otherwise the next epoch, recording the build. The one serve of the holding host may claim it again, which moves the epoch on |
 | driver.renew | epoch, driver {host, version, commit} | RenewDriver: extends it by 300 s and records the build; refused as fenced unless the epoch, holder and host are the lease's and it has not expired |
 | driver.release | epoch, driver {host} | ReleaseDriver: the lease ends now, so a standby claims it at its next sweep |
+| driver.report | driver {host, max_parallel, ready} | ReportDriver: records the host's [driver] max_parallel and whether its last sweep could start a queued story (or was full); any serve with role driver sends it, primary or standby, on a change and at least once a minute |
 
 A command may carry driver_epoch: the primary sends its epoch on every act it records as primary. The hub applies it
 with factory.Factory.DriverEpoch set, and every write checks it under the store lock (State.DriverFence): an epoch that
@@ -949,6 +950,15 @@ the sessions it launched; a gate run whose result was refused is discarded and t
 revision. satelle serve --once holds no lease: its one sweep is the primary's unless another host's serve holds the lease
 live, and then a standby's. driver.claim, driver.renew, driver.release and driver_epoch need command set 3. status --json and tui show the
 lease as primary (holder, host, epoch, build, until, live).
+
+**Joined hosts share the work list (sto_4807555d).** A host is live while its last driver.report is under two minutes
+old. A host's running sessions are the live performer leases claimed from it (the lease's host): gate runs, reviews,
+trains and interactive sessions are not sessions here, and each host counts its sessions against its own
+max_parallel. A serve claims a new story only while it runs no more sessions than every other live host that is ready
+and has a free slot, so two such hosts never run more than one session apart; a host that is full, not live or not
+ready is not waited for, and a serve held back sweeps again within a quarter of its interval (or at the 5 s floor when
+joined) and logs the host it waits for once. status --json carries hosts (host, running, max_parallel, primary,
+ready) and status, tui and the factory page show them as a hosts line.
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is

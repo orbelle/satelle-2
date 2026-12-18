@@ -169,8 +169,8 @@ func refreshLatest(ctx context.Context, project string) {
 	release.NewSource().Cached(ctx, true, time.Now())
 }
 
-// driverCache keeps the last driver build a few seconds: satelle tui builds
-// a frame every second, and the comparison reads the policy and runs git.
+// driverCache keeps the last driver build a few seconds: the comparison
+// reads the policy and runs git.
 var driverCache struct {
 	sync.Mutex
 	key string
@@ -215,8 +215,7 @@ func driverCacheKey(s *factory.State, project string) string {
 }
 
 // reloadCache keeps the effective reload and the declared agents of the
-// last applied revision read: a committed revision never changes, and
-// satelle tui builds a frame every second.
+// last applied revision read: a committed revision never changes.
 var reloadCache struct {
 	sync.Mutex
 	key, summary string

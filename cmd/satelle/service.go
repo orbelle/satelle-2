@@ -309,22 +309,34 @@ func serviceEnvPath(name string) (string, error) {
 	return filepath.Join(cfg, "satelle", "service", name+".env"), err
 }
 
-// serviceTool runs systemctl or loginctl. Under go test it panics unless the
-// command resolves to a fake under TMPDIR or GOTMPDIR (where t.TempDir puts
-// it) and the user manager is unreachable (TestMain unsets XDG_RUNTIME_DIR and
-// DBUS_SESSION_BUS_ADDRESS), so no test ever reaches the real one.
 func serviceTool(name string, args ...string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return "", err
 	}
 	if testing.Testing() {
-		if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" || !underTestTemp(path) {
-			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable; put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS); TMPDIR=%q GOTMPDIR=%q XDG_RUNTIME_DIR=%q DBUS_SESSION_BUS_ADDRESS=%q", name, path, name, os.TempDir(), os.Getenv("GOTMPDIR"), os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("DBUS_SESSION_BUS_ADDRESS")))
+		if why := realServiceTool(path); why != "" {
+			panic(fmt.Sprintf("satelle: a test reached %s (%s) with no fake on PATH or the user manager reachable (%s); put a fake %s on PATH (cmd/satelle TestMain unsets XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS)", name, path, why, name))
 		}
 	}
 	out, err := exec.Command(path, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+func realServiceTool(path string) string {
+	for _, k := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		if v := os.Getenv(k); v != "" {
+			return fmt.Sprintf("%s=%q", k, v)
+		}
+	}
+	if underTestTemp(path) {
+		return ""
+	}
+	roots := []string{os.TempDir()}
+	if gotmp := os.Getenv("GOTMPDIR"); gotmp != "" {
+		roots = append(roots, gotmp)
+	}
+	return fmt.Sprintf("not under the temporary directory %s", strings.Join(roots, " or GOTMPDIR "))
 }
 
 func underTestTemp(path string) bool {
@@ -332,7 +344,7 @@ func underTestTemp(path string) bool {
 		if root == "" {
 			continue
 		}
-		if rel, err := filepath.Rel(root, path); err == nil && !strings.HasPrefix(rel, "..") {
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
 	}

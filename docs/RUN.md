@@ -77,13 +77,21 @@ command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
 workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
 and waits for its run. A person can dispatch it too, for example `gh workflow
 run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
-A release publishes only a commit the full regression suite passed on (see
-[Where the full suite runs](#where-the-full-suite-runs)).
+A release never runs the race detector: `go test -race` runs once a day, in
+the nightly regression (see
+[Where the full suite runs](#where-the-full-suite-runs)), and a release is
+refused while the latest nightly run on main failed.
 
-1. The workflow first looks for a passing `Regression` run on that exact
-   commit (`go run ./cmd/regression passed`). With none, it runs the
-   regression workflow on the commit first, which can take an hour; if that
-   run fails, the release publishes nothing and the run fails.
+1. The workflow first reads the latest completed `Regression` run on main
+   (`go run ./cmd/regression nightly`), nightly or dispatched; a cancelled or
+   skipped run is passed over. If that run failed, the release is refused
+   before anything is built, naming the run, its commit and its URL: fix
+   main and dispatch `regression.yml` on main, or wait for the next nightly
+   run. If it passed, or none has run yet, the release goes on and its notes
+   name that run's id, commit and result, or say none has run.
+   Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
+   without `-race`, with Postgres and the integration package included; a
+   failure publishes nothing.
 2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
@@ -113,11 +121,10 @@ the story path. Story gates and the release train's gates do not run it:
 they run fast checks of the changed packages, and a regression is caught here
 instead.
 
-- It runs on main once a night, when dispatched
-  (`gh workflow run regression.yml --ref main`) and before a release
-  publishes (the `Release` workflow, which the train's `publish` station
-  dispatches after a landing, runs it on the commit it releases when no
-  passing run of that commit exists).
+- It runs on main once a night and when dispatched
+  (`gh workflow run regression.yml --ref main`). It is the only workflow
+  that runs `go test -race`: a release never does, and is refused while the
+  latest run failed (see [Publish a release](#publish-a-release)).
 - Postgres is a `postgres:17-alpine` service container, named to the tests
   by `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its
@@ -127,9 +134,7 @@ instead.
   `Regression: the full suite fails on main`, or updates it when it is
   already open, listing the failing tests, the last commit a regression run
   passed on and the merge commits on main since. A passing run closes it.
-  Raising a factory story from that issue is still done by hand. A run the
-  `Release` workflow makes counts for that release only: the last passing
-  commit is taken from the nightly and dispatched runs.
+  Raising a factory story from that issue is still done by hand.
 
 `make check` runs the same suite locally (see
 [Checking a revision with make check](#checking-a-revision-with-make-check)).

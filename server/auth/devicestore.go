@@ -30,6 +30,8 @@ type deviceRequest struct {
 	State     deviceState
 	Account   string // the approving account
 	Granted   string // the principal approved
+	SignedIn  time.Time
+	Approved  time.Time
 }
 
 // failures counts wrong or unknown codes of one browser session or account.

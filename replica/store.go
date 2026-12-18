@@ -103,6 +103,14 @@ func (s *Store) Snapshot() (*factory.State, error) {
 	return v.state, nil
 }
 
+func (s *Store) Head() (hub.Position, error) {
+	if s.Local != nil {
+		h, err := s.Local.Head()
+		return hub.Position{Head: hub.Head{Seq: h.Seq, Hash: h.Hash}}, err
+	}
+	return s.remote.position()
+}
+
 var ErrHubUnreachable = errors.New("the hub is unreachable")
 
 func (s *Store) HubSnapshot(ctx context.Context) (*factory.State, error) {

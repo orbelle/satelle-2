@@ -1,0 +1,101 @@
+package driver
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+)
+
+func otherHosts(hosts []factory.HostLoad, host string) []factory.HostLoad {
+	var out []factory.HostLoad
+	for _, h := range hosts {
+		if h.Host != host {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func lessLoaded(others []factory.HostLoad, running int) (factory.HostLoad, bool) {
+	var least factory.HostLoad
+	found := false
+	for _, h := range others {
+		if !h.Ready || !h.Free() || h.Running >= running {
+			continue
+		}
+		if !found || h.Running < least.Running {
+			least, found = h, true
+		}
+	}
+	return least, found
+}
+
+func (d *Driver) noteBalance(id, host string, running int, least factory.HostLoad) {
+	line := fmt.Sprintf("balance: host %s runs %d session(s), more than host %s's %d of %d; %s and the stories after it wait for that host to take its share",
+		host, running, least.Host, least.Running, least.MaxParallel, id)
+	d.mu.Lock()
+	same := d.balancing == line
+	d.balancing = line
+	d.mu.Unlock()
+	if !same {
+		d.logf("%s", line)
+	}
+}
+
+func (d *Driver) setHeldBack(held bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.heldBack = held
+	if !held {
+		d.balancing = ""
+	}
+}
+
+func (d *Driver) HeldBack() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.heldBack
+}
+
+func (d *Driver) reports() bool { return d.AtEpoch != nil && !d.Once }
+
+func (d *Driver) reportDue(s *factory.State) (time.Time, bool) {
+	if !d.reports() || d.drainingNow() {
+		return time.Time{}, false
+	}
+	r := s.Drivers[d.host()]
+	if r == nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(r.At).Add(factory.HostReportEvery), true
+}
+
+func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
+	if !d.reports() {
+		return
+	}
+	host := d.host()
+	if !s.ReportDue(host, limit, ready, now) {
+		return
+	}
+	c := d.leaseClaim(0)
+	c.MaxParallel, c.Ready = limit, ready
+	err := d.Factory.ReportDriver(driverActor, c)
+	if err != nil && d.noteHub(err) {
+		return
+	}
+	why := ""
+	if err != nil {
+		why = fmt.Sprintf("driver report: host %s with max_parallel %d: %v; the other hosts do not count this one when they balance", host, limit, err)
+	}
+	d.mu.Lock()
+	same := d.reportRefused == why
+	d.reportRefused = why
+	d.mu.Unlock()
+	if !same && why != "" {
+		d.logf("%s", why)
+	}
+}
+
+func balanceWait(every time.Duration) time.Duration { return every / 4 }

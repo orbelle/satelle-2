@@ -315,9 +315,13 @@ func servesStale(path string) bool {
 func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State) {
 	f := frame.Build(s, frame.Settings{Now: time.Now()})
 	home := web.FactoryPath(slug)
+	hosts := ""
+	if len(f.Hosts) > 0 {
+		hosts = frame.HostsLine(f.Hosts)
+	}
 	web.Factory(w, http.StatusOK, web.FactoryView{
 		Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: f.Mode,
-		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: web.CountsLine(f.Counts), Activity: web.ActivityOf(f),
+		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: web.CountsLine(f.Counts), Hosts: hosts, Activity: web.ActivityOf(f),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: web.StoriesPath(slug),
 	})
 }
