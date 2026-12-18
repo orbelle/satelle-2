@@ -15,7 +15,8 @@
 <link rel="stylesheet" href="{{asset "css/header.css"}}">
 <link rel="stylesheet" href="{{asset "css/footer.css"}}">
 <link rel="stylesheet" href="{{asset "css/dash.css"}}">
-<script src="{{asset "js/site.js"}}"></script>
+{{range .Styles}}<link rel="stylesheet" href="{{asset .}}">
+{{end}}<script src="{{asset "js/site.js"}}"></script>
 {{range .Scripts}}<script src="{{asset .}}" defer></script>
 {{end}}</head>{{end}}
 
@@ -29,7 +30,7 @@
 
 {{define "footer"}}<footer class="site-footer">
 <a href="{{repository}}">source</a>
-{{if .Version}}<span class="footer-version">v{{.Version}}</span>{{end}}
+{{if .Build}}<span class="footer-version">{{.Build}}</span>{{else if .Version}}<span class="footer-version">v{{.Version}}</span>{{end}}
 </footer>{{end}}
 
 {{/* The ◐ mark with its terminator sweep (SMIL, no script); reduced motion

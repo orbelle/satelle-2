@@ -198,7 +198,7 @@ func (j *joinedHub) exchangeAt(m *machine, w http.ResponseWriter, r *http.Reques
 func (m *machine) serve(t *testing.T, args ...string) *serveProc {
 	t.Helper()
 	cmd := exec.Command(m.bin, append([]string{"serve", "--tick", "1s"}, args...)...)
-	cmd.Dir, cmd.Env = m.dir, cleanEnv(m.env...)
+	cmd.Dir, cmd.Env = m.dir, commandEnv(t, m.env...)
 	p := &serveProc{cmd: cmd, out: &syncBuffer{}, done: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out
 	if err := cmd.Start(); err != nil {
@@ -412,7 +412,7 @@ func TestAC2TwoJoinedServesRaceForOneStoryAndOneClaimWins(t *testing.T) {
 	serves := []*serveProc{}
 	for _, m := range []*machine{a, b} {
 		cmd := exec.Command(j.x.c.bin, "serve", "--once")
-		cmd.Dir, cmd.Env = m.dir, cleanEnv(j.x.c.env...)
+		cmd.Dir, cmd.Env = m.dir, commandEnv(t, j.x.c.env...)
 		p := &serveProc{cmd: cmd, out: &syncBuffer{}, done: make(chan struct{})}
 		cmd.Stdout, cmd.Stderr = p.out, p.out
 		serves = append(serves, p)
@@ -462,7 +462,7 @@ func TestAC5ARestartedJoinedServeAdoptsItsLiveSessionRenewingItsLeaseAtTheHub(t 
 	id := j.x.story(t, "adopted", "await")
 	start := func() *serveProc {
 		cmd := exec.Command(j.x.c.bin, "serve")
-		cmd.Dir, cmd.Env = a.dir, cleanEnv(j.x.c.env...)
+		cmd.Dir, cmd.Env = a.dir, commandEnv(t, j.x.c.env...)
 		p := &serveProc{cmd: cmd, out: &syncBuffer{}, done: make(chan struct{})}
 		cmd.Stdout, cmd.Stderr = p.out, p.out
 		if err := cmd.Start(); err != nil {

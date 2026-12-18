@@ -17,11 +17,7 @@ type ConsentView struct {
 	Factories    []string
 }
 
-var consent = assets.Page("consent", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Allow an AI client</h1>
+var consent = page("consent", `<h1>Allow an AI client</h1>
 <p>The client <strong>{{if .Client}}{{.Client}}{{else}}{{.ClientID}}{{end}}</strong> (unverified) asks to reach your factories. It returns to <strong>{{.RedirectHost}}</strong> (unverified): allow it only if you started this connection from that client.</p>
 <p>Client id: <code>{{.ClientID}}</code></p>
 <p>Scope: {{range $i, $s := .Scopes}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</p>
@@ -36,10 +32,6 @@ var consent = assets.Page("consent", `{{template "head" .Layout}}
 {{else}}<p>This account is bound in no factory as a person, so nothing can be granted.</p>
 {{end}}<button type="submit" name="decision" value="deny">Deny</button>
 </form>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
 `)
 
 func Consent(w http.ResponseWriter, status int, redirectOrigin string, v ConsentView) {
@@ -52,19 +44,11 @@ func Consent(w http.ResponseWriter, status int, redirectOrigin string, v Consent
 	_ = consent.Execute(w, struct {
 		Layout assets.Layout
 		ConsentView
-	}{layout("Satelle: allow an AI client", true, ""), v})
+	}{layout(w, "Satelle: allow an AI client", true, ""), v})
 }
 
-var oauthError = assets.Page("oauth-error", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1>Authorization refused</h1>
+var oauthError = page("oauth-error", `<h1>Authorization refused</h1>
 <p role="alert">{{.Message}}</p>
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
 `)
 
 func OAuthError(w http.ResponseWriter, status int, message string) {
@@ -73,5 +57,5 @@ func OAuthError(w http.ResponseWriter, status int, message string) {
 	_ = oauthError.Execute(w, struct {
 		Layout  assets.Layout
 		Message string
-	}{layout("Satelle: authorization refused", false, ""), message})
+	}{layout(w, "Satelle: authorization refused", false, ""), message})
 }

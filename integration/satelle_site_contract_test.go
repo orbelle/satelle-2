@@ -2,7 +2,6 @@ package integration
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,7 +17,7 @@ import (
 // embeds web/assets as the site does.
 func TestSiteImportBoundary(t *testing.T) {
 	root := repoRoot(t)
-	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}} {{.Standard}}", "./cmd/satelle-site")
+	cmd := toolchainCommand("go", "list", "-deps", "-f", "{{.ImportPath}} {{.Standard}}", "./cmd/satelle-site")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {

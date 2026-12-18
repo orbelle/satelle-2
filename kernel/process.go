@@ -93,9 +93,27 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit *int   `toml:"open_limit" json:",omitempty"`
-	Window    string `toml:"window" json:",omitempty"`
-	StaleAge  string `toml:"stale_age" json:",omitempty"`
+	OpenLimit *int        `toml:"open_limit" json:",omitempty"`
+	Window    string      `toml:"window" json:",omitempty"`
+	StaleAge  string      `toml:"stale_age" json:",omitempty"`
+	Limits    *FlowLimits `toml:"limits" json:",omitempty"`
+}
+
+type FlowLimits struct {
+	LeadTime string            `toml:"lead_time" json:",omitempty"`
+	Wait     map[string]string `toml:"wait" json:",omitempty"`
+	Rounds   map[string]int    `toml:"rounds" json:",omitempty"`
+}
+
+func (r Repository) FlowLimits() *FlowLimits {
+	if r.Flow == nil || r.Flow.Limits == nil {
+		return nil
+	}
+	l := *r.Flow.Limits
+	if l.LeadTime == "" && len(l.Wait) == 0 && len(l.Rounds) == 0 {
+		return nil
+	}
+	return &l
 }
 
 // OpenLimit is the declared limit on open work, 0 when none is declared.

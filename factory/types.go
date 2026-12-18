@@ -81,6 +81,7 @@ type AppliedPolicy struct {
 	OpenLimit      int                    `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
+	FlowLimits     *kernel.FlowLimits     `json:",omitempty"`
 	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
 	DropStoryFiles bool                   `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
@@ -226,17 +227,22 @@ type Andon struct {
 	Answer, AnsweredBy, Receipt             string
 	Verdict, Screener, Family               string
 	Unscreened                              bool
-	Revision                                string `json:",omitempty"`
-	Station                                 string `json:",omitempty"`
-	Risk                                    string `json:",omitempty"`
-	Cause                                   string `json:",omitempty"`
+	Revision                                string   `json:",omitempty"`
+	Station                                 string   `json:",omitempty"`
+	Risk                                    string   `json:",omitempty"`
+	Cause                                   string   `json:",omitempty"`
+	Evidence                                []string `json:",omitempty"`
+	Act                                     []string `json:",omitempty"`
+	Acting                                  uint64   `json:",omitempty"`
+	Failure                                 string   `json:",omitempty"`
 }
 
 // AndonOption is one answer a decision request accepts.
 type AndonOption struct {
-	ID          string `toml:"id"`
-	Label       string `toml:"label"`
-	Consequence string `toml:"consequence"`
+	ID          string   `toml:"id"`
+	Label       string   `toml:"label"`
+	Consequence string   `toml:"consequence"`
+	Act         []string `toml:"act" json:",omitempty"`
 }
 
 // Criterion is one acceptance criterion: its ledger address and text.

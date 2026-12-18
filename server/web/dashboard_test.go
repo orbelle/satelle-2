@@ -305,14 +305,14 @@ func TestAC3TheHeadAndReloadSitInASmallFooter(t *testing.T) {
 	x := dashLedger(t)
 	v := FactoryOf("home", frame.Build(x.state, frame.Settings{Now: x.now}), x.now)
 	body := renderFactory(t, v)
-	foot := regexp.MustCompile(`<p class="live-foot">Built at ledger sequence (\d+), head <code>([^<]+)</code>\. <a href="/f/home">Reload</a></p>\s*</main>`)
+	foot := regexp.MustCompile(`<p class="live-foot">Built at ledger sequence (\d+), head <code>([^<]+)</code>\. <a href="/f/home">Reload</a></p>\s*</div>\s*</main>`)
 	if m := foot.FindStringSubmatch(body); m == nil || m[1] != fmt.Sprint(v.Seq) || m[2] != v.Head {
 		t.Errorf("AC3: the head line and reload are not the page's footer:\n%s", body)
 	}
 	if strings.Count(body, "Reload") != 1 || strings.Count(body, v.Head) != 1 {
 		t.Errorf("AC3: the reload link or head shows outside the footer")
 	}
-	if !strings.Contains(body, `<main class="dash" data-live="/f/home/head" data-seq="`+fmt.Sprint(v.Seq)+`">`) {
+	if !strings.Contains(body, `<main class="page" data-live="/f/home/head" data-seq="`+fmt.Sprint(v.Seq)+`">`) {
 		t.Errorf("AC3: the page does not carry its head poll")
 	}
 }
@@ -338,7 +338,7 @@ func TestAC6FactoriesShowLabelledBadgesThatDoNotWrap(t *testing.T) {
 	Factories(rec, 200, FactoriesView{SignedIn: true, Principal: "bob", Factories: []FactoryLink{{Slug: "satelle-2-factory",
 		Href: "/f/satelle-2-factory", Principal: "bob", Roles: "owner, operator, intake", Counts: Badges(c)}}})
 	body := rec.Body.String()
-	for _, want := range []string{`<main class="dash">`, `<td class="name"><a href="/f/satelle-2-factory">satelle-2-factory</a></td>`,
+	for _, want := range []string{`<main class="page">`, `<div class="dash">`, `<td class="name"><a href="/f/satelle-2-factory">satelle-2-factory</a></td>`,
 		`<td class="name">owner, operator, intake</td>`, `<td class="counts"><span class="badges">`,
 		`<span class="badge tone-running">2 running</span>`, `<span class="badge tone-held">1 held</span>`,
 		`<span class="badge tone-waiting zero">0 approvals</span>`, `<span class="badge tone-parked">3 parked</span>`,

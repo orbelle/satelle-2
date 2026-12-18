@@ -28,8 +28,13 @@ func flowCommand(args []string, g globals) error {
 	fs.SetOutput(io.Discard)
 	asJSON := fs.Bool("json", false, "print the flow report as JSON")
 	since := fs.String("since", "", "show each measure before and after a time or an applied policy revision")
+	window := fs.String("window", factory.DefaultPhaseWindowText, "the window time per station, the slowest stories and the returns are measured over")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		return errors.New("usage: satelle flow [--json] [--since REV_OR_TIME]")
+		return errors.New("usage: satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]")
+	}
+	span, err := kernel.ParseWindow(*window)
+	if err != nil || span <= 0 {
+		return fmt.Errorf("--window %q: use a positive duration such as 7d, 12h or 90m", *window)
 	}
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
@@ -43,11 +48,14 @@ func flowCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	r, err := frame.FlowReportOf(s, time.Now(), *since)
+	now := time.Now()
+	r, err := frame.FlowReportOf(s, now, *since)
 	if err != nil {
 		return err
 	}
-	slotHolders(context.Background(), &r, s, project, time.Now())
+	phases := s.PhasesOf(now.Add(-span), now, *window)
+	r.Phases = &phases
+	slotHolders(context.Background(), &r, s, project, now)
 	if *asJSON {
 		return printJSON(r)
 	}

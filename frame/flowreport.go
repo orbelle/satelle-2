@@ -36,6 +36,7 @@ type FlowReport struct {
 	Stations []StationFlow      `json:"stations"`
 	Slots    []factory.SlotFlow `json:"slots"`
 	Since    *SincePoint        `json:"since,omitempty"`
+	Phases   *factory.Phases    `json:"phases,omitempty"`
 }
 
 func FlowReportOf(s *factory.State, now time.Time, since string) (FlowReport, error) {
@@ -154,6 +155,9 @@ func (r FlowReport) Lines() []string {
 			}
 			out = append(out, fmt.Sprintf("    waiting %s at %s%s for %s", w.Item, w.Station, gate, w.Waited))
 		}
+	}
+	if r.Phases != nil {
+		out = append(out, PhaseLines(*r.Phases)...)
 	}
 	if p := r.Since; p != nil {
 		out = append(out, fmt.Sprintf("since %s (%s):", p.Ref, p.Point))

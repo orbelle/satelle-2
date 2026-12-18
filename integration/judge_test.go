@@ -96,6 +96,7 @@ func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	capture := t.TempDir()
 	t.Setenv("CAPTURE", capture)
+	c.env = append(c.env, "CAPTURE="+capture)
 	script := filepath.Join(capture, "reviewer")
 	if err := writeLocked(script, []byte(withApproved(reviewerScript)), 0700); err != nil {
 		t.Fatal(err)
@@ -193,6 +194,7 @@ func (x reviewFixture) present(t *testing.T, content string, mixed bool, extra .
 	}
 	writeFile(t, filepath.Join(wt, "scratch"), "not presented")
 	t.Setenv("EXPECTED_HEAD", p.Revision)
+	x.c.env = append(x.c.env, "EXPECTED_HEAD="+p.Revision)
 	return p
 }
 
@@ -305,6 +307,7 @@ printf '%s' "${SATELLE_VERDICT-unset}" > "$CAPTURE/channel"
 		git(t, wt, "add", "fixture-check")
 	})
 	t.Setenv("SATELLE_VERDICT", filepath.Join(x.capture, "inherited"))
+	x.c.env = append(x.c.env, "SATELLE_VERDICT="+filepath.Join(x.capture, "inherited"))
 	r := x.run(t, "CHANGES_REQUESTED\nmissing feature:1 AC1 introduced not ready", "wait").Gates[1]
 	if channel, err := os.ReadFile(filepath.Join(x.capture, "channel")); err != nil || string(channel) != "unset" {
 		t.Fatalf("reviewed code saw verdict channel %q: %v", channel, err)
@@ -408,6 +411,7 @@ fi
 		git(t, wt, "add", "fixture-check")
 	})
 	t.Setenv("TMPDIR", root)
+	x.c.env = append(x.c.env, "TMPDIR="+root)
 	out := x.run(t, "APPROVED", "reject")
 	path := filepath.Join(dir, "verdict")
 	if b, err := os.ReadFile(path); err != nil || string(b) != "APPROVED\n" {

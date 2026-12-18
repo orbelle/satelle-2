@@ -45,7 +45,7 @@ func (h *updateHost) run(args ...string) (int, string) {
 	h.t.Helper()
 	cmd := exec.Command(h.bin, args...)
 	cmd.Dir = h.dir
-	cmd.Env = cleanEnv(h.env...)
+	cmd.Env = commandEnv(h.t, h.env...)
 	out, err := cmd.CombinedOutput()
 	if _, ok := err.(*exec.ExitError); err != nil && !ok {
 		h.t.Fatal(err)
@@ -68,7 +68,7 @@ func (h *updateHost) files() []string {
 
 func (h *updateHost) version(path string) string {
 	h.t.Helper()
-	out, err := exec.Command(path, "version").Output()
+	out, err := fixtureCommand(h.t, path, "version").Output()
 	if err != nil {
 		h.t.Fatalf("%s version: %v", path, err)
 	}

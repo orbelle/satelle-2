@@ -204,6 +204,11 @@ func (s *Store) SetRunState(id string, epoch uint64, state string, group int, wh
 	return r.Wrote, err
 }
 
+func (s *Store) EndRun(id string, epoch uint64, why string, end factory.RunEnd) (bool, error) {
+	r, err := s.dispatched(hub.OpDispatchedRunState, id, epoch, hub.Act{State: factory.RunStopped, Cause: why, Usage: end.Usage, Ended: end.Ended})
+	return r.Wrote, err
+}
+
 func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
 	return s.send(hub.Command{Op: op, Item: id, Epoch: epoch, Dispatched: true, Act: &a})
 }
@@ -211,6 +216,11 @@ func (s *Store) dispatched(op, id string, epoch uint64, a hub.Act) (hub.Result, 
 func (s *Store) RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error) {
 	r, err := s.drive(hub.OpApplyOverdue, "", 0, hub.Act{Seq: seq, Limit: limit, Cause: stalled})
 	return r.Wrote, err
+}
+
+func (s *Store) RecordFlowLimits(id string) ([]factory.FlowBreach, error) {
+	r, err := s.driveItem(hub.OpFlowLimit, id, hub.Act{})
+	return r.FlowLimits, err
 }
 
 func (s *Store) DropPendingApply(seq uint64, why string) error {
