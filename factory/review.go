@@ -31,9 +31,10 @@ type ReviewAttempt struct {
 	Start    *kernel.Start `json:"start,omitempty"`
 	// Fallback is set when the agent judged as a declared backup in place
 	// of InsteadOf, the roster entry it follows (SPEC 22.3 decision 3).
-	Fallback  bool         `json:"fallback,omitempty"`
-	InsteadOf string       `json:"instead_of,omitempty"`
-	Risk      *RiskVerdict `json:"risk,omitempty"`
+	Fallback  bool                `json:"fallback,omitempty"`
+	InsteadOf string              `json:"instead_of,omitempty"`
+	Risk      *RiskVerdict        `json:"risk,omitempty"`
+	Evidence  []CriterionEvidence `json:"evidence,omitempty"`
 	// Unavailable is the agent's declaration, carried in memory to the
 	// runner's transaction for an unavailable attempt's cooldown; it is
 	// not recorded.

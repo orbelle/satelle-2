@@ -493,3 +493,22 @@ func TestAC1AC2JoinedDriverRecordsTheImprovementReviewAtTheHub(t *testing.T) {
 		t.Fatal("AC1: a second finding was recorded at the hub")
 	}
 }
+
+func TestApprovalAC10JoinedDriverRecordsThePullRequestAtTheHub(t *testing.T) {
+	f, ids := reviewedLedger(t)
+	x := &drivenLedger{f: f}
+	d := join(t, f, x.serve(t), "driver")
+	after := head(t, f)
+	body, err := d.PutBlob([]byte("approval record"))
+	check(t, err)
+	pr := factory.PullRequest{Action: "open", Revision: strings.Repeat("b", 40), Branch: "story/" + ids[0], Approval: 7, Body: body, Output: body}
+	check(t, d.RecordPullRequest(ids[0], pr))
+	if ops := x.ops(t, after); !slices.Equal(ops, []string{factory.OpPullRequest}) {
+		t.Fatalf("pull request from a joined driver: %v", ops)
+	}
+	s, err := f.Snapshot()
+	check(t, err)
+	if got := s.PullRequests(ids[0]); len(got) != 1 || got[0] != pr {
+		t.Fatalf("hub pull requests: %+v", got)
+	}
+}

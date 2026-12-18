@@ -226,6 +226,7 @@ type Andon struct {
 	Revision                                string `json:",omitempty"`
 	Station                                 string `json:",omitempty"`
 	Risk                                    string `json:",omitempty"`
+	Cause                                   string `json:",omitempty"`
 }
 
 // AndonOption is one answer a decision request accepts.

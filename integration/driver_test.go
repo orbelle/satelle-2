@@ -183,35 +183,35 @@ case "$SATELLE_SESSION" in
 esac
 echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
 case "$(cat "$dir/review-$item" 2>/dev/null || echo wait)" in
-approve) echo APPROVED ;;
+approve) approved "$1" ;;
 reject-once)
 	if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
 		printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown"
 	else
-		echo APPROVED
+		approved "$1"
 	fi ;;
 reject-both-once)
 	case "$(wc -l < "$dir/reviews-$item")" in
 	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
 	2) printf '%%s\n' CHANGES_REQUESTED "free-holder-shown work-$item.txt:1 AC2 introduced a free story shows a holder" ;;
-	*) echo APPROVED ;;
+	*) approved "$1" ;;
 	esac ;;
 reject-wait-once)
 	case "$(wc -l < "$dir/reviews-$item")" in
 	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
 	2) echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75 ;;
-	*) echo APPROVED ;;
+	*) approved "$1" ;;
 	esac ;;
 busy) echo 'SATELLE-WAIT busy'; exit 75 ;;
 hold)
 	n=0
 	while [ ! -e "$dir/release-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
-	echo APPROVED ;;
+	approved "$1" ;;
 pass-wait-once)
 	if [ "$(wc -l < "$dir/reviews-$item")" -eq 2 ]; then
 		echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75
 	fi
-	echo APPROVED ;;
+	approved "$1" ;;
 *) echo 'SATELLE-WAIT quota 2099-01-01T00:00:00Z'; exit 75 ;;
 esac
 `
@@ -267,7 +267,7 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	probe := filepath.Join(x.agentDir, "probe.sh")
 	writeFile(t, probe, fmt.Sprintf(fakeProbe, x.agentDir))
 	reviewer := filepath.Join(x.agentDir, "reviewer.sh")
-	writeFile(t, reviewer, fmt.Sprintf(fakeReviewer, x.agentDir))
+	writeFile(t, reviewer, withApproved(fmt.Sprintf(fakeReviewer, x.agentDir)))
 	stop := filepath.Join(x.agentDir, "stop.sh")
 	writeFile(t, stop, fmt.Sprintf(fakeStop, x.agentDir))
 	unit := filepath.Join(x.agentDir, "unit.sh")

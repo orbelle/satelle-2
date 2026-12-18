@@ -54,6 +54,8 @@ func holdCause(h *Hold) string {
 		return ResumeRounds
 	case ResumeInfrastructure:
 		return ResumeInfrastructure
+	case ResumeProcess:
+		return ResumeProcess
 	}
 	return ""
 }
@@ -65,6 +67,8 @@ func resumeRecovery(id, cause string) string {
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
 	case ResumeAbandoned:
 		return "find why the sessions ended without satelle done (runtime/logs), " + then
+	case ResumeProcess:
+		return "the approval was refused for a process failure (satelle show " + id + "); run the skipped, stale or failed stations again with --to STATION, " + then
 	}
 	return "fix the cause, " + then
 }

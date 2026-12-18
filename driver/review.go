@@ -63,6 +63,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, l, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)
+			if now, err := d.Factory.Snapshot(); err == nil {
+				d.openPullRequests(ctx, now, pol)
+			}
 		}
 		d.mu.Lock()
 		delete(d.reviewing, it.ID)

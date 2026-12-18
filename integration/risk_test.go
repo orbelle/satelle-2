@@ -27,8 +27,8 @@ p="$1"
 f=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*) printf '%s\n' "RISK high the change reaches the hub" APPROVED ;;
-*) echo APPROVED ;;
+*"You are the approver"*) echo "RISK high the change reaches the hub"; approved "$1" ;;
+*) approved "$1" ;;
 esac
 `
 
@@ -38,7 +38,7 @@ func riskRepo(t *testing.T) *driverFixture {
 	assessor := filepath.Join(x.agentDir, "assessor.sh")
 	writeFile(t, assessor, fmt.Sprintf(fakeAssessor, x.agentDir))
 	reviewer := filepath.Join(x.agentDir, "risk-reviewer.sh")
-	writeFile(t, reviewer, fakeRiskReviewer)
+	writeFile(t, reviewer, withApproved(fakeRiskReviewer))
 	for _, p := range []string{assessor, reviewer} {
 		if err := os.Chmod(p, 0o755); err != nil {
 			t.Fatal(err)
