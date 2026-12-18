@@ -178,12 +178,13 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 	terminal := s.terminalOf(it.Workflow)
 	var out []flowVisit
 	var checkMS, reviewMS int64
-	inBatch := false
+	batch := map[string]bool{}
 	flush := func() {
-		if inBatch && len(out) > 0 {
+		if len(batch) > 0 && len(out) > 0 {
 			out[len(out)-1].gateMS += checkMS + reviewMS
 		}
-		checkMS, reviewMS, inBatch = 0, 0, false
+		checkMS, reviewMS = 0, 0
+		clear(batch)
 	}
 	last := func() *flowVisit {
 		if n := len(out); n > 0 && out[n-1].open {
@@ -199,11 +200,15 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 		switch e.Operation {
 		case OpGateResult:
 			var r struct {
+				Gate string `json:"gate"`
 				Kind string `json:"kind"`
 				MS   int64  `json:"ms"`
 			}
 			if json.Unmarshal([]byte(e.Evidence), &r) == nil && len(out) > 0 {
-				inBatch = true
+				if batch[r.Gate] {
+					flush()
+				}
+				batch[r.Gate] = true
 				out[len(out)-1].checked = true
 				if r.Kind == "judge" || r.Kind == "approval" {
 					out[len(out)-1].reviewed = true
@@ -212,13 +217,8 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 					checkMS += r.MS
 				}
 			}
-			continue
-		case OpSelected:
-			continue
-		}
-		flush()
-		switch e.Operation {
 		case "item.place", OpAdvance, OpReturn:
+			flush()
 			if e.Station == "" {
 				continue
 			}
@@ -228,21 +228,25 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 			final := terminal(e.Station)
 			out = append(out, flowVisit{station: e.Station, seq: e.Sequence, from: at, to: at, open: !final, final: final, idleFrom: at})
 		case OpClaim:
+			flush()
 			if v := last(); v != nil && !v.leased {
 				v.idleUntil(at)
 				v.claimed, v.leased = true, true
 			}
-		case OpLapse, OpRelease, OpFault:
+		case OpLapse, OpRelease, OpHold, OpPark:
+			flush()
 			if v := last(); v != nil && v.leased {
 				v.leased = false
 				v.idleFrom = at
 			}
 		case OpPresent:
+			flush()
 			if v := last(); v != nil {
 				v.leased = false
 				v.idleUntil(at)
 			}
 		case OpStoryClose, OpStoryDone, OpStoryCancel:
+			flush()
 			if v := last(); v != nil {
 				v.close(at)
 			}

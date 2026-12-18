@@ -40,8 +40,8 @@ const (
 	returned   = `{"from":"unit","to":"code","gate":"unit","failed":[{"gate":"unit","findings":[{"id":"unit:test","text":"t"}]}]}`
 )
 
-func gateMS(kind string, ms int) string {
-	return `{"gate":"g","kind":"` + kind + `","result":"pass","ms":` + strconv.Itoa(ms) + `}`
+func gateMS(gate, kind string, ms int) string {
+	return `{"gate":"` + gate + `","kind":"` + kind + `","result":"pass","ms":` + strconv.Itoa(ms) + `}`
 }
 
 func phaseFixture(limits *kernel.FlowLimits) *factory.State {
@@ -63,11 +63,11 @@ func phaseFixture(limits *kernel.FlowLimits) *factory.State {
 	l.event(l.at(0), adv, "sto_a", "code", "{}")
 	l.event(l.at(10), factory.OpClaim, "sto_a", "code", "{}")
 	l.event(l.at(40), adv, "sto_a", "unit", "{}")
-	l.event(l.at(45), factory.OpGateResult, "sto_a", "unit", gateMS("check", 120000))
+	l.event(l.at(45), factory.OpGateResult, "sto_a", "unit", gateMS("unit", "check", 120000))
 	l.event(l.at(45), adv, "sto_a", "approval", "{}")
 	l.event(l.at(50), factory.OpSelected, "sto_a", "approval", "{}")
-	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("judge", 60000))
-	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("judge", 30000))
+	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("cold-review", "judge", 60000))
+	l.event(l.at(50), factory.OpGateResult, "sto_a", "approval", gateMS("approve", "judge", 30000))
 	l.event(l.at(50), adv, "sto_a", "approved", "{}")
 	l.event(l.at(60), factory.OpTrainStep, "cnd_1", "merge-candidate", `{"step":"select","stories":["sto_a"]}`)
 	l.event(l.at(70), adv, "sto_a", "done", "{}")
@@ -77,13 +77,13 @@ func phaseFixture(limits *kernel.FlowLimits) *factory.State {
 	l.event(l.at(130), factory.OpClaim, "sto_b", "code", "{}")
 	l.event(l.at(160), adv, "sto_b", "unit", "{}")
 	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", unitReject)
-	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", gateMS("check", 60000))
+	l.event(l.at(170), factory.OpGateResult, "sto_b", "unit", gateMS("unit", "check", 60000))
 	l.event(l.at(170), ret, "sto_b", "code", returned)
 	l.event(l.at(200), factory.OpClaim, "sto_b", "code", "{}")
 	l.event(l.at(220), adv, "sto_b", "unit", "{}")
-	l.event(l.at(222), factory.OpGateResult, "sto_b", "unit", gateMS("check", 60000))
+	l.event(l.at(222), factory.OpGateResult, "sto_b", "unit", gateMS("unit", "check", 60000))
 	l.event(l.at(222), adv, "sto_b", "approval", "{}")
-	l.event(l.at(230), factory.OpGateResult, "sto_b", "approval", gateMS("judge", 120000))
+	l.event(l.at(230), factory.OpGateResult, "sto_b", "approval", gateMS("cold-review", "judge", 120000))
 	l.event(l.at(230), adv, "sto_b", "approved", "{}")
 	l.event(l.at(240), factory.OpTrainStep, "cnd_2", "merge-candidate", `{"step":"select","stories":["sto_b"]}`)
 	l.event(l.at(250), adv, "sto_b", "done", "{}")
@@ -215,13 +215,16 @@ func TestAC1AC6ChecksAtAGateAddTheirMSAndParallelJudgesTakeTheLongest(t *testing
 	l.s.Policy = phaseFixture(nil).Policy
 	l.story("sto_g")
 	l.event(l.at(0), factory.OpAdvance, "sto_g", "unit", "{}")
-	for _, ms := range []int{60000, 120000, 180000} {
-		l.event(l.at(20), factory.OpGateResult, "sto_g", "unit", gateMS("check", ms))
+	for i, ms := range []int{60000, 120000, 180000} {
+		l.event(l.at(20), factory.OpGateResult, "sto_g", "unit", gateMS([]string{"unit", "lint", "vet"}[i], "check", ms))
 	}
 	l.event(l.at(20), factory.OpAdvance, "sto_g", "approval", "{}")
-	for _, ms := range []int{240000, 120000, 60000} {
-		l.event(l.at(30), factory.OpGateResult, "sto_g", "approval", gateMS("judge", ms))
-	}
+	l.event(l.at(30), factory.OpGateResult, "sto_g", "approval", gateMS("cold-review", "judge", 240000))
+	l.event(l.at(30), factory.OpWouldRefuse, "sto_g", "approval", "{}")
+	l.event(l.at(30), factory.OpUnavailable, "sto_g", "approval", "{}")
+	l.event(l.at(30), factory.OpGateResult, "sto_g", "approval", gateMS("approve", "judge", 120000))
+	l.event(l.at(30), factory.OpRecovered, "sto_g", "approval", "{}")
+	l.event(l.at(30), factory.OpGateResult, "sto_g", "approval", gateMS("security", "judge", 60000))
 	l.event(l.at(30), factory.OpAdvance, "sto_g", "done", "{}")
 	p := l.s.PhasesOf(phaseNow.Add(-7*24*time.Hour), phaseNow, "7d")
 	byStation := map[string]factory.PhaseStation{}
@@ -232,7 +235,7 @@ func TestAC1AC6ChecksAtAGateAddTheirMSAndParallelJudgesTakeTheLongest(t *testing
 		t.Errorf("AC1: three sequential checks of 1, 2 and 3 minutes: %+v", u)
 	}
 	if a := byStation["approval"]; a.Work != spread(1, 4, 4, 4) || a.Wait != spread(1, 6, 6, 6) {
-		t.Errorf("AC1: three parallel judges of 4, 2 and 1 minutes: %+v", a)
+		t.Errorf("AC1: three parallel judges of 4, 2 and 1 minutes, with refusals and agent events between them: %+v", a)
 	}
 }
 
@@ -276,5 +279,58 @@ func TestAC1AC4SlotWaitResumesWhenALeaseLapsesOrIsReleased(t *testing.T) {
 	if len(got) != 2 || got[0].Item != "sto_e" || got[0].Limit != factory.LimitWait || got[0].Measured != "4h10m" ||
 		got[1].Item != "sto_h" || got[1].Measured != "4h40m" {
 		t.Fatalf("AC4: wait after a lapse or a release passes the code limit, a presented story does not: %+v", got)
+	}
+}
+
+func TestAC1AC4AFaultUnderALiveLeaseIsAgentTimeAndAHoldEndsTheLease(t *testing.T) {
+	limits := &kernel.FlowLimits{Wait: map[string]string{"code": "1h"}}
+	l := &phaseLedger{s: &factory.State{Blank: true, Items: map[string]*factory.Item{}}, t0: phaseNow.Add(-24 * time.Hour)}
+	l.s.Policy = phaseFixture(limits).Policy
+	l.story("sto_i")
+	l.event(l.at(0), factory.OpAdvance, "sto_i", "code", "{}")
+	l.event(l.at(10), factory.OpClaim, "sto_i", "code", "{}")
+	l.event(l.at(20), factory.OpFault, "sto_i", "code", `{"cause":"diverged","mode":"observe"}`)
+	l.event(l.at(200), factory.OpPresent, "sto_i", "code", "{}")
+	l.event(l.at(205), factory.OpAdvance, "sto_i", "done", "{}")
+
+	held := phaseNow.Add(-3 * time.Hour)
+	l.story("sto_j")
+	l.event(held, factory.OpAdvance, "sto_j", "code", "{}")
+	l.event(held.Add(10*time.Minute), factory.OpClaim, "sto_j", "code", "{}")
+	l.event(held.Add(20*time.Minute), factory.OpFault, "sto_j", "code", `{"cause":"abandoned"}`)
+	l.event(held.Add(20*time.Minute), factory.OpHold, "sto_j", "code", `{"cause":"abandoned"}`)
+	l.s.Sequence = uint64(len(l.s.Events))
+
+	p := l.s.PhasesOf(phaseNow.Add(-7*24*time.Hour), phaseNow, "7d")
+	byID := map[string]factory.StoryPhases{}
+	for _, sp := range p.Slowest {
+		byID[sp.ID] = sp
+	}
+	if i := byID["sto_i"]; i.Phases[factory.PhaseSlotWait] != 10 || i.Phases[factory.PhaseAgent] != 195 {
+		t.Fatalf("AC1: a fault that keeps the lease leaves the rest of the session as agent time: %+v", p.Slowest)
+	}
+	got := l.s.FlowBreaches(phaseNow)
+	if len(got) != 1 || got[0].Item != "sto_j" || got[0].Measured != "2h50m" {
+		t.Fatalf("AC4: only the held story waits past the code limit: %+v", got)
+	}
+}
+
+func TestAC1AC6AJudgeRunAgainAtTheSameStationAddsItsMS(t *testing.T) {
+	l := &phaseLedger{s: &factory.State{Blank: true, Items: map[string]*factory.Item{}}, t0: phaseNow.Add(-24 * time.Hour)}
+	l.s.Policy = phaseFixture(nil).Policy
+	l.story("sto_k")
+	l.event(l.at(0), factory.OpAdvance, "sto_k", "approval", "{}")
+	l.event(l.at(10), factory.OpGateResult, "sto_k", "approval", gateMS("cold-review", "judge", 120000))
+	l.event(l.at(10), factory.OpGateResult, "sto_k", "approval", gateMS("approve", "judge", 60000))
+	l.event(l.at(30), factory.OpGateResult, "sto_k", "approval", gateMS("cold-review", "judge", 180000))
+	l.event(l.at(30), factory.OpGateResult, "sto_k", "approval", gateMS("approve", "judge", 60000))
+	l.event(l.at(30), factory.OpAdvance, "sto_k", "done", "{}")
+	l.s.Sequence = uint64(len(l.s.Events))
+
+	p := l.s.PhasesOf(phaseNow.Add(-7*24*time.Hour), phaseNow, "7d")
+	for _, st := range p.Stations {
+		if st.Station == "approval" && (st.Work != spread(1, 5, 5, 5) || st.Wait != spread(1, 25, 25, 25)) {
+			t.Fatalf("AC1: two runs of the same judges take 2 then 3 minutes: %+v", st)
+		}
 	}
 }
