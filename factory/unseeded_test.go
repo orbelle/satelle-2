@@ -223,3 +223,30 @@ func TestAC3UnseededRefusesAHubASeedImportedAndReplaceNeverSwapsIt(t *testing.T)
 		t.Fatal("AC3: the seed marker was overwritten")
 	}
 }
+
+func TestAC3ReplaceBlankRefusesAnInitOnlyHubASeedImported(t *testing.T) {
+	f, err := factory.InitOwned(filepath.Join(t.TempDir(), "authority"), "blank", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := factory.InitOnly(s); err != nil {
+		t.Fatalf("AC3: the ledger alone is init-only: %v", err)
+	}
+	if err := factory.MarkSeeded(f.Dir, factory.Head{Seq: s.Sequence, Hash: s.Events[len(s.Events)-1].Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.NeverSeeded(); !errors.Is(err, factory.ErrSeeded) {
+		t.Fatalf("AC3: a hub a seed imported counts as never seeded: %v", err)
+	}
+	err = f.ReplaceBlank(func(*factory.State) error {
+		t.Fatal("AC3: the blank swap ran over a hub a seed imported")
+		return nil
+	})
+	if !errors.Is(err, factory.ErrSeeded) {
+		t.Fatalf("AC3: replace-blank over a hub a seed imported: %v", err)
+	}
+}

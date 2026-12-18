@@ -129,11 +129,20 @@ func (f *Factory) heldBlobs() ([]string, error) {
 	return l.Digests(ctx)
 }
 
+func (f *Factory) NeverSeeded() error {
+	head, err := f.SeededAt()
+	if err != nil {
+		return err
+	}
+	if head != nil {
+		return fmt.Errorf("%w: a seed imported its ledger at event %d", ErrSeeded, head.Seq)
+	}
+	return nil
+}
+
 func (f *Factory) Unseeded(s *State) (Unseeded, error) {
-	if head, err := f.SeededAt(); err != nil {
+	if err := f.NeverSeeded(); err != nil {
 		return Unseeded{}, err
-	} else if head != nil {
-		return Unseeded{}, fmt.Errorf("%w: a seed imported its ledger at event %d", ErrSeeded, head.Seq)
 	}
 	u, err := UnseededWork(s)
 	if err != nil {

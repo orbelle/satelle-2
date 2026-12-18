@@ -738,7 +738,9 @@ init recorded.
    lease, session, gate or train event, an event recorded by an agent, a
    blob no story attaches, or an earlier seed refuses it with 409. A seed
    imported directly onto the empty volume leaves `authority/SEEDED` (the
-   seeded head), so that hub counts as seeded too. An anonymous `GET /v1/hub`
+   seeded head), so that hub counts as seeded too, even when its ledger holds
+   only its init events: `GET /v1/hub` reports it as work, and both
+   `--replace-blank` and `--replace-unseeded` refuse it. An anonymous `GET /v1/hub`
    names only the state, never the events or stories.
 5. **Device logins.** On the factory host, `satelle login "$URL" --device
    --as driver`, approved by the owner in a browser: the host's only device

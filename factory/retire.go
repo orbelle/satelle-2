@@ -116,6 +116,9 @@ func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
 		if err != nil {
 			return err
 		}
+		if err := f.NeverSeeded(); err != nil {
+			return err
+		}
 		if err := InitOnly(s); err != nil {
 			return err
 		}

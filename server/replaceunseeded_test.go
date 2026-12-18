@@ -279,3 +279,52 @@ func TestAC3ReplaceUnseededRefusedOverAVolumeHubSeededDirectly(t *testing.T) {
 		t.Fatalf("AC3: the refused seed changed the hub: %+v %v", after.Position, err)
 	}
 }
+
+func TestAC1AC3ReplaceRefusedOverAnInitOnlyVolumeHubSeededDirectly(t *testing.T) {
+	e := newEnv(t, emptyVolume(t), nil)
+	token, _ := e.accessToken(bob)
+	direct, err := factory.InitOwned(filepath.Join(t.TempDir(), "runtime"), "app", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.client(token).SeedSignedIn(t.Context(), direct, "bob"); err != nil {
+		t.Fatalf("direct seed: %v\n%s", err, e.logs.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "authority", factory.SeededMarker)); err != nil {
+		t.Fatalf("AC3: the direct seed left no marker: %v", err)
+	}
+	before, err := e.client(token).Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := factory.InitOnly(before.State); err != nil {
+		t.Fatalf("AC3: the directly seeded ledger is not init-only: %v", err)
+	}
+	rep, err := e.client(token).Info(t.Context())
+	if err != nil || rep.Info.State != hub.HubWork || rep.Info.Unseeded != nil || !strings.Contains(rep.Info.Detail, factory.ErrSeeded.Error()) {
+		t.Fatalf("AC1,AC3: info of an init-only hub seeded directly: %+v %v", rep.Info, err)
+	}
+	if code, body := postReplaceUnseeded(t, e, token); code != http.StatusConflict || !strings.Contains(body, factory.ErrSeeded.Error()) {
+		t.Fatalf("AC3: replace-unseeded over an init-only hub seeded directly = %d %s", code, body)
+	}
+	if code, body := postReplace(t, e, token); code != http.StatusConflict || !strings.Contains(body, factory.ErrSeeded.Error()) {
+		t.Fatalf("AC3: replace-blank over an init-only hub seeded directly = %d %s", code, body)
+	}
+	for flag, opts := range map[string]hub.SeedOptions{
+		"neither blank nor unseeded work": {SignIn: true, ReplaceUnseeded: true},
+		"not blank":                       {SignIn: true, ReplaceBlank: true},
+	} {
+		local, backup := localLedger(t)
+		opts.Backup = backup
+		out, err := e.client(token).SeedWith(t.Context(), local, "bob", opts)
+		if err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), factory.ErrSeeded.Error()) {
+			t.Fatalf("AC3: the client seeded over an init-only hub seeded directly: %+v %v", out, err)
+		}
+		if target, _ := local.RetiredTo(); target != "" {
+			t.Errorf("AC3: a refused seed retired the local writer to %q", target)
+		}
+	}
+	if after, err := e.client(token).Snapshot(t.Context()); err != nil || after.Position != before.Position {
+		t.Fatalf("AC3: the refused seeds changed the hub: %+v %v", after.Position, err)
+	}
+}

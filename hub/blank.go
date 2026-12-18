@@ -103,7 +103,9 @@ func (h Server) info(s *factory.State, owner string) *HubInfo {
 		return in
 	}
 	in.State = HubBlank
-	if err := factory.InitOnly(s); err != nil {
+	if err := h.Factory.NeverSeeded(); err != nil {
+		in.State, in.Detail = HubWork, err.Error()
+	} else if err := factory.InitOnly(s); err != nil {
 		in.State, in.Detail = HubWork, err.Error()
 		if u, uerr := h.Factory.Unseeded(s); uerr == nil {
 			in.State, in.Detail, in.Unseeded = HubUnseeded, u.Summary(), &u
