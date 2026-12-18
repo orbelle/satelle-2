@@ -70,6 +70,23 @@ func (s FS) Has(_ context.Context, digest string) (bool, error) {
 	return err == nil, err
 }
 
+func (s FS) Digests(_ context.Context) ([]string, error) {
+	entries, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, e := range entries {
+		if Valid("sha256:" + e.Name()) {
+			held = append(held, "sha256:"+e.Name())
+		}
+	}
+	return held, nil
+}
+
 func (s FS) HoldsAny(_ context.Context) (bool, error) {
 	entries, err := os.ReadDir(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
