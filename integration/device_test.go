@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -28,73 +28,42 @@ import (
 
 var signInCarol = oidctest.Identity{Subject: "sub-carol", Email: "carol@example.com", EmailVerified: true}
 
-// deviceSession signs id in from <base>/device in a browser and returns
-// the session cookie (carried by hand: it is Secure).
-func (d *devHub) deviceSession(id oidctest.Identity) *http.Cookie {
-	d.t.Helper()
-	d.iss.SignIn(id)
-	c := &http.Client{Transport: d.ts.Client().Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	var flow *http.Cookie
-	next := d.ts.URL + auth.LoginPath + "?next=" + auth.DevicePath
-	for range 4 {
-		req, _ := http.NewRequest("GET", next, nil)
-		if flow != nil && strings.HasPrefix(next, d.ts.URL+auth.CallbackPath) {
-			req.AddCookie(flow)
-		}
-		resp, err := c.Do(req)
-		if err != nil {
-			d.t.Fatal(err)
-		}
-		resp.Body.Close()
-		for _, ck := range resp.Cookies() {
-			switch {
-			case ck.Name == auth.FlowCookie && ck.Value != "":
-				flow = ck
-			case ck.Name == auth.SessionCookie && ck.Value != "":
-				if loc := resp.Header.Get("Location"); loc != auth.DevicePath {
-					d.t.Fatalf("sign-in from /device returned to %q", loc)
-				}
-				return ck
-			}
-		}
-		if resp.StatusCode != http.StatusFound {
-			d.t.Fatalf("browser: GET %s: %s", next, resp.Status)
-		}
-		next = resp.Header.Get("Location")
-	}
-	d.t.Fatal("browser: no session")
-	return nil
+func (d *devHub) browser() *browsertest.Browser {
+	return browsertest.New(d.t, d.ts.Client().Transport)
 }
 
-// decide is the person at <base>/device: it reads the CSRF token from the
-// page, enters code and posts decision with Origin <base>.
-func (d *devHub) decide(session *http.Cookie, code, decision string) (int, string) {
+func (d *devHub) deviceBrowser(id oidctest.Identity) *browsertest.Browser {
 	d.t.Helper()
-	c := d.ts.Client()
-	req, _ := http.NewRequest("GET", d.ts.URL+auth.DevicePath, nil)
-	req.AddCookie(session)
-	resp, err := c.Do(req)
-	if err != nil {
-		d.t.Fatal(err)
+	b := d.browser()
+	d.signInAtDevice(b, id)
+	return b
+}
+
+func (d *devHub) signInAtDevice(b *browsertest.Browser, id oidctest.Identity) *browsertest.Page {
+	d.t.Helper()
+	d.iss.SignIn(id)
+	out := b.Open(d.ts.URL + auth.DevicePath)
+	if out.Status != http.StatusOK || out.Field("csrf") != "" {
+		d.t.Fatalf("AC2: /device signed out: %d\n%s", out.Status, out.Body)
 	}
-	page, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindSubmatch(page)
-	if m == nil {
-		d.t.Fatalf("GET /device: %s %s", resp.Status, page)
+	back := b.Follow(b.Click(out, "Sign in"))
+	if back.URL.String() != d.ts.URL+auth.DevicePath || back.Status != http.StatusOK || back.Field("csrf") == "" {
+		d.t.Fatalf("AC2: sign-in from /device ended at %s: %d\n%s\n%s", back.URL, back.Status, back.Body, d.logs.String())
 	}
-	form := url.Values{"csrf": {string(m[1])}, "user_code": {code}, "decision": {decision}}
-	req, _ = http.NewRequest("POST", d.ts.URL+auth.DevicePath, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", d.ts.URL)
-	req.AddCookie(session)
-	resp, err = c.Do(req)
-	if err != nil {
-		d.t.Fatal(err)
+	if b.Cookie(d.ts.URL, auth.SessionCookie) == nil {
+		d.t.Fatal("AC2: sign-in from /device left the browser with no session")
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode, string(body)
+	return back
+}
+
+func (d *devHub) decide(b *browsertest.Browser, code, decision string) (int, string) {
+	d.t.Helper()
+	confirm := b.Submit(b.Open(d.ts.URL+auth.DevicePath), auth.DevicePath, url.Values{"user_code": {code}})
+	if confirm.Status != http.StatusOK {
+		return confirm.Status, confirm.Body
+	}
+	done := b.Submit(confirm, auth.DevicePath, url.Values{"decision": {decision}})
+	return done.Status, done.Body
 }
 
 var userCodeLine = regexp.MustCompile(`^\s*([BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4})\s*$`)
@@ -115,6 +84,7 @@ func (d *devHub) deviceLogin(c *cli, dir string, decide func(code string), args 
 	if err := cmd.Start(); err != nil {
 		d.t.Fatal(err)
 	}
+	d.t.Cleanup(func() { _ = cmd.Process.Kill() })
 	codes, eof := make(chan string, 1), make(chan struct{})
 	go func() {
 		defer close(eof)
@@ -151,7 +121,7 @@ func entry(creds []hub.Credential, principal string) (hub.Credential, bool) {
 // Story sto_454b688c (login-05): a machine whose browser is elsewhere signs
 // in with satelle login URL --device, against satelle-server and the fixture
 // issuer, with a person approving at <base>/device in another browser.
-func TestDeviceLoginCLI(t *testing.T) {
+func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
 	config := testutil.TempDir(t)
@@ -181,15 +151,15 @@ func TestDeviceLoginCLI(t *testing.T) {
 		t.Fatalf("login as bob: %d %s%s", code, out, errOut)
 	}
 	bobEntry := credentials(t, config)[0]
-	bobS := d.deviceSession(signInBob)
+	bobB := d.deviceBrowser(signInBob)
 
 	// AC1, AC3: --device --as worker in a control checkout; bob (owner)
 	// approves at <base>/device; the CLI prints the host label, the page
 	// and the code, stores worker's device entry and joins as worker.
 	repo := controlCheckout(t, c)
 	code, out, errOut := d.deviceLogin(c, repo, func(code string) {
-		if status, body := d.decide(bobS, code, "approve"); status != 200 {
-			t.Errorf("AC3: approve: %d %s", status, body)
+		if status, body := d.decide(bobB, code, "approve"); status != 200 {
+			t.Fatalf("AC3: approve: %d %s", status, body)
 		}
 	}, "login", base, "--device", "--as", "worker", "--ca", d.ca)
 	if code != 0 || !strings.Contains(out, "Signed in to "+base+" as worker (device grant for "+host+")") {
@@ -231,7 +201,11 @@ func TestDeviceLoginCLI(t *testing.T) {
 	c.expect(0, repo, "story", "list")
 
 	// AC3: a second --device --as grok adds grok's entry; the others stay.
-	code, out, errOut = d.deviceLogin(c, outside, func(code string) { d.decide(bobS, code, "approve") },
+	code, out, errOut = d.deviceLogin(c, outside, func(code string) {
+		if status, body := d.decide(bobB, code, "approve"); status != 200 {
+			t.Fatalf("AC3: approve grok: %d %s", status, body)
+		}
+	},
 		"login", base, "--device", "--as", "grok", "--ca", d.ca)
 	if code != 0 || !strings.Contains(out, "as grok") {
 		t.Fatalf("AC3: device login as grok: %d %s%s", code, out, errOut)
@@ -251,7 +225,11 @@ func TestDeviceLoginCLI(t *testing.T) {
 	}
 
 	// AC5: a denial ends the CLI with access_denied and stores nothing.
-	code, out, errOut = d.deviceLogin(c, outside, func(code string) { d.decide(bobS, code, "deny") },
+	code, out, errOut = d.deviceLogin(c, outside, func(code string) {
+		if status, body := d.decide(bobB, code, "deny"); status != 200 {
+			t.Fatalf("AC5: deny: %d %s", status, body)
+		}
+	},
 		"login", base, "--device", "--as", "worker", "--ca", d.ca)
 	if code == 0 || !strings.Contains(errOut, "access_denied") {
 		t.Errorf("AC5: denied device login: %d %s%s", code, out, errOut)
@@ -262,19 +240,26 @@ func TestDeviceLoginCLI(t *testing.T) {
 
 	// AC4: carol, without role owner, may not approve worker.
 	writeBinding(t, data, signInCarol, "carol")
-	carolS := d.deviceSession(signInCarol)
+	carolB := d.deviceBrowser(signInCarol)
+	carolB.OmitsFetchMetadata = true
 	code, _, errOut = d.deviceLogin(c, outside, func(code string) {
-		if status, body := d.decide(carolS, code, "approve"); status != 403 {
+		if status, body := d.decide(carolB, code, "approve"); status != 403 {
 			t.Errorf("AC4: carol approving worker: %d %s", status, body)
 		}
-		d.decide(carolS, code, "deny")
+		if status, body := d.decide(carolB, code, "deny"); status != 200 {
+			t.Fatalf("AC4: carol denying worker: %d %s", status, body)
+		}
 	}, "login", base, "--device", "--as", "worker", "--ca", d.ca)
 	if code == 0 {
 		t.Errorf("AC4: refused approval signed the device in: %s", errOut)
 	}
 
 	// AC7: --device with no --as signs in carol's own principal.
-	code, out, errOut = d.deviceLogin(c, outside, func(code string) { d.decide(carolS, code, "approve") },
+	code, out, errOut = d.deviceLogin(c, outside, func(code string) {
+		if status, body := d.decide(carolB, code, "approve"); status != 200 {
+			t.Fatalf("AC7: carol's browser sends no Fetch Metadata, so her approval needs the Origin the page's Referrer-Policy keeps: %d %s", status, body)
+		}
+	},
 		"login", base, "--device", "--ca", d.ca)
 	if code != 0 || !strings.Contains(out, "Signed in to "+base+" as carol") || !strings.Contains(errOut, "as your own principal") {
 		t.Errorf("AC7: device login with no --as: %d %s%s", code, out, errOut)
@@ -304,4 +289,74 @@ func writeBinding(t *testing.T, data string, id oidctest.Identity, principal str
 	acct := auth.AccountKey("fixture", id.Subject)
 	b, _ := json.Marshal(auth.Binding{Account: acct, Principal: principal, Created: time.Now().UTC()})
 	writeFile(t, filepath.Join(data, "auth", "bindings", acct+".json"), string(b))
+}
+
+type noReferrerWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *noReferrerWriter) WriteHeader(status int) {
+	if !w.wrote {
+		w.wrote = true
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *noReferrerWriter) Write(b []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (d *devHub) userCode() string {
+	d.t.Helper()
+	resp, err := d.ts.Client().PostForm(d.ts.URL+auth.DeviceAuthorizationPath, url.Values{
+		"client_id": {"satelle-cli"}, "resource": {d.ts.URL + "/v1"}, "host": {"nuc"},
+	})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		UserCode string `json:"user_code"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK || out.UserCode == "" {
+		d.t.Fatalf("device authorization: %s %v", resp.Status, err)
+	}
+	return out.UserCode
+}
+
+func TestDeviceApprovalFailsWhenPagesSendNoReferrerAC4(t *testing.T) {
+	t.Parallel()
+	d := startDevHub(t)
+	served := *d.handler.Load()
+	var mutated http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served.ServeHTTP(&noReferrerWriter{ResponseWriter: w}, r)
+	})
+	d.handler.Store(&mutated)
+
+	modern := d.deviceBrowser(signInBob)
+	legacy := d.deviceBrowser(signInBob)
+	legacy.OmitsFetchMetadata = true
+	code := d.userCode()
+
+	page := modern.Open(d.ts.URL + auth.DevicePath)
+	if got := browsertest.ReferrerPolicy(page.Header); got != "no-referrer" {
+		t.Fatalf("AC4: the mutated server's /device sends Referrer-Policy %q", got)
+	}
+	confirm := modern.Submit(page, auth.DevicePath, url.Values{"user_code": {code}})
+	if got := confirm.Sent.Get("Origin"); got != "null" || confirm.Sent.Get("Sec-Fetch-Site") != "same-origin" {
+		t.Errorf("AC4: under no-referrer the browser posted Origin %q with Sec-Fetch-Site %q", got, confirm.Sent.Get("Sec-Fetch-Site"))
+	}
+	if status, body := d.decide(legacy, code, "approve"); status != http.StatusForbidden {
+		t.Errorf("AC4: under no-referrer the device test's approval still passed: %d %s", status, body)
+	}
+
+	d.handler.Store(&served)
+	if status, body := d.decide(legacy, code, "approve"); status != http.StatusOK || !strings.Contains(body, "Approved.") {
+		t.Errorf("AC4: with Referrer-Policy same-origin the approval failed: %d %s", status, body)
+	}
 }
