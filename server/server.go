@@ -69,6 +69,7 @@ type Config struct {
 	Factory        string
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	Version        string
+	Commit         string
 	LongPoll       time.Duration
 	Clients        *auth.ClientFetcher
 
@@ -496,8 +497,11 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim == nil {
 		pages.prime(logger)
 	}
+	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
+	web.SetBuild(build)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET "+InfoPath, serveInfo(build))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
@@ -519,7 +523,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
-	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: cmp.Or(cfg.Version, "dev"),
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
 		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore

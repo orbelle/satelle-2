@@ -1,0 +1,27 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/orbelle/satelle/v2/server/web"
+)
+
+const InfoPath = "/v1/info"
+
+type Info struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
+}
+
+func serveInfo(b web.Build) http.HandlerFunc {
+	body, _ := json.Marshal(Info{Name: web.ServerName, Version: b.Version, Commit: b.Commit})
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "application/json")
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(append(body, '\n'))
+	}
+}

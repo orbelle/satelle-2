@@ -25,7 +25,7 @@ func Nav(signedIn bool, active string) []assets.Link {
 }
 
 func layout(title string, signedIn bool, active string) assets.Layout {
-	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active), Styles: []string{ServerStyles}}
+	return assets.Layout{Title: title, Home: "/", Nav: Nav(signedIn, active), Build: CurrentBuild().Stamp(), Styles: []string{ServerStyles}}
 }
 
 type HomeView struct {
