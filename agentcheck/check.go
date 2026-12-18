@@ -60,15 +60,16 @@ type Use struct {
 
 // Usage is who does what in a policy.
 type Usage struct {
-	Roles map[string]Role
-	Uses  []Use
+	Roles    map[string]Role
+	Uses     []Use
+	Stations map[string]bool
 }
 
 // Inventory reads the roles and uses of every agent of p: a performer is
 // pinned or selected by a performed station (kernel.Process.Performers); a
 // reviewer is one the judge runner may launch (kernel.Process.ReviewerAgents).
 func Inventory(p kernel.Process) Usage {
-	u := Usage{Roles: map[string]Role{}}
+	u := Usage{Roles: map[string]Role{}, Stations: map[string]bool{}}
 	for name := range p.Agents {
 		u.Roles[name] = Role{}
 	}
@@ -85,6 +86,7 @@ func Inventory(p kernel.Process) Usage {
 					u.Roles[a] = r
 				}
 				u.Uses = append(u.Uses, Use{Name: wf + "/" + sn, Agents: agents})
+				u.Stations[wf+"/"+sn] = true
 			}
 			for _, gn := range st.Gates {
 				g := p.Gates[gn]
@@ -182,6 +184,7 @@ type Options struct {
 	RunProbe func(ctx context.Context, argv []string, timeout time.Duration) Outcome
 	Starts   map[string]StartSample
 	GOOS     string
+	Accepted func(key string) bool
 }
 
 // Expanded is a launch template expanded for one role.
@@ -295,6 +298,7 @@ func checkAgent(ctx context.Context, o Options, u Usage, name string) Report {
 		sample = &s
 	}
 	r.limits(a, cmp.Or(o.GOOS, runtime.GOOS), sample)
+	r.headlessPermission(o, a, u)
 	if !r.Used() {
 		r.Status = r.status()
 		return r
@@ -369,6 +373,20 @@ func CheckCLI(ctx context.Context, harness, program string, lookPath func(string
 			program, c.Path, h.Name, program, h.IdentityFlag, ident, h.Name, h.Install)
 	}
 	return c
+}
+
+func (r *Report) headlessPermission(o Options, a kernel.Agent, u Usage) {
+	d := kernel.HeadlessPermissionDiagnostic(r.Agent, a)
+	if d == nil || o.Accepted != nil && o.Accepted(d.Key()) {
+		return
+	}
+	for _, use := range u.Uses {
+		if !slices.Contains(use.Agents, r.Agent) || !u.Stations[use.Name] {
+			continue
+		}
+		r.Warnings = append(r.Warnings, fmt.Sprintf("station %s dispatches it: %s; repair: %s; or the owner accepts it: satelle advisory accept '%s' --why REASON",
+			use.Name, d.Message, d.Suggestion, d.Key()))
+	}
 }
 
 func (r Report) status() string {

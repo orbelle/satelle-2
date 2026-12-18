@@ -100,7 +100,7 @@ func TestCheckWithFakeCLIs(t *testing.T) {
 		t.Errorf("AC2: unregistered harness:\n%s", out)
 	}
 	// AC3: the expanded argv, with the applied revision's settings file.
-	if !strings.Contains(out, `performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--model" "opus" "--settings" "`+settings+`" "--permission-mode" "auto"]`) {
+	if !strings.Contains(out, `performer argv: ["claude" "-p" "Reply with exactly this line and nothing else: SATELLE-PROBE NONCE" "--model" "opus" "--permission-mode" "auto" "--settings" "`+settings+`"]`) {
 		t.Errorf("AC3: claude argv:\n%s", out)
 	}
 	// AC1: no model was called, nothing installed.

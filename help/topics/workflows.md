@@ -229,7 +229,7 @@ proofread = "vale docs/"
 [agents.writer]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
 probe = ["claude", "-p", "Answer ok."]   # run once its cooling passes; exit 0 returns to writer
@@ -242,7 +242,7 @@ cooldown = "30m"
 harness = "claude"
 family = "anthropic"
 spend = "paid"
-launch = ["claude-api", "-p", "{prompt}"]
+launch = ["claude-api", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.editor]
 harness = "agy"

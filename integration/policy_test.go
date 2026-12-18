@@ -65,7 +65,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 		t.Fatalf("policy not pinned to %s: %+v %v", sha, p, err)
 	}
 	plan := validate(0, "--plan")
-	for _, want := range []string{"delivery/code", "permission-mode=acceptEdits", `scope.write=["**"]`, `scope.deny=[".satelle/**"`, `commands=["test" "vet"]`, `gates=["scope:observe"]`} {
+	for _, want := range []string{"delivery/code", "permission-mode=auto", `scope.write=["**"]`, `scope.deny=[".satelle/**"`, `commands=["test" "vet"]`, `gates=["scope:observe"]`} {
 		if !strings.Contains(plan, want) {
 			t.Fatalf("missing %q: %s", want, plan)
 		}

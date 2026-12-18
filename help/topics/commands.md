@@ -49,7 +49,10 @@ Setup
                                                    its probe run once, as the driver runs it (exit 0 passes).
                                                    Exit 75 or SATELLE-WAIT is unavailable, not a fail. Exits 1 when an agent in use fails, naming the
                                                    stations and rosters it leaves without an agent; an unused
-                                                   agent never changes the exit
+                                                   agent never changes the exit. A station that dispatches a claude
+                                                   agent launched headless (-p) in a permission mode other than auto
+                                                   or bypassPermissions is a warning under the agent, until the owner
+                                                   accepts that advisory
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
@@ -76,7 +79,10 @@ Setup
                                                    (each member's members.local.toml entry, checkout, origin and
                                                    worktree root; uncommitted changes, main ahead of origin's);
                                                    agent (each agent a station or roster names: its launch program
-                                                   found, or missing with or without another installed agent);
+                                                   found, or missing with or without another installed agent; and
+                                                   each station that dispatches a claude agent launched headless
+                                                   (-p) in a permission mode other than auto or bypassPermissions
+                                                   warns, until the owner accepts that advisory);
                                                    program (each program gates.toml [needs] declares: found on PATH,
                                                    or a fail naming it and the gates that need it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
@@ -95,6 +101,7 @@ Setup
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or
                                                    fail; fix "" on a pass), and exits as the text form does
+    satelle factory doctor --agents [--json]       only the agent checks above, in the same form
     satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
                                                    factory, every step from what the repository declares; one line per
                                                    step, STEP: RESULT: DETAIL (done, already done, needs a person,

@@ -35,6 +35,9 @@ func doctorAgents(w io.Writer, repo, ledger string, pol *policy.Policy, s *facto
 	o := agentcheck.Options{Process: pol.Process, Revision: pol.Revision, Timeout: timeout,
 		Settings: filepath.Join(repo, ".satelle", "runtime", "harness", pol.Revision, "claude-settings.json"),
 		Starts:   startSamples(ctx, repo, &factory.Factory{Dir: ledger}, pol, s)}
+	if s != nil {
+		o.Accepted = s.IsAccepted
+	}
 	agentcheck.HostLimits(w)
 	o.ReviewSettings, o.ReviewSettingsErr = hook.ReviewSettings(pol, pol.Members["self"].Origin)
 	if live {
