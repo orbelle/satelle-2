@@ -102,7 +102,7 @@ test = "go test ./..."
 [agents.claude]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.grok]
 harness = "grok"
@@ -167,6 +167,12 @@ Errors stop apply. Advisories steer toward Jidoka and Kaikaku; the example above
 no-process-route (nothing may change .satelle/ through policy-validate and an apply station: add a kaikaku
 substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle help andon) and no-constitution
 (no .satelle/constitution.md telling agents what the repository is: satelle help constitution).
+
+A claude agent launched headless (-p) needs --permission-mode auto (or bypassPermissions): in acceptEdits, default,
+plan or no mode at all no one can approve a command, so its sessions cannot run git add, satelle commit or the
+station's checks. satelle validate reports that launch as the advisory headless-permission-mode, naming the agent and
+the mode, and satelle factory doctor --agents reports it against each station that dispatches the agent. The repair is
+the launch above: --permission-mode auto with --output-format stream-json --verbose and --settings {settings}.
 
 FIRST HOST OF A FACTORY WHOSE SUBSTRATE IS ALREADY TRACKED
 
