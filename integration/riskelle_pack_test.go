@@ -329,7 +329,7 @@ func TestRiskellePackAC6TheScoreScriptRunsRiskelleOnThePresentedRevision(t *test
 	run := func(path string) (string, int) {
 		cmd := exec.Command("sh", filepath.Join(root, "riskelle-score.sh"))
 		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "PATH="+path, "SATELLE_BASE="+base)
+		cmd.Env = commandEnv(t, "PATH="+path, "SATELLE_BASE="+base)
 		out, err := cmd.CombinedOutput()
 		code := 0
 		if exit, ok := err.(*exec.ExitError); ok {

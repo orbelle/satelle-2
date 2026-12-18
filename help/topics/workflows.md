@@ -113,6 +113,16 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
       velocity window and nothing is listed stale, there is no default.
+      [flow.limits] lead_time = "1d", [flow.limits.wait] code = "2h" and [flow.limits.rounds] code = 4 (the
+      factory's limits on one story: its lead time from leaving the workflow's start station, the waiting of its
+      current visit to a station, and its visits to a station; durations d, h or m, rounds a positive integer, each
+      station one a workflow declares, validate errors at the key otherwise; no key: no limit). When an open story
+      passes one, satelle serve records one flow.limit event naming the story, the limit, the measured value and
+      the limit's value, once per limit (once per visit for a wait); satelle tui lists them at the top of its
+      Activity view and satelle status --json under flow_limits. Waiting is the time a performer station holds
+      no agent's claim before the story is presented (a lapsed or released lease waits again), and the visit less
+      its gates' own ms elsewhere (checks run one after another, so their ms add; judges run together, so the
+      longest counts).
     [kaizen] skill = "kaizen-review", roster = "kaizen", repeat = 2, workflow = "delivery" (member = "self"
       optional): when a story reaches done the kernel records improvement.due, and satelle serve gives one agent of
       the roster, cold, only that story's own ledger record (its events, time per station, rework rounds and the

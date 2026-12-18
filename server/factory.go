@@ -204,9 +204,6 @@ func (p *factoryPages) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func roles(p kernel.Principal) string {
-	if len(p.Roles) == 0 {
-		return "-"
-	}
 	return strings.Join(p.Roles, ", ")
 }
 

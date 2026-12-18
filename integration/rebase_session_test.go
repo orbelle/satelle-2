@@ -21,7 +21,7 @@ import (
 // sees it gone). It returns its pid and a channel closed when it ended.
 func lingering(t *testing.T) (int, <-chan struct{}) {
 	t.Helper()
-	cmd := exec.Command("sleep", "300")
+	cmd := fixtureCommand(t, "sleep", "300")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -151,12 +151,15 @@ type reviewed struct{ agent, head, prompt string }
 // approvingLauncher stands in for the reviewers: it records what each
 // session was given and approves.
 type approvingLauncher struct {
+	env   []string
 	mu    sync.Mutex
 	calls []reviewed
 }
 
 func (l *approvingLauncher) Launch(_ context.Context, s judge.Session) ([]byte, int, error) {
-	head, err := exec.Command("git", "-C", s.Dir, "rev-parse", "HEAD").Output()
+	cmd := exec.Command("git", "-C", s.Dir, "rev-parse", "HEAD")
+	cmd.Env = l.env
+	head, err := cmd.Output()
 	if err != nil {
 		return nil, -1, err
 	}
@@ -204,7 +207,7 @@ approve = { kind = "approval", role = "reviewer", mode = "enforce" }
 		"author":   {Roles: []string{"developer"}},
 		"approver": {Roles: []string{"reviewer"}},
 	})
-	launcher := &approvingLauncher{}
+	launcher := &approvingLauncher{env: commandEnv(t)}
 	x.d.Judge = runnerJudge{f: x.f, control: x.repo, runner: judge.Runner{Launcher: launcher}}
 	id, from := x.codedWith("Add a reviewed feature", map[string]string{"feature.txt": "feature\n"}, "author", false, nil)
 	main := x.advanceMain("NEWS.md", "news\n")

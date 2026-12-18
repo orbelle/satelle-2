@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 
 func deadGroup(t *testing.T) int {
 	t.Helper()
-	cmd := exec.Command("true")
+	cmd := fixtureCommand(t, "true")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}

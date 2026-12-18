@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/orbelle/satelle/v2/hub"
@@ -20,6 +21,22 @@ import (
 
 // Version is stamped from satelle-server.version in .version.
 var Version = "dev"
+
+var Commit = ""
+
+func commit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
 
 const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-server version\n" +
 	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
@@ -74,7 +91,7 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 		return err
 	}
 	cfg := server.FromEnv(getenv)
-	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles, cfg.Version = *data, *tokenFiles, *importAuth, Version
+	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles, cfg.Version, cfg.Commit = *data, *tokenFiles, *importAuth, Version, commit()
 	cfg.Log = log.New(stderr, "", log.LstdFlags)
 	srv, err := server.New(cfg)
 	if err != nil {

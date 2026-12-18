@@ -53,7 +53,7 @@ func TestTUIPane(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, "tui")
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, slave, slave, slave
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = root, commandEnv(t, c.env...), slave, slave, slave
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTUIPane(t *testing.T) {
 	expect("", "Second")
 	expect("\x1b[B", "> "+id)
 	expect("\r", "story.new")
-	expect("\t", "No pending approvals")
+	expect("\t", "No pending requests")
 	expect("m", "hub ok  mine")
 	expect("q", "\x1b[?1049l")
 	if err := cmd.Wait(); err != nil {

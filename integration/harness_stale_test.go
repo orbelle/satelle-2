@@ -82,7 +82,7 @@ func TestAC5TrackedHarnessFilesAreByteIdenticalOnTwoHosts(t *testing.T) {
 		c.satelle(nil, "policy", "apply", "main")
 		c.satelle(nil, "install", "--harness", "claude", "--binary", pinned)
 		doctor := exec.Command(c.bin, "doctor")
-		doctor.Dir, doctor.Env = c.root, cleanEnv(gitEnv(filepath.Dir(c.root))...)
+		doctor.Dir, doctor.Env = c.root, commandEnv(t, gitEnv(filepath.Dir(c.root))...)
 		report, _ := doctor.CombinedOutput()
 		for _, stale := range []string{"stale or missing inline autoMode settings", "stale or missing manifest", "stale allow"} {
 			if strings.Contains(string(report), stale) {

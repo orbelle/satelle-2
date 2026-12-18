@@ -56,22 +56,18 @@ const storyInputs = `{{define "storyinputs"}}<input type="hidden" name="csrf" va
 <button type="submit" name="step" value="review">Review</button>
 {{end}}`
 
-var storyForm = assets.Page("story-revise", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: revise <a href="{{.Href}}">{{.ID}}</a></h1>
+var storyForm = page("story-revise", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: revise <a href="{{.Href}}">{{.ID}}</a></h1>
 {{if .Message}}<p role="alert">{{.Message}}</p>
 {{end}}{{if eq .Step "done"}}<p role="status">Revised <a href="{{.Href}}">{{.ID}}</a> to revision {{.Revision}}.</p>
-<table class="item">
+<div class="table-scroll"><table class="item">
 <tbody>
 <tr><th>Id</th><td><a href="{{.Href}}">{{.ID}}</a></td></tr>
 <tr><th>Revision</th><td>{{.Revision}}</td></tr>
 <tr><th>State</th><td>{{.State}}</td></tr>
 <tr><th>Inbox</th><td>{{or .Inbox "placed"}}</td></tr>
-<tr><th>Station</th><td>{{or .Station "-"}}</td></tr>
+<tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
 </tbody>
-</table>
+</table></div>
 {{if .Warning}}<p role="alert">Start gate: {{.Warning}}</p>
 {{end}}<h2>Shape findings</h2>
 {{if .Findings}}<ul class="findings">
@@ -79,16 +75,16 @@ var storyForm = assets.Page("story-revise", `{{template "head" .Layout}}
 {{end}}</ul>
 {{else}}<p>No shape findings.</p>
 {{end}}{{else if eq .Step "confirm"}}<p>Revise {{.ID}}? Nothing is recorded until you confirm.</p>
-<table class="item">
+<div class="table-scroll"><table class="item">
 <tbody>
-<tr><th>Title</th><td>{{.Title}}</td></tr>
+<tr><th>Title</th><td class="wrap">{{.Title}}</td></tr>
 <tr><th>Member</th><td>{{or .Member "self"}}</td></tr>
-<tr><th>Workflow</th><td>{{or .Workflow "-"}}</td></tr>
-<tr><th>Tags</th><td>{{or .Tags "-"}}</td></tr>
-<tr><th>Category</th><td>{{or .Category "-"}}</td></tr>
-<tr><th>Why</th><td>{{.Why}}</td></tr>
+<tr><th>Workflow</th><td>{{template "value" .Workflow}}</td></tr>
+<tr><th>Tags</th><td>{{template "value" .Tags}}</td></tr>
+<tr><th>Category</th><td>{{template "value" .Category}}</td></tr>
+<tr><th>Why</th><td class="wrap">{{.Why}}</td></tr>
 </tbody>
-</table>
+</table></div>
 {{template "rendered" .Body}}
 <form method="post" action="{{.Action}}">
 {{template "fields" .}}<button type="submit" name="step" value="apply">Record the revision</button>
@@ -96,11 +92,7 @@ var storyForm = assets.Page("story-revise", `{{template "head" .Layout}}
 </form>
 {{else}}<form method="post" action="{{.Action}}" class="story">
 {{template "storyinputs" .}}</form>
-{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-{{define "fields"}}<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{end}}{{define "fields"}}<input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="title" value="{{.Title}}">
 <input type="hidden" name="member" value="{{.Member}}">
 <input type="hidden" name="workflow" value="{{.Workflow}}">
@@ -118,7 +110,7 @@ func ReviseStory(w http.ResponseWriter, status int, v StoryForm) {
 	_ = storyForm.Execute(w, struct {
 		Layout assets.Layout
 		StoryForm
-	}{layout("Satelle: "+v.Slug+" revise "+v.ID, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" revise "+v.ID, true, ""), v})
 }
 
 type Option struct{ ID, Label, Consequence string }
@@ -133,25 +125,21 @@ type RequestForm struct {
 	Answer, Receipt, AnsweredBy, Message string
 }
 
-var requestForm = assets.Page("request", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main class="prose">
-<h1><a href="{{.Home}}">{{.Slug}}</a>: request {{.ID}}</h1>
+var requestForm = page("request", `<h1><a href="{{.Home}}">{{.Slug}}</a>: request {{.ID}}</h1>
 {{if .Message}}<p role="alert">{{.Message}}</p>
-{{end}}<table class="item">
+{{end}}<div class="table-scroll"><table class="item">
 <tbody>
 <tr><th>Request</th><td>{{.ID}}</td></tr>
-<tr><th>Item</th><td>{{if .ItemHref}}<a href="{{.ItemHref}}">{{.Item}}</a>{{else}}{{or .Item "-"}}{{end}}</td></tr>
-<tr><th>Policy</th><td>{{or .Policy "-"}}</td></tr>
+<tr><th>Item</th><td>{{if .ItemHref}}<a href="{{.ItemHref}}">{{.Item}}</a>{{else}}{{template "value" .Item}}{{end}}</td></tr>
+<tr><th>Policy</th><td>{{template "value" .Policy}}</td></tr>
 <tr><th>Mode</th><td>{{.Mode}}</td></tr>
 <tr><th>Role</th><td>{{.Role}}</td></tr>
-<tr><th>Question</th><td>{{.Question}}</td></tr>
-<tr><th>Why unsettled</th><td>{{or .Why "-"}}</td></tr>
+<tr><th>Question</th><td class="wrap">{{.Question}}</td></tr>
+<tr><th>Why unsettled</th><td class="wrap">{{template "value" .Why}}</td></tr>
 <tr><th>Status</th><td>{{.Status}}</td></tr>
 {{if .AnsweredBy}}<tr><th>Answer</th><td>{{.Answer}} by {{.AnsweredBy}}</td></tr>
 {{end}}</tbody>
-</table>
+</table></div>
 {{if .Options}}<h2>Options</h2>
 <ul class="options">
 {{range .Options}}<li><strong>{{.ID}}</strong>{{if .Label}} {{.Label}}{{end}}{{if .Consequence}}: {{.Consequence}}{{end}}</li>
@@ -171,11 +159,7 @@ var requestForm = assets.Page("request", `{{template "head" .Layout}}
 {{end}}{{if eq .Mode "person"}}<label>Receipt of the action taken <textarea name="receipt" rows="3" required>{{.Receipt}}</textarea></label>
 {{end}}<button type="submit" name="step" value="review">Review</button>
 </form>
-{{end}}</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-`)
+{{end}}`)
 
 func Request(w http.ResponseWriter, status int, v RequestForm) {
 	headers(w, assets.CSP+"; form-action 'self'")
@@ -183,5 +167,5 @@ func Request(w http.ResponseWriter, status int, v RequestForm) {
 	_ = requestForm.Execute(w, struct {
 		Layout assets.Layout
 		RequestForm
-	}{layout("Satelle: "+v.Slug+" request "+v.ID, true, ""), v})
+	}{layout(w, "Satelle: "+v.Slug+" request "+v.ID, true, ""), v})
 }

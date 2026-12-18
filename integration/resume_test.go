@@ -18,7 +18,7 @@ func TestAC1AC2AC6ResumeARebaseHoldOnceTheBranchMergesWithMain(t *testing.T) {
 	satelle := func(args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(bin, append([]string{"-dir", filepath.Join(x.repo, ".satelle", "runtime"), "-actor", "bob"}, args...)...)
-		cmd.Dir, cmd.Env = x.repo, cleanEnv()
+		cmd.Dir, cmd.Env = x.repo, commandEnv(t)
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -51,7 +51,7 @@ func TestAC1AC2AC6ResumeARebaseHoldOnceTheBranchMergesWithMain(t *testing.T) {
 	}
 	tree := filepath.Join(x.wt, id)
 	git(t, tree, "fetch", "-q", "origin", "main")
-	if out, err := exec.Command("git", "-C", tree, "merge", "-q", "origin/main").CombinedOutput(); err == nil {
+	if out, err := fixtureCommand(t, "git", "-C", tree, "merge", "-q", "origin/main").CombinedOutput(); err == nil {
 		t.Fatalf("the merge did not conflict: %s", out)
 	}
 	writeFile(t, filepath.Join(tree, "README.md"), "the story's app, after main's\n")

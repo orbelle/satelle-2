@@ -55,7 +55,11 @@ func TestAC1AC2ALocalLedgerIsProbedNotReadWhileIdleAndAChangeSignalsWithinTwoSec
 	}
 	view := factory.View(reader.Local)
 	loads := view.Loads()
-	changed := ledgerChanges(ctx, reader, 100*time.Millisecond)
+	changed, stopped := watchLedger(ctx, reader, 100*time.Millisecond)
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	quiet(t, changed, 1500*time.Millisecond, "a local ledger")
 	if again, err := reader.current(); err != nil || again != held || view.Loads() != loads {
 		t.Fatalf("AC1: an unchanged ledger was read again: %v, %d loads after %d", err, view.Loads(), loads)
@@ -98,7 +102,11 @@ func TestAC1AC2AJoinedReplicaIsProbedNotReadWhileIdleAndAHubChangeSignalsWithinT
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := ledgerChanges(ctx, reader, 100*time.Millisecond)
+	changed, stopped := watchLedger(ctx, reader, 100*time.Millisecond)
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	quiet(t, changed, 1500*time.Millisecond, "a joined replica")
 	if again, err := reader.current(); err != nil || again != held {
 		t.Fatalf("AC1: an unchanged replica was read again: %v", err)

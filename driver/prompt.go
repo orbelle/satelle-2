@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -45,9 +46,11 @@ type Brief struct {
 	// Findings are the failed obligations of the last return (rework).
 	Findings []Failure
 	// LogTail is the end of the previous session's log (resume).
-	LogTail     string
-	Interactive bool
-	Orphans     []Orphan
+	LogTail      string
+	Interactive  bool
+	Orphans      []Orphan
+	Round        int
+	LeaseSeconds int
 }
 
 type Orphan struct {
@@ -304,6 +307,10 @@ func (b Brief) Compose() (string, kernel.Start) {
 		line("- Task: %s, risk %s.", st.Task, cmp.Or(b.Risk, st.Risk, "low"))
 	}
 	line("- Worktree: %s on branch story/%s (only this branch is yours).", b.Worktree, it.ID)
+	if b.Round > 0 {
+		line("- Meter: station %s, round %d (the %s session at this station), lease %s, renewed while the session runs.", b.Station, b.Round, ordinal(b.Round), leaseLength(b.LeaseSeconds))
+		line("  \"$SATELLE_BIN\" lease check prints the time elapsed, the lease time left and the round.")
+	}
 	if len(st.Scope.Write) > 0 {
 		line("- Scope: you may write %s.", strings.Join(quote(st.Scope.Write), ", "))
 	}
@@ -394,6 +401,24 @@ func (b Brief) Compose() (string, kernel.Start) {
 	out := w.String()
 	start.Finish(len(out))
 	return out, start
+}
+
+func ordinal(n int) string {
+	suffix := "th"
+	switch {
+	case n%100 >= 11 && n%100 <= 13:
+	case n%10 == 1:
+		suffix = "st"
+	case n%10 == 2:
+		suffix = "nd"
+	case n%10 == 3:
+		suffix = "rd"
+	}
+	return fmt.Sprintf("%d%s", n, suffix)
+}
+
+func leaseLength(seconds int) string {
+	return (time.Duration(cmp.Or(seconds, factory.LeaseSeconds)) * time.Second).String()
 }
 
 func quote(globs []string) []string {

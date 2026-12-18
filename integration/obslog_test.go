@@ -21,7 +21,7 @@ func (c *claudeRepo) satelleCode(args ...string) (int, string) {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir = c.root
-	cmd.Env = cleanEnv(gitEnv(filepath.Dir(c.root))...)
+	cmd.Env = commandEnv(c.t, gitEnv(filepath.Dir(c.root))...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	switch {

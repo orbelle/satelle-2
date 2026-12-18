@@ -315,6 +315,20 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   period `10s`. `/healthz` checks process liveness only; verify ledger
   continuity with an authenticated `satelle sync` and `satelle status --json`.
 
+### Build information
+
+- **Path:** `GET /v1/info`
+- **Response:** unauthenticated HTTP `200 OK` with JSON
+  `{"name":"satelle-server","version":"2.2.107","commit":"<full SHA>"}`. A
+  build without a version answers `"version":"dev"`, and `commit` is left out
+  when the build does not know it.
+- **Footer:** every server page's footer shows the same build, as
+  `satelle-server 2.2.107 d542f57` (the commit's first seven characters).
+- **Stamps:** `satelle-server.Dockerfile` stamps `satelle-server.version` from
+  `.version` and the commit from the `COMMIT` build argument
+  (`docker build --build-arg COMMIT=<sha>`); a `go build` inside the
+  repository falls back to the commit Go records.
+
 ### Volume mount and persistence
 
 - **Mount path:** `/data`, encrypted durable POSIX filesystem supporting

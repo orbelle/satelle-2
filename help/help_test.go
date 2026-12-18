@@ -693,7 +693,7 @@ func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
 	}
 	topics := map[string][]string{
 		"workflows": {"[kaizen]", "improvement.due", "improvement.finding", "improvement.dropped", "improvement.merged", "improvement.deferred", "stale_age", "window"},
-		"commands":  {"satelle flow [--json] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
+		"commands":  {"satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
 		"stories":   {"origin = \"improvement\"", "never refuse anything"},
 	}
 	for name, wants := range topics {

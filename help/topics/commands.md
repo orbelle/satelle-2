@@ -506,6 +506,9 @@ Agent commands (run in a story worktree; they act on its lease)
     satelle context                                print the station context again, as the driven prompt carries it:
                                                    the constitution (the factory's, then the story's member's), the
                                                    principles, the skill, the story, the station and how to finish
+    satelle lease check [--json]                   the session's meter: its lease (holder, epoch, until, live), the
+                                                   station and round (the Nth session launched at the station), the
+                                                   time elapsed since the session launched and the lease time left
     satelle commit -m MESSAGE                      commit the staged paths; paths outside the station scope are
                                                    recorded as would_refuse (observe) or refused (enforce)
     satelle push                                   push the story branch, and only it, from the recorded tip; a remote
@@ -517,7 +520,9 @@ Agent commands (run in a story worktree; they act on its lease)
                                                    Linking an item with no live lease needs a person who holds
                                                    the request policy's role. When SATELLE_ITEM is set, --item
                                                    must equal it. A decision, approval or person action is forwarded
-                                                   unscreened; a delegated policy is settled without the operator
+                                                   unscreened; a delegated policy is settled without the operator.
+                                                   act (an action's, or a decision option's) is one person's act as
+                                                   the words after satelle; ask refuses any other (help andon)
     satelle fault ITEM --gate G [--finding ID]... [--cause C] [--evidence E]
                                                    record a classified fault. The same signature, repeated, opens
                                                    one correction story. Unclassified findings do not count
@@ -526,7 +531,8 @@ Operator
                                                    observation ID in the hub's observation log (person or screener)
     satelle answer REQ ANSWER [--receipt R]       the OS user's person principal answers a forwarded request
                                                    from an interactive terminal; -actor cannot pose as someone
-                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt
+                                                   else. Refused when SATELLE_ITEM is set. A person action needs --receipt,
+                                                   as does an answer whose act the request carries (satelle tui runs it)
 Read
     satelle status                                 the human monitor frame (same as satelle tui --once); lists
                                                    active and held release candidates below the stories. A primary
@@ -549,7 +555,11 @@ Read
                                                    release candidate also its stories with approved revisions,
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
-                                                   the blob is on this machine). An unknown ITEM exits 1
+                                                   the blob is on this machine); sessions: each driver-launched
+                                                   session with its station, epoch, agent, duration, and the input,
+                                                   output and cached tokens and cost its harness reported (claude
+                                                   stream-json; none recorded for a harness that reports none), with
+                                                   a total per station and for the story. An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
                                                    running, latest, releases_behind, latest_why, member, main,
                                                    ahead, state current|behind|unknown, why); flow:
@@ -558,14 +568,27 @@ Read
                                                    window (done and raised per day, median raise to done) with
                                                    complexity per done story (rework rounds, stations revisited,
                                                    files and lines), stale items past [flow] stale_age with their
-                                                   recovery, and the substrate bytes every session receives
-    satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
+                                                   recovery, and the substrate bytes every session receives;
+                                                   each story's sessions and usage totals as satelle show lists them
+    satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]
+                                                   the orchestrator's live flow report: open work, velocity, and
                                                    per station the items waiting and the oldest wait, median dwell
                                                    and visits over [flow] window (all time without one) and returns
                                                    to rework by the gate that caused them; for each host slot its
                                                    holder and every waiter with how long it has waited. --since
                                                    (a time such as 2026-12-17 or RFC 3339, or an applied policy
-                                                   revision) shows each measure before and after that point
+                                                   revision) shows each measure before and after that point.
+                                                   Over --window (default 7d; d, h or m), from the ledger: per
+                                                   station the median, p90 and total minutes of waiting and of
+                                                   work (a performer station: waiting for a slot, then agent; a
+                                                   gate station: waiting for the gate, then the gate's own ms; a
+                                                   review station: waiting for review, then review), the done
+                                                   stories' lead time and rounds, the ten longest lead times with
+                                                   minutes per phase (slot_wait, agent, gate_wait, gate, review,
+                                                   candidate_wait, train, wait) and rounds, and the returns to a
+                                                   performer station by gate and finding id with counts; --json
+                                                   gives the same figures under phases. satelle tui shows them in
+                                                   its Flow view (Tab), over the last 7d
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]
@@ -595,7 +618,7 @@ Read
                                                    one priority.clear event (or story.tag); the order falls back
     satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
                                                    open stories carry it
-    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
+    satelle tui [--once] [--json] [--all|--mine]   Activity (with release candidates) and Requests,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
                                                    --json streams changes; remote: --hub URL [--token-file PATH]
@@ -604,8 +627,13 @@ Read
                                                    progress, held items with their reason, waiting
                                                    approvals and the next 5 queued stories; parked,
                                                    done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Approvals lists
-                                                   forwarded requests; answer them with satelle answer.
+                                                   them with satelle story list). Requests lists
+                                                   forwarded requests with question and evidence; the
+                                                   selected one shows its act. a approves (running the
+                                                   act as the OS user's person, recorded with the
+                                                   answer), d denies, o steps a decision's options;
+                                                   refused in an agent session, without a terminal and
+                                                   on a --hub read (help andon).
                                                    Activity is a table (Story, Progress, Station, State,
                                                    r/rej rounds and rejections, ! would-refuse, Who/Wait,
                                                    Title) whose columns line up, a cut field ending in ~;
