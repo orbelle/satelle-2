@@ -26,6 +26,9 @@ func storyAtUnit(t *testing.T) (*factory.Factory, string, factory.PolicySource) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	it, err := f.Claim("dev", factory.Claim{Item: id})
 	if err != nil {

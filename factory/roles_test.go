@@ -51,7 +51,7 @@ func newOrchestration(t *testing.T) *orchestration {
 
 func (x *orchestration) raise(actor, title, workflow string) string {
 	x.t.Helper()
-	r, err := x.f.NewStory(actor, StoryFile{Title: title, Workflow: workflow, Body: "## Intent\n" + title + "\n"})
+	r, err := raiseConfirmed(x.f, actor, StoryFile{Title: title, Workflow: workflow, Body: "## Intent\n" + title + "\n"})
 	if err != nil {
 		x.t.Fatal(err)
 	}

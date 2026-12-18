@@ -10,7 +10,7 @@ import (
 // already placed unless it adopts it; a ledger already driven is adopted.
 func TestParkUnparkAndFirstEnable(t *testing.T) {
 	f, _ := trainLedger(t)
-	r, err := f.NewStory("bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestParkUnparkAndFirstEnable(t *testing.T) {
 	}
 
 	// A not-built hold is recorded once and a person releases it.
-	r, _ = f.NewStory("bob", StoryFile{Title: "not built", Body: "## Intent\nnb\n"})
+	r, _ = raiseConfirmed(f, "bob", StoryFile{Title: "not built", Body: "## Intent\nnb\n"})
 	if wrote, err := f.DriverHold(r.ID, "code", "the x action is not built yet"); !wrote || err != nil {
 		t.Fatalf("hold: %v %v", wrote, err)
 	}
@@ -69,7 +69,7 @@ func TestParkUnparkAndFirstEnable(t *testing.T) {
 
 	// A launch hold is recorded once, released once by the driver and
 	// again by a person.
-	r, _ = f.NewStory("bob", StoryFile{Title: "unlaunchable", Body: "## Intent\nul\n"})
+	r, _ = raiseConfirmed(f, "bob", StoryFile{Title: "unlaunchable", Body: "## Intent\nul\n"})
 	detail := map[string]any{"agents": []string{"gemini"}, "depends": "policy x"}
 	if wrote, err := f.LaunchHold(r.ID, "code", "argument list too long", detail); !wrote || err != nil {
 		t.Fatalf("launch hold: %v %v", wrote, err)
@@ -96,7 +96,7 @@ func TestParkUnparkAndFirstEnable(t *testing.T) {
 
 	// A ledger already driven is adopted as it is.
 	g, _ := trainLedger(t)
-	r, _ = g.NewStory("bob", StoryFile{Title: "driven", Body: "## Intent\nd\n"})
+	r, _ = raiseConfirmed(g, "bob", StoryFile{Title: "driven", Body: "## Intent\nd\n"})
 	if _, err := g.DriverWait(r.ID, "code", "no agent"); err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ As an operator, I want %s.
 ## Acceptance criteria
 1. Given a leased story, when I run status, then the holder is shown.
 `, title, title, body))
-	return strings.TrimSpace(x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
+	return x.c.confirm(x.repo, x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
 }
 
 func (x *driverFixture) editAgents(t *testing.T, msg string, edits ...string) {

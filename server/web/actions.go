@@ -66,7 +66,7 @@ var storyForm = assets.Page("story-new", `{{template "head" .Layout}}
 <main class="prose">
 <h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.Stories}}">stories</a>: {{if .Revise}}revise <a href="{{.Href}}">{{.ID}}</a>{{else}}new story{{end}}</h1>
 {{if .Message}}<p role="alert">{{.Message}}</p>
-{{end}}{{if eq .Step "done"}}<p role="status">{{if .Revise}}Revised <a href="{{.Href}}">{{.ID}}</a> to revision {{.Revision}}.{{else}}Raised <a href="{{.Href}}">{{.ID}}</a>.{{end}}</p>
+{{end}}{{if eq .Step "done"}}<p role="status">{{if .Revise}}Revised <a href="{{.Href}}">{{.ID}}</a> to revision {{.Revision}}.{{else}}Raised <a href="{{.Href}}">{{.ID}}</a>. Raising never queues a story: it waits unconfirmed in the inbox until a principal with role orchestrator, operator or owner confirms it.{{end}}</p>
 <table class="item">
 <tbody>
 <tr><th>Id</th><td><a href="{{.Href}}">{{.ID}}</a></td></tr>

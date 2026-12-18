@@ -70,6 +70,8 @@ func TestTwoMachines(t *testing.T) {
 	}
 	r, err := a.NewStory("bob", st)
 	check(t, err)
+	_, err = a.ConfirmStory("bob", r.ID)
+	check(t, err)
 	check(t, b.Sync(t.Context(), false))
 	state, err := b.Snapshot()
 	check(t, err)

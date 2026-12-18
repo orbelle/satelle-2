@@ -20,7 +20,7 @@ func TestTUIPane(t *testing.T) {
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	c.expect(0, root, "init")
-	c.run(root, true, "+++\ntitle='First'\n+++\n", "story", "new", "-")
+	c.confirm(root, c.run(root, true, "+++\ntitle='First'\n+++\n", "story", "new", "-"))
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Skipf("no pseudo-terminal: %v", err)
@@ -86,7 +86,7 @@ func TestTUIPane(t *testing.T) {
 		}
 	}
 	expect("", "First")
-	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='Second'\n+++\n", "story", "new", "-"))
+	id := c.confirm(root, c.run(root, true, "+++\ntitle='Second'\n+++\n", "story", "new", "-"))
 	expect("", "Second")
 	expect("\x1b[B", "> "+id)
 	expect("\r", "story.new")

@@ -28,6 +28,9 @@ func TestAC4AQueueWaitingStoryNamesItsResourceAndBusySlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)

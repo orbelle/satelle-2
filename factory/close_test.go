@@ -31,7 +31,7 @@ func closeFixture(t *testing.T) *Factory {
 
 func raiseStory(t *testing.T, f *Factory, title string) string {
 	t.Helper()
-	r, err := f.NewStory("bob", StoryFile{Title: title, Body: "## Intent\n" + title + "\n"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: title, Body: "## Intent\n" + title + "\n"})
 	if err != nil {
 		t.Fatal(err)
 	}

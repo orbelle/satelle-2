@@ -40,7 +40,7 @@ func rebaseLedger(t *testing.T, gated bool, base, from string) (*Factory, string
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "update me"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "update me"})
 	if err != nil {
 		t.Fatal(err)
 	}

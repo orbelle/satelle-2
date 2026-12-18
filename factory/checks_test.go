@@ -18,7 +18,7 @@ func TestCheckCommitRevalidatesInputsAndBoundsWait(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "one"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestCheckCommitRevalidatesInputsAndBoundsWait(t *testing.T) {
 	before = snapshot()
 	results[0].Policy = revB
 	results[0].Result, results[0].Cause = "wait", "busy"
-	if _, err := f.NewStory("bob", StoryFile{Title: "unrelated"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "unrelated"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RecordChecks(before, story.ID, results); err != nil {
@@ -84,7 +84,7 @@ func TestMixedWaitRefusesOnlyOnCompletion(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "one"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestApprovalRecordsRevisionAndApprover(t *testing.T) {
 
 	setupAtApproval := func(title string) (string, *State, Presentation) {
 		t.Helper()
-		story, err := f.NewStory("bob", StoryFile{Title: title})
+		story, err := raiseConfirmed(f, "bob", StoryFile{Title: title})
 		if err != nil {
 			t.Fatal(err)
 		}

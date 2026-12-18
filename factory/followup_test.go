@@ -49,7 +49,7 @@ func followUpLedger(t *testing.T) *Factory {
 func atReview(t *testing.T, f *Factory, id, workflow, rev string) (string, Presentation) {
 	t.Helper()
 	if id == "" {
-		r, err := f.NewStory("bob", StoryFile{Title: "reviewed " + rev[:4], Workflow: workflow})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: "reviewed " + rev[:4], Workflow: workflow})
 		if err != nil {
 			t.Fatal(err)
 		}

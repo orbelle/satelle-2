@@ -67,7 +67,7 @@ func TestStoryConfirmAC5TheWebButtonAndConfirmStoryRecordTheCommandsEvent(t *tes
 	_, body := e.get(itemPath(web), nil, carolS.session)
 	page := html.UnescapeString(body)
 	if !strings.Contains(page, "<tr><th>Inbox state</th><td>unconfirmed</td></tr>") || !strings.Contains(page, "<tr><th>Raised by</th><td>scout at ") ||
-		strings.Contains(page, `action="`+confirmPath(web)+`"`) || !strings.Contains(page, "Confirming this story needs a person with role operator or orchestrator.") {
+		strings.Contains(page, `action="`+confirmPath(web)+`"`) || !strings.Contains(page, "Confirming this story needs a person with role orchestrator, operator or owner.") {
 		t.Fatalf("AC5: carol's view of the unconfirmed story:\n%s", mainOf(page))
 	}
 	if status, out := carolS.send(confirmPath(web), "", nil); status != 409 || !strings.Contains(out, "lacks role operator or orchestrator") {

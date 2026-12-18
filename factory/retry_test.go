@@ -79,7 +79,7 @@ func lastOp(t *testing.T, f *Factory, op string) Event {
 // same, the answer is what the retry found, not what the aborted attempt did.
 func TestStaleRetryEnableDriverStartsOver(t *testing.T) {
 	f, _ := trainLedger(t)
-	r, err := f.NewStory("bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestStaleRetryEnableDriverStartsOver(t *testing.T) {
 	// The other writer enables the driver first: the retry changes nothing
 	// and parked nothing.
 	f, _ = trainLedger(t)
-	if _, err := f.NewStory("bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "placed early", Body: "## Intent\nearly\n"}); err != nil {
 		t.Fatal(err)
 	}
 	g, _ = racing(f, onCommits(func(other *Factory, _ int) error {
@@ -111,11 +111,11 @@ func TestStaleRetryEnableDriverStartsOver(t *testing.T) {
 // AC3: applyPolicy's report holds each placement once after a retry.
 func TestStaleRetryApplyPolicyReportsOnce(t *testing.T) {
 	f := ownedLedger(t)
-	waiting, err := f.NewStory("bob", StoryFile{Title: "unplaced docs", Member: "satelle-2", Category: "docs"})
+	waiting, err := raiseConfirmed(f, "bob", StoryFile{Title: "unplaced docs", Member: "satelle-2", Category: "docs"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost, err := f.NewStory("bob", StoryFile{Title: "unplaced", Member: "nobody"})
+	lost, err := raiseConfirmed(f, "bob", StoryFile{Title: "unplaced", Member: "nobody"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestStaleRetryRecordFaultReportsOnlyCommittedCorrection(t *testing.T) {
 	}
 	var ids []string
 	for _, title := range []string{"a", "b", "c"} {
-		r, err := f.NewStory("bob", StoryFile{Title: title})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: title})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -40,6 +40,13 @@ func (c *cli) expect(code int, dir string, args ...string) string {
 	return out + errOut
 }
 
+func (c *cli) confirm(dir, raised string, global ...string) string {
+	c.t.Helper()
+	id := firstLine(strings.TrimSpace(raised))
+	c.expect(0, dir, append(global, "story", "confirm", id)...)
+	return id
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -96,7 +103,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	// A story file is raised once, and gets its ID written back.
 	boot := filepath.Join(repo, "stories", "s01.md")
 	writeFile(t, boot, "+++\ntitle = \"S01 ledger\"\norigin = \"bootstrap\"\n+++\n## Intent\nA ledger.\n")
-	first := strings.TrimSpace(c.expect(0, repo, "story", "new", boot))
+	first := c.confirm(repo, c.expect(0, repo, "story", "new", boot))
 	data, _ := os.ReadFile(boot)
 	if !strings.HasPrefix(string(data), "+++\nid = \""+first+"\"\ntitle") {
 		t.Fatalf("id not written back: %s", data)
@@ -109,7 +116,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	c.expect(2, repo, "story", "new", copyOf)
 	landed := filepath.Join(repo, "stories", "s00.md")
 	writeFile(t, landed, "+++\ntitle = \"S00 spec\"\norigin = \"bootstrap\"\nstate = \"done\"\nrevision = \"be412ae\"\n+++\n")
-	done := strings.TrimSpace(c.expect(0, repo, "story", "new", landed))
+	done := firstLine(c.expect(0, repo, "story", "new", landed))
 	if out := c.expect(1, repo, "story"); !strings.Contains(out, "## Acceptance") || !strings.Contains(out, "usage: satelle story new") {
 		t.Fatalf("story usage: %s", out)
 	}
@@ -140,8 +147,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 		t.Fatal("re-apply changed something")
 	}
 
-	// story new now places at once; an agent with intake may raise.
-	second := strings.TrimSpace(c.expect(0, repo, "-actor", "claude", "story", "new", writeTemp(t, "+++\ntitle = \"After apply\"\n+++\n")))
+	second := c.confirm(repo, c.expect(0, repo, "-actor", "claude", "story", "new", writeTemp(t, "+++\ntitle = \"After apply\"\n+++\n")))
 	c.expect(0, repo, "story", "done", first, "--revision", "0b9cc07")
 	var fr frame.Frame
 	if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil {
@@ -192,7 +198,7 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 			ops = append(ops, e.Operation+":"+e.ActorKind)
 		}
 	}
-	if got := strings.Join(ops, ","); got != "story.done:person,policy.apply:person,item.place:person,item.place:agent,story.done:person,policy.apply:person" {
+	if got := strings.Join(ops, ","); got != "story.done:person,policy.apply:person,item.place:person,item.place:person,story.done:person,policy.apply:person" {
 		t.Fatalf("events: %s", got)
 	}
 }
@@ -213,7 +219,7 @@ func appliedRepo(t *testing.T, c *cli) (repo, project, story string) {
 	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nscope = { kind = \"check\", builtin = \"scope\" }\nunit = { kind = \"check\", command = \"test\" }\n")
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), deliveryPolicy)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
-	story = strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"waiting\"\n+++\n")))
+	story = c.confirm(repo, c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"waiting\"\n+++\n")))
 	return repo, project, story
 }
 
@@ -305,7 +311,7 @@ func TestAppliedPolicyIgnoresTheWorkingTree(t *testing.T) {
 		"malformed": "name = [\n",
 	} {
 		writeFile(t, settings, content)
-		id := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"docs "+name+"\"\nmember = \"docs\"\n+++\n")))
+		id := firstLine(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"docs "+name+"\"\nmember = \"docs\"\n+++\n")))
 		c.expect(2, repo, "story", "new", writeTemp(t, "+++\ntitle = \"ghost "+name+"\"\nmember = \"ghost\"\n+++\n"))
 		var fr frame.Frame
 		if err := json.Unmarshal([]byte(c.expect(0, repo, "status", "--json")), &fr); err != nil {
@@ -331,7 +337,7 @@ func TestStorySourceIsRepositoryRelativeWithRelativeDir(t *testing.T) {
 		c.expect(0, repo, "init")
 		story := filepath.Join(repo, "stories", "a.md")
 		writeFile(t, story, "+++\ntitle = \"first\"\n+++\n")
-		id := strings.TrimSpace(c.expect(0, repo, order[0]...))
+		id := firstLine(c.expect(0, repo, order[0]...))
 		runtime := filepath.Join(repo, ".satelle", "runtime")
 		s, err := factory.ReadSnapshot(runtime)
 		if err != nil || s.Items[id] == nil || s.Items[id].Source != "stories/a.md" {

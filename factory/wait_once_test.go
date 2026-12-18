@@ -22,7 +22,7 @@ func waitStory(t *testing.T) (*Factory, string, *time.Duration) {
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "one"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestRecordReviewsRecordsAnUnchangedWaitOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	base, rev := strings.Repeat("1", 40), strings.Repeat("2", 40)
-	story, err := f.NewStory("bob", StoryFile{Title: "reviewed"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "reviewed"})
 	if err != nil {
 		t.Fatal(err)
 	}

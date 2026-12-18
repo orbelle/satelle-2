@@ -45,7 +45,7 @@ func TestWeakeningFindingsNeedASecondApproval(t *testing.T) {
 	// at the review station with its presentation.
 	atReview := func(title string, findings []Finding) (string, Presentation) {
 		t.Helper()
-		story, err := f.NewStory("bob", StoryFile{Title: title})
+		story, err := raiseConfirmed(f, "bob", StoryFile{Title: title})
 		if err != nil {
 			t.Fatal(err)
 		}

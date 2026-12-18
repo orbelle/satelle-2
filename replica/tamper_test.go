@@ -145,6 +145,8 @@ func TestAC1TamperedReplicaChangesNothingAtTheHubAndIsQuarantined(t *testing.T) 
 		s := join(t, f, srv.URL, "bob")
 		res, err := s.NewStory("bob", factory.StoryFile{Title: "forged approval", Body: "## Intent\nMove nowhere"})
 		check(t, err)
+		_, err = s.ConfirmStory("bob", res.ID)
+		check(t, err)
 		before, err := f.Snapshot()
 		check(t, err)
 		head, station := hub.At(before), before.Items[res.ID].Station

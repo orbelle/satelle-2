@@ -41,6 +41,8 @@ func TestTUIReadsStatusFrame(t *testing.T) {
 	c.run(root, true, "+++\ntitle='Landed'\norigin='bootstrap'\nstate='done'\nrevision='abc1234'\n+++\n", "story", "new", "-")
 	c.expect(0, root, "principal", "add", "other", "--kind", "agent", "--roles", "intake,operator")
 	other := strings.TrimSpace(c.run(root, true, "+++\ntitle='Second'\n+++\n", "-actor", "other", "story", "new", "-"))
+	c.confirm(root, id)
+	c.confirm(root, other)
 	writeFile(t, filepath.Join(project, "satelle.toml"), "name='applied'\n[members.self]\n")
 	writeFile(t, filepath.Join(project, "workflows", "demo.toml"), `name="demo"
 kind="story"
@@ -138,7 +140,7 @@ done={terminal=true}
 	c.expect(0, root, "policy", "apply", commit(t, root, "workflow"))
 	var ids []string
 	for i := range 9 {
-		ids = append(ids, strings.TrimSpace(c.run(root, true, fmt.Sprintf("+++\ntitle='Story %d'\n+++\n", i), "story", "new", "-")))
+		ids = append(ids, c.confirm(root, c.run(root, true, fmt.Sprintf("+++\ntitle='Story %d'\n+++\n", i), "story", "new", "-")))
 	}
 	c.expect(0, root, "park", ids[0], "--why", "waiting on the vendor API")
 	c.expect(0, root, "park", ids[1])

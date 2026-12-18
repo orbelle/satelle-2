@@ -43,7 +43,7 @@ func appliedLedgerIn(t *testing.T, store string) (*Factory, string) {
 	if _, err := f.ApplyPolicy("bob", "", source(process(storyFlow("delivery", "sto")), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("bob", StoryFile{Title: "s"})
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}

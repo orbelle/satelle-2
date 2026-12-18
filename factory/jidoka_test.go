@@ -27,11 +27,11 @@ func TestRepeatFaultOpensOneCorrection(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(jidokaPolicy(), revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	a, err := f.NewStory("bob", StoryFile{Title: "first"})
+	a, err := raiseConfirmed(f, "bob", StoryFile{Title: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := f.NewStory("bob", StoryFile{Title: "second"})
+	b, err := raiseConfirmed(f, "bob", StoryFile{Title: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestRejectionWithinRoundsIsNotAFault(t *testing.T) {
 	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
 		t.Fatal(err)
 	}
-	story, err := f.NewStory("bob", StoryFile{Title: "rework"})
+	story, err := raiseConfirmed(f, "bob", StoryFile{Title: "rework"})
 	if err != nil {
 		t.Fatal(err)
 	}

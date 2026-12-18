@@ -43,6 +43,9 @@ func TestDriverStartsNoImported1xStoryAC4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", native.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.EnableDriver(true); err != nil {
 		t.Fatal(err)
 	}

@@ -72,8 +72,12 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	e, data := inboxEnv(t)
 	bobS := actor{e, e.session(bob)}
 	id, raised := bobS.raise(storyForm("Returned story", "satelle-2", missingCriteria()))
-	if it := snapshot(t, data).Items[id]; it.InboxState() != factory.InboxReturned || !strings.Contains(raised, "<tr><th>Inbox</th><td>returned</td></tr>") {
-		t.Fatalf("AC1: the story is not returned to the inbox: %+v\n%s", it, raised)
+	if !strings.Contains(raised, "<tr><th>Inbox</th><td>unconfirmed</td></tr>") {
+		t.Fatalf("AC1: the raised story does not wait unconfirmed:\n%s", raised)
+	}
+	bobS.confirm(id)
+	if it := snapshot(t, data).Items[id]; it.InboxState() != factory.InboxReturned {
+		t.Fatalf("AC1: the story is not returned to the inbox: %+v", it)
 	}
 	resp, body := e.get(itemPath(id), nil, bobS.session)
 	page := html.UnescapeString(body)
@@ -101,6 +105,7 @@ func TestItemPageShowsTheInboxHistoryAndAFilledReviseFormAC1(t *testing.T) {
 	form := storyForm("Parked story", "satelle-2", goodSections())
 	form.Set("park", "on")
 	parked, _ := bobS.raise(form)
+	bobS.confirm(parked)
 	_, body = e.get(itemPath(parked), nil, bobS.session)
 	if page := html.UnescapeString(body); !strings.Contains(page, "<tr><th>Inbox state</th><td>parked</td></tr>") || !strings.Contains(page, "parked at submission by bob") ||
 		!strings.Contains(page, `name="section:Acceptance criteria" rows="8" placeholder="1. Given ..., when ..., then ...">`+goodCriteria+`</textarea>`) {
@@ -129,6 +134,7 @@ func TestReviseFromTheWebAfterConfirmationAC2(t *testing.T) {
 	e, data := inboxEnv(t)
 	bobS := actor{e, e.session(bob)}
 	id, _ := bobS.raise(storyForm("Fix me", "satelle-2", missingCriteria()))
+	bobS.confirm(id)
 	before := snapshot(t, data).Sequence
 
 	form := reviseForm("Fixed", goodSections(), "")
@@ -173,6 +179,7 @@ func TestReviseFromTheWebAfterConfirmationAC2(t *testing.T) {
 	}
 
 	other, _ := bobS.raise(storyForm("Still short", "satelle-2", missingCriteria()))
+	bobS.confirm(other)
 	sections := missingCriteria()
 	sections["Out of scope"] = "nothing"
 	_, done = bobS.send(revisePath(other), "apply", reviseForm("Still short", sections, "scope only"))
@@ -184,7 +191,7 @@ func TestReviseFromTheWebAfterConfirmationAC2(t *testing.T) {
 func TestMCPReviseStoryInTheInboxAndRefusedOncePlacedAC3(t *testing.T) {
 	e, data := inboxEnv(t)
 	token := e.writeToken(bob.Subject)
-	id := e.create(token, createArgs("Through MCP", "satelle-2", missingCriteria()))["id"].(string)
+	id := e.confirmed(token, createArgs("Through MCP", "satelle-2", missingCriteria()))["id"].(string)
 	out := e.ok(token, "revise_story", map[string]any{"factory": readFactory, "id": id, "title": "Through MCP, fixed", "sections": goodSections(), "why": "add the criteria"})
 	s := snapshot(t, data)
 	it := s.Items[id]
@@ -227,7 +234,8 @@ func TestParkAtSubmissionFromTheWebAndMCPAC4(t *testing.T) {
 		t.Errorf("AC4: the confirmation does not carry park:\n%s", mainOf(confirm))
 	}
 	web, done := bobS.raise(form)
-	mcpID := e.create(e.writeToken(bob.Subject), map[string]any{"factory": readFactory, "title": "Parked from MCP", "member": "satelle-2",
+	bobS.confirm(web)
+	mcpID := e.confirmed(e.writeToken(bob.Subject), map[string]any{"factory": readFactory, "title": "Parked from MCP", "member": "satelle-2",
 		"sections": goodSections(), "category": "feature", "park": true})
 	s := snapshot(t, data)
 	for _, id := range []string{web, mcpID["id"].(string)} {
@@ -235,10 +243,10 @@ func TestParkAtSubmissionFromTheWebAndMCPAC4(t *testing.T) {
 			t.Errorf("AC4: %s is not parked in the inbox: %+v", id, it)
 		}
 	}
-	if !strings.Contains(done, "<tr><th>Inbox</th><td>parked</td></tr>") || mcpID["inbox"] != factory.Parked {
+	if !strings.Contains(done, "<tr><th>Inbox</th><td>unconfirmed</td></tr>") || mcpID["inbox"] != factory.Parked {
 		t.Errorf("AC4: the answers do not say parked: %v\n%s", mcpID, mainOf(done))
 	}
-	placed := e.create(e.writeToken(bob.Subject), createArgs("Not parked", "satelle-2", goodSections()))
+	placed := e.confirmed(e.writeToken(bob.Subject), createArgs("Not parked", "satelle-2", goodSections()))
 	if it := snapshot(t, data).Items[placed["id"].(string)]; it.Station != "code" {
 		t.Errorf("AC4: without park the story is not placed: %+v", it)
 	}
@@ -248,6 +256,7 @@ func TestRevisingNeedsIntakeOrOperatorAndWriteScopeAC5(t *testing.T) {
 	e, data := inboxEnv(t)
 	bobS := actor{e, e.session(bob)}
 	id, _ := bobS.raise(storyForm("Not yours", "satelle-2", missingCriteria()))
+	bobS.confirm(id)
 	carolS := actor{e, e.session(carol)}
 	_, body := e.get(itemPath(id), nil, carolS.session)
 	page := mainOf(html.UnescapeString(body))
@@ -276,6 +285,7 @@ func TestPlacedStoryPageOffersNoEditAC6(t *testing.T) {
 	e, data := inboxEnv(t)
 	bobS := actor{e, e.session(bob)}
 	id, _ := bobS.raise(storyForm("Placed", "satelle-2", goodSections()))
+	bobS.confirm(id)
 	if snapshot(t, data).Items[id].Station != "code" {
 		t.Fatal("AC6: the story is not placed")
 	}

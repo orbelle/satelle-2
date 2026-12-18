@@ -239,7 +239,7 @@ func TestHoldsClearAnExpiredLease(t *testing.T) {
 	claimed := func() string {
 		t.Helper()
 		raised++
-		r, err := f.NewStory("bob", StoryFile{Title: fmt.Sprintf("leased %d", raised), Body: "## Intent\nl\n"})
+		r, err := raiseConfirmed(f, "bob", StoryFile{Title: fmt.Sprintf("leased %d", raised), Body: "## Intent\nl\n"})
 		if err != nil {
 			t.Fatal(err)
 		}

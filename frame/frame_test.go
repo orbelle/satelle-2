@@ -22,6 +22,9 @@ func TestBlankFrameListsRaisedStories(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
 		ids = append(ids, r.ID)
 	}
 	s, err := f.Snapshot()
@@ -31,7 +34,7 @@ func TestBlankFrameListsRaisedStories(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 41, 7, 0, time.UTC)
 	fr := Build(s, Settings{Factory: "my-repo", Now: now})
 	if fr.Factory != "my-repo" || fr.Mode != "observe" || fr.Policy != "" || fr.View != "all" || fr.At != "2026-12-15T12:41:07Z" ||
-		!fr.Hub.OK || fr.Ledger.Schema != 3 || fr.Ledger.Seq != 5 || fr.Ledger.HubID != s.HubID || !strings.HasPrefix(fr.Ledger.Head, "sha256:") {
+		!fr.Hub.OK || fr.Ledger.Schema != 3 || fr.Ledger.Seq != 7 || fr.Ledger.HubID != s.HubID || !strings.HasPrefix(fr.Ledger.Head, "sha256:") {
 		t.Fatalf("frame header: %+v", fr)
 	}
 	if len(fr.Stories) != 2 || fr.Stories[0].ID != ids[0] || fr.Stories[1].Title != "Second" {
@@ -76,6 +79,9 @@ func TestPlacedAndDoneStories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", placed.ID); err != nil {
+		t.Fatal(err)
+	}
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +120,9 @@ func TestDoneStoryKeepsItsHistoricalRoute(t *testing.T) {
 		"backlog": {Next: "done"}, "done": {Terminal: true}}}, strings.Repeat("a1", 20))
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "landed", Origin: "bootstrap"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.RecordDone("bob", r.ID, "abc1234"); err != nil {
@@ -155,6 +164,9 @@ func TestFrameShowsTagsCategoryAndCriteria(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", early.ID); err != nil {
+		t.Fatal(err)
+	}
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Stations: map[string]kernel.Station{
 		"backlog": {Next: "done"}, "done": {Terminal: true}}}
 	s, _ := f.Snapshot()
@@ -171,6 +183,9 @@ func TestFrameShowsTagsCategoryAndCriteria(t *testing.T) {
 	}
 	plain, err := f.NewStory("bob", factory.StoryFile{Title: "Plain"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ConfirmStory("bob", plain.ID); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = f.Snapshot()
@@ -244,6 +259,9 @@ func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {
 	for _, title := range []string{"Leased", "Presented"} {
 		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, r.ID)
@@ -341,6 +359,9 @@ func TestHoldReasonsCountsAndRejections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
 		ids = append(ids, r.ID)
 	}
 	if _, err := f.NewStory("bob", factory.StoryFile{Title: "Landed", Origin: "bootstrap", State: "done", Revision: "abc1234"}); err != nil {
@@ -431,6 +452,9 @@ func TestFrameListsActiveAndHeldCandidates(t *testing.T) {
 	}
 	r, err := f.NewStory("bob", factory.StoryFile{Title: "Carried"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
 		t.Fatal(err)
 	}
 	s, err := f.Snapshot()

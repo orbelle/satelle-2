@@ -59,7 +59,7 @@ func TestHubCLI(t *testing.T) {
 	if code, _, msg := c.exec(a, "+++\ntitle='spoof'\n+++\n", nil, "-actor", "claude", "story", "new", "-"); code != 2 || !strings.Contains(msg, "token") {
 		t.Fatal(code, msg)
 	}
-	id := strings.TrimSpace(c.run(a, true, "+++\ntitle='A to B'\n+++\n## Intent\nShare the story", "story", "new", "-"))
+	id := c.confirm(a, c.run(a, true, "+++\ntitle='A to B'\n+++\n## Intent\nShare the story", "story", "new", "-"))
 	joinedStoryIDs(t, c, a, id)
 	c.expect(0, b, "sync")
 	if out := c.expect(0, b, "story", "list"); !strings.Contains(out, id) || !strings.Contains(out, "A to B") {

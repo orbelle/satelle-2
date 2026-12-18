@@ -40,7 +40,7 @@ func worktreeRepoWith(t *testing.T, c *cli, edit func(project string)) (repo, pr
 	git(t, filepath.Dir(repo), "init", "-q", "--bare", "-b", "main", origin)
 	git(t, repo, "remote", "add", "origin", origin)
 	git(t, repo, "push", "-q", "origin", "main")
-	second := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"second\"\n+++\n")))
+	second := c.confirm(repo, c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"second\"\n+++\n")))
 	root = filepath.Join(filepath.Dir(repo), "app-wt")
 	if out := c.expect(2, repo, "open", first, "--no-launch"); !strings.Contains(out, "satelle member add self") {
 		t.Fatalf("an undeclared worktree root must name the repair: %s", out)

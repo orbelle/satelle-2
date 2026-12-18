@@ -34,8 +34,23 @@ func TestStoryConfirmAC3AnAgentHoldingALeaseDoesNotConfirm(t *testing.T) {
 		t.Fatalf("AC3: %+v", it)
 	}
 	for _, e := range s.Events {
-		if e.Operation == OpStoryConfirm {
+		if e.Operation == OpStoryConfirm && e.Subject == r.ID {
 			t.Fatalf("AC3: a refused confirm recorded %+v", e)
 		}
 	}
+}
+
+func raiseConfirmed(f *Factory, actor string, st StoryFile) (Result, error) {
+	r, err := f.NewStory(actor, st)
+	if err != nil || r.Item == nil || !r.Item.AwaitsConfirmation() || st.Origin == OriginImprovement {
+		return r, err
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return r, err
+	}
+	if p, ok := s.Authority[actor]; !ok || !Confirms(p) {
+		return r, nil
+	}
+	return f.ConfirmStory(actor, r.ID)
 }

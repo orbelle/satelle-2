@@ -138,7 +138,7 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case it.Done:
 		return fmt.Sprintf("%s is done", it.ID)
 	case it.AwaitsConfirmation():
-		return fmt.Sprintf("%s waits unconfirmed in the inbox; satelle story confirm %s (role operator or orchestrator) queues it", it.ID, it.ID)
+		return fmt.Sprintf("%s waits unconfirmed in the inbox; satelle story confirm %s (role orchestrator, operator or owner) queues it", it.ID, it.ID)
 	case it.Station == "":
 		return fmt.Sprintf("%s is unplaced: no applied workflow carries it yet", it.ID)
 	case it.Hold != nil:

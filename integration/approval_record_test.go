@@ -97,6 +97,8 @@ func (x *approvalLedger) story(title string) string {
 	r, err := x.f.NewStory("bob", factory.StoryFile{Title: title, Category: "feature", Body: "## Intent\nshow the holder\n\n## Acceptance criteria\n" +
 		"1. Given a leased story, when I run status, then the holder is shown.\n2. Given a free story, when I run status, then no holder is shown.\n"})
 	x.must(err)
+	_, err = x.f.ConfirmStory("bob", r.ID)
+	x.must(err)
 	it, err := x.f.Claim("dev", factory.Claim{Item: r.ID})
 	x.must(err)
 	n := it.Lease.Epoch

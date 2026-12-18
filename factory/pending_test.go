@@ -75,7 +75,7 @@ func (x *pendingFixture) present(title string) string {
 func (x *pendingFixture) presentOn(title, workflow string) string {
 	t := x.t
 	t.Helper()
-	r, err := x.f.NewStory("bob", StoryFile{Title: title, Workflow: workflow})
+	r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: title, Workflow: workflow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestAC1WhenClearRecordsAPendingApplyNamingTheWaitingStoriesAndAppliesNothin
 func TestAC1AnApplyStationThatMeetsWaitingStoriesRecordsAPendingApply(t *testing.T) {
 	x := newPendingFixture(t, pendingShip())
 	waiting := x.present("waiting")
-	r, err := x.f.NewStory("bob", StoryFile{Title: "process change", Workflow: "substrate"})
+	r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "process change", Workflow: "substrate"})
 	if err != nil {
 		t.Fatal(err)
 	}

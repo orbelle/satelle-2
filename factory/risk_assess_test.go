@@ -57,7 +57,7 @@ func assessmentOf(t *testing.T, f *Factory, id, level string, findings ...string
 
 func TestRiskAC1AssessGateKeepsTheStoryUnplacedUntilALevelIsRecorded(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func mustProcess(t *testing.T, s *State) kernel.Process {
 
 func TestRiskAC6HighAtRaiseReturnsToTheInboxAndARevisionIsAssessedAgain(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestRiskAC6HighAtRaiseReturnsToTheInboxAndARevisionIsAssessedAgain(t *testi
 func TestRiskAC7ProceedPlacesWithTheLevelAndRaisesTheEffectiveRisk(t *testing.T) {
 	levels := map[string]kernel.RiskLevel{"normal": {AtRaise: kernel.AtRaiseProceed}, "high": {AtRaise: kernel.AtRaiseProceed, Selection: "high"}}
 	f := assessedInbox(t, kernel.Enforce, levels)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestRiskAC7ProceedPlacesWithTheLevelAndRaisesTheEffectiveRisk(t *testing.T)
 
 func TestRiskAC5AWaitOnTheRosterRecordsNoLevel(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestRiskAC5AWaitOnTheRosterRecordsNoLevel(t *testing.T) {
 
 func TestRiskAC5ADefectIsTheHighestLevelAndAWorkflowFailure(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRiskAC9AndonAtApprovalWaitsForAPersonAndAdvancesOrReturns(t *testing.T)
 	for _, answer := range []string{"approved", "rejected: the migration is untested"} {
 		f := assessedInbox(t, kernel.Enforce, normalHigh)
 		grantPrincipal(t, f, "olive", kernel.Principal{Person: true, Roles: []string{"operator"}})
-		r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+		r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +257,7 @@ func TestRiskAC9AndonAtApprovalWaitsForAPersonAndAdvancesOrReturns(t *testing.T)
 
 func TestRiskAC10NoAssessGateAndNoLevelsPlacesAsBefore(t *testing.T) {
 	f := gatedInbox(t, kernel.Enforce, 3)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestRiskAC10ThreeDeclaredLevelsTakeOnlyTheirOwnActions(t *testing.T) {
 	}
 	for level, want := range map[string]string{"low": "backlog", "elevated": "backlog", "severe": "", "unlisted": "backlog"} {
 		f := assessedInbox(t, kernel.Enforce, levels)
-		r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+		r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 		if err != nil {
 			t.Fatal(err)
 		}

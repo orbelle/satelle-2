@@ -29,7 +29,7 @@ func taggedLedger(t *testing.T) *Factory {
 
 func raiseTagged(t *testing.T, f *Factory, title string, tags ...string) string {
 	t.Helper()
-	r, err := f.NewStory("bob", StoryFile{Title: title, Tags: tags,
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: title, Tags: tags,
 		Body: "## Description\nAs an operator, I want " + title + ".\n\n## Acceptance criteria\n1. Given a, when b, then c.\n"})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestAC4AFinishedStorysTagsDoNotChange(t *testing.T) {
 	if err := f.CancelStory("bob", cancelled, "not needed", ""); err != nil {
 		t.Fatal(err)
 	}
-	r, err := f.NewStory("bob", StoryFile{Title: "landed early", Origin: "bootstrap", State: StateDone, Revision: strings.Repeat("ab", 20),
+	r, err := raiseConfirmed(f, "bob", StoryFile{Title: "landed early", Origin: "bootstrap", State: StateDone, Revision: strings.Repeat("ab", 20),
 		Body: "## Description\nAs an operator, I want it.\n"})
 	if err != nil {
 		t.Fatal(err)

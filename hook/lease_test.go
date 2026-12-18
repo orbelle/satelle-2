@@ -49,6 +49,9 @@ func (r *repo) lease() worktree.Lease {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", st.ID); err != nil {
+		r.t.Fatal(err)
+	}
 	it, err := f.Claim("bob", factory.Claim{Item: st.ID, Interactive: true})
 	if err != nil {
 		r.t.Fatal(err)

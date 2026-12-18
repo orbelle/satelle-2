@@ -25,6 +25,7 @@ func labelledStories(t *testing.T) (*factory.Factory, globals, []string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		confirmed(t, f, r.ID)
 		ids = append(ids, r.ID)
 	}
 	if err := f.Park("bob", ids[2], "later"); err != nil {

@@ -156,7 +156,7 @@ func TestAC1UnknownFieldsAreReadAndKeptByteForByteOnWrite(t *testing.T) {
 	if s.Items[id] == nil || s.Items[id].Station != "backlog" {
 		t.Fatalf("the item was not read: %+v", s.Items[id])
 	}
-	if _, err := f.NewStory("bob", StoryFile{Title: "after the newer build"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "after the newer build"}); err != nil {
 		t.Fatalf("a write by this build: %v", err)
 	}
 	assertKeptForTheNewerBuild(t, f, id)
@@ -225,7 +225,7 @@ func TestAC2ANewerSchemaIsRefusedWithBothNumbersAndNothingIsRecorded(t *testing.
 			_, err := f.RecordVerdict(id, "backlog", Verdict{Gate: "review", Result: "wait", Cause: "quota"})
 			return err
 		},
-		"a new story": func() error { _, err := f.NewStory("bob", StoryFile{Title: "x"}); return err },
+		"a new story": func() error { _, err := raiseConfirmed(f, "bob", StoryFile{Title: "x"}); return err },
 		"a read":      func() error { _, err := f.Snapshot(); return err },
 	}
 	for name, write := range writes {
@@ -248,7 +248,7 @@ func TestAC2ANewerSchemaIsRefusedWithBothNumbersAndNothingIsRecorded(t *testing.
 
 func TestAC3AnOldSchemaReaderReadsANewSchemaWritersFile(t *testing.T) {
 	f, id := appliedLedger(t)
-	if _, err := f.NewStory("bob", StoryFile{Title: "a command of the newer binary"}); err != nil {
+	if _, err := raiseConfirmed(f, "bob", StoryFile{Title: "a command of the newer binary"}); err != nil {
 		t.Fatal(err)
 	}
 	writeAsNewerBuild(t, f.Dir, id)
@@ -266,7 +266,7 @@ func TestAC3AnOldSchemaReaderReadsANewSchemaWritersFile(t *testing.T) {
 	if _, err := Load(NewCachedLedger(NewFileStore(f.Dir))); err != nil {
 		t.Fatalf("a cached load of the newer writer's ledger: %v", err)
 	}
-	if _, err := running.NewStory("bob", StoryFile{Title: "the running driver writes"}); err != nil {
+	if _, err := raiseConfirmed(running, "bob", StoryFile{Title: "the running driver writes"}); err != nil {
 		t.Fatalf("the running driver writing after the newer writer: %v", err)
 	}
 	assertKeptForTheNewerBuild(t, running, id)
@@ -294,7 +294,7 @@ func TestAC2ANewerSchemaThatReshapesAKnownFieldIsRefusedByItsNumber(t *testing.T
 	}
 	for name, op := range map[string]func() error{
 		"a read":  func() error { _, err := f.Snapshot(); return err },
-		"a write": func() error { _, err := f.NewStory("bob", StoryFile{Title: "x"}); return err },
+		"a write": func() error { _, err := raiseConfirmed(f, "bob", StoryFile{Title: "x"}); return err },
 		"a failed check": func() error {
 			return f.RecordChecks(before, id, []CheckResult{{Gate: "unit", Kind: "check", Result: "fail", Revision: "r"}})
 		},

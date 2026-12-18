@@ -256,7 +256,7 @@ func raise(t *testing.T, c *cli, repo, title, workflow string) string {
 	}
 	path := filepath.Join(testutil.TempDir(t), title+".md")
 	writeFile(t, path, "+++\n"+front+"+++\n## Description\nAs an operator, I want "+title+", so that the factory shows it.\n\n## Acceptance criteria\n1. Given a story, when it is raised, then it stands on its station.\n")
-	return firstLine(c.expect(0, repo, "story", "new", path))
+	return c.confirm(repo, c.expect(0, repo, "story", "new", path))
 }
 
 func station(t *testing.T, c *cli, repo, id string) string {

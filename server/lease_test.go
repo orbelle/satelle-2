@@ -53,6 +53,9 @@ func leaseVolume(t *testing.T) (string, []string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
 		ids = append(ids, r.ID)
 	}
 	return data, ids

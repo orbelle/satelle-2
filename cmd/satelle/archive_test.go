@@ -92,6 +92,9 @@ func (r *archiveRepo) raise(rel, front, body string, withID bool) string {
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	if res.Item != nil && res.Item.AwaitsConfirmation() {
+		confirmed(r.t, r.f, res.ID)
+	}
 	if withID {
 		if data, err = factory.WithID(data, res.ID); err != nil {
 			r.t.Fatal(err)

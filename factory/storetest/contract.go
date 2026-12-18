@@ -350,6 +350,9 @@ func Contract(t *testing.T, h Harness) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", story.ID); err != nil {
+			t.Fatal(err)
+		}
 		if _, ok := load(t, store).Manifest[story.ID]; !ok {
 			t.Fatalf("the story %s is not in the manifest", story.ID)
 		}
@@ -407,6 +410,9 @@ func Contract(t *testing.T, h Harness) {
 		}
 		story, err := f.NewStory("bob", factory.StoryFile{Title: "one"})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", story.ID); err != nil {
 			t.Fatal(err)
 		}
 		r := &racing{LedgerStore: store, moves: 1, move: func(other *factory.Factory, _ int) error {

@@ -51,7 +51,7 @@ placed (INBOX below): in enforce a failing story is returned to the inbox, in ob
 and the story is placed. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
 that), numbered Given/When/Then acceptance criteria, an optional Out of scope, a required category and free tags.
 
-With an applied policy a submitted story whose revision passes its start gates, and that nobody parked, is
+With an applied policy a confirmed story whose revision passes its start gates, and that nobody parked, is
 placed in the same transaction at the start station of its workflow, chosen in this order:
 the workflow it names (workflow = "..."), else the workflow its member routes its category to
 (members.<m>.workflows in satelle.toml), else its member's default_workflow, else the only workflow of kind
@@ -74,21 +74,23 @@ new, superseding story (satelle story cancel ID --superseded-by NEW).
 
 INBOX: a submitted story is in the inbox until it is placed. An inbox story has an id and every revision is
 recorded, but it has no station, no workflow version and no criteria IDs. It is placed (item.place, the freeze)
-inside the transaction that submits or releases it: story new, story revise, unpark, or the policy apply that
-first gives its kind a workflow; and only when a workflow takes it, its revision passes the workflow's
+inside the transaction that submits or releases it: story confirm, story revise, unpark, or the policy apply
+that first gives its kind a workflow; and only when a workflow takes it, its revision passes the workflow's
 fields-only start gates, it is not parked, and it is confirmed.
 
-CONFIRMATION: scheduling is a person's or the orchestrator's go-ahead. A story raised by a principal holding
-role operator or orchestrator (or the owner) is confirmed by that act and submitted as above. A story raised by a
-principal whose roles grant neither (role intake only), or with origin = "improvement" by anyone but a person
-holding one of them (an agent session or the kernel's improvement review), waits in the inbox unconfirmed: its
-story.new records unconfirmed, it is never placed, and no driver claims it. Revising it keeps it unconfirmed.
+CONFIRMATION: raising never queues a story; confirm does. Every story raised by a principal, whoever raised it
+(intake, orchestrator, operator or owner, from the command line, the web or MCP), waits in the inbox unconfirmed:
+its story.new records unconfirmed, it is never placed, and no driver claims it. A story with origin =
+"improvement" raised by the kernel's improvement review waits unconfirmed too. Putting a story on the work list is
+a separate, deliberate act by a principal holding role orchestrator or operator, or the owner (a person), and the
+raiser may confirm their own story by it. Revising, parking and unparking an unconfirmed story keep it
+unconfirmed, and story new --superseding OTHER leaves OTHER unchanged while the new story waits. Stories raised
+before this rule keep the confirmed or unconfirmed state the ledger recorded for them.
 
-    satelle story confirm ITEM                    # role operator or orchestrator, outside a lease
+    satelle story confirm ITEM                    # role orchestrator or operator, or the owner, outside a lease
 
-story confirm records story.confirm naming who confirmed it, who raised it and when, and submits the story as
-story new would have (its start gates, then placement and the freeze; a parked story stays parked until
-unparked). A principal with role intake only, an agent holding a live lease, a lease credential and a run with
+story confirm records story.confirm naming who confirmed it, who raised it and when, and submits the story to
+its start gates (then placement and the freeze; a parked story stays parked until unparked). A principal with role intake only, an agent holding a live lease, a lease credential and a run with
 SATELLE_ITEM set are refused, as is a story already confirmed or finished. The web story page shows a Confirm
 button to a person with the role, and the MCP tool confirm_story(factory, id) records the same event.
 

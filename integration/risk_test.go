@@ -101,12 +101,12 @@ As an operator, I want %s, so that I can see it.
 ## Files likely touched
 cmd/satelle/status.go
 `, title, title))
-	out := x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file)
-	id, rest, _ := strings.Cut(out, "\n")
-	if !strings.Contains(rest, id+" waits in the inbox for its risk assessment (gate risk of delivery)") {
-		t.Fatalf("story new did not say the story waits for its assessment:\n%s", out)
+	id := firstLine(x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
+	out := x.c.expect(0, x.repo, "story", "confirm", id)
+	if !strings.Contains(out, id+" waits in the inbox for its risk assessment (gate risk of delivery)") {
+		t.Fatalf("story confirm did not say the story waits for its assessment:\n%s", out)
 	}
-	return strings.TrimSpace(id)
+	return id
 }
 
 func TestRiskAC12AStoryRatedHighAtRaiseReturnsToTheInbox(t *testing.T) {

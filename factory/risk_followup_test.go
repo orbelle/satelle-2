@@ -9,7 +9,7 @@ import (
 
 func TestRiskFollowupAC1ARevisionThatFailsTheShapeGateStopsAwaitingItsAssessment(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestRiskFollowupAC1ARevisionThatFailsTheShapeGateStopsAwaitingItsAssessment
 
 func TestRiskFollowupAC1AStaleAssessingDigestIsRefused(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
-	r, err := f.NewStory("bob", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestRiskFollowupAC1AStaleAssessingDigestIsRefused(t *testing.T) {
 func TestRiskFollowupAC2AssessmentsAndRaiserReadAReducedHistory(t *testing.T) {
 	f := assessedInbox(t, kernel.Enforce, normalHigh)
 	grantPrincipal(t, f, "agent:claude", kernel.Principal{Roles: []string{"intake"}})
-	r, err := f.NewStory("agent:claude", inboxStory(t, "Given a, when b, then c."))
+	r, err := raiseConfirmed(f, "agent:claude", inboxStory(t, "Given a, when b, then c."))
 	if err != nil {
 		t.Fatal(err)
 	}

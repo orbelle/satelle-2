@@ -85,6 +85,9 @@ func twoProcesses(t *testing.T, locked bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := f.ConfirmStory("bob", res.ID); err != nil {
+			t.Fatal(err)
+		}
 		ids = append(ids, res.ID)
 	}
 	id := store.ID()

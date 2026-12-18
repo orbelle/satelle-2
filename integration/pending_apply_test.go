@@ -81,6 +81,9 @@ func (x *rebaseFixture) presentOnly(title string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := x.f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	id := r.ID
 	claimed, err := x.f.Claim("dev", factory.Claim{Item: id})
 	if err != nil {

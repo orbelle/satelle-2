@@ -80,6 +80,9 @@ func leasedStory(t *testing.T) (*factory.Factory, string, *atomic.Int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.Claim("dev", factory.Claim{Item: r.ID}); err != nil {
 		t.Fatal(err)
 	}

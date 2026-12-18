@@ -31,7 +31,7 @@ func driverFixture(t *testing.T, start string, stories int) *leaseFixture {
 		t.Fatal(err)
 	}
 	for i := range stories {
-		r, err := x.f.NewStory("bob", StoryFile{Title: "story " + string(rune('a'+i))})
+		r, err := raiseConfirmed(x.f, "bob", StoryFile{Title: "story " + string(rune('a'+i))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestAnUnresolvedSessionFencesEveryClaim(t *testing.T) {
 	if err := x.f.RecordLaunch(id, 2, Run{Session: "driven"}, nil); err == nil || !errors.Is(err, ErrFenced) {
 		t.Fatalf("a driver launch on an interactive lease: %v", err)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,session.launch,session.state,lease.lapse,session.state,session.state,claim" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,story.confirm,item.place,claim,session.launch,session.state,lease.lapse,session.state,session.state,claim" {
 		t.Fatalf("history: %s", got)
 	}
 }

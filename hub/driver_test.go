@@ -66,6 +66,9 @@ func newDriverHub(t *testing.T) *driverHub {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
 	x := &driverHub{t: t, f: f, id: r.ID}
 	x.now.Store(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC).UnixMilli())
 	f.Clock = func() time.Time { return time.UnixMilli(x.now.Load()) }

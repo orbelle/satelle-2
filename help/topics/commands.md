@@ -282,7 +282,8 @@ Intake
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
                                                    supersedes open story ID or an open story depends on it; an
                                                    agent's story with origin = "improvement" waits parked in the
-                                                   inbox naming the limit instead
+                                                   inbox naming the limit instead; every raised story waits
+                                                   unconfirmed in the inbox until satelle story confirm
     satelle story archive [--dry-run] [--raised] [ID...]
                                                    delete the files of done and cancelled stories the ledger
                                                    holds, or with --raised of every raised story (one line each;
@@ -518,9 +519,11 @@ Read
                                                    open story's tags (one story.tag event naming what was added
                                                    and removed); a tag the story shape refuses, a done or
                                                    cancelled story, or an agent session's lease is refused
-    satelle story confirm ITEM                     role operator or orchestrator, outside a lease: confirms an
-                                                   unconfirmed story (story.confirm naming who) and queues it;
-                                                   role intake only, a lease, or a confirmed story is refused
+    satelle story confirm ITEM                     role orchestrator, operator or owner, outside a lease:
+                                                   confirms an unconfirmed story (story.confirm naming who) and
+                                                   queues it; raising never queues a story, so every raised
+                                                   story waits for this; role intake only, a lease, or a
+                                                   confirmed story is refused
     satelle priority set (--tag TAG | --story ITEM) LEVEL
                                                    role orchestrator or operator, outside a lease: LEVEL urgent,
                                                    high or low on every story carrying TAG (one priority.set

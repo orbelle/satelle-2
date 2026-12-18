@@ -93,7 +93,13 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 	}
 	fmt.Println(r.ID)
 	printInboxOutcome(r.Item)
-	if r.Item != nil && r.Item.ParkedInInbox() {
+	switch {
+	case r.Item == nil:
+	case r.Item.AwaitsConfirmation() && r.Item.ParkedInInbox():
+		fmt.Fprintf(os.Stderr, "%s parked and unconfirmed in the inbox: raising never queues a story; satelle story confirm %s confirms it and satelle unpark %s releases it\n", r.ID, r.ID, r.ID)
+	case r.Item.AwaitsConfirmation():
+		fmt.Fprintf(os.Stderr, "%s waits unconfirmed in the inbox: raising never queues a story; satelle story confirm %s (role orchestrator, operator or owner) queues it\n", r.ID, r.ID)
+	case r.Item.ParkedInInbox():
 		fmt.Fprintf(os.Stderr, "%s parked in the inbox; satelle story revise FILE --why REASON revises it, satelle unpark %s places it\n", r.ID, r.ID)
 	}
 	if r.Item != nil && r.Item.Station != "" {
@@ -347,7 +353,7 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 		fmt.Printf("%s placed at %s; acceptance is frozen\n", r.ID, r.Item.Station)
 		runLocalIntake(ctx, f, project, r.ID)
 	case r.Item.AwaitsConfirmation():
-		fmt.Printf("%s stays unconfirmed in the inbox; satelle story confirm %s queues it (role operator or orchestrator)\n", r.ID, r.ID)
+		fmt.Printf("%s stays unconfirmed in the inbox; satelle story confirm %s queues it (role orchestrator, operator or owner)\n", r.ID, r.ID)
 	case r.Item.ParkedInInbox():
 		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
 	case r.Item.Returned != nil, r.Item.AwaitsAssessment():

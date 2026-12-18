@@ -62,7 +62,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		t.Fatalf("the template without a shape prescribes sections: %s", out)
 	}
 	c.expect(2, repo, "story", "template", "goal")
-	early := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"Raised early\"\ncategory = \"chore\"\n+++\n## Description\nAs a dev, I want x, so that y.\n## Acceptance criteria\n1. Given a, when b, then c.\n")))
+	early := c.confirm(repo, c.expect(0, repo, "story", "new", writeTemp(t, "+++\ntitle = \"Raised early\"\ncategory = \"chore\"\n+++\n## Description\nAs a dev, I want x, so that y.\n## Acceptance criteria\n1. Given a, when b, then c.\n")))
 
 	rev := commit(t, repo, "jidoka-delivery")
 	if out := c.expect(0, repo, "policy", "apply", "main"); !strings.Contains(out, "placed "+early+" at delivery/backlog") {
@@ -85,16 +85,16 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		"tags = []", "tags = [\"surface:cli\"]").Replace(tmpl)
 	good := filepath.Join(repo, "stories", "lease.md")
 	writeFile(t, good, filled)
-	goodID := strings.TrimSpace(c.expect(0, repo, "story", "new", good))
+	goodID := c.confirm(repo, c.expect(0, repo, "story", "new", good))
 
 	// A malformed story is raised and placed (observe), its fault recorded, citing AC2.
 	bad := filepath.Join(repo, "stories", "bad.md")
 	writeFile(t, bad, "+++\ntitle = \"Half shaped\"\ncategory = \"idea\"\ntags = [\"surface:tui\", \"priority:high\"]\n+++\n## Description\nMake it better.\n\n## Acceptance criteria\n1. Given a story, when I list, then it shows.\n2. It is fast.\n3. Given a story, when I list, then\n")
-	badID := strings.Fields(c.expect(0, repo, "story", "new", bad))[0]
+	badID := c.confirm(repo, c.expect(0, repo, "story", "new", bad))
 
 	// Legacy Markdown with extra headings is raised and placed; the pack's
 	// shape reports what it lacks, in observe, and blocks nothing.
-	legacy := strings.Fields(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))[0]
+	legacy := c.confirm(repo, c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
 
 	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 	if err != nil {
@@ -212,7 +212,7 @@ func TestLegacyMarkdownUnderTheOldPolicy(t *testing.T) {
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"backlog\"\n[stations]\nbacklog = { gates = [\"story-shape\"], return = \"backlog\", rounds = 2, next = \"done\" }\ndone = { terminal = true }\n")
 	commit(t, repo, "old policy")
 	c.expect(0, repo, "policy", "apply", "main")
-	id := strings.TrimSpace(c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
+	id := c.confirm(repo, c.expect(0, repo, "story", "new", writeTemp(t, legacyMarkdown)))
 	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestStoriesRouteByCategory(t *testing.T) {
 		return writeTemp(t, "+++\n"+front+"+++\n## Description\nAs a dev, I want x, so that y.\n## Acceptance criteria\n1. Given a, when b, then c.\n")
 	}
 	// AC1: an unplaced docs story is placed on docs at policy apply.
-	early := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "")))
+	early := c.confirm(repo, c.expect(0, repo, "story", "new", story("docs", "")))
 	c.expect(0, repo, "validate")
 	commit(t, repo, "route by category")
 	if out := c.expect(0, repo, "policy", "apply", "main"); !strings.Contains(out, "placed "+early+" at docs/backlog") {
@@ -310,9 +310,9 @@ func TestStoriesRouteByCategory(t *testing.T) {
 	// AC5: the working tree's satelle.toml is edited after apply; routing
 	// still follows the applied policy in the ledger.
 	writeFile(t, settingsPath, strings.Replace(settings, "docs = \"docs\"", "docs = \"delivery\"", 1))
-	docs := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "")))          // AC1
-	fix := strings.TrimSpace(c.expect(0, repo, "story", "new", story("fix", "")))            // AC2
-	named := strings.TrimSpace(c.expect(0, repo, "story", "new", story("docs", "delivery"))) // AC3
+	docs := c.confirm(repo, c.expect(0, repo, "story", "new", story("docs", "")))          // AC1
+	fix := c.confirm(repo, c.expect(0, repo, "story", "new", story("fix", "")))            // AC2
+	named := c.confirm(repo, c.expect(0, repo, "story", "new", story("docs", "delivery"))) // AC3
 	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +350,7 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 	// AC1: no id line: a new id is minted, written back and the story raised.
 	minted := filepath.Join(repo, "stories", "minted.md")
 	writeFile(t, minted, "+++\ntitle = \"Minted\"\n+++\n## Intent\nminted\n")
-	id := strings.TrimSpace(c.expect(0, repo, "story", "new", minted))
+	id := firstLine(c.expect(0, repo, "story", "new", minted))
 	if !strings.HasPrefix(mustRead(t, minted), "+++\nid = \""+id+"\"\n") {
 		t.Fatalf("AC1: id %q not written back: %s", id, mustRead(t, minted))
 	}

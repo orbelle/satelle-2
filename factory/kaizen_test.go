@@ -304,6 +304,9 @@ func TestAC6APersonRaisesAtTheLimitAsWithNoLimit(t *testing.T) {
 	st.Origin = factory.OriginImprovement
 	plain := raise(t, f, "bob", flowStory(t, "stories/plain.md", "plain", ""))
 	id := raise(t, f, "bob", st)
+	if _, err := f.ConfirmStory("bob", id); err != nil {
+		t.Fatal(err)
+	}
 	s := snap(t, f)
 	for _, x := range []string{plain, id} {
 		if it := s.Items[x]; it.Station != "unit" || it.Hold != nil {

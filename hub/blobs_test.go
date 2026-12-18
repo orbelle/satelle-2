@@ -206,12 +206,16 @@ func TestIntakeWithTheBucketUnreachableWarnsWithoutTheBucketURL_AC5_AC7(t *testi
 		t.Fatal(err)
 	}
 	bucket.Break(errors.New("operation error S3: PutObject, " + bucketURL + ": dial tcp: connection refused"))
-	rep, err := c.Command(ctx, Command{Op: "story.new", Story: &factory.StoryFile{Title: "evidence"}})
+	raised, err := c.Command(ctx, Command{Op: "story.new", Story: &factory.StoryFile{Title: "evidence"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := c.Command(ctx, Command{Op: factory.OpStoryConfirm, Item: raised.Result.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rep.Result == nil || rep.Result.Item.Station == "" || rep.Result.Warning != ErrBlobStore.Error() {
-		t.Fatalf("AC7: story.new with the bucket unreachable: %+v", rep.Result)
+		t.Fatalf("AC7: story.confirm with the bucket unreachable: %+v", rep.Result)
 	}
 	if strings.Contains(rep.Result.Warning, bucketURL) {
 		t.Fatalf("AC5: the warning carries the bucket URL: %q", rep.Result.Warning)
