@@ -15,8 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 )
 
-const helperEnv = "SATELLE_GATE_TEST_HELPER"
-
 func scratchRepo(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()

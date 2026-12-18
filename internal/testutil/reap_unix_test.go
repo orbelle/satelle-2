@@ -37,10 +37,20 @@ func startStub(t *testing.T, dir, pidfile string, group bool) {
 	t.Fatal("the stub never started")
 }
 
+func startOrphan(t *testing.T, dir, pidfile string) {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", `sleep 600 & a=$!; env -i sleep 600 & echo $a $! > "$1.tmp"; mv "$1.tmp" "$1"`, "agent.sh", pidfile)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func stubPids(t *testing.T, out string) []int {
 	t.Helper()
 	var pids []int
-	for _, name := range []string{"grouped", "inline"} {
+	for _, name := range []string{"grouped", "inline", "orphaned"} {
 		b, err := os.ReadFile(filepath.Join(out, name))
 		if err != nil {
 			t.Fatal(err)
@@ -91,6 +101,8 @@ func TestReapHelper(t *testing.T) {
 	}
 	startStub(t, dir, filepath.Join(out, "grouped"), true)
 	startStub(t, dir, filepath.Join(out, "inline"), false)
+	startOrphan(t, dir, filepath.Join(out, "orphaned"))
+	_ = os.WriteFile(filepath.Join(out, "binary"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 	switch mode {
 	case "fail":
 		t.Fatal("a failing test leaves its stub running")
@@ -138,6 +150,25 @@ func TestAC1AStubOfAPassingTestIsKilledByItsCleanup(t *testing.T) {
 	if v := verdict(t, out); v != "dead" {
 		t.Fatalf("after the passing test's cleanup the stub is %s\n%s", v, log)
 	}
+	if dogs := watchdogsOf(t, out); len(dogs) != 0 {
+		t.Fatalf("the watchdog outlived its binary: %v", dogs)
+	}
+}
+
+func watchdogsOf(t *testing.T, out string) []int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(out, "binary"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dogs []int
+	for pid := range processes() {
+		f := fields(pid, "cmdline")
+		if len(f) > 4 && f[3] == watchdogName && f[4] == string(b) {
+			dogs = append(dogs, pid)
+		}
+	}
+	return dogs
 }
 
 func TestAC1AStubOfATimedOutTestIsKilledWhenTheBinaryEnds(t *testing.T) {

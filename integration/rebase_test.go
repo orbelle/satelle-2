@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -56,6 +57,7 @@ func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, prin
 	// The fixture identity is the process's (TestMain); the train runs in
 	// process under the test's own gate slots, so the test may run in parallel.
 	x := &rebaseFixture{t: t, root: t.TempDir(), log: &strings.Builder{}}
+	testutil.Reap(t, x.root)
 	x.slots = t.TempDir()
 	x.origin = filepath.Join(x.root, "origin.git")
 	git(t, x.root, "init", "-q", "--bare", "-b", "main", x.origin)

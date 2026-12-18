@@ -19,6 +19,8 @@ const ReapEnv = "GO_TEST_REAP"
 // Leftovers names what Main prints when processes outlived the suite.
 const Leftovers = "testutil: processes outlived the suite"
 
+const watchdogName = "satelle-test-watchdog"
+
 const reapWithin = 10 * time.Second
 
 type proc struct {
@@ -146,14 +148,19 @@ func Reap(t testing.TB, dir string) {
 	})
 }
 
-const watchdog = `while kill -0 "$1" 2>/dev/null; do sleep 0.5; done
+const watchdog = `binary=$1 mark=$2 own=$3
+while kill -0 "$binary" 2>/dev/null; do sleep 0.5; done
 for p in /proc/[0-9]*; do
 	n=${p#/proc/}
-	[ "$n" = $$ ] && continue
-	if tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$2"; then
-		kill -9 -- "-$n" 2>/dev/null
-		kill -9 "$n" 2>/dev/null
+	[ "$n" = "$$" ] && continue
+	tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$mark" || continue
+	s=$(cat "$p/stat" 2>/dev/null) || continue
+	set -- ${s##*") "}
+	g=$3
+	if [ -n "$g" ] && [ "$g" -gt 1 ] && [ "$g" != "$own" ] && [ "$g" != "$$" ]; then
+		kill -9 "-$g" 2>/dev/null
 	fi
+	kill -9 "$n" 2>/dev/null
 done
 `
 
@@ -170,11 +177,11 @@ func Main(m *testing.M) int {
 			env = append(env, e)
 		}
 	}
-	dog := exec.Command("/bin/sh", "-c", watchdog, "satelle-test-watchdog", strconv.Itoa(os.Getpid()), mark)
+	dog := exec.Command("/bin/sh", "-c", watchdog, watchdogName, strconv.Itoa(os.Getpid()), mark, strconv.Itoa(ownGroup()))
 	dog.Env = env
 	detach(dog)
 	if err := dog.Start(); err == nil {
-		go func() { _ = dog.Wait() }()
+		defer stopWatchdog(dog)
 	}
 	os.Setenv(k, v)
 	code := m.Run()
@@ -195,6 +202,12 @@ func Main(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "testutil: cannot stop %v\n", still)
 	}
 	return 1
+}
+
+func stopWatchdog(dog *exec.Cmd) {
+	killGroup(dog.Process.Pid)
+	_ = dog.Process.Kill()
+	_ = dog.Wait()
 }
 
 func describe(pids []int) string {
