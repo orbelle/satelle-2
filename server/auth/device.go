@@ -22,7 +22,7 @@ import (
 // browser is elsewhere posts to /oauth/device_authorization, prints the user
 // code and <base>/device, and polls /oauth/token; a signed-in person enters
 // the code at /device and approves or denies it with a POST carrying the
-// session's CSRF token and Origin <base>. Pending requests live in the
+// session's CSRF token from <base> (SameOriginPost). Pending requests live in the
 // Store (in memory beside a file store, else in Postgres) for
 // DeviceRequestTTL; an approved request becomes a stored grant.
 const (
@@ -238,7 +238,7 @@ func csrfToken(session string) string {
 }
 
 // Device is GET and POST /device. GET only renders: the sign-in link, or
-// for a signed-in member the code form. POST, with Origin <base> and the
+// for a signed-in member the code form. POST, from <base> (SameOriginPost) with the
 // session's CSRF token, looks a code up and shows the host label and the
 // principal asked for, and with decision approve or deny decides it. A
 // code that matches no pending request counts against the browser session
@@ -283,9 +283,7 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		render(http.StatusOK, web.DeviceEnter, "")
 		return
 	}
-	if r.Header.Get("Origin") != s.Base {
-		s.logf("device page refused: Origin %q is not %s", r.Header.Get("Origin"), s.Base)
-		http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+	if !s.sameOrigin(w, r, "device page") {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)

@@ -42,11 +42,19 @@ func clearSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 
-func (s *SignIn) sameOrigin(w http.ResponseWriter, r *http.Request, page string) bool {
-	if r.Header.Get("Origin") == s.Base {
+func SameOriginPost(r *http.Request, base string) bool {
+	origin := r.Header.Get("Origin")
+	if origin == base {
 		return true
 	}
-	s.logf("%s refused: Origin %q is not %s", page, r.Header.Get("Origin"), s.Base)
+	return (origin == "" || origin == "null") && r.Header.Get("Sec-Fetch-Site") == "same-origin"
+}
+
+func (s *SignIn) sameOrigin(w http.ResponseWriter, r *http.Request, page string) bool {
+	if SameOriginPost(r, s.Base) {
+		return true
+	}
+	s.logf("%s refused: Origin %q with Sec-Fetch-Site %q is not %s", page, r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site"), s.Base)
 	http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
 	return false
 }
