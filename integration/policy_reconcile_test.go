@@ -335,7 +335,7 @@ read_only = true
 func reconcileRepoJudged(t *testing.T) *rebaseFixture {
 	t.Helper()
 	reviewer := filepath.Join(t.TempDir(), "reviewer.sh")
-	writeFile(t, reviewer, "#!/bin/sh\necho APPROVED\n")
+	writeFile(t, reviewer, withApproved("#!/bin/sh\napproved \"$1\"\n"))
 	if err := os.Chmod(reviewer, 0o755); err != nil {
 		t.Fatal(err)
 	}

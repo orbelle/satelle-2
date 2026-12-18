@@ -16,7 +16,7 @@ default_workflow = "delivery"
 [members.self.commands]
 test = "go test -race -count=1 ./..."
 vet = "go vet ./..."
-pr = "sh .satelle/scripts/pr.sh"
+pr = "sh {scripts}/pr.sh"
 [hooks.claude]
 mode = "observe"
 

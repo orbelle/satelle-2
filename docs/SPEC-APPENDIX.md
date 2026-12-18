@@ -283,8 +283,12 @@ The fields builtin is kernel.Check (present, equal, matches) reused. plan writes
 output before presenting. code, unit, pr and approval have gates and return to code (rework), so validate requires
 their rounds; a rebase conflict at pr returns to code with no round. backlog has a gate and no return: a malformed
 story holds for a superseding story, which validate reports once as the advisory no-return-path. The approve gate's
-role is held by an agent principal of another family than the developer's (no-independent-check otherwise); the
-driver posts its approval to the pull request under the reviewer's forge identity. No station names the operator. At approval the review skill limits a reviewer, from the second round on, to verifying its
+role is held by an agent principal of another family than the developer's (no-independent-check otherwise). The
+approval is that gate's ledger record (approval.recorded, A.5); the pull request is a record of it: the member's pr
+command (sh {scripts}/pr.sh) is run by the driver with SATELLE_PR_ACTION=open once the approval passes, with the
+approval record as the body (SATELLE_PR_BODY) and a satelle/approval commit status on SATELLE_SHA, and with
+SATELLE_PR_ACTION=close once the release train lands the candidate (SATELLE_CANDIDATE) holding it. It requests no
+review, and no forge review or comment is read. No station names the operator. At approval the review skill limits a reviewer, from the second round on, to verifying its
 earlier findings and defects the rework introduced; a finding in unchanged code becomes a follow-up story (SPEC 12.1).
 
 ### A.4 Requests and the screener (section 15)
@@ -347,6 +351,31 @@ any FINDING TEXT. An approval whose skill declares levels starts its verdict wit
 
 At approval the moment is approval and the event adds the revision and the station; defect and failure = "workflow"
 name a verdict that did not parse; action is proceed, return, andon or rejected.
+
+An approving approver's verdict is lines:
+
+    RISK normal tested in depth at unit
+    APPROVED
+    AC1 gate:unit the holder test passes on this revision
+    AC2 cmd/satelle/status.go:42 a free story prints no holder
+
+Evidence is gate:NAME (a recorded result of another gate on the presented revision), test:NAME or FILE:LINE (a file the diff
+base..revision changes, a line it has). The kernel
+records
+
+    {"op":"approval.recorded","item":"sto_1a2b3c4d","station":"approval",
+     "evidence":{"gate":"approve","workflow":"delivery","station":"approval","revision":"9f2c…","base":"41ab…",
+      "policy":"c03e…","approver":"gemini","family":"google","session":"…",
+      "criteria":[{"id":"AC1","evidence":"gate:unit the holder test passes on this revision"}],
+      "level":"normal","action":"proceed",
+      "workflow_followed":[{"station":"unit","gate":"unit","result":"pass","mode":"enforce","revision":"9f2c…",
+       "policy":"c03e…","gate_digest":"sha256:…","event":1042}],
+      "process_failures":[{"cause":"stale","station":"unit","gate":"unit","detail":"recorded for revision 77aa…"}],
+      "refused":""}}
+
+A process failure's cause is missing, stale, failed, skipped-station, garbled-rating or untraceable-change (a train
+step at merge naming the commits). With a level declared the risk.assessed event at approval carries the highest
+level with failure = "process"; with none, refused names the causes and the item is held (resume cause process).
 
 ### A.6 The release-train candidate workflow (section 14)
 

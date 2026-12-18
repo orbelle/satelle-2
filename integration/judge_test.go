@@ -52,7 +52,7 @@ case "$SATELLE_AGENT" in
       sh ./fixture-check
       printf '%s\n' 'CHANGES_REQUESTED' 'missing feature:1 AC1 introduced not ready'
     else
-      echo APPROVED
+      approved "$1"
     fi ;;
   independent)
     if test -f fixture-check; then
@@ -65,6 +65,7 @@ case "$SATELLE_AGENT" in
       timeout) sleep 60 ;;
       invalid) echo 'APPROVED maybe' ;;
       quota) echo 'SATELLE-WAIT quota 2098-01-02T01:02:03Z'; exit 75 ;;
+      APPROVED) approved "$1" ;;
       *) printf '%s\n' "$REPLY" ;;
     esac ;;
 esac
@@ -96,7 +97,7 @@ func reviewRepoProject(t *testing.T, mixed bool, edit func(agents string) string
 	capture := t.TempDir()
 	t.Setenv("CAPTURE", capture)
 	script := filepath.Join(capture, "reviewer")
-	if err := writeLocked(script, []byte(reviewerScript), 0700); err != nil {
+	if err := writeLocked(script, []byte(withApproved(reviewerScript)), 0700); err != nil {
 		t.Fatal(err)
 	}
 	repo, project, root, _ := worktreeRepoWith(t, c, func(project string) {

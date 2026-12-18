@@ -20,6 +20,22 @@ Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclas
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
 introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
+
+An approval gate's reviewer approves with APPROVED followed by one line per frozen criterion, in order:
+
+    APPROVED
+    AC1 gate:unit the holder test passes on this revision
+    AC2 cmd/satelle/status.go:42 a free story prints no holder
+
+Evidence is gate:NAME (a recorded result of another gate on the presented revision, never the approval gate itself), test:NAME (a test in the revision) or FILE:LINE
+(a line of a file the diff base..revision changes). A missing criterion or evidence that does not exist makes the
+verdict malformed, and it is asked again. The approval is the gate's ledger record (approval.recorded): each
+criterion's evidence, the level, the approver's agent and family, and workflow_followed, every gate on the stations
+since the last worktree station with its result for the presented revision. A gate result missing, stale (another
+revision, policy or gate digest) or failed in enforce mode, a station skipped by a command, or a garbled RISK line is
+a process failure: the highest declared level and its at_approval action apply, and with no [risk.levels] the
+approval is refused and the item held (resume cause process). A member's pr command keeps the pull request as a record
+of the approval (SATELLE_PR_ACTION open, then close once the release train lands it); no forge review is read.
 From round two the prompt includes the last findings and rework diff. Unchanged
 findings are deferred; if nothing else remains the gate passes. A rejected story returns with them; a passed one
 raises one follow-up per finding once it lands (satelle help workflows).

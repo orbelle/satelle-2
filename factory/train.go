@@ -57,6 +57,8 @@ const (
 	StepStarved = "starved" // an isolation probe waited past its gates' timeout for the slot
 )
 
+const StepUntraceable = "untraceable"
+
 // TrainActions are the station actions the train performs.
 var TrainActions = []string{"select", "merge", "isolate", "land", "run"}
 
@@ -206,7 +208,8 @@ type TrainStep struct {
 	// stories and revision it built and what its gates said.
 	Probe *TrainProbe `json:"probe,omitempty"`
 	// Holder names who holds the gate slot a starved probe waits for.
-	Holder string `json:"holder,omitempty"`
+	Holder  string   `json:"holder,omitempty"`
+	Commits []string `json:"commits,omitempty"`
 }
 
 // IsTrain reports whether flow is a train: its start station
@@ -696,6 +699,8 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		}
 		record(map[string]any{"revision": t.Revision, "stories": t.Stories})
 		return s.trainHold(it, step.Cause, step)
+	case StepUntraceable:
+		return s.trainUntraceable(it, st, step, record)
 	case StepWait:
 		if step.Cause == "" {
 			return errors.New("a wait names its cause")
