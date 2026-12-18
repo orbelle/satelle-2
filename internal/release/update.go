@@ -65,9 +65,14 @@ func (s Source) Latest(ctx context.Context) (string, error) {
 
 var ErrChecksum = errors.New("checksum mismatch")
 
+var ErrNotListed = errors.New("not listed")
+
 func (s Source) Fetch(ctx context.Context, version string, p Platform, dir, prefix string) (string, string, error) {
+	return s.FetchAsset(ctx, version, Asset(p), dir, prefix)
+}
+
+func (s Source) FetchAsset(ctx context.Context, version, asset, dir, prefix string) (string, string, error) {
 	url := s.Base + "/download/" + Tag(version)
-	asset := Asset(p)
 	var sums strings.Builder
 	if err := s.get(ctx, url+"/"+Sums, &limited{w: &sums, n: 1 << 20}); err != nil {
 		return "", "", err
@@ -82,7 +87,7 @@ func (s Source) Fetch(ctx context.Context, version string, p Platform, dir, pref
 		}
 	}
 	if want == "" {
-		return "", "", fmt.Errorf("%s of %s has no entry for %s", Sums, Tag(version), asset)
+		return "", "", fmt.Errorf("%s of %s has no entry for %s: %w", Sums, Tag(version), asset, ErrNotListed)
 	}
 	f, err := os.CreateTemp(dir, prefix)
 	if err != nil {

@@ -16,6 +16,11 @@ What it verifies and does:
   installing. A checksum mismatch, an unsupported OS or architecture, a failed
   download or a binary that does not run as Satelle 2 exits non-zero and
   installs nothing.
+- It also downloads `satelle-upgrade-guard-<os>-<arch>`, verifies it against
+  `SHA256SUMS` before installing anything and installs it beside `satelle` as
+  `satelle-upgrade-guard` (a replaced guard is kept as
+  `satelle-upgrade-guard.prev`), so `satelle service install` writes a guarded
+  unit. A release that lists no guard leaves the guard beside it unchanged.
 - It prints the installed path and its `satelle version` line: the version, the
   commit and `release`. A `make build` binary prints `dev` instead.
 
@@ -97,8 +102,9 @@ refused while the latest nightly run on main failed.
    version (see Version numbering), refuses a commit that is not on main's
    first-parent history and a tag of that version on another commit, then
    builds `satelle` for linux and darwin, amd64 and arm64, with the version,
-   commit and `release` stamped, adds `install.sh` and writes `SHA256SUMS`
-   over every asset.
+   commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
+   `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
+   `install.sh` and writes `SHA256SUMS` over every asset.
 3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
    assets, marked latest unless a later version is already published.
 4. A failed dispatch or run fails the `publish` station: the failure and its
@@ -156,8 +162,13 @@ verify it against the release's `SHA256SUMS`, run the new binary's self-test
 (`version --self-test`, which must report that release), then replace the
 installed file, keeping the old one as `<name>.prev` beside it, and print
 both versions. A failed download, a checksum mismatch or a failed self-test
-changes nothing and exits non-zero naming the cause. `--rollback` swaps
-`<name>.prev` back in and keeps the build it replaced as `<name>.prev`.
+changes nothing and exits non-zero naming the cause. They also download the
+release's `satelle-upgrade-guard-<os>-<arch>`, verify it against `SHA256SUMS`
+before replacing anything, and install it beside the binary as
+`satelle-upgrade-guard`, keeping the previous guard as
+`satelle-upgrade-guard.prev` with `<name>.prev`. `--rollback` swaps
+`<name>.prev` back in and keeps the build it replaced as `<name>.prev`, and
+swaps the guard with `satelle-upgrade-guard.prev` the same way when it is there.
 `SATELLE_RELEASE_BASE` points it at a mirror, as for `install.sh`.
 
 `satelle status`, `satelle doctor` and the session-start context print a line

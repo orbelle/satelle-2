@@ -204,8 +204,15 @@ func TestReleaseBuild(t *testing.T) {
 		}
 		delete(listed, e.Name())
 	}
-	if len(listed) != 0 || len(entries) != 3 {
+	if len(listed) != 0 || len(entries) != 4 {
 		t.Errorf("AC1: assets %d, unmatched sums %v", len(entries), listed)
+	}
+	guard := release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if !strings.Contains(string(sums), "  "+guard+"\n") {
+		t.Errorf("AC1/AC5: SHA256SUMS does not list %s:\n%s", guard, sums)
+	}
+	if script := readBytes(t, filepath.Join(assets, guard)); !bytes.Equal(script, readBytes(t, filepath.Join(repoRoot(t), "scripts", release.GuardScript))) {
+		t.Errorf("AC1/AC5: the release's %s is not scripts/%s", guard, release.GuardScript)
 	}
 	if script, _ := os.ReadFile(filepath.Join(assets, "install.sh")); !bytes.Equal(script, readBytes(t, filepath.Join(repoRoot(t), "scripts", "install.sh"))) {
 		t.Error("AC1: the release's install.sh is not scripts/install.sh")
@@ -293,6 +300,7 @@ func serveReleases(t *testing.T, latest string, byVersion map[string]string) *re
 		}
 		path, tampered := strings.CutPrefix(r.URL.Path, "/tampered")
 		path, broken := strings.CutPrefix(path, "/selftest-fails")
+		path, guardTampered := strings.CutPrefix(path, "/guard-tampered")
 		prefix := strings.TrimSuffix(r.URL.Path, path)
 		if path == "/releases/latest" {
 			http.Redirect(w, r, prefix+"/releases/tag/v"+latest, http.StatusFound)
@@ -328,6 +336,8 @@ func serveReleases(t *testing.T, latest string, byVersion map[string]string) *re
 			}
 			data = []byte(sums.String())
 		case tampered && strings.HasPrefix(name, "satelle-"):
+			data = append(data, 0)
+		case guardTampered && strings.HasPrefix(name, release.Guard+"-"):
 			data = append(data, 0)
 		}
 		w.Write(data)
@@ -426,6 +436,11 @@ func TestInstallBesideSatelle1(t *testing.T) {
 	if got, err := fixtureCommand(t, target, "version").Output(); err != nil || strings.TrimSpace(string(got)) != version {
 		t.Fatalf("AC3: installed binary version %q %v", got, err)
 	}
+	guardAsset := release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if !bytes.Equal(readBytes(t, filepath.Join(h.bin, release.Guard)), readBytes(t, filepath.Join(assets, guardAsset))) ||
+		!strings.Contains(out, "verified "+guardAsset+" against SHA256SUMS") || !strings.Contains(out, "installed the upgrade guard "+filepath.Join(h.bin, release.Guard)) {
+		t.Fatalf("AC3: install.sh did not install the guard beside %s:\n%s", target, out)
+	}
 	if _, err := os.Stat(target + ".prev"); !os.IsNotExist(err) {
 		t.Errorf("AC4: a fresh satelle-2 kept a .prev")
 	}
@@ -490,6 +505,22 @@ func TestInstallReplacesSatelle2(t *testing.T) {
 	}
 	if !strings.Contains(out, "kept the replaced file as "+old+".prev") {
 		t.Errorf("AC5: output:\n%s", out)
+	}
+	guard := filepath.Join(h.bin, release.Guard)
+	if fi, err := os.Stat(guard); err != nil || fi.Mode().Perm()&0o111 == 0 ||
+		!bytes.Equal(readBytes(t, guard), readBytes(t, filepath.Join(assets, release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})))) {
+		t.Fatalf("AC3: the guard is not installed beside %s: %v\n%s", old, err, out)
+	}
+	writeFile(t, guard, "old guard\n")
+	if out, err = h.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases"); err != nil {
+		t.Fatalf("AC3: install again: %v\n%s", err, out)
+	}
+	if string(readBytes(t, guard+".prev")) != "old guard\n" {
+		t.Fatalf("AC3: the replaced guard is not kept as %s.prev\n%s", guard, out)
+	}
+	freshGuard := filepath.Join(fresh.home, ".local", "bin", release.Guard)
+	if _, err := os.Stat(freshGuard); err != nil {
+		t.Fatalf("AC3: a fresh install has no guard beside satelle: %v", err)
 	}
 }
 

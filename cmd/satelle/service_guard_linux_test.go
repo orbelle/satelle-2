@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/driver"
+	"github.com/orbelle/satelle/v2/internal/release"
 )
 
 var memberRoot, _ = filepath.Abs(filepath.Join("..", ".."))
@@ -270,5 +271,38 @@ func TestRunDocumentsTheUnitServiceInstallWrites_AC5(t *testing.T) {
 	}
 	for _, mode := range []string{"start", "stopped"} {
 		mustContain(t, "the documented unit", block, "-/bin/sh <the executable's directory>/"+driver.GuardName+" "+mode+" <the control checkout>/.satelle/runtime/driver-upgrade.json\n")
+	}
+}
+
+func TestAC4AGuardUpdateInstalledMakesServiceInstallGuarded(t *testing.T) {
+	if driver.GuardName != release.Guard {
+		t.Fatalf("AC4: the unit looks for %s but a release installs %s", driver.GuardName, release.Guard)
+	}
+	h := newServiceHost(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "satelle")
+	writeScript(t, bin, "#!/bin/sh\nexit 0\n")
+	staged := filepath.Join(dir, ".guard.new")
+	src, err := os.ReadFile(filepath.Join(memberRoot, "scripts", release.GuardScript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guard := filepath.Join(dir, driver.GuardName)
+	var log bytes.Buffer
+	if err := installGuard(&log, guard, staged); err != nil {
+		t.Fatalf("AC4: installGuard: %v", err)
+	}
+	out, err := install(t, "--bin", bin)
+	if err != nil {
+		t.Fatalf("AC4: install: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(h.unitPath("acme"))
+	attempt := driver.UpgradeFile(h.control)
+	mustContain(t, "AC4 unit", string(b), "Type=notify\n", "WatchdogSec=5min\n", "ExecStartPre=-/bin/sh "+guard+" start "+attempt+"\n")
+	if strings.Contains(out, "best effort") {
+		t.Errorf("AC4: install with the guard says best effort:\n%s", out)
 	}
 }

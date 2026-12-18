@@ -15,7 +15,7 @@ import (
 
 // releaseOptions are the inputs of one release build.
 type releaseOptions struct {
-	Root string // repository root: .version, scripts/install.sh, ./cmd/satelle and its Git history
+	Root string // repository root: .version, scripts/install.sh, scripts/upgrade-guard.sh, ./cmd/satelle and its Git history
 	Out  string // output directory; created, and must not hold an earlier build
 	Only string // GOOS/GOARCH to build alone (local checks); empty builds every platform
 	Main string
@@ -78,6 +78,14 @@ func buildRelease(o releaseOptions) (string, error) {
 			return "", fmt.Errorf("building %s: %w", name, err)
 		}
 		if err := verify(path, "satelle", p.OS, p.Arch); err != nil {
+			return "", err
+		}
+		names = append(names, name)
+	}
+	guard := filepath.Join(o.Root, "scripts", release.GuardScript)
+	for _, p := range platforms {
+		name := release.GuardAsset(p)
+		if err := copyFile(guard, filepath.Join(out, name), 0o755); err != nil {
 			return "", err
 		}
 		names = append(names, name)

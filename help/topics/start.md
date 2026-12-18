@@ -18,7 +18,8 @@ A host needs no source checkout or toolchain. On Linux or macOS (amd64 or arm64)
 
 It downloads the binary for this OS and architecture from the latest release, verifies it against the release's
 SHA256SUMS (a mismatch, an unsupported platform or a failed download exits non-zero and installs nothing), installs
-it and prints the installed version, commit and path. satelle version on a release build ends in "release"; a
+it with the release's upgrade guard beside it as satelle-upgrade-guard (verified the same way, so satelle service
+install writes a guarded unit) and prints the installed version, commit and path. satelle version on a release build ends in "release"; a
 make build ends in "dev".
 
 Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leaves that file untouched and installs
@@ -45,7 +46,8 @@ An installed release build updates itself; a build from source never does:
 
   satelle update --check          installed, latest and how many versions behind (exit 1 when behind); changes nothing
   satelle update                  download the latest release, verify SHA256SUMS, self-test it, replace the file
-                                  keeping the old one as NAME.prev, and print both versions
+                                  keeping the old one as NAME.prev, install the release's satelle-upgrade-guard
+                                  beside it (the old guard kept as satelle-upgrade-guard.prev), and print both versions
   satelle update --to 2.1.90      pin: install that published version
   satelle update --rollback       restore NAME.prev
 

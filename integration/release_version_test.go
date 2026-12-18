@@ -48,7 +48,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	}
 	wantFiles := []string{release.Installer, release.Sums}
 	for _, p := range release.Platforms {
-		wantFiles = append(wantFiles, release.Asset(p))
+		wantFiles = append(wantFiles, release.Asset(p), release.GuardAsset(p))
 	}
 	sort.Strings(wantFiles)
 	entries, err := os.ReadDir(out)
