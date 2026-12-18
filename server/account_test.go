@@ -16,6 +16,9 @@ func (e *env) post(path string, session *http.Cookie, origin string, form url.Va
 	e.t.Helper()
 	req, _ := http.NewRequest("POST", e.ts.URL+path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if origin == e.ts.URL {
+		e.t.Fatalf("POST %s: a form from this server's page is sent by e.submit, which sends the Origin a browser derives", path)
+	}
 	if origin != "" {
 		req.Header.Set("Origin", origin)
 	}
@@ -154,16 +157,19 @@ func TestSignOutAC3(t *testing.T) {
 			origin string
 			form   url.Values
 		}{
-			"no Origin":     {"", url.Values{"csrf": {csrf}}},
-			"other Origin":  {"https://evil.test", url.Values{"csrf": {csrf}}},
-			"no CSRF token": {e.ts.URL, url.Values{}},
-			"wrong CSRF":    {e.ts.URL, url.Values{"csrf": {"x" + csrf}}},
+			"no Origin":    {"", url.Values{"csrf": {csrf}}},
+			"other Origin": {"https://evil.test", url.Values{"csrf": {csrf}}},
 		} {
 			if resp, _ := e.post(auth.SignOutPath, session, c.origin, c.form); resp.StatusCode != 403 || !e.live(session) {
 				t.Errorf("AC3: %s for %s: %s live=%v", name, id.Subject, resp.Status, e.live(session))
 			}
 		}
-		resp, _ = e.post(auth.SignOutPath, session, e.ts.URL, url.Values{"csrf": {csrf}})
+		for name, form := range map[string]url.Values{"no CSRF token": {"csrf": nil}, "wrong CSRF": {"csrf": {"x" + csrf}}} {
+			if resp, _ := e.submit(session, auth.SignOutPath, auth.SignOutPath, form); resp.StatusCode != 403 || !e.live(session) {
+				t.Errorf("AC3: %s for %s: %s live=%v", name, id.Subject, resp.Status, e.live(session))
+			}
+		}
+		resp, _ = e.submit(session, auth.SignOutPath, auth.SignOutPath, nil)
 		cleared := cookie(resp, auth.SessionCookie)
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" {
 			t.Fatalf("AC3: sign-out for %s: %s %q %+v", id.Subject, resp.Status, resp.Header.Get("Location"), cleared)
@@ -206,14 +212,15 @@ func TestConnectionsAC4(t *testing.T) {
 		t.Errorf("AC4: the list revokes without a confirmation page:\n%s", body)
 	}
 
-	csrf := e.pageCSRF(auth.ConnectionsPath+"?revoke="+laptop.Grant.ID, bobS)
+	revokeLaptop := auth.ConnectionsPath + "?revoke=" + laptop.Grant.ID
+	csrf := e.pageCSRF(revokeLaptop, bobS)
 	if status, _ := e.bearer("/v1/snapshot", laptop.AccessToken); status != 200 {
 		t.Fatalf("AC4: the CLI grant before revoking: %d", status)
 	}
 	if resp, _ := e.get(auth.ConnectionsPath+"?revoke="+carols.Grant.ID, nil, bobS); resp.StatusCode != 404 {
 		t.Errorf("AC4: confirming another account's grant: %s", resp.Status)
 	}
-	if resp, _ := e.post(auth.ConnectionsPath, bobS, e.ts.URL, url.Values{"csrf": {csrf}, "grant": {carols.Grant.ID}}); resp.StatusCode != 404 {
+	if resp, _ := e.submit(bobS, revokeLaptop, auth.ConnectionsPath, url.Values{"grant": {carols.Grant.ID}}); resp.StatusCode != 404 {
 		t.Errorf("AC4: revoking another account's grant: %s", resp.Status)
 	}
 	if status, _ := e.bearer("/v1/snapshot", carols.AccessToken); status != 200 {
@@ -225,10 +232,13 @@ func TestConnectionsAC4(t *testing.T) {
 	}{
 		"no Origin":    {"", url.Values{"csrf": {csrf}, "grant": {laptop.Grant.ID}}},
 		"other Origin": {"https://evil.test", url.Values{"csrf": {csrf}, "grant": {laptop.Grant.ID}}},
-		"no CSRF":      {e.ts.URL, url.Values{"grant": {laptop.Grant.ID}}},
-		"wrong CSRF":   {e.ts.URL, url.Values{"csrf": {"x"}, "grant": {laptop.Grant.ID}}},
 	} {
 		if resp, _ := e.post(auth.ConnectionsPath, bobS, c.origin, c.form); resp.StatusCode != 403 {
+			t.Errorf("AC4: %s: %s", name, resp.Status)
+		}
+	}
+	for name, form := range map[string]url.Values{"no CSRF": {"csrf": nil}, "wrong CSRF": {"csrf": {"x"}}} {
+		if resp, _ := e.submit(bobS, revokeLaptop, auth.ConnectionsPath, form); resp.StatusCode != 403 {
 			t.Errorf("AC4: %s: %s", name, resp.Status)
 		}
 	}
@@ -236,7 +246,7 @@ func TestConnectionsAC4(t *testing.T) {
 		t.Fatalf("AC4: a refused revoke changed the grant: %d", status)
 	}
 
-	resp, _ = e.post(auth.ConnectionsPath, bobS, e.ts.URL, url.Values{"csrf": {csrf}, "grant": {laptop.Grant.ID}})
+	resp, _ = e.submit(bobS, revokeLaptop, auth.ConnectionsPath, nil)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != auth.ConnectionsPath {
 		t.Fatalf("AC4: revoke: %s %q", resp.Status, resp.Header.Get("Location"))
 	}
@@ -254,7 +264,7 @@ func TestConnectionsAC4(t *testing.T) {
 	if status, _ := e.bearer("/v1/snapshot", nuc); status != 200 {
 		t.Fatalf("AC4: the device grant before revoking: %d", status)
 	}
-	if resp, _ := e.post(auth.ConnectionsPath, bobS, e.ts.URL, url.Values{"csrf": {csrf}, "grant": {grants[0].ID}}); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := e.submit(bobS, auth.ConnectionsPath+"?revoke="+grants[0].ID, auth.ConnectionsPath, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("AC4: revoke device: %s", resp.Status)
 	}
 	if status, _ := e.bearer("/v1/snapshot", nuc); status != 401 {
@@ -275,8 +285,16 @@ func TestConnectionsNeedSignInAC5(t *testing.T) {
 	if back.StatusCode != http.StatusSeeOther || back.Header.Get("Location") != auth.ConnectionsPath {
 		t.Errorf("AC5: sign-in returned to %q", back.Header.Get("Location"))
 	}
-	if resp, _ := e.post(auth.ConnectionsPath, nil, e.ts.URL, url.Values{"grant": {"grt_0123456789abcdef"}}); resp.StatusCode != 403 {
-		t.Errorf("AC5: a POST without a session: %s", resp.Status)
+	grant, err := e.srv.Store.IssueGrant(auth.AccountKey(namespace, bob.Subject), auth.KindPerson, "bob-laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, page := e.open(cookie(back, auth.SessionCookie), auth.ConnectionsPath+"?revoke="+grant.Grant.ID)
+	if sent := e.browser(nil).Submit(page, auth.ConnectionsPath, nil); sent.Status != 403 {
+		t.Errorf("AC5: a POST without a session: %d", sent.Status)
+	}
+	if status, _ := e.bearer("/v1/snapshot", grant.AccessToken); status != 200 {
+		t.Errorf("AC5: a POST without a session revoked the grant: %d", status)
 	}
 }
 
@@ -347,7 +365,7 @@ func TestCookiesAndSameSiteOriginAC7(t *testing.T) {
 		t.Errorf("AC7: a same-site POST changed the grant: %d", status)
 	}
 
-	resp, _ = e.post(auth.SignOutPath, session, e.ts.URL, url.Values{"csrf": {signOutCSRF}})
+	resp, _ = e.submit(session, auth.SignOutPath, auth.SignOutPath, nil)
 	n += checkSetCookies(t, "sign-out", resp)
 	if n < 4 {
 		t.Errorf("AC7: only %d Set-Cookie headers inspected", n)
