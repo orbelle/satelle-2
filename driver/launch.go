@@ -325,12 +325,13 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 const startLimit = time.Minute
 
 // state probes a session: a launcher-held one by its alive probe, a child
-// by its whole process group (a worker that outlived the leader counts).
+// by its leader, the agent; what the agent left running is ended once it
+// is gone (reapSession).
 func (p *process) state(ctx context.Context) state {
 	if p.detached() {
 		return probe(ctx, p.alive, p.dir)
 	}
-	return groupState(p.group)
+	return leaderState(p.group)
 }
 
 // terminate stops a session and reports what is known of it afterwards: a

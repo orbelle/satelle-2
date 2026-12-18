@@ -3,6 +3,8 @@ package driver
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +15,34 @@ type member struct {
 	pid     int
 	command string
 }
+
+type procEntry struct {
+	member
+	state     string
+	pgrp, sid int
+}
+
+func readProc(pid int) (procEntry, error) {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return procEntry{}, err
+	}
+	lp, rp := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')')
+	if lp < 0 || rp < lp {
+		return procEntry{}, errUnreadableStat
+	}
+	fields := strings.Fields(string(stat[rp+1:]))
+	if len(fields) < 4 {
+		return procEntry{}, errUnreadableStat
+	}
+	pgrp, _ := strconv.Atoi(fields[2])
+	sid, _ := strconv.Atoi(fields[3])
+	return procEntry{member: member{pid: pid, command: string(stat[lp+1 : rp])}, state: fields[0], pgrp: pgrp, sid: sid}, nil
+}
+
+var errUnreadableStat = errors.New("unreadable /proc stat")
+
+func (e procEntry) gone() bool { return e.state == "Z" || e.state == "X" }
 
 func sessionMembers(group int) ([]member, bool) {
 	if group <= 0 {
@@ -28,25 +58,47 @@ func sessionMembers(group int) ([]member, bool) {
 		if err != nil {
 			continue
 		}
-		stat, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
+		p, err := readProc(pid)
+		if err != nil || p.gone() {
 			continue
 		}
-		lp, rp := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')')
-		if lp < 0 || rp < lp {
-			continue
-		}
-		fields := strings.Fields(string(stat[rp+1:]))
-		if len(fields) < 4 || fields[0] == "Z" || fields[0] == "X" {
-			continue
-		}
-		pgrp, _ := strconv.Atoi(fields[2])
-		sid, _ := strconv.Atoi(fields[3])
-		if pgrp == group || sid == group {
-			out = append(out, member{pid: pid, command: string(stat[lp+1 : rp])})
+		if p.pgrp == group || p.sid == group {
+			out = append(out, p.member)
 		}
 	}
 	return out, true
+}
+
+func sessionState(group int) state {
+	members, known := sessionMembers(group)
+	switch {
+	case !known:
+		return groupState(group)
+	case len(members) > 0:
+		return live
+	}
+	return absent
+}
+
+func leaderState(group int) state {
+	if group <= 0 {
+		return unknown
+	}
+	p, err := readProc(group)
+	switch {
+	case err == nil && (p.gone() || (p.pgrp != group && p.sid != group)):
+		return absent
+	case err == nil:
+		return live
+	case errors.Is(err, fs.ErrNotExist) && procMounted():
+		return absent
+	}
+	return groupState(group)
+}
+
+func procMounted() bool {
+	_, err := os.Stat("/proc/self/stat")
+	return err == nil
 }
 
 func reapSession(ctx context.Context, group int) (state, []string) {
@@ -65,16 +117,7 @@ func reapSession(ctx context.Context, group int) (state, []string) {
 			_ = syscall.Kill(m.pid, sig)
 		}
 	}
-	get := func() state {
-		members, known := sessionMembers(group)
-		switch {
-		case !known:
-			return groupState(group)
-		case len(members) > 0:
-			return live
-		}
-		return absent
-	}
+	get := func() state { return sessionState(group) }
 	ended := func() []string {
 		var names []string
 		for _, pid := range order {

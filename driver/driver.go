@@ -1101,7 +1101,7 @@ func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
 	}
 	switch {
 	case r.Group != 0:
-		return groupState(r.Group)
+		return sessionState(r.Group)
 	case r.Pid != 0:
 		return pidState(r.Pid)
 	case r.State == factory.RunStarting:
@@ -1738,7 +1738,7 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 					return
 				}
 				st, ended := reapSession(ctx, proc.group)
-				stopped(st, "its process group is gone", nil, ended)
+				stopped(st, "its agent exited", nil, ended)
 				return
 			case live:
 				if unknowns > 0 {
