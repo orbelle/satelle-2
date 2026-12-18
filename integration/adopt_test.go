@@ -532,15 +532,32 @@ func TestServeTerminatedWhileDrainingHandsOverAndTheNextServeAdopts(t *testing.T
 	if !running(pid) || !strings.Contains(srv.out.String(), id+": handed over session "+id+"-1") {
 		t.Fatalf("the session was not handed over\n%s", srv.out.String())
 	}
-	if s := snapshotOf(t, x.project); len(lapsesOf(s, id)) != 0 || s.Items[id].Lease == nil {
+	s := snapshotOf(t, x.project)
+	if len(lapsesOf(s, id)) != 0 || s.Items[id].Lease == nil {
 		t.Fatalf("lapses %v lease %+v", lapsesOf(s, id), s.Items[id].Lease)
 	}
-	writeFile(t, filepath.Join(x.agentDir, "go-"+id), "")
-	out := x.serve(t, "--tick", "100ms")
-	if !strings.Contains(out, id+": adopted session "+id+"-1") || !strings.Contains(out, "launcher hc's probe") {
-		t.Fatalf("the next serve did not adopt the session:\n%s", out)
+	if left := time.Until(time.UnixMilli(s.Items[id].Lease.Until)); left < adoptStartDelay {
+		t.Fatalf("the handed-over lease has %s left, under the %s a loaded host may take to start the next serve", left, adoptStartDelay)
 	}
-	x.presentedOnce(t, id, out)
+	next := x.startServe(t, "--once", "--adopt-existing", "--tick", "100ms")
+	adopted := id + ": adopted session " + id + "-1"
+	within(t, 60*time.Second, "the adoption", next.out.String, func() bool { return strings.Contains(next.out.String(), adopted) })
+	if !next.running() || !running(pid) || !strings.Contains(next.out.String(), "launcher hc's probe") {
+		t.Fatalf("the session was not adopted by its launcher's probe while it ran\n%s", next.out.String())
+	}
+	writeFile(t, filepath.Join(x.agentDir, "go-"+id), "")
+	if err := next.exit(t, 60*time.Second); err != nil {
+		t.Fatalf("serve exited %v\n%s", err, next.out.String())
+	}
+	x.presentedOnce(t, id, next.out.String())
+}
+
+const adoptStartDelay = 10 * time.Second
+
+func TestHandedOverLeaseOutlastsTheNextServesStartDelayAC2(t *testing.T) {
+	if factory.LeaseSeconds*time.Second <= 2*adoptStartDelay {
+		t.Fatalf("a lease of %ds lapses within two start delays of %s", factory.LeaseSeconds, adoptStartDelay)
+	}
 }
 
 // AC6: a drain that comes while a review runs (max_reviewers = 1, a second
