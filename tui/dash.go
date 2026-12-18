@@ -85,27 +85,49 @@ func width(s string) int {
 }
 
 func cut(s string, w int, marker string) string {
+	keep, tail := cutAt(s, w, marker)
+	return keep + tail
+}
+
+func cutAt(s string, w int, marker string) (string, string) {
 	if width(s) <= w {
-		return s
+		return s, ""
 	}
 	if w <= 0 {
-		return ""
+		return "", ""
 	}
 	limit := w - width(marker)
 	if limit < 0 {
 		limit, marker = w, ""
 	}
-	var b strings.Builder
-	used := 0
-	for _, r := range s {
+	used, end := 0, 0
+	for i, r := range s {
 		n := width(string(r))
 		if used+n > limit {
 			break
 		}
-		b.WriteRune(r)
-		used += n
+		used, end = used+n, i+len(string(r))
 	}
-	return b.String() + marker
+	return s[:end], marker
+}
+
+func (r row) cut(w int, marker string) row {
+	keep, tail := cutAt(r.text, w, marker)
+	if tail == "" && len(keep) == len(r.text) {
+		return r
+	}
+	out := row{text: keep + tail, item: r.item}
+	for _, s := range r.spans {
+		if from, to := min(s.from, len(keep)), min(s.to, len(keep)); from < to {
+			out.spans = append(out.spans, span{from, to, s.style})
+		}
+	}
+	return out
+}
+
+func (lk look) line(r row, w int, g glyphs) string {
+	r = r.cut(w, g.ellipsis)
+	return lk.paint(r.text, r.spans)
 }
 
 func pad(s string, w int) string {
@@ -180,7 +202,7 @@ func (lk look) draw(p *panel, w, h int, g glyphs) string {
 	inner := max(0, w-2-2*gap)
 	var lines []string
 	for _, r := range p.visible(g) {
-		lines = append(lines, lk.paint(cut(r.text, inner, g.ellipsis), r.spans))
+		lines = append(lines, lk.line(r, inner, g))
 	}
 	body := lipgloss.NewStyle().Border(g.border, false, true, true, true).Padding(0, gap).Width(w).Height(h + 1)
 	if lk.colour {
@@ -306,7 +328,7 @@ func dashboard(f frame.Frame, v View, termWidth, height int, lk look) (string, i
 			case "cands":
 				p = candidatesPanel(f.Candidates, inner)
 			case "held":
-				p = heldPanel(f, held, selectedID(ordered, v), inner)
+				p = heldPanel(f, held, selectedID(ordered, v), inner, g)
 			case "focus":
 				p = focusPanel(f, v, ordered, inner)
 			}
@@ -359,7 +381,7 @@ func (lk look) footer(v View, w int, g glyphs) string {
 		keys = "arrows scroll  Enter back  Tab views  m mine/all  q quit"
 	}
 	r.add(dim, "  "+keys)
-	return lk.paint(cut(r.text, w, g.ellipsis), r.spans)
+	return lk.line(r, w, g)
 }
 
 func boardEntries(f frame.Frame) (work, held []entry, more int) {
@@ -684,6 +706,7 @@ func layoutWork(entries []entry, inner int, g glyphs) workCols {
 		content = max(content, width(clean(info(s))))
 	}
 	c.id, c.bar, c.station = min(c.id, 12), min(c.bar, 16), min(c.station, 14)
+	c.frac = max(c.frac, len("Progress")-1-c.bar)
 	c.state, c.rounds, c.refuse = min(c.state, 9), min(c.rounds, 7), min(c.refuse, 4)
 	rest := inner - 2 - (c.id + c.bar + c.frac + c.station + c.state + c.rounds + c.refuse + 8)
 	c.info = min(content, max(10, min(32, rest/2)))
@@ -826,15 +849,25 @@ func candidatesPanel(cs []frame.Candidate, inner int) *panel {
 	return p
 }
 
-func heldPanel(f frame.Frame, entries []entry, selected string, inner int) *panel {
+func heldPanel(f frame.Frame, entries []entry, selected string, inner int, g glyphs) *panel {
 	c := frame.Count(f.Stories, len(f.Approvals))
 	p := &panel{title: fmt.Sprintf("Held (%d) and parked (%d)", c.Held, c.Parked), sel: -1, noun: "items"}
+	var parked []frame.Story
+	for _, s := range f.Stories {
+		if s.State == "parked" && s.Inbox == "" {
+			parked = append(parked, s)
+		}
+	}
+	shownParked := parked[:min(len(parked), Preview)]
 	idW, stationW := len("Story"), 0
 	for _, e := range entries {
-		idW = max(idW, width(e.id()))
+		idW = max(idW, width(clean(e.id())))
 		if e.story != nil {
 			stationW = max(stationW, width(clean(cmp.Or(e.story.Station, "-"))))
 		}
+	}
+	for _, s := range shownParked {
+		idW = max(idW, width(clean(s.ID)))
 	}
 	idW, stationW = min(idW, 12), min(stationW, 14)
 	section := ""
@@ -853,7 +886,7 @@ func heldPanel(f frame.Frame, entries []entry, selected string, inner int) *pane
 		}
 		var r row
 		r.add("", cursor(e.id() == selected))
-		r.add("", pad(cut(clean(e.id()), idW, "~"), idW)+" ")
+		r.add("", pad(cut(clean(e.id()), idW, g.ellipsis), idW)+" ")
 		r.item = true
 		if a := e.approval; a != nil {
 			r.add("", a.Kind+" "+a.Item+" "+a.Question)
@@ -861,7 +894,7 @@ func heldPanel(f frame.Frame, entries []entry, selected string, inner int) *pane
 			continue
 		}
 		s := *e.story
-		r.add("", pad(cut(clean(cmp.Or(s.Station, "-")), stationW, "~"), stationW)+" ")
+		r.add("", pad(cut(clean(cmp.Or(s.Station, "-")), stationW, g.ellipsis), stationW)+" ")
 		r.add(red, cmp.Or(s.Obligation, s.State))
 		r.add("", " "+s.Title)
 		p.rows = append(p.rows, r)
@@ -870,20 +903,14 @@ func heldPanel(f frame.Frame, entries []entry, selected string, inner int) *pane
 		}
 		p.rows = append(p.rows, plain(findingLines(s, inner)...)...)
 	}
-	var parked []frame.Story
-	for _, s := range f.Stories {
-		if s.State == "parked" && s.Inbox == "" {
-			parked = append(parked, s)
-		}
-	}
 	if len(parked) > 0 {
 		if len(p.rows) > 0 {
 			p.rows = append(p.rows, row{})
 		}
 		p.rows = append(p.rows, styled(bold, fmt.Sprintf("Parked (%d)", len(parked))))
-		for _, s := range parked[:min(len(parked), Preview)] {
+		for _, s := range shownParked {
 			var r row
-			r.add("", "  "+pad(cut(clean(s.ID), idW, "~"), idW)+" ")
+			r.add("", "  "+pad(cut(clean(s.ID), idW, g.ellipsis), idW)+" ")
 			r.add(dim, cmp.Or(s.Station, "-")+" "+s.Title)
 			p.rows = append(p.rows, r)
 			if h := s.Hold; h != nil && h.Reason != "" {

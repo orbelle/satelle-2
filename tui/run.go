@@ -20,8 +20,6 @@ type Options struct {
 	Once, JSON, Mine bool
 }
 
-// Run owns the terminal only for an interactive session, through a Bubble
-// Tea program that restores it on quit. --once and --json never enter it.
 func Run(ctx context.Context, read func(mine bool) (frame.Frame, error), opts Options) error {
 	if opts.JSON {
 		ticker := time.NewTicker(refreshEvery)

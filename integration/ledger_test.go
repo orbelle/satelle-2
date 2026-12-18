@@ -131,8 +131,11 @@ func TestBlankInitStoryNewAndStatusFrame(t *testing.T) {
 	c.run(repo, false, "", "status", "--yaml")
 	c.run(repo, false, "", "status", "--raw", "--json")
 
-	if plain, once := c.run(repo, true, "", "status"), c.run(repo, true, "", "tui", "--once"); plain != once || !strings.Contains(plain, first) || !strings.Contains(plain, "my-repo") {
-		t.Fatalf("plain status:\n%s\ntui --once:\n%s", plain, once)
+	if plain := c.run(repo, true, "", "status"); !strings.Contains(plain, first) || !strings.Contains(plain, "my-repo") {
+		t.Fatalf("plain status:\n%s", plain)
+	}
+	if once := c.run(repo, true, "", "tui", "--once"); !strings.Contains(once, first) || !strings.Contains(once, " my-repo ") {
+		t.Fatalf("tui --once:\n%s", once)
 	}
 
 	var s factory.State

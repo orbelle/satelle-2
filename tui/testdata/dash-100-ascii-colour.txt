@@ -36,7 +36,7 @@
 [90m|[m     held: gate-failed: integration failed on   [90m|[m[90m|[m       docs/SPEC.md, both outside the story's   [90m|[m
 [90m|[m       abababa: TestTUIReadsStatusFrame timed   [90m|[m[90m|[m       declared scope of tui/**                 [90m|[m
 [90m|[m       out after 10m waiting for the hub        [90m|[m[90m|[m                                                [90m|[m
-[90m|[m   cnd_5e6f7a8b release merge-candidate   [32mrunn~[m [90m|[m[90m|[m [1mApprovals waiting (1)[m                          [90m|[m
+[90m|[m   cnd_5e6f7a8b release merge-candidate   [32mrunn[m~ [90m|[m[90m|[m [1mApprovals waiting (1)[m                          [90m|[m
 [90m|[m                                                [90m|[m[90m|[m   req_12345678 decision sto_00000001 Which pl~ [90m|[m
 [90m|[m                                                [90m|[m[90m|[m                                                [90m|[m
 [90m|[m                                                [90m|[m[90m|[m [1mParked (1)[m                                     [90m|[m

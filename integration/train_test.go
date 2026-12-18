@@ -731,12 +731,16 @@ func TestShowAndStatusSurfaceAHeldCandidate(t *testing.T) {
 	}
 
 	// AC5: status, status --json and tui --once list the held candidate.
-	for _, args := range [][]string{{"status"}, {"tui", "--once"}} {
-		out := cl.run(x.repo, true, "", args...)
-		for _, want := range []string{"Candidates", c.ID + " release", "held 1 stories rev " + c.Train.Revision[:7], "carries " + a, "held: " + c.Hold.Obligation} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%v lacks %q:\n%s", args, want, out)
-			}
+	status := cl.run(x.repo, true, "", "status")
+	for _, want := range []string{"Candidates", c.ID + " release", "held 1 stories rev " + c.Train.Revision[:7], "carries " + a, "held: " + c.Hold.Obligation} {
+		if !strings.Contains(status, want) {
+			t.Errorf("status lacks %q:\n%s", want, status)
+		}
+	}
+	board := cl.run(x.repo, true, "", "tui", "--once")
+	for _, want := range []string{"Candidates (1)", c.ID + " release", "carries " + a, "held: " + c.Hold.Obligation} {
+		if !strings.Contains(board, want) {
+			t.Errorf("tui --once lacks %q:\n%s", want, board)
 		}
 	}
 	var fr frame.Frame

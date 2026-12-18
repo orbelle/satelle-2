@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/orbelle/satelle/v2/frame"
@@ -586,6 +587,59 @@ func TestAC10TheNewDirectModulesAreBubbleTeaAndLipGlossPinnedWithTheirLicences(t
 			if strings.Contains(first, ".") && !strings.HasPrefix(path, "github.com/orbelle/satelle/v2/") &&
 				!slices.Contains([]string{"golang.org/x/term", "charm.land/bubbletea/v2", "charm.land/lipgloss/v2"}, path) {
 				t.Fatalf("AC10: %s imports %s", file, path)
+			}
+		}
+	}
+}
+
+func TestAC7ColourCutsNoCharacterAndKeepsThePlainLayoutAtEveryWidth(t *testing.T) {
+	for cols := 30; cols <= 220; cols++ {
+		for _, utf := range []bool{true, false} {
+			plain := strings.Join(screen(t, board(), cols, 0, look{utf8: utf}), "\n")
+			coloured := strings.Join(screen(t, board(), cols, 0, look{utf8: utf, colour: true}), "\n")
+			if !utf8.ValidString(coloured) {
+				t.Fatalf("AC7: %d utf8=%v: colour splits a character:\n%q", cols, utf, coloured)
+			}
+			if bare(coloured) != plain {
+				t.Fatalf("AC7: %d utf8=%v: colour changes the layout:\n%s\n%s", cols, utf, bare(coloured), plain)
+			}
+		}
+	}
+}
+
+func TestAC1AParkedStoryKeepsItsWholeIDWhenNothingIsHeld(t *testing.T) {
+	f := frame.Frame{Factory: "press", Policy: "c03e1a", Mode: "observe", Hub: frame.Hub{OK: true}}
+	for i := range 2 {
+		f.Stories = append(f.Stories, frame.Story{ID: fmt.Sprintf("sto_0000000%d", i), Title: "Shelved", Route: []string{"queue", "done"},
+			Station: "queue", State: "parked", Hold: &frame.Hold{Parked: true}})
+	}
+	for _, l := range looks {
+		g := l.look.glyphs()
+		held := strings.Join(panelLines(screen(t, f, 140, 0, l.look), "Held (0) and parked (2)"), "\n")
+		held = bare(held)
+		if !strings.Contains(held, "sto_00000000 queue Shelved") || !strings.Contains(held, "sto_00000001 queue Shelved") {
+			t.Fatalf("AC1: %s: a parked ID is cut:\n%s", l.name, held)
+		}
+		if g.ellipsis != "~" && strings.Contains(held, "~") {
+			t.Fatalf("AC1: %s: an ASCII marker in UTF-8:\n%s", l.name, held)
+		}
+	}
+	f.Stories = append(f.Stories, frame.Story{ID: "sto_0123456789abcdef", Title: "Long", Route: []string{"queue", "done"},
+		Station: "queue", State: "parked", Hold: &frame.Hold{Parked: true}})
+	held := strings.Join(panelLines(screen(t, f, 140, 0, look{utf8: true}), "Held (0) and parked (3)"), "\n")
+	if !strings.Contains(held, "sto_0123456… queue Long") || strings.Contains(held, "~") {
+		t.Fatalf("AC1: a long ID is not cut once with the UTF-8 marker:\n%s", held)
+	}
+}
+
+func TestAC5TheProgressHeadingIsWholeForAShortRoute(t *testing.T) {
+	for _, route := range [][]string{{"queue", "done"}, {"queue", "code", "done"}, nil} {
+		f := frame.Frame{Factory: "press", Policy: "c03e1a", Mode: "observe", Hub: frame.Hub{OK: true}}
+		f.Stories = []frame.Story{{ID: "sto_00000001", Title: "First", Route: route, Station: "queue", State: "queued"}}
+		for _, l := range looks {
+			text := bare(strings.Join(screen(t, f, 140, 0, l.look), "\n"))
+			if !strings.Contains(text, "Progress") || strings.Contains(text, "Prog"+l.look.glyphs().ellipsis) {
+				t.Fatalf("AC5: route %v %s: the Progress heading is cut:\n%s", route, l.name, text)
 			}
 		}
 	}

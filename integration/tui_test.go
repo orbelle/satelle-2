@@ -74,15 +74,15 @@ done={terminal=true}
 	if got := read("tui", "--json", "--once"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("status: %+v\ntui: %+v", want, got)
 	}
-	plain := c.run(project, true, "", "tui", "--once", "--all")
-	if strings.ContainsAny(plain, "\x1b\r") || !strings.Contains(plain, "applied  policy "+rev[:6]) ||
-		!strings.Contains(plain, "0 running  0 held  0 approvals  0 parked  2 queued  1 done") || // AC3
-		!strings.Contains(plain, "Next (2 of 2 queued)") || strings.Contains(plain, "Landed") || !strings.Contains(plain, "1/2 queue") ||
-		!strings.Contains(plain, id) || !strings.Contains(plain, other) || plain != strings.Join(tui.Render(want, tui.View{}, 80, 0), "\n")+"\n" {
-		t.Fatal(plain)
+	board := c.run(project, true, "", "tui", "--once", "--all")
+	if strings.ContainsAny(board, "\x1b\r") || !strings.Contains(board, " applied ") || !strings.Contains(board, "policy  "+rev[:6]+" observe") ||
+		!strings.Contains(board, "0 running  0 held  0 approvals  0 parked  2 queued  1 done") || // AC3
+		!strings.Contains(board, "Next (2 of 2 queued)") || strings.Contains(board, "Landed") || !strings.Contains(strings.Join(strings.Fields(board), " "), "1/2 queue queued") ||
+		!strings.Contains(board, id) || !strings.Contains(board, other) || !strings.Contains(board, "In progress (0)") {
+		t.Fatal(board)
 	}
-	if statusPlain := c.run(project, true, "", "status"); statusPlain != plain {
-		t.Fatalf("plain status differs from tui --once:\nstatus:\n%s\ntui:\n%s", statusPlain, plain)
+	if statusPlain := c.run(project, true, "", "status"); statusPlain != strings.Join(tui.Render(want, tui.View{}, 80, 0), "\n")+"\n" {
+		t.Fatalf("plain status is not the plain frame:\n%s", statusPlain)
 	}
 	var raw factory.State
 	if err := json.Unmarshal([]byte(c.run(project, true, "", "status", "--raw")), &raw); err != nil || raw.Policy == nil || raw.Policy.Revision != rev {
@@ -145,17 +145,28 @@ done={terminal=true}
 	c.expect(0, root, "park", ids[0], "--why", "waiting on the vendor API")
 	c.expect(0, root, "park", ids[1])
 	plain := c.run(root, true, "", "status")
-	if tui := c.run(root, true, "", "tui", "--once"); tui != plain {
-		t.Fatalf("tui --once differs from status:\n%s\n%s", tui, plain)
-	}
+	board := c.run(root, true, "", "tui", "--once")
 	for _, want := range []string{"0 running  0 held  0 approvals  2 parked  7 queued  0 done", "Next (5 of 7 queued)", "+2 more queued", ids[2], ids[6]} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("status lacks %q:\n%s", want, plain)
+		}
+		if !strings.Contains(board, want) {
+			t.Fatalf("tui --once lacks %q:\n%s", want, board)
 		}
 	}
 	for _, hidden := range []string{ids[0], ids[1], ids[7], ids[8]} {
 		if strings.Contains(plain, hidden) {
 			t.Fatalf("status lists %s:\n%s", hidden, plain)
+		}
+	}
+	for _, hidden := range []string{ids[7], ids[8]} {
+		if strings.Contains(board, hidden) {
+			t.Fatalf("tui --once lists %s in its queue:\n%s", hidden, board)
+		}
+	}
+	for _, parked := range []string{"Held (0) and parked (2)", "Parked (2)", ids[0] + " queue Story 0", ids[1] + " queue Story 1", "why: waiting on the vendor API"} {
+		if !strings.Contains(board, parked) {
+			t.Fatalf("tui --once lacks the parked %q:\n%s", parked, board)
 		}
 	}
 	var f frame.Frame

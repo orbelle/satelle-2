@@ -80,7 +80,7 @@ func TestAC1AC2AC9OnePrimaryRunsTheGatesAndTheStandbyDispatchesAgentStationsOnly
 	if p := fr.Primary; p == nil || p.Host != a.name || p.Epoch != 1 || !p.Live || p.Holder != a.principal {
 		t.Fatalf("AC9: status --json primary %+v", fr.Primary)
 	}
-	if out := j.x.c.expect(0, j.x.repo, "tui", "--once"); !strings.Contains(out, "primary: machine-a epoch 1") {
+	if out := j.x.c.expect(0, j.x.repo, "tui", "--once"); !strings.Contains(out, "primary machine-a epoch 1") {
 		t.Fatalf("AC9: tui --once does not show the primary's host and epoch:\n%s", out)
 	}
 

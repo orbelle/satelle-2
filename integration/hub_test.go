@@ -297,10 +297,11 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 	if got, _ := run(signedIn, 0, "status", "--hub", url); got != frame {
 		t.Fatalf("AC2: signed-in status --hub:\n%s\nwant\n%s", got, frame)
 	}
-	if got, _ := run(signedIn, 0, "tui", "--hub", url, "--once"); got != frame {
-		t.Fatalf("AC2: signed-in tui --hub --once:\n%s\nwant\n%s", got, frame)
+	board, _ := run(none, 0, "--hub", url, "--token-file", tokenPath, "tui", "--once")
+	if got, _ := run(signedIn, 0, "tui", "--hub", url, "--once"); got != board || !strings.Contains(got, "In progress (") {
+		t.Fatalf("AC2: signed-in tui --hub --once:\n%s\nwant\n%s", got, board)
 	}
-	if got, _ := run(signedIn, 0, "-actor", owner, "tui", "--hub", url, "--once"); got != frame {
+	if got, _ := run(signedIn, 0, "-actor", owner, "tui", "--hub", url, "--once"); got != board {
 		t.Fatalf("AC2: signed-in tui --hub --once with -actor:\n%s", got)
 	}
 	for _, args := range [][]string{{"status", "--hub", url}, {"tui", "--hub", url, "--once"}, {"--hub", url, "status"}} {

@@ -14,7 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Exercise raw mode, idle refresh and the real escape sequences on an 80x12 pane.
 func TestTUIPane(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -39,7 +38,7 @@ func TestTUIPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer slave.Close()
-	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: 12, Col: 80}); err != nil {
+	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 100}); err != nil {
 		t.Fatal(err)
 	}
 	state := func() *unix.Termios {
@@ -63,35 +62,36 @@ func TestTUIPane(t *testing.T) {
 			_ = cmd.Wait()
 		}
 	}()
-	expect := func(keys, want string) {
+	expect := func(keys string, wants ...string) {
 		t.Helper()
 		if _, err := master.WriteString(keys); err != nil {
 			t.Fatal(err)
 		}
 		var output strings.Builder
-		for !strings.Contains(output.String(), want) {
-			ready, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 4000)
-			if err == unix.EINTR {
-				continue
+		for _, want := range wants {
+			for !strings.Contains(output.String(), want) {
+				ready, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 4000)
+				if err == unix.EINTR {
+					continue
+				}
+				if err != nil || ready == 0 || ctx.Err() != nil {
+					t.Fatalf("waiting for %q: %v; got %q", want, err, output.String())
+				}
+				var buf [4096]byte
+				n, err := master.Read(buf[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				output.Write(buf[:n])
 			}
-			if err != nil || ready == 0 || ctx.Err() != nil {
-				t.Fatalf("waiting for %q: %v; got %q", want, err, output.String())
-			}
-			var buf [4096]byte
-			n, err := master.Read(buf[:])
-			if err != nil {
-				t.Fatal(err)
-			}
-			output.Write(buf[:n])
 		}
 	}
 	expect("", "First")
 	id := c.confirm(root, c.run(root, true, "+++\ntitle='Second'\n+++\n", "story", "new", "-"))
 	expect("", "Second")
-	expect("\x1b[B", "> "+id)
-	expect("\r", "story.new")
+	expect("\x1b[B\r", "Story "+id, "story.new")
 	expect("\t", "No pending approvals")
-	expect("m", "hub ok  mine")
+	expect("m", "mine")
 	expect("q", "\x1b[?1049l")
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
