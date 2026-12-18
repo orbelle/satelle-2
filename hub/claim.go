@@ -50,8 +50,11 @@ type Claim struct {
 	ready atomic.Bool
 	// create initialises the ledger in a store instead of on the volume
 	// (InStore).
-	create func(name, owner string) (Position, error)
+	create   func(name, owner string) (Position, error)
+	unseeded *Server
 }
+
+var ErrUnseededOnVolume = errors.New("the volume holds a ledger never seeded: seed with satelle hub seed URL --replace-unseeded, which archives it on the volume")
 
 // ErrSeedIntoStore is a seed sent to a hub whose ledger lives in a
 // database: a seed is imported into the database by the ledger import, not
@@ -78,11 +81,30 @@ func NewClaim(dir string, auth Authenticator, owner func() (string, error), toke
 	if err := Empty(dir); err != nil {
 		return nil, err
 	}
+	return claimOf(dir, auth, owner, tokenFiles, next), nil
+}
+
+func NewUnseededClaim(dir string, auth Authenticator, owner func() (string, error), tokenFiles bool, next, unseeded Server) (*Claim, error) {
+	if auth == nil || owner == nil {
+		return nil, errors.New("claim needs an authenticator and the pending owner")
+	}
+	if unseeded.Factory == nil || unseeded.Blank == nil || unseeded.Blank.Publish == nil {
+		return nil, errors.New("a claim over unseeded work needs the volume's ledger and its publish")
+	}
+	if unseeded.Auth == nil {
+		unseeded.Auth = auth
+	}
+	c := claimOf(dir, auth, owner, tokenFiles, next)
+	c.unseeded = &unseeded
+	return c, nil
+}
+
+func claimOf(dir string, auth Authenticator, owner func() (string, error), tokenFiles bool, next Server) *Claim {
 	next.Factory = &factory.Factory{Dir: filepath.Join(dir, "authority")}
 	if next.Auth == nil {
 		next.Auth = auth
 	}
-	return &Claim{dir: dir, auth: auth, owner: owner, files: tokenFiles, next: next}, nil
+	return &Claim{dir: dir, auth: auth, owner: owner, files: tokenFiles, next: next}
 }
 
 // Ready reports whether the volume has been seeded or initialised.
@@ -105,17 +127,20 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(reply)
 	}
+	replaceUnseeded := c.unseeded != nil && r.Method == "POST" && strings.HasPrefix(r.URL.Path, ReplaceUnseededPath)
+	replaceBlank := c.unseeded != nil && r.Method == "POST" && strings.HasPrefix(r.URL.Path, ReplaceBlankPath)
 	sum, seedPost := strings.CutPrefix(r.URL.Path, "/v1/seed/")
-	seedPost = seedPost && r.Method == "POST"
+	seedPost = seedPost && r.Method == "POST" && !replaceUnseeded && !replaceBlank
 	seedGet := r.Method == "GET" && r.URL.Path == "/v1/seed"
 	doInit := r.Method == "POST" && r.URL.Path == InitPath
 	doInfo := r.Method == "GET" && r.URL.Path == InfoPath
-	if !seedPost && !seedGet && !doInit && !doInfo {
+	if !seedPost && !seedGet && !doInit && !doInfo && !replaceUnseeded && !replaceBlank {
 		send(http.StatusServiceUnavailable, ErrAwaitingOwner.Error())
 		return
 	}
 	if doInfo && len(r.Header.Values("Authorization")) == 0 {
 		reply.Info = c.info("")
+		reply.Info.Detail, reply.Info.Unseeded = "", nil
 		send(http.StatusOK, "")
 		return
 	}
@@ -163,6 +188,18 @@ func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply.Info = c.info(owner)
 		reply.Info.Credential, reply.Info.Grant = credential, grant
 		send(http.StatusOK, "")
+		return
+	case replaceUnseeded || replaceBlank:
+		replace := c.unseeded.replaceUnseeded
+		if replaceBlank {
+			replace = c.unseeded.replaceBlank
+		}
+		if status, message := replace(w, r, actor, credential, grant, &reply); status != http.StatusOK {
+			send(status, message)
+			return
+		}
+	case c.unseeded != nil && doInit:
+		send(http.StatusConflict, ErrUnseededOnVolume.Error())
 		return
 	case credential == KindDevice && (seedGet || seedPost) && !grant.SeedsAsOwner(credential):
 		send(http.StatusForbidden, SeedCredentialRefusal(ErrNotPendingOwner, credential, grant))
@@ -247,6 +284,11 @@ func initVolume(dir, name, principal string) (Position, error) {
 }
 
 func (c *Claim) info(owner string) *HubInfo {
+	if c.unseeded != nil {
+		if s, err := c.unseeded.Factory.Snapshot(); err == nil {
+			return c.unseeded.info(s, owner)
+		}
+	}
 	in := c.next.info(nil, owner)
 	if c.create == nil {
 		in.Features = append(in.Features, FeatureSeed)

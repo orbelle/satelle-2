@@ -67,6 +67,7 @@ type Seeded struct {
 	Principal string   `json:"principal,omitempty"`
 	GrantKind string   `json:"grant_kind,omitempty"`
 	Host      string   `json:"host,omitempty"`
+	Archive   string   `json:"archive,omitempty"`
 }
 
 type Retirement struct {

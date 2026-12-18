@@ -514,3 +514,25 @@ func TestAC4SeedCheckMeetsNoCandidateBetweenMergeAndLandWhenTheOnlyCandidateWasA
 		}
 	}
 }
+
+func TestAC2SeedCheckMeetsPostgresAndTigrisStorageAndNamesTheVolumesUnseededWorkAndTheReplaceUnseededRepair(t *testing.T) {
+	all := append(slices.Clone(hub.DriverCommands), hub.Commands...)
+	features := []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials, hub.FeatureRetire, hub.FeatureReplaceBlank, hub.FeatureReplaceUnseeded}
+	work := &factory.Unseeded{Events: 4, Stories: []factory.UnseededStory{{ID: "sto_dda00121", Title: "raised through MCP"}}}
+	c := &seedCheck{protocol: hub.Protocol, info: &hub.HubInfo{Commands: all, Features: features, Ledger: hub.StorePostgres, Blobs: hub.StoreTigris,
+		State: hub.HubUnseeded, Detail: work.Summary(), Unseeded: work, Owner: "bob"}}
+	var out bytes.Buffer
+	printPreconditions(&out, c.hubPreconditions())
+	for _, want := range []string{
+		"met      hub storage: ledger on postgres, blobs on tigris",
+		"NOT MET  hub ledger: unseeded work: 4 events and 1 stories (sto_dda00121)",
+		`repair: seed with satelle hub seed URL --replace-unseeded, which archives the hub's ledger and the stories it holds: sto_dda00121 "raised through MCP"`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("AC2: missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "NOT MET  hub storage") {
+		t.Errorf("AC2: hub storage not met against Postgres and Tigris:\n%s", out.String())
+	}
+}

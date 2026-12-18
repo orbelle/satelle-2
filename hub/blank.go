@@ -89,6 +89,11 @@ type BlankSeed struct {
 	TokenFiles bool
 	Volume     string
 	Publish    func(archived *factory.State, kept []string, seeded string) error
+	Archive    func(archived *factory.State) string
+}
+
+func ArchiveName(archived *factory.State) string {
+	return fmt.Sprintf("%s%s-%d", ArchivedPrefix, archived.HubID, archived.Sequence)
 }
 
 func (h Server) info(s *factory.State, owner string) *HubInfo {
@@ -193,6 +198,9 @@ func (h Server) replaceArchived(w http.ResponseWriter, r *http.Request, actor, c
 		if grant != nil {
 			record.Host = grant.Host
 		}
+		if h.Blank.Archive != nil {
+			record.Archive = h.Blank.Archive(archived)
+		}
 		if err := seeded.RecordSeeded(actor, record); err != nil {
 			return err
 		}
@@ -226,7 +234,7 @@ func archivedStories(s *factory.State) []string {
 func VolumePublish(data string) func(blank *factory.State, kept []string, seeded string) error {
 	return func(blank *factory.State, _ []string, seeded string) error {
 		authority := filepath.Join(data, "authority")
-		aside := filepath.Join(data, fmt.Sprintf("%s%s-%d", ArchivedPrefix, blank.HubID, blank.Sequence))
+		aside := filepath.Join(data, ArchiveName(blank))
 		if err := os.Rename(authority, aside); err != nil {
 			return err
 		}

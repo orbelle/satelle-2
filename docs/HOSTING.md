@@ -450,7 +450,17 @@ volume for the record of the factory:
   factory is served from Postgres (a volume ledger beside it is not read).
   With the database holding none and the volume holding a ledger, the volume's
   ledger stays in use, unchanged, until it is imported (a later release);
-  the start says so in the log. With both empty, the pending owner's
+  the start says so in the log. The exception is a ledger at `authority/`
+  never seeded (no `authority/SEEDED`, no `hub.seeded`) that holds only
+  people's events, such as a stray story raised through MCP before the seed:
+  it is unseeded work to archive, not the ledger in use. The server serves
+  Postgres (empty, awaiting the seed), `GET /v1/hub` reports the ledger in
+  Postgres, the blobs in Tigris and the volume's ledger as `unseeded work`,
+  and `POST /v1/init` is refused (409). `satelle hub seed "$URL"
+  --replace-unseeded` by the bound owner moves `authority/` to
+  `archived-HUB-SEQ/` on the volume, deleting nothing, writes the seed to
+  Postgres with its blobs in the bucket, and `hub.seeded` names the archive.
+  With both empty, the pending owner's
   `POST /v1/init` creates the factory in Postgres; `satelle hub seed` is
   refused (409), since a seed is imported into the database, not unpacked on
   the volume. A database holding more than one factory is refused at start
@@ -760,7 +770,12 @@ init recorded.
    seeded head), so that hub counts as seeded too, even when its ledger holds
    only its init events: `GET /v1/hub` reports it as work, and both
    `--replace-blank` and `--replace-unseeded` refuse it. An anonymous `GET /v1/hub`
-   names only the state, never the events or stories.
+   names only the state, never the events or stories. A server given its
+   database and bucket over a volume whose `authority/` holds unseeded work
+   serves Postgres and Tigris, so the check meets the storage precondition and
+   names the unseeded work; `--replace-unseeded` archives the volume's ledger
+   to `archived-HUB-SEQ/` and writes the seed to Postgres and the bucket, and
+   `hub.seeded` records the archive's name in `archive`.
 5. **Device logins.** On the factory host, `satelle login "$URL" --device
    --as driver`, approved by the owner in a browser: the host's only device
    grant (agents act through the lease credentials the driver mints).

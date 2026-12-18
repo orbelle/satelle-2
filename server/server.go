@@ -285,20 +285,25 @@ func New(cfg Config) (_ *Server, err error) {
 			srv.Close()
 		}
 	}()
-	// With a database, the ledger lives there (SPEC 22.4) unless the volume
-	// holds a ledger the database does not: that one stays on the volume
-	// until it is imported.
 	var ledgerDB *ledgerpg.DB
 	var factories []ledgerpg.Factory
+	var unseeded *factory.Factory
 	if cfg.DatabaseURL != "" {
 		if ledgerDB, factories, err = openLedger(cfg, logger); err != nil {
 			return nil, err
 		}
 		srv.closers = append(srv.closers, ledgerDB.Close)
 		if held && len(factories) == 0 {
-			logger.Printf("ledger on the volume under %s: the database holds no factory ledger, so the volume's stays in use until it is imported", cfg.Data)
-			ledgerDB.Close()
-			srv.closers, ledgerDB = nil, nil
+			if unseeded, err = volumeUnseeded(cfg.Data); err != nil {
+				return nil, err
+			}
+			if unseeded != nil {
+				logger.Printf("the ledger under %s was never seeded: it is unseeded work to archive, not the ledger in use; the ledger is in Postgres, empty, until satelle hub seed URL --replace-unseeded archives the volume's and writes the seed there", unseeded.Dir)
+			} else {
+				logger.Printf("ledger on the volume under %s: the database holds no factory ledger, so the volume's stays in use until it is imported", cfg.Data)
+				ledgerDB.Close()
+				srv.closers, ledgerDB = nil, nil
+			}
 		}
 	}
 	var f *factory.Factory
@@ -329,10 +334,13 @@ func New(cfg Config) (_ *Server, err error) {
 			if err := checkHosted(f, id, logger); err != nil {
 				return nil, err
 			}
-		} else if err := hub.Empty(cfg.Data); err != nil {
-			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
-		} else if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
-			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
+		} else if unseeded == nil {
+			if err := hub.Empty(cfg.Data); err != nil {
+				return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
+			}
+			if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+				return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
+			}
 		}
 	case held:
 		if f, err = OpenFactory(cfg.Data); err != nil {
@@ -407,16 +415,25 @@ func New(cfg Config) (_ *Server, err error) {
 				return nil
 			}}
 	case f.Dir == filepath.Join(cfg.Data, "authority"):
-		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data, Publish: hub.VolumePublish(cfg.Data)}
+		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data, Archive: hub.ArchiveName, Publish: hub.VolumePublish(cfg.Data)}
 	}
 	if listener != nil {
 		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
 	}
 	var claim *hub.Claim
-	if awaiting {
+	if awaiting && unseeded != nil {
+		over := hub.Server{Factory: unseeded, Auth: authn, Features: h.Features, Storage: h.Storage,
+			Blank: &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data, Archive: hub.ArchiveName,
+				Publish: archiveIntoHosted(cfg.Data, unseeded.Dir, pgStore, f.Store.(*factory.CachedLedger), f.Dir, bucket, logger)}}
+		if claim, err = hub.NewUnseededClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h, over); err != nil {
+			return nil, err
+		}
+	} else if awaiting {
 		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
 			return nil, err
 		}
+	}
+	if claim != nil {
 		if pgStore != nil {
 			hosted := f
 			claim.InStore(hosted, func(name, owner string) (hub.Position, error) {
@@ -527,6 +544,40 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = web.WithBuild(mux, build), f, signIn, claim, pgStore
 	return srv, nil
+}
+
+func volumeUnseeded(data string) (*factory.Factory, error) {
+	if _, err := os.Lstat(filepath.Join(data, "authority")); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	f, err := OpenFactory(data)
+	if err != nil {
+		return nil, nil
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		return nil, nil
+	}
+	if _, err := f.Unseeded(s); err != nil {
+		return nil, nil
+	}
+	return f, nil
+}
+
+func archiveIntoHosted(data, authority string, store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, logger *log.Logger) func(*factory.State, []string, string) error {
+	return func(archived *factory.State, _ []string, seeded string) error {
+		aside := filepath.Join(data, hub.ArchiveName(archived))
+		if err := os.Rename(authority, aside); err != nil {
+			return err
+		}
+		if err := publishSeed(store.Seed, cached, dir, bucket, seeded); err != nil {
+			return errors.Join(err, os.Rename(aside, authority))
+		}
+		logger.Printf("the volume's unseeded ledger %s at sequence %d is archived under %s; the seed's factory %s is served from Postgres", archived.HubID, archived.Sequence, aside, store.ID())
+		return nil
+	}
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
@@ -645,6 +696,12 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 }
 
 func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, blank *factory.State, kept []string, seeded string) error {
+	return publishSeed(func(state *factory.State, blobs []blobstore.Blob) error {
+		return store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, kept, state, blobs)
+	}, cached, dir, bucket, seeded)
+}
+
+func publishSeed(commit func(*factory.State, []blobstore.Blob) error, cached *factory.CachedLedger, dir string, bucket blobstore.Store, seeded string) error {
 	state, err := factory.ReadSnapshot(seeded)
 	if err != nil {
 		return err
@@ -683,7 +740,7 @@ func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir stri
 	if err := eachSeeded(seeded, "blobs", put); err != nil {
 		return undo(err)
 	}
-	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, kept, state, blobs); err != nil {
+	if err := commit(state, blobs); err != nil {
 		return undo(err)
 	}
 	if cached != nil {

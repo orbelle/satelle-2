@@ -707,19 +707,13 @@ func (s *Store) ReplaceBlank(blank factory.Head, kept []string, seeded *factory.
 	if err != nil {
 		return err
 	}
-	events := seeded.Events
-	sealed := *seeded
-	sealed.Events = nil
-	if err := factory.CheckCommit(factory.Head{}, events, &sealed); err != nil {
+	events, sealed, body, err := genesisOf(seeded)
+	if err != nil {
 		return err
 	}
 	next := seeded.HubID
 	if next == "" || next == id {
 		return fmt.Errorf("the seed's hub ID %q cannot replace factory %s", next, id)
-	}
-	body, err := json.Marshal(&sealed)
-	if err != nil {
-		return err
 	}
 	c, cancel := ctx()
 	defer cancel()
@@ -758,24 +752,68 @@ func (s *Store) ReplaceBlank(blank factory.Head, kept []string, seeded *factory.
 		}
 		return nil
 	}
-	index := func(tx pgx.Tx) error {
-		for _, b := range blobs {
-			if !blobstore.Valid(b.Digest) {
-				return blobstore.ErrInvalid
-			}
-			if _, err := tx.Exec(c, `INSERT INTO hub_blobs (factory, sha256, size) VALUES ($1, $2, $3) ON CONFLICT (factory, sha256) DO NOTHING`,
-				next, blobstore.Hex(b.Digest), b.Size); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive, index)
+	err = s.commit(c, next, true, factory.Head{}, events, body, sealed, archive, indexBlobs(c, next, blobs))
 	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) || errors.Is(err, factory.ErrBlankHoldsBlobs) || errors.Is(err, blobstore.ErrInvalid) {
 		return err
 	}
 	if err != nil {
 		return s.db.fail("replace factory "+id, err)
+	}
+	s.mu.Lock()
+	s.id, s.checked, s.broken = next, false, nil
+	s.mu.Unlock()
+	return nil
+}
+
+func genesisOf(seeded *factory.State) ([]factory.Event, *factory.State, []byte, error) {
+	events := seeded.Events
+	sealed := *seeded
+	sealed.Events = nil
+	if err := factory.CheckCommit(factory.Head{}, events, &sealed); err != nil {
+		return nil, nil, nil, err
+	}
+	body, err := json.Marshal(&sealed)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return events, &sealed, body, nil
+}
+
+func indexBlobs(c context.Context, id string, blobs []blobstore.Blob) func(pgx.Tx) error {
+	return func(tx pgx.Tx) error {
+		for _, b := range blobs {
+			if !blobstore.Valid(b.Digest) {
+				return blobstore.ErrInvalid
+			}
+			if _, err := tx.Exec(c, `INSERT INTO hub_blobs (factory, sha256, size) VALUES ($1, $2, $3) ON CONFLICT (factory, sha256) DO NOTHING`,
+				id, blobstore.Hex(b.Digest), b.Size); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func (s *Store) Seed(seeded *factory.State, blobs []blobstore.Blob) error {
+	if id := s.ID(); id != "" {
+		return fmt.Errorf("the store holds factory %s: a seed is written only into an empty store", id)
+	}
+	events, sealed, body, err := genesisOf(seeded)
+	if err != nil {
+		return err
+	}
+	next := seeded.HubID
+	if next == "" {
+		return errors.New("the seed carries no hub ID")
+	}
+	c, cancel := ctx()
+	defer cancel()
+	err = s.commit(c, next, true, factory.Head{}, events, body, sealed, nil, indexBlobs(c, next, blobs))
+	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, blobstore.ErrInvalid) {
+		return err
+	}
+	if err != nil {
+		return s.db.fail("seed factory "+next, err)
 	}
 	s.mu.Lock()
 	s.id, s.checked, s.broken = next, false, nil
