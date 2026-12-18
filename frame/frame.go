@@ -254,6 +254,10 @@ type Driver struct {
 	State      string `json:"state"`
 	Why        string `json:"why,omitempty"`
 	ReloadHold string `json:"reload_hold,omitempty"`
+	Build      string `json:"build,omitempty"`
+	Latest     string `json:"latest,omitempty"`
+	Releases   int    `json:"releases_behind,omitempty"`
+	LatestWhy  string `json:"latest_why,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor

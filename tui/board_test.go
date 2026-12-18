@@ -102,7 +102,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 				right = append(right, line[at:])
 			}
 		}
-		for _, want := range []string{"press  policy c03e1a", "driver 2.0.0 0123456 (running)", "open work: 4 of 8"} {
+		for _, want := range []string{"press  policy c03e1a", "driver 2.0.0 0123456 unknown build (running)", "open work: 4 of 8"} {
 			if !slices.ContainsFunc(left, func(l string) bool { return strings.HasPrefix(l, want) }) {
 				t.Fatalf("AC1: width %d: %q is not in the left column:\n%s", width, want, strings.Join(left, "\n"))
 			}

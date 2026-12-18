@@ -69,7 +69,7 @@ func installedPath() (string, error) {
 	return filepath.EvalSymlinks(bin)
 }
 
-func updateCommand(args []string, _ globals) error {
+func updateCommand(args []string, g globals) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	check := fs.Bool("check", false, "print the installed and latest versions; exit 1 when behind; change nothing")
@@ -127,18 +127,29 @@ func updateCommand(args []string, _ globals) error {
 		l, _ := release.Parse(latest)
 		if !installed.Less(l) {
 			fmt.Printf("satelle update: %s is installed and the latest release is %s; nothing to do\n", Version, latest)
+			reportServes(os.Stdout, liveServes(updateHere(g)), target, Version)
 			return nil
 		}
 		want = latest
 	}
 	if want == Version {
 		fmt.Printf("satelle update: %s is already installed; nothing to do\n", Version)
+		reportServes(os.Stdout, liveServes(updateHere(g)), target, Version)
 		return nil
 	}
 	if err := installRelease(ctx, src, target, want, os.Stdout); err != nil {
 		return err
 	}
+	reportServes(os.Stdout, liveServes(updateHere(g)), target, want)
 	return nil
+}
+
+func updateHere(g globals) string {
+	_, project, err := ledgerPaths(g.dir)
+	if err != nil || project == "" {
+		return ""
+	}
+	return filepath.Dir(project)
 }
 
 func installRelease(ctx context.Context, src release.Source, target, version string, w io.Writer) error {
