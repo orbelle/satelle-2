@@ -106,7 +106,7 @@ func (d *Driver) rebase(ctx context.Context, pol *policy.Policy, it *factory.Ite
 		}
 		r.Revision, r.Base, r.Merged, r.Output = rev, base, true, blob
 	}
-	if err := d.Factory.RecordRebase(before, cur.ID, r); err != nil {
+	if err := d.primaryLedger().RecordRebase(before, cur.ID, r); err != nil {
 		if r.Merged {
 			d.unpush(w.Path, cur.ID, branch, from, r.Revision)
 		}
@@ -188,7 +188,7 @@ func (d *Driver) conflict(before *factory.State, it *factory.Item, mainBranch, m
 		d.wait(it, "the conflict output cannot be stored: "+err.Error())
 		return
 	}
-	err = d.Factory.RecordRebaseConflict(before, it.ID, factory.RebaseConflict{Station: it.Station, From: it.Git.Pushed,
+	err = d.primaryLedger().RecordRebaseConflict(before, it.ID, factory.RebaseConflict{Station: it.Station, From: it.Git.Pushed,
 		MainBranch: mainBranch, Main: main, Output: blob, Paths: c.paths})
 	if err != nil {
 		d.logf("%s: rebase conflict at %s: %v", it.ID, it.Station, err)
