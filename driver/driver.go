@@ -1060,18 +1060,26 @@ type launched struct {
 
 // setRun records a session state change, logging a failure.
 func (d *Driver) setRun(id string, epoch uint64, state string, group int, why string) bool {
-	var usage *factory.Usage
 	if state == factory.RunStopped && group == 0 {
-		usage = d.sessionUsage(id, epoch)
+		return d.endRun(id, epoch, why, nil)
 	}
+	if _, err := d.Factory.SetRunState(id, epoch, state, group, why); err != nil {
+		d.logf("%s: session of epoch %d to %s: %v", id, epoch, state, err)
+		return false
+	}
+	return true
+}
+
+func (d *Driver) endRun(id string, epoch uint64, why string, ended []string) bool {
+	end := factory.RunEnd{Usage: d.sessionUsage(id, epoch), Ended: factory.EndedProcesses(ended)}
 	var err error
-	if usage != nil {
-		_, err = d.Factory.EndRun(id, epoch, why, usage)
+	if end.Usage != nil || end.Ended != nil {
+		_, err = d.Factory.EndRun(id, epoch, why, end)
 	} else {
-		_, err = d.Factory.SetRunState(id, epoch, state, group, why)
+		_, err = d.Factory.SetRunState(id, epoch, factory.RunStopped, 0, why)
 	}
 	if err != nil {
-		d.logf("%s: session of epoch %d to %s: %v", id, epoch, state, err)
+		d.logf("%s: session of epoch %d to %s: %v", id, epoch, factory.RunStopped, err)
 		return false
 	}
 	return true
@@ -1641,13 +1649,16 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 	unknowns := 0
 	// stopped records the confirmed end (or what is known instead) and
 	// settles a lease the session left without satelle done.
-	stopped := func(st state, why string, exit error) {
+	stopped := func(st state, why string, exit error, ended []string) {
 		k.stop()
+		if len(ended) > 0 {
+			d.logf("%s: session %s left %d processes running; ended them: %s", id, name, len(ended), strings.Join(ended, ", "))
+		}
 		fate := d.fate(id, epoch)
 		recorded := false
 		switch st {
 		case absent:
-			recorded = d.setRun(id, epoch, factory.RunStopped, 0, why)
+			recorded = d.endRun(id, epoch, why, ended)
 		case live:
 			d.setRun(id, epoch, factory.RunLive, 0, "could not be stopped")
 		default:
@@ -1683,12 +1694,8 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			d.handover(k, name)
 			return
 		case <-exited:
-			// The leader exited: the session ends when its whole group has.
-			st := settle(ctx, func() state { return groupState(proc.group) })
-			if st == live {
-				st = stopGroup(ctx, proc.group)
-			}
-			stopped(st, "exited", proc.err)
+			st, ended := reapSession(ctx, proc.group)
+			stopped(st, "exited", proc.err, ended)
 			return
 		case <-k.expired:
 			d.offlineExpiry(ctx, proc, k, lf, name)
@@ -1726,11 +1733,12 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 			switch proc.state(ctx) {
 			case absent:
-				why := "its launcher reports it gone"
-				if !proc.detached() {
-					why = "its process group is gone"
+				if proc.detached() {
+					stopped(absent, "its launcher reports it gone", nil, nil)
+					return
 				}
-				stopped(absent, why, nil)
+				st, ended := reapSession(ctx, proc.group)
+				stopped(st, "its process group is gone", nil, ended)
 				return
 			case live:
 				if unknowns > 0 {

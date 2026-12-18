@@ -195,8 +195,25 @@ func (s *State) SessionRound(id, station string, epoch uint64) int {
 	return len(epochs)
 }
 
-func (f *Factory) EndRun(id string, epoch uint64, why string, usage *Usage) (bool, error) {
-	return f.setRunState("satelle", id, epoch, RunStopped, 0, why, usage)
+type RunEnd struct {
+	Usage *Usage
+	Ended *Ended
+}
+
+type Ended struct {
+	Count    int      `json:"count"`
+	Commands []string `json:"commands"`
+}
+
+func EndedProcesses(commands []string) *Ended {
+	if len(commands) == 0 {
+		return nil
+	}
+	return &Ended{Count: len(commands), Commands: commands}
+}
+
+func (f *Factory) EndRun(id string, epoch uint64, why string, end RunEnd) (bool, error) {
+	return f.setRunState("satelle", id, epoch, RunStopped, 0, why, end)
 }
 
 func UsageText(u *Usage) string {
