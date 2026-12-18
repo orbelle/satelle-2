@@ -1,0 +1,6 @@
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. The andon pack, which kaikaku
+# requires, installs requests.toml with the risk-approval policy that
+# risk.levels.high names in workflows/substrate.toml.
+[policies]
+risk-approval = { mode = "approval", role = "operator", version = 1 }

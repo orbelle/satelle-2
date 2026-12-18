@@ -40,7 +40,13 @@ func TestEveryPackAndInitValidatesOnItsBinaryAC1(t *testing.T) {
 	}
 	for _, p := range packs {
 		repo := emptyRepo(t, root, "pack-"+p.Name())
-		copyPack(t, p.Name(), filepath.Join(repo, ".satelle"))
+		files, err := policy.PackFiles(p.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range files {
+			writeFile(t, filepath.Join(repo, ".satelle", name), string(data))
+		}
 		expectClean(t, c, repo, "pack "+p.Name(), "validate")
 	}
 
