@@ -216,6 +216,8 @@ Command: the member's declared land command (satelle.toml [members.X.commands] l
 checkout (members.local.toml checkout; the control repository itself for members.self). Placeholders, shell-quoted:
 {sha} {main} {remote} {base} {item} {branch} {scripts}. Environment: SATELLE_SHA, SATELLE_MAIN, SATELLE_REMOTE,
 SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, and SATELLE_SCRIPTS when the command names {scripts} or SATELLE_SCRIPTS.
+Land placeholders, the same for satelle land and the release train: {sha} {main} {remote} {base} {item} {branch} {scripts}.
+satelle validate errors on any other {name} a land or post-land command names, naming the placeholder and the member.
 
 Inherited environment and credentials: the command inherits satelle serve's own environment (every variable except
 SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve process can use: its SSH agent and keys,

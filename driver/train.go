@@ -134,7 +134,9 @@ func (t *Train) actAs(l TrainLedger) {
 	t.primary = l
 }
 
-func (t *Train) remote() string { return cmp.Or(t.Remote, "origin") }
+func (t *Train) remote() string { return cmp.Or(t.Remote, DefaultRemote) }
+
+const DefaultRemote = "origin"
 
 func (t *Train) lease() time.Duration { return cmp.Or(t.Lease, factory.LeaseSeconds*time.Second) }
 
@@ -1470,11 +1472,8 @@ func (t *Train) overdue(it *factory.Item) {
 	}
 }
 
-// LandVars are the placeholders a land command may use. {scripts} is
-// added by runLand when the command names it (policy.MaterialiseScripts).
-func landVars(it *factory.Item, remote, main string) map[string]string {
-	return map[string]string{"{sha}": it.Train.Revision, "{main}": main, "{remote}": remote, "{base}": it.Train.Base,
-		"{item}": it.ID, "{branch}": it.Train.Branch}
+func landVars(it *factory.Item, remote, main string) policy.LandVars {
+	return policy.LandVars{SHA: it.Train.Revision, Main: main, Remote: remote, Base: it.Train.Base, Item: it.ID, Branch: it.Train.Branch}
 }
 
 // runLand runs the member's land command in the member checkout. A command
@@ -1494,7 +1493,6 @@ func (x *step) runLand(command string) (string, error) {
 // it in the serve log.
 func (x *step) runCommand(command, what string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
-	var scriptsEnv []string
 	if policy.UsesScripts(command) {
 		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
 		if err != nil {
@@ -1502,14 +1500,9 @@ func (x *step) runCommand(command, what string) (string, error) {
 			return "", fmt.Errorf("scripts of the applied policy %s: %w", short(x.pol.Revision), err)
 		}
 		defer scripts.Remove()
-		vars[policy.ScriptsPlaceholder] = scripts.Dir
-		scriptsEnv = append(scriptsEnv, scripts.Env())
+		vars.Scripts = scripts.Dir
 	}
-	var pairs []string
-	for k, v := range vars {
-		pairs = append(pairs, k, shellQuote(v))
-	}
-	expanded := strings.NewReplacer(pairs...).Replace(command)
+	expanded := vars.Expand(command)
 	cmd := exec.CommandContext(x.ctx, "sh", "-c", expanded)
 	cmd.Dir = x.checkout
 	// The lease ending kills the command and everything it started.
@@ -1522,9 +1515,7 @@ func (x *step) runCommand(command, what string) (string, error) {
 			env = append(env, kv)
 		}
 	}
-	cmd.Env = append(env, "SATELLE_ITEM="+x.it.ID, "SATELLE_SHA="+vars["{sha}"], "SATELLE_MAIN="+x.main,
-		"SATELLE_REMOTE="+x.t.remote(), "SATELLE_BASE="+vars["{base}"], "SATELLE_BRANCH="+vars["{branch}"])
-	cmd.Env = append(cmd.Env, scriptsEnv...)
+	cmd.Env = append(env, vars.Env()...)
 	// The install contract (satelle help release) finds the driver's
 	// runtime (an unsettled driver-upgrade.json) and executable here.
 	if x.t.Control != "" {
