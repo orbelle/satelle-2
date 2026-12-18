@@ -1,5 +1,6 @@
 press  policy c03e1a  observe  hub ok  all
-driver 2.0.0 0123456 (running)  app main current
+driver 2.0.0 0123456 unknown build (running)  latest release unknown
+  app main current
 agents:
   claude cooling until 2026-12-18T10:00:00Z (quota)
   gemini available

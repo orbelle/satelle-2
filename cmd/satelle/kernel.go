@@ -87,7 +87,7 @@ var Build = "dev"
 
 // buildInfo is the build this binary runs: its version and commit.
 func buildInfo() driver.Build {
-	b := driver.Build{Version: Version, Commit: Commit}
+	b := driver.Build{Version: Version, Commit: Commit, Kind: Build}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			switch s.Key {
