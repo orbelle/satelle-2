@@ -371,7 +371,7 @@ case "$SATELLE_SESSION" in
 *-kaizen-*) echo '{"change": false}'; exit 0 ;;
 esac
 echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
-if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
+if mkdir "$dir/held-$item" 2>/dev/null; then
 	while [ ! -e "$dir/release-$item" ]; do sleep 0.05; done
 fi
 approved "$1"
