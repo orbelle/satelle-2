@@ -85,6 +85,7 @@ func slotHolders(s *factory.State, now time.Time) []string {
 	for _, it := range s.Stories() {
 		l, r := it.Lease, it.Run
 		switch {
+		case it.Finished() != "":
 		case l != nil && !l.Interactive && !l.Train && l.Until > now.UnixMilli():
 			out = append(out, fmt.Sprintf("%s (%s)", it.ID, strings.TrimPrefix(l.Owner, "agent:")))
 		case (l == nil || l.Until <= now.UnixMilli()) && r != nil && !r.Interactive &&

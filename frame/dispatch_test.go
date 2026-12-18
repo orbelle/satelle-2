@@ -56,3 +56,28 @@ func TestAC7AQueuedStoryShowsWhyItIsNotDispatched(t *testing.T) {
 		t.Fatalf("AC7: the agent cooling: %q", got)
 	}
 }
+
+func TestAC1AC3AFinishedStorysSessionRecordedRunningHoldsNoSlot(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	running := func(id string) *factory.Item {
+		return &factory.Item{ID: id, Kind: factory.StoryKind, Workflow: "delivery", Station: "done",
+			Run: &factory.Run{Epoch: 2, Session: id + "-2", State: factory.RunLive}}
+	}
+	done, cancelled, lapsed := running("sto_done"), running("sto_cancelled"), running("sto_lapsed")
+	done.Done, cancelled.Cancelled, lapsed.Station = true, true, "code"
+	leased := running("sto_leased")
+	leased.Done, leased.Lease = true, &factory.Lease{Owner: "agent:claude", Epoch: 2, Until: now.Add(time.Minute).UnixMilli()}
+	s := &factory.State{Items: map[string]*factory.Item{done.ID: done, cancelled.ID: cancelled, lapsed.ID: lapsed, leased.ID: leased}}
+	if got := slotHolders(s, now); len(got) != 1 || got[0] != "sto_lapsed (session sto_lapsed-2 still running)" {
+		t.Fatalf("AC1: the slot holders are %q, want only the unfinished story's session", got)
+	}
+	for _, it := range []*factory.Item{done, cancelled, leased} {
+		if it.HoldsPerformerSlot(now.UnixMilli()) {
+			t.Fatalf("AC1: %s holds a performer slot", it.ID)
+		}
+	}
+	lapsed.Run.State = factory.RunStopped
+	if got := slotHolders(s, now); len(got) != 0 {
+		t.Fatalf("AC3: a session recorded ended still holds a slot: %q", got)
+	}
+}
