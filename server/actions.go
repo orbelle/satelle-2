@@ -22,7 +22,7 @@ const (
 )
 
 func actionPage(page string) bool {
-	if id, sub, ok := storyPage(page); ok && id != "" && sub == "revise" {
+	if id, sub, ok := storyPage(page); ok && id != "" && (sub == "revise" || sub == "confirm") {
 		return true
 	}
 	return page == "stories/new" || strings.HasPrefix(page, "requests/") && len(page) > len("requests/")
@@ -212,6 +212,14 @@ func (p *factoryPages) inbox(slug string, s *factory.State, id, principal string
 	if it.Hold != nil {
 		v.Reason = it.Hold.Evidence
 	}
+	if u := it.Unconfirmed; u != nil {
+		v.RaisedBy, v.RaisedAt = u.RaisedBy, u.At
+		if pr, ok := s.Authority[principal]; ok && pr.Person && factory.Confirms(pr) {
+			v.Confirm = &web.ConfirmForm{Action: web.ConfirmPath(slug, id), CSRF: b.CSRF}
+		} else {
+			v.ConfirmNote = "Confirming this story needs a person with role operator or orchestrator."
+		}
+	}
 	if r := it.Returned; r != nil {
 		v.FindingsRevision = r.Revision
 		for _, f := range r.Findings {
@@ -291,6 +299,24 @@ func (p *factoryPages) revise(w http.ResponseWriter, r *http.Request, slug strin
 	v.Step, v.Warning = web.StepDone, result.Warning
 	p.outcome(&v)
 	web.NewStory(w, http.StatusOK, v)
+}
+
+func (p *factoryPages) confirm(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, b auth.Browser, id string) {
+	it := s.Items[id]
+	if it == nil || it.Kind != factory.StoryKind {
+		http.Error(w, "no story "+id+" in this factory's ledger", http.StatusNotFound)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Redirect(w, r, web.ItemPath(slug, id), http.StatusSeeOther)
+		return
+	}
+	if _, err := p.cmd.Local(r.Context(), p.caller(b, principal), hub.Command{Op: factory.OpStoryConfirm, Item: id}); err != nil {
+		http.Error(w, "refused by the hub: "+err.Error(), p.refused(err))
+		return
+	}
+	p.signIn.Log.Printf("web: %s confirmed %s", principal, id)
+	http.Redirect(w, r, web.ItemPath(slug, id), http.StatusSeeOther)
 }
 
 func requestForm(slug string, s *factory.State, id, principal string, b auth.Browser) (web.RequestForm, bool) {

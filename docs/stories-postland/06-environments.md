@@ -10,7 +10,7 @@ SPEC 26.5 (environments) and 26.3 (the revert's handover).
 
 ## Acceptance criteria
 
-1. Given a post-land station naming environment = "fly-satelle-dev", when a candidate reaches it, then environment.entered is recorded on the candidate and the hub holds that member's environment lock for it until it leaves the last station on its path naming the environment, when environment.left is recorded.
+1. Given a post-land station naming environment = "fly-staging", when a candidate reaches it, then environment.entered is recorded on the candidate and the hub holds that member's environment lock for it until it leaves the last station on its path naming the environment, when environment.left is recorded.
 2. Given that lock held by one candidate, when another candidate of the member reaches a station naming the environment, then it waits (driver.wait cause environment, naming the holder) with no round counted, and enters when the lock is released.
 3. Given two candidates waiting for an environment, when it is released, then the one that landed first enters first; given a revert candidate waiting, then it enters before any other.
 4. Given a candidate holding an environment moved to a decide recovery or held as a fault, when the driver sweeps, then it keeps the environment; given one moved to a follow-up recovery, then environment.left is recorded and the next enters.

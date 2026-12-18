@@ -399,7 +399,7 @@ func TestMCPCreateStoryLinksNothingAndTheGuideSaysHowAC8(t *testing.T) {
 	}
 }
 
-var writingTools = []string{"create_story", "revise_story", "park_story", "unpark_story"}
+var writingTools = []string{"create_story", "revise_story", "confirm_story", "set_priority", "tag_story", "park_story", "unpark_story"}
 
 func TestMCPOnlyTheIntakeAndSchedulingToolsWriteAC9(t *testing.T) {
 	e, _ := writeEnv(t, twoMembers())

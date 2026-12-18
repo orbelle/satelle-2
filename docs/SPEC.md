@@ -180,7 +180,8 @@ line per step; a finished step is reported as already done. What only a person c
 grant, Git credentials, the service, lingering) is printed as exact commands. Every session start and satelle serve
 start checks the host and names a failure setup can repair; serve refuses to drive while one would make it dispatch
 into a broken host (no ledger, a member checkout unmapped or gone). satelle factory doctor checks the host
-read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
+read-only (control checkout, substrate at the applied revision, members, agent CLIs, the programs gates.toml [needs]
+declares for its gates, hub), each warn or fail with the
 command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
 
 ### 4.2 Satelle for agents
@@ -3640,7 +3641,8 @@ forever for repositories, tags and the export files.
 every host: satelle migrate host (stops and removes the 1.x user services, removes only the 1.x entries from the
 global agent settings with a backup, deletes the 1.x caches, replaces the 1.x binaries so that satelle is Satelle 2,
 stubs each checkout's 1.x hooks so they allow and print the migrate command, and moves ~/.satelle to a dated archive,
-never deleting it; it stops before any change while a registered 1.x factory has unsynced changes), then satelle
+never deleting it, whatever the 1.x ledgers' sync state, and names each ledger whose unsynced changes are kept only in
+the archive; the owner's ruling of 2026-12-18, sto_7137731c), then satelle
 migrate repo in each repository (the Satelle 2 substrate from the reference packs, members and their commands,
 constitutions carried from the 1.x principles and open 1.x stories as inbox drafts, on a branch with a pull request;
 the default branch is never written). Each has a --plan form that changes nothing. satelle factory doctor reports a
@@ -5185,7 +5187,7 @@ station, a decide recovery or a request station, or held as a fault, is. A candi
 with its revert candidate in the same place, and while it is there no other candidate of the member lands (26.3).
 
 **One candidate in an environment at a time.** A post-land station may name an environment, a name the factory
-chooses (fly-satelle-dev, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
+chooses (fly-staging, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
 member and environment, recorded as environment.entered and environment.left on the candidate: a candidate takes it
 when it reaches the first station naming the environment and keeps it until it leaves the last station naming it on
 its path, or reaches a follow-up recovery; at a revert recovery its environments pass to its revert candidate in one

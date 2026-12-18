@@ -42,7 +42,7 @@ func (h *factoryHost) v1Checks() []hostCheck {
 			held = append(held, what)
 		}
 		out = append(out, warn(v1Check, dir, "awaiting migration: it still carries Satelle 1.x: "+strings.Join(held, ", "),
-			fmt.Sprintf("cd %s && satelle migrate repo --plan, then satelle migrate repo", migrate.ShellQuote(dir))))
+			fmt.Sprintf("port its process to Satelle 2 (an agent reviews the 1.x .satelle against the new and removes the 1.x files), then cd %s && satelle migrate repo --plan, then satelle migrate repo to carry its open 1.x stories", migrate.ShellQuote(dir))))
 	}
 	if len(out) == 0 {
 		return []hostCheck{pass(v1Check, "Satelle 1.x", "no checkout here or recorded by satelle migrate host awaits migration")}

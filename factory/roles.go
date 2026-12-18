@@ -166,8 +166,8 @@ func (s *State) passedGates(it *Item) error {
 	switch {
 	case it.Hold != nil:
 		return fmt.Errorf("%s is held at %s for %s", it.ID, it.Hold.Station, it.Hold.Obligation)
-	case it.CheckWait != nil:
-		return fmt.Errorf("%s is waiting on the gates of %s", it.ID, it.Station)
+	case it.CheckWait != nil && !s.waitsForItsApply(it):
+		return fmt.Errorf("%s is waiting on the gates of %s (%s)", it.ID, it.Station, it.CheckWait.Reason())
 	case s.Policy == nil:
 		return errors.New("no policy is applied")
 	}
@@ -231,6 +231,14 @@ func (s *State) passedGates(it *Item) error {
 		return fmt.Errorf("workflow %s declares no gate before %s, so nothing judged %s", it.Workflow, it.Station, it.ID)
 	}
 	return nil
+}
+
+func (s *State) waitsForItsApply(it *Item) bool {
+	if it.CheckWait == nil || it.CheckWait.Gate != "" || s.Policy == nil {
+		return false
+	}
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	return ok && flow.Stations[it.Station].Action == "apply"
 }
 
 type rebaseRecord struct {

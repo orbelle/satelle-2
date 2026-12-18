@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -104,7 +105,11 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")
-	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", clip(f.Factory, 30), policy, f.Mode, hub, f.View)
+	factory := clip(f.Factory, 30)
+	if f.Member != "" {
+		factory += "  member " + clip(f.Member, 30)
+	}
+	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
 	tabs := "[Activity] Approvals"
 	if v.Approvals {
 		tabs = "Activity [Approvals]"
@@ -186,6 +191,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			}
 			if e.section == inbox {
 				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
+				if r := raisedBy(*e.story); r != "" {
+					body = append(body, wrapList("    "+r+", awaiting confirmation", width, "      ")...)
+				}
 				body = append(body, findingLines(*e.story, width)...)
 				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
 					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
@@ -535,6 +543,9 @@ func detail(s frame.Story, width int) []string {
 	if s.Inbox != "" {
 		lines = append(lines, fmt.Sprintf("Inbox: %s, revision %d", s.Inbox, s.Revision))
 	}
+	if r := raisedBy(s); r != "" {
+		lines = append(lines, wrap("Unconfirmed: "+r+"; satelle story confirm "+s.ID+" queues it", width)...)
+	}
 	for _, finding := range s.Findings {
 		lines = append(lines, wrap("Finding: "+finding, width)...)
 	}
@@ -618,11 +629,27 @@ func wrap(s string, width int) []string {
 }
 
 func inboxCounts(in frame.Inbox) string {
-	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted)
+	unconfirmed := ""
+	if in.Unconfirmed > 0 {
+		unconfirmed = fmt.Sprintf(", %d unconfirmed", in.Unconfirmed)
+	}
+	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted%s)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted, unconfirmed)
 }
 
 func inboxLine(s frame.Story) string {
 	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
+}
+
+func raisedBy(s frame.Story) string {
+	u := s.Unconfirmed
+	if u == nil {
+		return ""
+	}
+	at := u.At
+	if t, err := time.Parse(time.RFC3339Nano, u.At); err == nil {
+		at = t.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return "raised by " + u.RaisedBy + " at " + at
 }
 
 func findingLines(s frame.Story, width int) []string {

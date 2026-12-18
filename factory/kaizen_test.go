@@ -21,7 +21,7 @@ func kaizenLedger(t *testing.T, k *kernel.KaizenSettings, fl *kernel.FlowSetting
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.AddPrincipal("bob", "coder", kernel.Principal{Roles: []string{factory.IntakeRole}}); err != nil {
+	if err := f.AddPrincipal("bob", "coder", kernel.Principal{Roles: []string{factory.IntakeRole, factory.OperatorRole}}); err != nil {
 		t.Fatal(err)
 	}
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "unit", Stations: map[string]kernel.Station{
@@ -246,7 +246,7 @@ func TestAC3TheFilterRaisesDropsOrMergesBySignature(t *testing.T) {
 	s := snap(t, f)
 	raised := s.Items[out.Story]
 	if raised == nil || raised.Fields["origin"] != factory.OriginImprovement || strings.TrimSpace(raised.Fields["signature"]) != out.Signature ||
-		raised.Category != "process" || !slices.Contains(raised.Tags, "kaizen") || raised.Station == "" {
+		raised.Category != "process" || !slices.Contains(raised.Tags, "kaizen") || raised.Station != "" || !raised.AwaitsConfirmation() {
 		t.Fatalf("AC3: the raised proposal %+v", raised)
 	}
 	c := raise(t, f, "coder", flowStory(t, "stories/c.md", "c", ""))
@@ -330,6 +330,13 @@ func TestAC8WithNoReviewAndNoLimitsNothingRunsDefersOrIsStale(t *testing.T) {
 			t.Fatalf("AC8: %d %s events with no review and no limits", n, op)
 		}
 	}
+	if it := s.Items[id]; it.Hold != nil || it.Station != "" || !it.AwaitsConfirmation() {
+		t.Fatalf("AC8: an improvement raised by an agent is not unconfirmed: %+v", it)
+	}
+	if _, err := f.ConfirmStory("bob", id); err != nil {
+		t.Fatal(err)
+	}
+	s = snap(t, f)
 	if it := s.Items[id]; it.Hold != nil || it.Station != "unit" || len(s.ImprovementsDue()) != 0 || s.Stale(time.Now().Add(365*24*time.Hour)) != nil {
 		t.Fatalf("AC8: %+v, due %v", it, s.ImprovementsDue())
 	}

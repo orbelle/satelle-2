@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/replica"
 )
 
-func TestHostedAdministration(t *testing.T) {
+func TestAC2HostedAdministration(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
 	repo, project, first := appliedRepo(t, c)
@@ -110,8 +110,14 @@ shape = { kind = "check", builtin = "fields", fields = [{field = "intent", op = 
 	raised := strings.TrimSpace(c.run(clone, true, "+++\ntitle='new machine'\n+++\n## Intent\nShare this\n", "story", "new", "-"))
 	c.expect(0, repo, "sync")
 	state, err = replica.Snapshot(dir)
-	if err != nil || state.Items[raised] == nil || state.Items[raised].Station != "code" || len(eventsOf(state, factory.OpGateResult, raised)) != 1 {
-		t.Fatal("hosted intake did not run", err)
+	if err != nil || state.Items[raised] == nil || !state.Items[raised].AwaitsConfirmation() || state.Items[raised].Station != "" || len(eventsOf(state, factory.OpGateResult, raised)) != 0 {
+		t.Fatal("a story raised by an intake agent did not wait unconfirmed", err)
+	}
+	c.expect(0, repo, "story", "confirm", raised)
+	c.expect(0, repo, "sync")
+	state, err = replica.Snapshot(dir)
+	if err != nil || state.Items[raised] == nil || state.Items[raised].AwaitsConfirmation() || state.Items[raised].Station != "code" || len(eventsOf(state, factory.OpGateResult, raised)) != 1 {
+		t.Fatal("hosted intake did not run on the owner's confirmation", err)
 	}
 	c.expect(0, repo, "hub", "token", "rm", id)
 	c.expect(2, clone, "sync")

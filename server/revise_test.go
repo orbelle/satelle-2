@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,7 +337,7 @@ func TestToolsListNamesTheWritersAndTheGuideDescribesTheInboxAC8(t *testing.T) {
 			writers = append(writers, tl["name"].(string))
 		}
 	}
-	if resp.StatusCode != 200 || strings.Join(writers, ",") != strings.Join(writingTools, ",") {
+	if resp.StatusCode != 200 || !slices.Equal(writers, writingTools) {
 		t.Errorf("AC8: writing tools %v", writers)
 	}
 	guide := e.ok(token, "get_guide", nil)["guide"].(string)

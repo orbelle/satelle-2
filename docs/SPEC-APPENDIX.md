@@ -271,6 +271,8 @@ stories' files still present as an advisory.
     vet = { kind = "check", command = "vet" }
     cold-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
     approve = { kind = "approval", role = "reviewer" }         # a reviewer agent of another family; never the operator
+    [needs]
+    unit = ["go"]
 
     # skills/code-review.md front matter: the rubric's finding IDs
     +++
@@ -381,7 +383,7 @@ wait at landed until the last of them passes:
 
     # workflows/release.toml, post-land stations
     release = { gates = ["release-approve"], action = "land", command = "land", unproven = 1, next = "deploy" }
-    deploy = { action = "run", command = "deploy", environment = "fly-satelle-dev", rounds = 1,
+    deploy = { action = "run", command = "deploy", environment = "fly-staging", rounds = 1,
                recover = "deploy-failed", next = "break-glass" }
     break-glass = { action = "request", policy = "break-glass", environment = "azure-prd",
                     act = "Run scripts/breakglass/{candidate}.sh from main at {sha} with your one-time code.",

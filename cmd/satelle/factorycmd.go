@@ -135,17 +135,15 @@ type factoryHost struct {
 }
 
 func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
-	cwd, err := os.Getwd()
+	cwd, err := factoryStart()
 	if err != nil {
 		return nil, err
 	}
-	project, err := findProject(cwd)
+	gov, err := resolveFactory(cwd)
 	if err != nil {
 		return nil, err
 	}
-	if project == "" {
-		return nil, errors.New("satelle factory runs in a factory's control checkout (the repository whose .satelle/ holds satelle.toml): clone the control repository first")
-	}
+	project := gov.project
 	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
 		return nil, fmt.Errorf("%s has no satelle.toml, so this is not a factory's control checkout", project)
 	}
@@ -251,6 +249,7 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.substrateChecks()...)
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
+	out = append(out, h.programChecks()...)
 	out = append(out, h.orchestratorChecks()...)
 	out = append(out, h.binaryCheck())
 	out = append(out, h.v1Checks()...)
@@ -628,6 +627,25 @@ func (h *factoryHost) agentChecks() []hostCheck {
 		} else {
 			out = append(out, fail("agent", agent, detail+"; it leaves "+strings.Join(alone, ", ")+" with no installed agent", fix))
 		}
+	}
+	return out
+}
+
+func (h *factoryHost) programChecks() []hostCheck {
+	if h.decl == nil {
+		return nil
+	}
+	needed := h.decl.ProgramsNeeded()
+	var out []hostCheck
+	for _, program := range slices.Sorted(maps.Keys(needed)) {
+		gates := needed[program]
+		by := "gate " + strings.Join(gates, ", gate ")
+		if path, err := exec.LookPath(program); err == nil {
+			out = append(out, pass("program", program, fmt.Sprintf("found at %s; needed by %s", path, by)))
+			continue
+		}
+		out = append(out, fail("program", program, fmt.Sprintf("not found on this host's PATH; %s needs it, so a story fails there", by),
+			fmt.Sprintf("install %s on this host (gates.toml [needs] %s), then satelle factory doctor", program, strings.Join(gates, ", "))))
 	}
 	return out
 }

@@ -42,8 +42,8 @@ DIAGNOSTICS
 
 A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
 leaves no-process-route, no-andon and no-constitution; add kaikaku and andon (or write their files) to clear them
-(kaikaku ships a constitution.md template). Every embedded pack validates clean on the binary that embeds it,
-alone and as satelle migrate repo writes it. jidoka-delivery uses only built station forms: the code station
+(kaikaku ships a constitution.md template). Every embedded pack validates clean on the binary that embeds it.
+jidoka-delivery uses only built station forms: the code station
 identifies the change and a test for each criterion itself (a plan station needs outputs and a tree-less agent,
 which need satelle attach), and its update station merges main into the story branch (action = "rebase" with no
 command: opening a pull request is not built). release-train's actions (select, merge, isolate, land) are built

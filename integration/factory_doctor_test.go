@@ -33,6 +33,8 @@ type hostFixture struct {
 	remotes string
 	// libOrigin is member lib's declared origin.
 	libOrigin string
+	gates     string
+	commands  string
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -183,7 +185,10 @@ func (f *hostFixture) hubHost() string {
 	copyPack(f.t, "jidoka-delivery", project)
 	writeFile(f.t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	overlayKaikaku(f.t, project)
-	writeFile(f.t, filepath.Join(project, "satelle.toml"), f.settings())
+	writeFile(f.t, filepath.Join(project, "satelle.toml"), strings.Replace(f.settings(), "test = \"true\"\n", "test = \"true\"\n"+f.commands, 1))
+	if f.gates != "" {
+		writeFile(f.t, filepath.Join(project, "gates.toml"), read(f.t, filepath.Join(project, "gates.toml"))+f.gates)
+	}
 	f.git(repo, "add", ".")
 	f.git(repo, "commit", "-q", "-m", "factory")
 	f.git(repo, "push", "-q", "origin", "main")

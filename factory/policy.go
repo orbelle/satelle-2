@@ -622,6 +622,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 			applying.Completed = append(applying.Completed, applying.Station)
 			applying.Station = advanceTo
+			applying.CheckWait = nil
 			if nxt.Terminal {
 				applying.Done = true
 				applying.Route = Route(flow)
@@ -645,6 +646,10 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 			if _, ok := members[it.Member]; !ok {
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
+				continue
+			}
+			if it.Unconfirmed != nil {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed: satelle story confirm " + id + " (role operator or orchestrator)"})
 				continue
 			}
 			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Category, it.Workflow)
@@ -682,6 +687,10 @@ var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 var commitShape = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // landedRevision is the sha the item's land station last recorded.
+func (s *State) LandedRevision(id string) string {
+	return landedRevision(s, id)
+}
+
 func landedRevision(s *State, id string) string {
 	var rev string
 	for i := range s.Events {

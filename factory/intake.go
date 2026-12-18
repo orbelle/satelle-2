@@ -690,7 +690,14 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	if it.Risk != "" {
 		raised["risk"] = it.Risk
 	}
+	unconfirmed := s.raisedUnconfirmed(actor, st)
+	if unconfirmed {
+		raised["unconfirmed"] = true
+	}
 	s.record(actor, "story.new", id, "", mustJSON(raised))
+	if unconfirmed {
+		s.markUnconfirmed(actor, it)
+	}
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)

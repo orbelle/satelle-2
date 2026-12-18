@@ -320,10 +320,8 @@ func (d *Driver) Supervised() []string {
 	return out
 }
 
-// items lists the placed kernel items: stories in the order raised, then
-// other kinds by ID.
 func items(s *factory.State) []*factory.Item {
-	out := s.Stories()
+	out := s.Queue()
 	var other []*factory.Item
 	for _, it := range s.Items {
 		if it.Kind != "" && it.Kind != factory.StoryKind {
@@ -678,8 +676,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
 			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
 		case st.Action == "apply":
-			// A person lands a substrate item (satelle land) in this build.
-			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
+			d.wait(it, ApplyWaitCause(it.ID, s.LandedRevision(it.ID)))
 		case st.Action != "":
 			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":
@@ -691,6 +688,14 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		d.applyPending(pol)
 	}
 	return nil
+}
+
+func ApplyWaitCause(id, landed string) string {
+	rev := "REV"
+	if landed != "" {
+		rev = landed
+	}
+	return "the apply action is not built yet; an orchestrator, or a person with role owner, runs SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear"
 }
 
 // train starts a pass of the trains unless one still runs, the driver

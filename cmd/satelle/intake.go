@@ -346,6 +346,8 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 	case r.Item.Station != "":
 		fmt.Printf("%s placed at %s; acceptance is frozen\n", r.ID, r.Item.Station)
 		runLocalIntake(ctx, f, project, r.ID)
+	case r.Item.AwaitsConfirmation():
+		fmt.Printf("%s stays unconfirmed in the inbox; satelle story confirm %s queues it (role operator or orchestrator)\n", r.ID, r.ID)
 	case r.Item.ParkedInInbox():
 		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
 	case r.Item.Returned != nil, r.Item.AwaitsAssessment():

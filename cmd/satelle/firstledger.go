@@ -45,7 +45,7 @@ func (l *legacyInstall) Error() string {
 		}
 	}
 	b.WriteString("Then: satelle init for a new factory, or commit the Satelle 2 substrate and run satelle init --first-ledger (satelle help start).\n")
-	b.WriteString("This repository awaits migration: satelle migrate repo --plan shows the Satelle 2 substrate it would write and the 1.x files it would remove, and satelle migrate repo writes them on a branch with a pull request.")
+	b.WriteString("This repository awaits migration: an agent ports its process by reviewing the 1.x .satelle against the Satelle 2 substrate, and satelle migrate repo --plan lists the open 1.x stories that satelle migrate repo carries into the inbox.")
 	return b.String()
 }
 

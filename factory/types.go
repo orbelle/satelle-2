@@ -128,7 +128,8 @@ type State struct {
 	// so that a replica verifies the items it holds without the rest.
 	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
-	Accepted map[string]Acceptance `json:",omitempty"`
+	Accepted      map[string]Acceptance  `json:",omitempty"`
+	TagPriorities map[string]TagPriority `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
@@ -165,11 +166,12 @@ type Item struct {
 	Category string   `json:",omitempty"`
 	// Risk is the story's own risk from its front matter (low, medium or
 	// high; "" for none): part of the effective risk (SPEC 22.3).
-	Risk      string       `json:",omitempty"`
-	Revised   int          `json:",omitempty"`
-	Returned  *InboxReturn `json:",omitempty"`
-	Assessing *Assessing   `json:",omitempty"`
-	Assessed  *ItemRisk    `json:",omitempty"`
+	Risk        string       `json:",omitempty"`
+	Revised     int          `json:",omitempty"`
+	Unconfirmed *Unconfirmed `json:",omitempty"`
+	Returned    *InboxReturn `json:",omitempty"`
+	Assessing   *Assessing   `json:",omitempty"`
+	Assessed    *ItemRisk    `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`

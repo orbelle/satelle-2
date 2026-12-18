@@ -116,25 +116,98 @@ func TestMCPParkAndUnparkInTheInboxAC2(t *testing.T) {
 	}
 }
 
+func tagArgs(id string, add, rm []string) map[string]any {
+	args := map[string]any{"factory": readFactory, "id": id}
+	if add != nil {
+		args["add"] = add
+	}
+	if rm != nil {
+		args["remove"] = rm
+	}
+	return args
+}
+
+func TestMCPTagStoryRecordsWhatStoryTagRecordsAC1(t *testing.T) {
+	e, data := inboxEnv(t)
+	pair := e.grantFor(bob, writeScope, readFactory)
+	raised := func(title string) string {
+		args := createArgs(title, "satelle-2", goodSections())
+		args["tags"] = []string{"epic:intake", "sprint:7"}
+		return e.create(pair.AccessToken, args)["id"].(string)
+	}
+	byMCP, byCLI := raised("Tagged over MCP"), raised("Tagged on the command line")
+
+	out := e.ok(pair.AccessToken, "tag_story", tagArgs(byMCP, []string{"sprint:8", factory.PriorityHigh}, []string{"sprint:7"}))
+	f, err := factory.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.TagStory("bob", byCLI, []string{"sprint:8", factory.PriorityHigh}, []string{"sprint:7"}); err != nil {
+		t.Fatal(err)
+	}
+	mcpEv, cliEv := lastOpOf(t, data, byMCP, factory.OpStoryTag), lastOpOf(t, data, byCLI, factory.OpStoryTag)
+	want := `{"added":["sprint:8","priority:high"],"removed":["sprint:7"],"tags":["epic:intake","sprint:8","priority:high"]}`
+	if mcpEv.Evidence != cliEv.Evidence || mcpEv.Evidence != want {
+		t.Errorf("AC1: tag_story recorded %s, satelle story tag records %s", mcpEv.Evidence, cliEv.Evidence)
+	}
+	if mcpEv.Actor != "bob" || mcpEv.ActorKind != ledger.KindPerson || mcpEv.Station != cliEv.Station || mcpEv.Host != mcp.Host || mcpEv.Session != pair.Grant.ID {
+		t.Errorf("AC1: the story.tag event: %+v", mcpEv)
+	}
+	s := snapshot(t, data)
+	if !slices.Equal(s.Items[byMCP].Tags, s.Items[byCLI].Tags) {
+		t.Errorf("AC1: tags %v and %v differ", s.Items[byMCP].Tags, s.Items[byCLI].Tags)
+	}
+	tags, _ := out["tags"].([]any)
+	if out["id"] != byMCP || out["op"] != factory.OpStoryTag || len(tags) != 3 || tags[2] != factory.PriorityHigh {
+		t.Errorf("AC1: the tag answer: %v", out)
+	}
+
+	before := snapshot(t, data).Sequence
+	v, isError := e.tool(pair.AccessToken, "tag_story", tagArgs(byMCP, []string{"sprint:8"}, nil))
+	_, cli := f.TagStory("bob", byMCP, []string{"sprint:8"}, nil)
+	if msg, _ := v["error"].(string); !isError || cli == nil || msg != "refused: "+cli.Error() {
+		t.Errorf("AC1: a tag change that changes nothing: %v, the command line: %v", v, cli)
+	}
+	if snapshot(t, data).Sequence != before {
+		t.Error("AC1: a refused tag change wrote to the ledger")
+	}
+}
+
 func TestMCPSchedulingRefusesWithoutRoleOrScopeAC3(t *testing.T) {
 	e, data := inboxEnv(t)
 	id := e.create(e.writeToken(bob.Subject), createArgs("Not carol's", "satelle-2", goodSections()))["id"].(string)
 	carolToken, readToken, bobToken := e.writeToken(carol.Subject), e.readToken(bob.Subject, readFactory), e.writeToken(bob.Subject)
 	before := snapshot(t, data).Sequence
-	for _, tool := range []string{"park_story", "unpark_story"} {
-		v, isError := e.tool(carolToken, tool, scheduleArgs(id, "mine"))
+	calls := map[string]struct {
+		args map[string]any
+		bad  map[string]map[string]any
+	}{
+		"park_story":   {scheduleArgs(id, "mine"), nil},
+		"unpark_story": {scheduleArgs(id, "mine"), nil},
+		"tag_story": {tagArgs(id, []string{"epic:intake"}, nil), map[string]map[string]any{
+			"no id":       {"factory": readFactory, "add": []string{"epic:intake"}},
+			"no tags":     {"factory": readFactory, "id": id},
+			"unknown arg": {"factory": readFactory, "id": id, "add": []string{"epic:intake"}, "why": "x"},
+		}},
+	}
+	for tool, call := range calls {
+		v, isError := e.tool(carolToken, tool, call.args)
 		if msg, _ := v["error"].(string); !isError || !strings.Contains(msg, "lacks role orchestrator or operator") {
 			t.Errorf("AC3: carol's %s: %v", tool, v)
 		}
-		resp, out := e.mcp(mcpCall{token: readToken, body: rpc("tools/call", map[string]any{"name": tool, "arguments": scheduleArgs(id, "read only")})})
+		resp, out := e.mcp(mcpCall{token: readToken, body: rpc("tools/call", map[string]any{"name": tool, "arguments": call.args})})
 		if resp.StatusCode != http.StatusForbidden || !strings.Contains(resp.Header.Get("WWW-Authenticate"), `error="insufficient_scope"`) || out["error"] == nil {
 			t.Errorf("AC3: a read grant calling %s: %s %v", tool, resp.Status, out)
 		}
-		for name, args := range map[string]map[string]any{
-			"no why":      {"factory": readFactory, "id": id},
-			"no id":       {"factory": readFactory, "why": "x"},
-			"unknown arg": {"factory": readFactory, "id": id, "why": "x", "tags": []string{"a"}},
-		} {
+		bad := call.bad
+		if bad == nil {
+			bad = map[string]map[string]any{
+				"no why":      {"factory": readFactory, "id": id},
+				"no id":       {"factory": readFactory, "why": "x"},
+				"unknown arg": {"factory": readFactory, "id": id, "why": "x", "tags": []string{"a"}},
+			}
+		}
+		for name, args := range bad {
 			if v, isError := e.tool(bobToken, tool, args); !isError {
 				t.Errorf("AC3: %s %s: %v", tool, name, v)
 			}
@@ -188,10 +261,10 @@ func TestMCPListItemsByTagsIsTheCommandLinesRowsAC4(t *testing.T) {
 	}
 }
 
-func TestMCPGuideSaysTagsGroupStoriesAndNamesTheToolsAC5(t *testing.T) {
+func TestMCPGuideSaysTagsGroupStoriesAndNamesTheThreeToolsAC5(t *testing.T) {
 	e, _ := inboxEnv(t)
 	guide := e.ok(e.writeToken(bob.Subject), "get_guide", nil)["guide"].(string)
-	for _, want := range []string{"tags are how stories are grouped", "epic:", "sprint:", "priority:", "- park_story(factory, id, why)", "- unpark_story(factory, id, why)"} {
+	for _, want := range []string{"tags are how stories are grouped", "epic:", "sprint:", "priority:", "- tag_story(factory, id, add, remove)", "- park_story(factory, id, why)", "- unpark_story(factory, id, why)"} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("AC5: the guide lacks %q", want)
 		}
