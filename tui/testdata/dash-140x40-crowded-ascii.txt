@@ -1,0 +1,40 @@
++- press -------------------------------------++- Flow (71) ---------------------------------++- Agents (0) -------------------------------+
+| driver  not recorded on this host           || backlog -> code -> unit -> done             || none                                       |
+| policy  - observe                           || backlog 44 ################################ ||                                            |
+| hub     ok                                  || code    25 ##################=              ||                                            |
+| view    all                                 || unit     2 #=                               ||                                            |
+|                                             || done     0                                  ||                                            |
+|                                             ||                                             ||                                            |
+|                                             || 26 running  1 held  1 approvals  22 parked  ||                                            |
+|                                             || 22 queued  22 done                          ||                                            |
++---------------------------------------------++---------------------------------------------++--------------------------------------------+
++- In progress (26) -----------------------------------------------------------------------------------------------------------------------+
+|   Story        Progress Station State   r/rej !  Who/Wait    Title                                                                       |
+| > sto_run00001 #=.. 2/4 code    running r0/0  !0 claude s1   First session                                                               |
+|   sto_run00002 ##=. 3/4 unit    running r0/0  !0 codex s2    Second session                                                              |
+|   sto_busy0000 #=.. 2/4 code    running r0/0  !0 claude s000 busy                                                                        |
+|   sto_busy0001 #=.. 2/4 code    running r0/0  !0 claude s000 busy                                                                        |
+|   sto_busy0002 #=.. 2/4 code    running r0/0  !0 claude s000 busy                                                                        |
+| ~ 26 more stories                                                                                                                        |
++------------------------------------------------------------------------------------------------------------------------------------------+
++- Candidates (30) --------------------------------------------------++- Held (1) and parked (22) -----------------------------------------+
+|   cnd_00000000 release land queued 0 stories                       ||   sto_held0001 unit tests Gate hold                                |
+|   cnd_00000001 release land queued 0 stories                       ||     why: rounds; failed tests; round 3/3                           |
+|   cnd_00000002 release land queued 0 stories                       ||                                                                    |
+|   cnd_00000003 release land queued 0 stories                       || Approvals waiting (1)                                              |
+|   cnd_00000004 release land queued 0 stories                       ||   req_appr0001 decision sto_run00001 Pay for the API?              |
+|   cnd_00000005 release land queued 0 stories                       ||                                                                    |
+|   cnd_00000006 release land queued 0 stories                       || Parked (22)                                                        |
+|   cnd_00000007 release land queued 0 stories                       ||   sto_b0000001 backlog backlog                                     |
+|   cnd_00000008 release land queued 0 stories                       ||     why: later                                                     |
+|   cnd_00000009 release land queued 0 stories                       ||   sto_b0000004 backlog backlog                                     |
+|   cnd_00000010 release land queued 0 stories                       ||     why: later                                                     |
+|   cnd_00000011 release land queued 0 stories                       ||   sto_b0000007 backlog backlog                                     |
+|   cnd_00000012 release land queued 0 stories                       ||     why: later                                                     |
+|   cnd_00000013 release land queued 0 stories                       ||   sto_b0000010 backlog backlog                                     |
+|   cnd_00000014 release land queued 0 stories                       ||     why: later                                                     |
+|   cnd_00000015 release land queued 0 stories                       ||   sto_b0000013 backlog backlog                                     |
+|   cnd_00000016 release land queued 0 stories                       ||     why: later                                                     |
+| ~ 13 more candidates                                               ||   +17 more parked (satelle story list)                             |
++--------------------------------------------------------------------++--------------------------------------------------------------------+
+[Activity] Approvals  Tab views  arrows select  Enter details  m mine/all  q quit

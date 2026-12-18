@@ -1,0 +1,40 @@
+                              +- press --------------------------------------------++- Flow (5) ----------------------------------------++- Agents (3) --------------------------------------+
+                              | driver  2.0.0 0123456 clean build, running         || backlog -> plan -> code -> unit -> pr -> approval || claude cooling until 2026-12-18T10:00:00Z (quota) |
+                              | main    app current                                || -> approved -> done                               || gemini available                                  |
+                              | policy  c03e1a observe                             || backlog  0                                        || claude-api (paid) backup for claude on            |
+                              | hub     ok                                         || plan     0                                        ||   sto_1a2b3c4d                                    |
+                              | view    all                                        || code     2 ###################################### ||                                                   |
+                              |                                                    || unit     1 ###################                    ||                                                   |
+                              |                                                    || pr       1 ###################                    ||                                                   |
+                              |                                                    || approval 0                                        ||                                                   |
+                              |                                                    || approved 0                                        ||                                                   |
+                              |                                                    || done     0                                        ||                                                   |
+                              |                                                    || unplaced 1                                        ||                                                   |
+                              |                                                    ||                                                   ||                                                   |
+                              |                                                    || 1 running  1 waiting  1 held  1 approvals         ||                                                   |
+                              |                                                    || 1 parked  1 queued  1 done                        ||                                                   |
+                              |                                                    || open work: 4 of 8 ([flow] open_limit), below the  ||                                                   |
+                              |                                                    ||       limit                                       ||                                                   |
+                              |                                                    ||   3 active, 1 in backlog                          ||                                                   |
+                              +----------------------------------------------------++---------------------------------------------------++---------------------------------------------------+
+                              +- In progress (2) --------------------------------------------------------------------------------------------------------------------------------------------+
+                              |   Story        Progress     Station  State   r/rej !  Who/Wait                         Title                                                                 |
+                              | > sto_1a2b3c4d ##=..... 3/8 code     running r2/3  !1 claude@nuc 7f3a                  Lease holder                                                          |
+                              |   sto_00000001 ###=.... 4/8 unit     waiting r0/0  !0 unit: queue on go-test, 4 of 4 ~ Retry                                                                 |
+                              |     waits: unit: queue on go-test, 4 of 4 slots busy                                                                                                         |
+                              |                                                                                                                                                              |
+                              | Next (1 of 1 queued)                                                                                                                                         |
+                              |   sto_00000003          -/- unplaced queued  r0/0  !0 -                                Queued                                                                |
+                              +--------------------------------------------------------------------------------------------------------------------------------------------------------------+
+                              +- Candidates (2) -------------------------------------------------------------++- Held (1) and parked (1) ----------------------------------------------------+
+                              |   cnd_1a2b3c4d release integration-tests held    2 stories rev abababa       ||   sto_00000002 pr diff Scope                                                 |
+                              |     carries sto_1a2b3c4d sto_00000001                                        ||     why: diff touched cmd/satelle and docs/SPEC.md, both outside the story's |
+                              |     held: gate-failed: integration failed on abababa:                        ||       declared scope of tui/**                                               |
+                              |       TestTUIReadsStatusFrame timed out after 10m waiting for the hub        ||                                                                              |
+                              |   cnd_5e6f7a8b release merge-candidate   running 0 stories             sate~ || Approvals waiting (1)                                                        |
+                              |                                                                              ||   req_12345678 decision sto_00000001 Which plan?                             |
+                              |                                                                              ||                                                                              |
+                              |                                                                              || Parked (1)                                                                   |
+                              |                                                                              ||   sto_00000004 code Shelved                                                  |
+                              |                                                                              ||     why: waiting on vendor                                                   |
+                              +------------------------------------------------------------------------------++------------------------------------------------------------------------------+

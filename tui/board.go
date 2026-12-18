@@ -33,6 +33,7 @@ type span struct {
 type row struct {
 	text  string
 	spans []span
+	item  bool
 }
 
 func (r *row) add(style, text string) {
@@ -327,6 +328,7 @@ func candidateRows(cs []frame.Candidate, width int) []row {
 		case c.Waiting != "":
 			r.add("", clip(c.Waiting, candidateWaitClip))
 		}
+		r.item = true
 		out = append(out, r)
 		var detail []string
 		if c.Holder == "" && c.Waiting != "" && clip(c.Waiting, candidateWaitClip) != clean(c.Waiting) {

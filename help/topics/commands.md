@@ -500,7 +500,7 @@ Operator
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
-    satelle status                                 the human monitor frame (same as satelle tui --once); lists
+    satelle status                                 the human monitor frame (satelle tui draws it as panels); lists
                                                    active and held release candidates below the stories. A primary
                                                    line names the driver lease's holder: host, epoch, principal and
                                                    build (--json: primary). A driver
@@ -564,30 +564,47 @@ Read
                                                    one priority.clear event (or story.tag); the order falls back
     satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
                                                    open stories carry it
-    satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
-                                                   under the same driver build line as satelle status;
-                                                   --once prints one frame,
-                                                   --json streams changes; remote: --hub URL [--token-file PATH]
-                                                   Tab switches views, arrows select, Enter opens/closes details,
-                                                   m toggles mine/all, q quits. Activity lists work in
-                                                   progress, held items with their reason, waiting
-                                                   approvals and the next 5 queued stories; parked,
-                                                   done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Approvals lists
-                                                   forwarded requests; answer them with satelle answer.
-                                                   Activity is a table (Story, Progress, Station, State,
-                                                   r/rej rounds and rejections, ! would-refuse, Who/Wait,
-                                                   Title) whose columns line up, a cut field ending in ~;
-                                                   a wait, why or held reason that does not fit is given
-                                                   whole on indented lines under its item. One blank line
-                                                   separates the sections. From 100 columns the agents
-                                                   panel sits at the top right beside the header; below
-                                                   that it stacks under it. On a terminal each state is
-                                                   coloured (running green, waiting or queued yellow,
-                                                   held red, parked or cancelled dim, done dim green),
-                                                   headings are bold and a cooling agent is red; NO_COLOR,
-                                                   TERM=dumb or output that is not a terminal (--once
-                                                   piped) writes no colour; satelle status never does.
+    satelle tui [--once] [--json] [--all|--mine]   read-only dashboard of the same frame as satelle
+                                                   status, drawn with Bubble Tea and Lip Gloss as titled
+                                                   panels with box borders (rounded in UTF-8), each title
+                                                   and count set into its top border, panels in a row of
+                                                   equal height. The board is at most 160 columns wide and
+                                                   centred on a wider terminal. From 120 columns the top
+                                                   row holds the header (factory, the same driver build line
+                                                   as satelle status as label and value lines: driver
+                                                   version, commit and build kind, main, policy revision
+                                                   and mode, hub), the flow and the agents side by side;
+                                                   in progress runs full width below them, then candidates
+                                                   beside held and parked. From 80 columns the panels
+                                                   pair in two columns; below 80 they stack in one.
+                                                   Flow draws each workflow's stations as a pipeline
+                                                   (station names joined by arrows) with the count at
+                                                   each station and a block bar scaled to the largest,
+                                                   coloured by the most urgent state waiting there.
+                                                   In progress shows each item's progress as one
+                                                   eighth-block cell per station, the current cell part
+                                                   filled by its sub-step (queued, running, waiting,
+                                                   gates), with its id, station, state, round and
+                                                   rejections, who or what it waits for and its title cut
+                                                   to the panel with one marker; then the next 5 queued
+                                                   stories and the inbox. Held and parked lists held items
+                                                   with their reason, waiting approvals and the first 5
+                                                   parked. On a short terminal in progress and candidates
+                                                   show the rows that fit and end with how many more there
+                                                   are. Values are green when healthy, yellow when behind
+                                                   or advisory, red when failing. NO_COLOR, TERM=dumb or
+                                                   output that is not a terminal (--once piped) writes no
+                                                   colour with the same layout; a locale that is not UTF-8
+                                                   draws borders and bars in ASCII (+ - | # =).
+                                                   --once prints the board once at the terminal's width
+                                                   (80 when piped), --json streams changes, neither enters
+                                                   the program; remote: --hub URL [--token-file PATH].
+                                                   Tab switches views, arrows select, Enter opens/closes
+                                                   details, m toggles mine/all, q quits; a resize re-lays
+                                                   the board at once and it refreshes as the ledger moves.
+                                                   Approvals lists forwarded requests; answer them with
+                                                   satelle answer. Parked, done and the rest of the queue
+                                                   are counts (browse them with satelle story list).
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.

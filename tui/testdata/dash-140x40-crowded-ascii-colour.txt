@@ -1,0 +1,40 @@
+[90m+- [m[1mpress[m[90m -------------------------------------+[m[90m+- [m[1mFlow (71)[m[90m ---------------------------------+[m[90m+- [m[1mAgents (0)[m[90m -------------------------------+[m
+[90m|[m driver  [2mnot recorded on this host[m           [90m|[m[90m|[m [1mbacklog -> code -> unit -> done[m             [90m|[m[90m|[m [2mnone[m                                       [90m|[m
+[90m|[m policy  [31m- observe[m                           [90m|[m[90m|[m backlog 44 [33m################################[m [90m|[m[90m|[m                                            [90m|[m
+[90m|[m hub     [32mok[m                                  [90m|[m[90m|[m code    25 [32m##################=[m              [90m|[m[90m|[m                                            [90m|[m
+[90m|[m view    all                                 [90m|[m[90m|[m unit     2 [31m#=[m                               [90m|[m[90m|[m                                            [90m|[m
+[90m|[m                                             [90m|[m[90m|[m done     0                                  [90m|[m[90m|[m                                            [90m|[m
+[90m|[m                                             [90m|[m[90m|[m                                             [90m|[m[90m|[m                                            [90m|[m
+[90m|[m                                             [90m|[m[90m|[m 26 running  1 held  1 approvals  22 parked  [90m|[m[90m|[m                                            [90m|[m
+[90m|[m                                             [90m|[m[90m|[m 22 queued  22 done                          [90m|[m[90m|[m                                            [90m|[m
+[90m+---------------------------------------------+[m[90m+---------------------------------------------+[m[90m+--------------------------------------------+[m
+[90m+- [m[1mIn progress (26)[m[90m -----------------------------------------------------------------------------------------------------------------------+[m
+[90m|[m [2m  Story        Progress Station State   r/rej !  Who/Wait    Title[m                                                                       [90m|[m
+[90m|[m > sto_run00001 [32m#=..[m 2/4 code    [32mrunning[m r0/0  !0 claude s1   First session                                                               [90m|[m
+[90m|[m   sto_run00002 [32m##=.[m 3/4 unit    [32mrunning[m r0/0  !0 codex s2    Second session                                                              [90m|[m
+[90m|[m   sto_busy0000 [32m#=..[m 2/4 code    [32mrunning[m r0/0  !0 claude s000 busy                                                                        [90m|[m
+[90m|[m   sto_busy0001 [32m#=..[m 2/4 code    [32mrunning[m r0/0  !0 claude s000 busy                                                                        [90m|[m
+[90m|[m   sto_busy0002 [32m#=..[m 2/4 code    [32mrunning[m r0/0  !0 claude s000 busy                                                                        [90m|[m
+[90m|[m [2m~ 26 more stories[m                                                                                                                        [90m|[m
+[90m+------------------------------------------------------------------------------------------------------------------------------------------+[m
+[90m+- [m[1mCandidates (30)[m[90m --------------------------------------------------+[m[90m+- [m[1mHeld (1) and parked (22)[m[90m -----------------------------------------+[m
+[90m|[m   cnd_00000000 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_held0001 unit [31mtests[m Gate hold                                [90m|[m
+[90m|[m   cnd_00000001 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: rounds; failed tests; round 3/3                           [90m|[m
+[90m|[m   cnd_00000002 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m                                                                    [90m|[m
+[90m|[m   cnd_00000003 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m [1mApprovals waiting (1)[m                                              [90m|[m
+[90m|[m   cnd_00000004 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   req_appr0001 decision sto_run00001 Pay for the API?              [90m|[m
+[90m|[m   cnd_00000005 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m                                                                    [90m|[m
+[90m|[m   cnd_00000006 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m [1mParked (22)[m                                                        [90m|[m
+[90m|[m   cnd_00000007 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_b0000001 [2mbacklog backlog[m                                     [90m|[m
+[90m|[m   cnd_00000008 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: later                                                     [90m|[m
+[90m|[m   cnd_00000009 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_b0000004 [2mbacklog backlog[m                                     [90m|[m
+[90m|[m   cnd_00000010 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: later                                                     [90m|[m
+[90m|[m   cnd_00000011 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_b0000007 [2mbacklog backlog[m                                     [90m|[m
+[90m|[m   cnd_00000012 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: later                                                     [90m|[m
+[90m|[m   cnd_00000013 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_b0000010 [2mbacklog backlog[m                                     [90m|[m
+[90m|[m   cnd_00000014 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: later                                                     [90m|[m
+[90m|[m   cnd_00000015 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m   sto_b0000013 [2mbacklog backlog[m                                     [90m|[m
+[90m|[m   cnd_00000016 release land [33mqueued[m 0 stories                       [90m|[m[90m|[m     why: later                                                     [90m|[m
+[90m|[m [2m~ 13 more candidates[m                                               [90m|[m[90m|[m [2m  +17 more parked (satelle story list)[m                             [90m|[m
+[90m+--------------------------------------------------------------------+[m[90m+--------------------------------------------------------------------+[m
+[1m[Activity][m Approvals[2m  Tab views  arrows select  Enter details  m mine/all  q quit[m

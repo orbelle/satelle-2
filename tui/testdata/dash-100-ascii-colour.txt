@@ -1,0 +1,45 @@
+[90m+- [m[1mpress[m[90m ----------------------------------------+[m[90m+- [m[1mAgents (3)[m[90m -----------------------------------+[m
+[90m|[m driver  [32m2.0.0 0123456 clean build, running[m     [90m|[m[90m|[m [31mclaude cooling until 2026-12-18T10:00:00Z[m      [90m|[m
+[90m|[m main    [32mapp current[m                            [90m|[m[90m|[m   [31m(quota)[m                                      [90m|[m
+[90m|[m policy  [33mc03e1a observe[m                         [90m|[m[90m|[m [32mgemini available[m                               [90m|[m
+[90m|[m hub     [32mok[m                                     [90m|[m[90m|[m [33mclaude-api (paid) backup for claude on[m         [90m|[m
+[90m|[m view    all                                    [90m|[m[90m|[m   [33msto_1a2b3c4d[m                                 [90m|[m
+[90m+------------------------------------------------+[m[90m+------------------------------------------------+[m
+[90m+- [m[1mFlow (5)[m[90m ---------------------------------------------------------------------------------------+[m
+[90m|[m [1mbacklog -> plan -> code -> unit -> pr -> approval -> approved -> done[m                            [90m|[m
+[90m|[m backlog  0                                                                                       [90m|[m
+[90m|[m plan     0                                                                                       [90m|[m
+[90m|[m code     2 [32m#####################################################################################[m [90m|[m
+[90m|[m unit     1 [33m##########################################=[m                                           [90m|[m
+[90m|[m pr       1 [31m##########################################=[m                                           [90m|[m
+[90m|[m approval 0                                                                                       [90m|[m
+[90m|[m approved 0                                                                                       [90m|[m
+[90m|[m done     0                                                                                       [90m|[m
+[90m|[m unplaced 1                                                                                       [90m|[m
+[90m|[m                                                                                                  [90m|[m
+[90m|[m 1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done                            [90m|[m
+[90m|[m open work: 4 of 8 ([flow] open_limit), below the limit                                           [90m|[m
+[90m|[m   3 active, 1 in backlog                                                                         [90m|[m
+[90m+--------------------------------------------------------------------------------------------------+[m
+[90m+- [m[1mIn progress (2)[m[90m --------------------------------------------------------------------------------+[m
+[90m|[m [2m  Story        Progress     Station  State   r/rej !  Who/Wait             Title[m                 [90m|[m
+[90m|[m > sto_1a2b3c4d [32m##=.....[m 3/8 code     [32mrunning[m r2/3  !1 claude@nuc 7f3a      Lease holder          [90m|[m
+[90m|[m   sto_00000001 [33m###=....[m 4/8 unit     [33mwaiting[m r0/0  !0 unit: queue on go-t~ Retry                 [90m|[m
+[90m|[m     waits: unit: queue on go-test, 4 of 4 slots busy                                             [90m|[m
+[90m|[m                                                                                                  [90m|[m
+[90m|[m [1mNext (1 of 1 queued)[m                                                                             [90m|[m
+[90m|[m   sto_00000003          -/- unplaced [33mqueued[m  r0/0  !0 -                    Queued                [90m|[m
+[90m+--------------------------------------------------------------------------------------------------+[m
+[90m+- [m[1mCandidates (2)[m[90m -------------------------------+[m[90m+- [m[1mHeld (1) and parked (1)[m[90m ----------------------+[m
+[90m|[m   cnd_1a2b3c4d release integration-tests [31mheld[m~ [90m|[m[90m|[m   sto_00000002 pr [31mdiff[m Scope                   [90m|[m
+[90m|[m     carries sto_1a2b3c4d sto_00000001          [90m|[m[90m|[m     why: diff touched cmd/satelle and          [90m|[m
+[90m|[m     held: gate-failed: integration failed on   [90m|[m[90m|[m       docs/SPEC.md, both outside the story's   [90m|[m
+[90m|[m       abababa: TestTUIReadsStatusFrame timed   [90m|[m[90m|[m       declared scope of tui/**                 [90m|[m
+[90m|[m       out after 10m waiting for the hub        [90m|[m[90m|[m                                                [90m|[m
+[90m|[m   cnd_5e6f7a8b release merge-candidate   [32mrunn~[m [90m|[m[90m|[m [1mApprovals waiting (1)[m                          [90m|[m
+[90m|[m                                                [90m|[m[90m|[m   req_12345678 decision sto_00000001 Which pl~ [90m|[m
+[90m|[m                                                [90m|[m[90m|[m                                                [90m|[m
+[90m|[m                                                [90m|[m[90m|[m [1mParked (1)[m                                     [90m|[m
+[90m|[m                                                [90m|[m[90m|[m   sto_00000004 [2mcode Shelved[m                    [90m|[m
+[90m|[m                                                [90m|[m[90m|[m     why: waiting on vendor                     [90m|[m
+[90m+------------------------------------------------+[m[90m+------------------------------------------------+[m

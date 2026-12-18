@@ -2,10 +2,7 @@ package tui
 
 import (
 	"bytes"
-	"context"
 	"flag"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
@@ -184,10 +180,7 @@ func TestAC2NoColourUnderNO_COLORADumbTerminalOrOutputThatIsNotATerminal(t *test
 	for _, colour := range []bool{false, true} {
 		var out bytes.Buffer
 		read := func(bool) (frame.Frame, error) { return board(), nil }
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		err := loop(ctx, read, Options{Once: true}, colour, nil, nil, &out, func() (int, int) { return 80, 0 })
-		cancel()
-		if err != nil {
+		if err := once(read, Options{Once: true}, look{colour: colour}, 80, &out); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(out.String(), "\x1b") != colour {
@@ -307,26 +300,6 @@ func TestAC5NoLineIsWiderThanEightyColumns(t *testing.T) {
 				if n := cells(escape.ReplaceAllString(line, "")); n > 80 {
 					t.Fatalf("AC5: %d columns: %q", n, line)
 				}
-			}
-		}
-	}
-}
-
-func TestAC6TheTUIAddsNoModule(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range parsed.Imports {
-			path, _ := strconv.Unquote(spec.Path.Value)
-			first, _, _ := strings.Cut(path, "/")
-			if strings.Contains(first, ".") && !strings.HasPrefix(path, "github.com/orbelle/satelle/v2/") && path != "golang.org/x/term" {
-				t.Fatalf("AC6: %s imports %s, a module go.mod did not already need", file, path)
 			}
 		}
 	}

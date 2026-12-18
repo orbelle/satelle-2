@@ -35,7 +35,7 @@ func TestJSONChangesWithoutHeadChange(t *testing.T) {
 		}
 		return f, nil
 	}
-	if err := loop(ctx, read, Options{JSON: true}, false, nil, tick.C, &out, nil); err != io.EOF {
+	if err := stream(ctx, read, Options{JSON: true}, tick.C, &out); err != io.EOF {
 		t.Fatalf("loop: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
