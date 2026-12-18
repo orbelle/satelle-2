@@ -238,8 +238,8 @@ process-approve = { kind = "approval", role = "reviewer" }
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
 	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"substrate\"\n", 1)
-	settings = strings.Replace(settings, "pr = \"sh .satelle/scripts/pr.sh\"\n",
-		"pr = \"sh .satelle/scripts/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n", 1)
+	settings = strings.Replace(settings, "pr = \"sh {scripts}/pr.sh\"\n",
+		"pr = \"sh {scripts}/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh {scripts}/land.sh\"\n", 1)
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings)
 }
 
