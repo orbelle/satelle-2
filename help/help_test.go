@@ -756,10 +756,10 @@ func TestRiskelleAC12HelpStatesTheRiskDefaultAndHowToRemoveIt(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	topics := map[string][]string{
 		"jidoka": {"RISK BY DEFAULT", "on by default", "A high story waits in the inbox returned", "no person is asked",
-			"riskelle's Low and High are its own words", "To drop the riskelle check", "To drop the assessment, remove risk from the start station's gates",
+			"riskelle's Low and High are its own words", "To drop the riskelle check", "remove the pr station, set update's next = \"approval\"", "remove the intake station, set start = \"propose\"",
 			"The kernel requires none of them"},
 		"kaikaku": {"Risk by default", "intake -> propose", "To remove the check, drop riskelle from validate's gates",
-			"to remove the assessment, drop risk from intake's gates", "A weakening finding still needs its second approval at either level"},
+			"To remove the assessment, remove the intake station and set start = \"propose\"", "A weakening finding still needs its second approval at either level"},
 		"gates": {`report = "whole"`, "sets no item level and opens no request"},
 	}
 	for name, wants := range topics {

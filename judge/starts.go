@@ -100,12 +100,13 @@ func recordedChecks(s *factory.State, p *policy.Policy, st kernel.Station, id st
 
 func reportedChecks(s *factory.State, p *policy.Policy, flow kernel.Flow, st kernel.Station, id string, pres factory.Presentation) []factory.CheckResult {
 	latest := map[string]factory.CheckResult{}
+	policies := s.ReconciledPolicies(id, pres.Policy)
 	for _, e := range s.ItemEvents(id) {
 		if e.Subject != id || e.Operation != factory.OpGateResult {
 			continue
 		}
 		var r factory.CheckResult
-		if json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Kind == "check" && r.Revision == pres.Revision && r.Policy == pres.Policy {
+		if json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Kind == "check" && r.Revision == pres.Revision && policies[r.Policy] {
 			latest[e.Station+"/"+r.Gate] = r
 		}
 	}

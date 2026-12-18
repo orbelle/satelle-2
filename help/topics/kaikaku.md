@@ -80,7 +80,9 @@ changes nothing live: hooks and gates read the applied revision with git show.
   check beside scope, validate and weakening, and process-approve uses skill approve with the same two levels,
   normal and high, and actions as delivery (satelle help jidoka, RISK BY DEFAULT). A weakening finding still needs
   its second approval at either level. To remove the check, drop riskelle from validate's gates and from gates.toml
-  (and the riskelle command); to remove the assessment, drop risk from intake's gates. Both are process items.
+  (and the riskelle command). To remove the assessment, remove the intake station and set start = "propose", at a
+  new workflow version that maps intake = "propose": an intake left with no gates is never run and strands every
+  process story there. Both are process items.
 
 FORMAT: a substrate workflow (from the kaikaku pack)
 

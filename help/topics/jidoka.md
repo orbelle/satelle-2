@@ -34,11 +34,16 @@ a person is asked only when the workflow was not followed. They ship, on by defa
 - Two levels only: [risk.levels.normal] at_raise = "proceed", at_approval = "proceed"; [risk.levels.high]
   at_raise = "return", at_approval = "andon", request = "risk-approval".
 
-Removing them is a process item like any other policy change (satelle help kaikaku). To drop the riskelle check,
-remove riskelle from the pr (or validate) station's gates and the gate from gates.toml; the riskelle command is then
-needed by nothing and may go too. To drop the assessment, remove risk from the start station's gates. To drop the
-levels, remove [risk.levels]: an approval with a process failure is then refused, naming the cause. The kernel
-requires none of them.
+Removing them is a process item like any other policy change (satelle help kaikaku), at a new workflow version
+whose [migrate.from.N] maps every station it keeps and sends a removed one's items on. A station left with no
+gates, action, wait, command or worktree is never run and strands its items, so a station whose only gate goes
+goes with it. To drop the riskelle check from delivery, remove the pr station, set update's next = "approval" and
+map pr = "approval"; in substrate, remove riskelle from validate's gates (scope, validate and weakening stay).
+Then remove the gate from gates.toml; the riskelle command is needed by nothing and may go too. To drop the
+assessment from delivery, remove risk from backlog's gates (story-shape stays); from substrate, remove the intake
+station, set start = "propose" and map intake = "propose" (satelle help kaikaku). To drop the levels, remove
+[risk.levels]: an approval with a process failure is then refused, naming the cause. The kernel requires none of
+them.
 
 FORMAT (.satelle/satelle.toml)
 
