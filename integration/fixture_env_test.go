@@ -274,7 +274,7 @@ func TestAC1EveryFixtureRunsItsCommandWithAnEnvironmentBuiltFromNothing(t *testi
 		t.Fatal(err)
 	}
 	isolated := []string{"PATH", "HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TMPDIR", "GOTMPDIR"}
-	fixture := slices.Concat([]string{gate.LockDirEnv, "GORACE"}, slices.Sorted(maps.Keys(fixtureIdentity)), slices.Sorted(maps.Keys(fixtureGitConfig)))
+	fixture := slices.Concat([]string{gate.LockDirEnv, "GORACE", testutil.ReapEnv}, slices.Sorted(maps.Keys(fixtureIdentity)), slices.Sorted(maps.Keys(fixtureGitConfig)))
 	c := &cli{t: t, bin: envBin, env: []string{gate.LockDirEnv + "=" + t.TempDir(), "SATELLE_ACTOR=named"}}
 	f.bin = envBin
 	byCommand := map[string]string{

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -41,12 +42,11 @@ func readPid(t *testing.T, path string) int {
 	if pid == 0 {
 		t.Fatalf("no pid in %s", path)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	return pid
 }
 
 func TestAC1AnExitedSessionsLeftoversAreTermedThenKilledAfterFiveSeconds(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	script := `sleep 600 > /dev/null 2>&1 & echo $! > grouped.tmp && mv grouped.tmp grouped
 bash -c 'set -m; (trap "touch termed" TERM; while :; do sleep 0.1; done) > /dev/null 2>&1 & echo $!' > stubborn.tmp && mv stubborn.tmp stubborn`
 	var group int
@@ -79,7 +79,7 @@ bash -c 'set -m; (trap "touch termed" TERM; while :; do sleep 0.1; done) > /dev/
 }
 
 func TestAC1ASessionWhoseLeftoversHeedSIGTERMEndsWithoutTheGrace(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	var group int
 	p, out, err := start(context.Background(), Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "sleep 600 > /dev/null 2>&1 & echo $! > bg.tmp && mv bg.tmp bg"}},
 		dir, nil, os.Stderr, func(g int) error { group = g; return nil })
@@ -99,7 +99,7 @@ func TestAC1ASessionWhoseLeftoversHeedSIGTERMEndsWithoutTheGrace(t *testing.T) {
 }
 
 func TestAC1AnAdoptedSessionIsReadEndedOnceItsAgentExitsThoughItsLeftoversRun(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	var group int
 	p, out, err := start(context.Background(), Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "sleep 600 > /dev/null 2>&1 & echo $! > bg.tmp && mv bg.tmp bg"}},
 		dir, nil, os.Stderr, func(g int) error { group = g; return nil })
@@ -121,7 +121,7 @@ func TestAC1AnAdoptedSessionIsReadEndedOnceItsAgentExitsThoughItsLeftoversRun(t 
 }
 
 func TestAC1AnAdoptedSessionIsLiveWhileItsAgentRuns(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.TempDir(t)
 	var group int
 	p, out, err := start(context.Background(), Plan{Launcher: kernel.Headless, Start: []string{"sh", "-c", "while [ ! -e go ]; do sleep 0.05; done"}},
 		dir, nil, os.Stderr, func(g int) error { group = g; return nil })
