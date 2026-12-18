@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const driverActor = "satelle"
@@ -22,6 +24,32 @@ const (
 
 func (d *Driver) leaseClaim(epoch uint64) factory.DriverClaim {
 	return factory.DriverClaim{Host: d.host(), Version: d.Build.Version, Commit: d.Build.Commit, Epoch: epoch}
+}
+
+func (d *Driver) setDeclared(agents map[string]kernel.Agent) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.declared = agents
+}
+
+func (d *Driver) reportedClaim(s *factory.State, epoch uint64) factory.DriverClaim {
+	c := d.leaseClaim(epoch)
+	d.mu.Lock()
+	last, declared := d.reported, d.declared
+	d.mu.Unlock()
+	now := d.Factory.Now()
+	if !last.IsZero() && now.Sub(last) < factory.DriverStatusEvery {
+		return c
+	}
+	fr := frame.Build(s, frame.Settings{Agents: declared, Host: d.host(), Now: now})
+	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents)}
+	return c
+}
+
+func (d *Driver) noteReport(c factory.DriverClaim) {
+	if c.Report != nil {
+		d.reported = d.Factory.Now()
+	}
 }
 
 func (d *Driver) Primary() bool {
@@ -70,12 +98,14 @@ func (d *Driver) lead(s *factory.State) bool {
 		if time.Since(renewed.Round(0)) < d.tick() {
 			return true
 		}
-		l, err := d.Factory.RenewDriver(driverActor, d.leaseClaim(held.Epoch))
+		c := d.reportedClaim(s, held.Epoch)
+		l, err := d.Factory.RenewDriver(driverActor, c)
 		if err == nil {
 			d.mu.Lock()
 			if d.lease != nil && d.lease.Epoch == l.Epoch {
 				d.lease, d.renewed = &l, time.Now()
 			}
+			d.noteReport(c)
 			d.mu.Unlock()
 			return true
 		}
@@ -93,7 +123,8 @@ func (d *Driver) lead(s *factory.State) bool {
 			d.drop(held, fmt.Errorf("its renewals failed for a whole lease: %w", err))
 		}
 	}
-	l, err := d.Factory.ClaimDriver(driverActor, d.leaseClaim(0))
+	c := d.reportedClaim(s, 0)
+	l, err := d.Factory.ClaimDriver(driverActor, c)
 	if d.noteHub(err) {
 		return false
 	}
@@ -103,6 +134,7 @@ func (d *Driver) lead(s *factory.State) bool {
 	}
 	leading := d.AtEpoch(l.Epoch)
 	d.mu.Lock()
+	d.noteReport(c)
 	d.lease, d.renewed, d.leading, d.lastEpoch = &l, time.Now(), leading, l.Epoch
 	d.standing = ""
 	if d.Train != nil {

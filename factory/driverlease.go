@@ -28,17 +28,47 @@ type DriverLease struct {
 	Commit   string `json:",omitempty"`
 	Since    int64
 	Until    int64
-	Released bool `json:",omitempty"`
+	Released bool          `json:",omitempty"`
+	Report   *DriverStatus `json:",omitempty"`
 }
 
 type DriverClaim struct {
-	Host    string `json:"host"`
-	Version string `json:"version,omitempty"`
-	Commit  string `json:"commit,omitempty"`
-	Epoch   uint64 `json:"epoch,omitempty"`
+	Host    string        `json:"host"`
+	Version string        `json:"version,omitempty"`
+	Commit  string        `json:"commit,omitempty"`
+	Epoch   uint64        `json:"epoch,omitempty"`
+	Report  *DriverStatus `json:"report,omitempty"`
 
 	MaxParallel int  `json:"max_parallel,omitempty"`
 	Ready       bool `json:"ready,omitempty"`
+}
+
+const DriverStatusEvery = time.Minute
+
+type DriverStatus struct {
+	Build  string          `json:"build,omitempty"`
+	Agents []ReportedAgent `json:"agents"`
+	At     int64           `json:"at,omitempty"`
+}
+
+type ReportedAgent struct {
+	Agent        string   `json:"agent"`
+	Availability string   `json:"availability"`
+	Until        string   `json:"until,omitempty"`
+	Cause        string   `json:"cause,omitempty"`
+	InsteadOf    []string `json:"instead_of,omitempty"`
+	Items        []string `json:"items,omitempty"`
+	Spend        string   `json:"spend,omitempty"`
+	Recovering   bool     `json:"recovering,omitempty"`
+}
+
+func (c DriverClaim) report(now int64, prev *DriverStatus) *DriverStatus {
+	if c.Report == nil {
+		return prev
+	}
+	r := *c.Report
+	r.At, r.Agents = now, append([]ReportedAgent{}, r.Agents...)
+	return &r
 }
 
 func (l *DriverLease) Live(now int64) bool { return l != nil && !l.Released && l.Until > now }
@@ -111,8 +141,16 @@ func (f *Factory) ClaimDriver(actor string, c DriverClaim) (DriverLease, error) 
 			return fmt.Errorf("%w by %s on host %s at epoch %d until %s", ErrDriverHeld, prev.Holder, prev.Host, prev.Epoch,
 				time.UnixMilli(prev.Until).UTC().Format(time.RFC3339))
 		}
-		l := &DriverLease{Epoch: 1, Holder: actor, Host: c.Host, Version: c.Version, Commit: c.Commit, Since: now, Until: now + 1000*LeaseSeconds}
+		var carried *DriverStatus
+		if prev != nil && prev.Host == c.Host {
+			carried = prev.Report
+		}
+		l := &DriverLease{Epoch: 1, Holder: actor, Host: c.Host, Version: c.Version, Commit: c.Commit, Since: now, Until: now + 1000*LeaseSeconds,
+			Report: c.report(now, carried)}
 		ev := map[string]any{"host": c.Host, "holder": actor, "version": c.Version, "commit": c.Commit, "until": l.Until}
+		if c.Report != nil {
+			ev["report"] = l.Report
+		}
 		if prev != nil {
 			l.Epoch = prev.Epoch + 1
 			ev["previous"] = map[string]any{"epoch": prev.Epoch, "host": prev.Host, "holder": prev.Holder, "released": prev.Released}
@@ -137,9 +175,12 @@ func (f *Factory) RenewDriver(actor string, c DriverClaim) (DriverLease, error) 
 		if err != nil {
 			return err
 		}
-		l.Until, l.Version, l.Commit = now+1000*LeaseSeconds, c.Version, c.Commit
-		s.recordEpoch(actor, OpDriverRenew, DriverLeaseSubject, "", l.Epoch, mustJSON(map[string]any{
-			"host": c.Host, "version": c.Version, "commit": c.Commit, "until": l.Until}))
+		l.Until, l.Version, l.Commit, l.Report = now+1000*LeaseSeconds, c.Version, c.Commit, c.report(now, l.Report)
+		ev := map[string]any{"host": c.Host, "version": c.Version, "commit": c.Commit, "until": l.Until}
+		if c.Report != nil {
+			ev["report"] = l.Report
+		}
+		s.recordEpoch(actor, OpDriverRenew, DriverLeaseSubject, "", l.Epoch, mustJSON(ev))
 		out = *l
 		return nil
 	})

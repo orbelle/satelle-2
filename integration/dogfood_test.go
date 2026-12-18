@@ -287,11 +287,7 @@ func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
 // open, so it runs at once).
 func copyExecutable(t *testing.T, src, dst string) {
 	t.Helper()
-	b, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writeLocked(dst, b, 0o755); err != nil {
+	if err := testutil.CloneFile(src, dst, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

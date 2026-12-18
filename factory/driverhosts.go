@@ -34,7 +34,7 @@ type HostLoad struct {
 func (h HostLoad) Free() bool { return h.Running < h.MaxParallel }
 
 func (it *Item) HoldsPerformerSlot(now int64) bool {
-	return it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
+	return it.Finished() == "" && it.Lease != nil && !it.Lease.Interactive && !it.Lease.Train && it.Lease.Until > now
 }
 
 func (it *Item) SessionHost() string {

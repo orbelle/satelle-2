@@ -498,14 +498,16 @@ The frame, one per change with satelle tui --json:
      "stories":[{"id":"sto_1a2b3c4d","member":"satelle-2","title":"Report lease holder in status",
        "state":"running","station":"code","round":2,
        "route":["backlog","plan","code","unit","pr","approval","approved","done"],"progress":0.25,
-       "rejections":3,"who":{"agent":"claude","host":"nuc","session":"7f3a…"},"waiting":null,"would_refuse":1}],
+       "rejections":3,"who":{"agent":"claude","host":"nuc","session":"7f3a…"},"waiting":null,"would_refuse":1,
+       "since":"2026-12-15T12:30:02Z"}],
      "approvals":[{"id":"req_5d1e","kind":"approval","item":"sto_9c41a0e2","question":"…","options":[],
        "screening":{"verdict":"forward","screener":"agent:grok","family":"xai"}}],
      "counts":{"running":1,"gates":0,"waiting":1,"held":1,"approvals":1,"parked":650,"queued":48,"done":700,"cancelled":0}}
 
 A held story carries "hold":{"station","reason","parked","recovery"}: reason is the hold's evidence, a person's
 text as given or a structured record reduced to its cause, failed gates and round (never its outputs); parked
-tells a person's park from a hold needing an operator. counts held excludes parked.
+tells a person's park from a hold needing an operator. counts held excludes parked. since is when a story's
+current state began: its live claim, or else its last event other than would_refuse; a done or cancelled story has none.
 
 ledger is not on the screen: it names the ledger schema, hub ID, sequence and head hash the frame was folded from,
 so a reader can tell which head it saw. policy is the applied revision ("" before the first apply; the full commit ID in the frame, six characters on the screen). An unplaced story
@@ -937,8 +939,8 @@ the role); satelle on the hub host may hold it.
 
 | Command | Arguments | Factory method |
 |---|---|---|
-| driver.claim | driver {host, version, commit} | ClaimDriver: refused (409, the driver lease is held) while another host's serve holds it live; otherwise the next epoch, recording the build. The one serve of the holding host may claim it again, which moves the epoch on |
-| driver.renew | epoch, driver {host, version, commit} | RenewDriver: extends it by 300 s and records the build; refused as fenced unless the epoch, holder and host are the lease's and it has not expired |
+| driver.claim | driver {host, version, commit, report?} | ClaimDriver: refused (409, the driver lease is held) while another host's serve holds it live; otherwise the next epoch, recording the build. The one serve of the holding host may claim it again, which moves the epoch on and keeps its last report |
+| driver.renew | epoch, driver {host, version, commit, report?} | RenewDriver: extends it by 300 s and records the build; refused as fenced unless the epoch, holder and host are the lease's and it has not expired |
 | driver.release | epoch, driver {host} | ReleaseDriver: the lease ends now, so a standby claims it at its next sweep |
 | driver.report | driver {host, max_parallel, ready} | ReportDriver: records the host's [driver] max_parallel and whether its last sweep could start a queued story (or was full); any serve with role driver sends it, primary or standby, on a change and at least once a minute |
 
@@ -949,7 +951,11 @@ fenced primary becomes a standby, records nothing more as primary and keeps supe
 the sessions it launched; a gate run whose result was refused is discarded and the new primary runs it again on the same
 revision. satelle serve --once holds no lease: its one sweep is the primary's unless another host's serve holds the lease
 live, and then a standby's. driver.claim, driver.renew, driver.release and driver_epoch need command set 3. status --json and tui show the
-lease as primary (holder, host, epoch, build, until, live).
+lease as primary (holder, host, epoch, build, until, live). A primary's claim or renewal carries a report at most once a
+minute: report {build (the build kind, release or dev), agents (each agent's availability as that serve sees it)}; the hub
+stamps it with its time and keeps the last one on the lease, so status --json's primary also carries build, reported and
+agents, and the factory web page shows the report and its age, or that no driver is reporting once five minutes pass
+without one.
 
 **Joined hosts share the work list (sto_4807555d).** A host is live while its last driver.report is under two minutes
 old. A host's running sessions are the live performer leases claimed from it (the lease's host): gate runs, reviews,

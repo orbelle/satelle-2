@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(gate.LockDirEnv, lockDir)
+	if err := testutil.DisableGitFsync(); err != nil {
+		panic(err)
+	}
 	// Every fixture commits as Fixture. The identity is set once for the
 	// process, not per test, so tests can run in parallel (t.Setenv refuses
 	// a parallel test); the driver still commits under its own identity.
@@ -64,6 +67,8 @@ func TestMain(m *testing.M) {
 var fixtureIdentity = map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
 	"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"}
 
+var fixtureGitConfig = map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.fsync", "GIT_CONFIG_VALUE_0": "none"}
+
 var (
 	// buildEnv is the environment the suite started with: the one build of
 	// the satelle binary uses it, so a test that points XDG_CACHE_HOME at an
@@ -80,7 +85,7 @@ var (
 func buildSatelle(t *testing.T, bin string) {
 	t.Helper()
 	buildOnce.Do(func() {
-		cmd := toolchainCommand("go", "build", "-o", builtSatelle, "../cmd/satelle")
+		cmd := toolchainCommand("go", "build", "-tags", "satelle_testfixture", "-o", builtSatelle, "../cmd/satelle")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("%v %s", err, out)
 		}
@@ -144,6 +149,9 @@ func fixtureNamed() []string {
 	named := []string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv), "GORACE=" + os.Getenv("GORACE")}
 	for _, k := range slices.Sorted(maps.Keys(fixtureIdentity)) {
 		named = append(named, k+"="+fixtureIdentity[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(fixtureGitConfig)) {
+		named = append(named, k+"="+fixtureGitConfig[k])
 	}
 	return named
 }

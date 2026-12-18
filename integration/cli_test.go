@@ -18,7 +18,7 @@ func TestDisposableFactoryCLI(t *testing.T) {
 	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin, adapter := testutil.Executable(root, "satelle"), testutil.Executable(root, "labels")
-	build := toolchainCommand("go", "build", "-trimpath", "-o", root, "../cmd/satelle", "../examples/labels")
+	build := toolchainCommand("go", "build", "-trimpath", "-tags", "satelle_testfixture", "-o", root, "../cmd/satelle", "../examples/labels")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI and adapter: %v: %s", err, out)
 	}
