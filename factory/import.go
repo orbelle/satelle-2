@@ -36,7 +36,11 @@ type Import struct {
 	History     string             `json:"history"`
 	Attachments []ImportAttachment `json:"attachments,omitempty"`
 	Unverified  bool               `json:"unverified,omitempty"`
+	Inbox       bool               `json:"inbox,omitempty"`
+	Summary     string             `json:"summary,omitempty"`
 }
+
+const ImportSummaryHeading = "Satelle 1.x history"
 
 type ImportedError struct{ V1ID, ID string }
 
@@ -123,21 +127,21 @@ func importDefaultShape(shape kernel.Shape) kernel.Shape {
 
 func (in Import) body(shape kernel.Shape) string {
 	body := strings.TrimSpace(in.Body)
-	if len(in.Criteria) == 0 {
-		return body
+	if _, ok := parseSections(body)[kernel.SectionField(shape.Criteria)]; len(in.Criteria) > 0 && !ok {
+		var b strings.Builder
+		if body != "" {
+			b.WriteString(body + "\n\n")
+		}
+		b.WriteString("## " + shape.Criteria + "\n")
+		for i, c := range in.Criteria {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, strings.TrimSpace(c))
+		}
+		body = strings.TrimSpace(b.String())
 	}
-	if _, ok := parseSections(body)[kernel.SectionField(shape.Criteria)]; ok {
-		return body
+	if summary := strings.TrimSpace(in.Summary); summary != "" {
+		body = strings.TrimSpace(body + "\n\n## " + ImportSummaryHeading + "\n" + summary)
 	}
-	var b strings.Builder
-	if body != "" {
-		b.WriteString(body + "\n\n")
-	}
-	b.WriteString("## " + shape.Criteria + "\n")
-	for i, c := range in.Criteria {
-		fmt.Fprintf(&b, "%d. %s\n", i+1, strings.TrimSpace(c))
-	}
-	return strings.TrimSpace(b.String())
+	return body
 }
 
 type ImportOutcome struct {
@@ -199,8 +203,9 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 	if id := s.ImportedAs(in.V1ID); id != "" {
 		return ImportOutcome{V1ID: in.V1ID, ID: id, State: state, Already: true}, nil
 	}
+	inbox := state == StateOpen && in.Inbox
 	workflow := ""
-	if state == StateOpen {
+	if state == StateOpen && !inbox {
 		var err error
 		if workflow, _, err = s.ImportStart(in.Member); err != nil {
 			return ImportOutcome{}, err
@@ -229,7 +234,14 @@ func (s *State) importStory(actor string, in Import) (ImportOutcome, error) {
 	if in.Unverified {
 		evidence["unverified"] = true
 	}
+	if inbox {
+		evidence["inbox"], evidence["unconfirmed"] = true, true
+	}
 	s.record(actor, OpStoryImport, id, "", mustJSON(evidence))
+	if inbox {
+		s.markUnconfirmed(actor, it)
+		return ImportOutcome{V1ID: in.V1ID, ID: id, State: InboxUnconfirmed}, nil
+	}
 	it.Criteria = Criteria(shape, fields)
 	switch state {
 	case StateDone:

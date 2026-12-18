@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/v1x"
 )
 
 type v1Host struct {
@@ -33,7 +36,6 @@ func newV1Host(t *testing.T) *v1Host {
 case "$1" in
 version) echo "satelle 1.0.332 (commit b7dd431, built 2026-12-14T23:44:22Z)" ;;
 ledger) echo '[{"item":"sto_1","local":3,"store":3,"state":"in sync"}]' ;;
-story) echo '[{"id":"sto_v1open","kind":"story","title":"Serve a health page","body":"As an operator, I want a health page, so that probes pass.","criteria":["Given the app, when GET /health, then 200"],"status":"backlog","category":"feature","repo":"app"}]' ;;
 init) [ "$2" = "--print" ] && [ "$3" = ".satelle/workflows/default.toml" ] && printf 'name = "default"\n' && exit 0; exit 1 ;;
 *) exit 1 ;;
 esac
@@ -107,113 +109,128 @@ func TestMigrateHostPlanThroughTheCLIChangesNothingAC1(t *testing.T) {
 	}
 }
 
-func TestMigrateRepoRefusesAFactorysOwnProcessWithExit2AC1(t *testing.T) {
+func v1StoryLedger(t *testing.T, id string, events ...v1x.Event) string {
+	t.Helper()
+	it := v1x.Item{Summary: v1x.Summary{ID: id}, Events: events}
+	if err := it.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range it.Events {
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(append(line, '\n'))
+	}
+	return b.String()
+}
+
+func (h *v1Host) carriedStories(t *testing.T) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	raw := h.expect(0, h.control, "story", "list", "--state", "unconfirmed", "--json")
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("story list --json: %v\n%s", err, raw)
+	}
+	return out
+}
+
+func trackedChanges(h *v1Host, dir string) string {
+	var keep []string
+	for _, line := range strings.Split(h.git(dir, "status", "--porcelain", "--untracked-files=all"), "\n") {
+		if line != "" && !strings.Contains(line, ".satelle/runtime/") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+func TestMigrateRepoCarriesOpenStoriesIntoTheInboxAC1AC2AC3AC4AC5AC6(t *testing.T) {
 	h := newV1Host(t)
-	writeFile(t, filepath.Join(h.control, ".satelle", "skills", "release", "SKILL.md"), "release the factory\n")
-	writeFile(t, filepath.Join(h.control, ".satelle", "queues", "release.toml"), "name = \"release\"\n")
-	h.git(h.control, "add", "-A")
-	h.git(h.control, "commit", "-q", "-m", "Own process")
-	h.git(h.control, "push", "-q", "origin", "HEAD:main")
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	created, _ := json.Marshal(map[string]any{"kind": "story", "title": "Serve a health page", "status": "backlog", "repo": "app",
+		"body": "As an operator, I want a health page, so that probes pass.", "criteria": []string{"Given the app, when GET /health, then 200"}})
+	moved, _ := json.Marshal(map[string]any{"from": "backlog", "to": "in_progress"})
+	ledger := filepath.Join(h.home, ".satelle", "acme-1", "ledger")
+	writeFile(t, filepath.Join(ledger, "sto_1.jsonl"), v1StoryLedger(t, "sto_v1open",
+		v1x.Event{ID: "e1", Kind: "item.created", Actor: "s1", At: at, Payload: created},
+		v1x.Event{ID: "e2", Kind: "item.transitioned", Actor: "s1", At: at.Add(time.Hour), Payload: moved}))
+
+	h.expect(0, h.control, "migrate", "host")
+	if data, _ := os.ReadFile(filepath.Join(h.app, ".claude", "settings.json")); !strings.Contains(string(data), "Satelle 1.x hook stub") {
+		t.Fatalf("the member's hooks were not stubbed:\n%s", data)
+	}
+	doctor := h.expect(1, h.control, "factory", "doctor")
+	if !strings.Contains(doctor, "awaits migration") || !strings.Contains(doctor, "an agent ports its process") || !strings.Contains(doctor, "satelle migrate repo --plan") {
+		t.Errorf("AC6: doctor in a checkout awaiting migration:\n%s", doctor)
+	}
+
 	before := treeState(t, false, h.home, filepath.Join(h.root, "host"))
-	out := h.expect(2, h.control, "migrate", "repo")
-	for _, want := range []string{"changed nothing, pushed nothing and opened no pull request", "self: 0 workflows, 1 queue, 1 skill, 0 scripts, 0 tests",
-		"list them with: satelle migrate repo --plan " + h.control, "--accept-loss queues,skills"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("refusal lacks %q:\n%s", want, out)
+	plan := h.expect(0, h.control, "migrate", "repo", "--plan")
+	for _, want := range []string{"sto_v1open   in_progress   member app   Serve a health page", "archived by satelle migrate host in " + filepath.Join(h.home, ".local", "share", "satelle", "1x-archive"),
+		"It writes and removes no process file", "Nothing was changed (--plan)"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("AC1 AC4: plan lacks %q:\n%s", want, plan)
 		}
 	}
 	if d := diffStates(before, treeState(t, false, h.home, filepath.Join(h.root, "host"))); len(d) != 0 {
-		t.Fatalf("a refused migrate repo changed the host: %v", d)
+		t.Fatalf("AC1: --plan changed the host: %v", d)
+	}
+
+	stubbed := trackedChanges(h, h.control)
+	out := h.expect(0, h.control, "migrate", "repo")
+	draft := filepath.Join(h.control, ".satelle", "runtime", "migrate", "1x-stories", "sto_v1open.md")
+	if !strings.Contains(out, "draft: "+draft) || !strings.Contains(out, "the process must be ported and applied") {
+		t.Errorf("AC5: migrate repo without a policy:\n%s", out)
+	}
+	if data, err := os.ReadFile(draft); err != nil || !strings.Contains(string(data), "v1:sto_v1open") {
+		t.Fatalf("AC5: draft %v\n%s", err, data)
+	}
+	if changed := trackedChanges(h, h.control); changed != stubbed {
+		t.Fatalf("AC5: migrate repo changed files outside .satelle/runtime:\n%s\nbefore:\n%s", changed, stubbed)
 	}
 	if _, err := os.Stat(h.ghLog); err == nil {
-		t.Fatal("a refused migrate repo opened a pull request")
+		t.Fatal("AC6: migrate repo opened a pull request")
 	}
 	if branches := h.git(h.root, "-C", filepath.Join(h.remotes, "github.com", "acme", "acme.git"), "branch", "--list", "satelle-2-migration-*"); branches != "" {
-		t.Fatalf("a refused migrate repo pushed %s", branches)
-	}
-	plan := h.expect(0, h.control, "migrate", "repo", "--plan")
-	if !strings.Contains(plan, "Applying is refused until --accept-loss names queues, skills.") {
-		t.Errorf("plan:\n%s", plan)
-	}
-	h.expect(0, h.control, "migrate", "repo", "--accept-loss", "queues,skills")
-	if gh, _ := os.ReadFile(h.ghLog); !strings.Contains(string(gh), "Removed with no Satelle 2 counterpart") || !strings.Contains(string(gh), ".satelle/skills/release/SKILL.md") {
-		t.Fatalf("the pull request does not list the accepted loss:\n%s", gh)
-	}
-}
-
-func TestMigratedHostAndRepositoryPassSetupAndDoctorAC6AC7(t *testing.T) {
-	h := newV1Host(t)
-	out := h.expect(0, h.control, "migrate", "host")
-	t.Logf("migrate host:\n%s", out)
-	if got, err := exec.Command(filepath.Join(h.local, "satelle"), "version").Output(); err != nil || !strings.HasPrefix(string(got), "satelle 2.") {
-		t.Fatalf("satelle is not Satelle 2: %q %v", got, err)
+		t.Fatalf("AC6: migrate repo pushed %s", branches)
 	}
 
-	doctor := h.expect(1, h.control, "factory", "doctor")
-	if !strings.Contains(doctor, "awaits migration") || !strings.Contains(doctor, "satelle migrate repo --plan") {
-		t.Errorf("AC6: doctor in a checkout awaiting migration:\n%s", doctor)
-	}
-	if data, _ := os.ReadFile(filepath.Join(h.app, ".claude", "settings.json")); !strings.Contains(string(data), "Satelle 1.x hook stub") {
-		t.Fatalf("AC6: the member's hooks were not stubbed:\n%s", data)
-	}
+	h.git(h.control, "rm", "-r", "-q", "-f", "--", ".satelle", ".claude/settings.json", ".cursor/hooks.json")
+	h.git(h.control, "commit", "-q", "-m", "Port the process by hand")
+	writeFile(t, filepath.Join(h.control, ".satelle", ".gitignore"), "/runtime/\n*.local.toml\n")
+	writeFile(t, filepath.Join(h.control, ".satelle", "satelle.toml"), "name = \"acme\"\nmode = \"observe\"\n\n[members.self]\norigin = \""+
+		filepath.Join(h.remotes, "github.com", "acme", "acme.git")+"\"\n\n[members.app]\norigin = \""+filepath.Join(h.remotes, "github.com", "acme", "app.git")+"\"\n")
+	h.git(h.control, "add", "-A", ".satelle")
+	h.git(h.control, "commit", "-q", "-m", "The ported Satelle 2 substrate")
+	h.expect(0, h.control, "init", "--first-ledger")
+	h.expect(0, h.control, "policy", "apply", "main")
 
 	out = h.expect(0, h.control, "migrate", "repo")
-	t.Logf("migrate repo:\n%s", out)
-	gh, _ := os.ReadFile(h.ghLog)
-	if strings.Count(string(gh), "pr create") != 2 {
-		t.Fatalf("pull requests opened: %s", gh)
+	if !strings.Contains(out, "carried sto_v1open (\"Serve a health page\") as ") || !strings.Contains(out, "unconfirmed in the inbox") {
+		t.Fatalf("AC2: migrate repo with the policy applied:\n%s", out)
 	}
-	branch := ""
-	for _, line := range strings.Split(out, "\n") {
-		if _, after, ok := strings.Cut(line, ": committed on branch "); ok {
-			branch = strings.TrimSpace(after)
+	stories := h.carriedStories(t)
+	if len(stories) != 1 || stories[0]["member"] != "app" || stories[0]["inbox"] != "unconfirmed" {
+		t.Fatalf("AC2: unconfirmed stories %v", stories)
+	}
+	id, _ := stories[0]["id"].(string)
+	show := h.expect(0, h.control, "show", id, "--json")
+	for _, want := range []string{"Serve a health page", "Carried from Satelle 1.x story sto_v1open, status in_progress", "backlog to in_progress"} {
+		if !strings.Contains(show, want) {
+			t.Errorf("AC2: the carried story lacks %q:\n%s", want, show)
 		}
 	}
-	if branch == "" {
-		t.Fatalf("no branch named:\n%s", out)
+	if changed := trackedChanges(h, h.control); changed != "" {
+		t.Fatalf("AC2: migrate repo changed files outside .satelle/runtime:\n%s", changed)
 	}
-	for _, c := range []struct{ checkout, bare string }{{h.control, "acme.git"}, {h.app, "app.git"}} {
-		bare := filepath.Join(h.remotes, "github.com", "acme", c.bare)
-		h.git(h.root, "-C", bare, "update-ref", "refs/heads/main", "refs/heads/"+branch)
-		h.git(c.checkout, "checkout", "--", ".")
-		h.git(c.checkout, "pull", "-q", "--ff-only")
-	}
-	if _, err := os.Stat(filepath.Join(h.control, ".satelle", "stories", "inbox", "sto_v1open.md")); err != nil {
-		t.Fatalf("no story draft in the inbox: %v", err)
-	}
-	settingsPath := filepath.Join(h.control, ".satelle", "satelle.toml")
-	settings, err := os.ReadFile(settingsPath)
-	if err != nil || strings.Contains(string(settings), "go test") {
-		t.Fatalf("satelle.toml carries a command inferred from go.mod: %v\n%s", err, settings)
-	}
-	writeFile(t, settingsPath, strings.Replace(string(settings), "[members.app.commands]\n", "[members.app.commands]\ntest = \"go test ./...\"\n", 1))
-	h.git(h.control, "commit", "-q", "-am", "Declare app's test command")
 
-	h.expect(0, h.control, "init", "--first-ledger")
-	h.expect(0, h.control, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")
-	h.expect(0, h.control, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
-	h.expect(0, h.control, "principal", "add", "gemini", "--kind", "agent", "--roles", "reviewer")
-	h.expect(0, h.control, "validate", "--rev", "HEAD")
-	h.expect(0, h.control, "policy", "apply", "main")
-	code, setup := h.satelle(h.control, "factory", "setup")
-	t.Logf("factory setup (exit %d):\n%s", code, setup)
-	if code == 1 {
-		t.Fatalf("factory setup did not complete:\n%s", setup)
+	again := h.expect(0, h.control, "migrate", "repo")
+	if !strings.Contains(again, "sto_v1open already carried as "+id) {
+		t.Fatalf("AC3: a second migrate repo:\n%s", again)
 	}
-	got, raw := h.satelle(h.control, "factory", "doctor", "--json")
-	var report doctorJSON
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
-		t.Fatalf("doctor --json (exit %d): %v\n%s", got, err, raw)
-	}
-	for _, c := range report.Checks {
-		if c.Status == "fail" && (c.Check == "v1" || c.Check == "install" || c.Check == "binary" || strings.Contains(c.Detail, "1.x")) {
-			t.Errorf("a failure caused by a 1.x leftover: %+v", c)
-		}
-	}
-	if c := report.find("v1", ""); len(c) != 1 || c[0].Status != "pass" {
-		t.Errorf("v1 check: %+v", c)
-	}
-	if c := report.find("binary", ""); len(c) != 1 || c[0].Status != "pass" {
-		t.Errorf("binary check: %+v", c)
+	if stories := h.carriedStories(t); len(stories) != 1 {
+		t.Fatalf("AC3: the story was raised twice: %v", stories)
 	}
 }

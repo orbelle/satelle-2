@@ -211,29 +211,31 @@ install. satelle init and satelle factory setup refuse it (exit 2) and satelle f
 changes nothing, lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
 .cursor/ and .agents/, and says the repository awaits migration.
 
-Moving to Satelle 2 is two steps on every host: update the host, then migrate each repository.
+Moving to Satelle 2 is three steps: update the host, port the process, then carry the stories.
 
     satelle-2 migrate host --plan    # 1.x binaries, services, global hook entries, caches, state, checkouts with 1.x hooks
     satelle-2 migrate host           # satelle is Satelle 2 from here on
-    satelle migrate repo --plan      # in each repository: the substrate it writes, the 1.x files it removes, what it cannot convert
-    satelle migrate repo             # a branch and a pull request; the default branch is not written
+    satelle migrate repo --plan      # in each 1.x factory: the open 1.x stories it carries
+    satelle migrate repo             # with a policy applied: raises them into the inbox, unconfirmed
 
 migrate host stops before changing anything while a registered 1.x factory has unsynced changes, naming it and the 1.x
 command that syncs it. Then it stops and removes the 1.x user services, removes only the 1.x entries from the global
 agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
 installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
 checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
-factory doctor reports it as awaiting migration (check v1). migrate repo writes the reference packs' workflows and
-gates, the members and the commands the 1.x factory declared (a command inferred from go.mod, Cargo.toml,
-package.json, Makefile or pyproject.toml is only suggested in the plan; add it on the branch before merging),
-constitutions carried from the 1.x principles and each open 1.x story as a draft under .satelle/stories/inbox/; after
-merging, run the commands it prints (satelle init --first-ledger, the grants, satelle policy apply, satelle factory
-setup, satelle factory doctor). A factory whose 1.x workflows, queues, skills, scripts or tests are its own (not as a
-1.x pack or 1.x init shipped them) has no Satelle 2 counterpart for them: migrate repo --plan counts them per member
-first, and migrate repo refuses (exit 2, nothing changed) until --accept-loss names every kind it counted. Converting
-them is design work for the factory, by process stories.
+factory doctor reports it as awaiting migration (check v1).
 
-By hand instead, in this order:
+No command converts a process. An agent ports it: it reviews the 1.x .satelle (workflows, queues, skills, principles,
+scripts, the hook files) against the Satelle 2 substrate (satelle help packs, satelle help workflows), writes the
+factory's own Satelle 2 substrate and removes the 1.x files by hand (below), and the factory applies it.
+
+migrate repo is input tooling only: it reads the factory's 1.x ledger (from ~/.satelle, or from the state directory
+migrate host archived) and writes and removes no process file. With a Satelle 2 policy applied it raises each open 1.x
+story into the inbox unconfirmed, carrying its 1.x id, status and a history summary, until satelle story confirm ID
+queues it; a story carried before is named and never raised twice. Before the policy is applied it writes the stories
+as drafts under .satelle/runtime/migrate/1x-stories/ for the agent porting the process, and raises nothing.
+
+Porting by hand, in this order:
 
     satelle factory doctor                  # lists what to archive or remove
     mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
@@ -241,6 +243,7 @@ By hand instead, in this order:
     # edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
     # write the Satelle 2 substrate on a branch (MECHANISM 2 and 4, satelle validate --rev HEAD) and merge it to main
     satelle factory setup                   # the first ledger and every step after it (above)
+    satelle migrate repo                    # then carry the open 1.x stories into the inbox
 
 With no Satelle 2 substrate to bring, run plain satelle init after the archive instead (a new factory, MECHANISM 1).
 While satelle on PATH is still 1.x, satelle factory doctor's binary check warns which commands would reach it (the

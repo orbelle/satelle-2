@@ -85,7 +85,6 @@ type Project struct {
 	Unsynced []string `json:"unsynced,omitempty"`
 	Err      string   `json:"error,omitempty"`
 	Orphan   bool     `json:"orphan,omitempty"`
-	Own      string   `json:"not_convertible,omitempty"`
 }
 
 type Checkout struct {
@@ -162,7 +161,6 @@ func (h Host) Plan() (*HostPlan, error) {
 		} else {
 			pr.Unsynced = unsynced
 		}
-		pr.Own = notConvertible(path, p.V1)
 		p.Projects = append(p.Projects, pr)
 	}
 	p.Projects = append(p.Projects, orphans...)
@@ -220,21 +218,6 @@ type v1Config struct {
 	Projects struct {
 		Paths []string `toml:"paths"`
 	} `toml:"projects"`
-}
-
-func notConvertible(path, v1 string) string {
-	if !IsLegacyRepo(path) {
-		return ""
-	}
-	own, err := Repo{Root: path, V1: v1}.OwnProcess()
-	if err != nil || len(own.Refused) == 0 {
-		return ""
-	}
-	parts := make([]string, len(own.Losses))
-	for i, ml := range own.Losses {
-		parts[i] = ml.Member + ": " + countsLine(ml.Counts)
-	}
-	return fmt.Sprintf("its own 1.x process has no Satelle 2 counterpart (%s), so satelle migrate repo refuses it until --accept-loss names %s; cd %s && satelle migrate repo --plan lists it", strings.Join(parts, "; "), strings.Join(own.lostKinds(), ","), ShellQuote(path))
 }
 
 func (h Host) projects() ([]string, []Project) {
@@ -561,9 +544,6 @@ func (p *HostPlan) Print(w io.Writer) {
 			default:
 				fmt.Fprintf(w, "  factory %s (%s): synced\n", pr.Name, pr.Path)
 			}
-			if pr.Own != "" {
-				fmt.Fprintf(w, "  factory %s (%s): not convertible by satelle migrate repo: %s\n", pr.Name, pr.Path, pr.Own)
-			}
 		}
 	}
 	if len(p.Checkouts) > 0 {
@@ -876,36 +856,4 @@ func AwaitingCheckouts(dataDir string) []string {
 		}
 	}
 	return out
-}
-
-func V1OnPath(dirs []string) string {
-	for _, dir := range dirs {
-		if dir == "" {
-			continue
-		}
-		path := filepath.Join(dir, "satelle")
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			if _, ok := v1Version(path); ok {
-				return path
-			}
-		}
-	}
-	return ""
-}
-
-func ArchivedV1(dataDir string) (string, string) {
-	records := ReadRecords(dataDir)
-	for i := len(records) - 1; i >= 0; i-- {
-		r := records[i]
-		for _, b := range r.Binaries {
-			if b.Replace && b.Archive != "" && isFile(b.Archive) {
-				state := ""
-				if r.StateTo != "" && isDir(r.StateTo) {
-					state = r.StateTo
-				}
-				return b.Archive, state
-			}
-		}
-	}
-	return "", ""
 }

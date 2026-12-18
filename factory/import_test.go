@@ -278,3 +278,37 @@ func TestStoryImportKeepsCriteriaWithoutAStoryShapeAC2(t *testing.T) {
 		}
 	}
 }
+
+func TestStoryImportIntoTheInboxWaitsUnconfirmedAC2AC3(t *testing.T) {
+	f := importLedger(t)
+	in := v1Import(t, f, "sto_v1open", "in_progress")
+	in.Inbox, in.Summary = true, "1.x story sto_v1open, status in_progress: 4 events."
+	out, err := f.ImportStories("bob", []Import{in})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mustState(t, f)
+	it := s.Items[out[0].ID]
+	switch {
+	case out[0].State != InboxUnconfirmed || out[0].Already:
+		t.Fatalf("AC2: outcome %+v", out[0])
+	case !it.InInbox() || !it.AwaitsConfirmation() || it.Station != "" || it.Hold != nil:
+		t.Fatalf("AC2: the imported story is not unconfirmed in the inbox: %+v", it)
+	case it.Fields[FieldV1ID] != "sto_v1open" || !strings.Contains(it.Fields[kernel.SectionField(ImportSummaryHeading)], "status in_progress: 4 events"):
+		t.Fatalf("AC2: the story does not carry its 1.x id and history summary: %q", it.Fields)
+	}
+	e := s.Events[len(s.Events)-1]
+	if e.Operation != OpStoryImport || !strings.Contains(e.Evidence, `"unconfirmed":true`) || !strings.Contains(e.Evidence, `"v1_status":"in_progress"`) {
+		t.Fatalf("AC2: import event %+v", e)
+	}
+	again, err := f.ImportStories("bob", []Import{in})
+	if err != nil || !again[0].Already || again[0].ID != it.ID {
+		t.Fatalf("AC3: a second import %+v %v", again, err)
+	}
+	if _, err := f.ConfirmStory("bob", it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if it := mustState(t, f).Items[it.ID]; it.Station == "" || it.Unconfirmed != nil || len(it.Criteria) != 2 {
+		t.Fatalf("a confirmed import is not placed with its criteria: %+v", it)
+	}
+}

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/migrate"
 )
 
@@ -46,5 +48,42 @@ func TestFactoryDoctorReportsCheckoutAwaitingMigrationAC6(t *testing.T) {
 	}
 	if checks := h.v1Checks(); len(checks) != 1 || checks[0].Status != statusPass {
 		t.Fatalf("after migration: %+v", checks)
+	}
+}
+
+func TestMigrateRepoHasNoAcceptLossAndHelpSaysAnAgentPortsAC6(t *testing.T) {
+	t.Setenv("SATELLE_ITEM", "")
+	for _, args := range [][]string{{"repo", "--accept-loss", "skills"}, {"repo", "--v1-bin", "/bin/true"}} {
+		if err := migrateCommand(args, globals{}); err == nil || !strings.Contains(err.Error(), migrateUsage) {
+			t.Fatalf("migrate %v: %v", args, err)
+		}
+	}
+	if strings.Contains(migrateUsage, "accept-loss") {
+		t.Fatalf("usage still names --accept-loss: %s", migrateUsage)
+	}
+	for topic, wants := range map[string][]string{
+		"commands": {"satelle migrate repo [--plan] [--json] [--from PATH] [DIR]", "an agent ports the"},
+		"start":    {"No command converts a process. An agent ports it", "migrate repo is input tooling only"},
+	} {
+		h, ok := help.Lookup(topic)
+		if !ok {
+			t.Fatalf("no help topic %s", topic)
+		}
+		body := strings.Join(strings.Fields(h.Body), " ")
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("help %s lacks %q", topic, want)
+			}
+		}
+		for _, gone := range []string{"accept-loss", "Removed with no Satelle 2 counterpart", "satelle-2-migration-", "writes the reference packs"} {
+			if strings.Contains(body, gone) {
+				t.Errorf("help %s still says %q", topic, gone)
+			}
+		}
+	}
+	for _, gone := range []string{"Write", "Remove", "MemberRepos", "Accepted", "Branch"} {
+		if _, ok := reflect.TypeOf(migrate.RepoPlan{}).FieldByName(gone); ok {
+			t.Errorf("migrate.RepoPlan still has %s", gone)
+		}
 	}
 }

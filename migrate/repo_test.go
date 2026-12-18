@@ -2,397 +2,296 @@ package migrate
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/v1x"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
-const storiesJSON = `[
-  {"id":"sto_open1","kind":"story","title":"Add a health endpoint","body":"As an operator, I want /health, so that the probe passes.","criteria":["Given the service, when GET /health, then 200"],"status":"backlog","category":"feature","tags":["surface:api"],"repo":"app"},
-  {"id":"sto_open2","kind":"story","title":"Tidy the process","body":"","status":"build","category":"chore"},
-  {"id":"tas_1","kind":"task","title":"A task","status":"backlog"}
-]`
-
-func (f *fixture) repoMigrator() Repo {
-	return Repo{Root: f.control, V1: filepath.Join(f.bin, "satelle"), Ignores: "/runtime/\n*.local.toml\n"}
+type v1Event struct {
+	kind    string
+	payload map[string]any
 }
 
-func TestRepoPlanPrintsSubstrateRemovalsAndUnconvertedAC4(t *testing.T) {
+func sealedLedger(t *testing.T, id string, events ...v1Event) string {
+	t.Helper()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	it := v1x.Item{Summary: v1x.Summary{ID: id}}
+	for i, e := range events {
+		data, err := json.Marshal(e.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		it.Events = append(it.Events, v1x.Event{ID: id + "-" + string(rune('a'+i)), Kind: e.kind, Actor: "session-1", At: at.Add(time.Duration(i) * time.Hour), Payload: data})
+	}
+	if err := it.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range it.Events {
+		line, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (f *fixture) ledgerDir() string {
+	return filepath.Join(f.home, ".satelle", "acme-factory-1234", "ledger")
+}
+
+func (f *fixture) v1Ledger() {
+	f.t.Helper()
+	t := f.t
+	dir := f.ledgerDir()
+	if err := os.Remove(filepath.Join(dir, "sto_1.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	created := func(title, status, repo string) v1Event {
+		return v1Event{"item.created", map[string]any{"kind": "story", "title": title, "status": status, "repo": repo,
+			"body": "As an operator, I want " + strings.ToLower(title) + ", so that it is done.", "criteria": []string{"Given the service, when asked, then it answers"},
+			"category": "feature", "tags": []string{"surface:api"}}}
+	}
+	moved := func(from, to string, terminal bool) v1Event {
+		return v1Event{"item.transitioned", map[string]any{"from": from, "to": to, "terminal": terminal}}
+	}
+	files := map[string]string{
+		"sto_open1": sealedLedger(t, "sto_open1", created("Add a health endpoint", "backlog", "app"), v1Event{"gate.run", map[string]any{"gate": "test"}}),
+		"sto_open2": sealedLedger(t, "sto_open2", created("Tidy the process", "backlog", ""), moved("backlog", "in_progress", false),
+			v1Event{"item.updated", map[string]any{"title": "Tidy the factory process"}}),
+		"sto_done":      sealedLedger(t, "sto_done", created("Ship it", "backlog", "self"), moved("backlog", "done", true)),
+		"sto_cancelled": sealedLedger(t, "sto_cancelled", created("Drop it", "backlog", "self"), moved("backlog", "cancelled", false)),
+		"sto_other":     sealedLedger(t, "sto_other", created("Elsewhere", "backlog", "acme/billing")),
+		"exe_1":         sealedLedger(t, "exe_1", v1Event{"item.created", map[string]any{"kind": "execution", "title": "A run", "status": "backlog"}}),
+	}
+	for id, body := range files {
+		writeFile(t, filepath.Join(dir, id+".jsonl"), body)
+	}
+}
+
+func (f *fixture) repoMigrator() Repo {
+	return Repo{Root: f.control, StateDir: f.host.StateDir, DataDir: f.host.DataDir}
+}
+
+func storyRows(p *RepoPlan) []string {
+	var out []string
+	for _, s := range p.Stories {
+		out = append(out, s.V1ID+" "+s.Status+" "+s.Member+" "+s.Title)
+	}
+	return out
+}
+
+func TestRepoPlanListsOpenStoriesAndNoProcessFileAC1(t *testing.T) {
 	f := newFixture(t)
-	writeFile(t, filepath.Join(f.root, "stories.json"), storiesJSON)
+	f.v1Ledger()
 	before := tree(t, f.root)
 	p, err := f.repoMigrator().Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := []string{"sto_open1 backlog app Add a health endpoint", "sto_open2 in_progress self Tidy the factory process"}
+	if got := storyRows(p); !slices.Equal(got, want) {
+		t.Fatalf("AC1: open stories %q, want %q", got, want)
+	}
+	if p.Closed != 2 || p.Other != 1 || len(p.Skipped) != 1 || p.Skipped[0].V1ID != "sto_other" || !strings.Contains(p.Skipped[0].Why, `"acme/billing" names no member`) {
+		t.Fatalf("AC1: closed %d, skipped %+v", p.Closed, p.Skipped)
+	}
+	if p.Ledger != f.ledgerDir() || p.Archive != "" || p.Applied {
+		t.Fatalf("AC1: ledger %s archive %q applied %v", p.Ledger, p.Archive, p.Applied)
+	}
+	if s := p.Stories[1].Summary; !strings.Contains(s, "status in_progress") || !strings.Contains(s, "backlog to in_progress") || !strings.Contains(s, "hash chain verifies") {
+		t.Fatalf("AC1: history summary %q", s)
+	}
 	var out bytes.Buffer
 	p.Print(&out)
-	text := out.String()
-	contains(t, "plan", text,
-		"self   https://github.com/acme/acme-factory.git   main main   default workflow substrate",
-		"app   https://github.com/acme/app.git   main main   default workflow delivery",
-		"# test = \"go test -race -count=1 ./...\"   (suggested from go.mod; not written to satelle.toml", "# vet = \"go vet ./...\"", "validate = satelle validate --rev HEAD", "land = sh {scripts}/land.sh",
-		".satelle/satelle.toml", ".satelle/workflows/delivery.toml", ".satelle/workflows/substrate.toml", ".satelle/gates.toml", ".satelle/agents.toml",
-		".satelle/constitution.md   the factory constitution, carried from the 1.x principles (2)",
-		".satelle/members/app/constitution.md", ".satelle/principles/start-small.md", ".satelle/principles/app-tests.md",
-		".satelle/stories/inbox/sto_open1.md", ".satelle/stories/inbox/sto_open2.md",
-		"1.x files it removes:", ".satelle/satelle.toml\n", ".satelle/repos.toml", ".satelle/workflows/default.toml", ".cursor/hooks.json", ".pi/extensions/satelle.ts",
-		".claude/settings.json: 2 1.x hook entries removed",
-		"member app ("+f.app+")", "  .satelle/satelle.toml",
-		"what it cannot convert:", ".satelle/workflows: 1.x workflows", ".satelle/queues: 1.x queues", ".satelle/skills: 1.x skills",
-		".satelle/repos/app/workflows: 1.x workflows", "[dispatch] in .satelle/satelle.toml", "[hook] inject")
-	if strings.Contains(text, "tas_1") {
-		t.Errorf("a 1.x task was exported as a story:\n%s", text)
+	contains(t, "AC1: plan", out.String(), "sto_open1   backlog   member app   Add a health endpoint",
+		"sto_open2   in_progress   member self   Tidy the factory process", "closed 1.x stories stay in the 1.x history: 2; 1.x items of other kinds are not carried: 1", "sto_other   Elsewhere: its 1.x repo", PortedByAgent)
+	rest := strings.ReplaceAll(out.String(), PortedByAgent, "")
+	for _, gone := range []string{"workflows/", "skills/", "satelle.toml", "remove", "pull request", "branch"} {
+		if strings.Contains(rest, gone) {
+			t.Errorf("AC1: the plan names a process file or change (%q):\n%s", gone, out.String())
+		}
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys map[string]any
+	if err := json.Unmarshal(data, &keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"write", "remove", "edit", "member_repositories", "accepted_loss", "branch"} {
+		if _, ok := keys[k]; ok {
+			t.Errorf("AC1: the JSON plan carries %q", k)
+		}
 	}
 	if d := diff(before, tree(t, f.root)); len(d) != 0 {
-		t.Fatalf("the plan changed something: %v", d)
-	}
-
-	files := map[string]string{}
-	for _, w := range append(p.Write, p.Stories...) {
-		files[w.Path] = string(w.Body)
-	}
-	contains(t, "satelle.toml", files[".satelle/satelle.toml"], "name = \"acme-factory\"", "[members.app]", "default_workflow = \"delivery\"")
-	contains(t, "constitution", files[".satelle/constitution.md"], "title = \"acme-factory\"", "The control repository of the acme factory.", "Start small (principles/start-small.md): Each story is the smallest change")
-	contains(t, "member constitution", files[".satelle/members/app/constitution.md"], "summary = \"Order-zero context for app, a Go service.\"", "app is a Go module.")
-	for path, body := range files {
-		if strings.HasSuffix(path, ".toml") {
-			for _, line := range strings.Split(body, "\n") {
-				if strings.HasPrefix(strings.TrimSpace(line), "#") {
-					t.Errorf("%s carries a comment line %q", path, line)
-				}
-			}
-		}
-	}
-	story, err := factory.ParseStory([]byte(files[".satelle/stories/inbox/sto_open1.md"]))
-	if err != nil || story.Member != "app" || story.Title != "Add a health endpoint" || !strings.Contains(story.Body, "Given the service, when GET /health, then 200") {
-		t.Fatalf("story draft: %+v %v", story, err)
-	}
-	if _, err := factory.ParseStory([]byte(files[".satelle/stories/inbox/sto_open2.md"])); err != nil {
-		t.Fatalf("story draft without criteria: %v", err)
-	}
-
-	project := filepath.Join(t.TempDir(), ".satelle")
-	for path, body := range withSuggested(p) {
-		writeFile(t, filepath.Join(filepath.Dir(project), path), body)
-	}
-	pol, err := policy.Load(filepath.Dir(project), "")
-	if err != nil {
-		t.Fatalf("the written substrate does not load: %v", err)
-	}
-	auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
-	if ds := pol.Diagnose(auth); ds.HasErrors() {
-		t.Fatalf("the written substrate does not validate: %v", ds.Errors())
-	}
-	if pol.Members["app"].Commands["test"] == "" || pol.Workflows["delivery"].Start != "backlog" || pol.Workflows["substrate"].Kind != "story" {
-		t.Fatalf("policy: %+v", pol.Members)
+		t.Fatalf("AC1: planning changed files: %v", d)
 	}
 }
 
-func TestRepoRefusesARepositoryNotOnSatelle1AC4(t *testing.T) {
+func TestRepoRefusesWithoutALedgerNamingTheCheckoutAC1(t *testing.T) {
 	f := newFixture(t)
-	writeFile(t, filepath.Join(f.app, ".satelle", "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n")
-	if err := os.Remove(filepath.Join(f.app, ".claude", "settings.json")); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Repo{Root: f.app}.Plan()
+	r := f.repoMigrator()
+	r.Root = f.app
+	_, err := r.Plan()
 	var refusal *Refusal
-	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "not governed by Satelle 1.x") {
-		t.Fatalf("plan in a Satelle 2 repository: %v", err)
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "no Satelle 1.x ledger names "+f.app) {
+		t.Fatalf("AC1: %v", err)
 	}
 }
 
-func TestRepoApplyBranchPullRequestAndStoryDraftsAC3AC5(t *testing.T) {
+func TestRepoImportsRaiseUnconfirmedWithIDStatusAndHistoryAC2(t *testing.T) {
 	f := newFixture(t)
-	f.packShipped()
-	writeFile(t, filepath.Join(f.root, "stories.json"), storiesJSON)
-	bareMain := runGit(t, f.root, "-C", filepath.Join(f.remotes, "acme-factory.git"), "rev-parse", "main")
-	localMain := runGit(t, f.control, "rev-parse", "main")
-	m := f.repoMigrator()
-	p, err := m.Plan()
+	f.v1Ledger()
+	r := f.repoMigrator()
+	r.Applied, r.Members = true, []string{"app", "self"}
+	p, err := r.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Loss) != 0 || len(p.Refused) != 0 || p.Refusal() != nil {
-		t.Fatalf("AC3: a pack-shipped process counted as the factory's own: %+v", p.Loss)
+	if p.Drafts != "" {
+		t.Fatalf("AC2: drafts with a policy applied: %s", p.Drafts)
 	}
-	before := tree(t, f.control, f.app)
-	var out bytes.Buffer
-	res, err := m.Apply(p, &out)
+	blobs := map[string][]byte{}
+	ins, err := p.Imports(func(data []byte) (string, error) {
+		sum := "sha256:" + strings.Repeat("0", 63) + string(rune('0'+len(blobs)))
+		blobs[sum] = data
+		return sum, nil
+	})
 	if err != nil {
-		t.Fatalf("apply: %v\n%s", err, out.String())
+		t.Fatal(err)
 	}
-	if d := diff(before, tree(t, f.control, f.app)); len(d) != 0 {
-		for _, line := range d {
-			if !strings.Contains(line, string(filepath.Separator)+".git"+string(filepath.Separator)) {
-				t.Errorf("the checkout's files changed: %s", line)
-			}
+	if len(ins) != 2 {
+		t.Fatalf("AC2: imports %+v", ins)
+	}
+	for i, in := range ins {
+		s := p.Stories[i]
+		switch {
+		case !in.Inbox || in.V1ID != s.V1ID || in.Status != s.Status || in.Member != s.Member || in.Title != s.Title || in.Unverified:
+			t.Fatalf("AC2: import %+v for %+v", in, s)
+		case !strings.Contains(in.Summary, "Carried from Satelle 1.x story "+s.V1ID+", status "+s.Status):
+			t.Fatalf("AC2: summary %q", in.Summary)
+		case len(in.Criteria) != 1 || !strings.Contains(in.Body, "As an operator"):
+			t.Fatalf("AC2: body %q criteria %q", in.Body, in.Criteria)
+		}
+		h, err := v1x.ReadHistory(blobs[in.History])
+		if err != nil || h.V1ID != s.V1ID || !h.Verified || len(h.Events) != s.Events {
+			t.Fatalf("AC2: history of %s: %+v %v", s.V1ID, h, err)
 		}
 	}
-	bare := filepath.Join(f.remotes, "acme-factory.git")
-	if got := runGit(t, f.root, "-C", bare, "rev-parse", "main"); got != bareMain {
-		t.Fatal("the default branch of origin was written")
-	}
-	if got := runGit(t, f.control, "rev-parse", "main"); got != localMain {
-		t.Fatal("the local default branch was written")
-	}
-	if got := runGit(t, f.control, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
-		t.Fatalf("the checkout left main: %s", got)
-	}
-	listing := runGit(t, f.root, "-C", bare, "ls-tree", "-r", "--name-only", p.Branch)
-	contains(t, "branch tree", listing, ".satelle/satelle.toml", ".satelle/workflows/delivery.toml", ".satelle/stories/inbox/sto_open1.md", ".satelle/stories/inbox/sto_open2.md", ".claude/settings.json")
-	for _, gone := range []string{".satelle/repos.toml", ".satelle/queues/release-app.toml", ".cursor/hooks.json", ".pi/extensions/satelle.ts"} {
-		if strings.Contains(listing, gone) {
-			t.Errorf("the branch still holds 1.x file %s", gone)
-		}
-	}
-	settings := runGit(t, f.root, "-C", bare, "show", p.Branch+":.claude/settings.json")
-	if strings.Contains(settings, "satelle hook") || !strings.Contains(settings, "Bash(go test *)") {
-		t.Errorf("the branch's .claude/settings.json:\n%s", settings)
-	}
-	appListing := runGit(t, f.root, "-C", filepath.Join(f.remotes, "app.git"), "ls-tree", "-r", "--name-only", p.Branch)
-	if strings.Contains(appListing, ".satelle/") || !strings.Contains(appListing, "go.mod") {
-		t.Errorf("member branch:\n%s", appListing)
-	}
-	gh, _ := os.ReadFile(f.ghLog)
-	contains(t, "gh calls", string(gh), "pr create --head "+p.Branch+" --base main --title Move acme-factory from Satelle 1.x to Satelle 2", "--title Remove the Satelle 1.x files of app")
-	if len(res.PRs) != 2 {
-		t.Fatalf("pull requests: %v", res.PRs)
-	}
-	contains(t, "output", out.String(), "pull request https://github.com/acme/pr/1", "satelle init --first-ledger", "satelle story new FILE")
 }
 
-func TestRepoPlanSingleRepositoryValidatesAC4(t *testing.T) {
+func TestRepoNamesTheStoryACarriedStoryBecameAC3(t *testing.T) {
 	f := newFixture(t)
-	p, err := Repo{Root: f.app}.Plan()
+	f.v1Ledger()
+	r := f.repoMigrator()
+	r.Applied, r.Members = true, []string{"app", "self"}
+	r.Carried = func(v1id string) string {
+		if v1id == "sto_open1" {
+			return "sto_4a5b6c7d"
+		}
+		return ""
+	}
+	p, err := r.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Members) != 1 || p.Members[0].Name != "self" || p.Members[0].Workflow != "delivery" || p.Members[0].Suggest["test"] != "go test -race -count=1 ./..." || p.Members[0].Commands["test"] != "" || p.Members[0].Commands["land"] == "" {
-		t.Fatalf("members: %+v", p.Members)
+	if p.Stories[0].Carried != "sto_4a5b6c7d" || len(p.Pending()) != 1 || p.Pending()[0].V1ID != "sto_open2" {
+		t.Fatalf("AC3: carried %+v pending %+v", p.Stories, p.Pending())
+	}
+	ins, err := p.Imports(func([]byte) (string, error) { return "sha256:" + strings.Repeat("a", 64), nil })
+	if err != nil || len(ins) != 1 || ins[0].V1ID != "sto_open2" {
+		t.Fatalf("AC3: a carried story is imported again: %+v %v", ins, err)
 	}
 	var out bytes.Buffer
 	p.Print(&out)
-	contains(t, "plan", out.String(), ".satelle/satelle.toml\n", ".claude/settings.json: 2 1.x hook entries removed", "open 1.x stories: no Satelle 1.x binary")
-	dir := t.TempDir()
-	for path, body := range withSuggested(p) {
-		writeFile(t, filepath.Join(dir, path), body)
-	}
-	pol, err := policy.Load(dir, "")
+	contains(t, "AC3: plan", out.String(), "sto_open1   backlog   member app   Add a health endpoint   (already carried as sto_4a5b6c7d)")
+}
+
+func TestRepoReadsTheLedgerTheHostRecordArchivedAC4(t *testing.T) {
+	f := newFixture(t)
+	f.v1Ledger()
+	hp, err := f.host.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
-	if ds := pol.Diagnose(auth); ds.HasErrors() {
-		t.Fatalf("the single-repository substrate does not validate: %v", ds.Errors())
+	var log bytes.Buffer
+	if _, err := f.host.Apply(hp, &log); err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
 	}
-}
-
-func TestRepoRemovesSettingsThatHeldOnlyV1HooksAC4AC5(t *testing.T) {
-	f := newFixture(t)
-	writeFile(t, filepath.Join(f.app, ".claude", "settings.json"), `{"hooks": {"PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "satelle hook gate --harness claude"}]}]}}`)
-	runGit(t, f.app, "commit", "-q", "-am", "hooks only")
-	runGit(t, f.app, "push", "-q", "origin", "main")
-	runGit(t, f.app, "update-ref", "refs/remotes/origin/main", "HEAD")
-	p, err := Repo{Root: f.app}.Plan()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(f.host.StateDir); !os.IsNotExist(err) {
+		t.Fatalf("the state directory was not archived: %v", err)
 	}
-	if !slicesContains(p.Remove, ".claude/settings.json") {
-		t.Fatalf("a settings file of only 1.x hooks is not removed: remove %v edit %+v", p.Remove, p.Edit)
-	}
-}
-
-func TestRepoEditedSettingsKeepNoMatcherWithoutHooksAC4(t *testing.T) {
-	f := newFixture(t)
-	p, err := Repo{Root: f.app}.Plan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.Edit) != 1 {
-		t.Fatalf("edits: %+v", p.Edit)
-	}
-	body := string(p.Edit[0].Body)
-	if strings.Contains(body, "matcher") || strings.Contains(body, "PreToolUse") || !strings.Contains(body, "Bash(go test *)") {
-		t.Fatalf("edited settings:\n%s", body)
-	}
-}
-
-func TestRepoWithoutVetDeclaresNoVetGateAC4AC7(t *testing.T) {
-	for _, c := range []struct {
-		name  string
-		files map[string]string
-	}{
-		{"rust", map[string]string{"Cargo.toml": "[package]\nname = \"app\"\n"}},
-		{"python", map[string]string{"pyproject.toml": "[project]\nname = \"app\"\n"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t)
-			if err := os.Remove(filepath.Join(f.app, "go.mod")); err != nil {
-				t.Fatal(err)
-			}
-			for rel, body := range c.files {
-				writeFile(t, filepath.Join(f.app, rel), body)
-			}
-			for _, root := range []string{f.app, f.control} {
-				p, err := Repo{Root: root}.Plan()
-				if err != nil {
-					t.Fatal(err)
-				}
-				files := map[string]string{}
-				for _, w := range p.Write {
-					files[w.Path] = string(w.Body)
-				}
-				if strings.Contains(files[".satelle/gates.toml"], "vet") || strings.Contains(files[".satelle/workflows/delivery.toml"], "vet") {
-					t.Fatalf("vet is required of members without it:\n%s\n%s", files[".satelle/gates.toml"], files[".satelle/workflows/delivery.toml"])
-				}
-				dir := t.TempDir()
-				for path, body := range withSuggested(p) {
-					writeFile(t, filepath.Join(dir, path), body)
-				}
-				pol, err := policy.Load(dir, "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
-				if ds := pol.Diagnose(auth); ds.HasErrors() {
-					t.Fatalf("the substrate of %s does not validate: %v", root, ds.Errors())
-				}
-			}
-		})
-	}
-}
-
-func TestRepoMixedLanguageFactoryKeepsVetOffDeliveryAC7(t *testing.T) {
-	f := newFixture(t)
-	writeFile(t, filepath.Join(f.control, ".satelle", "repos.toml"), "[repos]\n[repos.app]\norigin = \"https://github.com/acme/app.git\"\nbase = \"main\"\n[repos.tool]\norigin = \"https://github.com/acme/tool.git\"\n")
-	tool := filepath.Join(f.root, "work", "tool")
-	f.repo(tool, "tool", map[string]string{"Cargo.toml": "[package]\nname = \"tool\"\n"})
-	writeFile(t, filepath.Join(f.control, ".satelle", "repos.local.toml"), "[repos]\n[repos.app]\npath = \""+f.app+"\"\n[repos.tool]\npath = \""+tool+"\"\n")
 	p, err := f.repoMigrator().Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	for path, body := range withSuggested(p) {
-		writeFile(t, filepath.Join(dir, path), body)
+	if p.Archive != hp.Archive || p.Ledger != filepath.Join(hp.StateTo, "acme-factory-1234", "ledger") {
+		t.Fatalf("AC4: ledger %s archive %s, want under %s", p.Ledger, p.Archive, hp.StateTo)
 	}
-	pol, err := policy.Load(dir, "")
+	if got := storyRows(p); len(got) != 2 || got[0] != "sto_open1 backlog app Add a health endpoint" {
+		t.Fatalf("AC4: stories %q", got)
+	}
+	var out bytes.Buffer
+	p.Print(&out)
+	contains(t, "AC4: plan", out.String(), "archived by satelle migrate host in "+hp.Archive)
+}
+
+func TestRepoWithoutPolicyWritesDraftsUnderRuntimeAC5(t *testing.T) {
+	f := newFixture(t)
+	f.v1Ledger()
+	status := func() []string {
+		var out []string
+		for _, line := range strings.Split(runGit(t, f.control, "status", "--porcelain", "--untracked-files=all"), "\n") {
+			if line != "" && !strings.HasPrefix(strings.TrimSpace(line[2:]), ".satelle/runtime/") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	before := status()
+	p, err := f.repoMigrator().Plan()
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := kernel.Authority{"claude": {Roles: []string{"planner", "developer"}}, "grok": {Roles: []string{"reviewer"}}, "gemini": {Roles: []string{"reviewer"}}}
-	if ds := pol.Diagnose(auth); ds.HasErrors() {
-		t.Fatalf("the mixed-language substrate does not validate: %v", ds.Errors())
+	if p.Drafts != DraftDir(f.control) {
+		t.Fatalf("AC5: drafts %q", p.Drafts)
 	}
-	if p.Members[1].Name != "app" || p.Members[1].Suggest["vet"] == "" || p.Members[1].Commands["vet"] != "" {
-		t.Fatalf("the Go member's vet command is not a suggestion only: %+v", p.Members[1])
+	paths, err := p.WriteDrafts()
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func withSuggested(p *RepoPlan) map[string]string {
-	files := map[string]string{}
-	for _, w := range p.Write {
-		files[w.Path] = string(w.Body)
+	if len(paths) != 2 || paths[0] != filepath.Join(DraftDir(f.control), "sto_open1.md") {
+		t.Fatalf("AC5: drafts %q", paths)
 	}
-	members := make([]Member, len(p.Members))
-	for i, m := range p.Members {
-		cmds := map[string]string{}
-		for k, v := range m.Suggest {
-			cmds[k] = v
-		}
-		for k, v := range m.Commands {
-			cmds[k] = v
-		}
-		m.Commands = cmds
-		members[i] = m
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
 	}
-	files[".satelle/satelle.toml"] = settingsTOML(p.Name, members)
-	return files
-}
-
-func slicesContains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
+	st, err := factory.ParseStory(data)
+	if err != nil {
+		t.Fatalf("AC5: the draft is no story file: %v\n%s", err, data)
 	}
-	return false
-}
-
-func endsInFlagWithoutValue(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return true
+	if st.Title != "Add a health endpoint" || st.Member != "app" || !slices.Contains(st.Tags, "v1:sto_open1") || !slices.Contains(st.Tags, "v1-status:backlog") ||
+		!strings.Contains(st.Sections[kernel.SectionField(factory.ImportSummaryHeading)], "Carried from Satelle 1.x story sto_open1") {
+		t.Fatalf("AC5: draft %+v", st)
 	}
-	last := fields[len(fields)-1]
-	return strings.HasPrefix(last, "-") && !strings.Contains(last, "=")
-}
-
-func TestRepoWritesCompleteMemberCommandsAC4(t *testing.T) {
-	for _, incomplete := range []string{"satelle validate --rev", "sh land.sh --pr", ""} {
-		if !endsInFlagWithoutValue(incomplete) {
-			t.Fatalf("the check passes the incomplete command %q", incomplete)
-		}
+	if after := status(); !slices.Equal(before, after) {
+		t.Errorf("AC5: paths outside .satelle/runtime changed: %q, before %q", after, before)
 	}
-	f := newFixture(t)
-	for _, root := range []string{f.control, f.app} {
-		p, err := Repo{Root: root}.Plan()
-		if err != nil {
-			t.Fatal(err)
-		}
-		dir := t.TempDir()
-		for _, w := range p.Write {
-			writeFile(t, filepath.Join(dir, w.Path), string(w.Body))
-		}
-		pol, err := policy.Load(dir, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, m := range pol.Members {
-			for key, command := range m.Commands {
-				if endsInFlagWithoutValue(command) {
-					t.Errorf("members.%s.commands.%s = %q ends in a flag without its value", name, key, command)
-				}
-				for _, word := range strings.Fields(command) {
-					if rel, ok := strings.CutPrefix(word, policy.ScriptsPlaceholder+"/"); ok {
-						if _, err := os.Stat(filepath.Join(dir, ".satelle", "scripts", rel)); err != nil {
-							t.Errorf("members.%s.commands.%s names a script the migration does not write: %v", name, key, err)
-						}
-					}
-				}
-			}
-		}
-		if got := pol.Members["self"].Commands["validate"]; got != "satelle validate --rev HEAD" {
-			t.Errorf("validate = %q: the check runs in a checkout of the revision, so it validates HEAD", got)
-		}
-		land := pol.Members["self"].Commands["land"]
-		if land != "sh {scripts}/land.sh" {
-			t.Fatalf("land = %q", land)
-		}
-		scripts := filepath.Join(dir, ".satelle", "scripts")
-		run := func(item string) (string, error) {
-			if err := os.Remove(f.ghLog); err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			cmd := exec.Command("sh", "-c", strings.ReplaceAll(land, policy.ScriptsPlaceholder, policy.ShellQuote(scripts)), "satelle-land", item)
-			cmd.Env = append(os.Environ(), "SATELLE_ITEM="+item)
-			out, err := cmd.CombinedOutput()
-			gh, _ := os.ReadFile(f.ghLog)
-			return string(out) + string(gh), err
-		}
-		if out, err := run("sto_1a2b3c4d"); err != nil || !strings.Contains(out, "pr merge story/sto_1a2b3c4d --merge") {
-			t.Fatalf("the land command with the item satelle land passes: %v\n%s", err, out)
-		}
-		if out, err := run(""); err == nil || !strings.Contains(out, "usage: land.sh") {
-			t.Fatalf("the land command without an item: %v\n%s", err, out)
-		}
-	}
+	var out bytes.Buffer
+	p.Print(&out)
+	contains(t, "AC5: plan", out.String(), "the process must be ported and applied (satelle policy apply) before the stories are raised", DraftDir(f.control))
 }

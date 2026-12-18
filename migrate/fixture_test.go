@@ -213,20 +213,6 @@ func (f *fixture) commit(dir string, files map[string]string, gone ...string) {
 	runGit(f.t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
 }
 
-const packedSkill = "---\nname: factory-build\ntype: skill\n---\n\nBuild the factory.\n"
-
-func packRecordFor(path, body string) string {
-	return fmt.Sprintf("[[pack]]\n  ref = \"wsp_1/factory\"\n  name = \"factory\"\n  version = \"1.0.0\"\n  skills = [\"factory-build\"]\n\n  [[pack.file]]\n    path = %q\n    sha256 = \"%x\"\n", path, sha256.Sum256([]byte(body)))
-}
-
-func (f *fixture) packShipped() {
-	f.t.Helper()
-	f.commit(f.control, map[string]string{
-		".satelle/skills/factory-build/SKILL.md": packedSkill,
-		".satelle/packs.toml":                    packRecordFor("factory-build/SKILL.md", packedSkill),
-	}, ".satelle/skills/factory-build.md", ".satelle/queues/release-app.toml", ".satelle/repos/app/workflows/delivery.toml")
-}
-
 func tree(t *testing.T, roots ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
