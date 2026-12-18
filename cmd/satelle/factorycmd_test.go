@@ -104,6 +104,54 @@ func TestAgentChecks(t *testing.T) {
 	}
 }
 
+func TestAC2FactoryDoctorAgentsWarnsAtEachStationDispatchingAHeadlessClaude(t *testing.T) {
+	bin := t.TempDir()
+	claude := filepath.Join(bin, "claude")
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &policy.Policy{}
+	p.Agents = map[string]kernel.Agent{
+		"writer": {Harness: "claude", Family: "anthropic", Launch: []string{claude, "-p", "{prompt}", "--permission-mode", "acceptEdits"}},
+		"auto":   {Harness: "claude", Family: "anthropic", Launch: []string{claude, "-p", "{prompt}", "--permission-mode", "auto"}},
+	}
+	p.Rosters = map[string][]string{"code-review": {"writer"}}
+	p.Workflows = map[string]kernel.Flow{
+		"delivery":  {Stations: map[string]kernel.Station{"code": {Agent: "writer"}, "check": {Agent: "auto"}, "done": {Terminal: true}}},
+		"substrate": {Stations: map[string]kernel.Station{"edit": {Agent: "writer"}}},
+	}
+	headless := func(h *factoryHost) map[string]hostCheck {
+		got := map[string]hostCheck{}
+		for _, c := range h.agentChecks() {
+			if strings.Contains(c.Detail, kernel.HeadlessPermissionCode) {
+				got[c.Subject] = c
+			}
+		}
+		return got
+	}
+	got := headless(&factoryHost{decl: p})
+	if len(got) != 2 {
+		t.Fatalf("AC2: want the two stations that dispatch writer: %+v", got)
+	}
+	for _, station := range []string{"station delivery/code", "station substrate/edit"} {
+		c := got[station]
+		if c.Status != statusWarn || !strings.Contains(c.Detail, "dispatches agent writer") || !strings.Contains(c.Detail, "--permission-mode acceptEdits") ||
+			!strings.Contains(c.Fix, "--permission-mode auto with --output-format stream-json --verbose") || !strings.Contains(c.Fix, "satelle advisory accept 'headless-permission-mode@.satelle/agents.toml:agents.writer.launch.permission-mode=acceptEdits'") {
+			t.Errorf("AC2: %s: %+v", station, c)
+		}
+	}
+	accepted := &factory.State{Accepted: map[string]factory.Acceptance{"headless-permission-mode@.satelle/agents.toml:agents.writer.launch.permission-mode=acceptEdits": {By: "owner", Why: "reviewed"}}}
+	if got := headless(&factoryHost{decl: p, state: accepted}); len(got) != 0 {
+		t.Errorf("AC5: an accepted advisory is reported again: %+v", got)
+	}
+	writer := p.Agents["writer"]
+	writer.Launch = []string{claude, "-p", "{prompt}", "--permission-mode", "plan"}
+	p.Agents["writer"] = writer
+	if got := headless(&factoryHost{decl: p, state: accepted}); len(got) != 2 {
+		t.Errorf("AC5: accepting one mode accepted another: %+v", got)
+	}
+}
+
 // AC6: the hub's three cases: joined (reachable or not, credential,
 // device grant), a local hub, and not joined.
 func TestHubChecks(t *testing.T) {
