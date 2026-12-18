@@ -133,7 +133,7 @@ func TestAC1SeedCheckReportsEveryPreconditionAndChangesNothing(t *testing.T) {
 			t.Errorf("AC1: %q not reported:\n%s", name, out.String())
 		}
 	}
-	for _, want := range []string{"NOT MET  hub protocol and commands", "missing agent.selected", "NOT MET  hub storage: ledger on volume, blobs on volume",
+	for _, want := range []string{"NOT MET  hub protocol and commands", "missing device-login, lease-credentials", "NOT MET  hub storage: ledger on volume, blobs on volume",
 		"met      hub ledger: awaits its owner", "NOT MET  driver principal", "repair: satelle principal add driver"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("AC1: missing %q:\n%s", want, out.String())

@@ -51,9 +51,17 @@ var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "s
 	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpContainment, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
 	"policy.apply", factory.OpStoryImport, factory.OpStoryTag, factory.OpStoryConfirm, factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpPrioritySet, factory.OpPriorityClear}
 
-var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", factory.OpSelected,
-	factory.OpUnavailable, factory.OpRecovered, factory.OpLapse, factory.OpDriverWait, "driver.hold",
-	factory.OpGateResult}
+var DriverCommands = append([]string{factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease}, DriverOps...)
+
+func Accepted() []string {
+	out := slices.Clone(Commands)
+	for _, op := range DriverCommands {
+		if !slices.Contains(out, op) {
+			out = append(out, op)
+		}
+	}
+	return out
+}
 
 type HubInfo struct {
 	Commands   []string `json:"commands"`
@@ -78,7 +86,7 @@ type BlankSeed struct {
 }
 
 func (h Server) info(s *factory.State, owner string) *HubInfo {
-	in := &HubInfo{Commands: slices.Clone(Commands), Features: slices.Clone(h.Features),
+	in := &HubInfo{Commands: Accepted(), Features: slices.Clone(h.Features),
 		Ledger: StoreVolume, Blobs: StoreVolume, State: HubAwaitingOwner, Owner: owner}
 	if h.Storage.Ledger != "" {
 		in.Ledger = h.Storage.Ledger
