@@ -109,7 +109,7 @@ correction = "substrate"
 [agents.claude]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.grok]
 harness = "grok"
@@ -232,17 +232,23 @@ apply of a different revision, or with no flag, is refused until it is applied o
 After that, only an item at the apply station applies, and only the revision its land station recorded.
 Until the driver performs these stations, a person with role owner does, or role orchestrator under the same
 conditions as above. satelle land ITEM runs the member's
-land command from the applied policy (item id as $1 and SATELLE_ITEM; {scripts}, shell-quoted, and SATELLE_SCRIPTS
+land command from the applied policy (item id as $1 and SATELLE_ITEM; shell-quoted, {sha} and SATELLE_SHA are the
+reviewed revision, {main} and SATELLE_MAIN the member's main (members.X.main, default main), {remote} and
+SATELLE_REMOTE the remote the release train uses (origin), {base} and SATELLE_BASE the merge base of the reviewed
+revision with main, {item} the item id and {branch} and SATELLE_BRANCH story/ITEM; {scripts} and SATELLE_SCRIPTS
 name a private copy of the applied revision's .satelle/scripts, read from Git and never from the working tree, so an
 uncommitted or checked-out edit to a script never runs; a symlink or a path leaving the directory refuses the
-command; the copy is removed afterwards) and records the control-branch tip when the reviewed revision is an ancestor
-of that tip and both have the same .satelle tree; otherwise it refuses and records nothing. satelle policy apply
+command; the copy is removed afterwards) and records the first control-branch tip (local, else origin's, so a land
+command that pushes to the remote lands too) of which the reviewed revision is an ancestor, when both have the same
+.satelle tree; otherwise it refuses and records nothing. satelle policy apply
 with SATELLE_ITEM then applies that tip. An agent is refused at both stations. A driver lease still passes
 SATELLE_ITEM and SATELLE_EPOCH. The item then leaves the station. What this build lacks is the driver performing
 those stations itself. validate itself
 refuses a prefix that is not three lowercase letters, two prefixes for one kind, a request prefix other than
 req, and two kinds sharing a prefix (stories keep sto unless a workflow redeclares kind story). Error
 ungated-apply: an apply station is reachable from the start without a policy-validate check and a review gate.
+Land placeholders, the same for satelle land and the release train: {sha} {main} {remote} {base} {item} {branch} {scripts}.
+satelle validate errors on any other {name} a land or post-land command names, naming the placeholder and the member.
 Advisory no-process-route until a workflow writes .satelle/ and passes policy-validate (a check whose command
 is satelle validate, or the policy-validate builtin) before an apply station, and jidoka.correction names a
 workflow.

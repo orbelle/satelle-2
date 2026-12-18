@@ -6,7 +6,7 @@
 harness = "claude"
 family = "anthropic"
 max_parallel = 4
-launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 [agents.gemini]
 harness = "agy"
 family = "google"

@@ -2640,7 +2640,7 @@ launch and probe):
     suited_to = ["plan", "code", "recover"]
     max_risk = "high"
     max_parallel = 3
-    launch = ["claude", "-p", "{prompt}", "--model", "opus", "--permission-mode", "auto", "--settings", "{settings}"]
+    launch = ["claude", "-p", "{prompt}", "--model", "opus", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
     backup = ["claude-api"]
     [agents.claude.unavailable]
     output = ["(?i)usage limit reached", "(?i)rate.?limit", "(?i)oauth token has expired|please run /login"]
@@ -2655,7 +2655,7 @@ launch and probe):
     suited_to = ["plan", "code", "recover"]
     max_risk = "high"
     max_parallel = 1
-    launch = ["claude-api", "-p", "{prompt}", "--settings", "{settings}"]   # a wrapper on PATH holding the key
+    launch = ["claude-api", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]   # a wrapper on PATH holding the key
 
     [agents.gemini]                      # Antigravity: its quota and session expire
     harness = "agy"
