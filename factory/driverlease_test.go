@@ -164,3 +164,45 @@ func TestAC8TheOneServeOfAHostClaimsItsLeaseAgainAtTheNextEpoch(t *testing.T) {
 		t.Fatalf("AC8: the restarted serve's claim: %+v %v", l, err)
 	}
 }
+
+func TestAC2TheDriverLeaseKeepsTheDriversLastReport(t *testing.T) {
+	f, _ := trainLedger(t)
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	f.Clock = func() time.Time { return at }
+	report := &DriverReport{Build: "release", Agents: []ReportedAgent{{Agent: "claude", Availability: "available"}, {Agent: "gemini", Availability: "cooling", Until: "2026-12-18T10:00:00Z", Cause: "quota"}}}
+	l, err := f.ClaimDriver("m1", DriverClaim{Host: "machine-a", Version: "2.1.0", Commit: "abc123", Report: report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := l.Report; r == nil || r.Build != "release" || r.At != at.UnixMilli() || len(r.Agents) != 2 || r.Agents[1].Cause != "quota" {
+		t.Fatalf("AC2: the claim's report is %+v", l.Report)
+	}
+	at = at.Add(30 * time.Second)
+	if l, err = f.RenewDriver("m1", DriverClaim{Host: "machine-a", Version: "2.1.0", Commit: "abc123", Epoch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if l.Report == nil || l.Report.At != at.Add(-30*time.Second).UnixMilli() {
+		t.Fatalf("AC2: a renewal without a report changed the last report: %+v", l.Report)
+	}
+	at = at.Add(time.Minute)
+	report.Agents = report.Agents[:1]
+	if l, err = f.RenewDriver("m1", DriverClaim{Host: "machine-a", Version: "2.1.1", Commit: "def456", Epoch: 1, Report: report}); err != nil {
+		t.Fatal(err)
+	}
+	if l.Report == nil || l.Report.At != at.UnixMilli() || len(l.Report.Agents) != 1 || l.Version != "2.1.1" {
+		t.Fatalf("AC2: a renewal's report: %+v", l)
+	}
+	renewals := driverEvents(t, f, OpDriverRenew)
+	if _, ok := renewals[0]["report"]; ok || len(renewals) != 2 {
+		t.Fatalf("AC2: a renewal without a report recorded one: %v", renewals)
+	}
+	if r, ok := renewals[1]["report"].(map[string]any); !ok || r["build"] != "release" || r["at"] != float64(at.UnixMilli()) {
+		t.Fatalf("AC2: the renewal does not record its report: %v", renewals[1])
+	}
+	if err := f.ReleaseDriver("m1", DriverClaim{Host: "machine-a", Epoch: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err = f.ClaimDriver("m1", DriverClaim{Host: "machine-a", Version: "2.1.1"}); err != nil || l.Report == nil || l.Report.At != at.UnixMilli() {
+		t.Fatalf("AC2: a reclaim on the same host lost the last report: %+v %v", l, err)
+	}
+}

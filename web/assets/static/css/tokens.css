@@ -76,6 +76,13 @@
   /* key:value tag-chip namespaces */
   --kv-default: #6a9fb5;   /* blue-grey namespace */
   --kv-category: #b9863f;  /* category: amber */
+
+  --state-running: #1a7f37;
+  --state-waiting: #845c00;
+  --state-held: #b42318;
+  --state-parked: #646b77;
+  --state-done: #3d6b50;
+  --warn: var(--state-waiting);
 }
 
 [data-theme="dark"] {
@@ -91,6 +98,11 @@
   --expand-bg: #121418;
   --cc-orange: #e0855f;
   --cast-red: #e06c6c;
+  --state-running: #56d364;
+  --state-waiting: #e3b341;
+  --state-held: #f47067;
+  --state-parked: #9aa1ab;
+  --state-done: #7fbf96;
 }
 
 /* Typography tokens. One face for everything (Space Grotesk), monospace only
@@ -120,6 +132,13 @@
   --tracking-th: 0.06em;
   --tracking-badge: 0.04em;
 
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
   /* Control sizing */
   --control-height: 2.2rem;
   --control-gap: 1rem;       /* between controls in a row */
@@ -148,6 +167,7 @@
   --content-max: 1600px;    /* ultrawide cap — content stays centred above it */
   --gutter-mobile: 1rem;    /* ≤640px page/container horizontal padding */
   --gutter: 2rem;           /* site pages' container side padding */
+  --dash-max: 1400px;
 }
 /* /app pages (<body class="app">): satelled's side padding. */
 .app { --gutter: 24px; }

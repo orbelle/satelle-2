@@ -198,7 +198,7 @@ func (p *factoryPages) list(w http.ResponseWriter, r *http.Request) {
 		f := frame.Build(s, frame.Settings{Now: time.Now()})
 		view.Principal = principal
 		view.Factories = []web.FactoryLink{{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
-			Roles: roles(s.Authority[principal]), Counts: web.CountsLine(f.Counts)}}
+			Roles: roles(s.Authority[principal]), Counts: web.Badges(f.Counts)}}
 	}
 	web.Factories(w, http.StatusOK, view)
 }
@@ -313,13 +313,8 @@ func servesStale(path string) bool {
 }
 
 func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State) {
-	f := frame.Build(s, frame.Settings{Now: time.Now()})
-	home := web.FactoryPath(slug)
-	web.Factory(w, http.StatusOK, web.FactoryView{
-		Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: f.Mode,
-		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: web.CountsLine(f.Counts), Activity: web.ActivityOf(f),
-		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: web.StoriesPath(slug),
-	})
+	now := time.Now()
+	web.Factory(w, http.StatusOK, web.FactoryOf(slug, frame.Build(s, frame.Settings{Now: now}), now))
 }
 
 func (p *factoryPages) stories(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, stale error) {
