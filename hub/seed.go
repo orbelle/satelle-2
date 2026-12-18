@@ -67,9 +67,10 @@ func (c *Client) Init(ctx context.Context, name string) (Reply, error) {
 }
 
 type SeedOptions struct {
-	SignIn       bool
-	ReplaceBlank bool
-	Backup       string
+	SignIn          bool
+	ReplaceBlank    bool
+	ReplaceUnseeded bool
+	Backup          string
 }
 
 type Seeding struct {
@@ -99,17 +100,29 @@ func (c *Client) SeedWith(ctx context.Context, f *factory.Factory, actor string,
 	var out Seeding
 	var pre Reply
 	var err error
-	if opts.ReplaceBlank {
+	replacing := opts.ReplaceBlank || opts.ReplaceUnseeded
+	if opts.ReplaceBlank && opts.ReplaceUnseeded {
+		return out, errors.New("--replace-blank and --replace-unseeded are one seed each: give one")
+	}
+	if replacing {
 		pre, err = c.Info(ctx)
 		if err != nil {
 			return out, err
 		}
+		flag, feature, states := "--replace-blank", FeatureReplaceBlank, []string{HubBlank}
+		if opts.ReplaceUnseeded {
+			flag, feature, states = "--replace-unseeded", FeatureReplaceUnseeded, []string{HubBlank, HubUnseeded}
+		}
 		switch {
 		case pre.Info.State == HubAwaitingOwner:
-			return out, errors.New("the hub awaits its owner: seed it without --replace-blank")
-		case !slices.Contains(pre.Info.Features, FeatureReplaceBlank):
-			return out, errors.New("the hub does not accept a seed over its blank ledger")
-		case pre.Info.State != HubBlank:
+			return out, fmt.Errorf("the hub awaits its owner: seed it without %s", flag)
+		case !slices.Contains(pre.Info.Features, feature):
+			return out, fmt.Errorf("the hub does not accept a seed over its ledger (no %s)", feature)
+		case pre.Info.State == HubUnseeded && !opts.ReplaceUnseeded:
+			return out, fmt.Errorf("the hub's ledger is not blank: %s; seed over it with --replace-unseeded", pre.Info.Detail)
+		case !slices.Contains(states, pre.Info.State) && opts.ReplaceUnseeded:
+			return out, fmt.Errorf("the hub's ledger is neither blank nor unseeded work: %s", pre.Info.Detail)
+		case !slices.Contains(states, pre.Info.State):
 			return out, fmt.Errorf("the hub's ledger is not blank: %s", pre.Info.Detail)
 		case !pre.Info.Grant.SeedsAsOwner(pre.Info.Credential):
 			return out, errors.New(SeedCredentialRefusal(ErrNotBoundOwner, pre.Info.Credential, pre.Info.Grant))
@@ -176,13 +189,16 @@ func (c *Client) SeedWith(ctx context.Context, f *factory.Factory, actor string,
 	transfer.Timeout = 5 * time.Minute
 	client := &Client{url: c.url, http: &transfer, token: c.bearer(), refresh: c.refresh}
 	path := fmt.Sprintf("/v1/seed/sha256:%x", hash.Sum(nil))
-	if opts.ReplaceBlank {
+	switch {
+	case opts.ReplaceBlank:
 		path = fmt.Sprintf("%ssha256:%x", ReplaceBlankPath, hash.Sum(nil))
+	case opts.ReplaceUnseeded:
+		path = fmt.Sprintf("%ssha256:%x", ReplaceUnseededPath, hash.Sum(nil))
 	}
 	reply, err := client.call(ctx, "POST", path, tmp, nil)
 	if err == nil {
 		out.Hosted = reply.Position
-		err = c.checkSeeded(ctx, out.Seeded, reply.Position, opts.ReplaceBlank)
+		err = c.checkSeeded(ctx, out.Seeded, reply.Position, replacing)
 	}
 	if err != nil {
 		return out, fmt.Errorf("local writer retired; verify the hosted head before retrying hub seed at the same URL: %w", err)

@@ -121,7 +121,7 @@ func TestAC1SeedCheckReportsEveryPreconditionAndChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err = runSeedCheck(t.Context(), &out, x.ts.URL, x.ca, x.secretFile, x.runtime)
+	err = runSeedCheck(t.Context(), &out, x.ts.URL, x.ca, x.secretFile, x.runtime, false)
 	if err == nil {
 		t.Fatalf("AC1: the check passed with unmet preconditions:\n%s", out.String())
 	}
@@ -389,6 +389,38 @@ func TestAC1SeedCheckHubPreconditionsNameTheirRepair(t *testing.T) {
 	}
 }
 
+func TestAC2SeedCheckMeetsUnseededWorkWithReplaceUnseededAndListsTheStoriesArchived(t *testing.T) {
+	all := append(slices.Clone(hub.DriverCommands), hub.Commands...)
+	features := []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials, hub.FeatureReplaceBlank, hub.FeatureReplaceUnseeded}
+	work := &factory.Unseeded{Events: 4, Stories: []factory.UnseededStory{{ID: "sto_dda00121", Title: "stray"}}}
+	in := &hub.HubInfo{Commands: all, Features: features, State: hub.HubUnseeded, Detail: work.Summary(), Unseeded: work}
+	ledger := func(c *seedCheck) precondition {
+		for _, p := range c.hubPreconditions() {
+			if p.Name == "hub ledger" {
+				return p
+			}
+		}
+		t.Fatal("no hub ledger precondition")
+		return precondition{}
+	}
+	c := &seedCheck{protocol: hub.Protocol, info: in}
+	if p := ledger(c); p.Met || !strings.Contains(p.Repair, "--replace-unseeded") || !strings.Contains(p.Repair, `sto_dda00121 "stray"`) {
+		t.Errorf("AC2: unseeded work without --replace-unseeded: %+v", p)
+	}
+	c.replaceUnseeded = true
+	if p := ledger(c); !p.Met || !strings.Contains(p.Detail, `sto_dda00121 "stray"`) || !strings.Contains(p.Detail, "4 events") {
+		t.Errorf("AC2: unseeded work with --replace-unseeded: %+v", p)
+	}
+	in.Features = features[:3]
+	if p := ledger(c); p.Met || !strings.Contains(p.Repair, hub.FeatureReplaceUnseeded) {
+		t.Errorf("AC2: a build without %s: %+v", hub.FeatureReplaceUnseeded, p)
+	}
+	c.info = &hub.HubInfo{Commands: all, Features: features, State: hub.HubWork, Detail: "event 6 is driver.claim"}
+	if p := ledger(c); p.Met {
+		t.Errorf("AC3: a hub holding a driver's event with --replace-unseeded: %+v", p)
+	}
+}
+
 func TestAC1SeedCheckOwnerPrincipalNeedsTheHubsAnswerAndAPersonsSignIn(t *testing.T) {
 	s := &factory.State{Authority: kernel.Authority{"bob": {Person: true, Roles: []string{"owner"}}}}
 	c := &seedCheck{state: s, owner: "bob", signedIn: true, reached: errors.New("connection refused")}
@@ -410,7 +442,7 @@ func TestAC2ReplaceBlankWithADeviceCredentialTheHubDoesNotVouchForRefusedBeforeT
 	if err := hub.SaveCredential(hub.Credential{Resource: hub.ResourceOf(x.ts.URL), Principal: x.owner, Kind: hub.KindDevice, Host: "nuc", AccessToken: x.ownerToken, Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, true)
+	err := seedSignedIn(t.Context(), x.ts.URL, x.ca, x.runtime, hub.SeedOptions{ReplaceBlank: true})
 	if err == nil {
 		t.Fatal("AC2: replace-blank with a device credential the hub does not vouch for was accepted")
 	}

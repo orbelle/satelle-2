@@ -134,7 +134,7 @@ func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
 	return factory.Result{}, errors.New("join a replica for writes")
 }
 
-const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--check] [--replace-blank] [--token-file FILE] [--ca FILE] | hub unseed --restore | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | hub invite PRINCIPAL --person --roles R,... | hub members ls | hub members rm PRINCIPAL | sync | pull [--reset]"
+const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--check] [--replace-blank | --replace-unseeded] [--token-file FILE] [--ca FILE] | hub unseed --restore | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | hub invite PRINCIPAL --person --roles R,... | hub members ls | hub members rm PRINCIPAL | sync | pull [--reset]"
 
 func hubCommand(ctx context.Context, op string, args []string, g globals) error {
 	if op != "hub" {
@@ -204,17 +204,21 @@ func hubCommand(ctx context.Context, op string, args []string, g globals) error 
 		ca := fs.String("ca", "", "private CA certificate file")
 		check := fs.Bool("check", false, "report every precondition of the seed and change nothing")
 		replace := fs.Bool("replace-blank", false, "seed over a hub whose ledger holds only its init events")
+		unseeded := fs.Bool("replace-unseeded", false, "seed over a hub never seeded whose ledger holds only people's events, archiving it")
 		if fs.Parse(args[2:]) != nil || fs.NArg() != 0 {
 			return errors.New(hubUsage)
 		}
+		if *replace && *unseeded {
+			return refused(errors.New("give --replace-blank or --replace-unseeded, not both"))
+		}
 		if *check {
-			return runSeedCheck(ctx, os.Stdout, args[1], *ca, *path, g.dir)
+			return runSeedCheck(ctx, os.Stdout, args[1], *ca, *path, g.dir, *unseeded)
 		}
 		if *path == "" {
-			return seedSignedIn(ctx, args[1], *ca, g.dir, *replace)
+			return seedSignedIn(ctx, args[1], *ca, g.dir, hub.SeedOptions{ReplaceBlank: *replace, ReplaceUnseeded: *unseeded})
 		}
-		if *replace {
-			return refused(errors.New("--replace-blank needs the bound owner's sign-in: satelle login URL, then seed without --token-file"))
+		if *replace || *unseeded {
+			return refused(errors.New("--replace-blank and --replace-unseeded need the bound owner's sign-in: satelle login URL, then seed without --token-file"))
 		}
 		token, err := os.ReadFile(*path)
 		if err != nil {
@@ -433,7 +437,8 @@ func printGrants(w io.Writer, grants []hub.GrantInfo) {
 // hubs.toml (satelle login URL first), uploads no token files, retires the
 // local writer as token-file seeding does, then joins this checkout in
 // sign-in mode (auth = "login") and pulls the initial replica.
-func seedSignedIn(ctx context.Context, url, ca, dir string, replace bool) error {
+func seedSignedIn(ctx context.Context, url, ca, dir string, opts hub.SeedOptions) error {
+	replace := opts.ReplaceBlank || opts.ReplaceUnseeded
 	if err := personAct("hub seed", ownerPerson); err != nil {
 		return err
 	}
@@ -469,7 +474,8 @@ func seedSignedIn(ctx context.Context, url, ca, dir string, replace bool) error 
 	if err != nil {
 		return refused(err)
 	}
-	out, err := client.SeedWith(ctx, f, actor, hub.SeedOptions{SignIn: true, ReplaceBlank: replace, Backup: backup})
+	opts.SignIn, opts.Backup = true, backup
+	out, err := client.SeedWith(ctx, f, actor, opts)
 	printBackup(os.Stdout, backup, out)
 	if err != nil {
 		return refused(err)
@@ -477,7 +483,7 @@ func seedSignedIn(ctx context.Context, url, ca, dir string, replace bool) error 
 	pos := out.Seeded
 	fmt.Printf("seeded %s at %d %s; local writer retired\n", pos.Hub, pos.Head.Seq, pos.Head.Hash)
 	if out.Hosted != pos {
-		fmt.Printf("the hub archived its blank ledger and recorded %s: its head is %d %s\n", factory.OpHubSeeded, out.Hosted.Head.Seq, out.Hosted.Head.Hash)
+		fmt.Printf("the hub archived its ledger and recorded %s: its head is %d %s\n", factory.OpHubSeeded, out.Hosted.Head.Seq, out.Hosted.Head.Hash)
 	}
 	if err := replica.JoinLogin(ctx, runtime, url, cred.Principal, ca); err != nil {
 		return fmt.Errorf("seeded, but joining this checkout failed (retry with satelle login %s): %w", hub.HubURL(url), err)

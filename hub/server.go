@@ -93,7 +93,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rep.Info = h.info(s, "")
-		rep.Info.Detail = ""
+		rep.Info.Detail, rep.Info.Unseeded = "", nil
 		respond(200, "")
 		return
 	}
@@ -153,6 +153,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rep.Info.Credential, rep.Info.Grant = credential, seedGrant(auth, token)
 	case strings.HasPrefix(r.URL.Path, ReplaceBlankPath) && r.Method == "POST":
 		if status, message := h.replaceBlank(w, r, actor, credential, seedGrant(auth, token), &rep); status != 200 {
+			respond(status, message)
+			return
+		}
+	case strings.HasPrefix(r.URL.Path, ReplaceUnseededPath) && r.Method == "POST":
+		if status, message := h.replaceUnseeded(w, r, actor, credential, seedGrant(auth, token), &rep); status != 200 {
 			respond(status, message)
 			return
 		}

@@ -294,8 +294,8 @@ func TestAC1HubDescribesItselfToTheCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err = e.client(token).Info(t.Context())
-	if err != nil || rep.Info.State != hub.HubWork || !strings.Contains(rep.Info.Detail, "principal.add worker") {
-		t.Fatalf("AC1: info of a hub holding work: %+v %v", rep.Info, err)
+	if err != nil || rep.Info.State != hub.HubUnseeded || !strings.Contains(rep.Info.Detail, "0 stories") {
+		t.Fatalf("AC1: info of a hub holding only a person's grant: %+v %v", rep.Info, err)
 	}
 }
 
@@ -354,7 +354,7 @@ func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	dir := t.TempDir()
 	stale := *blank
 	stale.Sequence++
-	if err := server.PublishHosted(store, nil, dir, nil, &stale, local.Dir); err == nil {
+	if err := server.PublishHosted(store, nil, dir, nil, &stale, nil, local.Dir); err == nil {
 		t.Fatal("AC2: the swap over a stale blank head was accepted")
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, "blobs")); err != nil || len(entries) != 0 {
@@ -363,7 +363,7 @@ func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	if store.ID() != blank.HubID {
 		t.Fatalf("AC2: a failed swap moved the store to %s", store.ID())
 	}
-	if err := server.PublishHosted(store, nil, dir, nil, blank, local.Dir); err != nil {
+	if err := server.PublishHosted(store, nil, dir, nil, blank, nil, local.Dir); err != nil {
 		t.Fatalf("AC2: the retry after a failed swap: %v", err)
 	}
 	if data, err := (&factory.Factory{Dir: dir}).Blob(sum); err != nil || string(data) != "evidence" {
@@ -473,7 +473,7 @@ func TestAC2LedgerStoreRefusesToArchiveABlankFactoryHoldingBlobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	local, _ := localLedger(t)
-	err = server.PublishHosted(store, nil, t.TempDir(), &s3store.Store{Client: s3fake.New(), Bucket: bucketName, Spool: t.TempDir()}, blank, local.Dir)
+	err = server.PublishHosted(store, nil, t.TempDir(), &s3store.Store{Client: s3fake.New(), Bucket: bucketName, Spool: t.TempDir()}, blank, nil, local.Dir)
 	if !errors.Is(err, factory.ErrBlankHoldsBlobs) {
 		t.Fatalf("AC2: archiving a blank factory with indexed blobs: %v", err)
 	}

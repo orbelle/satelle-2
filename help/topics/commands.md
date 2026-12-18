@@ -223,7 +223,12 @@ Setup
     satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
                                                    host, verify it against SHA256SUMS, run its self-test, replace the installed
                                                    file keeping the old one as NAME.prev, print both versions; any failure
-                                                   changes nothing and exits non-zero naming the cause
+                                                   changes nothing and exits non-zero naming the cause. Then
+                                                   names each satelle serve running on this host and what moves
+                                                   it onto the updated binary: its binary reload when it runs
+                                                   that file, else satelle service restart, satelle service
+                                                   install, or satelle serve --drain and a start from the
+                                                   updated binary (satelle help release)
     satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
                                                    update, version and help never open the ledger; every other
                                                    command refuses a ledger a newer satelle wrote (exit 2), naming
@@ -242,6 +247,9 @@ Hub (satelle help sync)
                                                    the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
+                                                   people's events, archiving its ledger and stories;
+                                                   with --check, lists the stories it will archive
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
                                                    runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
@@ -505,9 +513,11 @@ Read
                                                    line names the driver lease's holder: host, epoch, principal and
                                                    build (--json: primary). A driver
                                                    line under the header shows the build satelle serve runs on this
-                                                   host (version, commit, running or not, from
-                                                   .satelle/runtime/driver.json) and whether the member's main is
-                                                   ahead of it: [driver] member, else the member whose checkout
+                                                   host (version, commit, build kind release or dev, running or not,
+                                                   from .satelle/runtime/driver.json), how many releases it is behind
+                                                   the latest published release and which (latest release unknown
+                                                   with no network), and whether the member's main is ahead of
+                                                   it: [driver] member, else the member whose checkout
                                                    holds the build's commit (or the last landing's); main is the
                                                    most advanced of the last landed revision and the checkout's
                                                    origin/main and main (status never fetches). Build with make
@@ -520,8 +530,9 @@ Read
                                                    extracted stories, base and candidate revision, refs, passed
                                                    stations and land status with the land output (its text when
                                                    the blob is on this machine). An unknown ITEM exits 1
-    satelle status --json                          the monitor frame as JSON (driver: version, commit, running,
-                                                   member, main, ahead, state current|behind|unknown, why); flow:
+    satelle status --json                          the monitor frame as JSON (driver: version, commit, build,
+                                                   running, latest, releases_behind, latest_why, member, main,
+                                                   ahead, state current|behind|unknown, why); flow:
                                                    open (active plus backlog) against [flow] open_limit, the
                                                    oldest item in progress and in backlog, velocity over [flow]
                                                    window (done and raised per day, median raise to done) with

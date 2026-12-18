@@ -39,15 +39,17 @@ type seedCheck struct {
 	principal              string
 	reached                error
 	signedIn, tokenFile    bool
+	replaceUnseeded        bool
 	protocol               int
 	now                    int64
 }
 
-func runSeedCheck(ctx context.Context, w io.Writer, url, ca, tokenFile, dir string) error {
+func runSeedCheck(ctx context.Context, w io.Writer, url, ca, tokenFile, dir string, replaceUnseeded bool) error {
 	c, err := loadSeedCheck(dir)
 	if err != nil {
 		return err
 	}
+	c.replaceUnseeded = replaceUnseeded
 	c.askHub(ctx, url, ca, tokenFile)
 	results := c.results()
 	failed := printPreconditions(w, results)
@@ -189,13 +191,38 @@ func (c *seedCheck) hubPreconditions() []precondition {
 			state.Detail = "holds a blank ledger, but this build does not accept a seed over it (no " + hub.FeatureReplaceBlank + ")"
 			state.Repair = "deploy a satelle-server build that serves " + hub.FeatureReplaceBlank + ", then seed with satelle hub seed URL --replace-blank"
 		}
+	case hub.HubUnseeded:
+		state = c.unseededState(in)
 	default:
 		if in.Detail != "" {
 			state.Detail += ": " + in.Detail
 		}
-		state.Repair = "divergent ledgers are never merged: seed a hub that awaits its owner or holds a blank ledger"
+		state.Repair = "divergent ledgers are never merged: seed a hub that awaits its owner, holds a blank ledger or holds unseeded work"
 	}
 	return []precondition{commands, storage, state}
+}
+
+func (c *seedCheck) unseededState(in *hub.HubInfo) precondition {
+	state := precondition{Name: "hub ledger", Detail: in.State}
+	if in.Detail != "" {
+		state.Detail += ": " + in.Detail
+	}
+	var archived []string
+	if in.Unseeded != nil {
+		for _, st := range in.Unseeded.Stories {
+			archived = append(archived, fmt.Sprintf("%s %q", st.ID, st.Title))
+		}
+	}
+	switch {
+	case !slices.Contains(in.Features, hub.FeatureReplaceUnseeded):
+		state.Repair = "deploy a satelle-server build that serves " + hub.FeatureReplaceUnseeded + ", then seed with satelle hub seed URL --replace-unseeded"
+	case !c.replaceUnseeded:
+		state.Repair = "seed with satelle hub seed URL --replace-unseeded, which archives the hub's ledger and the stories it holds: " + cmp.Or(strings.Join(archived, ", "), "none")
+	default:
+		state.Met = true
+		state.Detail += "; --replace-unseeded archives the hub's ledger and the stories it holds: " + cmp.Or(strings.Join(archived, ", "), "none")
+	}
+	return state
 }
 
 func (c *seedCheck) quiet() []precondition {

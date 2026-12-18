@@ -60,12 +60,13 @@ const OpHubRetired = "hub.retired"
 var ErrHostedRetired = errors.New("the hub retired this factory")
 
 type Seeded struct {
-	Hub       string `json:"archived_hub"`
-	Seq       uint64 `json:"archived_seq"`
-	Hash      string `json:"archived_hash"`
-	Principal string `json:"principal,omitempty"`
-	GrantKind string `json:"grant_kind,omitempty"`
-	Host      string `json:"host,omitempty"`
+	Hub       string   `json:"archived_hub"`
+	Seq       uint64   `json:"archived_seq"`
+	Hash      string   `json:"archived_hash"`
+	Stories   []string `json:"archived_stories,omitempty"`
+	Principal string   `json:"principal,omitempty"`
+	GrantKind string   `json:"grant_kind,omitempty"`
+	Host      string   `json:"host,omitempty"`
 }
 
 type Retirement struct {
@@ -113,9 +114,12 @@ func InitOnly(s *State) error {
 var ErrBlankHoldsBlobs = errors.New("the hub's ledger holds blobs")
 
 func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
-	run := func() error {
+	return f.serialized(func() error {
 		s, err := f.Snapshot()
 		if err != nil {
+			return err
+		}
+		if err := f.NeverSeeded(); err != nil {
 			return err
 		}
 		if err := InitOnly(s); err != nil {
@@ -127,7 +131,10 @@ func (f *Factory) ReplaceBlank(swap func(blank *State) error) error {
 			return ErrBlankHoldsBlobs
 		}
 		return swap(s)
-	}
+	})
+}
+
+func (f *Factory) serialized(run func() error) error {
 	if f.Store == nil {
 		return f.locked(false, run)
 	}
