@@ -205,8 +205,8 @@ func Criteria(shape kernel.Shape, fields map[string]string) []Criterion {
 func (it *Item) FieldValues() map[string]string {
 	out := make(map[string]string, len(it.Fields)+len(it.Criteria)+2)
 	maps.Copy(out, it.Fields)
-	if len(it.Tags) > 0 {
-		out["tags"] = strings.Join(it.Tags, "\n")
+	if tags := slices.DeleteFunc(slices.Clone(it.Tags), IsFollowUpTag); len(tags) > 0 {
+		out["tags"] = strings.Join(tags, "\n")
 	}
 	if it.Category != "" {
 		out["category"] = it.Category

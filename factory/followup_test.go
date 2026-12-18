@@ -237,7 +237,7 @@ func TestFollowUpAC2PassedReviewRaisesFollowUpsOnlyFromTheLandedRevision(t *test
 			t.Fatalf("AC2: %d follow-ups after landing, want 1", len(got))
 		}
 		child := got[0]
-		if child.Station != "code" || child.Workflow != "delivery" || child.Fields["origin"] != "review" ||
+		if child.Station != "" || !child.AwaitsConfirmation() || child.FollowUpOf != id || child.Workflow != "delivery" || child.Fields["origin"] != "review" ||
 			!strings.Contains(child.Fields["body"], revD) || strings.Contains(child.Fields["body"], revB) ||
 			!strings.Contains(child.Fields["body"], "stale line") || !strings.Contains(child.Fields["body"], id) {
 			t.Fatalf("AC2: follow-up %+v", child)

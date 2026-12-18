@@ -74,3 +74,28 @@ func terminal(flow kernel.Flow, station string) bool {
 	st, declared := flow.Stations[station]
 	return declared && st.Next == ""
 }
+
+type Parent struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+	State string `json:"state"`
+}
+
+func ParentOf(s *factory.State, it *factory.Item, now time.Time) *Parent {
+	if it == nil || it.FollowUpOf == "" {
+		return nil
+	}
+	p := s.Items[it.FollowUpOf]
+	if p == nil {
+		return &Parent{ID: it.FollowUpOf, State: "unknown"}
+	}
+	return &Parent{ID: p.ID, Title: p.Fields["title"], State: StateOf(s, p, now)}
+}
+
+func ParentLine(p *Parent) string {
+	line := p.ID + " (" + p.State + ")"
+	if p.Title != "" {
+		line += " " + p.Title
+	}
+	return line
+}

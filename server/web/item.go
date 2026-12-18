@@ -132,6 +132,7 @@ type ItemView struct {
 	PushedHref               string
 	Seq                      uint64
 	Head                     string
+	ParentHref               string
 	IntentText, BodyText     Rendered
 	Blobs                    []EvidenceRow
 	V1                       *V1View
@@ -193,6 +194,9 @@ func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	v := ItemView{Slug: slug, Home: FactoryPath(slug), Stories: StoriesPath(slug), Events: ItemPath(slug, it.ID) + "/events",
 		RequestBase: FactoryPath(slug) + "/requests/",
 		Item:        it, Seq: seq, Head: head}
+	if it.FollowUpOf != nil {
+		v.ParentHref = ItemPath(slug, it.FollowUpOf.ID)
+	}
 	v.IntentText = render(it.Intent, ItemPath(slug, it.ID)+"/intent")
 	v.BodyText = render(it.Body, ItemPath(slug, it.ID)+"/body")
 	for _, e := range it.Evidence {
@@ -225,6 +229,8 @@ var itemPage = assets.Page("item", `{{template "head" .Layout}}
 <tr><th>Member</th><td>{{or .Member "-"}}</td></tr>
 <tr><th>Workflow</th><td>{{or .Workflow "-"}}{{if .Version}} version {{.Version}}{{end}}</td></tr>
 <tr><th>State</th><td>{{.State}}</td></tr>
+{{with .FollowUpOf}}<tr><th>Follow-up of</th><td class="follow-up-of"><a href="{{$.ParentHref}}">{{.ID}}</a> ({{.State}}){{if .Title}} {{.Title}}{{end}}</td></tr>
+{{end}}
 <tr><th>Station</th><td>{{or .Station "-"}}</td></tr>
 <tr><th>Route</th><td class="route">{{range $i, $s := .Steps}}{{if $i}} → {{end}}{{if $s.Current}}<strong aria-current="step">{{$s.Station}}</strong>{{else}}{{$s.Station}}{{end}}{{else}}-{{end}}</td></tr>
 <tr><th>Lease</th><td>{{with .Lease}}{{.Owner}} epoch {{.Epoch}} until {{.Until}} ({{if .Live}}live{{else}}expired{{end}}){{else}}none{{end}}</td></tr>

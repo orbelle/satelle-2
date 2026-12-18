@@ -89,8 +89,27 @@ before this rule keep the confirmed or unconfirmed state the ledger recorded for
 
     satelle story confirm ITEM                    # role orchestrator or operator, or the owner, outside a lease
 
+FOLLOW-UPS: a follow-up story names the story it came from and always waits unconfirmed, whoever raised it, so a
+worker captures a gap it finds without scheduling itself and the confirmer judges it against its parent. Its
+story.new records follow_up_of = PARENT, the story carries the tag follow-up-of:PARENT, and it is placed only by
+story confirm. A follow-up is raised three ways:
+
+    satelle story new FILE                         # in an agent session: follows up the story its lease holds
+    satelle story new FILE --follow-up-of ID       # anyone who may raise stories, in or outside a lease
+    (the driver)                                   # a deferred review finding, once its story lands (SPEC 12.1)
+
+A front-matter tag follow-up-of:ID links the same way. A story links to one parent: a tag that disagrees with
+--follow-up-of, a bare follow-up-of: tag or an ID naming no story is refused. An agent session names its own
+lease's story; outside a session an agent holding one lease follows up that story, and one holding several links
+nothing unless --follow-up-of names the parent. A person's interactive lease (satelle open) links nothing: a person
+names the parent with --follow-up-of. Revising a follow-up keeps its link, a revision naming another parent is refused, and story tag
+neither adds nor removes a follow-up-of: tag. satelle show, story list --state unconfirmed (FOLLOW-UP OF), the TUI
+detail and the web story page name the parent and its state. The tag is the kernel's link, so a kind's tag
+vocabulary does not check it.
+
 story confirm records story.confirm naming who confirmed it, who raised it and when, and submits the story to
-its start gates (then placement and the freeze; a parked story stays parked until unparked). A principal with role intake only, an agent holding a live lease, a lease credential and a run with
+its start gates (then placement and the freeze; a parked story stays parked until unparked). A principal with
+role intake only, an agent holding a live lease, a lease credential and a run with
 SATELLE_ITEM set are refused, as is a story already confirmed or finished. The web story page shows a Confirm
 button to a person with the role, and the MCP tool confirm_story(factory, id) records the same event.
 
@@ -125,7 +144,7 @@ story is in exactly one, and any other state is refused. --sort orders by last a
 newest first), id or raised (oldest first), ties broken by id; --limit N prints a page of N rows (at most 200)
 and names the --cursor of the next. --state inbox lists each inbox story with its revision and its inbox
 state: unconfirmed, submitted, returned, parked or held. --state unconfirmed lists the unconfirmed stories with who
-raised them and when (RAISED BY, RAISED). satelle status counts the inbox (returned, parked, held, unconfirmed),
+raised them and when (RAISED BY, RAISED) and, for a follow-up, its parent and the parent's state (FOLLOW-UP OF). satelle status counts the inbox (returned, parked, held, unconfirmed),
 and satelle tui shows it in the schedule with each returned or held story's findings and each unconfirmed story's
 raiser and time. The frame (status --json) carries each
 story's tags, category, criteria count and, for an inbox story, its state, revision and findings. A finished

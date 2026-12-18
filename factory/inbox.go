@@ -84,6 +84,9 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 		case st.HasDigest(it.SourceDigest):
 			return fmt.Errorf("the file is revision %d of %s unchanged; a revision changes the story", it.InboxRevision(), it.ID)
 		}
+		if err := checkRevisedFollowUp(it, st.Tags); err != nil {
+			return err
+		}
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			if other := s.Items[id]; id != it.ID && st.HasDigest(other.SourceDigest) {
 				return fmt.Errorf("the same story was already raised as %s", id)
@@ -109,7 +112,7 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 		}
 		previous := it.SourceDigest
 		it.Member, it.Workflow, it.Fields = st.Member, st.Workflow, st.Fields()
-		it.SourceDigest, it.Tags, it.Category, it.Risk = st.Digest(), slices.Clone(st.Tags), st.Category, st.Risk
+		it.SourceDigest, it.Tags, it.Category, it.Risk = st.Digest(), withFollowUpTag(st.Tags, it.FollowUpOf), st.Category, st.Risk
 		it.Revised++
 		revised := map[string]any{
 			"why": why, "revision": it.InboxRevision(), "previous": previous, "sha256": it.SourceDigest,
