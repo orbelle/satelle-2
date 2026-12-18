@@ -158,7 +158,9 @@ type Driver struct {
 	// default DefaultHealth): the re-executed build must complete three
 	// sweeps that reach the hub within it, or it exits with status 75 and
 	// the service's guard restores the previous build (SPEC 22.1 decision 5).
-	Health string `toml:"health" json:",omitempty"`
+	Health          string   `toml:"health" json:",omitempty"`
+	CheckCaches     []string `toml:"check_caches" json:",omitempty"`
+	CheckCacheLimit string   `toml:"check_cache_limit" json:",omitempty"`
 }
 
 // DefaultHealth is the health window of a binary reload when [driver]
@@ -395,11 +397,14 @@ type Gate struct {
 	// is the default host check slot (gate.lock). Only command checks take it.
 	Resource string `json:",omitempty"`
 	Rerun    string `json:",omitempty"`
+	Report   string `json:",omitempty"`
 	// Capacity is how many runs of the gates sharing Resource proceed at once
 	// on one host (1 to MaxCapacity). Nil is one, as for a resource that
 	// declares none; a declared value outside the range fails validation.
 	Capacity *int `json:",omitempty"`
 }
+
+const ReportWhole = "whole"
 
 // MaxCapacity bounds a check resource's declared capacity.
 const MaxCapacity = 16

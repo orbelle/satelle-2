@@ -113,6 +113,8 @@ type Driver struct {
 	ProbeTimeout time.Duration
 	Host         string
 	Pull         func(context.Context) error
+	Scratch      string
+	TrimEvery    time.Duration
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -140,6 +142,7 @@ type Driver struct {
 	health     *health
 	unrecorded bool
 	deferred   string // why the last due re-execution waited, logged once
+	trimmed    time.Time
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -454,6 +457,8 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	}
 	d.setSettings(pol.Driver)
 	d.setAppliedRevision(s.Policy.Revision)
+	d.sweepScratch(&pol.Process)
+	d.trimCaches(pol.Driver)
 	d.dropFinishedStoryFiles(s)
 	// A drain or a stop may arrive at any point of the sweep: every place
 	// that starts work (the item loop, a dispatch, a review, the train

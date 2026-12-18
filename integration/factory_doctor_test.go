@@ -119,6 +119,7 @@ vet = "true"
 pr = "sh .satelle/scripts/pr.sh"
 validate = "satelle validate --rev"
 land = "sh .satelle/scripts/land.sh"
+riskelle = "true"
 
 [members.app]
 origin = %q

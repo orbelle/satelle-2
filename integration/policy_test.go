@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,12 +43,12 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 		return string(out)
 	}
 	project := filepath.Join(repo, ".satelle")
-	example, err := fs.Sub(policy.Packs, "packs/jidoka-delivery")
+	files, err := policy.PackFiles("jidoka-delivery")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.CopyFS(project, example); err != nil {
-		t.Fatal(err)
+	for name, data := range files {
+		writeFile(t, filepath.Join(project, name), string(data))
 	}
 	if shipped := validate(0); strings.Contains(shipped, "error:") {
 		t.Fatalf("shipped jidoka-delivery does not validate clean:\n%s", shipped)
@@ -66,7 +65,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 		t.Fatalf("policy not pinned to %s: %+v %v", sha, p, err)
 	}
 	plan := validate(0, "--plan")
-	for _, want := range []string{"delivery/code", "permission-mode=acceptEdits", `scope.write=["**"]`, `scope.deny=[".satelle/**"`, `commands=["test" "vet"]`, `gates=["scope:observe"]`, "no-andon"} {
+	for _, want := range []string{"delivery/code", "permission-mode=acceptEdits", `scope.write=["**"]`, `scope.deny=[".satelle/**"`, `commands=["test" "vet"]`, `gates=["scope:observe"]`} {
 		if !strings.Contains(plan, want) {
 			t.Fatalf("missing %q: %s", want, plan)
 		}
@@ -85,7 +84,7 @@ start="write"
 [stations]
 write={agent="claude",role="developer",worktree=true,gates=["approve"],return="write",next="lost"}`)
 	got := validate(2)
-	for _, want := range []string{"workflows/broken.toml", "rounds", "scope gate", "no-stop-at-source", "no-independent-check", "no-process-route", "no-andon", "consequence:", "repair:"} {
+	for _, want := range []string{"workflows/broken.toml", "rounds", "scope gate", "no-stop-at-source", "no-independent-check", "consequence:", "repair:"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q: %s", want, got)
 		}

@@ -17,9 +17,9 @@ need into your own .satelle/satelle.toml and .satelle/agents.toml by hand, decla
 
 Reference packs embedded as examples in this repository (none can be installed with satelle pack add yet):
 
-    kaikaku           change -> review -> apply: the substrate workflow (validates clean; satelle help kaikaku)
-    andon             request policies and the screener (validates clean; satelle help andon)
-    jidoka-delivery   backlog -> code -> unit -> update -> approval (validates clean; plan and pr are not built yet, so it has neither)
+    kaikaku           intake -> propose -> validate -> review -> land -> apply: the substrate workflow, assessed at intake (requires andon; satelle help kaikaku)
+    andon             request policies, risk-approval among them, and the screener (validates clean; satelle help andon)
+    jidoka-delivery   backlog -> code -> unit -> update -> pr -> approval: assessed at backlog, riskelle's report at pr (requires kaikaku; plan is not built yet, and pr opens no pull request)
     release-train     approved stories -> one candidate -> integration -> fast-forward land (validates clean; satelle help release)
 
 Planned (not embedded in this build): starter (code -> approval -> done).
@@ -27,7 +27,7 @@ Planned (not embedded in this build): starter (code -> approval -> done).
 FORMAT (pack.toml)
 
     name = "jidoka-delivery"
-    version = "2.0.0"
+    version = "3.0.0"
     requires = ["kaikaku"]
     files = ["workflows/delivery.toml", "gates.toml", "skills/coder.md", "skills/code-review.md"]
     [[questions]]
@@ -40,9 +40,11 @@ EXAMPLE (planned for stage 16; satelle pack is not in this binary)
 
 DIAGNOSTICS
 
-A copied pack is ordinary substrate: satelle validate reports on it like any other file. jidoka-delivery alone
-leaves no-process-route, no-andon and no-constitution; add kaikaku and andon (or write their files) to clear them
-(kaikaku ships a constitution.md template). Every embedded pack validates clean on the binary that embeds it.
+A copied pack is ordinary substrate: satelle validate reports on it like any other file. A pack is added with the
+packs it requires: jidoka-delivery requires kaikaku, which requires andon, because both workflows' high risk level
+opens an Andon request under andon's risk-approval policy (satelle help jidoka, RISK BY DEFAULT). Alone,
+jidoka-delivery or kaikaku reports that request as an error. Every embedded pack, with the packs it requires,
+validates clean on the binary that embeds it.
 jidoka-delivery uses only built station forms: the code station
 identifies the change and a test for each criterion itself (a plan station needs outputs and a tree-less agent,
 which need satelle attach), and its update station merges main into the story branch (action = "rebase" with no

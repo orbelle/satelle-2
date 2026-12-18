@@ -16,6 +16,7 @@ default_workflow = "substrate"
 [members.self.commands]
 validate = "satelle validate --rev HEAD"
 land = "sh {scripts}/land.sh"
+riskelle = "sh {scripts}/riskelle-score.sh"
 
 [jidoka]
 repeat = 2

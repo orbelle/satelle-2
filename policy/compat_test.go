@@ -51,11 +51,7 @@ func TestAC2ReferencePacksReportNoErrorThePreviousReleaseDidNot(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, e := range packs {
-			dir, err := fs.Sub(Packs, "packs/"+e.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			p, err := LoadFS(dir)
+			p, err := LoadPacks(e.Name())
 			if err != nil {
 				t.Fatalf("pack %s no longer loads: %v", e.Name(), err)
 			}

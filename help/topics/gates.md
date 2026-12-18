@@ -24,6 +24,11 @@ FORMAT (.satelle/gates.toml)
 
     kind, command | builtin, fields, shape, skill, roster, panel, combine, role, timeout, mode, resource, capacity, rerun
 
+    report = "whole" on a command check gives its whole output, not only its last 4096 bytes, to every judge and
+    approval prompt built for the same revision: at its own station and at the later stations of the item's route.
+    It is for a short report the reviewers must read in full, such as riskelle's (satelle help jidoka). The
+    report is evidence only: its content sets no item level and opens no request.
+
     [needs]   GATE = ["PROGRAM", ...]: the programs a gate's command or script calls that a host must have on PATH.
               satelle factory doctor checks each one (check program) and fails naming the program and the gates
               that need it; satelle factory setup stops on the same finding before it prepares a driver.
@@ -65,7 +70,8 @@ word with no role; an invalid timeout or mode; resource on a builtin check, judg
 resource name that is blank or contains a path separator (at gates.<name>.resource); capacity on a gate that is
 not a command check, capacity without resource, a capacity outside 1 to 16, or two gates naming one resource
 with different capacities, naming both gates (at gates.<name>.capacity); rerun on anything but a command check,
-or naming a command no member declares (at gates.<name>.rerun); a [needs] entry naming a gate [gates] does not
+or naming a command no member declares (at gates.<name>.rerun); report on anything but a command check, or a
+report other than whole (at gates.<name>.report); a [needs] entry naming a gate [gates] does not
 declare, an empty needs list, or a program that is blank or more than one word (at needs.<gate>).
 With hub grants: an approval role no non-performer holds, or an approval gate lacking an independent reviewer
 agent in the roster (error, cannot be accepted away).
@@ -101,6 +107,12 @@ log as unit=wait (queue on go-test, 4 of 4 slots busy)); the suite keeps its pla
 a story check waits behind a train's kept place, so story checks cannot starve a release train between sweeps.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
+The checkout is $TMPDIR/satelle-check-*/tree, and the command runs with TMPDIR set to that satelle-check-* directory,
+so what it leaves in TMPDIR (go-build*, Test*) is removed with the checkout when the check ends. The command leads a
+process group of its own; every process in the group is ended when the check ends or times out. The driver holds
+check.lock in the directory while the check runs; each sweep removes a satelle-check-* directory under its TMPDIR
+that no driver holds and that is older than the policy's longest gate timeout (one with no check.lock, from an
+older build, after 24h), ending first any process still working in it. A command that sets TMPDIR itself opts out.
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite
 the acceptance criteria the finding concerns (criteria the item lacks are dropped). Once the shell starts, nonzero
 exits, signals and timeouts reject. Output cannot declare an infrastructure wait. Only host-observed

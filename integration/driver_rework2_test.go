@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -62,6 +64,48 @@ func killAll(t *testing.T, path string) {
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func agentProcesses(agentDir string) []int {
+	entries, _ := os.ReadDir("/proc")
+	var pids []int
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || !running(pid) {
+			continue
+		}
+		env, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
+		cmdline, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if slices.Contains(strings.Split(string(env), "\x00"), "FAKE_AGENT_DIR="+agentDir) || slices.Contains(strings.Split(string(cmdline), "\x00"), filepath.Join(agentDir, "agent.sh")) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func (x *driverFixture) endsEveryAgentProcess(t *testing.T) {
+	t.Helper()
+	settled := func(within time.Duration, each func(int)) []int {
+		for deadline := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+			left := agentProcesses(x.agentDir)
+			if len(left) == 0 || time.Now().After(deadline) {
+				return left
+			}
+			for _, pid := range left {
+				each(pid)
+			}
+		}
+	}
+	t.Cleanup(func() {
+		left := settled(2*time.Second, func(int) {})
+		if len(left) == 0 {
+			return
+		}
+		t.Errorf("AC3: processes the test started outlived it: %v", left)
+		if still := settled(10*time.Second, func(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }); len(still) != 0 {
+			t.Errorf("AC3: processes the test started cannot be ended: %v", still)
+		}
+	})
+}
 
 // seqOf is the sequence of the first event of id matching op and match.
 func seqOf(s *factory.State, id, op string, match func(factory.Event) bool) uint64 {
@@ -128,6 +172,7 @@ func TestALingeringSessionBlocksOnlyTheReuseOfItsTree(t *testing.T) {
 func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
+	x.endsEveryAgentProcess(t)
 	id := x.story(t, "has a worker", "worker")
 	first := x.inProcess(t, nil)
 	ctx1, stop := context.WithCancel(context.Background())

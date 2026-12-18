@@ -19,20 +19,21 @@ func TestKaikakuAndAndonPacks(t *testing.T) {
 		"grok":   {Roles: []string{"reviewer"}},
 	}
 	kaikaku := loadPack(t, "kaikaku")
-	ds := kaikaku.Diagnose(auth)
-	if ds.HasErrors() {
-		t.Fatal(ds.Errors())
+	closure, err := LoadPacks("kaikaku")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if warnings := codes(ds.Warnings()); len(warnings) != 1 || warnings[0] != "no-andon" {
-		t.Fatalf("kaikaku advisories: %v", ds.Warnings())
+	ds := closure.Diagnose(auth)
+	if ds.HasErrors() || len(ds.Warnings()) != 0 {
+		t.Fatalf("kaikaku with the andon pack it requires: %v", ds)
 	}
 	sub := kaikaku.Workflows["substrate"]
 	propose := sub.Stations["propose"]
 	// sto_b1a7c306 (AC4): a process story commits the generated
 	// .claude/settings.json with the policy, so propose may write it (and
 	// .satelle/harness/claude.manifest, under .satelle/**), and nothing else.
-	if sub.Stations["apply"].Action != "apply" || sub.Start != "propose" ||
-		!slices.Equal([]string{"scope", "validate", "weakening"}, sub.Stations["validate"].Gates) || sub.Version != 2 ||
+	if sub.Stations["apply"].Action != "apply" || sub.Start != "intake" || sub.Stations["intake"].Next != "propose" ||
+		!slices.Equal([]string{"scope", "validate", "weakening", "riskelle"}, sub.Stations["validate"].Gates) || sub.Version != 3 ||
 		kaikaku.Gates["weakening"].Builtin != "weakening" || kaikaku.Gates["weakening"].Kind != "check" ||
 		!slices.Equal(propose.Scope.Write, []string{".satelle/**", ".claude/settings.json"}) || slices.Contains(propose.Scope.Write, "**") {
 		t.Fatalf("substrate route: %+v", sub.Stations)
@@ -141,20 +142,13 @@ func TestEmbeddedExamples(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p, err := LoadFS(dir)
+			p, err := LoadPacks(name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Neither example installs Kaikaku (and its constitution) or Andon; every gated station
-			// returns, so no-return-path never appears out of the box.
 			ds := p.Diagnose(auth)
-			if warnings := ds.Warnings(); len(warnings) != 3 || strings.Contains(warnings.Error(), "no-return-path") {
+			if warnings := ds.Warnings(); len(warnings) != 0 {
 				t.Fatal(ds)
-			}
-			for _, code := range []string{"no-process-route", "no-andon", "no-constitution"} {
-				if !strings.Contains(ds.Warnings().Error(), code) {
-					t.Fatalf("missing %q in %v", code, ds.Warnings())
-				}
 			}
 			if errs := ds.Errors(); len(errs) != 0 {
 				t.Fatalf("%s does not validate clean: %v", name, errs)

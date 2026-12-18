@@ -149,7 +149,9 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	end(kernel.PartStory)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
-		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 {
+		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 && x.p.Gates[c.Gate].Report == kernel.ReportWhole {
+			fmt.Fprintf(&b, "Whole report of %s:\n%s\n", c.Gate, out)
+		} else if err == nil && len(out) > 0 {
 			const tail = 4096
 			if len(out) > tail {
 				out = append([]byte("…\n"), out[len(out)-tail:]...)
