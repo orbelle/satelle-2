@@ -36,6 +36,7 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(bin, append([]string{"validate"}, args...)...)
 		cmd.Dir = sub
+		cmd.Env = commandEnv(t)
 		out, err := cmd.CombinedOutput()
 		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exit {
 			t.Fatalf("validate %v: expected exit %d: %v: %s", args, exit, err, out)

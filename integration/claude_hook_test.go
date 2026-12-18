@@ -51,6 +51,7 @@ func (c *claudeRepo) git(args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = c.root
+	cmd.Env = commandEnv(c.t)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.t.Fatalf("git %v: %v %s", args, err, out)

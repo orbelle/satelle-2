@@ -73,12 +73,12 @@ func olderRelease(t *testing.T) string {
 	p := fixturePlatform(t)
 	olderOnce.Do(func() {
 		old := filepath.Join(releaseFixture, "older")
-		cmd := exec.Command("git", "-C", releaseSrc, "worktree", "add", "-q", "--detach", old, "v"+olderVersion)
+		cmd := toolchainCommand("git", "-C", releaseSrc, "worktree", "add", "-q", "--detach", old, "v"+olderVersion)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			olderErr = fmt.Errorf("git worktree add: %v %s", err, out)
 			return
 		}
-		head, err := exec.Command("git", "-C", old, "rev-parse", "HEAD").Output()
+		head, err := toolchainCommand("git", "-C", old, "rev-parse", "HEAD").Output()
 		if err != nil {
 			olderErr = err
 			return
@@ -129,7 +129,7 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 			return fmt.Errorf("git %v: %v %s", args, err, out)
 		}
 	}
-	head, err := exec.Command("git", "-C", releaseSrc, "rev-parse", "HEAD").Output()
+	head, err := toolchainCommand("git", "-C", releaseSrc, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func buildFixtureRelease(t *testing.T, p release.Platform) error {
 }
 
 func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
-	files, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		return err
 	}

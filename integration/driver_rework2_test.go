@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -60,7 +59,8 @@ func killAll(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { exec.Command("kill", append([]string{"-9"}, strings.Fields(string(b))...)...).Run() })
+	kill := fixtureCommand(t, "kill", append([]string{"-9"}, strings.Fields(string(b))...)...)
+	t.Cleanup(func() { _ = kill.Run() })
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
@@ -183,7 +183,8 @@ func TestARestartedDriverStopsASurvivingWorker(t *testing.T) {
 	b, _ := os.ReadFile(pids)
 	var leader, worker int
 	fmt.Sscan(string(b), &leader, &worker)
-	t.Cleanup(func() { exec.Command("kill", "-9", fmt.Sprint(leader), fmt.Sprint(worker)).Run() })
+	kill := fixtureCommand(t, "kill", "-9", fmt.Sprint(leader), fmt.Sprint(worker))
+	t.Cleanup(func() { _ = kill.Run() })
 	second := x.inProcess(t, nil)
 	second.skew.Store(int64(2 * factory.LeaseSeconds * time.Second))
 	ctx2, cancel := context.WithCancel(context.Background())
@@ -221,7 +222,7 @@ func TestAnUnknownSessionFencesOpenAndCompetingSweeps(t *testing.T) {
 	goneID := x.story(t, "driver gone", "hang")
 	x.toCode(t)
 	p := x.inProcess(t, nil)
-	dead := exec.Command("true")
+	dead := fixtureCommand(t, "true")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}

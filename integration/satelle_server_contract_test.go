@@ -2,7 +2,6 @@ package integration
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -141,12 +140,12 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	bin := filepath.Join(t.TempDir(), "satelle-server")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/satelle-server")
+	build := toolchainCommand("go", "build", "-o", bin, "./cmd/satelle-server")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("AC1: go build ./cmd/satelle-server: %v\n%s", err, out)
 	}
-	out, err := exec.Command(bin, "version").Output()
+	out, err := fixtureCommand(t, bin, "version").Output()
 	if err != nil || !strings.HasPrefix(string(out), "satelle-server version ") {
 		t.Errorf("AC1: satelle-server version printed %q (%v)", out, err)
 	}

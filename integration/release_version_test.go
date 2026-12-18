@@ -67,6 +67,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	}
 	check := exec.Command("sha256sum", "-c", release.Sums)
 	check.Dir = out
+	check.Env = commandEnv(t)
 	if b, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("AC1: sha256sum -c SHA256SUMS: %v\n%s", err, b)
 	}

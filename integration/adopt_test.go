@@ -24,7 +24,7 @@ import (
 // goneDriver names a driver process on this host that has exited.
 func goneDriver(t *testing.T) string {
 	t.Helper()
-	cmd := exec.Command("true")
+	cmd := fixtureCommand(t, "true")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestRestartedDriverSettlesTheDeadAndLeavesAloneWhatItCannotAdopt(t *testing
 		"foreign", "driver alive", "unknown", "expired", "foreign expired")
 	deadGroup, deadHeld := ids[0], ids[1]
 	foreign, alive, unknown, expired, foreignExpired := ids[2], ids[3], ids[4], ids[5], ids[6]
-	dead := exec.Command("true")
+	dead := fixtureCommand(t, "true")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestDrainWaitsForTheRunningReviewAndStartsNoOther(t *testing.T) {
 func TestServeDrainWithAStaleServePidFails(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
-	gone := exec.Command("true")
+	gone := fixtureCommand(t, "true")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
