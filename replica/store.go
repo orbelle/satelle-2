@@ -538,6 +538,20 @@ func (s *Store) Answer(actor, id, answer, receipt string) error {
 	return err
 }
 
+func (s *Store) AnswerAct(actor, id, answer string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpRequestAct, Item: id, Answer: answer})
+	return err
+}
+
+func (s *Store) RecordAct(actor, id string, out factory.ActOutcome) error {
+	data, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	_, err = s.run(actor, hub.Command{Op: factory.OpRequestActed, Item: id, Evidence: string(data)})
+	return err
+}
+
 func (s *Store) Park(actor, id, why string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpPark, Item: id, Evidence: why})
 	return err
