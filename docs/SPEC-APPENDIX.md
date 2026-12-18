@@ -89,7 +89,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
     suited_to = ["plan", "code", "recover"]  # task types a station may declare
     max_risk = "medium"                      # highest effective risk this agent may take
     max_parallel = 4
-    launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
+    launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
     max_arg_bytes = 98304                    # largest {prompt} argument; unset: the host's built-in value
     max_prompt_bytes = 400000                # largest start this agent takes; unset: no limit
     [agents.gemini]

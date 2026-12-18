@@ -29,7 +29,7 @@ import (
 	"github.com/orbelle/satelle/v2/replica"
 )
 
-const factoryUsage = "usage: satelle factory doctor [--json] [--root DIR] | satelle factory setup [--no-clone] [--root DIR] (run in the factory's control checkout; ROOT, where members are cloned, defaults to the control checkout's parent directory)"
+const factoryUsage = "usage: satelle factory doctor [--agents] [--json] [--root DIR] | satelle factory setup [--no-clone] [--root DIR] (run in the factory's control checkout; ROOT, where members are cloned, defaults to the control checkout's parent directory)"
 
 // Check statuses.
 const (
@@ -92,10 +92,11 @@ func factoryCommand(ctx context.Context, args []string, g globals) error {
 	switch args[0] {
 	case "doctor":
 		asJSON := flags.Bool("json", false, "print one JSON object")
+		agents := flags.Bool("agents", false, "run only the agent checks")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return errors.New(factoryUsage)
 		}
-		return factoryDoctor(ctx, g, *root, *asJSON)
+		return factoryDoctor(ctx, g, *root, *asJSON, *agents)
 	case "setup":
 		clone := flags.Bool("clone", true, "clone each missing member from its declared origin (the default)")
 		noClone := flags.Bool("no-clone", false, "map members already cloned at ROOT/NAME and clone none")
@@ -628,6 +629,25 @@ func (h *factoryHost) agentChecks() []hostCheck {
 			out = append(out, fail("agent", agent, detail+"; it leaves "+strings.Join(alone, ", ")+" with no installed agent", fix))
 		}
 	}
+	return append(out, h.headlessPermissionChecks(served)...)
+}
+
+func (h *factoryHost) headlessPermissionChecks(served map[string][]string) []hostCheck {
+	var out []hostCheck
+	for _, group := range slices.Sorted(maps.Keys(served)) {
+		station, ok := strings.CutPrefix(group, "station ")
+		if !ok {
+			continue
+		}
+		for _, agent := range served[group] {
+			d := kernel.HeadlessPermissionDiagnostic(agent, h.decl.Agents[agent])
+			if d == nil || h.state != nil && h.state.IsAccepted(d.Key()) {
+				continue
+			}
+			out = append(out, warn("agent", "station "+station, fmt.Sprintf("dispatches agent %s: %s; consequence: %s", agent, d.Message, d.Consequence),
+				fmt.Sprintf("%s; or the owner accepts it: satelle advisory accept '%s' --why REASON", d.Suggestion, d.Key())))
+		}
+	}
 	return out
 }
 
@@ -789,7 +809,7 @@ func checkLine(c hostCheck) string {
 	return line
 }
 
-func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) error {
+func factoryDoctor(ctx context.Context, g globals, root string, asJSON, agentsOnly bool) error {
 	h, err := openFactoryHost(g, root, "factory doctor")
 	var legacy *legacyInstall
 	if errors.As(err, &legacy) && asJSON {
@@ -805,6 +825,9 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 	if err != nil {
 		return err
 	}
+	if agentsOnly {
+		return reportDoctor(asJSON, h.agentChecks(), nil, nil, nil)
+	}
 	checks := h.doctor(ctx)
 	bnd, bndErr := hook.LoadBoundary(h.control, h.runtime)
 	if bndErr != nil {
@@ -813,19 +836,20 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 		checks = append(checks, pass("boundary", "factory", "the only paths a factory session may write: "+bnd.String()))
 	}
 	var shell *hook.ShellContainment
+	var boundary *hook.Boundary
 	if bndErr == nil {
 		c := bnd.Containment()
-		shell = &c
+		shell, boundary = &c, &bnd
 		checks = append(checks, pass("containment", "factory", c.Line()))
 	}
-	invalid := h.invalid()
+	return reportDoctor(asJSON, checks, h.invalid(), shell, boundary)
+}
+
+func reportDoctor(asJSON bool, checks []hostCheck, invalid *frame.InvalidPolicy, shell *hook.ShellContainment, boundary *hook.Boundary) error {
 	if asJSON {
 		host, _ := os.Hostname()
 		b := buildInfo()
-		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: shell, Invalid: invalid}
-		if bndErr == nil {
-			report.Boundary = &bnd
-		}
+		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: shell, Invalid: invalid, Boundary: boundary}
 		if err := printJSON(report); err != nil {
 			return err
 		}
