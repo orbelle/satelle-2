@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,12 @@ func deadGroup(t *testing.T) int {
 
 func (x *driverFixture) staleSession(t *testing.T, id string) {
 	t.Helper()
-	epoch := leaveSession(t, x.pastFactory(t), id, factory.Run{Group: deadGroup(t), Dir: x.repo, Driver: goneDriver(t)})
+	x.staleSessionOf(t, id, goneDriver(t))
+}
+
+func (x *driverFixture) staleSessionOf(t *testing.T, id, recorder string) {
+	t.Helper()
+	epoch := leaveSession(t, x.pastFactory(t), id, factory.Run{Group: deadGroup(t), Dir: x.repo, Driver: recorder})
 	f, err := factory.Open(filepath.Join(x.project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -158,5 +164,39 @@ func TestAC2AC3ServeStartedOverALapsedSessionWithNoProcessFreesItsSlot(t *testin
 	}
 	if !strings.HasPrefix(got, frame.QueueNoSlot) || !strings.Contains(got, running+" (claude)") {
 		t.Fatalf("AC3: %s shows %q, want the slot held by the live session of %s", waiting, got, running)
+	}
+}
+
+func TestAC1AC2AC3AStaleSessionIsEndedThoughThePidOfTheDriverThatRecordedItRunsAgain(t *testing.T) {
+	t.Parallel()
+	x := driverRepo(t, false)
+	x.setParallel(t, 1)
+	host, _ := os.Hostname()
+	reloaded := fmt.Sprintf("%s:%d:reloaded", host, os.Getpid())
+	done := x.story(t, "done before serve reloaded itself", "")
+	x.staleSessionOf(t, done, reloaded)
+	x.c.expect(0, x.repo, "park", done, "--why", "landed outside the factory")
+	landed := strings.TrimSpace(git(t, x.repo, "rev-parse", "HEAD"))
+	x.c.expect(0, x.repo, "story", "close", done, "--landed", landed, "--why", "merged")
+	lapsed := x.story(t, "lapsed before the host restarted", "await")
+	x.staleSessionOf(t, lapsed, liveDriver(t))
+	queued := x.story(t, "queued behind them", "await")
+	if got := x.queueOf(t, queued); !strings.Contains(got, lapsed+"-1 still running") && !strings.Contains(got, "session "+lapsed+"-1") {
+		t.Fatalf("AC3: before the sweep %s shows %q, want the stale holder %s", queued, got, lapsed)
+	}
+
+	p, _ := x.adopter(t)
+	if err := p.d.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.d.Wait()
+	s := snapshotOf(t, x.project)
+	for _, id := range []string{done, lapsed} {
+		if it := s.Items[id]; it.Run.State != factory.RunStopped || absentEnds(t, s, id, it.Run.Epoch) != 1 {
+			t.Fatalf("AC1 AC2: %s's session, recorded by a driver whose pid runs again: %+v, %d absent ends\n%s", id, it.Run, absentEnds(t, s, id, it.Run.Epoch), p.log.String())
+		}
+	}
+	if got := x.queueOf(t, queued); strings.Contains(got, "still running") {
+		t.Fatalf("AC3: %s shows %q: a slot holder that is not a live session\n%s", queued, got, p.log.String())
 	}
 }

@@ -12,7 +12,7 @@ func (d *Driver) settleStale(ctx context.Context, s *factory.State, now int64) {
 			return
 		}
 		r := it.Run
-		if !orphaned(it, now) || d.foreign(r.Driver) || d.supervising(it.ID) || d.starter(r.Driver) == live {
+		if !orphaned(it, now) || d.foreign(r.Driver) || d.supervising(it.ID) {
 			continue
 		}
 		if d.probeOrphan(ctx, it) != absent {
@@ -39,7 +39,7 @@ func orphaned(it *factory.Item, now int64) bool {
 func (d *Driver) probeOrphan(ctx context.Context, it *factory.Item) state {
 	r := it.Run
 	st := d.probeRun(ctx, r)
-	if st != unknown || it.Finished() == "" || r.Group != 0 || r.Pid != 0 || r.State == factory.RunStarting ||
+	if st != unknown || it.Finished() == "" || d.foreign(r.Driver) || r.Group != 0 || r.Pid != 0 || r.State == factory.RunStarting ||
 		len(r.Alive) == 0 || isDir(r.Dir) {
 		return st
 	}

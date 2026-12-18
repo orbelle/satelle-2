@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -32,5 +34,35 @@ func TestAC1AC2ASessionIsOrphanedOnceItsStoryFinishesOrItsLeaseLapses(t *testing
 		if got := orphaned(&c.it, now); got != c.want {
 			t.Errorf("%s: orphaned %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+func TestAC1AFinishedStorysLauncherSessionWhoseWorktreeIsGoneIsProbedFromTheControlRepository(t *testing.T) {
+	control := t.TempDir()
+	gone := filepath.Join(t.TempDir(), "removed-worktree")
+	d := &Driver{Control: control, Host: "this-host"}
+	alive := []string{"sh", "-c", "test -f session-alive"}
+	run := func(state string) *factory.Run {
+		return &factory.Run{Epoch: 2, Session: "sto_a-2", State: state, Driver: "this-host:1:gonegone", Alive: alive, Dir: gone}
+	}
+	if got := d.probeOrphan(t.Context(), &factory.Item{Done: true, Run: run(factory.RunLive)}); got != absent {
+		t.Errorf("AC1 done, probe exits 1 in the control repository: %v, want absent", got)
+	}
+	if got := d.probeOrphan(t.Context(), &factory.Item{Cancelled: true, Run: run(factory.RunUnknown)}); got != absent {
+		t.Errorf("AC1 cancelled, probe exits 1 in the control repository: %v, want absent", got)
+	}
+	if got := d.probeOrphan(t.Context(), &factory.Item{Run: run(factory.RunLive)}); got != unknown {
+		t.Errorf("an unfinished story's session with its worktree gone: %v, want unknown", got)
+	}
+	if err := os.WriteFile(filepath.Join(control, "session-alive"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.probeOrphan(t.Context(), &factory.Item{Done: true, Run: run(factory.RunLive)}); got != live {
+		t.Errorf("AC1 done, probe exits 0 in the control repository: %v, want live", got)
+	}
+	foreign := run(factory.RunLive)
+	foreign.Driver = "another-host:1:gonegone"
+	if got := d.probeOrphan(t.Context(), &factory.Item{Done: true, Run: foreign}); got != unknown {
+		t.Errorf("another host's session: %v, want unknown", got)
 	}
 }
