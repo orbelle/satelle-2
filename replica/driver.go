@@ -308,3 +308,24 @@ func (s *Store) ReleaseDriver(actor string, c factory.DriverClaim) error {
 	_, err := s.driverLease(factory.OpDriverRelease, c.Epoch, c)
 	return err
 }
+
+func (s *Store) Reach() error {
+	if s.remote == nil {
+		return nil
+	}
+	k, err := s.remote.current()
+	if err != nil {
+		return err
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, 10*time.Second))
+	defer cancel()
+	_, err = c.EventsFold(ctx, k.Head.Seq, 0, hub.FoldActive)
+	if errors.Is(err, hub.ErrDiverged) {
+		return nil
+	}
+	return err
+}

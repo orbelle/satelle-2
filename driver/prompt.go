@@ -47,6 +47,34 @@ type Brief struct {
 	// LogTail is the end of the previous session's log (resume).
 	LogTail     string
 	Interactive bool
+	Orphans     []Orphan
+}
+
+type Orphan struct {
+	Epoch    uint64 `json:"-"`
+	Branch   string `json:"branch"`
+	Revision string `json:"revision"`
+}
+
+func orphansOf(s *factory.State, id string) []Orphan {
+	var out []Orphan
+	events := s.ItemEvents(id)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Subject != id {
+			continue
+		}
+		if e.Operation == factory.OpAdvance || e.Operation == factory.OpReturn {
+			break
+		}
+		var o Orphan
+		if e.Operation == "lease.orphan" && json.Unmarshal([]byte(e.Evidence), &o) == nil && o.Branch != "" {
+			o.Epoch = e.Epoch
+			out = append(out, o)
+		}
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // Failure is one failed obligation of a return: the gate, its findings and
@@ -342,6 +370,15 @@ func (b Brief) Compose() (string, kernel.Start) {
 			line("```")
 			line("%s", b.LogTail)
 			line("```")
+		}
+	}
+	if len(b.Orphans) > 0 {
+		line("")
+		line("## Unpushed commits kept from earlier sessions")
+		line("")
+		line("These sessions ended with commits they never pushed. Each is kept on a local branch of the member's checkout; inspect it and carry over what still serves the story:")
+		for _, o := range b.Orphans {
+			line("- %s at %s (epoch %d)", o.Branch, short(o.Revision), o.Epoch)
 		}
 	}
 	end(kernel.PartResume)

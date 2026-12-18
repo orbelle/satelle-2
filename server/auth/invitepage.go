@@ -108,9 +108,7 @@ func (s *SignIn) Invite(w http.ResponseWriter, r *http.Request) {
 		render(http.StatusOK, web.InviteEnter, "")
 		return
 	}
-	if r.Header.Get("Origin") != s.Base {
-		s.logf("invite page refused: Origin %q is not %s", r.Header.Get("Origin"), s.Base)
-		http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+	if !s.sameOrigin(w, r, "invite page") {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)

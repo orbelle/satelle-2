@@ -10,6 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hub"
 )
 
 const driverActor = "satelle"
@@ -79,8 +80,12 @@ func (d *Driver) lead(s *factory.State) bool {
 			return true
 		}
 		switch {
+		case hub.Revoked(err) && d.noteHub(err):
+			return false
 		case factory.DriverFenced(err):
 			d.drop(held, err)
+		case d.noteHub(err) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
+			return true
 		case time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
 			return true
@@ -89,6 +94,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		}
 	}
 	l, err := d.Factory.ClaimDriver(driverActor, d.leaseClaim(0))
+	if d.noteHub(err) {
+		return false
+	}
 	if err != nil {
 		d.standby(err)
 		return false
@@ -138,6 +146,9 @@ func (d *Driver) standby(err error) {
 }
 
 func (d *Driver) fencedOut(err error) bool {
+	if hub.Revoked(err) && d.noteHub(err) {
+		return true
+	}
 	if d.AtEpoch == nil || !factory.DriverFenced(err) {
 		return false
 	}

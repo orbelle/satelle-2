@@ -8,6 +8,9 @@ import (
 const nextFloor = 5 * time.Second
 
 func (d *Driver) Next() time.Time {
+	if at, ok := d.retryAt(); ok {
+		return at
+	}
 	var next time.Time
 	floor := time.Now().Add(nextFloor)
 	due := func(at time.Time) {

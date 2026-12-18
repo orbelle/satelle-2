@@ -97,8 +97,17 @@ gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is 
 lease renewals and driver acts are hub commands, and the sessions it launches act with lease credentials. It records
 itself at the hub as host = in hub.local.toml, else as the machine's hostname, and judges every lease by the hub's
 clock, which each hub reply carries (now). When the hub does not answer, the poll is retried after 1s,
-doubling to 30s, and the serve prints the replica's age; commands are still refused until the hub takes them. Reads
-pull on demand when the replica is older than 2s.
+doubling to 30s, and the serve prints the replica's age once per outage; commands are still refused until the hub
+takes them. An unreachable hub (no answer, or 503 awaiting owner) stops new work, not running work: the serve logs
+"hub unreachable since T" once, claims nothing, runs no gate and queues no command, and asks again after 5s, doubling
+to 60s; satelle status shows the hub unreachable since T. Running sessions keep running and their leases are renewed
+when it answers. A session whose cached lease expiry passes during the outage is stopped through its launcher at that
+expiry and its worktree kept; when the hub answers its unpushed commits are kept as orphan/<id>-<epoch> and named in
+the next dispatch's context. Gate results finished during the outage are sent when it answers and accepted only if
+the driver epoch and the item's presentation are unchanged; otherwise they are discarded and the gate runs again.
+Hook observations go to the outbox and the next command flushes them, recorded as late. A 401 refreshes the
+credential once and retries; a 403 to the serve's own read stops serve (its role or grant was revoked); a 409 fenced
+on a driver-lease command makes it a standby. Reads pull on demand when the replica is older than 2s.
 
 A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
 takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A

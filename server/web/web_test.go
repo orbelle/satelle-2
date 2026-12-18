@@ -56,7 +56,7 @@ func TestPageSecurityHeadersAC6(t *testing.T) {
 			"Content-Type":            "text/html; charset=utf-8",
 			"Cache-Control":           "no-store",
 			"X-Content-Type-Options":  "nosniff",
-			"Referrer-Policy":         "no-referrer",
+			"Referrer-Policy":         "same-origin",
 			"Content-Security-Policy": assets.CSP + "; form-action 'self'",
 		}
 		for k, v := range want {
